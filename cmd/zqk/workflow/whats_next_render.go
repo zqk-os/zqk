@@ -319,11 +319,12 @@ func writeWhatsNextTableSummary(b *strings.Builder, out whatsNextOut) {
 	if out.MeasureSessionID != nil {
 		b.WriteString("Measure session: " + *out.MeasureSessionID + "\n")
 	}
-	if out.MeasureSkipReason != emptyValue {
+	switch {
+	case out.MeasureSkipReason != emptyValue:
 		b.WriteString("Measure: skipped (" + out.MeasureSkipReason + ")\n")
-	} else if out.MeasureError != emptyValue {
+	case out.MeasureError != emptyValue:
 		b.WriteString("Measure error: " + out.MeasureError + "\n")
-	} else if out.MeasureCompressed != nil {
+	case out.MeasureCompressed != nil:
 		b.WriteString("Measure: compressed JSON present (use --format json)\n")
 	}
 }

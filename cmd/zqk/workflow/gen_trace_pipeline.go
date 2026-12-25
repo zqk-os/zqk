@@ -11,7 +11,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/scenario"
@@ -68,100 +70,65 @@ func NewGenTracePipelineCmd() *cobra.Command {
 	return cmd
 }
 
-// generateTracePipelineBundle contains the deterministic core logic for building the missing pipeline components.
-// It generates a multi-criteria base structure (default 3 criteria) because requirement:criteria is not 1:1.
-// It is exposed for unit testing.
-func generateTracePipelineBundle(targetID string, obj map[string]any, criteriaNeighbors []map[string]any, targetCriteriaCount ...int) (*scenario.Bundle, []string, bool) {
-	title := "Untitled"
-	if t, ok := obj[objects.FieldKeyTitle].(string); ok && strings.TrimSpace(t) != "" {
-		title = t
-	}
+type traceNeighborState struct {
+	existingCriteria  []string
+	existingTestCases []string
+	hasTestCase       bool
+	hasBLI            bool
+}
 
-	minCriteria := 3
-	if len(targetCriteriaCount) > 0 && targetCriteriaCount[0] >= 2 {
-		minCriteria = targetCriteriaCount[0]
-	}
-
-	var existingCriteria []string
+func collectTraceNeighborState(obj map[string]any, criteriaNeighbors []map[string]any) traceNeighborState {
+	var state traceNeighborState
 	if refs, ok := obj[objects.FieldKeyCriteriaRefs].([]any); ok {
 		for _, r := range refs {
 			s := strings.TrimSpace(fmt.Sprint(r))
 			if s != "" && s != "<nil>" {
-				existingCriteria = append(existingCriteria, s)
+				state.existingCriteria = append(state.existingCriteria, s)
 			}
 		}
 	}
 
-	numCriteriaToGenerate := 0
-	if len(existingCriteria) < minCriteria {
-		numCriteriaToGenerate = minCriteria - len(existingCriteria)
-	}
-	needCriteria := numCriteriaToGenerate > 0
-
-	var existingTestCases []string
-	hasTestCase := false
-	hasBLI := false
 	for _, n := range criteriaNeighbors {
-		k, _ := n["_kind"].(string)
+		k := objects.GetString(n, "_kind")
 		if k == objects.KindTestCase {
-			hasTestCase = true
-			if id, ok := n[objects.FieldKeyID].(string); ok && id != "" {
-				existingTestCases = append(existingTestCases, id)
+			state.hasTestCase = true
+			if id := objects.GetString(n, objects.FieldKeyID); id != "" {
+				state.existingTestCases = append(state.existingTestCases, id)
 			}
 		}
 		if k == objects.KindBacklogItem {
-			hasBLI = true
+			state.hasBLI = true
 		}
 	}
 	if tcs, ok := obj[objects.FieldKeyTestCaseRefs].([]any); ok && len(tcs) > 0 {
-		hasTestCase = true
+		state.hasTestCase = true
 		for _, tc := range tcs {
 			s := strings.TrimSpace(fmt.Sprint(tc))
 			if s != "" && s != "<nil>" {
-				existingTestCases = append(existingTestCases, s)
+				state.existingTestCases = append(state.existingTestCases, s)
 			}
 		}
 	}
 	if blis, ok := obj[objects.FieldKeyBacklogItemRefs].([]any); ok && len(blis) > 0 {
-		hasBLI = true
+		state.hasBLI = true
 	}
+	return state
+}
 
-	needBLI := !hasBLI
-	needTestCase := !hasTestCase
-
-	allCriteria := append([]string(nil), existingCriteria...)
-
-	if !needCriteria && !needTestCase && !needBLI {
-		return nil, allCriteria, false // Fully established multi-criteria pipeline
+func randomTraceHint(prefix string, ts int64) string {
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%s-%d-00000000", prefix, ts)
 	}
+	return fmt.Sprintf("%s-%d-%x", prefix, ts, buf)
+}
 
-	bundle := &scenario.Bundle{
-		APIVersion: "zqk.io/v2",
-		Kind:       "Bundle",
-		Metadata: scenario.BundleMeta{
-			Name:        "trace-pipeline-gen",
-			Description: fmt.Sprintf("Auto-generated multi-criteria traceability pipeline for %s", targetID),
-		},
-	}
-
-	ts := time.Now().UnixNano()
-
-	// When target is in CAS (non-preliminary), newly minted pipeline components must cross
-	// the CAS membrane into CAS (originated) rather than parking on the draft plane (conceptual)
-	// so that CAS requirements do not reference draft-plane objects ("crossing the streams").
-	targetStatus, _ := obj[objects.FieldKeyStatus].(string)
-	checker := objects.GetGlobalStatusChecker()
-	pipelineStatus := objects.ObjectStatusConceptual
-	if checker != nil && targetStatus != "" && !checker.IsPreliminary(objects.KindRequirement, targetStatus) {
-		pipelineStatus = objects.ObjectStatusOriginated
-	}
-
-	targetReqID := targetID
+func resolveBundleTargetReqID(targetID, title, pipelineStatus string, ts int64, obj map[string]any, criteriaNeighbors []map[string]any, bundle *scenario.Bundle) string {
 	if strings.HasPrefix(targetID, "GOAL-") {
 		var existingReqs []string
 		for _, n := range criteriaNeighbors {
-			if k, _ := n["_kind"].(string); k == objects.KindRequirement {
-				if id, ok := n[objects.FieldKeyID].(string); ok && id != "" {
+			if objects.GetString(n, "_kind") == objects.KindRequirement {
+				if id := objects.GetString(n, objects.FieldKeyID); id != "" {
 					existingReqs = append(existingReqs, id)
 				}
 			}
@@ -177,57 +144,50 @@ func generateTracePipelineBundle(targetID string, obj map[string]any, criteriaNe
 			}
 		}
 		if len(existingReqs) > 0 {
-			targetReqID = existingReqs[0]
-		} else {
-			reqBytes := make([]byte, 4)
-			_, _ = rand.Read(reqBytes)
-			reqHint := fmt.Sprintf("REQ-%d-%x", ts+2, reqBytes)
-			targetReqID = reqHint
-			bundle.Objects.Requirements = append(bundle.Objects.Requirements, scenario.RequirementTemplate{
-				ID:           reqHint,
-				IDHint:       reqHint,
-				Title:        fmt.Sprintf("Requirement: %s", title),
-				Status:       pipelineStatus,
-				GoalRefs:     []string{targetID},
-				Priority:     "p1",
-				DocEntryRefs: []string{},
-			})
+			return existingReqs[0]
 		}
-	} else if strings.HasPrefix(targetID, "MIL-") {
+		reqHint := randomTraceHint("REQ", ts+2)
+		bundle.Objects.Requirements = append(bundle.Objects.Requirements, scenario.RequirementTemplate{
+			ID:           reqHint,
+			IDHint:       reqHint,
+			Title:        fmt.Sprintf("Requirement: %s", title),
+			Status:       pipelineStatus,
+			GoalRefs:     []string{targetID},
+			Priority:     "p1",
+			DocEntryRefs: []string{},
+		})
+		return reqHint
+	}
+	if strings.HasPrefix(targetID, "MIL-") {
 		for _, n := range criteriaNeighbors {
-			if k, _ := n["_kind"].(string); k == objects.KindRequirement {
-				if id, ok := n[objects.FieldKeyID].(string); ok && id != "" {
-					targetReqID = id
-					break
+			if objects.GetString(n, "_kind") == objects.KindRequirement {
+				if id := objects.GetString(n, objects.FieldKeyID); id != "" {
+					return id
 				}
 			}
 		}
-		if targetReqID == targetID {
-			if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok && len(rrefs) > 0 {
-				targetReqID = strings.TrimSpace(fmt.Sprint(rrefs[0]))
-			}
+		if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok && len(rrefs) > 0 {
+			return strings.TrimSpace(fmt.Sprint(rrefs[0]))
 		}
 	}
+	return targetID
+}
 
-	// Generate supplemental or full base criteria
-	for i := 0; i < numCriteriaToGenerate; i++ {
+func appendBundleCriteria(bundle *scenario.Bundle, title, targetReqID, pipelineStatus string, ts int64, existingCriteria []string, numToGen int) []string {
+	allCriteria := append([]string(nil), existingCriteria...)
+	for i := 0; i < numToGen; i++ {
 		facetIdx := len(existingCriteria) + i
-		var facet criteriaFacet
+		facet := criteriaFacet{
+			suffix:      fmt.Sprintf("Verification Condition %d", facetIdx+1),
+			category:    "acceptance",
+			description: fmt.Sprintf("Supplemental verification criterion %d", facetIdx+1),
+			testSuffix:  fmt.Sprintf("Verification Suite %d", facetIdx+1),
+		}
 		if facetIdx < len(defaultCriteriaFacets) {
 			facet = defaultCriteriaFacets[facetIdx]
-		} else {
-			facet = criteriaFacet{
-				suffix:      fmt.Sprintf("Verification Condition %d", facetIdx+1),
-				category:    "acceptance",
-				description: fmt.Sprintf("Supplemental verification criterion %d", facetIdx+1),
-				testSuffix:  fmt.Sprintf("Verification Suite %d", facetIdx+1),
-			}
 		}
 
-		critBytes := make([]byte, 4)
-		_, _ = rand.Read(critBytes)
-		critHint := fmt.Sprintf("CRIT-%d-%x", ts+int64(i*1000), critBytes)
-
+		critHint := randomTraceHint("CRIT", ts+int64(i*1000))
 		allCriteria = append(allCriteria, critHint)
 
 		critTemplate := scenario.CriteriaTemplate{
@@ -244,33 +204,86 @@ func generateTracePipelineBundle(targetID string, obj map[string]any, criteriaNe
 		}
 		bundle.Objects.Criteria = append(bundle.Objects.Criteria, critTemplate)
 	}
+	return allCriteria
+}
 
+func appendBundleTestCase(bundle *scenario.Bundle, title, targetReqID, pipelineStatus string, ts int64, allCriteria, existingTestCases []string) []string {
 	allTestCases := append([]string(nil), existingTestCases...)
+	testHint := randomTraceHint("TST", ts+1)
+	allTestCases = append(allTestCases, testHint)
 
-	// Generate 1 test_case object per requirement/target, containing all criteria in its CriteriaRefs
-	if needTestCase {
-		testBytes := make([]byte, 4)
-		_, _ = rand.Read(testBytes)
-		testHint := fmt.Sprintf("TST-%d-%x", ts+1, testBytes)
-		allTestCases = append(allTestCases, testHint)
+	var tcReqRefs []string
+	if strings.HasPrefix(targetReqID, "REQ-") {
+		tcReqRefs = []string{targetReqID}
+	}
+	bundle.Objects.TestCases = append(bundle.Objects.TestCases, scenario.TestCaseTemplate{
+		ID:              testHint,
+		IDHint:          testHint,
+		Title:           fmt.Sprintf("Test Suite: %s", title),
+		Status:          pipelineStatus,
+		CriteriaRefs:    allCriteria,
+		RequirementRefs: tcReqRefs,
+		PathOrID:        "",
+	})
+	return allTestCases
+}
 
-		var tcReqRefs []string
-		if strings.HasPrefix(targetReqID, "REQ-") {
-			tcReqRefs = []string{targetReqID}
-		}
-
-		bundle.Objects.TestCases = append(bundle.Objects.TestCases, scenario.TestCaseTemplate{
-			ID:              testHint,
-			IDHint:          testHint,
-			Title:           fmt.Sprintf("Test Suite: %s", title),
-			Status:          pipelineStatus,
-			CriteriaRefs:    allCriteria,
-			RequirementRefs: tcReqRefs,
-			PathOrID:        "",
-		})
+// generateTracePipelineBundle contains the deterministic core logic for building the missing pipeline components.
+// It generates a multi-criteria base structure (default 3 criteria) because requirement:criteria is not 1:1.
+// It is exposed for unit testing.
+func generateTracePipelineBundle(targetID string, obj map[string]any, criteriaNeighbors []map[string]any, targetCriteriaCount ...int) (*scenario.Bundle, []string, bool) {
+	title := "Untitled"
+	if t := objects.GetString(obj, objects.FieldKeyTitle); strings.TrimSpace(t) != "" {
+		title = t
 	}
 
-	// Generate atomic backlog items implementing criteria (Shift-Left 2-5 BLIs per plan mandate)
+	minCriteria := 3
+	if len(targetCriteriaCount) > 0 && targetCriteriaCount[0] >= 2 {
+		minCriteria = targetCriteriaCount[0]
+	}
+
+	state := collectTraceNeighborState(obj, criteriaNeighbors)
+	numCriteriaToGenerate := 0
+	if len(state.existingCriteria) < minCriteria {
+		numCriteriaToGenerate = minCriteria - len(state.existingCriteria)
+	}
+	needCriteria := numCriteriaToGenerate > 0
+	needBLI := !state.hasBLI
+	needTestCase := !state.hasTestCase
+
+	if !needCriteria && !needTestCase && !needBLI {
+		return nil, append([]string(nil), state.existingCriteria...), false // Fully established multi-criteria pipeline
+	}
+
+	bundle := &scenario.Bundle{
+		APIVersion: "zqk.io/v2",
+		Kind:       "Bundle",
+		Metadata: scenario.BundleMeta{
+			Name:        "trace-pipeline-gen",
+			Description: fmt.Sprintf("Auto-generated multi-criteria traceability pipeline for %s", targetID),
+		},
+	}
+
+	ts := time.Now().UnixNano()
+
+	// When target is in CAS (non-preliminary), newly minted pipeline components must cross
+	// the CAS membrane into CAS (originated) rather than parking on the draft plane (conceptual)
+	// so that CAS requirements do not reference draft-plane objects ("crossing the streams").
+	targetStatus := objects.GetString(obj, objects.FieldKeyStatus)
+	checker := objects.GetGlobalStatusChecker()
+	pipelineStatus := objects.ObjectStatusConceptual
+	if checker != nil && targetStatus != "" && !checker.IsPreliminary(objects.KindRequirement, targetStatus) {
+		pipelineStatus = objects.ObjectStatusOriginated
+	}
+
+	targetReqID := resolveBundleTargetReqID(targetID, title, pipelineStatus, ts, obj, criteriaNeighbors, bundle)
+	allCriteria := appendBundleCriteria(bundle, title, targetReqID, pipelineStatus, ts, state.existingCriteria, numCriteriaToGenerate)
+
+	allTestCases := append([]string(nil), state.existingTestCases...)
+	if needTestCase {
+		allTestCases = appendBundleTestCase(bundle, title, targetReqID, pipelineStatus, ts, allCriteria, state.existingTestCases)
+	}
+
 	if needBLI {
 		atomicBLIs := generateAtomicBacklogItems(title, targetID, targetReqID, pipelineStatus, ts, allCriteria, allTestCases, obj, criteriaNeighbors)
 		bundle.Objects.BacklogItems = append(bundle.Objects.BacklogItems, atomicBLIs...)
@@ -325,69 +338,16 @@ func generateAtomicBacklogItems(
 	if strings.HasPrefix(targetID, "MIL-") {
 		bliMilRefs = []string{targetID}
 	}
-	var bliGoalRefs []string
-	if strings.HasPrefix(targetID, "GOAL-") {
-		bliGoalRefs = []string{targetID}
-	} else {
-		bliGoalRefs = extractGoalRefs(obj)
-	}
-	if len(bliGoalRefs) == 0 {
-		for _, list := range criteriaNeighbors {
-			for _, n := range list {
-				k, _ := n["_kind"].(string)
-				id, _ := n[objects.FieldKeyID].(string)
-				if strings.HasPrefix(id, "GOAL-") || k == objects.KindGoal {
-					gid := strings.TrimPrefix(id, "goal:")
-					if gid != "" {
-						bliGoalRefs = append(bliGoalRefs, gid)
-					}
-				} else if id == targetReqID || k == objects.KindRequirement || strings.HasPrefix(id, "REQ-") {
-					if g := extractGoalRefs(n); len(g) > 0 {
-						bliGoalRefs = append(bliGoalRefs, g...)
-					}
-				}
-			}
-		}
-	}
-	if len(bliGoalRefs) == 0 && strings.HasPrefix(targetReqID, "REQ-") {
-		var sp storage.ObjectStorageProvider
-		if zqkenv.IsInTest() {
-			if testRoot := zqkenv.TestRoot().Get(); testRoot != "" {
-				sp, _ = storage.GetFileObjectStorageForTest(testRoot)
-			}
-		} else {
-			root := cli.ResolveProjectRoot(".")
-			if root != "" {
-				sp, _ = storage.GetFileObjectStorage(root)
-			}
-		}
-		if sp != nil {
-			if reqObj, rerr := sp.Read(context.Background(), nil, targetReqID); rerr == nil && reqObj != nil {
-				bliGoalRefs = append(bliGoalRefs, extractGoalRefs(reqObj)...)
-			}
-		}
-	}
-	bliGoalRefs = deduplicateStrings(bliGoalRefs)
+	bliGoalRefs := resolveAtomicBLIGoalRefs(targetID, targetReqID, obj, criteriaNeighbors...)
 
 	if len(allCriteria) <= 1 {
-		randomBytes := make([]byte, 4)
-		_, _ = rand.Read(randomBytes)
-		bliHint := fmt.Sprintf("BLI-%d-%x", ts, randomBytes)
-		return []scenario.BacklogTemplate{{
-			ID:              bliHint,
-			IDHint:          bliHint,
-			Title:           fmt.Sprintf("Implement: %s", title),
-			Description:     fmt.Sprintf("Implementation and verification pipeline for: %s", title),
-			Status:          pipelineStatus,
-			CriteriaRefs:    allCriteria,
-			RequirementRefs: bliReqRefs,
-			MilestoneRefs:   bliMilRefs,
-			GoalRefs:        bliGoalRefs,
-			TestCaseRefs:    allTestCases,
-			DocEntryRefs:    []string{},
-			Priority:        "high",
-			PriorityTier:    "P1",
-		}}
+		bliHint := randomTraceHint("BLI", ts)
+		return []scenario.BacklogTemplate{buildAtomicBLITemplate(
+			bliHint,
+			fmt.Sprintf("Implement: %s", title),
+			fmt.Sprintf("Implementation and verification pipeline for: %s", title),
+			pipelineStatus, allCriteria, bliReqRefs, bliMilRefs, bliGoalRefs, allTestCases,
+		)}
 	}
 
 	suffixes := []struct {
@@ -410,34 +370,102 @@ func generateAtomicBacklogItems(
 
 	var blis []scenario.BacklogTemplate
 	for idx, critID := range allCriteria {
-		randomBytes := make([]byte, 4)
-		_, _ = rand.Read(randomBytes)
-		bliHint := fmt.Sprintf("BLI-%d-%x", ts+int64((idx+1)*500), randomBytes)
-
+		bliHint := randomTraceHint("BLI", ts+int64((idx+1)*500))
 		titleSuffix := fmt.Sprintf("Verification Facet %d", idx+1)
 		descSuffix := fmt.Sprintf("Implementation and verification for facet %d", idx+1)
 		if idx < len(suffixes) {
 			titleSuffix = suffixes[idx].titleSuffix
 			descSuffix = suffixes[idx].descSuffix
 		}
-
-		blis = append(blis, scenario.BacklogTemplate{
-			ID:              bliHint,
-			IDHint:          bliHint,
-			Title:           fmt.Sprintf("Implement: %s - %s", title, titleSuffix),
-			Description:     fmt.Sprintf("%s for: %s", descSuffix, title),
-			Status:          pipelineStatus,
-			CriteriaRefs:    []string{critID},
-			RequirementRefs: bliReqRefs,
-			MilestoneRefs:   bliMilRefs,
-			GoalRefs:        bliGoalRefs,
-			TestCaseRefs:    allTestCases,
-			DocEntryRefs:    []string{},
-			Priority:        "high",
-			PriorityTier:    "P1",
-		})
+		blis = append(blis, buildAtomicBLITemplate(
+			bliHint,
+			fmt.Sprintf("Implement: %s - %s", title, titleSuffix),
+			fmt.Sprintf("%s for: %s", descSuffix, title),
+			pipelineStatus, []string{critID}, bliReqRefs, bliMilRefs, bliGoalRefs, allTestCases,
+		))
 	}
 	return blis
+}
+
+func resolveAtomicBLIGoalRefs(targetID, targetReqID string, obj map[string]any, criteriaNeighbors ...[]map[string]any) []string {
+	var bliGoalRefs []string
+	if strings.HasPrefix(targetID, "GOAL-") {
+		bliGoalRefs = []string{targetID}
+	} else {
+		bliGoalRefs = extractGoalRefs(obj)
+	}
+	if len(bliGoalRefs) == 0 {
+		for _, list := range criteriaNeighbors {
+			for _, n := range list {
+				k := objects.GetString(n, "_kind")
+				id := objects.GetString(n, objects.FieldKeyID)
+				if strings.HasPrefix(id, "GOAL-") || k == objects.KindGoal {
+					if gid := strings.TrimPrefix(id, "goal:"); gid != "" {
+						bliGoalRefs = append(bliGoalRefs, gid)
+					}
+				} else if id == targetReqID || k == objects.KindRequirement || strings.HasPrefix(id, "REQ-") {
+					bliGoalRefs = append(bliGoalRefs, extractGoalRefs(n)...)
+				}
+			}
+		}
+	}
+	if len(bliGoalRefs) == 0 && strings.HasPrefix(targetReqID, "REQ-") {
+		bliGoalRefs = append(bliGoalRefs, lookupRequirementGoalRefsFromStorage(targetReqID)...)
+	}
+	return deduplicateStrings(bliGoalRefs)
+}
+
+func lookupRequirementGoalRefsFromStorage(targetReqID string) []string {
+	sp := openTracePipelineStorage()
+	if sp == nil {
+		return nil
+	}
+	reqObj, rerr := sp.Read(context.Background(), nil, targetReqID)
+	if rerr != nil || reqObj == nil {
+		return nil
+	}
+	return extractGoalRefs(reqObj)
+}
+
+func openTracePipelineStorage() storage.ObjectStorageProvider {
+	if zqkenv.IsInTest() {
+		testRoot := zqkenv.TestRoot().Get()
+		if testRoot == "" {
+			return nil
+		}
+		sp, err := storage.GetFileObjectStorageForTest(testRoot)
+		if err != nil {
+			return nil
+		}
+		return sp
+	}
+	root := cli.ResolveProjectRoot(".")
+	if root == "" {
+		return nil
+	}
+	sp, err := storage.GetFileObjectStorage(root)
+	if err != nil {
+		return nil
+	}
+	return sp
+}
+
+func buildAtomicBLITemplate(id, title, desc, status string, criteria, reqs, mils, goals, tests []string) scenario.BacklogTemplate {
+	return scenario.BacklogTemplate{
+		ID:              id,
+		IDHint:          id,
+		Title:           title,
+		Description:     desc,
+		Status:          status,
+		CriteriaRefs:    criteria,
+		RequirementRefs: reqs,
+		MilestoneRefs:   mils,
+		GoalRefs:        goals,
+		TestCaseRefs:    tests,
+		DocEntryRefs:    []string{},
+		Priority:        "high",
+		PriorityTier:    "P1",
+	}
 }
 
 func validateTraceTargetKind(targetID string) error {
@@ -484,10 +512,15 @@ func applyGeneratedTracePipelineForID(cmd *cobra.Command, proc *cli.Processor, t
 		return fmt.Errorf("failed to load target object %s: %w", targetID, err)
 	}
 
+	criteriaNeighbors := collectTracePipelineNeighbors(ctx, storageProvider, secCtx, targetID, obj)
+	return applyGeneratedTracePipeline(cmd, proc, targetID, obj, criteriaNeighbors, criteriaCount)
+}
+
+func collectTracePipelineNeighbors(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, targetID string, obj map[string]any) []map[string]any {
 	seenIDs := make(map[string]bool)
 	var criteriaNeighbors []map[string]any
 	appendNeighbor := func(n map[string]any) {
-		id, _ := n[objects.FieldKeyID].(string)
+		id := objects.GetString(n, objects.FieldKeyID)
 		if id != "" && !seenIDs[id] {
 			seenIDs[id] = true
 			criteriaNeighbors = append(criteriaNeighbors, n)
@@ -495,85 +528,90 @@ func applyGeneratedTracePipelineForID(cmd *cobra.Command, proc *cli.Processor, t
 	}
 
 	// 1. Direct incoming & outgoing neighbors for targetID (e.g. BLIs, TestCases, Goals, Requirements)
-	if neighbors, nerr := storageProvider.GetNeighbors(ctx, secCtx, targetID, "both"); nerr == nil {
+	if neighbors, nerr := sp.GetNeighbors(ctx, secCtx, targetID, "both"); nerr == nil {
 		for _, n := range neighbors {
 			appendNeighbor(n)
 		}
 	} else {
-		if inNeighbors, inErr := storageProvider.GetNeighbors(ctx, secCtx, targetID, "incoming"); inErr == nil {
-			for _, n := range inNeighbors {
-				appendNeighbor(n)
-			}
-		}
-		if outNeighbors, outErr := storageProvider.GetNeighbors(ctx, secCtx, targetID, "outgoing"); outErr == nil {
-			for _, n := range outNeighbors {
-				appendNeighbor(n)
-			}
-		}
+		appendDirectedNeighbors(ctx, sp, secCtx, targetID, "incoming", appendNeighbor)
+		appendDirectedNeighbors(ctx, sp, secCtx, targetID, "outgoing", appendNeighbor)
 	}
 
 	// 2. If target is a Milestone, inspect linked requirements and their outgoing neighbors
 	if strings.HasPrefix(targetID, "MIL-") {
-		var reqIDs []string
-		if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok {
-			for _, r := range rrefs {
-				reqIDs = append(reqIDs, fmt.Sprint(r))
-			}
-		} else if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]string); ok {
-			reqIDs = append(reqIDs, rrefs...)
-		}
-		for _, rID := range reqIDs {
-			if reqObj, rerr := storageProvider.Read(ctx, secCtx, rID); rerr == nil && reqObj != nil {
-				appendNeighbor(reqObj)
-				if reqNeighbors, rnErr := storageProvider.GetNeighbors(ctx, secCtx, rID, "outgoing"); rnErr == nil {
-					for _, rn := range reqNeighbors {
-						appendNeighbor(rn)
-					}
-				}
-			}
-		}
+		collectMilestoneNeighbors(ctx, sp, secCtx, obj, appendNeighbor)
 	}
 
 	// 3. If target is a Goal, inspect linked requirements and their incoming neighbors
 	if strings.HasPrefix(targetID, "GOAL-") {
-		for _, n := range criteriaNeighbors {
-			if k, _ := n["_kind"].(string); k == objects.KindRequirement {
-				if reqID, ok := n[objects.FieldKeyID].(string); ok && reqID != "" {
-					if reqNeighbors, rerr := storageProvider.GetNeighbors(ctx, secCtx, reqID, "incoming"); rerr == nil {
-						for _, rn := range reqNeighbors {
-							appendNeighbor(rn)
-						}
-					}
-					if reqObj, roErr := storageProvider.Read(ctx, secCtx, reqID); roErr == nil {
-						if crs, ok := reqObj[objects.FieldKeyCriteriaRefs].([]any); ok {
-							for _, cr := range crs {
-								cid := fmt.Sprint(cr)
-								if cNeighbors, cerr := storageProvider.GetNeighbors(ctx, secCtx, cid, "incoming"); cerr == nil {
-									for _, cn := range cNeighbors {
-										appendNeighbor(cn)
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		collectGoalNeighbors(ctx, sp, secCtx, criteriaNeighbors, appendNeighbor)
 	}
 
-	// 3. For any criteria referenced directly on targetID, get incoming neighbors
+	// 4. For any criteria referenced directly on targetID, get incoming neighbors
 	if refs, ok := obj[objects.FieldKeyCriteriaRefs].([]any); ok && len(refs) > 0 {
 		for _, r := range refs {
-			critID := fmt.Sprint(r)
-			if neighbors, nerr := storageProvider.GetNeighbors(ctx, secCtx, critID, "incoming"); nerr == nil {
-				for _, n := range neighbors {
-					appendNeighbor(n)
+			appendDirectedNeighbors(ctx, sp, secCtx, fmt.Sprint(r), "incoming", appendNeighbor)
+		}
+	}
+	return criteriaNeighbors
+}
+
+func appendDirectedNeighbors(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id, dir string, appendNeighbor func(map[string]any)) {
+	if neighbors, err := sp.GetNeighbors(ctx, secCtx, id, dir); err == nil {
+		for _, n := range neighbors {
+			appendNeighbor(n)
+		}
+	}
+}
+
+func collectMilestoneNeighbors(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, obj map[string]any, appendNeighbor func(map[string]any)) {
+	var reqIDs []string
+	if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok {
+		for _, r := range rrefs {
+			reqIDs = append(reqIDs, fmt.Sprint(r))
+		}
+	} else if rrefs, ok := obj[objects.FieldKeyRequirementRefs].([]string); ok {
+		reqIDs = append(reqIDs, rrefs...)
+	}
+	for _, rID := range reqIDs {
+		if reqObj, rerr := sp.Read(ctx, secCtx, rID); rerr == nil && reqObj != nil {
+			appendNeighbor(reqObj)
+			appendDirectedNeighbors(ctx, sp, secCtx, rID, "outgoing", appendNeighbor)
+		}
+	}
+}
+
+func collectGoalNeighbors(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, criteriaNeighbors []map[string]any, appendNeighbor func(map[string]any)) {
+	for _, n := range criteriaNeighbors {
+		if objects.GetString(n, "_kind") != objects.KindRequirement {
+			continue
+		}
+		reqID := objects.GetString(n, objects.FieldKeyID)
+		if reqID == "" {
+			continue
+		}
+		appendDirectedNeighbors(ctx, sp, secCtx, reqID, "incoming", appendNeighbor)
+		if reqObj, roErr := sp.Read(ctx, secCtx, reqID); roErr == nil {
+			if crs, ok := reqObj[objects.FieldKeyCriteriaRefs].([]any); ok {
+				for _, cr := range crs {
+					appendDirectedNeighbors(ctx, sp, secCtx, fmt.Sprint(cr), "incoming", appendNeighbor)
 				}
 			}
 		}
 	}
+}
 
-	return applyGeneratedTracePipeline(cmd, proc, targetID, obj, criteriaNeighbors, criteriaCount)
+func resolveTraceTargetKind(targetID string) string {
+	switch {
+	case strings.HasPrefix(targetID, "REQ-"):
+		return objects.KindRequirement
+	case strings.HasPrefix(targetID, "GOAL-"):
+		return objects.KindGoal
+	case strings.HasPrefix(targetID, "MIL-"):
+		return objects.KindMilestone
+	default:
+		return "unknown"
+	}
 }
 
 func applyGeneratedTracePipeline(cmd *cobra.Command, proc *cli.Processor, targetID string, obj map[string]any, criteriaNeighbors []map[string]any, criteriaCount int) error {
@@ -599,17 +637,8 @@ func applyGeneratedTracePipeline(cmd *cobra.Command, proc *cli.Processor, target
 		}
 	}
 
-	var targetKind string
-	if strings.HasPrefix(targetID, "REQ-") {
-		targetKind = objects.KindRequirement
-	} else if strings.HasPrefix(targetID, "GOAL-") {
-		targetKind = objects.KindGoal
-	} else if strings.HasPrefix(targetID, "MIL-") {
-		targetKind = objects.KindMilestone
-	} else {
-		targetKind = "unknown"
-	}
-	targetTitle, _ := obj[objects.FieldKeyTitle].(string)
+	targetKind := resolveTraceTargetKind(targetID)
+	targetTitle := objects.GetString(obj, objects.FieldKeyTitle)
 
 	applyOpts := &scenario.ApplyOptions{
 		Storage:           storageProvider,
@@ -631,70 +660,7 @@ func applyGeneratedTracePipeline(cmd *cobra.Command, proc *cli.Processor, target
 	}
 
 	if strings.HasPrefix(targetID, "REQ-") && needCriteria && len(summary.CreatedCriteriaIDs) > 0 {
-		// Ensure any newly generated criteria and test cases are in CAS before linking to a CAS requirement.
-		if !storage.IsDraftPlaneOnly(proc.ProjectRoot(), objects.KindRequirement, targetID) {
-			for _, cid := range summary.CreatedCriteriaIDs {
-				if storage.IsDraftPlaneOnly(proc.ProjectRoot(), objects.KindCriteria, cid) {
-					critObj, readErr := storageProvider.Read(ctx, secCtx, cid)
-					if readErr == nil {
-						critObj[objects.FieldKeyStatus] = objects.ObjectStatusOriginated
-						_ = storageProvider.Update(ctx, secCtx, cid, critObj)
-					}
-				}
-			}
-			for _, tid := range summary.CreatedTestCaseIDs {
-				if storage.IsDraftPlaneOnly(proc.ProjectRoot(), objects.KindTestCase, tid) {
-					testObj, readErr := storageProvider.Read(ctx, secCtx, tid)
-					if readErr == nil {
-						testObj[objects.FieldKeyStatus] = objects.ObjectStatusOriginated
-						_ = storageProvider.Update(ctx, secCtx, tid, testObj)
-					}
-				}
-			}
-			_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), objects.KindCriteria)
-			_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), objects.KindTestCase)
-
-			for _, cid := range summary.CreatedCriteriaIDs {
-				_ = storage.SyncCASIndexMapping(proc.ProjectRoot(), objects.KindCriteria, cid)
-			}
-			for _, tid := range summary.CreatedTestCaseIDs {
-				_ = storage.SyncCASIndexMapping(proc.ProjectRoot(), objects.KindTestCase, tid)
-			}
-		}
-
-		reqRefs, ok := obj[objects.FieldKeyCriteriaRefs].([]any)
-		if !ok {
-			reqRefs = []any{}
-		}
-		for _, cid := range summary.CreatedCriteriaIDs {
-			found := false
-			for _, existing := range reqRefs {
-				if fmt.Sprint(existing) == cid {
-					found = true
-					break
-				}
-			}
-			if !found {
-				reqRefs = append(reqRefs, cid)
-			}
-		}
-		obj[objects.FieldKeyCriteriaRefs] = reqRefs
-		coerceRequirementPriorityForCASUpdate(obj)
-
-		if err := storageProvider.Update(ctx, secCtx, targetID, obj); err != nil {
-			fmt.Fprintf(cmd.OutOrStdout(), "Warning: could not link requirement to new criteria due to lifecycle disparity: %v\n", err)
-			fmt.Fprintf(cmd.OutOrStdout(), "Pipeline components were successfully generated but left unlinked in the draft plane.\n")
-			summary.LinkageNote = fmt.Sprintf("Target requirement %s pre-existed. Pipeline components were generated but unlinked due to lifecycle disparity: %v", targetID, err)
-		} else {
-			fmt.Fprintf(cmd.OutOrStdout(), "Linked %d new criteria to %s: %s\n", len(summary.CreatedCriteriaIDs), targetID, strings.Join(summary.CreatedCriteriaIDs, ", "))
-			summary.LinkageNote = fmt.Sprintf("Target requirement %s pre-existed in Knowledge Kernel. Successfully linked %d criteria (%s), %d test case (%s), and %d backlog item (%s) to it.",
-				targetID,
-				len(summary.CreatedCriteriaIDs), strings.Join(summary.CreatedCriteriaIDs, ", "),
-				len(summary.CreatedTestCaseIDs), strings.Join(summary.CreatedTestCaseIDs, ", "),
-				len(summary.CreatedBacklogItemIDs), strings.Join(summary.CreatedBacklogItemIDs, ", "),
-			)
-		}
-		_ = scenario.EmitScenarioSummary(proc.ProjectRoot(), summary)
+		linkGeneratedCriteriaToRequirement(ctx, cmd, storageProvider, secCtx, proc.ProjectRoot(), targetID, obj, summary)
 	}
 
 	if strings.HasPrefix(targetID, "GOAL-") {
@@ -704,35 +670,125 @@ func applyGeneratedTracePipeline(cmd *cobra.Command, proc *cli.Processor, target
 		} else {
 			summary.LinkageNote = fmt.Sprintf("Target goal %s pre-existed in Knowledge Kernel. Pipeline criteria, test cases, and backlog items linked to existing requirement hierarchy.", targetID)
 		}
-		_ = scenario.EmitScenarioSummary(proc.ProjectRoot(), summary)
+		emitTraceSummaryWithWarn(proc.ProjectRoot(), summary)
 	}
 
 	if strings.HasPrefix(targetID, "MIL-") {
 		summary.LinkageNote = fmt.Sprintf("Target milestone %s pre-existed in Knowledge Kernel. Generated pipeline backlog items linked to milestone.", targetID)
-		_ = scenario.EmitScenarioSummary(proc.ProjectRoot(), summary)
+		emitTraceSummaryWithWarn(proc.ProjectRoot(), summary)
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Pipeline updated successfully.\n")
-	if len(summary.CreatedCriteriaIDs) > 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "  - Criteria (%d):\n", len(summary.CreatedCriteriaIDs))
-		for _, cid := range summary.CreatedCriteriaIDs {
-			fmt.Fprintf(cmd.OutOrStdout(), "    • %s\n", cid)
-		}
-	}
-	if len(summary.CreatedTestCaseIDs) > 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "  - Test Cases (%d):\n", len(summary.CreatedTestCaseIDs))
-		for _, tid := range summary.CreatedTestCaseIDs {
-			fmt.Fprintf(cmd.OutOrStdout(), "    • %s\n", tid)
-		}
-	}
-	if len(summary.CreatedBacklogItemIDs) > 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "  - Backlog Items (%d):\n", len(summary.CreatedBacklogItemIDs))
-		for _, bid := range summary.CreatedBacklogItemIDs {
-			fmt.Fprintf(cmd.OutOrStdout(), "    • %s\n", bid)
-		}
-	}
-
+	printGeneratedPipelineSummary(cmd, summary)
 	return nil
+}
+
+func linkGeneratedCriteriaToRequirement(ctx context.Context, cmd *cobra.Command, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot, targetID string, obj map[string]any, summary *scenario.BundleSummary) {
+	if !storage.IsDraftPlaneOnly(projectRoot, objects.KindRequirement, targetID) {
+		promoteDraftObjectsToOriginated(ctx, sp, secCtx, projectRoot, objects.KindCriteria, summary.CreatedCriteriaIDs)
+		promoteDraftObjectsToOriginated(ctx, sp, secCtx, projectRoot, objects.KindTestCase, summary.CreatedTestCaseIDs)
+		flushAndSyncCASIndices(projectRoot, objects.KindCriteria, summary.CreatedCriteriaIDs)
+		flushAndSyncCASIndices(projectRoot, objects.KindTestCase, summary.CreatedTestCaseIDs)
+	}
+
+	reqRefs, ok := obj[objects.FieldKeyCriteriaRefs].([]any)
+	if !ok {
+		reqRefs = []any{}
+	}
+	for _, cid := range summary.CreatedCriteriaIDs {
+		found := false
+		for _, existing := range reqRefs {
+			if fmt.Sprint(existing) == cid {
+				found = true
+				break
+			}
+		}
+		if !found {
+			reqRefs = append(reqRefs, cid)
+		}
+	}
+	obj[objects.FieldKeyCriteriaRefs] = reqRefs
+	coerceRequirementPriorityForCASUpdate(obj)
+
+	if err := sp.Update(ctx, secCtx, targetID, obj); err != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "Warning: could not link requirement to new criteria due to lifecycle disparity: %v\n", err)
+		fmt.Fprintf(cmd.OutOrStdout(), "Pipeline components were successfully generated but left unlinked in the draft plane.\n")
+		summary.LinkageNote = fmt.Sprintf("Target requirement %s pre-existed. Pipeline components were generated but unlinked due to lifecycle disparity: %v", targetID, err)
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Linked %d new criteria to %s: %s\n", len(summary.CreatedCriteriaIDs), targetID, strings.Join(summary.CreatedCriteriaIDs, ", "))
+		summary.LinkageNote = fmt.Sprintf("Target requirement %s pre-existed in Knowledge Kernel. Successfully linked %d criteria (%s), %d test case (%s), and %d backlog item (%s) to it.",
+			targetID,
+			len(summary.CreatedCriteriaIDs), strings.Join(summary.CreatedCriteriaIDs, ", "),
+			len(summary.CreatedTestCaseIDs), strings.Join(summary.CreatedTestCaseIDs, ", "),
+			len(summary.CreatedBacklogItemIDs), strings.Join(summary.CreatedBacklogItemIDs, ", "),
+		)
+	}
+	emitTraceSummaryWithWarn(projectRoot, summary)
+}
+
+func promoteDraftObjectsToOriginated(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot, kind string, ids []string) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	for _, id := range ids {
+		if !storage.IsDraftPlaneOnly(projectRoot, kind, id) {
+			continue
+		}
+		obj, readErr := sp.Read(ctx, secCtx, id)
+		if readErr != nil || obj == nil {
+			continue
+		}
+		obj[objects.FieldKeyStatus] = objects.ObjectStatusOriginated
+		if uerr := sp.Update(ctx, secCtx, id, obj); uerr != nil {
+			logging.Fluent(logger).Warn("Failed to promote generated object to originated").
+				String("kind", kind).
+				String("id", id).
+				String("error", uerr.Error()).
+				Log()
+		}
+	}
+}
+
+func flushAndSyncCASIndices(projectRoot, kind string, ids []string) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := storage.FlushListingIndexForProjectRoot(projectRoot, kind); err != nil {
+		logging.Fluent(logger).Warn("Failed to flush listing index").
+			String("kind", kind).
+			String("error", err.Error()).
+			Log()
+	}
+	for _, id := range ids {
+		if err := storage.SyncCASIndexMapping(projectRoot, kind, id); err != nil {
+			logging.Fluent(logger).Warn("Failed to sync CAS index mapping").
+				String("kind", kind).
+				String("id", id).
+				String("error", err.Error()).
+				Log()
+		}
+	}
+}
+
+func emitTraceSummaryWithWarn(projectRoot string, summary *scenario.BundleSummary) {
+	if err := scenario.EmitScenarioSummary(projectRoot, summary); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Warn("Failed to emit scenario summary").
+			String("error", err.Error()).
+			Log()
+	}
+}
+
+func printGeneratedPipelineSummary(cmd *cobra.Command, summary *scenario.BundleSummary) {
+	fmt.Fprintf(cmd.OutOrStdout(), "Pipeline updated successfully.\n")
+	printCreatedIDSection(cmd, "Criteria", summary.CreatedCriteriaIDs)
+	printCreatedIDSection(cmd, "Test Cases", summary.CreatedTestCaseIDs)
+	printCreatedIDSection(cmd, "Backlog Items", summary.CreatedBacklogItemIDs)
+}
+
+func printCreatedIDSection(cmd *cobra.Command, label string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "  - %s (%d):\n", label, len(ids))
+	for _, id := range ids {
+		fmt.Fprintf(cmd.OutOrStdout(), "    • %s\n", id)
+	}
 }
 
 // coerceRequirementPriorityForCASUpdate maps legacy critical/high/medium/low onto

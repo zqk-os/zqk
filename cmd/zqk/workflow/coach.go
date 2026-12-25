@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -30,101 +31,95 @@ func NewCoachCmd() *cobra.Command {
 	})
 	cli.RequireStorage(cmd, true)
 	cli.BindAsyncProgress(cmd, cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		ctx, sp, _ := processorContexts(proc)
-		projectRoot := proc.ResolvedProjectRoot()
-
-		if updateTips {
-			logging.Fluent(logger).Info("Generating dynamic observer tips").Log()
-
-			secCtx := pkgctx.GetSecurityContext(ctx)
-
-			// 1. Get active priority plans
-			var activePlans []string
-			listRes, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
-				Kind: objects.KindPriorityPlan,
-				Filters: map[string]any{
-					objects.FieldKeyStatus: map[string]any{
-						"$in": []string{"active", "in_progress", "grooming"},
-					},
-				},
-				Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
-			})
-			if err == nil {
-				for _, obj := range listRes.Objects {
-					status, _ := obj[objects.FieldKeyStatus].(string)
-					if status == "active" || status == "in_progress" || status == "grooming" {
-						if pid, _ := obj[objects.FieldKeyID].(string); pid != "" {
-							activePlans = append(activePlans, pid)
-						}
-					}
-				}
-			}
-
-			// 2. Get active convergence sessions
-			var activeSessions []string
-			listSess, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
-				Kind: objects.KindConvergenceSession,
-				Filters: map[string]any{
-					objects.FieldKeyStatus: map[string]any{
-						"$in": []string{"active", "paused"},
-					},
-				},
-				Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
-			})
-			if err == nil {
-				for _, obj := range listSess.Objects {
-					status, _ := obj[objects.FieldKeyStatus].(string)
-					if status == "active" || status == "paused" {
-						if sid, _ := obj[objects.FieldKeyID].(string); sid != "" {
-							activeSessions = append(activeSessions, sid)
-						}
-					}
-				}
-			}
-
-			// 3. Get scheduler status (check if running)
-			schedulerStatus := "inactive"
-			schedPidFile := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerSubdir, "scheduler.pid")
-			if _, err := fileutil.Stat(schedPidFile); err == nil {
-				schedulerStatus = "active"
-			}
-
-			// 4. Construct a dynamic system state summary
-			activePlansStr := "none"
-			if len(activePlans) > 0 {
-				activePlansStr = strings.Join(activePlans, ", ")
-			}
-			activeSessionsStr := "none"
-			if len(activeSessions) > 0 {
-				activeSessionsStr = strings.Join(activeSessions, ", ")
-			}
-
-			systemStateSummary := fmt.Sprintf(
-				"Active plans: %s. Scheduler status: %s. Convergence Session: %s. Swarm parallelism: moderate.",
-				activePlansStr,
-				schedulerStatus,
-				activeSessionsStr,
-			)
-
-			llmClient := llm.NewClient(ctx, nil)
-			tips, err := observerpkg.GenerateDynamicTips(ctx, llmClient, projectRoot, systemStateSummary)
-			if err != nil {
-				return err
-			}
-
-			if err := observerpkg.WriteCachedTips(projectRoot, tips); err != nil {
-				return err
-			}
-			logging.Fluent(logger).Info("Updated observer tips").Int("count", len(tips)).Log()
-			return cli.FormatOutput(cmd, map[string]any{"tips": tips})
-		}
-
-		// Just read
-		tips := observerpkg.ReadCachedTips(projectRoot)
-		return cli.FormatOutput(cmd, map[string]any{"tips": tips})
+		return runCoach(cmd, proc, updateTips)
 	}))
 	cmd.Flags().BoolVar(&updateTips, "update-tips", false, "Generate new tips and write to state cache")
 	cli.AddCommonFlags(cmd)
 	return cmd
+}
+
+func runCoach(cmd *cobra.Command, proc *cli.Processor, updateTips bool) error {
+	projectRoot := proc.ResolvedProjectRoot()
+	if !updateTips {
+		tips := observerpkg.ReadCachedTips(projectRoot)
+		return cli.FormatOutput(cmd, map[string]any{"tips": tips})
+	}
+
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	logging.Fluent(logger).Info("Generating dynamic observer tips").Log()
+
+	ctx := proc.OperationContext()
+	secCtx := pkgctx.GetSecurityContext(ctx)
+
+	systemStateSummary := buildCoachSystemSummary(ctx, proc, secCtx, projectRoot)
+	llmClient := llm.NewClient(ctx, nil)
+	tips, err := observerpkg.GenerateDynamicTips(ctx, llmClient, projectRoot, systemStateSummary)
+	if err != nil {
+		return err
+	}
+
+	if err := observerpkg.WriteCachedTips(projectRoot, tips); err != nil {
+		return err
+	}
+	logging.Fluent(logger).Info("Updated observer tips").Int("count", len(tips)).Log()
+	return cli.FormatOutput(cmd, map[string]any{"tips": tips})
+}
+
+func buildCoachSystemSummary(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, projectRoot string) string {
+	activePlans := listCoachObjectIDs(ctx, proc, secCtx, objects.KindPriorityPlan, []string{"active", "in_progress", "grooming"})
+	activeSessions := listCoachObjectIDs(ctx, proc, secCtx, objects.KindConvergenceSession, []string{"active", "paused"})
+
+	schedulerStatus := "inactive"
+	schedPidFile := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerSubdir, "scheduler.pid")
+	if _, err := fileutil.Stat(schedPidFile); err == nil {
+		schedulerStatus = "active"
+	}
+
+	activePlansStr := "none"
+	if len(activePlans) > 0 {
+		activePlansStr = strings.Join(activePlans, ", ")
+	}
+	activeSessionsStr := "none"
+	if len(activeSessions) > 0 {
+		activeSessionsStr = strings.Join(activeSessions, ", ")
+	}
+
+	return fmt.Sprintf(
+		"Active plans: %s. Scheduler status: %s. Convergence Session: %s. Swarm parallelism: moderate.",
+		activePlansStr,
+		schedulerStatus,
+		activeSessionsStr,
+	)
+}
+
+func listCoachObjectIDs(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, kind string, statuses []string) []string {
+	listRes, err := proc.Storage().List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{
+		Kind: kind,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$in": statuses,
+			},
+		},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
+	})
+	if err != nil || listRes == nil {
+		return nil
+	}
+
+	allowed := make(map[string]struct{}, len(statuses))
+	for _, s := range statuses {
+		allowed[s] = struct{}{}
+	}
+
+	var ids []string
+	for _, obj := range listRes.Objects {
+		status := objects.GetString(obj, objects.FieldKeyStatus)
+		if _, ok := allowed[status]; !ok {
+			continue
+		}
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }

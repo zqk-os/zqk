@@ -79,18 +79,64 @@ func runTree(cmd *cobra.Command, args []string) error {
 	})(cmd, args)
 }
 
+type resolvedTreeData struct {
+	planObj     map[string]any
+	backlogObjs []map[string]any
+	goalObjs    []map[string]any
+	reqObjs     []map[string]any
+	critObjs    []map[string]any
+}
+
 // Resolve fetches all related items and constructs the dependency tree.
 func (r *DependencyTreeResolver) Resolve(ctx context.Context, planID string) (*TreeNode, error) {
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	data, err := r.fetchTreeData(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
 
-	// Read the priority plan
+	goalMap := indexObjectsByID(data.goalObjs)
+	critMap := indexObjectsByID(data.critObjs)
+
+	planBacklogs := filterBacklogsByPlan(data.backlogObjs, planID)
+	planGoalsSet := resolvePlanGoals(data.goalObjs, planBacklogs, planID)
+
+	reqsByGoal := mapRequirementsToGoals(data.reqObjs)
+	backlogsByReq := mapBacklogsToRequirements(planBacklogs)
+	backlogsByGoal := mapBacklogsToGoals(planBacklogs)
+	orphanBacklogs := findOrphanBacklogs(planBacklogs)
+	criteriaByParent := mapCriteriaToParents(planBacklogs, data.reqObjs, critMap)
+
+	rootNode := &TreeNode{
+		ID:     planID,
+		Type:   objects.KindPriorityPlan,
+		Title:  objects.GetString(data.planObj, objects.FieldKeyTitle),
+		Status: objects.GetString(data.planObj, objects.FieldKeyStatus),
+	}
+
+	for goalID := range planGoalsSet {
+		goalObj, exists := goalMap[goalID]
+		if !exists {
+			continue
+		}
+		rootNode.Children = append(rootNode.Children, buildGoalTreeNode(goalID, goalObj, reqsByGoal, backlogsByReq, backlogsByGoal, criteriaByParent))
+	}
+
+	for _, bliObj := range orphanBacklogs {
+		rootNode.Children = append(rootNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
+	}
+
+	return rootNode, nil
+}
+
+func (r *DependencyTreeResolver) fetchTreeData(ctx context.Context, planID string) (*resolvedTreeData, error) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.GetStorageContext()
+
 	planObj, err := r.sp.Read(ctx, secCtx, planID)
 	if err != nil {
 		return nil, errfmt.Errorf("failed to read priority plan %s: %w", planID, err)
 	}
 
-	// Fetch backlog items (scoped to plan and non-archived)
 	backlogRes, err := r.sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		ForPlanNotArchived(objects.KindBacklogItem, planID).
 		Fields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyPriorityPlanRef, "requirement_ref", objects.FieldKeyRequirementRefs, "goal_ref", objects.FieldKeyGoalRefs).
@@ -99,7 +145,6 @@ func (r *DependencyTreeResolver) Resolve(ctx context.Context, planID string) (*T
 		return nil, errfmt.Errorf("failed to list backlog items: %w", err)
 	}
 
-	// Fetch goals (non-archived)
 	goalRes, err := r.sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		NotArchived(objects.KindGoal).
 		Fields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyRelatedObjectRefs, objects.FieldKeyPriorityPlanRef, objects.FieldKeyPriorityPlanRefs).
@@ -108,7 +153,6 @@ func (r *DependencyTreeResolver) Resolve(ctx context.Context, planID string) (*T
 		return nil, errfmt.Errorf("failed to list goals: %w", err)
 	}
 
-	// Fetch requirements (non-archived)
 	reqRes, err := r.sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		NotArchived(objects.KindRequirement).
 		Fields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, "goal_ref", objects.FieldKeyGoalRefs).
@@ -117,7 +161,6 @@ func (r *DependencyTreeResolver) Resolve(ctx context.Context, planID string) (*T
 		return nil, errfmt.Errorf("failed to list requirements: %w", err)
 	}
 
-	// Fetch criteria (non-archived)
 	critRes, err := r.sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		NotArchived(objects.KindCriteria).
 		Fields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyBacklogItemRef, "requirement_ref", objects.FieldKeyRequirementRefs, "goal_ref", objects.FieldKeyGoalRefs).
@@ -126,106 +169,66 @@ func (r *DependencyTreeResolver) Resolve(ctx context.Context, planID string) (*T
 		return nil, errfmt.Errorf("failed to list criteria: %w", err)
 	}
 
-	// Build index maps
-	goalMap := indexObjectsByID(goalRes.Objects)
-	critMap := indexObjectsByID(critRes.Objects)
+	return &resolvedTreeData{
+		planObj:     planObj,
+		backlogObjs: backlogRes.Objects,
+		goalObjs:    goalRes.Objects,
+		reqObjs:     reqRes.Objects,
+		critObjs:    critRes.Objects,
+	}, nil
+}
 
-	// Filter backlog items and goals belonging to this plan
-	planBacklogs := filterBacklogsByPlan(backlogRes.Objects, planID)
-	planGoalsSet := resolvePlanGoals(goalRes.Objects, planBacklogs, planID)
-
-	// Map relationships
-	reqsByGoal := mapRequirementsToGoals(reqRes.Objects)
-	backlogsByReq := mapBacklogsToRequirements(planBacklogs)
-	backlogsByGoal := mapBacklogsToGoals(planBacklogs)
-	orphanBacklogs := findOrphanBacklogs(planBacklogs)
-	criteriaByParent := mapCriteriaToParents(planBacklogs, reqRes.Objects, critMap)
-
-	// Construct tree starting from Priority Plan
-	rootNode := &TreeNode{
-		ID:     planID,
-		Type:   objects.KindPriorityPlan,
-		Title:  objects.GetString(planObj, objects.FieldKeyTitle),
-		Status: objects.GetString(planObj, objects.FieldKeyStatus),
+func buildGoalTreeNode(
+	goalID string,
+	goalObj map[string]any,
+	reqsByGoal map[string][]map[string]any,
+	backlogsByReq map[string][]map[string]any,
+	backlogsByGoal map[string][]map[string]any,
+	criteriaByParent map[string][]map[string]any,
+) *TreeNode {
+	goalNode := &TreeNode{
+		ID:     goalID,
+		Type:   objects.KindGoal,
+		Title:  objects.GetString(goalObj, objects.FieldKeyTitle),
+		Status: objects.GetString(goalObj, objects.FieldKeyStatus),
 	}
 
-	// 1. Add Goals to the tree
-	for goalID := range planGoalsSet {
-		goalObj, exists := goalMap[goalID]
-		if !exists {
-			continue
+	for _, reqObj := range reqsByGoal[goalID] {
+		reqID := objects.GetString(reqObj, objects.FieldKeyID)
+		reqNode := &TreeNode{
+			ID:     reqID,
+			Type:   objects.KindRequirement,
+			Title:  objects.GetString(reqObj, objects.FieldKeyTitle),
+			Status: objects.GetString(reqObj, objects.FieldKeyStatus),
 		}
-		goalNode := &TreeNode{
-			ID:     goalID,
-			Type:   objects.KindGoal,
-			Title:  objects.GetString(goalObj, objects.FieldKeyTitle),
-			Status: objects.GetString(goalObj, objects.FieldKeyStatus),
+		for _, bliObj := range backlogsByReq[reqID] {
+			reqNode.Children = append(reqNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
 		}
-
-		// Add Requirements for Goal
-		for _, reqObj := range reqsByGoal[goalID] {
-			reqID := objects.GetString(reqObj, objects.FieldKeyID)
-			reqNode := &TreeNode{
-				ID:     reqID,
-				Type:   objects.KindRequirement,
-				Title:  objects.GetString(reqObj, objects.FieldKeyTitle),
-				Status: objects.GetString(reqObj, objects.FieldKeyStatus),
-			}
-
-			// Add Backlog Items for Requirement
-			for _, bliObj := range backlogsByReq[reqID] {
-				bliID := objects.GetString(bliObj, objects.FieldKeyID)
-				bliNode := &TreeNode{
-					ID:     bliID,
-					Type:   objects.KindBacklogItem,
-					Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-					Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-				}
-				bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-				reqNode.Children = append(reqNode.Children, bliNode)
-			}
-
-			// Add Criteria directly linked to Requirement
-			reqNode.Children = append(reqNode.Children, buildCriteriaNodes(criteriaByParent[reqID])...)
-
-			goalNode.Children = append(goalNode.Children, reqNode)
-		}
-
-		// Add Backlog Items directly linked to Goal
-		for _, bliObj := range backlogsByGoal[goalID] {
-			bliID := objects.GetString(bliObj, objects.FieldKeyID)
-			bliNode := &TreeNode{
-				ID:     bliID,
-				Type:   objects.KindBacklogItem,
-				Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-				Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-			}
-			bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-			goalNode.Children = append(goalNode.Children, bliNode)
-		}
-
-		rootNode.Children = append(rootNode.Children, goalNode)
+		reqNode.Children = append(reqNode.Children, buildCriteriaNodes(criteriaByParent[reqID])...)
+		goalNode.Children = append(goalNode.Children, reqNode)
 	}
 
-	// 2. Add Orphan Backlog Items directly under root
-	for _, bliObj := range orphanBacklogs {
-		bliID := objects.GetString(bliObj, objects.FieldKeyID)
-		bliNode := &TreeNode{
-			ID:     bliID,
-			Type:   objects.KindBacklogItem,
-			Title:  objects.GetString(bliObj, objects.FieldKeyTitle),
-			Status: objects.GetString(bliObj, objects.FieldKeyStatus),
-		}
-		bliNode.Children = buildCriteriaNodes(criteriaByParent[bliID])
-		rootNode.Children = append(rootNode.Children, bliNode)
+	for _, bliObj := range backlogsByGoal[goalID] {
+		goalNode.Children = append(goalNode.Children, buildBacklogTreeNode(bliObj, criteriaByParent))
 	}
 
-	return rootNode, nil
+	return goalNode
+}
+
+func buildBacklogTreeNode(bliObj map[string]any, criteriaByParent map[string][]map[string]any) *TreeNode {
+	bliID := objects.GetString(bliObj, objects.FieldKeyID)
+	return &TreeNode{
+		ID:       bliID,
+		Type:     objects.KindBacklogItem,
+		Title:    objects.GetString(bliObj, objects.FieldKeyTitle),
+		Status:   objects.GetString(bliObj, objects.FieldKeyStatus),
+		Children: buildCriteriaNodes(criteriaByParent[bliID]),
+	}
 }
 
 func resolvePriorityPlan(ctx context.Context, sp workflowStorage, explicit string) (string, error) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	if explicit != "" {
 		obj, err := sp.Read(ctx, secCtx, explicit)

@@ -142,227 +142,25 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	ctx, sp, out := initWhatsNextContext(proc)
 
 	// Strict default hot path: read pre-computed zero-cost projection (<5ms SLA)
-	lite, _ := whatsnext.GetOrRecoverPayload(ctx, sp, projectRoot, whatsnext.DefaultStalenessTolerance)
-
-	// Auto-invalidation check: Inspect candidate plan status in CAS / index.
-	// If cached plan is complete, archived, or no longer exists, automatically trigger sync-sweep.
-	var candidatePlanID string
-	var candidatePlanStatus string
-	explicit := strings.TrimSpace(priFlag)
-	if explicit != emptyValue {
-		candidatePlanID = explicit
-		if lite != nil {
-			if lite.LeadPlan != nil && lite.LeadPlan.ID == explicit {
-				candidatePlanStatus = lite.LeadPlan.Status
-			} else {
-				for _, p := range lite.ActivePlans {
-					if p.ID == explicit {
-						candidatePlanStatus = p.Status
-						break
-					}
-				}
-			}
-		}
-	} else if lite != nil {
-		if lite.LeadPlan != nil && strings.TrimSpace(lite.LeadPlan.ID) != "" {
-			candidatePlanID = lite.LeadPlan.ID
-			candidatePlanStatus = lite.LeadPlan.Status
-		} else if len(lite.ActivePlans) > 0 {
-			candidatePlanID = lite.ActivePlans[0].ID
-			candidatePlanStatus = lite.ActivePlans[0].Status
-		}
+	lite, liteErr := whatsnext.GetOrRecoverPayload(ctx, sp, projectRoot, whatsnext.DefaultStalenessTolerance)
+	if liteErr != nil && proc != nil && proc.Logger() != nil {
+		logging.FluentEvent(proc.Logger()).Debug("Whats-next lite payload recovery fallback").String("error", liteErr.Error()).Log()
 	}
 
-	if candidatePlanID != "" {
-		isStale := whatsnext.IsPlanStatusCompleted(candidatePlanStatus)
-		if !isStale && sp != nil {
-			isStale = whatsnext.IsCachedPlanStale(ctx, sp, &whatsnext.WhatsNextPriorityPlan{
-				ID:     candidatePlanID,
-				Status: candidatePlanStatus,
-			})
-		}
-		if isStale && sp != nil {
-			return runWhatsNextSyncSweep(cmd, args, proc, projectRoot, priFlag, cvsFlag, personaFlag, agentIDFlag, skipMeasure)
-		}
-	} else if lite != nil && (lite.LeadPlan == nil || lite.Stale) && sp != nil {
-		// If cache has no active plans or is stale/recovering, check if plans exist in storage
-		personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
-		columnIDs := planPersonaFilter(ctx, sp, projectRoot, agentIDFlag, personaIDs)
-		_, summ, _ := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, columnIDs)
-		if summ == nil && len(columnIDs) > 0 {
-			_, summ, _ = resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
-		}
-		if summ != nil {
-			return runWhatsNextSyncSweep(cmd, args, proc, projectRoot, priFlag, cvsFlag, personaFlag, agentIDFlag, skipMeasure)
-		}
+	explicit := strings.TrimSpace(priFlag)
+	if shouldSyncSweepFromLite(ctx, sp, projectRoot, explicit, personaFlag, agentIDFlag, lite) {
+		return runWhatsNextSyncSweep(cmd, args, proc, projectRoot, priFlag, cvsFlag, personaFlag, agentIDFlag, skipMeasure)
 	}
 
 	if lite != nil {
-		out.MaterializedViewStale = lite.Stale
-		out.MaterializedViewRecovering = lite.Recovering
-		out.MaterializedViewDegradedReason = lite.DegradedReason
-		out.RunwayDepth = lite.RunwayDepth
-
-		for _, p := range lite.ActivePlans {
-			if strings.TrimSpace(p.Title) == "" || whatsnext.IsPlanStatusCompleted(p.Status) {
-				continue
-			}
-			out.ActivePlans = append(out.ActivePlans, whatsNextPriorityPlan{
-				ID:     p.ID,
-				Title:  p.Title,
-				Status: p.Status,
-			})
-		}
-
-		if explicit != emptyValue {
-			var matched *whatsNextPriorityPlan
-			if lite.LeadPlan != nil && lite.LeadPlan.ID == explicit && strings.TrimSpace(lite.LeadPlan.Title) != "" {
-				matched = &whatsNextPriorityPlan{
-					ID:     lite.LeadPlan.ID,
-					Title:  lite.LeadPlan.Title,
-					Status: lite.LeadPlan.Status,
-				}
-			} else {
-				for _, p := range lite.ActivePlans {
-					if p.ID == explicit && strings.TrimSpace(p.Title) != "" {
-						matched = &whatsNextPriorityPlan{
-							ID:     p.ID,
-							Title:  p.Title,
-							Status: p.Status,
-						}
-						break
-					}
-				}
-			}
-			if matched != nil {
-				out.PriorityPlan = matched
-			} else if sp != nil {
-				_, summ, _ := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
-				if summ != nil {
-					out.PriorityPlan = summ
-				} else {
-					out.PriorityPlan = &whatsNextPriorityPlan{ID: explicit}
-				}
-			} else {
-				out.PriorityPlan = &whatsNextPriorityPlan{ID: explicit}
-			}
-		} else if lite.LeadPlan != nil && strings.TrimSpace(lite.LeadPlan.Title) != "" && !whatsnext.IsPlanStatusCompleted(lite.LeadPlan.Status) {
-			out.PriorityPlan = &whatsNextPriorityPlan{
-				ID:     lite.LeadPlan.ID,
-				Title:  lite.LeadPlan.Title,
-				Status: lite.LeadPlan.Status,
-			}
-		} else if len(out.ActivePlans) > 0 {
-			p := out.ActivePlans[0]
-			out.PriorityPlan = &whatsNextPriorityPlan{
-				ID:     p.ID,
-				Title:  p.Title,
-				Status: p.Status,
-			}
-		} else if sp != nil {
-			personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
-			columnIDs := planPersonaFilter(ctx, sp, projectRoot, agentIDFlag, personaIDs)
-			_, summ, act := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, columnIDs)
-			if summ == nil && len(columnIDs) > 0 {
-				_, summ, act = resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
-			}
-			if summ != nil {
-				out.PriorityPlan = summ
-				out.ActivePlans = act
-			}
-		}
-
-		if out.PriorityPlan == nil && len(lite.Plans) > 0 {
-			leadNode, _ := whatsnext.EvaluatePhiLead(lite.Plans, nil)
-			if leadNode != nil && strings.TrimSpace(leadNode.Title) != "" && !whatsnext.IsPlanStatusCompleted(leadNode.Status) {
-				out.PriorityPlan = &whatsNextPriorityPlan{
-					ID:     leadNode.ID,
-					Title:  leadNode.Title,
-					Status: leadNode.Status,
-				}
-			}
-		}
-
-		if out.PriorityPlan != nil && whatsnext.IsPlanStatusCompleted(out.PriorityPlan.Status) {
-			out.PriorityPlan = nil
-		}
-
-		if out.PriorityPlan != nil {
-			if counts, ok := lite.BacklogCountsByPlan[out.PriorityPlan.ID]; ok && len(counts) > 0 {
-				out.BacklogCountsByStatus = counts
-			} else if sp != nil {
-				out.BacklogCountsByStatus = countBacklogByStatus(ctx, sp, out.PriorityPlan.ID, nil)
-			}
-		}
-		if len(out.BacklogCountsByStatus) == 0 && len(lite.TotalBacklogCounts) > 0 && out.PriorityPlan == nil {
-			out.BacklogCountsByStatus = lite.TotalBacklogCounts
-		}
-		if out.BacklogCountsByStatus == nil {
-			out.BacklogCountsByStatus = map[string]int{}
-		}
-
-		if out.PriorityPlan != nil {
-			if cue, ok := lite.PackagingCuesByPlan[out.PriorityPlan.ID]; ok && cue != "" {
-				out.PackagingCue = cue
-			} else {
-				out.PackagingCue = whatsnext.PriorityPlanPackagingCue(out.PriorityPlan.ID, out.PriorityPlan.Title, out.PriorityPlan.Status, out.BacklogCountsByStatus)
-			}
-			if inst, ok := lite.AgentInstructionsByPlan[out.PriorityPlan.ID]; ok {
-				out.AgentInstruction = inst
-			}
-		}
-		if out.AgentInstruction == "" {
-			totalWork := out.BacklogCountsByStatus["in_progress"] + out.BacklogCountsByStatus["verifying"] + out.BacklogCountsByStatus["planned"] + out.BacklogCountsByStatus["blocked"] + out.BacklogCountsByStatus["validated"] + out.BacklogCountsByStatus["exploring"]
-			if totalWork == 0 && out.BacklogCountsByStatus["completed"] > 0 {
-				out.AgentInstruction = "shutdown"
-			} else if out.BacklogCountsByStatus["in_progress"] > 0 {
-				out.AgentInstruction = "continue"
-			} else if out.BacklogCountsByStatus["verifying"] > 0 {
-				out.AgentInstruction = "execute_tests"
-			} else if totalWork == 0 {
-				out.AgentInstruction = "shutdown"
-			} else {
-				out.AgentInstruction = "continue"
-			}
-		}
-
-		for _, row := range lite.ConvergenceSessions {
-			out.ConvergenceSessionsActive = append(out.ConvergenceSessionsActive, whatsNextCVSRow{
-				ID:           row.ID,
-				Title:        row.Title,
-				CurrentPhase: row.CurrentPhase,
-				Status:       row.Status,
-			})
-		}
+		populateWhatsNextFromLite(ctx, sp, projectRoot, explicit, personaFlag, agentIDFlag, lite, &out)
 	}
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
-
-	var activeTask map[string]any
-	if lite != nil && len(lite.ActiveTasksByAssignee) > 0 {
-		var matchedNode *whatsnext.ActiveTaskNode
-		if secCtx != nil && secCtx.AccountID != "" {
-			matchedNode = lite.ActiveTasksByAssignee[secCtx.AccountID]
-		}
-		if matchedNode == nil {
-			for _, pid := range personaIDs {
-				if node, ok := lite.ActiveTasksByAssignee[pid]; ok {
-					matchedNode = node
-					break
-				}
-			}
-		}
-		if matchedNode != nil {
-			activeTask = map[string]any{
-				objects.FieldKeyID:     matchedNode.ID,
-				objects.FieldKeyStatus: matchedNode.Status,
-				objects.FieldKeyTitle:  matchedNode.Title,
-			}
-		}
-	}
+	activeTask := resolveLiteActiveTask(lite, secCtx, personaIDs)
 
 	if activeTask == nil && secCtx != nil && secCtx.AccountID == objects.DefaultSystemAccountID {
 		out.AgentInstruction = whatsnext.SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
@@ -379,29 +177,263 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, lite)
+	applyLiteMeasureState(projectRoot, strings.TrimSpace(cvsFlag), skipMeasure, &out)
 
-	cvsID := strings.TrimSpace(cvsFlag)
+	return renderWhatsNextOutput(cmd, projectRoot, out)
+}
+
+func resolveLiteCandidatePlan(explicit string, lite *whatsnext.WhatsNextLitePayload) (string, string) {
+	if explicit != emptyValue {
+		if lite == nil {
+			return explicit, ""
+		}
+		if lite.LeadPlan != nil && lite.LeadPlan.ID == explicit {
+			return explicit, lite.LeadPlan.Status
+		}
+		for _, p := range lite.ActivePlans {
+			if p.ID == explicit {
+				return explicit, p.Status
+			}
+		}
+		return explicit, ""
+	}
+	if lite == nil {
+		return "", ""
+	}
+	if lite.LeadPlan != nil && strings.TrimSpace(lite.LeadPlan.ID) != "" {
+		return lite.LeadPlan.ID, lite.LeadPlan.Status
+	}
+	if len(lite.ActivePlans) > 0 {
+		return lite.ActivePlans[0].ID, lite.ActivePlans[0].Status
+	}
+	return "", ""
+}
+
+func shouldSyncSweepFromLite(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, explicit, personaFlag, agentIDFlag string, lite *whatsnext.WhatsNextLitePayload) bool {
+	if sp == nil {
+		return false
+	}
+	candidatePlanID, candidatePlanStatus := resolveLiteCandidatePlan(explicit, lite)
+	if candidatePlanID != "" {
+		if whatsnext.IsPlanStatusCompleted(candidatePlanStatus) {
+			return true
+		}
+		return whatsnext.IsCachedPlanStale(ctx, sp, &whatsnext.WhatsNextPriorityPlan{
+			ID:     candidatePlanID,
+			Status: candidatePlanStatus,
+		})
+	}
+	if lite != nil && (lite.LeadPlan == nil || lite.Stale) {
+		personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
+		columnIDs := planPersonaFilter(ctx, sp, projectRoot, agentIDFlag, personaIDs)
+		_, summ, _ := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, columnIDs)
+		if summ == nil && len(columnIDs) > 0 {
+			_, summ, _ = resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
+		}
+		return summ != nil
+	}
+	return false
+}
+
+func populateWhatsNextFromLite(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, explicit, personaFlag, agentIDFlag string, lite *whatsnext.WhatsNextLitePayload, out *whatsNextOut) {
+	out.MaterializedViewStale = lite.Stale
+	out.MaterializedViewRecovering = lite.Recovering
+	out.MaterializedViewDegradedReason = lite.DegradedReason
+	out.RunwayDepth = lite.RunwayDepth
+
+	for _, p := range lite.ActivePlans {
+		if strings.TrimSpace(p.Title) == "" || whatsnext.IsPlanStatusCompleted(p.Status) {
+			continue
+		}
+		out.ActivePlans = append(out.ActivePlans, whatsNextPriorityPlan{
+			ID:     p.ID,
+			Title:  p.Title,
+			Status: p.Status,
+		})
+	}
+
+	out.PriorityPlan, out.ActivePlans = resolvePriorityPlanFromLite(ctx, sp, projectRoot, explicit, personaFlag, agentIDFlag, lite, out.ActivePlans)
+
+	if out.PriorityPlan == nil && len(lite.Plans) > 0 {
+		if leadNode, ranked := whatsnext.EvaluatePhiLead(lite.Plans, nil); len(ranked) > 0 && leadNode != nil && strings.TrimSpace(leadNode.Title) != "" && !whatsnext.IsPlanStatusCompleted(leadNode.Status) {
+			out.PriorityPlan = &whatsNextPriorityPlan{
+				ID:     leadNode.ID,
+				Title:  leadNode.Title,
+				Status: leadNode.Status,
+			}
+		}
+	}
+
+	if out.PriorityPlan != nil && whatsnext.IsPlanStatusCompleted(out.PriorityPlan.Status) {
+		out.PriorityPlan = nil
+	}
+
+	populateLiteBacklogAndInstruction(ctx, sp, lite, out)
+
+	for _, row := range lite.ConvergenceSessions {
+		out.ConvergenceSessionsActive = append(out.ConvergenceSessionsActive, whatsNextCVSRow{
+			ID:           row.ID,
+			Title:        row.Title,
+			CurrentPhase: row.CurrentPhase,
+			Status:       row.Status,
+		})
+	}
+}
+
+func resolvePriorityPlanFromLite(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, explicit, personaFlag, agentIDFlag string, lite *whatsnext.WhatsNextLitePayload, activePlans []whatsNextPriorityPlan) (*whatsNextPriorityPlan, []whatsNextPriorityPlan) {
+	if explicit != emptyValue {
+		return resolveExplicitPlanFromLite(ctx, sp, explicit, lite), activePlans
+	}
+	if lite.LeadPlan != nil && strings.TrimSpace(lite.LeadPlan.Title) != "" && !whatsnext.IsPlanStatusCompleted(lite.LeadPlan.Status) {
+		return &whatsNextPriorityPlan{
+			ID:     lite.LeadPlan.ID,
+			Title:  lite.LeadPlan.Title,
+			Status: lite.LeadPlan.Status,
+		}, activePlans
+	}
+	if len(activePlans) > 0 {
+		p := activePlans[0]
+		return &whatsNextPriorityPlan{ID: p.ID, Title: p.Title, Status: p.Status}, activePlans
+	}
+	if sp != nil {
+		personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
+		columnIDs := planPersonaFilter(ctx, sp, projectRoot, agentIDFlag, personaIDs)
+		_, summ, act := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, columnIDs)
+		if summ == nil && len(columnIDs) > 0 {
+			_, summ, act = resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
+		}
+		if summ != nil {
+			return summ, act
+		}
+	}
+	return nil, activePlans
+}
+
+func resolveExplicitPlanFromLite(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, lite *whatsnext.WhatsNextLitePayload) *whatsNextPriorityPlan {
+	if lite.LeadPlan != nil && lite.LeadPlan.ID == explicit && strings.TrimSpace(lite.LeadPlan.Title) != "" {
+		return &whatsNextPriorityPlan{
+			ID:     lite.LeadPlan.ID,
+			Title:  lite.LeadPlan.Title,
+			Status: lite.LeadPlan.Status,
+		}
+	}
+	for _, p := range lite.ActivePlans {
+		if p.ID == explicit && strings.TrimSpace(p.Title) != "" {
+			return &whatsNextPriorityPlan{
+				ID:     p.ID,
+				Title:  p.Title,
+				Status: p.Status,
+			}
+		}
+	}
+	if sp != nil {
+		if _, summ, _ := resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil); summ != nil {
+			return summ
+		}
+	}
+	return &whatsNextPriorityPlan{ID: explicit}
+}
+
+func populateLiteBacklogAndInstruction(ctx context.Context, sp storage.ObjectStorageProvider, lite *whatsnext.WhatsNextLitePayload, out *whatsNextOut) {
+	if out.PriorityPlan != nil {
+		if counts, ok := lite.BacklogCountsByPlan[out.PriorityPlan.ID]; ok && len(counts) > 0 {
+			out.BacklogCountsByStatus = counts
+		} else if sp != nil {
+			out.BacklogCountsByStatus = countBacklogByStatus(ctx, sp, out.PriorityPlan.ID, nil)
+		}
+	}
+	if len(out.BacklogCountsByStatus) == 0 && len(lite.TotalBacklogCounts) > 0 && out.PriorityPlan == nil {
+		out.BacklogCountsByStatus = lite.TotalBacklogCounts
+	}
+	if out.BacklogCountsByStatus == nil {
+		out.BacklogCountsByStatus = map[string]int{}
+	}
+
+	if out.PriorityPlan != nil {
+		if cue, ok := lite.PackagingCuesByPlan[out.PriorityPlan.ID]; ok && cue != "" {
+			out.PackagingCue = cue
+		} else {
+			out.PackagingCue = whatsnext.PriorityPlanPackagingCue(out.PriorityPlan.ID, out.PriorityPlan.Title, out.PriorityPlan.Status, out.BacklogCountsByStatus)
+		}
+		if inst, ok := lite.AgentInstructionsByPlan[out.PriorityPlan.ID]; ok {
+			out.AgentInstruction = inst
+		}
+	}
+	if out.AgentInstruction == "" {
+		out.AgentInstruction = deriveAgentInstructionFromCounts(out.BacklogCountsByStatus, "continue")
+	}
+}
+
+func deriveAgentInstructionFromCounts(counts map[string]int, fallback string) string {
+	totalWork := counts["in_progress"] + counts["verifying"] + counts["planned"] + counts["blocked"] + counts["validated"] + counts["exploring"]
+	if totalWork == 0 && counts["completed"] > 0 {
+		return "shutdown"
+	}
+	if counts["in_progress"] > 0 {
+		return "continue"
+	}
+	if counts["verifying"] > 0 {
+		return "execute_tests"
+	}
+	if totalWork == 0 {
+		return "shutdown"
+	}
+	return fallback
+}
+
+func resolveLiteActiveTask(lite *whatsnext.WhatsNextLitePayload, secCtx *pkgctx.SecurityContext, personaIDs []string) map[string]any {
+	if lite == nil || len(lite.ActiveTasksByAssignee) == 0 {
+		return nil
+	}
+	var matchedNode *whatsnext.ActiveTaskNode
+	if secCtx != nil && secCtx.AccountID != "" {
+		matchedNode = lite.ActiveTasksByAssignee[secCtx.AccountID]
+	}
+	if matchedNode == nil {
+		for _, pid := range personaIDs {
+			if node, ok := lite.ActiveTasksByAssignee[pid]; ok {
+				matchedNode = node
+				break
+			}
+		}
+	}
+	if matchedNode == nil {
+		return nil
+	}
+	return map[string]any{
+		objects.FieldKeyID:     matchedNode.ID,
+		objects.FieldKeyStatus: matchedNode.Status,
+		objects.FieldKeyTitle:  matchedNode.Title,
+	}
+}
+
+func applyLiteMeasureState(projectRoot, cvsID string, skipMeasure bool, out *whatsNextOut) {
 	if skipMeasure {
 		out.MeasureCompressed = nil
 		out.MeasureSkipReason = "--skip-measure"
-	} else if cvsID != emptyValue {
-		out.MeasureSessionID = &cvsID
-		raw, err := runSchedulerConvergenceMeasureJSON(projectRoot, cvsID)
-		if err != nil {
-			out.MeasureCompressed = nil
-			out.MeasureError = err.Error()
-		} else {
-			out.MeasureCompressed = compressWhatsNextMeasure(raw)
-		}
-	} else if len(out.ConvergenceSessionsActive) == 0 {
-		out.MeasureCompressed = nil
-		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
-	} else {
-		out.MeasureCompressed = nil
-		out.MeasureSkipReason = "zero-cost hot path (use --session-id or --sync-sweep to measure)"
+		return
 	}
+	if cvsID != emptyValue {
+		out.MeasureSessionID = &cvsID
+		applyWhatsNextMeasureInvocation(projectRoot, cvsID, out)
+		return
+	}
+	out.MeasureCompressed = nil
+	if len(out.ConvergenceSessionsActive) == 0 {
+		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
+		return
+	}
+	out.MeasureSkipReason = "zero-cost hot path (use --session-id or --sync-sweep to measure)"
+}
 
-	return renderWhatsNextOutput(cmd, projectRoot, out)
+func applyWhatsNextMeasureInvocation(projectRoot, cvsID string, out *whatsNextOut) {
+	raw, err := runSchedulerConvergenceMeasureJSON(projectRoot, cvsID)
+	if err != nil {
+		out.MeasureCompressed = nil
+		out.MeasureError = err.Error()
+		return
+	}
+	out.MeasureCompressed = compressWhatsNextMeasure(raw)
 }
 
 func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processor, projectRoot, priFlag, cvsFlag, personaFlag, agentIDFlag string, skipMeasure bool) error {
@@ -422,17 +454,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	if planID != emptyValue {
 		out.BacklogCountsByStatus = countBacklogByStatus(ctx, sp, planID, columnIDs)
-
-		totalWork := out.BacklogCountsByStatus["in_progress"] + out.BacklogCountsByStatus["verifying"] + out.BacklogCountsByStatus["planned"] + out.BacklogCountsByStatus["blocked"] + out.BacklogCountsByStatus["validated"] + out.BacklogCountsByStatus["exploring"]
-		if totalWork == 0 && out.BacklogCountsByStatus["completed"] > 0 {
-			out.AgentInstruction = "shutdown"
-		} else if out.BacklogCountsByStatus["in_progress"] > 0 {
-			out.AgentInstruction = "continue"
-		} else if out.BacklogCountsByStatus["verifying"] > 0 {
-			out.AgentInstruction = "execute_tests"
-		} else if totalWork == 0 {
-			out.AgentInstruction = "shutdown"
-		}
+		out.AgentInstruction = deriveAgentInstructionFromCounts(out.BacklogCountsByStatus, "")
 		if planSumm != nil {
 			out.PackagingCue = whatsnext.PriorityPlanPackagingCue(planSumm.ID, planSumm.Title, planSumm.Status, out.BacklogCountsByStatus)
 		}
@@ -442,115 +464,9 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	rows := listActiveOrPausedConvergenceSessions(ctx, sp)
 	out.ConvergenceSessionsActive = rows
 
-	var taskPrompt string
-	var activeTask map[string]any
-	if secCtx != nil && (len(personaIDs) > 0 || secCtx.AccountID != "") {
-		listRes, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.DefaultQueryFactory.
-			Builder(objects.KindAgentTask).
-			StatusIn(objects.ObjectStatusInProgress, objects.ObjectStatusProposed).
-			Build())
-		if err == nil {
-			var bestProposed map[string]any
-			for _, obj := range listRes.Objects {
-				status := koi.Status(obj)
-				if status != objects.ObjectStatusInProgress && status != objects.ObjectStatusProposed {
-					continue
-				}
-				assignee := koi.GetString(obj, objects.FieldKeyAssigneePersonaRef)
-				matches := false
-				if assignee == secCtx.AccountID && secCtx.AccountID != "" {
-					matches = true
-				} else {
-					for _, pid := range personaIDs {
-						if assignee == pid {
-							matches = true
-							break
-						}
-					}
-				}
-				if !matches {
-					continue
-				}
-				// Prefer in_progress over proposed so READY claims cannot ignore open work.
-				if status == objects.ObjectStatusInProgress {
-					activeTask = obj
-					break
-				}
-				if bestProposed == nil {
-					bestProposed = obj
-				}
-			}
-			if activeTask == nil {
-				activeTask = bestProposed
-			}
-		}
-	}
-
-	if activeTask != nil {
-		planRef := koi.GetString(activeTask, objects.FieldKeyPipelineRef)
-		var planTitle string
-		if planRef != "" {
-			if planObj, err := sp.Read(ctx, secCtx, planRef); err == nil && planObj != nil {
-				planTitle = koi.Title(planObj)
-			}
-		}
-		var stepsStr strings.Builder
-		if steps := koi.GetSlice(activeTask, objects.FieldKeyTaskSteps); steps != nil {
-			for _, stepAny := range steps {
-				if step, ok := stepAny.(map[string]any); ok {
-					title := koi.Title(step)
-					desc := koi.GetString(step, objects.FieldKeyDescription)
-					status := koi.Status(step)
-					cmd := koi.GetString(step, objects.FieldKeyCommand)
-					fmt.Fprintf(&stepsStr, "- **%s** [%s]: %s\n", title, status, desc)
-					if cmd != "" {
-						fmt.Fprintf(&stepsStr, "  Command: `%s`\n", cmd)
-					}
-				}
-			}
-		}
-
-		taskTitle := koi.Title(activeTask)
-		taskDesc := koi.GetString(activeTask, objects.FieldKeyDescription)
-		targetAgent := koi.GetString(activeTask, objects.FieldKeyAssigneePersonaRef)
-
-		var sessionIDStr string
-		if len(rows) > 0 {
-			sessionIDStr = rows[0].ID
-		}
-
-		if agentprompt.IsTaskEnvelope(taskDesc) {
-			taskPrompt = taskDesc
-		} else {
-			taskOpts := agentprompt.TaskPromptOptions{
-				PlanTitle:     planTitle,
-				PlanID:        planRef,
-				SessionID:     sessionIDStr,
-				TargetAgent:   targetAgent,
-				PersonaID:     targetAgent,
-				Capability:    "native_execution",
-				TaskTitle:     taskTitle,
-				TaskContext:   taskDesc,
-				ValidationDSL: stepsStr.String(),
-				IncludeTDD:    true,
-			}
-			if promptData, err := agentprompt.BuildTaskPrompt(ctx, sp, secCtx, projectRoot, taskOpts); err == nil {
-				taskPrompt = promptData
-			}
-		}
-	}
-
-	if taskPrompt != "" {
-		out.AgentInstruction = taskPrompt
-	} else if secCtx != nil && secCtx.AccountID == objects.DefaultSystemAccountID {
-		out.AgentInstruction = whatsnext.SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
-	} else if out.AgentInstruction == "continue" || out.AgentInstruction == "" {
-		if promptData, err := agentprompt.BuildOnboardingPrompt(ctx, sp, 3000); err == nil {
-			out.AgentInstruction = promptData
-		} else {
-			out.AgentInstruction = "continue" // fallback
-		}
-	}
+	activeTask := findActiveAgentTaskForSyncSweep(ctx, sp, secCtx, personaIDs)
+	taskPrompt := buildSyncSweepTaskPrompt(ctx, sp, secCtx, projectRoot, activeTask, rows)
+	resolveSyncSweepInstruction(ctx, sp, secCtx, projectRoot, taskPrompt, &out)
 
 	if out.AgentInstruction == "cap_stage_metrics" {
 		ev := logging.FluentEvent(proc.Logger()).Info("Executing CAP stage: metrics").
@@ -571,25 +487,9 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	} else {
 		out.MeasureSessionID = nil
 	}
-
-	if skipMeasure {
-		out.MeasureCompressed = nil
-		out.MeasureSkipReason = "--skip-measure"
-	} else if cvsID == emptyValue {
-		out.MeasureCompressed = nil
-		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
-	} else {
-		raw, err := runSchedulerConvergenceMeasureJSON(projectRoot, cvsID)
-		if err != nil {
-			out.MeasureCompressed = nil
-			out.MeasureError = err.Error()
-		} else {
-			out.MeasureCompressed = compressWhatsNextMeasure(raw)
-		}
-	}
+	applySyncSweepMeasureState(projectRoot, cvsID, skipMeasure, &out)
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
-
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
@@ -600,116 +500,182 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, nil)
 
 	// Materialized View: Synchronously rebuild and persist zero-cost projection
-	rebuildView := whatsnext.NewWhatsNextMaterializedView(projectRoot)
-	if err := rebuildView.ScanFromStorageWithSecurity(ctx, sp, secCtx); err == nil {
-		_ = rebuildView.SaveToLiteFile()
-		out.MaterializedViewStale = false
-		out.MaterializedViewRecovering = false
-		out.MaterializedViewDegradedReason = ""
-	} else if lite, _ := whatsnext.GetOrRecoverPayload(ctx, sp, projectRoot, whatsnext.DefaultStalenessTolerance); lite != nil {
-		out.MaterializedViewStale = lite.Stale
-		out.MaterializedViewRecovering = lite.Recovering
-		out.MaterializedViewDegradedReason = lite.DegradedReason
-	}
+	syncWhatsNextMaterializedView(ctx, sp, secCtx, proc, projectRoot, &out)
 
 	return renderWhatsNextOutput(cmd, projectRoot, out)
 }
 
+func findActiveAgentTaskForSyncSweep(ctx context.Context, sp workflowStorage, secCtx *pkgctx.SecurityContext, personaIDs []string) map[string]any {
+	if secCtx == nil || (len(personaIDs) == 0 && secCtx.AccountID == "") {
+		return nil
+	}
+	listRes, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.DefaultQueryFactory.
+		Builder(objects.KindAgentTask).
+		StatusIn(objects.ObjectStatusInProgress, objects.ObjectStatusProposed).
+		Build())
+	if err != nil {
+		return nil
+	}
+
+	var bestProposed map[string]any
+	for _, obj := range listRes.Objects {
+		status := koi.Status(obj)
+		if status != objects.ObjectStatusInProgress && status != objects.ObjectStatusProposed {
+			continue
+		}
+		if !agentTaskMatchesAssignee(obj, secCtx.AccountID, personaIDs) {
+			continue
+		}
+		// Prefer in_progress over proposed so READY claims cannot ignore open work.
+		if status == objects.ObjectStatusInProgress {
+			return obj
+		}
+		if bestProposed == nil {
+			bestProposed = obj
+		}
+	}
+	return bestProposed
+}
+
+func agentTaskMatchesAssignee(obj map[string]any, accountID string, personaIDs []string) bool {
+	assignee := koi.GetString(obj, objects.FieldKeyAssigneePersonaRef)
+	if assignee == accountID && accountID != "" {
+		return true
+	}
+	for _, pid := range personaIDs {
+		if assignee == pid {
+			return true
+		}
+	}
+	return false
+}
+
+func buildSyncSweepTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot string, activeTask map[string]any, rows []whatsNextCVSRow) string {
+	if activeTask == nil {
+		return ""
+	}
+	taskDesc := koi.GetString(activeTask, objects.FieldKeyDescription)
+	if agentprompt.IsTaskEnvelope(taskDesc) {
+		return taskDesc
+	}
+
+	planRef := koi.GetString(activeTask, objects.FieldKeyPipelineRef)
+	var planTitle string
+	if planRef != "" {
+		if planObj, err := sp.Read(ctx, secCtx, planRef); err == nil && planObj != nil {
+			planTitle = koi.Title(planObj)
+		}
+	}
+
+	var stepsStr strings.Builder
+	if steps := koi.GetSlice(activeTask, objects.FieldKeyTaskSteps); steps != nil {
+		for _, stepAny := range steps {
+			if step, ok := stepAny.(map[string]any); ok {
+				title := koi.Title(step)
+				desc := koi.GetString(step, objects.FieldKeyDescription)
+				status := koi.Status(step)
+				stepCmd := koi.GetString(step, objects.FieldKeyCommand)
+				fmt.Fprintf(&stepsStr, "- **%s** [%s]: %s\n", title, status, desc)
+				if stepCmd != "" {
+					fmt.Fprintf(&stepsStr, "  Command: `%s`\n", stepCmd)
+				}
+			}
+		}
+	}
+
+	var sessionIDStr string
+	if len(rows) > 0 {
+		sessionIDStr = rows[0].ID
+	}
+	targetAgent := koi.GetString(activeTask, objects.FieldKeyAssigneePersonaRef)
+	taskOpts := agentprompt.TaskPromptOptions{
+		PlanTitle:     planTitle,
+		PlanID:        planRef,
+		SessionID:     sessionIDStr,
+		TargetAgent:   targetAgent,
+		PersonaID:     targetAgent,
+		Capability:    "native_execution",
+		TaskTitle:     koi.Title(activeTask),
+		TaskContext:   taskDesc,
+		ValidationDSL: stepsStr.String(),
+		IncludeTDD:    true,
+	}
+	if promptData, err := agentprompt.BuildTaskPrompt(ctx, sp, secCtx, projectRoot, taskOpts); err == nil {
+		return promptData
+	}
+	return ""
+}
+
+func resolveSyncSweepInstruction(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot, taskPrompt string, out *whatsNextOut) {
+	if taskPrompt != "" {
+		out.AgentInstruction = taskPrompt
+		return
+	}
+	if secCtx != nil && secCtx.AccountID == objects.DefaultSystemAccountID {
+		out.AgentInstruction = whatsnext.SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
+		return
+	}
+	if out.AgentInstruction == "continue" || out.AgentInstruction == "" {
+		if promptData, err := agentprompt.BuildOnboardingPrompt(ctx, sp, 3000); err == nil {
+			out.AgentInstruction = promptData
+		} else {
+			out.AgentInstruction = "continue" // fallback
+		}
+	}
+}
+
+func applySyncSweepMeasureState(projectRoot, cvsID string, skipMeasure bool, out *whatsNextOut) {
+	if skipMeasure {
+		out.MeasureCompressed = nil
+		out.MeasureSkipReason = "--skip-measure"
+		return
+	}
+	if cvsID == emptyValue {
+		out.MeasureCompressed = nil
+		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
+		return
+	}
+	applyWhatsNextMeasureInvocation(projectRoot, cvsID, out)
+}
+
+func syncWhatsNextMaterializedView(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, proc *cli.Processor, projectRoot string, out *whatsNextOut) {
+	rebuildView := whatsnext.NewWhatsNextMaterializedView(projectRoot)
+	if err := rebuildView.ScanFromStorageWithSecurity(ctx, sp, secCtx); err == nil {
+		if saveErr := rebuildView.SaveToLiteFile(); saveErr != nil && proc != nil && proc.Logger() != nil {
+			logging.FluentEvent(proc.Logger()).Warn("Failed to save refreshed whats-next lite file").String("error", saveErr.Error()).Log()
+		}
+		out.MaterializedViewStale = false
+		out.MaterializedViewRecovering = false
+		out.MaterializedViewDegradedReason = ""
+		return
+	}
+
+	lite, recErr := whatsnext.GetOrRecoverPayload(ctx, sp, projectRoot, whatsnext.DefaultStalenessTolerance)
+	if recErr != nil && proc != nil && proc.Logger() != nil {
+		logging.FluentEvent(proc.Logger()).Debug("Failed to recover whats-next lite payload").String("error", recErr.Error()).Log()
+	}
+	if lite != nil {
+		out.MaterializedViewStale = lite.Stale
+		out.MaterializedViewRecovering = lite.Recovering
+		out.MaterializedViewDegradedReason = lite.DegradedReason
+	}
+}
+
 func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, explicit string, personaIDs []string) (planID string, summ *whatsNextPriorityPlan, activePlans []whatsNextPriorityPlan) {
-	secCtx, storageCtx := resolveWorkflowContexts(ctx)
+	secCtx := pkgctx.GetSecurityContext(ctx)
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
 
 	// 1. Explicit plan request always wins — no work check needed.
 	if explicit != emptyValue {
-		obj, err := sp.Read(ctx, secCtx, explicit)
-		if err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-			pID, pSumm := summarizePriorityPlan(obj)
+		if pID, pSumm, found := lookupExplicitWhatsNextPlan(ctx, sp, secCtx, explicit, personaIDs); found {
 			return pID, pSumm, nil
-		}
-		res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-			ById(objects.KindPriorityPlan, explicit).
-			Limit(1).
-			IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-			Build())
-		if lerr != nil || len(res.Objects) == 0 {
-			res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-				ById(objects.KindStrategicPlan, explicit).
-				Limit(1).
-				IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-				Build())
-		}
-		if lerr == nil && len(res.Objects) > 0 {
-			if hasPersonaMatch(res.Objects[0], personaIDs) {
-				pID, pSumm := summarizePriorityPlan(res.Objects[0])
-				return pID, pSumm, nil
-			}
 		}
 	}
 
 	// 2. Collect all candidate plans (execution + grooming next-columns).
-	// Must stay in sync with pkg/workflow/whatsnext (PlanWhatsNextCandidateStatuses).
-	var candidates []map[string]any
-	for _, st := range objects.PlanWhatsNextCandidateStatuses() {
-		for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
-			res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-				ByStatus(kind, st).
-				IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-				Build())
-			if err == nil {
-				for _, obj := range res.Objects {
-					if hasPersonaMatch(obj, personaIDs) {
-						candidates = append(candidates, obj)
-					}
-				}
-			}
-		}
-	}
-
-	hasNonStarter := explicit == emptyValue && whatsnext.HasNonStarterStrategicObjects(ctx, sp)
-	filterStarter := func(items []map[string]any) []map[string]any {
-		if explicit != emptyValue {
-			return items
-		}
-		if !hasNonStarter {
-			for _, obj := range items {
-				if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
-					hasNonStarter = true
-					break
-				}
-			}
-		}
-		if !hasNonStarter {
-			return items
-		}
-		realOnly := make([]map[string]any, 0, len(items))
-		for _, obj := range items {
-			if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
-				realOnly = append(realOnly, obj)
-			}
-		}
-		return realOnly
-	}
-	candidates = filterStarter(candidates)
-
-	// Also try a broad list in case status filtering missed some (excluding terminal/archived)
-	if len(candidates) == 0 {
-		for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
-			res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
-				Builder(kind).
-				StatusNotIn(objects.ObjectStatusComplete, objects.ObjectStatusArchived, "cancelled").
-				IncludeFields(objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs).
-				Build())
-			if err == nil {
-				for _, obj := range res.Objects {
-					st := strings.ToLower(strings.TrimSpace(koi.Status(obj)))
-					if (objects.PlanStatusEligibleForWhatsNext(objects.KindPriorityPlan, st) || st == objects.ObjectStatusPlanned || st == objects.ObjectStatusOriginated || st == "draft" || st == "proposed") && hasPersonaMatch(obj, personaIDs) {
-						candidates = append(candidates, obj)
-					}
-				}
-			}
-		}
-		candidates = filterStarter(candidates)
-	}
-
+	candidates := collectWhatsNextPlanCandidates(ctx, sp, secCtx, explicit, personaIDs)
 	if len(candidates) == 0 {
 		if len(personaIDs) > 0 {
 			return resolvePriorityPlanForWhatsNext(ctx, sp, explicit, nil)
@@ -718,10 +684,109 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, ex
 	}
 
 	candidates = preferSeatedPlansWithOpenWork(ctx, sp, candidates, personaIDs)
+	return selectBestWhatsNextPlan(ctx, sp, candidates, personaIDs)
+}
 
-	// 4. Score: in_progress ≫ active ≫ paused; open (non-terminal) BLIs; lower active_order wins.
+func lookupExplicitWhatsNextPlan(ctx context.Context, sp workflowStorage, secCtx *pkgctx.SecurityContext, explicit string, personaIDs []string) (string, *whatsNextPriorityPlan, bool) {
+	if obj, err := sp.Read(ctx, secCtx, explicit); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+		pID, pSumm := summarizePriorityPlan(obj)
+		return pID, pSumm, true
+	}
+	storageCtx := pkgctx.GetStorageContext()
+	fields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs}
+	res, lerr := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+		ById(objects.KindPriorityPlan, explicit).
+		Limit(1).
+		IncludeFields(fields...).
+		Build())
+	if lerr != nil || len(res.Objects) == 0 {
+		res, lerr = sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+			ById(objects.KindStrategicPlan, explicit).
+			Limit(1).
+			IncludeFields(fields...).
+			Build())
+	}
+	if lerr == nil && len(res.Objects) > 0 && hasPersonaMatch(res.Objects[0], personaIDs) {
+		pID, pSumm := summarizePriorityPlan(res.Objects[0])
+		return pID, pSumm, true
+	}
+	return "", nil, false
+}
+
+func collectWhatsNextPlanCandidates(ctx context.Context, sp workflowStorage, secCtx *pkgctx.SecurityContext, explicit string, personaIDs []string) []map[string]any {
+	storageCtx := pkgctx.GetStorageContext()
+	fields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyActiveOrder, objects.FieldKeyPersonaRefs}
+	var candidates []map[string]any
+	for _, st := range objects.PlanWhatsNextCandidateStatuses() {
+		for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
+			res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+				ByStatus(kind, st).
+				IncludeFields(fields...).
+				Build())
+			if err != nil {
+				continue
+			}
+			for _, obj := range res.Objects {
+				if hasPersonaMatch(obj, personaIDs) {
+					candidates = append(candidates, obj)
+				}
+			}
+		}
+	}
+	candidates = filterStarterWhatsNextCandidates(ctx, sp, explicit, candidates)
+	if len(candidates) > 0 {
+		return candidates
+	}
+
+	// Fallback broad list in case status filtering missed some (excluding terminal/archived)
+	for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
+		res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+			Builder(kind).
+			StatusNotIn(objects.ObjectStatusComplete, objects.ObjectStatusArchived, "cancelled").
+			IncludeFields(fields...).
+			Build())
+		if err != nil {
+			continue
+		}
+		for _, obj := range res.Objects {
+			st := strings.ToLower(strings.TrimSpace(koi.Status(obj)))
+			if (objects.PlanStatusEligibleForWhatsNext(objects.KindPriorityPlan, st) || st == objects.ObjectStatusPlanned || st == objects.ObjectStatusOriginated || st == "draft" || st == "proposed") && hasPersonaMatch(obj, personaIDs) {
+				candidates = append(candidates, obj)
+			}
+		}
+	}
+	return filterStarterWhatsNextCandidates(ctx, sp, explicit, candidates)
+}
+
+func filterStarterWhatsNextCandidates(ctx context.Context, sp workflowStorage, explicit string, items []map[string]any) []map[string]any {
+	if explicit != emptyValue {
+		return items
+	}
+	hasNonStarter := whatsnext.HasNonStarterStrategicObjects(ctx, sp)
+	if !hasNonStarter {
+		for _, obj := range items {
+			if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
+				hasNonStarter = true
+				break
+			}
+		}
+	}
+	if !hasNonStarter {
+		return items
+	}
+	realOnly := make([]map[string]any, 0, len(items))
+	for _, obj := range items {
+		if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
+			realOnly = append(realOnly, obj)
+		}
+	}
+	return realOnly
+}
+
+func selectBestWhatsNextPlan(ctx context.Context, sp workflowStorage, candidates []map[string]any, personaIDs []string) (string, *whatsNextPriorityPlan, []whatsNextPriorityPlan) {
 	var bestPlan map[string]any
 	bestScore := -1
+	var activePlans []whatsNextPriorityPlan
 
 	for _, obj := range candidates {
 		id := koi.ID(obj)
