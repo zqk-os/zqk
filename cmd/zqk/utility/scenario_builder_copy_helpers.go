@@ -27,14 +27,33 @@ func validateCopyConfig(config *ScenarioCopyConfig) error {
 	return nil
 }
 
-// setupCopyContext sets up storage and ID validator for copying
-func setupCopyContext(ctx context.Context, config *ScenarioCopyConfig, logger *logging.EventLogger) (*CopyContext, error) {
-	// Create storage for source project
-	sourceStorageFactory, err := storage.NewStorageFactory(ctx, config.SourceProjectRoot)
+// defaultSourceStorageFactoryProvider constructs a StorageFactory for source project reads.
+// Injectable for tests and DI wiring.
+var defaultSourceStorageFactoryProvider = storage.NewStorageFactory
+
+func openSourceStorage(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
+	sourceStorageFactory, err := defaultSourceStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to create source storage factory").Wrap(err)
 	}
-	sourceStorage := sourceStorageFactory.GetStorage()
+	return sourceStorageFactory.GetStorage(), nil
+}
+
+func marshalObjectSHA256(obj map[string]any) string {
+	data, err := yaml.Marshal(obj)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return storage.CalculateSHA256Hash(data)
+}
+
+// setupCopyContext sets up storage and ID validator for copying
+func setupCopyContext(ctx context.Context, config *ScenarioCopyConfig, logger *logging.EventLogger) (*CopyContext, error) {
+	// Create storage for source project
+	sourceStorage, err := openSourceStorage(ctx, config.SourceProjectRoot)
+	if err != nil {
+		return nil, err
+	}
 
 	// Get ID validator for ID remapping
 	idValidator := validation.GetIDValidator()
@@ -148,12 +167,10 @@ func processObjectForCopy(ctx context.Context, sb *ScenarioBuilder, obj map[stri
 	filteredObj := sb.filterPIIAndApplyOverrides(obj, kind, spec, config)
 
 	// Calculate hash of original object (before overrides) for mapping
-	originalData, _ := yaml.Marshal(obj) //nolint:errcheck // Marshal error would result in empty hash, acceptable for comparison
-	originalHash := storage.CalculateSHA256Hash(originalData)
+	originalHash := marshalObjectSHA256(obj)
 
 	// Calculate hash of filtered object (after overrides) for mapping
-	filteredData, _ := yaml.Marshal(filteredObj) //nolint:errcheck // Marshal error would result in empty hash, acceptable for comparison
-	newHash := storage.CalculateSHA256Hash(filteredData)
+	newHash := marshalObjectSHA256(filteredObj)
 
 	// Store hash mapping (original -> new)
 	if config.HashMappings == nil {
@@ -191,7 +208,7 @@ func copySingleObject(ctx context.Context, sb *ScenarioBuilder, copyCtx *CopyCon
 	// Read object from source
 	obj, err := readObjectFromSource(ctx, copyCtx.SourceStorage, objectID, sb.logger)
 	if err != nil {
-		return nil //nolint:nilerr // already logged warning, continue with next object
+		return err
 	}
 
 	// Verify hash and handle changes

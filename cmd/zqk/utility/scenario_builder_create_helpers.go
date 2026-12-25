@@ -7,6 +7,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -28,7 +29,7 @@ func (sb *ScenarioBuilder) findExistingScenarioByIDOrName(ctx context.Context, s
 	}
 
 	// Otherwise, search by title
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind: objects.KindScenario,
 		Filters: map[string]any{
@@ -50,7 +51,10 @@ func (sb *ScenarioBuilder) findExistingScenarioByIDOrName(ctx context.Context, s
 // getInitialStatusForScenario gets the initial status for a scenario
 func getInitialStatusForScenario() string {
 	lifecycleLoader := objects.GetGlobalLifecycleLoader()
-	lifecycle, _ := lifecycleLoader.LoadLifecycle(scenarioBuilderKindScenario) //nolint:errcheck // optional lifecycle load; falls back to proposed status
+	lifecycle, err := lifecycleLoader.LoadLifecycle(scenarioBuilderKindScenario)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	initialStatus := scenarioBuilderStatusProposed
 	if lifecycle != nil && len(lifecycle.Statuses) > 0 {
 		for _, status := range lifecycle.Statuses {
@@ -112,7 +116,7 @@ func (sb *ScenarioBuilder) createNewScenario(ctx context.Context, scenarioName, 
 
 	// Get the auto-generated ID from the created object
 	createdID := "auto-generated"
-	if id, ok := scenarioObj[objects.FieldKeyID].(string); ok && id != emptyValue {
+	if id := objects.GetString(scenarioObj, objects.FieldKeyID); id != emptyValue {
 		createdID = id
 	} else {
 		// Try to read it back to get the generated ID

@@ -119,21 +119,22 @@ func (s *ScenarioBuilderEventSubscriber) HandleEvent(event *coordination.Operati
 	// Log events based on status
 	switch event.Status {
 	case scenarioBuilderStatusProgress:
-		if kind != emptyValue && count > 0 {
+		switch {
+		case kind != emptyValue && count > 0:
 			logging.Fluent(s.logger).Info(fmt.Sprintf("Creating %d %s objects...", count, kind)).
 				String("operation_type", event.OperationType).
 				String("status", event.Status).
 				Kind(kind).
 				Count(count).
 				Log()
-		} else if message != emptyValue {
+		case message != emptyValue:
 			// Always log progress messages (they're important for user feedback)
 			// Use logger.Info which respects the logging level from the profile
 			logging.Fluent(s.logger).Info(message).
 				String("operation_type", event.OperationType).
 				String("status", event.Status).
 				Log()
-		} else {
+		default:
 			// Fallback: log something even if message is empty
 			logging.Fluent(s.logger).Info(fmt.Sprintf("Scenario builder progress: %s", event.Status)).
 				String("operation_type", event.OperationType).

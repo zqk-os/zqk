@@ -25,30 +25,28 @@ func (sb *ScenarioBuilder) WithDefaultCount(count int) *ScenarioBuilder {
 	return sb
 }
 
+func clampDiversityLevel(level int) int {
+	if level < 1 {
+		return 1
+	}
+	if level > 10 {
+		return 10
+	}
+	return level
+}
+
 // WithDiversity sets the diversity level for a specific kind
 func (sb *ScenarioBuilder) WithDiversity(kind string, level int) *ScenarioBuilder {
 	if sb.config.Diversity == nil {
 		sb.config.Diversity = make(map[string]int)
 	}
-	if level < 1 {
-		level = 1
-	}
-	if level > 10 {
-		level = 10
-	}
-	sb.config.Diversity[kind] = level
+	sb.config.Diversity[kind] = clampDiversityLevel(level)
 	return sb
 }
 
 // WithDefaultDiversity sets the default diversity level
 func (sb *ScenarioBuilder) WithDefaultDiversity(level int) *ScenarioBuilder {
-	if level < 1 {
-		level = 1
-	}
-	if level > 10 {
-		level = 10
-	}
-	sb.config.DefaultDiversity = level
+	sb.config.DefaultDiversity = clampDiversityLevel(level)
 	return sb
 }
 
