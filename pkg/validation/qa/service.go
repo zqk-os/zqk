@@ -262,9 +262,9 @@ func (s *AuditorService) verifyBacklogTraceability(ctx context.Context, logger *
 }
 
 func (s *AuditorService) runStructuralASTAudit(ctx context.Context, logger *logging.EventLogger, id, kind string, obj map[string]any, artifactPaths []string) bool {
+	root := s.projectRoot()
 	var scoper *changeScoper
 	if IsDeliverableBearingKind(kind) {
-		root := s.projectRoot()
 		scoper = newChangeScoper(ctx, s.astAuditor, gitChangeBaselineReader{root: root}, root, ExtractArtifactList(obj[objects.FieldKeyCommitHashes]))
 	}
 	var astViolations []Violation
@@ -281,7 +281,7 @@ func (s *AuditorService) runStructuralASTAudit(ctx context.Context, logger *logg
 		}
 		var blocking []Violation
 		for _, v := range violations {
-			if v.Severity == "high" || v.Severity == "medium" {
+			if isBlockingASTSeverity(v.Severity) {
 				blocking = append(blocking, v)
 			}
 		}
@@ -290,15 +290,116 @@ func (s *AuditorService) runStructuralASTAudit(ctx context.Context, logger *logg
 	if len(astViolations) == 0 {
 		return true
 	}
-	reason := fmt.Sprintf(LogFmtAuditorASTViolation, len(astViolations))
-	v := astViolations[0]
-	g := s.engine.Recommend(v.Type, fmt.Sprintf("%s:%d:%d - %s", v.Pos.Filename, v.Pos.Line, v.Pos.Column, v.Message))
-	logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorGuidance, g.Summary)).Log()
-	for _, step := range g.Steps {
-		logging.FluentEvent(logger).Info(fmt.Sprintf("   - %s\n", step)).Log()
+	reason := formatASTViolationDisparityReason(root, astViolations)
+	if s.engine != nil {
+		v := astViolations[0]
+		g := s.engine.Recommend(v.Type, fmt.Sprintf("%s:%d:%d - %s", v.Pos.Filename, v.Pos.Line, v.Pos.Column, v.Message))
+		logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorGuidance, g.Summary)).Log()
+		for _, step := range g.Steps {
+			logging.FluentEvent(logger).Info(fmt.Sprintf("   - %s\n", step)).Log()
+		}
 	}
 	s.emitDisparity(ctx, logger, LogFmtAuditorASTDisparity, id, reason)
 	return false
+}
+
+func isBlockingASTSeverity(severity string) bool {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "high", "medium", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatASTViolationDisparityReason(projectRoot string, violations []Violation) string {
+	if len(violations) == 0 {
+		return fmt.Sprintf(LogFmtAuditorASTViolation, 0)
+	}
+	base := strings.TrimSuffix(fmt.Sprintf(LogFmtAuditorASTViolation, len(violations)), ".")
+	detail := formatASTViolationDetail(projectRoot, violations[0])
+	reason := fmt.Sprintf(LogFmtAuditorASTViolation, len(violations))
+	if detail != "" {
+		reason = base + astDisparitySeparator + detail
+	}
+	if len(violations) > 1 {
+		reason += fmt.Sprintf(astDisparityMoreFmt, len(violations)-1)
+	}
+	return reason
+}
+
+func formatASTViolationDetail(projectRoot string, v Violation) string {
+	loc := formatASTViolationLocation(projectRoot, v.Pos.Filename, v.Pos.Line)
+	vType := strings.TrimSpace(v.Type)
+	var headerParts []string
+	if loc != "" {
+		headerParts = append(headerParts, loc)
+	}
+	if vType != "" {
+		headerParts = append(headerParts, "["+vType+"]")
+	}
+	header := strings.Join(headerParts, " ")
+	msg := sanitizeASTDisparityMessage(v.Message, maxASTDisparityMessageRunes)
+	switch {
+	case header != "" && msg != "":
+		return header + ": " + msg
+	case header != "":
+		return header
+	default:
+		return msg
+	}
+}
+
+func formatASTViolationLocation(projectRoot, filePath string, line int) string {
+	rel := formatASTViolationPath(projectRoot, filePath)
+	switch {
+	case rel != "" && line > 0:
+		return fmt.Sprintf("%s:%d", rel, line)
+	case rel != "":
+		return rel
+	case line > 0:
+		return fmt.Sprintf("L%d", line)
+	default:
+		return ""
+	}
+}
+
+func formatASTViolationPath(projectRoot, filePath string) string {
+	trimmed := strings.TrimSpace(filePath)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(trimmed)
+	root := strings.TrimSpace(projectRoot)
+	if root == "" || !filepath.IsAbs(cleaned) {
+		return filepath.ToSlash(cleaned)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return filepath.ToSlash(cleaned)
+	}
+	rel, err := filepath.Rel(absRoot, cleaned)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(cleaned)
+	}
+	return filepath.ToSlash(rel)
+}
+
+func sanitizeASTDisparityMessage(message string, maxRunes int) string {
+	singleLine := strings.Join(strings.Fields(message), " ")
+	if maxRunes <= 0 {
+		return singleLine
+	}
+	runes := []rune(singleLine)
+	if len(runes) <= maxRunes {
+		return singleLine
+	}
+	ellipsisLen := len([]rune(astDisparityEllipsis))
+	if maxRunes <= ellipsisLen {
+		return string(runes[:maxRunes])
+	}
+	prefix := strings.TrimRight(string(runes[:maxRunes-ellipsisLen]), " ")
+	return prefix + astDisparityEllipsis
 }
 
 func (s *AuditorService) verifyContentSignals(ctx context.Context, logger *logging.EventLogger, id string, obj map[string]any) bool {

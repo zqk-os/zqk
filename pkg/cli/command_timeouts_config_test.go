@@ -252,6 +252,35 @@ func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
 	}
 }
 
+func writeShippedCommandTimeoutsProject(t *testing.T) string {
+	t.Helper()
+	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
+	if err != nil {
+		t.Fatalf("read shipped command_timeouts.yaml: %v", err)
+	}
+	tmpRoot := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ConfigDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir config: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(tmpRoot, paths.ConfigDir, paths.CommandTimeoutsConfigFile), shippedRaw, paths.FilePerm644); err != nil {
+		t.Fatalf("write command_timeouts.yaml: %v", err)
+	}
+	return tmpRoot
+}
+
+func newShippedCommandTimeoutsHook(t *testing.T, projectRoot string) *TimeoutHook {
+	t.Helper()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", projectRoot)
+	hook := NewTimeoutHook()
+	hook.SetEnabled(true)
+	hook.SetMaxTimeout(30 * time.Minute)
+	return hook
+}
+
 func TestCommandTimeouts_planPruneHonorsExplicitTimeoutExemption(t *testing.T) {
 	cfg := loadShippedCommandTimeouts(t)
 
@@ -277,26 +306,8 @@ func TestCommandTimeouts_planPruneHonorsExplicitTimeoutExemption(t *testing.T) {
 
 	// Verify TimeoutHook enforces child_max_timeout_exempt_if_explicit for both
 	// shipped config/command_timeouts.yaml and built-in fallback (consumer repos).
-	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
-	if err != nil {
-		t.Fatalf("read shipped command_timeouts.yaml: %v", err)
-	}
-	tmpWithCfg := t.TempDir()
-	if err := fileutil.MkdirAll(filepath.Join(tmpWithCfg, paths.ProjectDataDir), paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir .zqk: %v", err)
-	}
-	if err := fileutil.MkdirAll(filepath.Join(tmpWithCfg, paths.ConfigDir), paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir config: %v", err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(tmpWithCfg, paths.ConfigDir, paths.CommandTimeoutsConfigFile), shippedRaw, paths.FilePerm644); err != nil {
-		t.Fatalf("write command_timeouts.yaml: %v", err)
-	}
-
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpWithCfg)
-	hook := NewTimeoutHook()
-	hook.SetEnabled(true)
-	hook.SetMaxTimeout(30 * time.Minute)
+	tmpWithCfg := writeShippedCommandTimeoutsProject(t)
+	hook := newShippedCommandTimeoutsHook(t, tmpWithCfg)
 	norm := hook.normalizeCommand("zqk", []string{"plan", "prune", "--base", "origin/main"})
 
 	if hook.isChildMaxTimeoutExempt(norm, false) {
@@ -347,26 +358,8 @@ func TestCommandTimeouts_objectReadCommandsHaveExplicit60sBudgets(t *testing.T) 
 	}
 
 	// Operational proof: fast metrics baseline does not clamp object read commands to the 10s floor.
-	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
-	if err != nil {
-		t.Fatalf("read shipped command_timeouts.yaml: %v", err)
-	}
-	tmpRoot := t.TempDir()
-	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ProjectDataDir), paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir .zqk: %v", err)
-	}
-	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ConfigDir), paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir config: %v", err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(tmpRoot, paths.ConfigDir, paths.CommandTimeoutsConfigFile), shippedRaw, paths.FilePerm644); err != nil {
-		t.Fatalf("write command_timeouts.yaml: %v", err)
-	}
-
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", tmpRoot)
-	hook := NewTimeoutHook()
-	hook.SetEnabled(true)
-	hook.SetMaxTimeout(30 * time.Minute)
+	tmpRoot := writeShippedCommandTimeoutsProject(t)
+	hook := newShippedCommandTimeoutsHook(t, tmpRoot)
 	metricsMap := make(map[string]*CommandMetrics, len(cases))
 	for _, tc := range cases {
 		norm := hook.normalizeCommand("zqk", tc.args)

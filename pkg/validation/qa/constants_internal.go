@@ -23,4 +23,8 @@ const (
 	ReasonMissingArtifacts           = "Missing required deliverable artifacts"
 	ReasonMissingCriteria            = "Missing required verification criteria"
 	ReasonMissingTestProof           = "Missing verified passing test case proof"
+	maxASTDisparityMessageRunes      = 240
+	astDisparityEllipsis             = "..."
+	astDisparitySeparator            = " — "
+	astDisparityMoreFmt              = " (+%d more)"
 )
