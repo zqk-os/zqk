@@ -40,6 +40,16 @@ type Sorter interface {
 	Sort(entries []*CallbackEntry) []*CallbackEntry
 }
 
+func comparePriorityDesc(a, b *CallbackEntry) int {
+	if a.Priority > b.Priority {
+		return -1
+	}
+	if a.Priority < b.Priority {
+		return 1
+	}
+	return 0
+}
+
 // TimestampSorter sorts entries by timestamp (oldest first)
 type TimestampSorter struct{}
 
@@ -49,23 +59,12 @@ func (s *TimestampSorter) Sort(entries []*CallbackEntry) []*CallbackEntry {
 
 	// Sort by timestamp (oldest first), then by priority (highest first), then by job ID
 	sort.Slice(sorted, func(i, j int) bool {
-		// Primary: timestamp (older first)
-		if sorted[i].Timestamp.Before(sorted[j].Timestamp) {
-			return true
+		if !sorted[i].Timestamp.Equal(sorted[j].Timestamp) {
+			return sorted[i].Timestamp.Before(sorted[j].Timestamp)
 		}
-		if sorted[i].Timestamp.After(sorted[j].Timestamp) {
-			return false
+		if c := comparePriorityDesc(sorted[i], sorted[j]); c != 0 {
+			return c < 0
 		}
-
-		// Secondary: priority (higher first)
-		if sorted[i].Priority > sorted[j].Priority {
-			return true
-		}
-		if sorted[i].Priority < sorted[j].Priority {
-			return false
-		}
-
-		// Tertiary: job ID (for consistency)
 		return sorted[i].JobID < sorted[j].JobID
 	})
 
@@ -81,15 +80,9 @@ func (s *PrioritySorter) Sort(entries []*CallbackEntry) []*CallbackEntry {
 
 	// Sort by priority (highest first), then by timestamp (oldest first)
 	sort.Slice(sorted, func(i, j int) bool {
-		// Primary: priority (higher first)
-		if sorted[i].Priority > sorted[j].Priority {
-			return true
+		if c := comparePriorityDesc(sorted[i], sorted[j]); c != 0 {
+			return c < 0
 		}
-		if sorted[i].Priority < sorted[j].Priority {
-			return false
-		}
-
-		// Secondary: timestamp (older first)
 		return sorted[i].Timestamp.Before(sorted[j].Timestamp)
 	})
 
@@ -167,91 +160,82 @@ func (q *Queue) determinePriority(payload map[string]any) int {
 	}
 }
 
-// DequeueSorted removes and returns entries in sorted order
-func (q *Queue) DequeueSorted(count int) []*CallbackEntry {
-	var result []*CallbackEntry
-	_ = concurrency.WithLockTimeout(
+func (q *Queue) withLockBestEffort(opName string, fn func() error) {
+	if err := concurrency.WithLockTimeout(
 		&q.mu,
 		pkgctx.NewSystemContext(),
 		nil,
 		logging.NewLockLoggerAdapter(q.logger),
-		LockNameCallbackQueueDequeue,
-		func() error {
+		opName,
+		fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-			if len(q.entries) == 0 {
-				result = nil
-				return nil
-			}
-
-			// Sort entries
-			sorted := q.sorter.Sort(q.entries)
-
-			// Take up to count entries
-			takeCount := count
-			if takeCount <= 0 || takeCount > len(sorted) {
-				takeCount = len(sorted)
-			}
-
-			result = sorted[:takeCount]
-
-			// Remove dequeued entries from queue
-			// Create a map of entries to remove for efficient lookup
-			toRemove := make(map[*CallbackEntry]bool)
-			for _, entry := range result {
-				toRemove[entry] = true
-			}
-
-			// Rebuild entries list without removed items
-			newEntries := make([]*CallbackEntry, 0, len(q.entries)-takeCount)
-			for _, entry := range q.entries {
-				if !toRemove[entry] {
-					newEntries = append(newEntries, entry)
-				}
-			}
-
-			q.entries = newEntries
+// DequeueSorted removes and returns entries in sorted order
+func (q *Queue) DequeueSorted(count int) []*CallbackEntry {
+	var result []*CallbackEntry
+	q.withLockBestEffort(LockNameCallbackQueueDequeue, func() error {
+		if len(q.entries) == 0 {
+			result = nil
 			return nil
-		},
-	)
+		}
+
+		// Sort entries
+		sorted := q.sorter.Sort(q.entries)
+
+		// Take up to count entries
+		takeCount := count
+		if takeCount <= 0 || takeCount > len(sorted) {
+			takeCount = len(sorted)
+		}
+
+		result = sorted[:takeCount]
+
+		// Remove dequeued entries from queue
+		// Create a map of entries to remove for efficient lookup
+		toRemove := make(map[*CallbackEntry]bool)
+		for _, entry := range result {
+			toRemove[entry] = true
+		}
+
+		// Rebuild entries list without removed items
+		newEntries := make([]*CallbackEntry, 0, len(q.entries)-takeCount)
+		for _, entry := range q.entries {
+			if !toRemove[entry] {
+				newEntries = append(newEntries, entry)
+			}
+		}
+
+		q.entries = newEntries
+		return nil
+	})
 	return result
 }
 
 // Size returns the current queue size
 func (q *Queue) Size() int {
 	var size int
-	_ = concurrency.WithLockTimeout(
-		&q.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(q.logger),
-		LockNameCallbackQueueSize,
-		func() error {
-			size = len(q.entries)
-			return nil
-		},
-	)
+	q.withLockBestEffort(LockNameCallbackQueueSize, func() error {
+		size = len(q.entries)
+		return nil
+	})
 	return size
 }
 
 // StartProcessing starts the background processor
 func (q *Queue) StartProcessing(ctx context.Context, processor func(*CallbackEntry) error) {
 	var shouldStart bool
-	_ = concurrency.WithLockTimeout(
-		&q.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(q.logger),
-		LockNameCallbackQueueStartProcessing,
-		func() error {
-			if q.processing {
-				shouldStart = false
-				return nil
-			}
-			q.processing = true
-			shouldStart = true
+	q.withLockBestEffort(LockNameCallbackQueueStartProcessing, func() error {
+		if q.processing {
+			shouldStart = false
 			return nil
-		},
-	)
+		}
+		q.processing = true
+		shouldStart = true
+		return nil
+	})
 
 	if !shouldStart {
 		return
@@ -267,22 +251,15 @@ func (q *Queue) StartProcessing(ctx context.Context, processor func(*CallbackEnt
 // StopProcessing stops the background processor
 func (q *Queue) StopProcessing() {
 	var shouldStop bool
-	_ = concurrency.WithLockTimeout(
-		&q.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(q.logger),
-		LockNameCallbackQueueStopProcessing,
-		func() error {
-			if !q.processing {
-				shouldStop = false
-				return nil
-			}
-			q.processing = false
-			shouldStop = true
+	q.withLockBestEffort(LockNameCallbackQueueStopProcessing, func() error {
+		if !q.processing {
+			shouldStop = false
 			return nil
-		},
-	)
+		}
+		q.processing = false
+		shouldStop = true
+		return nil
+	})
 
 	if !shouldStop {
 		return
@@ -298,17 +275,10 @@ func (q *Queue) StopProcessing() {
 	q.wg.Wait()
 
 	// Recreate stopCh for potential restart
-	_ = concurrency.WithLockTimeout(
-		&q.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(q.logger),
-		LockNameCallbackQueueRecreateStopch,
-		func() error {
-			q.stopCh = make(chan struct{})
-			return nil
-		},
-	)
+	q.withLockBestEffort(LockNameCallbackQueueRecreateStopch, func() error {
+		q.stopCh = make(chan struct{})
+		return nil
+	})
 }
 
 // processLoop processes entries from the queue.

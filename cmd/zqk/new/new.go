@@ -124,12 +124,7 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	}
 	cmd.Flags().String("req", "", "Parent requirement id (sets requirement_refs; required for backlog_item with --promote/--cas unless --goal)")
 	cmd.Flags().String("goal", "", "Parent goal id (sets goal_refs; required for backlog_item with --promote/--cas unless --req)")
-	if cmd.Flags().Lookup("estimated-effort") == nil {
-		cmd.Flags().String("estimated-effort", "", "Estimated effort duration (e.g. 2h, 30m; required when effort-aware objects enter in_progress)")
-	}
-	if cmd.Flags().Lookup("effort") == nil {
-		cmd.Flags().String("effort", "", "Alias for --estimated-effort")
-	}
+	ensureEffortFlags(cmd)
 	cmd.Flags().Bool("promote", false, "Enqueue background object promote after mint")
 	cmd.Flags().Bool("cas", false, "Directly materialize the object into CAS storage")
 	cmd.Flags().Bool("trace-pipeline", false, "Auto-run workflow gen-trace-pipeline after mint (opt-in)")
@@ -149,6 +144,15 @@ func runNewKindValidatePreRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func ensureEffortFlags(cmd *cobra.Command) {
+	if cmd.Flags().Lookup("estimated-effort") == nil {
+		cmd.Flags().String("estimated-effort", "", "Estimated effort duration (e.g. 2h, 30m; required when effort-aware objects enter in_progress)")
+	}
+	if cmd.Flags().Lookup("effort") == nil {
+		cmd.Flags().String("effort", "", "Alias for --estimated-effort")
+	}
+}
+
 func newObjectCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewNewObjectCommandBuilder()
 	ensureRelationalFlags(cmd)
@@ -161,12 +165,7 @@ func newObjectCmd() *cobra.Command {
 	if cmd.Flags().Lookup("goal") == nil {
 		cmd.Flags().String("goal", "", "Parent goal id (sets goal_refs; required for backlog_item with --promote/--cas unless --req)")
 	}
-	if cmd.Flags().Lookup("estimated-effort") == nil {
-		cmd.Flags().String("estimated-effort", "", "Estimated effort duration (e.g. 2h, 30m; required when effort-aware objects enter in_progress)")
-	}
-	if cmd.Flags().Lookup("effort") == nil {
-		cmd.Flags().String("effort", "", "Alias for --estimated-effort")
-	}
+	ensureEffortFlags(cmd)
 	if cmd.Flags().Lookup("output") == nil {
 		cmd.Flags().StringP("output", "o", "", "Also write the minted object YAML to this path, or '-' for stdout")
 	}
@@ -189,40 +188,60 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	_, endSpan := telemetry.GlobalManager().StartSpan(cmd.Context(), "zqk_new_object", map[string]string{"args": strings.Join(args, " ")})
 	defer func() { endSpan(err) }()
 
-	kind, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysObject, cmd)
-	if !ok {
-		var err error
-		kind, err = objects.ResolveAndValidateKindForProject(cli.ResolveProjectRoot("."), args[0])
-		if err != nil {
-			return errfmt.Newf("invalid object kind").Wrap(err)
-		}
+	kind, err := resolveNewObjectKind(cmd, args)
+	if err != nil {
+		return err
 	}
-	title, _ := cmd.Flags().GetString("title")
-	title = strings.TrimSpace(title)
-	file, _ := cmd.Flags().GetString("file")
-	content, _ := cmd.Flags().GetString("content")
-	desc, _ := cmd.Flags().GetString("description")
+	projectRoot := cli.ResolveProjectRoot(".")
+	objData, inverseLinks, wantCAS, err := buildNewObjectPayload(cmd, kind)
+	if err != nil {
+		return err
+	}
+	if err := object.RunCreateWithData(cmd, kind, objData); err != nil {
+		return err
+	}
+	id, _ := objData[objects.FieldKeyID].(string)
+	if id == emptyValue {
+		return errfmt.Errorf("mint succeeded but object id is empty")
+	}
+	return finalizeMintedObject(cmd, projectRoot, kind, id, objData, inverseLinks, wantCAS)
+}
+
+func resolveNewObjectKind(cmd *cobra.Command, args []string) (string, error) {
+	if kind, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysObject, cmd); ok {
+		return kind, nil
+	}
+	kind, err := objects.ResolveAndValidateKindForProject(cli.ResolveProjectRoot("."), args[0])
+	if err != nil {
+		return "", errfmt.Newf("invalid object kind").Wrap(err)
+	}
+	return kind, nil
+}
+
+func buildNewObjectPayload(cmd *cobra.Command, kind string) (map[string]any, []pendingInverseLink, bool, error) {
+	title := getTrimmedStringFlag(cmd, "title")
+	file := getStringFlagSafe(cmd, "file")
+	content := getStringFlagSafe(cmd, "content")
+	desc := getStringFlagSafe(cmd, "description")
 
 	var body string
 	if file != emptyValue || content != emptyValue {
 		var err error
 		body, title, err = readTitleAndBody(file, content, title)
 		if err != nil {
-			return err
+			return nil, nil, false, err
 		}
 	}
 	if body == emptyValue && desc != emptyValue {
 		body = strings.TrimSpace(desc)
 	}
-
 	if kind == objects.KindCommandSpec {
-		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations("command_spec is file-authored CLI DNA; use `zqk new command-spec <command-path> --short ... --description ...`"))
+		return nil, nil, false, errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations("command_spec is file-authored CLI DNA; use `zqk new command-spec <command-path> --short ... --description ...`"))
 	}
 	if title == emptyValue {
-		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("title is required (pass --title, --file, or --content). For printable YAML only: zqk object template %s", kind)))
+		return nil, nil, false, errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("title is required (pass --title, --file, or --content). For printable YAML only: zqk object template %s", kind)))
 	}
 
-	projectRoot := cli.ResolveProjectRoot(".")
 	objData := map[string]any{
 		objects.FieldKeyKind:  kind,
 		objects.FieldKeyTitle: title,
@@ -234,29 +253,25 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	applyPolicyDefaults(cmd, kind, title, body, objData)
 	applyStrategicStatementDefaults(cmd, kind, title, body, objData)
 	if err := applyWorkstreamDefaults(cmd, kind, title, objData); err != nil {
-		return err
+		return nil, nil, false, err
 	}
 	// --req/--goal lineage refs are persisted by applyRelationalFlags, which
 	// honours per-kind forbidden fields (GH-946); here they only gate CAS crossing.
-	reqID, _ := cmd.Flags().GetString("req")
-	goalID, _ := cmd.Flags().GetString("goal")
-	reqID = strings.TrimSpace(reqID)
-	goalID = strings.TrimSpace(goalID)
-	effort, _ := cmd.Flags().GetString("estimated-effort")
-	effort = strings.TrimSpace(effort)
+	reqID := getTrimmedStringFlag(cmd, "req")
+	goalID := getTrimmedStringFlag(cmd, "goal")
+	effort := getTrimmedStringFlag(cmd, "estimated-effort")
 	if effort == emptyValue {
-		effort, _ = cmd.Flags().GetString("effort")
-		effort = strings.TrimSpace(effort)
+		effort = getTrimmedStringFlag(cmd, "effort")
 	}
 	if effort != emptyValue {
 		objData[objects.FieldKeyEstimatedEffort] = effort
 	} else if kind == objects.KindAgentTask {
 		objData[objects.FieldKeyEstimatedEffort] = "2h"
 	}
-	wantPromote, _ := cmd.Flags().GetBool("promote")
-	wantCAS, _ := cmd.Flags().GetBool("cas")
+	wantPromote := getBoolFlagSafe(cmd, "promote")
+	wantCAS := getBoolFlagSafe(cmd, "cas")
 	if kind == objects.KindBacklogItem && (wantPromote || wantCAS) && reqID == emptyValue && goalID == emptyValue {
-		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(
+		return nil, nil, false, errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(
 			"backlog_item crossing CAS requires a hierarchical parent: pass --req <REQ-*> or --goal <GOAL-*> (GH#963)"))
 	}
 	if kind == objects.KindAgentTask {
@@ -266,42 +281,34 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	}
 	inverseLinks, err := applyRelationalFlags(cmd, kind, objData)
 	if err != nil {
-		return err
+		return nil, nil, false, err
 	}
 	if err := validateMintObjectQuality(cmd.Context(), kind, objData, wantCAS || wantPromote); err != nil {
-		return err
+		return nil, nil, false, err
 	}
-	if err := object.RunCreateWithData(cmd, kind, objData); err != nil {
-		return err
-	}
-	id, _ := objData[objects.FieldKeyID].(string)
-	if id == emptyValue {
-		return errfmt.Errorf("mint succeeded but object id is empty")
-	}
+	return objData, inverseLinks, wantCAS, nil
+}
+
+func finalizeMintedObject(cmd *cobra.Command, projectRoot, kind, id string, objData map[string]any, inverseLinks []pendingInverseLink, wantCAS bool) error {
 	if err := writeMintedObjectOutput(cmd, objData); err != nil {
 		return err
 	}
-
 	if wantCAS || shouldAutoTracePipeline(cmd, kind) {
 		if flushErr := FlushAndRefreshCASIndex(projectRoot, kind, id); flushErr != nil {
 			return errfmt.Newf("flush CAS index for %s failed", id).Wrap(flushErr)
 		}
 	}
-
 	if len(inverseLinks) > 0 {
 		if linkErr := applyPendingInverseLinks(cmd, id, kind, inverseLinks); linkErr != nil {
 			return linkErr
 		}
 	}
-
 	if shouldAutoTracePipeline(cmd, kind) {
 		if pipeErr := workflow.ApplyGeneratedTracePipelineFromCmd(cmd, id); pipeErr != nil {
 			return errfmt.Newf("minted %s but trace pipeline failed; promote will fail closed without traceability links", id).Wrap(pipeErr)
 		}
 	}
-
 	emitJITGuidanceTip(cmd, kind)
-
 	return handleMintPromote(cmd, projectRoot, id, kind)
 }
 
@@ -461,6 +468,44 @@ func toPascalCase(s string) string {
 	return b.String()
 }
 
+type commandSpecOptions struct {
+	force          bool
+	fromCmd        bool
+	use            string
+	short          string
+	description    string
+	aliasesStr     string
+	argsType       string
+	argsCount      int
+	argsMin        int
+	argsMax        int
+	flagDefs       []string
+	exampleDefs    []string
+	runEName       string
+	commonFlagsVal bool
+	asyncVal       bool
+}
+
+func readCommandSpecOptions(cmd *cobra.Command) commandSpecOptions {
+	return commandSpecOptions{
+		force:          getBoolFlagSafe(cmd, "force"),
+		fromCmd:        getBoolFlagSafe(cmd, "from-cmd"),
+		use:            getStringFlagSafe(cmd, "use"),
+		short:          getStringFlagSafe(cmd, "short"),
+		description:    getStringFlagSafe(cmd, "description"),
+		aliasesStr:     getStringFlagSafe(cmd, "aliases"),
+		argsType:       getStringFlagSafe(cmd, "args-type"),
+		argsCount:      getIntFlagSafe(cmd, "args-count"),
+		argsMin:        getIntFlagSafe(cmd, "args-min"),
+		argsMax:        getIntFlagSafe(cmd, "args-max"),
+		flagDefs:       getStringArrayFlagSafe(cmd, "flag"),
+		exampleDefs:    getStringArrayFlagSafe(cmd, "example"),
+		runEName:       getStringFlagSafe(cmd, "run-e"),
+		commonFlagsVal: getBoolFlagWithDefault(cmd, "common-flags", true),
+		asyncVal:       getBoolFlagSafe(cmd, "async"),
+	}
+}
+
 func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 	projectRoot := cli.ResolveProjectRoot(".")
 	specsDir := resolveCommandSpecsDir(projectRoot)
@@ -469,8 +514,8 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	force, _ := cmd.Flags().GetBool("force")
-	if !force {
+	opts := readCommandSpecOptions(cmd)
+	if !opts.force {
 		if _, statErr := fileutil.Stat(outputPath); statErr == nil {
 			return errfmt.Errorf("command spec already exists: %s (pass --force to replace)", outputPath)
 		} else if !fileutil.IsNotExist(statErr) {
@@ -479,30 +524,47 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 	}
 
 	segments := parsePathSegments(args[0])
-	fromCmd, _ := cmd.Flags().GetBool("from-cmd")
 	foundCmd := findCobraCommand(cmd.Root(), segments)
-
-	if fromCmd && foundCmd == nil {
+	if opts.fromCmd && foundCmd == nil {
 		return errfmt.Errorf("command %q not found in registered CLI command tree", args[0])
 	}
 
-	use, _ := cmd.Flags().GetString("use")
-	short, _ := cmd.Flags().GetString("short")
-	description, _ := cmd.Flags().GetString("description")
-	aliasesStr, _ := cmd.Flags().GetString("aliases")
-	argsType, _ := cmd.Flags().GetString("args-type")
-	argsCount, _ := cmd.Flags().GetInt("args-count")
-	argsMin, _ := cmd.Flags().GetInt("args-min")
-	argsMax, _ := cmd.Flags().GetInt("args-max")
-	flagDefs, _ := cmd.Flags().GetStringArray("flag")
-	exampleDefs, _ := cmd.Flags().GetStringArray("example")
-	runEName, _ := cmd.Flags().GetString("run-e")
-	commonFlagsVal, _ := cmd.Flags().GetBool("common-flags")
-	asyncVal, _ := cmd.Flags().GetBool("async")
+	spec, err := buildCommandSpecFile(opts, defaultUse, segments, foundCmd)
+	if err != nil {
+		return err
+	}
+	if err := paths.EnsureDir(filepath.Dir(outputPath), paths.DirPerm755); err != nil {
+		return errfmt.Newf("create command spec directory").Wrap(err)
+	}
+	schemaRef, err := resolveCommandSpecSchemaRef(specsDir, outputPath)
+	if err != nil {
+		return err
+	}
+	spec.Schema = schemaRef
 
+	data, err := yaml.Marshal(spec)
+	if err != nil {
+		return errfmt.Newf("marshal command spec").Wrap(err)
+	}
+	if err := fileutil.WriteFile(outputPath, data, commandSpecFilePerm); err != nil {
+		return errfmt.Newf("write command spec").Wrap(err)
+	}
+	return cli.FormatOutput(cmd, map[string]any{
+		objects.FieldKeyPath: outputPath,
+		"command_path":       args[0],
+		objects.FieldKeyUse:  spec.Name,
+		"flags_count":        len(spec.Flags),
+		"examples_count":     len(spec.Help.Examples),
+	})
+}
+
+func buildCommandSpecFile(opts commandSpecOptions, defaultUse string, segments []string, foundCmd *cobra.Command) (commandSpecFile, error) {
 	spec := commandSpecFile{}
+	use := opts.use
+	short := opts.short
+	description := opts.description
 
-	introspect := fromCmd || (foundCmd != nil && (short == "" || description == ""))
+	introspect := opts.fromCmd || (foundCmd != nil && (short == "" || description == ""))
 	if introspect && foundCmd != nil {
 		if use == "" {
 			use = foundCmd.Use
@@ -517,7 +579,7 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 				description = foundCmd.Short
 			}
 		}
-		if aliasesStr == "" && len(foundCmd.Aliases) > 0 {
+		if opts.aliasesStr == "" && len(foundCmd.Aliases) > 0 {
 			spec.Aliases = foundCmd.Aliases
 		}
 	}
@@ -526,7 +588,7 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 		use = defaultUse
 	}
 	if strings.TrimSpace(short) == emptyValue {
-		return errfmt.Errorf("short is required (pass --short or --from-cmd)")
+		return commandSpecFile{}, errfmt.Errorf("short is required (pass --short or --from-cmd)")
 	}
 	if strings.TrimSpace(description) == emptyValue {
 		description = short
@@ -535,117 +597,142 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 	spec.Name = use
 	spec.Short = strings.TrimSpace(short)
 	spec.Description = strings.TrimSpace(description)
-
-	if aliasesStr != "" {
-		for _, a := range strings.Split(aliasesStr, ",") {
+	if opts.aliasesStr != "" {
+		for _, a := range strings.Split(opts.aliasesStr, ",") {
 			if a = strings.TrimSpace(a); a != "" {
 				spec.Aliases = append(spec.Aliases, a)
 			}
 		}
 	}
 
-	// Positional arguments
-	if argsType != "" {
-		spec.Args = &clipkg.ArgsSpec{
-			Type: argsType,
-		}
-		if argsCount > 0 {
-			spec.Args.Count = &argsCount
-		}
-		if argsMin > 0 {
-			spec.Args.Min = &argsMin
-		}
-		if argsMax > 0 {
-			spec.Args.Max = &argsMax
-		}
-	} else if introspect && foundCmd != nil {
-		if strings.Contains(use, "<") {
-			count := strings.Count(use, "<")
-			spec.Args = &clipkg.ArgsSpec{
-				Type:  "exact",
-				Count: &count,
-			}
-		} else if strings.Contains(use, "[") && strings.Contains(use, "...") {
-			zero := 0
-			spec.Args = &clipkg.ArgsSpec{
-				Type: "minimum",
-				Min:  &zero,
-			}
-		} else {
-			spec.Args = &clipkg.ArgsSpec{
-				Type: "no_args",
-			}
-		}
-	} else {
-		spec.Args = &clipkg.ArgsSpec{
-			Type: "no_args",
-		}
+	spec.Args = resolveCommandSpecArgs(opts, introspect, foundCmd, use)
+	spec.Flags = resolveCommandSpecFlags(opts.flagDefs, introspect, foundCmd)
+	spec.Help = &clipkg.HelpSpec{
+		Examples: resolveCommandSpecExamples(opts.exampleDefs, segments, introspect, foundCmd),
 	}
+	spec.RunE = resolveCommandSpecRunE(opts.runEName, segments)
+	commonFlagsVal := opts.commonFlagsVal
+	spec.CommonFlags = &commonFlagsVal
+	spec.Async = opts.asyncVal
+	return spec, nil
+}
 
-	// Flags
+func resolveCommandSpecArgs(opts commandSpecOptions, introspect bool, foundCmd *cobra.Command, use string) *clipkg.ArgsSpec {
+	switch {
+	case opts.argsType != "":
+		specArgs := &clipkg.ArgsSpec{Type: opts.argsType}
+		if opts.argsCount > 0 {
+			count := opts.argsCount
+			specArgs.Count = &count
+		}
+		if opts.argsMin > 0 {
+			minVal := opts.argsMin
+			specArgs.Min = &minVal
+		}
+		if opts.argsMax > 0 {
+			maxVal := opts.argsMax
+			specArgs.Max = &maxVal
+		}
+		return specArgs
+	case introspect && foundCmd != nil:
+		switch {
+		case strings.Contains(use, "<"):
+			count := strings.Count(use, "<")
+			return &clipkg.ArgsSpec{Type: "exact", Count: &count}
+		case strings.Contains(use, "[") && strings.Contains(use, "..."):
+			zero := 0
+			return &clipkg.ArgsSpec{Type: "minimum", Min: &zero}
+		default:
+			return &clipkg.ArgsSpec{Type: "no_args"}
+		}
+	default:
+		return &clipkg.ArgsSpec{Type: "no_args"}
+	}
+}
+
+func resolveCommandSpecFlags(flagDefs []string, introspect bool, foundCmd *cobra.Command) []clipkg.FlagSpec {
+	if len(flagDefs) > 0 {
+		var flags []clipkg.FlagSpec
+		for _, fDef := range flagDefs {
+			parts := strings.SplitN(fDef, ":", 5)
+			if len(parts) < 2 {
+				continue
+			}
+			fs := clipkg.FlagSpec{
+				Name: strings.TrimSpace(parts[0]),
+				Type: strings.TrimSpace(parts[1]),
+			}
+			if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
+				fs.Default = strings.TrimSpace(parts[2])
+			}
+			if len(parts) >= 4 {
+				fs.Description = strings.TrimSpace(parts[3])
+			}
+			if len(parts) >= 5 {
+				fs.Shorthand = strings.TrimSpace(parts[4])
+			}
+			flags = append(flags, fs)
+		}
+		return flags
+	}
+	if !introspect || foundCmd == nil {
+		return nil
+	}
 	commonFlagsMap := map[string]bool{
 		"format": true, "output": true, "verbose": true, "quiet": true,
 		"timeout": true, "columns": true, "context": true, "help": true,
 		"ignore-scheduler-down": true, "profile": true,
 	}
-
-	if len(flagDefs) > 0 {
-		for _, fDef := range flagDefs {
-			parts := strings.SplitN(fDef, ":", 5)
-			if len(parts) >= 2 {
-				fs := clipkg.FlagSpec{
-					Name: strings.TrimSpace(parts[0]),
-					Type: strings.TrimSpace(parts[1]),
-				}
-				if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
-					fs.Default = strings.TrimSpace(parts[2])
-				}
-				if len(parts) >= 4 {
-					fs.Description = strings.TrimSpace(parts[3])
-				}
-				if len(parts) >= 5 {
-					fs.Shorthand = strings.TrimSpace(parts[4])
-				}
-				spec.Flags = append(spec.Flags, fs)
-			}
+	var flags []clipkg.FlagSpec
+	foundCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if commonFlagsMap[f.Name] {
+			return
 		}
-	} else if introspect && foundCmd != nil {
-		foundCmd.Flags().VisitAll(func(f *pflag.Flag) {
-			if commonFlagsMap[f.Name] {
-				return
-			}
-			fType := "string"
-			switch f.Value.Type() {
-			case "bool":
-				fType = "bool"
-			case "int", "int32", "int64":
-				fType = "int"
-			case "stringSlice", "stringArray":
-				fType = "string_array"
-			case "duration":
-				fType = "duration"
-			}
-			var defVal any = f.DefValue
-			if fType == "bool" {
-				defVal = (f.DefValue == "true")
-			} else if fType == "int" {
-				if iv, err := strconv.Atoi(f.DefValue); err == nil {
-					defVal = iv
-				}
-			} else if defVal == "" {
-				defVal = nil
-			}
-			spec.Flags = append(spec.Flags, clipkg.FlagSpec{
-				Name:        f.Name,
-				Shorthand:   f.Shorthand,
-				Type:        fType,
-				Default:     defVal,
-				Description: f.Usage,
-			})
+		fType := inferFlagType(f)
+		flags = append(flags, clipkg.FlagSpec{
+			Name:        f.Name,
+			Shorthand:   f.Shorthand,
+			Type:        fType,
+			Default:     inferFlagDefault(f, fType),
+			Description: f.Usage,
 		})
-	}
+	})
+	return flags
+}
 
-	// Help and Examples
+func inferFlagType(f *pflag.Flag) string {
+	switch f.Value.Type() {
+	case "bool":
+		return "bool"
+	case "int", "int32", "int64":
+		return "int"
+	case "stringSlice", "stringArray":
+		return "string_array"
+	case "duration":
+		return "duration"
+	default:
+		return "string"
+	}
+}
+
+func inferFlagDefault(f *pflag.Flag, fType string) any {
+	switch fType {
+	case "bool":
+		return f.DefValue == "true"
+	case "int":
+		if iv, err := strconv.Atoi(f.DefValue); err == nil {
+			return iv
+		}
+		return f.DefValue
+	default:
+		if f.DefValue == "" {
+			return nil
+		}
+		return f.DefValue
+	}
+}
+
+func resolveCommandSpecExamples(exampleDefs []string, segments []string, introspect bool, foundCmd *cobra.Command) []clipkg.HelpExampleSpec {
 	var examples []clipkg.HelpExampleSpec
 	if len(exampleDefs) > 0 {
 		for _, exDef := range exampleDefs {
@@ -663,57 +750,53 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 			}
 		}
 	} else if introspect && foundCmd != nil && foundCmd.Example != "" {
-		lines := strings.Split(foundCmd.Example, "\n")
-		var currentComment string
-		for _, l := range lines {
-			l = strings.TrimSpace(l)
-			if l == "" {
-				continue
-			}
-			if strings.HasPrefix(l, "#") || strings.HasPrefix(l, "//") {
-				currentComment = strings.TrimSpace(strings.TrimLeft(l, "#/ "))
-			} else {
-				if currentComment == "" {
-					currentComment = "Example invocation"
-				}
-				examples = append(examples, clipkg.HelpExampleSpec{
-					Comment: currentComment,
-					Command: l,
-				})
-				currentComment = ""
-			}
-		}
+		examples = parseCobraExamples(foundCmd.Example)
 	}
 	if len(examples) == 0 {
-		cmdInvocation := "%s " + strings.Join(segments, " ")
 		examples = append(examples, clipkg.HelpExampleSpec{
 			Comment: "Run " + strings.Join(segments, " "),
-			Command: cmdInvocation,
+			Command: "%s " + strings.Join(segments, " "),
 		})
 	}
-	spec.Help = &clipkg.HelpSpec{
-		Examples: examples,
-	}
+	return examples
+}
 
-	// RunE
-	if runEName != "" {
-		spec.RunE = runEName
-	} else {
-		var parts []string
-		for _, seg := range segments {
-			parts = append(parts, toPascalCase(seg))
+func parseCobraExamples(exampleText string) []clipkg.HelpExampleSpec {
+	var examples []clipkg.HelpExampleSpec
+	var currentComment string
+	for _, l := range strings.Split(exampleText, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
 		}
-		spec.RunE = "run" + strings.Join(parts, "")
+		if strings.HasPrefix(l, "#") || strings.HasPrefix(l, "//") {
+			currentComment = strings.TrimSpace(strings.TrimLeft(l, "#/ "))
+			continue
+		}
+		if currentComment == "" {
+			currentComment = "Example invocation"
+		}
+		examples = append(examples, clipkg.HelpExampleSpec{
+			Comment: currentComment,
+			Command: l,
+		})
+		currentComment = ""
 	}
+	return examples
+}
 
-	// CommonFlags
-	spec.CommonFlags = &commonFlagsVal
-	spec.Async = asyncVal
-
-	if err := paths.EnsureDir(filepath.Dir(outputPath), paths.DirPerm755); err != nil {
-		return errfmt.Newf("create command spec directory").Wrap(err)
+func resolveCommandSpecRunE(runEName string, segments []string) string {
+	if runEName != "" {
+		return runEName
 	}
+	var parts []string
+	for _, seg := range segments {
+		parts = append(parts, toPascalCase(seg))
+	}
+	return "run" + strings.Join(parts, "")
+}
 
+func resolveCommandSpecSchemaRef(specsDir, outputPath string) (string, error) {
 	schemaPath := filepath.Join(specsDir, "schemas", "command_spec.schema.json")
 	if _, statErr := fileutil.Stat(schemaPath); statErr != nil {
 		altSchemaPath := filepath.Join(specsDir, "_schemas", "command_spec.schema.json")
@@ -723,30 +806,17 @@ func runNewCommandSpec(cmd *cobra.Command, args []string) error {
 	}
 	schemaRef, err := filepath.Rel(filepath.Dir(outputPath), schemaPath)
 	if err != nil {
-		return errfmt.Newf("resolve command spec schema").Wrap(err)
+		return "", errfmt.Newf("resolve command spec schema").Wrap(err)
 	}
-	spec.Schema = filepath.ToSlash(schemaRef)
-
-	data, err := yaml.Marshal(spec)
-	if err != nil {
-		return errfmt.Newf("marshal command spec").Wrap(err)
-	}
-	if err := fileutil.WriteFile(outputPath, data, commandSpecFilePerm); err != nil {
-		return errfmt.Newf("write command spec").Wrap(err)
-	}
-	return cli.FormatOutput(cmd, map[string]any{
-		objects.FieldKeyPath: outputPath,
-		"command_path":       args[0],
-		objects.FieldKeyUse:  use,
-		"flags_count":        len(spec.Flags),
-		"examples_count":     len(examples),
-	})
+	return filepath.ToSlash(schemaRef), nil
 }
 
 func resolveCommandSpecsDir(projectRoot string) string {
 	configPath := filepath.Join(projectRoot, paths.ProcessInternalConfigsDir, paths.PathsConfigFile)
-	config, _ := validation.LoadPathsConfig(configPath)
-	configuredPath := strings.TrimSpace(config.Paths[paths.PathKeyCommandSpecs])
+	var configuredPath string
+	if config, err := validation.LoadPathsConfig(configPath); err == nil && config != nil {
+		configuredPath = strings.TrimSpace(config.Paths[paths.PathKeyCommandSpecs])
+	}
 	if configuredPath == emptyValue {
 		configuredPath = paths.CLICommandSpecsDir
 	}
@@ -796,8 +866,8 @@ func runNewObjectSpecKind(cmd *cobra.Command, args []string) (err error) {
 	defer func() { endSpan(err) }()
 
 	ontology := strings.TrimSpace(args[0])
-	extendsName, _ := cmd.Flags().GetString("extends")
-	out, _ := cmd.Flags().GetString("output")
+	extendsName := getStringFlagSafe(cmd, "extends")
+	out := getStringFlagSafe(cmd, "output")
 	yamlStr, err := objects.GenerateObjectSpecKindDraft(nil, ontology, extendsName)
 	if err != nil {
 		return errfmt.Newf("object kind spec draft").Wrap(err)
@@ -817,9 +887,9 @@ func runNewBundle(cmd *cobra.Command, args []string) (err error) {
 	_, endSpan := telemetry.GlobalManager().StartSpan(cmd.Context(), "zqk_new_bundle", map[string]string{"args": strings.Join(args, " ")})
 	defer func() { endSpan(err) }()
 
-	name, _ := cmd.Flags().GetString("name")
-	desc, _ := cmd.Flags().GetString("description")
-	out, _ := cmd.Flags().GetString("output")
+	name := getStringFlagSafe(cmd, "name")
+	desc := getStringFlagSafe(cmd, "description")
+	out := getStringFlagSafe(cmd, "output")
 	data, err := scenario.DraftBundleYAML(name, desc)
 	if err != nil {
 		return err
@@ -841,16 +911,16 @@ func runNewSwarm(cmd *cobra.Command, args []string) (err error) {
 	_, endSpan := telemetry.GlobalManager().StartSpan(cmd.Context(), "zqk_new_swarm", map[string]string{"args": strings.Join(args, " ")})
 	defer func() { endSpan(err) }()
 
-	name, _ := cmd.Flags().GetString("name")
-	version, _ := cmd.Flags().GetString("version")
-	desc, _ := cmd.Flags().GetString("description")
-	author, _ := cmd.Flags().GetString("author")
-	license, _ := cmd.Flags().GetString("license")
-	cellType, _ := cmd.Flags().GetString("cell-type")
-	goalMetric, _ := cmd.Flags().GetString("goal-metric")
-	goalTarget, _ := cmd.Flags().GetString("goal-target")
-	goalDesc, _ := cmd.Flags().GetString("goal-description")
-	out, _ := cmd.Flags().GetString("output")
+	name := getStringFlagSafe(cmd, "name")
+	version := getStringFlagSafe(cmd, "version")
+	desc := getStringFlagSafe(cmd, "description")
+	author := getStringFlagSafe(cmd, "author")
+	license := getStringFlagSafe(cmd, "license")
+	cellType := getStringFlagSafe(cmd, "cell-type")
+	goalMetric := getStringFlagSafe(cmd, "goal-metric")
+	goalTarget := getStringFlagSafe(cmd, "goal-target")
+	goalDesc := getStringFlagSafe(cmd, "goal-description")
+	out := getStringFlagSafe(cmd, "output")
 
 	data, err := pack.DraftSwarmManifestYAML(pack.SwarmDraftOptions{
 		Name:            name,

@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 const (
@@ -85,26 +86,24 @@ func validateNodeName(node string) error {
 	return nil
 }
 
+var routingPayloadKeys = [...]string{
+	keyPartitionKey,
+	keyTopic,
+	keyObjectID,
+	keyID,
+	keyJobID,
+}
+
 // ExtractRoutingKey derives a consistent partitioning key from callback entry attributes.
 func ExtractRoutingKey(entry *CallbackEntry) string {
 	if entry == nil {
 		return keyEmptyRoute
 	}
 	if entry.Payload != nil {
-		if partitionKey, ok := entry.Payload[keyPartitionKey].(string); ok && partitionKey != emptyValue {
-			return partitionKey
-		}
-		if topic, ok := entry.Payload[keyTopic].(string); ok && topic != emptyValue {
-			return topic
-		}
-		if objID, ok := entry.Payload[keyObjectID].(string); ok && objID != emptyValue {
-			return objID
-		}
-		if id, ok := entry.Payload[keyID].(string); ok && id != emptyValue {
-			return id
-		}
-		if jobID, ok := entry.Payload[keyJobID].(string); ok && jobID != emptyValue {
-			return jobID
+		for _, key := range routingPayloadKeys {
+			if val := objects.GetString(entry.Payload, key); val != emptyValue {
+				return val
+			}
 		}
 	}
 	if entry.JobID != emptyValue {
@@ -784,13 +783,20 @@ func (p *WorkStealingPool) Name() string {
 	return SubscriberNameWorkStealingPool
 }
 
-// Notify delivers a callback entry to the work stealing pool as a Subscriber.
-func (p *WorkStealingPool) Notify(ctx context.Context, entry *CallbackEntry) error {
-	if p.closed.Load() {
-		return ErrSubscriberPoolClosed
+func checkNotifyEntry(closed *atomic.Bool, entry *CallbackEntry) (bool, error) {
+	if closed.Load() {
+		return false, ErrSubscriberPoolClosed
 	}
 	if entry == nil {
-		return nil
+		return false, nil
+	}
+	return true, nil
+}
+
+// Notify delivers a callback entry to the work stealing pool as a Subscriber.
+func (p *WorkStealingPool) Notify(ctx context.Context, entry *CallbackEntry) error {
+	if ok, err := checkNotifyEntry(&p.closed, entry); !ok || err != nil {
+		return err
 	}
 	p.Submit(entry, -1)
 	return nil
@@ -1158,11 +1164,8 @@ func (p *PartitionedSubscriberPool) Balancer() *WorkStealingBalancer {
 
 // Notify routes the callback entry into the appropriate partition queue via consistent hashing.
 func (p *PartitionedSubscriberPool) Notify(ctx context.Context, entry *CallbackEntry) error {
-	if p.closed.Load() {
-		return ErrSubscriberPoolClosed
-	}
-	if entry == nil {
-		return nil
+	if ok, err := checkNotifyEntry(&p.closed, entry); !ok || err != nil {
+		return err
 	}
 
 	p.inFlight.Add(1)

@@ -1,7 +1,6 @@
 package newcmd
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -50,22 +49,16 @@ func enqueueMintPromoteJob(projectRoot, objectID string) (string, error) {
 	stdctx = pkgctx.WithPromoteOnCreate(stdctx)
 	stdctx = storage.WithSyncCreateForSchedulerJob(stdctx)
 	stdctx = storage.WithCLIOperation(storage.WithSkipWriteBehind(stdctx))
-	factory, err := storage.NewStorageFactory(stdctx, projectRoot)
+	provider, err := storage.GetGlobalStorageProviderCache().GetOrCreate(stdctx, projectRoot)
 	if err != nil {
 		return "", errfmt.Newf("mint promote: storage factory").Wrap(err)
 	}
-	provider := factory.GetStorage()
 	if provider == nil {
 		return "", errfmt.Errorf("mint promote: nil storage")
 	}
-	defer func() {
-		if shutdownErr := provider.Shutdown(context.Background()); shutdownErr != nil {
-			logging.LogSwallowedError(shutdownErr)
-		}
-	}()
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	existing, listErr := provider.List(stdctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
+	existing, listErr := provider.List(stdctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    objects.KindSchedulerJob,
 		Filters: map[string]any{objects.FieldKeyID: jobID},
 		Limit:   1,
