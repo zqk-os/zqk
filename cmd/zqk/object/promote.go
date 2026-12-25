@@ -247,7 +247,7 @@ func buildPromoteProbeOrder(target *loadedLifecycleTarget, toStatus string, expl
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedByPercent = append(diag.SkippedByPercent, fmt.Sprintf(
 					"%s (percent_complete %.0f <= current %.0f)", swp.value, swp.percent, currentPercent))
 				continue

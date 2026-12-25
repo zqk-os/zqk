@@ -169,17 +169,8 @@ func LifecycleProgressPercent(status string, config PercentCompleteConfig) float
 	return 0
 }
 
-// IsNonProgressLifecycleStatus reports whether automatic forward movement must
-// skip a status. Successful terminal states remain eligible so auto-status and
-// promote can complete work when completion preconditions are satisfied.
-func IsNonProgressLifecycleStatus(candidate string, status Status) bool {
-	if status.System || status.Archive {
-		return true
-	}
-	if status.Terminal && !IsSuccessLifecycleTerminalStatus(candidate, status) {
-		return true
-	}
-	switch candidate {
+func isExplicitNonProgressLifecycleStatus(candidate string) bool {
+	switch strings.ToLower(strings.TrimSpace(candidate)) {
 	case ObjectStatusRejected,
 		ObjectStatusCancelled,
 		ObjectStatusError,
@@ -193,16 +184,36 @@ func IsNonProgressLifecycleStatus(candidate string, status Status) bool {
 	}
 }
 
+// IsNonProgressLifecycleStatus reports whether automatic forward movement must
+// skip a status. Successful terminal states remain eligible so auto-status and
+// promote can complete work when completion preconditions are satisfied.
+func IsNonProgressLifecycleStatus(candidate string, status Status) bool {
+	if status.System || status.Archive || strings.EqualFold(strings.TrimSpace(candidate), ObjectStatusArchived) {
+		return true
+	}
+	if status.Terminal && !IsSuccessLifecycleTerminalStatus(candidate, status) {
+		return true
+	}
+	return isExplicitNonProgressLifecycleStatus(candidate)
+}
+
 // IsSuccessLifecycleTerminalStatus reports whether candidate+status represents
 // successful lifecycle completion rather than archival, cancellation, or failure.
 // Unlike IsSuccessLifecycleTerminal, this handles statuses such as "approved"
 // that are mid-lifecycle (shovel_ready) on some kinds (persona, agent_task) and
-// terminal completion on others (decision).
+// terminal completion on others (decision), as well as lifecycle-declared
+// terminal work_done statuses (such as release -> released).
 func IsSuccessLifecycleTerminalStatus(candidate string, status Status) bool {
+	if status.Archive || status.System || strings.EqualFold(strings.TrimSpace(candidate), ObjectStatusArchived) || isExplicitNonProgressLifecycleStatus(candidate) {
+		return false
+	}
 	if IsSuccessLifecycleTerminal(candidate) {
 		return true
 	}
-	return status.Terminal && candidate == ObjectStatusApproved
+	if !status.Terminal {
+		return false
+	}
+	return status.WorkDone || candidate == ObjectStatusApproved
 }
 
 // IsSuccessLifecycleTerminal reports whether candidate represents successful
