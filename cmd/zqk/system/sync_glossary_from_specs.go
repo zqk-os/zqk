@@ -100,37 +100,113 @@ func NewSyncGlossaryFromSpecsCmd() *cobra.Command {
 	return cmd
 }
 
+type wave5SyncGlossaryOpts struct {
+	specsDir        string
+	commandSpecsDir string
+	lifecyclesDir   string
+	configsDir      string
+	dryRun          bool
+	apply           bool
+}
+
+type wave5SyncGlossaryApplyStats struct {
+	created            int
+	skippedDup         int
+	acronymsSynced     int
+	cliTitlesRewritten int
+	createdList        []glossaryCandidate
+}
+
+func wave5ReadSyncGlossaryOpts(cmd *cobra.Command, root string) (wave5SyncGlossaryOpts, error) {
+	var flags clipkg.FlagBag
+	var commandSpecsDir string
+	if cmd != nil && cmd.Flags().Lookup("command-specs-dir") != nil {
+		commandSpecsDir = flags.String(cmd, "command-specs-dir")
+	}
+	opts := wave5SyncGlossaryOpts{
+		specsDir:        flags.String(cmd, "specs-dir"),
+		commandSpecsDir: commandSpecsDir,
+		lifecyclesDir:   flags.String(cmd, "lifecycles-dir"),
+		configsDir:      flags.String(cmd, "configs-dir"),
+		dryRun:          flags.Bool(cmd, "dry-run"),
+		apply:           flags.Bool(cmd, "apply"),
+	}
+	if err := flags.Err(); err != nil {
+		return wave5SyncGlossaryOpts{}, err
+	}
+	if opts.specsDir == emptyValue {
+		opts.specsDir = paths.ProcessInternalObjectSpecsDir
+	}
+	if opts.commandSpecsDir == emptyValue {
+		opts.commandSpecsDir = paths.CLICommandSpecsDir
+	}
+	if opts.lifecyclesDir == emptyValue {
+		opts.lifecyclesDir = paths.ProcessInternalLifecyclesDir
+	}
+	if opts.configsDir == emptyValue {
+		opts.configsDir = paths.ProcessInternalConfigsDir
+	}
+	opts.specsDir = toAbs(root, opts.specsDir)
+	opts.commandSpecsDir = toAbs(root, opts.commandSpecsDir)
+	opts.lifecyclesDir = toAbs(root, opts.lifecyclesDir)
+	opts.configsDir = toAbs(root, opts.configsDir)
+	return opts, nil
+}
+
+func wave5ApplyMissingGlossaryCandidates(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	missing []glossaryCandidate,
+	titles, sourceKeys map[string]struct{},
+) (wave5SyncGlossaryApplyStats, error) {
+	var stats wave5SyncGlossaryApplyStats
+	if err := ensureParentVocabularySchemes(cmd.Context(), proc.Storage()); err != nil {
+		return stats, err
+	}
+	synced, syncErr := acronyms.SyncToKernel(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
+	if syncErr != nil {
+		return stats, errfmt.Newf("sync acronym vocabulary scheme").Wrap(syncErr)
+	}
+	stats.acronymsSynced = synced
+	rewritten, stripErr := acronyms.StripCLICommandTitlePrefixesInStore(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
+	if stripErr != nil {
+		return stats, errfmt.Newf("strip CLI Command title prefixes").Wrap(stripErr)
+	}
+	stats.cliTitlesRewritten = rewritten
+	for _, c := range missing {
+		skipped, err := createGlossaryCandidate(cmd, proc.Storage(), c, titles, sourceKeys)
+		if err != nil {
+			return stats, err
+		}
+		if skipped {
+			stats.skippedDup++
+			continue
+		}
+		stats.created++
+		stats.createdList = append(stats.createdList, c)
+	}
+	if stats.created > 0 || stats.acronymsSynced > 0 || stats.cliTitlesRewritten > 0 {
+		flushCtx, cancelFlush := storage.DurabilityFlushContext()
+		defer cancelFlush()
+		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{objects.KindGlossaryTerm, objects.KindVocabularyScheme}); err != nil {
+			logging.FluentEvent(proc.Logger()).Warn("Persist flush after glossary sync timed out").WithError(err).Log()
+		}
+	}
+	return stats, nil
+}
+
 func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		root, err := requireProjectRoot(proc)
 		if err != nil {
 			return err
 		}
-		specsDir, _ := cmd.Flags().GetString("specs-dir")
-		commandSpecsDir, _ := cmd.Flags().GetString("command-specs-dir")
-		lifecyclesDir, _ := cmd.Flags().GetString("lifecycles-dir")
-		configsDir, _ := cmd.Flags().GetString("configs-dir")
-		if specsDir == emptyValue {
-			specsDir = paths.ProcessInternalObjectSpecsDir
+		opts, err := wave5ReadSyncGlossaryOpts(cmd, root)
+		if err != nil {
+			return err
 		}
-		if commandSpecsDir == emptyValue {
-			commandSpecsDir = paths.CLICommandSpecsDir
-		}
-		if lifecyclesDir == emptyValue {
-			lifecyclesDir = paths.ProcessInternalLifecyclesDir
-		}
-		if configsDir == emptyValue {
-			configsDir = paths.ProcessInternalConfigsDir
-		}
-		specsDir = toAbs(root, specsDir)
-		commandSpecsDir = toAbs(root, commandSpecsDir)
-		lifecyclesDir = toAbs(root, lifecyclesDir)
-		configsDir = toAbs(root, configsDir)
 
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		apply, _ := cmd.Flags().GetBool("apply")
-
-		candidates, err := collectGlossaryCandidates(root, specsDir, commandSpecsDir, lifecyclesDir, configsDir)
+		candidates, err := collectGlossaryCandidates(root, opts.specsDir, opts.commandSpecsDir, opts.lifecyclesDir, opts.configsDir)
 		if err != nil {
 			return err
 		}
@@ -138,7 +214,6 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		// Snapshot pre-apply count before createGlossaryCandidate mutates titles in place for deduping.
 		existingBefore := len(titles)
 		missing := make([]glossaryCandidate, 0, len(candidates))
 		for _, c := range candidates {
@@ -153,69 +228,35 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 		}
 		slices.SortFunc(missing, func(a, b glossaryCandidate) int { return strings.Compare(a.Title, b.Title) })
 
-		created := 0
-		skippedDup := 0
-		acronymsSynced := 0
-		cliTitlesRewritten := 0
-		createdList := make([]glossaryCandidate, 0)
-		if apply && !dryRun {
-			if err := ensureParentVocabularySchemes(cmd.Context(), proc.Storage()); err != nil {
+		var stats wave5SyncGlossaryApplyStats
+		if opts.apply && !opts.dryRun {
+			stats, err = wave5ApplyMissingGlossaryCandidates(cmd, proc, missing, titles, sourceKeys)
+			if err != nil {
 				return err
-			}
-			synced, syncErr := acronyms.SyncToKernel(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
-			if syncErr != nil {
-				return errfmt.Newf("sync acronym vocabulary scheme").Wrap(syncErr)
-			}
-			acronymsSynced = synced
-			rewritten, stripErr := acronyms.StripCLICommandTitlePrefixesInStore(cmd.Context(), pkgctx.NewSystemSecurityContext(), proc.Storage())
-			if stripErr != nil {
-				return errfmt.Newf("strip CLI Command title prefixes").Wrap(stripErr)
-			}
-			cliTitlesRewritten = rewritten
-			for _, c := range missing {
-				skipped, err := createGlossaryCandidate(cmd, proc.Storage(), c, titles, sourceKeys)
-				if err != nil {
-					return err
-				}
-				if skipped {
-					skippedDup++
-					continue
-				}
-				created++
-				createdList = append(createdList, c)
-			}
-			if created > 0 || acronymsSynced > 0 || cliTitlesRewritten > 0 {
-				flushCtx, cancelFlush := storage.DurabilityFlushContext()
-				defer cancelFlush()
-				if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{objects.KindGlossaryTerm, objects.KindVocabularyScheme}); err != nil {
-					logging.FluentEvent(proc.Logger()).Warn("Persist flush after glossary sync timed out").WithError(err).Log()
-				}
 			}
 		}
 
-		// After apply, do not re-report the pre-create set as "missing" — that made builds look
-		// like the same candidates failed to persist when created_count > 0.
 		reportMissing := missing
 		missingCount := len(missing)
-		if apply && !dryRun {
+		if opts.apply && !opts.dryRun {
 			reportMissing = nil
 			missingCount = 0
 		}
 
 		rep := syncGlossaryFromSpecsReport{
-			DryRun:             dryRun || !apply,
-			SpecsDir:           specsDir,
-			LifecyclesDir:      lifecyclesDir,
-			ConfigsDir:         configsDir,
+			DryRun:             opts.dryRun || !opts.apply,
+			SpecsDir:           opts.specsDir,
+			LifecyclesDir:      opts.lifecyclesDir,
+			ConfigsDir:         opts.configsDir,
 			ExistingGLS:        existingBefore,
 			DetectedCandidates: len(candidates),
 			MissingCandidates:  missingCount,
-			CreatedCount:       created,
-			SkippedDupIngest:   skippedDup,
-			AcronymsSynced:     acronymsSynced,
-			CLITitlesRewritten: cliTitlesRewritten,
+			CreatedCount:       stats.created,
+			SkippedDupIngest:   stats.skippedDup,
+			AcronymsSynced:     stats.acronymsSynced,
+			CLITitlesRewritten: stats.cliTitlesRewritten,
 			Missing:            reportMissing,
-			Created:            createdList,
+			Created:            stats.createdList,
 		}
 		return outputSyncGlossaryReport(cmd, rep)
 	})(cmd, nil)
@@ -322,12 +363,51 @@ func ensureParentVocabularySchemes(ctx context.Context, sp storage.ObjectStorage
 	return nil
 }
 
+func wave5ResolveGlossaryDedupeSets(cmd *cobra.Command, sp storage.ObjectStorageProvider, optMaps ...map[string]struct{}) (map[string]struct{}, map[string]struct{}, error) {
+	var titles, sourceKeys map[string]struct{}
+	if len(optMaps) >= 2 {
+		titles = optMaps[0]
+		sourceKeys = optMaps[1]
+	}
+	if titles == nil || sourceKeys == nil {
+		var err error
+		titles, sourceKeys, err = loadGlossaryIngestDedupeIndex(sp, cmd)
+		if err != nil {
+			return nil, nil, errfmt.Newf("load glossary ingest dedupe index").Wrap(err)
+		}
+	}
+	return titles, sourceKeys, nil
+}
+
+func wave5IsDuplicateGlossaryCandidate(c glossaryCandidate, titles, sourceKeys map[string]struct{}) bool {
+	title := strings.TrimSpace(c.Title)
+	if title != emptyValue {
+		if _, ok := titles[title]; ok {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Info("sync-glossary-from-specs: skipping ingest duplicate (title already exists)").
+				String("title", title).
+				String("source_path", c.SourcePath).
+				String("source_type", c.SourceType).
+				Log()
+			return true
+		}
+	}
+	if sk := candidateIngestSourceKey(c); sk != "" {
+		if _, ok := sourceKeys[sk]; ok {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Info("sync-glossary-from-specs: skipping ingest duplicate (source path already ingested)").
+				String("title", title).
+				String("source_path", sk).
+				String("source_type", c.SourceType).
+				Log()
+			return true
+		}
+	}
+	return false
+}
+
 // createGlossaryCandidate persists one glossary_term for a missing candidate. Returns (true, nil) when the
 // ingest preflight finds an existing row with the same title or same spec/lifecycle/config source path
 // (fresh index read) so callers can count skips separately from creates.
 func createGlossaryCandidate(cmd *cobra.Command, sp storage.ObjectStorageProvider, c glossaryCandidate, optMaps ...map[string]struct{}) (skipped bool, err error) {
-	// Tactical: allocate IDs here so --apply works on greenfield. Must match CAS ID allocation in
-	// storage (see newCASGlossaryTermID). Long-term: data-cell steward; see SPEC_ORIGIN_PLANE glossary.
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
 		return false, errfmt.Newf("processor").Wrap(err)
@@ -342,39 +422,12 @@ func createGlossaryCandidate(cmd *cobra.Command, sp storage.ObjectStorageProvide
 	if err := ensureParentVocabularySchemes(cmdCtx, sp); err != nil {
 		return false, errfmt.Newf("ensure parent vocabulary schemes").Wrap(err)
 	}
-	var titles map[string]struct{}
-	var sourceKeys map[string]struct{}
-	if len(optMaps) >= 2 {
-		titles = optMaps[0]
-		sourceKeys = optMaps[1]
+	titles, sourceKeys, err := wave5ResolveGlossaryDedupeSets(cmd, sp, optMaps...)
+	if err != nil {
+		return false, err
 	}
-	if titles == nil || sourceKeys == nil {
-		var err error
-		titles, sourceKeys, err = loadGlossaryIngestDedupeIndex(sp, cmd)
-		if err != nil {
-			return false, errfmt.Newf("load glossary ingest dedupe index").Wrap(err)
-		}
-	}
-	title := strings.TrimSpace(c.Title)
-	if title != emptyValue {
-		if _, ok := titles[title]; ok {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Info("sync-glossary-from-specs: skipping ingest duplicate (title already exists)").
-				String("title", title).
-				String("source_path", c.SourcePath).
-				String("source_type", c.SourceType).
-				Log()
-			return true, nil
-		}
-	}
-	if sk := candidateIngestSourceKey(c); sk != "" {
-		if _, ok := sourceKeys[sk]; ok {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Info("sync-glossary-from-specs: skipping ingest duplicate (source path already ingested)").
-				String("title", title).
-				String("source_path", sk).
-				String("source_type", c.SourceType).
-				Log()
-			return true, nil
-		}
+	if wave5IsDuplicateGlossaryCandidate(c, titles, sourceKeys) {
+		return true, nil
 	}
 	newID, err := newCASGlossaryTermID()
 	if err != nil {
@@ -412,14 +465,11 @@ func createGlossaryCandidate(cmd *cobra.Command, sp storage.ObjectStorageProvide
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
 	createCtx := pkgctx.WithPromoteOnCreate(cmd.Context())
-	// Let write-behind handle durability asynchronously inside the loop;
-	// runSyncGlossaryFromSpecs will perform a single, final flush before CLI exit.
 	if err := sp.Create(createCtx, secCtx, instance); err != nil {
 		return false, errfmt.Errorf("create glossary_term %q: %w", c.Title, err)
 	}
 	if titles != nil {
-		title := strings.TrimSpace(c.Title)
-		if title != emptyValue {
+		if title := strings.TrimSpace(c.Title); title != emptyValue {
 			titles[title] = struct{}{}
 		}
 	}
@@ -483,7 +533,7 @@ func loadGlossaryIngestDedupeIndex(sp storage.ObjectStorageProvider, cmd *cobra.
 		return nil, nil, errfmt.Errorf("storage not available")
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := sp.List(cmd.Context(), secCtx, storageCtx, storage.ListFilter{Kind: objects.KindGlossaryTerm, Limit: 0})
 	if err != nil {
 		return nil, nil, errfmt.Newf("list glossary_term").Wrap(err)
@@ -639,13 +689,15 @@ func scanCommandSpecCandidates(root, dir string) ([]glossaryCandidate, error) {
 
 func collectYAMLFiles(dir string) []string {
 	var files []string
-	_ = filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
+	if err := filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".yaml") {
 			return nil //nolint:nilerr // continue walking on path error or non-matching file
 		}
 		files = append(files, path)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return files
 }
 
