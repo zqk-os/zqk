@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,9 +10,12 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+const recoverStaleThreshold = 1 * time.Hour
 
 // NewRecoverCmd creates the recover command
 func NewRecoverCmd() *cobra.Command {
@@ -29,187 +33,265 @@ func runRecover(cmd *cobra.Command, args []string) error {
 
 		ctx := proc.OperationContext()
 		secCtx := proc.SecurityContext()
-		staleFlag, _ := cmd.Flags().GetBool("stale")
-		allFlag, _ := cmd.Flags().GetBool("all")
+		staleFlag := readRecoverBoolFlag(cmd, "stale")
+		allFlag := readRecoverBoolFlag(cmd, "all")
 
-		var planID string
-		if len(args) > 0 && !allFlag {
-			planArg := args[0]
-			var err error
-			planID, err = proc.ResolveSemanticArgument(ctx, objects.KindPriorityPlan, planArg)
-			if err != nil {
-				pipelineID, pErr := proc.ResolveSemanticArgument(ctx, objects.KindPipeline, planArg)
-				if pErr == nil {
-					planID = pipelineID
-				} else {
-					stratID, sErr := proc.ResolveSemanticArgument(ctx, objects.KindStrategicPlan, planArg)
-					if sErr != nil {
-						return errfmt.Newf("semantic routing failed for priority_plan, pipeline, and strategic_plan").Wrap(err)
-					}
-					planID = stratID
-				}
-			}
+		planID, err := resolveRecoverPlanID(ctx, proc, args, allFlag)
+		if err != nil {
+			return err
 		}
 
-		var tasks []map[string]any
-		if planID != "" {
-			var listed []map[string]any
-			for _, filter := range recoverAgentTaskListFilters(planID) {
-				res, listErr := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
-				if listErr != nil {
-					return errfmt.Newf("failed to query agent tasks").Wrap(listErr)
-				}
-				if res != nil {
-					listed = append(listed, res.Objects...)
-				}
-			}
-			resInProg, _ := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
-				Kind: objects.KindAgentTask,
-				Filters: map[string]any{
-					objects.FieldKeyPriorityPlanRef: planID,
-					objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
-				},
-			})
-			if resInProg != nil {
-				listed = append(listed, resInProg.Objects...)
-			}
-			tasks = mergeObjectsByID(listed)
-		} else {
-			// Cross-plan recovery: find all failed/error tasks and in_progress tasks
-			var listed []map[string]any
-			for _, st := range []string{objects.ObjectStatusError, objects.ObjectStatusFailed, objects.ObjectStatusInProgress} {
-				res, listErr := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
-					Kind: objects.KindAgentTask,
-					Filters: map[string]any{
-						objects.FieldKeyStatus: st,
-					},
-				})
-				if listErr == nil && res != nil {
-					listed = append(listed, res.Objects...)
-				}
-			}
-			tasks = mergeObjectsByID(listed)
+		tasks, err := listRecoverCandidateTasks(ctx, proc, sp, secCtx, planID)
+		if err != nil {
+			return err
 		}
 
-		staleThreshold := 1 * time.Hour
 		now := time.Now().UTC()
 		recoveredCount := 0
 		archivedCount := 0
 		checker := objects.GetGlobalStatusChecker()
 
 		for _, obj := range tasks {
-			id, _ := obj[objects.FieldKeyID].(string)
-			title, _ := obj[objects.FieldKeyTitle].(string)
-			status, _ := obj[objects.FieldKeyStatus].(string)
-			planRef, _ := obj[objects.FieldKeyPriorityPlanRef].(string)
-
-			// Check parent plan status
-			parentIsTerminal := false
-			if planRef != "" {
-				if parentObj, err := sp.Read(ctx, secCtx, planRef); err == nil && parentObj != nil {
-					parentStatus, _ := parentObj[objects.FieldKeyStatus].(string)
-					if checker.IsTerminal(objects.KindPriorityPlan, parentStatus) {
-						parentIsTerminal = true
-					}
-				}
+			recovered, archived, taskErr := recoverCandidateTask(ctx, cmd, proc, sp, secCtx, checker, obj, now, staleFlag)
+			if taskErr != nil {
+				return taskErr
 			}
-
-			if status == objects.ObjectStatusInProgress {
-				// Only recover/archive in_progress tasks if:
-				// 1. Parent plan is terminal, OR
-				// 2. Task is stale (> staleThreshold), OR
-				// 3. Explicitly targeted with planID or staleFlag
-				isStale := false
-				updatedAtStr, _ := obj[objects.FieldKeyUpdatedAt].(string)
-				if updatedAtStr == "" {
-					updatedAtStr, _ = obj[objects.FieldKeyClaimedAt].(string)
-				}
-				if updatedAtStr != "" {
-					if t, err := time.Parse(time.RFC3339, updatedAtStr); err == nil {
-						if now.Sub(t) >= staleThreshold {
-							isStale = true
-						}
-					}
-				} else {
-					isStale = true
-				}
-
-				if !parentIsTerminal && !isStale && !staleFlag {
-					// Task is actively in progress within normal window, don't interrupt
-					continue
-				}
+			if recovered {
+				recoveredCount++
 			}
-
-			if parentIsTerminal {
-				// Parent plan is already complete or archived: archive the task
-				obj[objects.FieldKeyStatus] = objects.ObjectStatusArchived
-				obj[objects.FieldKeyClaimedBy] = storage.FieldUnset
-				obj[objects.FieldKeyClaimedAt] = storage.FieldUnset
-
-				updateCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.NewSystemContext(), "agent recover archive orphaned task")
-				if err := sp.Update(updateCtx, secCtx, id, obj); err != nil {
-					return errfmt.Newf("failed to archive agent task %s", id).Wrap(err)
-				}
+			if archived {
 				archivedCount++
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Archived orphaned task (parent plan terminal): %s (%s)\n", title, id)))
-				continue
 			}
-
-			var feedbackHistory []string
-
-			// Extract feedback from steps
-			stepsAny, ok := obj[objects.FieldKeyTaskSteps]
-			if ok {
-				if steps, ok := stepsAny.([]any); ok {
-					for _, stepAny := range steps {
-						if stepMap, ok := stepAny.(map[string]any); ok {
-							stepStatus, _ := stepMap[objects.FieldKeyStatus].(string)
-							if stepStatus == objects.ObjectStatusFailed || stepStatus == objects.ObjectStatusRejected || stepStatus == objects.ObjectStatusError {
-								feedback, _ := stepMap[objects.FieldKeyVerificationFeedback].(string)
-								if feedback != "" {
-									stepTitle, _ := stepMap[objects.FieldKeyTitle].(string)
-									feedbackHistory = append(feedbackHistory, fmt.Sprintf("Step '%s' failed with: %s", stepTitle, feedback))
-								}
-								// Reset step status to pending_verification so it can be retried
-								stepMap[objects.FieldKeyStatus] = objects.ObjectStatusPendingVerification
-								stepMap[objects.FieldKeyVerificationFeedback] = ""
-							}
-						}
-					}
-				}
-			}
-
-			// Inject feedback into description
-			if len(feedbackHistory) > 0 {
-				desc, _ := obj[objects.FieldKeyDescription].(string)
-				desc += "\n\n## Verification Feedback (Previous Failure)\n"
-				for _, f := range feedbackHistory {
-					desc += fmt.Sprintf("- %s\n", f)
-				}
-				obj[objects.FieldKeyDescription] = desc
-			}
-
-			// Transition status to approved and release claim
-			obj[objects.FieldKeyStatus] = objects.ObjectStatusApproved
-			obj[objects.FieldKeyClaimedBy] = storage.FieldUnset
-			obj[objects.FieldKeyClaimedAt] = storage.FieldUnset
-
-			updateCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.NewSystemContext(), "agent recover force")
-			err := sp.Update(updateCtx, secCtx, id, obj)
-			if err != nil {
-				return errfmt.Newf("failed to update agent task %s", id).Wrap(err)
-			}
-
-			recoveredCount++
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Recovered task: %s (%s)\n", title, id)))
 		}
 
 		if planID != "" {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("\nRecovered %d task(s), archived %d task(s) for plan %s\n", recoveredCount, archivedCount, planID)))
+			writeRecoverOutput(cmd, proc, fmt.Sprintf("\nRecovered %d task(s), archived %d task(s) for plan %s\n", recoveredCount, archivedCount, planID))
 		} else {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("\nRecovered %d task(s), archived %d orphaned task(s)\n", recoveredCount, archivedCount)))
+			writeRecoverOutput(cmd, proc, fmt.Sprintf("\nRecovered %d task(s), archived %d orphaned task(s)\n", recoveredCount, archivedCount))
 		}
 
 		return nil
 	})(cmd, args)
+}
+
+func readRecoverBoolFlag(cmd *cobra.Command, name string) bool {
+	if cmd == nil {
+		return false
+	}
+	val, err := cmd.Flags().GetBool(name)
+	if err != nil {
+		return false
+	}
+	return val
+}
+
+func writeRecoverOutput(cmd *cobra.Command, proc *cli.Processor, msg string) {
+	if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
+		logging.FluentEvent(proc.Logger()).Warn("Failed to write recover command output").
+			WithError(err).
+			Log()
+	}
+}
+
+func resolveRecoverPlanID(ctx context.Context, proc *cli.Processor, args []string, allFlag bool) (string, error) {
+	if len(args) == 0 || allFlag {
+		return "", nil
+	}
+	planArg := args[0]
+	planID, err := proc.ResolveSemanticArgument(ctx, objects.KindPriorityPlan, planArg)
+	if err == nil {
+		return planID, nil
+	}
+	pipelineID, pErr := proc.ResolveSemanticArgument(ctx, objects.KindPipeline, planArg)
+	if pErr == nil {
+		return pipelineID, nil
+	}
+	stratID, sErr := proc.ResolveSemanticArgument(ctx, objects.KindStrategicPlan, planArg)
+	if sErr != nil {
+		return "", errfmt.Newf("semantic routing failed for priority_plan, pipeline, and strategic_plan").Wrap(err)
+	}
+	return stratID, nil
+}
+
+func listRecoverCandidateTasks(
+	ctx context.Context,
+	proc *cli.Processor,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	planID string,
+) ([]map[string]any, error) {
+	storageCtx := proc.ResolvedStorageContext()
+	if planID != "" {
+		var listed []map[string]any
+		for _, filter := range recoverAgentTaskListFilters(planID) {
+			res, listErr := sp.List(ctx, secCtx, storageCtx, filter)
+			if listErr != nil {
+				return nil, errfmt.Newf("failed to query agent tasks").Wrap(listErr)
+			}
+			if res != nil {
+				listed = append(listed, res.Objects...)
+			}
+		}
+		resInProg, inProgErr := sp.List(ctx, secCtx, storageCtx, storage.ListFilter{
+			Kind: objects.KindAgentTask,
+			Filters: map[string]any{
+				objects.FieldKeyPriorityPlanRef: planID,
+				objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
+			},
+		})
+		if inProgErr != nil {
+			logging.FluentEvent(proc.Logger()).Warn("Failed to query in_progress agent tasks for recovery").
+				String("plan_id", planID).
+				WithError(inProgErr).
+				Log()
+		} else if resInProg != nil {
+			listed = append(listed, resInProg.Objects...)
+		}
+		return mergeObjectsByID(listed), nil
+	}
+
+	// Cross-plan recovery: find all failed/error tasks and in_progress tasks
+	var listed []map[string]any
+	for _, st := range []string{objects.ObjectStatusError, objects.ObjectStatusFailed, objects.ObjectStatusInProgress} {
+		res, listErr := sp.List(ctx, secCtx, storageCtx, storage.ListFilter{
+			Kind: objects.KindAgentTask,
+			Filters: map[string]any{
+				objects.FieldKeyStatus: st,
+			},
+		})
+		if listErr == nil && res != nil {
+			listed = append(listed, res.Objects...)
+		}
+	}
+	return mergeObjectsByID(listed), nil
+}
+
+func recoverCandidateTask(
+	ctx context.Context,
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	checker objects.IStatusChecker,
+	obj map[string]any,
+	now time.Time,
+	staleFlag bool,
+) (recovered bool, archived bool, err error) {
+	id := objects.GetString(obj, objects.FieldKeyID)
+	title := objects.GetString(obj, objects.FieldKeyTitle)
+	status := objects.GetString(obj, objects.FieldKeyStatus)
+	planRef := objects.GetString(obj, objects.FieldKeyPriorityPlanRef)
+
+	parentIsTerminal := isRecoverParentPlanTerminal(ctx, sp, secCtx, checker, planRef)
+
+	if status == objects.ObjectStatusInProgress {
+		// Only recover/archive in_progress tasks if:
+		// 1. Parent plan is terminal, OR
+		// 2. Task is stale (> recoverStaleThreshold), OR
+		// 3. Explicitly targeted with staleFlag
+		if !parentIsTerminal && !isRecoverTaskStale(obj, now) && !staleFlag {
+			// Task is actively in progress within normal window, don't interrupt
+			return false, false, nil
+		}
+	}
+
+	if parentIsTerminal {
+		// Parent plan is already complete or archived: archive the task
+		obj[objects.FieldKeyStatus] = objects.ObjectStatusArchived
+		obj[objects.FieldKeyClaimedBy] = storage.FieldUnset
+		obj[objects.FieldKeyClaimedAt] = storage.FieldUnset
+
+		updateCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.NewSystemContext(), "agent recover archive orphaned task")
+		if err := sp.Update(updateCtx, secCtx, id, obj); err != nil {
+			return false, false, errfmt.Newf("failed to archive agent task %s", id).Wrap(err)
+		}
+		writeRecoverOutput(cmd, proc, fmt.Sprintf("✓ Archived orphaned task (parent plan terminal): %s (%s)\n", title, id))
+		return false, true, nil
+	}
+
+	feedbackHistory := resetRecoverTaskSteps(obj)
+	if len(feedbackHistory) > 0 {
+		desc := objects.GetString(obj, objects.FieldKeyDescription)
+		desc += "\n\n## Verification Feedback (Previous Failure)\n"
+		for _, f := range feedbackHistory {
+			desc += fmt.Sprintf("- %s\n", f)
+		}
+		obj[objects.FieldKeyDescription] = desc
+	}
+
+	// Transition status to approved and release claim
+	obj[objects.FieldKeyStatus] = objects.ObjectStatusApproved
+	obj[objects.FieldKeyClaimedBy] = storage.FieldUnset
+	obj[objects.FieldKeyClaimedAt] = storage.FieldUnset
+
+	updateCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.NewSystemContext(), "agent recover force")
+	if err := sp.Update(updateCtx, secCtx, id, obj); err != nil {
+		return false, false, errfmt.Newf("failed to update agent task %s", id).Wrap(err)
+	}
+
+	writeRecoverOutput(cmd, proc, fmt.Sprintf("✓ Recovered task: %s (%s)\n", title, id))
+	return true, false, nil
+}
+
+func isRecoverParentPlanTerminal(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	checker objects.IStatusChecker,
+	planRef string,
+) bool {
+	if planRef == "" {
+		return false
+	}
+	parentObj, err := sp.Read(ctx, secCtx, planRef)
+	if err != nil || parentObj == nil {
+		return false
+	}
+	parentStatus := objects.GetString(parentObj, objects.FieldKeyStatus)
+	return checker.IsTerminal(objects.KindPriorityPlan, parentStatus)
+}
+
+func isRecoverTaskStale(obj map[string]any, now time.Time) bool {
+	updatedAtStr := objects.GetString(obj, objects.FieldKeyUpdatedAt)
+	if updatedAtStr == "" {
+		updatedAtStr = objects.GetString(obj, objects.FieldKeyClaimedAt)
+	}
+	if updatedAtStr == "" {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339, updatedAtStr)
+	if err != nil {
+		return false
+	}
+	return now.Sub(parsed) >= recoverStaleThreshold
+}
+
+func resetRecoverTaskSteps(obj map[string]any) []string {
+	var feedbackHistory []string
+	stepsAny, ok := obj[objects.FieldKeyTaskSteps]
+	if !ok {
+		return nil
+	}
+	steps, ok := stepsAny.([]any)
+	if !ok {
+		return nil
+	}
+	for _, stepAny := range steps {
+		stepMap, ok := stepAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		stepStatus := objects.GetString(stepMap, objects.FieldKeyStatus)
+		if stepStatus != objects.ObjectStatusFailed && stepStatus != objects.ObjectStatusRejected && stepStatus != objects.ObjectStatusError {
+			continue
+		}
+		if feedback := objects.GetString(stepMap, objects.FieldKeyVerificationFeedback); feedback != "" {
+			stepTitle := objects.GetString(stepMap, objects.FieldKeyTitle)
+			feedbackHistory = append(feedbackHistory, fmt.Sprintf("Step '%s' failed with: %s", stepTitle, feedback))
+		}
+		// Reset step status to pending_verification so it can be retried
+		stepMap[objects.FieldKeyStatus] = objects.ObjectStatusPendingVerification
+		stepMap[objects.FieldKeyVerificationFeedback] = ""
+	}
+	return feedbackHistory
 }
