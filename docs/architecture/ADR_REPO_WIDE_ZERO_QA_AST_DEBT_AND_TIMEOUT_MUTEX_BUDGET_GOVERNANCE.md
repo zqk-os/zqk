@@ -1,8 +1,8 @@
 # ADR: Repository-Wide Zero `qa_ast` Debt and `TimeoutMutex` Budget Governance
 
 - **Status:** Accepted
-- **Date:** 2026-12-24
-- **Scope:** `pkg/...`, `internal/...`, `cmd/...`, `pkg/concurrency/timeout_mutex.go`, `pkg/validation/qa/`
+- **Date:** 2026-12-25
+- **Scope:** `pkg/...`, `internal/...`, `cmd/...`, `pkg/concurrency/timeout_mutex.go`, `pkg/validation/qa/`, `pkg/vet/`
 - **Related ADRs:** [ADR_SHIFT_LEFT_QA_AST_PARITY.md](./ADR_SHIFT_LEFT_QA_AST_PARITY.md), [ADR_REVERSE_REFERENCE_LOCK_CONTENTION_OFFLOCK_MERGE.md](./ADR_REVERSE_REFERENCE_LOCK_CONTENTION_OFFLOCK_MERGE.md)
 
 ---
@@ -24,12 +24,13 @@ Following the introduction of `zqk-vet -suite qa_ast` shift-left parity with `tr
 
 Codify three permanent governance invariants across the Knowledge Kernel codebase and CI pipeline:
 
-1. **100% Zero Blocking `qa_ast` Floor With Three-Fold Proof Regression Guards:**
-   - Every production package across `pkg/` (all 243 packages, now verified at `0` blocking findings on `main`), `internal/` (`0` blocking findings), and `cmd/` MUST maintain `0` blocking `qa_ast` findings with **zero added `//nolint` suppressions**.
+1. **100% Zero Blocking `qa_ast` & Zero `hygiene/duplication` Floor With Three-Fold Proof Regression Guards:**
+   - Every production package across `pkg/` (all 243 packages), `internal/`, and `cmd/` (all 57 directories; **4,945 production Go files total**, all verified at `0` blocking findings on `main`) MUST maintain `0` blocking `qa_ast` findings with **zero added `//nolint` suppressions**.
    - Every remediated package or disjoint wave locks a Three-Fold Proof regression test in `pkg/validation/qa/*_zero_qa_ast_regression_test.go` covering:
      - **Static Floor Invariant:** scans all target non-test `.go` files (and the guard itself) via `assertZeroBlockingASTFindingsForRelPaths`.
      - **Operational Dynamic Proof:** verifies `qa.NewASTAuditor().AuditFile` reports zero blocking violations across live remediated targets.
      - **Negative Adversarial Boundary:** feeds synthetic Go anti-patterns (swallowed errors, oversized functions, conditional chains, DI violations, verbose map assertions) into `NewASTAuditor().AuditSource` and proves fail-closed rejection.
+   - Repository-wide `zqk-vet -suite hygiene` duplication warnings MUST remain at `0 errors, 0 warnings`, locked by the Three-Fold Proof guard in `pkg/vet/hygiene_zero_duplication_regression_test.go`.
    - Guard tests in `pkg/validation/qa` MUST NOT import `pkg/mcp` or `cmd/...` packages so the validation tier remains cycle-free.
 2. **Explicit `TimeoutMutex` Budgets for High-Contention Daemon & Index Locks:**
    - High-contention daemon, callback, and reverse-reference index lock operations (`reverse_reference_index_*`, `callback_queue_*`) MUST register an explicit, bounded acquisition timeout (2s for `reverse_reference_index_*`) in `pkg/concurrency/timeout_mutex.go` rather than inheriting the 61ms default.
@@ -52,7 +53,7 @@ flowchart TD
 
 ## Invariants & Fail-Closed Boundaries
 
-1. **Explicit File Lists for `zqk-vet -suite qa_ast`:** Callers MUST pass explicit `.go` file paths (e.g., `find pkg internal -name '*.go' ! -name '*_test.go'`); ellipsis package wildcards (`./cmd/...`) are not expanded by file-scoped `qa_ast`.
+1. **Explicit File Lists for `zqk-vet -suite qa_ast`:** Callers MUST pass explicit `.go` file paths (e.g., `find pkg internal cmd -name '*.go' ! -name '*_test.go'`); ellipsis package wildcards (`./cmd/...`) are not expanded by file-scoped `qa_ast`.
 2. **Zero Suppression Creep:** Remediation PRs MUST NOT introduce `//nolint` directives to silence `qa_ast`, `golangci-lint`, or `hygiene` checks; pre-existing suppressions in touched functions should be removed whenever safe.
 3. **Security Ordering Preservation:** Extracting shared access-control helpers MUST preserve fail-closed precondition ordering (for example, `nil` context and inactive-user denial strictly before role-based allow checks).
 4. **Cross-Wave Symbol Hygiene:** Shared helpers introduced in Wave N (such as `runStorageLock` / `runStorageRLock`) MUST be reused by subsequent waves rather than redeclared in separate files.
@@ -61,7 +62,7 @@ flowchart TD
 
 ## Consequences
 
-- **Positive:** Achieved `0` blocking production `qa_ast` findings across **100.0% of all 243 packages in `pkg/` and all of `internal/`** (verified via `zqk-vet -suite qa_ast` in `6.67s`), with systematic wave rollout closing out `cmd/`.
+- **Positive:** Achieved `0` blocking production `qa_ast` findings across **100.0% of all 4,945 production Go files across `pkg/` (243 packages), `internal/`, and `cmd/` (all 57 directories)** (verified via `zqk-vet -suite qa_ast` in `2.94s`), plus **`0 errors, 0 warnings`** across `zqk-vet -suite hygiene,docs,config_sync,tree_police`.
 - **Positive:** Eliminated the intermittent 61ms `reverse_reference_index_*` CI `-race` flake across all PR shards while preserving sub-millisecond off-lock merges and fail-closed context cancellation.
 - **Positive:** Surfaced and fixed real behavioral edge cases during refactoring (including inactive-admin fail-closed ordering in `SpecAccessControl` and `idUpdated` merge preservation in file storage).
 - **Trade-off:** Multi-wave decomposition across large packages requires strict disjoint file manifests and post-rebase helper deduplication checks before pushing.
@@ -70,7 +71,8 @@ flowchart TD
 
 ## Verification
 
-- `zqk-vet -suite qa_ast $(find pkg internal -name '*.go' ! -name '*_test.go')`: **PASS (`0` findings across all 243 `pkg/` packages + `internal/`)**.
+- `zqk-vet -suite qa_ast $(find pkg internal cmd -name '*.go' ! -name '*_test.go')`: **PASS (`0` findings across all `4,945` production Go files in `pkg/`, `internal/`, and all 57 `cmd/` directories)**.
+- `go test -race -count=1 ./pkg/validation/qa`: **PASS** across all Three-Fold Proof zero-debt regression guards.
 - `go test -race -count=5 ./pkg/storage -run '^(TestReverseReferenceIndexLockContention|TestReverseReferenceIndexLockBudget)'`: **PASS (5/5)**.
-- `zqk system doctor`: **0 failed** (all 9 daemons healthy on current binary, `100.0%` goal alignment, `307/307` doc seals verified).
-- `zqk-vet -suite docs,hygiene`: **0 errors**.
+- `zqk system doctor`: **0 failed** (all 9 enabled daemons + overseer healthy on current binary, `100.0%` goal alignment, `308/308` shipped doc seals verified).
+- `zqk-vet -suite config_sync,docs,hygiene,tree_police`: **PASS (`0` errors, `0` warnings)**.
