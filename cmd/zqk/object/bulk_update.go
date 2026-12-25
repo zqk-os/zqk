@@ -15,7 +15,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging" // Keep for GetCanonicalKind
 	"github.com/zqk-os/zqk/pkg/objectget"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -48,12 +47,11 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 	logger := logging.GetLoggerFromContext(cmd.Context())
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	//nolint:errcheck // Flag reads use zero values on error
-	filePath, _ := cmd.Flags().GetString("file")
-	filterStrings, _ := cmd.Flags().GetStringArray("filter")
-	setStrings, _ := cmd.Flags().GetStringArray("set")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	kindFlag, _ := cmd.Flags().GetString("kind")
+	filePath := wave2OptionalStringFlag(cmd, "file")
+	filterStrings := wave2OptionalStringArrayFlag(cmd, "filter")
+	setStrings := wave2OptionalStringArrayFlag(cmd, "set")
+	dryRun := wave2OptionalBoolFlag(cmd, "dry-run")
+	kindFlag := wave2OptionalStringFlag(cmd, "kind")
 
 	kind := strings.TrimSpace(kindFlag)
 	if len(args) > 0 && strings.TrimSpace(args[0]) != emptyValue {
@@ -69,8 +67,7 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	relaxed, _ := cmd.Flags().GetBool("relaxed")
-	if relaxed {
+	if wave2OptionalBoolFlag(cmd, "relaxed") {
 		setCacheCheckerForBatchCreation(nil)
 	}
 
@@ -78,78 +75,22 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 		return runBulkUpdateFromFile(cmd, cliContext, logger, secCtx, kind, filePath, dryRun)
 	}
 
-	// Filter/set path
-	// Treat explicit empty kind argument as "not specified" (do not infer from filter)
-	if len(args) > 0 && strings.TrimSpace(kind) == emptyValue {
-		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind specified as empty string", errfmt.Errorf("kind must be specified as an argument or within a filter")).Log()
-		return errfmt.Errorf("kind must be specified as an argument or within a filter")
-	}
-	logging.FluentEvent(logger).Debug("BulkUpdateCmd: Initial kind and args check").
-		String("kind_arg", kind).
-		String("args", fmt.Sprintf("%v", args)).
-		Log()
+	return runBulkUpdateByFilter(cmd, cliContext, logger, secCtx, args, kind, filterStrings, setStrings, dryRun)
+}
 
-	if kind == emptyValue && len(filterStrings) == 0 {
-		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind not specified and no filters provided", errfmt.Errorf("kind must be specified as an argument or within a filter")).Log()
-		return errfmt.Errorf("kind must be specified as an argument or within a filter")
-	}
-
-	// Resolve kind if only filter is provided
-	if kind == emptyValue && len(filterStrings) > 0 {
-		logging.FluentEvent(logger).Debug("BulkUpdateCmd: Attempting to infer kind from filter").
-			String("filterStrings", fmt.Sprintf("%v", filterStrings)).
-			Log()
-		// Attempt to infer kind from filter, e.g., "id=BLI-001"
-		for _, f := range filterStrings {
-			if strings.HasPrefix(f, "id=") {
-				id := strings.TrimPrefix(f, "id=")
-				logging.FluentEvent(logger).Debug("BulkUpdateCmd: Inferring kind from ID").
-					ObjectID(id).
-					Log()
-				inferredKind := objects.GetCanonicalKind(id)
-				logging.FluentEvent(logger).Debug("BulkUpdateCmd: GetCanonicalKind returned").
-					ObjectID(id).
-					String("inferredKind", inferredKind).
-					Log()
-				// Only use inferred kind if it resolved to a canonical kind (not the raw ID)
-				if inferredKind != emptyValue && inferredKind != id {
-					kind = inferredKind
-					break
-				}
-			}
-		}
-		if kind == emptyValue {
-			logging.FluentEvent(logger).Error("BulkUpdateCmd: Could not infer kind from filter", errfmt.Errorf("could not infer kind from filter; please specify kind as an argument")).Log()
-			return errfmt.Errorf("could not infer kind from filter; please specify kind as an argument")
-		}
-	}
-	logging.FluentEvent(logger).Debug("BulkUpdateCmd: Resolved kind").
-		Kind(kind).
-		Log()
-
-	// Parse filter strings into a map
-	rawFilterMap := make(map[string]any)
-	for _, f := range filterStrings {
-		parts := strings.SplitN(f, "=", 2)
-		if len(parts) != 2 {
-			return errfmt.Errorf("invalid filter format: %s. Expected key=value", f)
-		}
-		rawFilterMap[parts[0]] = parts[1]
-	}
-
-	// Ensure kind is in the filter if provided
-	if kind != emptyValue && rawFilterMap[objects.FieldKeyKind] == nil {
-		rawFilterMap[objects.FieldKeyKind] = kind
-	} else if kind == emptyValue && rawFilterMap[objects.FieldKeyKind] != nil {
-		kind = rawFilterMap[objects.FieldKeyKind].(string)
-	} else if kind != emptyValue && rawFilterMap[objects.FieldKeyKind] != nil && rawFilterMap[objects.FieldKeyKind].(string) != kind {
-		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind conflict", errfmt.Errorf("kind specified in argument (%s) conflicts with kind in filter (%s)", kind, rawFilterMap[objects.FieldKeyKind].(string))).Log()
-		return errfmt.Errorf("kind specified in argument (%s) conflicts with kind in filter (%s)", kind, rawFilterMap[objects.FieldKeyKind].(string))
-	}
-
-	if kind == emptyValue {
-		logging.FluentEvent(logger).Error("BulkUpdateCmd: Final kind check failed", errfmt.Errorf("kind must be specified")).Log()
-		return errfmt.Errorf("kind must be specified")
+func runBulkUpdateByFilter(
+	cmd *cobra.Command,
+	cliContext *cli.Context,
+	logger *logging.EventLogger,
+	secCtx *pkgctx.SecurityContext,
+	args []string,
+	kind string,
+	filterStrings, setStrings []string,
+	dryRun bool,
+) error {
+	kind, rawFilterMap, err := resolveBulkUpdateKindAndFilters(logger, args, kind, filterStrings)
+	if err != nil {
+		return err
 	}
 
 	projectRoot := cli.ResolveProjectRoot(".")
@@ -167,26 +108,8 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 	}
 	kind = validatedKind
 
-	// Parse set strings into a map
-	setMap := make(map[string]any)
-	if len(setStrings) == 0 {
-		logging.FluentEvent(logger).Error("BulkUpdateCmd: No set flags provided", errfmt.Errorf("at least one --set flag must be provided")).Log()
-		return errfmt.Errorf("at least one --set flag must be provided")
-	}
-	for _, s := range setStrings {
-		parts := strings.SplitN(s, "=", 2)
-		if len(parts) != 2 {
-			return errfmt.Errorf("invalid set format: %s. Expected key=value", s)
-		}
-		setMap[parts[0]] = parts[1]
-	}
-	if err := guardManualStatusUpdate(cmd, nil, "", kind, nil, setMap); err != nil {
-		return err
-	}
-	if err := guardManualRefFieldUpdates(cmd, nil, "", kind, nil, setMap); err != nil {
-		return err
-	}
-	if err := guardManualSystemProvenanceFields(cmd, nil, "", kind, nil, setMap); err != nil {
+	setMap, err := parseBulkUpdateSetMap(cmd, logger, kind, setStrings)
+	if err != nil {
 		return err
 	}
 
@@ -197,20 +120,9 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 			Log()
 		return errfmt.Newf("failed to get storage provider").Wrap(err)
 	}
-	logging.FluentEvent(logger).Debug("BulkUpdateCmd: Successfully obtained storage provider").
-		String("storageProviderType", fmt.Sprintf("%T", storageProvider)).
-		Log()
 
-	// List objects based on filter
 	storageCtx := &pkgctx.StorageContext{}
-	listFilter := storage.ListFilter{
-		Kind:    kind,
-		Filters: rawFilterMap,
-	}
-	logging.FluentEvent(logger).Debug("BulkUpdateCmd: Calling storageProvider.List").
-		Kind(kind).
-		String("filters", fmt.Sprintf("%v", rawFilterMap)).
-		Log()
+	listFilter := storage.ListFilter{Kind: kind, Filters: rawFilterMap}
 	queryResult, err := storageProvider.List(cmd.Context(), secCtx, storageCtx, listFilter)
 	if err != nil {
 		logging.FluentEvent(logger).Error("BulkUpdateCmd: Failed to list objects", err).
@@ -219,72 +131,161 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 			Log()
 		return errfmt.Newf("failed to list objects").Wrap(err)
 	}
-	logging.FluentEvent(logger).Debug("BulkUpdateCmd: storageProvider.List returned").
-		Int("object_count", len(queryResult.Objects)).
-		Log()
 
 	if len(queryResult.Objects) == 0 {
 		msg := color.YellowString("No objects found matching the filter to update.")
 		logging.FluentEvent(logger).Warn(msg).Log()
-		if err := cli.WriteOutput(cmd, append([]byte(msg), '\n')); err != nil {
-			return err
-		}
-		return nil
+		return cli.WriteOutput(cmd, append([]byte(msg), '\n'))
 	}
 
+	updatedCount, updatedObjectMaps, bulkErrors := applyBulkUpdateFilterObjects(cmd, logger, secCtx, storageProvider, kind, queryResult.Objects, setMap, dryRun)
+	return finalizeBulkUpdateExecution(
+		cmd, cliContext, logger, storageProvider, projectRoot, kind,
+		"bulk_update", "Bulk update", len(queryResult.Objects),
+		updatedCount, updatedObjectMaps, bulkErrors, dryRun,
+	)
+}
+
+func resolveBulkUpdateKindAndFilters(
+	logger *logging.EventLogger,
+	args []string,
+	kind string,
+	filterStrings []string,
+) (string, map[string]any, error) {
+	// Treat explicit empty kind argument as "not specified" (do not infer from filter)
+	if len(args) > 0 && strings.TrimSpace(kind) == emptyValue {
+		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind specified as empty string", errfmt.Errorf("kind must be specified as an argument or within a filter")).Log()
+		return "", nil, errfmt.Errorf("kind must be specified as an argument or within a filter")
+	}
+	if kind == emptyValue && len(filterStrings) == 0 {
+		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind not specified and no filters provided", errfmt.Errorf("kind must be specified as an argument or within a filter")).Log()
+		return "", nil, errfmt.Errorf("kind must be specified as an argument or within a filter")
+	}
+
+	if kind == emptyValue && len(filterStrings) > 0 {
+		inferred, err := inferBulkUpdateKindFromFilters(logger, filterStrings)
+		if err != nil {
+			return "", nil, err
+		}
+		kind = inferred
+	}
+
+	rawFilterMap := make(map[string]any, len(filterStrings))
+	for _, f := range filterStrings {
+		parts := strings.SplitN(f, "=", 2)
+		if len(parts) != 2 {
+			return "", nil, errfmt.Errorf("invalid filter format: %s. Expected key=value", f)
+		}
+		rawFilterMap[parts[0]] = parts[1]
+	}
+
+	filterKind := objects.GetString(rawFilterMap, objects.FieldKeyKind)
+	switch {
+	case kind != emptyValue && rawFilterMap[objects.FieldKeyKind] == nil:
+		rawFilterMap[objects.FieldKeyKind] = kind
+	case kind == emptyValue && rawFilterMap[objects.FieldKeyKind] != nil:
+		kind = filterKind
+	case kind != emptyValue && rawFilterMap[objects.FieldKeyKind] != nil && filterKind != kind:
+		logging.FluentEvent(logger).Error("BulkUpdateCmd: Kind conflict", errfmt.Errorf("kind specified in argument (%s) conflicts with kind in filter (%s)", kind, filterKind)).Log()
+		return "", nil, errfmt.Errorf("kind specified in argument (%s) conflicts with kind in filter (%s)", kind, filterKind)
+	}
+
+	if kind == emptyValue {
+		logging.FluentEvent(logger).Error("BulkUpdateCmd: Final kind check failed", errfmt.Errorf("kind must be specified")).Log()
+		return "", nil, errfmt.Errorf("kind must be specified")
+	}
+	return kind, rawFilterMap, nil
+}
+
+func inferBulkUpdateKindFromFilters(logger *logging.EventLogger, filterStrings []string) (string, error) {
+	for _, f := range filterStrings {
+		if !strings.HasPrefix(f, "id=") {
+			continue
+		}
+		id := strings.TrimPrefix(f, "id=")
+		inferredKind := objects.GetCanonicalKind(id)
+		if inferredKind != emptyValue && inferredKind != id {
+			return inferredKind, nil
+		}
+	}
+	logging.FluentEvent(logger).Error("BulkUpdateCmd: Could not infer kind from filter", errfmt.Errorf("could not infer kind from filter; please specify kind as an argument")).Log()
+	return "", errfmt.Errorf("could not infer kind from filter; please specify kind as an argument")
+}
+
+func parseBulkUpdateSetMap(cmd *cobra.Command, logger *logging.EventLogger, kind string, setStrings []string) (map[string]any, error) {
+	if len(setStrings) == 0 {
+		logging.FluentEvent(logger).Error("BulkUpdateCmd: No set flags provided", errfmt.Errorf("at least one --set flag must be provided")).Log()
+		return nil, errfmt.Errorf("at least one --set flag must be provided")
+	}
+	setMap := make(map[string]any, len(setStrings))
+	for _, s := range setStrings {
+		parts := strings.SplitN(s, "=", 2)
+		if len(parts) != 2 {
+			return nil, errfmt.Errorf("invalid set format: %s. Expected key=value", s)
+		}
+		setMap[parts[0]] = parts[1]
+	}
+	if err := guardManualStatusUpdate(cmd, nil, "", kind, nil, setMap); err != nil {
+		return nil, err
+	}
+	if err := guardManualRefFieldUpdates(cmd, nil, "", kind, nil, setMap); err != nil {
+		return nil, err
+	}
+	if err := guardManualSystemProvenanceFields(cmd, nil, "", kind, nil, setMap); err != nil {
+		return nil, err
+	}
+	return setMap, nil
+}
+
+func stripUnsetFieldsFromObjectMap(objectData map[string]any) {
+	for k, v := range objectData {
+		if storage.IsFieldUnset(v) {
+			delete(objectData, k)
+		}
+	}
+}
+
+func applyBulkUpdateFilterObjects(
+	cmd *cobra.Command,
+	logger *logging.EventLogger,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	kind string,
+	matchedObjects []map[string]any,
+	setMap map[string]any,
+	dryRun bool,
+) (int, []map[string]any, []clitool.BulkErrorInfo) {
 	updatedCount := 0
 	var updatedObjectMaps []map[string]any
 	var bulkErrors []clitool.BulkErrorInfo
 
-	stopHeartbeat := make(chan struct{})
-	defer close(stopHeartbeat)
-	goroutinelabels.NewGoroutine("bulk_update_filter_heartbeat", "keep idle watchdog awake during bulk update").
-		StartSimple(func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stopHeartbeat:
-					return
-				case <-ticker.C:
-					process.TouchMeaningfulActivity()
-				}
-			}
-		})
+	stopHeartbeat := wave2StartActivityHeartbeat("bulk_update_filter_heartbeat", "keep idle watchdog awake during bulk update")
+	defer stopHeartbeat()
 
-	for _, originalObjMap := range queryResult.Objects {
+	for _, originalObjMap := range matchedObjects {
 		process.TouchMeaningfulActivity()
-		objectData := make(map[string]any)
+		objectData := make(map[string]any, len(originalObjMap))
 		maps.Copy(objectData, originalObjMap)
 
 		originalID, ok := objectData[objects.FieldKeyID].(string)
 		if !ok {
-			errMsg := fmt.Sprintf("object missing ID field or ID is not a string: %v", objectData)
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{Message: errMsg})
+			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{Message: fmt.Sprintf("object missing ID field or ID is not a string: %v", objectData)})
 			continue
 		}
 		originalKind, ok := objectData[objects.FieldKeyKind].(string)
 		if !ok {
-			errMsg := fmt.Sprintf("object %s missing kind field or kind is not a string: %v", originalID, objectData)
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: originalID, Message: errMsg})
+			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: originalID, Message: fmt.Sprintf("object %s missing kind field or kind is not a string: %v", originalID, objectData)})
 			continue
 		}
 
 		pruneUnknownFields(objectData, kind)
-
-		// Apply updates
 		for field, value := range setMap {
 			objectData[field] = value
 		}
-
-		_ = objectget.StripReferenceResolverOverlayFields(objectData)
+		objectget.StripReferenceResolverOverlayFields(objectData)
 
 		if dryRun {
-			for k, v := range objectData {
-				if storage.IsFieldUnset(v) {
-					delete(objectData, k)
-				}
-			}
+			stripUnsetFieldsFromObjectMap(objectData)
 			logging.FluentEvent(logger).Info("Dry run: Would update object.").
 				ObjectID(originalID).
 				String("kind", originalKind).
@@ -292,91 +293,23 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 				Log()
 			updatedObjectMaps = append(updatedObjectMaps, objectData)
 			updatedCount++
-		} else {
-			err = storageProvider.Update(cmd.Context(), secCtx, originalID, objectData)
-			if err != nil {
-				errMsg := fmt.Sprintf("failed to update %s:%s: %v", originalKind, originalID, err)
-				bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: originalID, Message: errMsg})
-				continue
-			}
-			for k, v := range objectData {
-				if storage.IsFieldUnset(v) {
-					delete(objectData, k)
-				}
-			}
-			updatedCount++
-			updatedObjectMaps = append(updatedObjectMaps, objectData)
-			logging.FluentEvent(logger).Info("Updated object.").
-				ObjectID(originalID).
-				String("kind", originalKind).
-				String("changes", fmt.Sprintf("%v", setMap)).
-				Log()
+			continue
 		}
-	}
 
-	// Write-behind: match object create/update/bulk create — flush so the next read or zqk process sees updates.
-	if !dryRun && updatedCount > 0 && len(bulkErrors) == 0 {
-		flushCtx, cancelFlush := storage.DurabilityFlushContext()
-		defer cancelFlush()
-		t0 := time.Now()
-		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, storageProvider, projectRoot, []string{kind}); err != nil {
-			logging.FluentEvent(logger).Warn("Persist flush after bulk update timed out, but objects are updated").
-				WithError(err).
-				Kind(kind).
-				Log()
-			// Emit warning but don't fail, the objects are safely on disk.
-			fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Bulk update completed, but index refresh is delayed."))
+		if err := storageProvider.Update(cmd.Context(), secCtx, originalID, objectData); err != nil {
+			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: originalID, Message: fmt.Sprintf("failed to update %s:%s: %v", originalKind, originalID, err)})
+			continue
 		}
-		logSlowCLIObjectMutationFlush(logger, "bulk_update", "(bulk)", []string{kind}, time.Since(t0), 0)
-	}
-
-	if !dryRun {
-		logging.FluentEvent(logger).Info(color.GreenString("Successfully updated %d of %d objects.", updatedCount, len(queryResult.Objects))).Log()
-	} else {
-		logging.FluentEvent(logger).Info(color.CyanString("Dry run complete. Would have updated %d of %d objects.", updatedCount, len(queryResult.Objects))).Log()
-	}
-
-	if len(bulkErrors) > 0 {
-		logging.FluentEvent(logger).Error("Bulk update operation completed with errors.", errfmt.Errorf("bulk update operation failed with %d errors", len(bulkErrors))).
-			String("total_errors", fmt.Sprintf("%d", len(bulkErrors))).
-			String("colored_summary", color.RedString(fmt.Sprintf("Bulk update encountered %d errors.", len(bulkErrors)))).
+		stripUnsetFieldsFromObjectMap(objectData)
+		updatedCount++
+		updatedObjectMaps = append(updatedObjectMaps, objectData)
+		logging.FluentEvent(logger).Info("Updated object.").
+			ObjectID(originalID).
+			String("kind", originalKind).
+			String("changes", fmt.Sprintf("%v", setMap)).
 			Log()
-		for _, bErr := range bulkErrors {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Error for ID %s: %s\n", bErr.ID, bErr.Message)
-			logging.FluentEvent(logger).Error("Individual error during bulk update.", errfmt.Errorf("error for ID %s: %s", bErr.ID, bErr.Message)).
-				String("error_id", bErr.ID).
-				String("error_message", bErr.Message).
-				String("colored_error", color.RedString("- %s (ID: %s)", bErr.Message, bErr.ID)).
-				Log()
-		}
-		return errfmt.Errorf("bulk update failed with %d errors", len(bulkErrors))
 	}
-
-	if len(updatedObjectMaps) > 0 {
-		projectFields, ferr := clitool.FieldsFromCmd(cmd)
-		if ferr != nil {
-			return cli.Guard(cmd).Err(ferr).Return()
-		}
-		applyHybridProjectionToObjectMaps(updatedObjectMaps, projectFields)
-
-		outputBytes, err := clitool.OutputBulkResult(
-			len(queryResult.Objects),
-			updatedCount,
-			len(bulkErrors),
-			updatedObjectMaps,
-			bulkErrors,
-			"update",
-			string(cliContext.Format),
-		)
-		if err != nil {
-			return errfmt.Newf("failed to format bulk output").Wrap(err)
-		}
-		if err := cli.WriteOutput(cmd, outputBytes); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return updatedCount, updatedObjectMaps, bulkErrors
 }
 
 func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *logging.EventLogger, secCtx *pkgctx.SecurityContext, kind, filePath string, dryRun bool) error {
@@ -405,10 +338,7 @@ func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *
 	if len(entries) == 0 {
 		msg := color.YellowString("No entries in file; nothing to update.")
 		logging.FluentEvent(logger).Warn(msg).Log()
-		if err := cli.WriteOutput(cmd, append([]byte(msg), '\n')); err != nil {
-			return err
-		}
-		return nil
+		return cli.WriteOutput(cmd, append([]byte(msg), '\n'))
 	}
 
 	storageProvider, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
@@ -416,86 +346,47 @@ func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *
 		return errfmt.Newf("failed to get storage provider").Wrap(err)
 	}
 
+	updatedCount, updatedObjectMaps, bulkErrors, guardErr := applyBulkUpdateFileEntries(cmd, logger, secCtx, storageProvider, kind, entries, dryRun)
+	if guardErr != nil {
+		return guardErr
+	}
+
+	return finalizeBulkUpdateExecution(
+		cmd, cliContext, logger, storageProvider, projectRoot, kind,
+		"bulk_update_file", "Bulk update (file)", len(entries),
+		updatedCount, updatedObjectMaps, bulkErrors, dryRun,
+	)
+}
+
+func applyBulkUpdateFileEntries(
+	cmd *cobra.Command,
+	logger *logging.EventLogger,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	kind string,
+	entries []bulkUpdateFileEntry,
+	dryRun bool,
+) (int, []map[string]any, []clitool.BulkErrorInfo, error) {
 	var updatedObjectMaps []map[string]any
 	var bulkErrors []clitool.BulkErrorInfo
 	updatedCount := 0
-	stopHeartbeat := make(chan struct{})
-	defer close(stopHeartbeat)
-	goroutinelabels.NewGoroutine("bulk_update_file_heartbeat", "keep idle watchdog awake during bulk update").
-		StartSimple(func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stopHeartbeat:
-					return
-				case <-ticker.C:
-					process.TouchMeaningfulActivity()
-				}
-			}
-		})
+
+	stopHeartbeat := wave2StartActivityHeartbeat("bulk_update_file_heartbeat", "keep idle watchdog awake during bulk update")
+	defer stopHeartbeat()
 
 	for _, entry := range entries {
 		process.TouchMeaningfulActivity()
-		id := strings.TrimSpace(entry.ID)
-		if id == emptyValue {
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{Message: "entry missing id"})
+		objectData, id, skipErr, guardErr := prepareBulkUpdateFileEntry(cmd, logger, secCtx, storageProvider, kind, entry)
+		if guardErr != nil {
+			return 0, nil, nil, guardErr
+		}
+		if skipErr != nil {
+			bulkErrors = append(bulkErrors, *skipErr)
 			continue
-		}
-		if len(entry.Updates) == 0 && len(entry.Unset) == 0 {
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: id, Message: "entry missing updates"})
-			continue
-		}
-		if err := guardManualStatusUpdate(cmd, nil, id, kind, nil, entry.Updates); err != nil {
-			return err
-		}
-		if err := guardManualRefFieldUpdates(cmd, nil, id, kind, nil, entry.Updates); err != nil {
-			return err
-		}
-		if err := guardManualSystemProvenanceFields(cmd, nil, id, kind, nil, entry.Updates); err != nil {
-			return err
-		}
-
-		objectData, err := storageProvider.Read(cmd.Context(), secCtx, id)
-		if err != nil {
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: id, Message: fmt.Sprintf("read failed: %v", err)})
-			continue
-		}
-		objKind, _ := objectData[objects.FieldKeyKind].(string)
-		if objKind != kind {
-			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: id, Message: fmt.Sprintf("object kind %q does not match %q", objKind, kind)})
-			continue
-		}
-
-		for _, u := range entry.Unset {
-			objectData[u] = storage.FieldUnset
-		}
-		for k, v := range entry.Updates {
-			if v == nil || v == "<UNSET>" || storage.IsFieldUnset(v) {
-				objectData[k] = storage.FieldUnset
-			} else {
-				objectData[k] = v
-			}
-		}
-
-		pruneUnknownFields(objectData, kind)
-
-		normalized, normErr := NormalizeObjectValues(objectData, kind)
-		if normErr != nil {
-			logging.FluentEvent(logger).Warn("NormalizeObjectValues warning").
-				ObjectID(id).
-				WithError(normErr).
-				Log()
-		} else {
-			objectData = normalized
 		}
 
 		if dryRun {
-			for k, v := range objectData {
-				if storage.IsFieldUnset(v) {
-					delete(objectData, k)
-				}
-			}
+			stripUnsetFieldsFromObjectMap(objectData)
 			logging.FluentEvent(logger).Info("Dry run: Would update object.").
 				ObjectID(id).
 				String("kind", kind).
@@ -510,11 +401,7 @@ func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *
 			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: id, Message: fmt.Sprintf("failed to update: %v", err)})
 			continue
 		}
-		for k, v := range objectData {
-			if storage.IsFieldUnset(v) {
-				delete(objectData, k)
-			}
-		}
+		stripUnsetFieldsFromObjectMap(objectData)
 		updatedCount++
 		updatedObjectMaps = append(updatedObjectMaps, objectData)
 		logging.FluentEvent(logger).Info("Updated object.").
@@ -522,65 +409,133 @@ func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *
 			String("kind", kind).
 			Log()
 	}
+	return updatedCount, updatedObjectMaps, bulkErrors, nil
+}
 
-	// Write-behind: ensure CAS/durability before reporting success (same as filter/set path).
+func prepareBulkUpdateFileEntry(
+	cmd *cobra.Command,
+	logger *logging.EventLogger,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	kind string,
+	entry bulkUpdateFileEntry,
+) (map[string]any, string, *clitool.BulkErrorInfo, error) {
+	id := strings.TrimSpace(entry.ID)
+	if id == emptyValue {
+		return nil, "", &clitool.BulkErrorInfo{Message: "entry missing id"}, nil
+	}
+	if len(entry.Updates) == 0 && len(entry.Unset) == 0 {
+		return nil, id, &clitool.BulkErrorInfo{ID: id, Message: "entry missing updates"}, nil
+	}
+	if err := guardManualStatusUpdate(cmd, nil, id, kind, nil, entry.Updates); err != nil {
+		return nil, id, nil, err
+	}
+	if err := guardManualRefFieldUpdates(cmd, nil, id, kind, nil, entry.Updates); err != nil {
+		return nil, id, nil, err
+	}
+	if err := guardManualSystemProvenanceFields(cmd, nil, id, kind, nil, entry.Updates); err != nil {
+		return nil, id, nil, err
+	}
+
+	objectData, err := storageProvider.Read(cmd.Context(), secCtx, id)
+	if err != nil {
+		return nil, id, &clitool.BulkErrorInfo{ID: id, Message: fmt.Sprintf("read failed: %v", err)}, nil
+	}
+	objKind := objects.GetString(objectData, objects.FieldKeyKind)
+	if objKind != kind {
+		return nil, id, &clitool.BulkErrorInfo{ID: id, Message: fmt.Sprintf("object kind %q does not match %q", objKind, kind)}, nil
+	}
+
+	for _, u := range entry.Unset {
+		objectData[u] = storage.FieldUnset
+	}
+	for k, v := range entry.Updates {
+		if v == nil || v == "<UNSET>" || storage.IsFieldUnset(v) {
+			objectData[k] = storage.FieldUnset
+		} else {
+			objectData[k] = v
+		}
+	}
+
+	pruneUnknownFields(objectData, kind)
+	if normalized, normErr := NormalizeObjectValues(objectData, kind); normErr != nil {
+		logging.FluentEvent(logger).Warn("NormalizeObjectValues warning").
+			ObjectID(id).
+			WithError(normErr).
+			Log()
+	} else {
+		objectData = normalized
+	}
+	return objectData, id, nil, nil
+}
+
+func finalizeBulkUpdateExecution(
+	cmd *cobra.Command,
+	cliContext *cli.Context,
+	logger *logging.EventLogger,
+	storageProvider storage.ObjectStorageProvider,
+	projectRoot, kind, flushOpName, flushLabel string,
+	totalCount, updatedCount int,
+	updatedObjectMaps []map[string]any,
+	bulkErrors []clitool.BulkErrorInfo,
+	dryRun bool,
+) error {
 	if !dryRun && updatedCount > 0 && len(bulkErrors) == 0 {
 		flushCtx, cancelFlush := storage.DurabilityFlushContext()
 		defer cancelFlush()
 		t0 := time.Now()
 		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, storageProvider, projectRoot, []string{kind}); err != nil {
-			logging.FluentEvent(logger).Warn("Persist flush after bulk update (file) timed out, but objects are updated").
+			logging.FluentEvent(logger).Warn("Persist flush after bulk update timed out, but objects are updated").
 				WithError(err).
 				Kind(kind).
 				Log()
-			// Emit warning but don't fail, the objects are safely on disk.
-			fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Bulk update (file) completed, but index refresh is delayed."))
+			fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString(fmt.Sprintf("Warning: %s completed, but index refresh is delayed.", flushLabel)))
 		}
-		logSlowCLIObjectMutationFlush(logger, "bulk_update_file", "(bulk)", []string{kind}, time.Since(t0), 0)
+		logSlowCLIObjectMutationFlush(logger, flushOpName, "(bulk)", []string{kind}, time.Since(t0), 0)
 	}
 
 	if !dryRun {
-		logging.FluentEvent(logger).Info(color.GreenString("Successfully updated %d of %d objects.", updatedCount, len(entries))).Log()
+		logging.FluentEvent(logger).Info(color.GreenString("Successfully updated %d of %d objects.", updatedCount, totalCount)).Log()
 	} else {
-		logging.FluentEvent(logger).Info(color.CyanString("Dry run complete. Would have updated %d of %d objects.", updatedCount, len(entries))).Log()
+		logging.FluentEvent(logger).Info(color.CyanString("Dry run complete. Would have updated %d of %d objects.", updatedCount, totalCount)).Log()
 	}
 
 	if len(bulkErrors) > 0 {
-		logging.FluentEvent(logger).Error("Bulk update operation completed with errors.", errfmt.Errorf("bulk update operation failed with %d errors", len(bulkErrors))).Log()
+		logging.FluentEvent(logger).Error("Bulk update operation completed with errors.", errfmt.Errorf("bulk update operation failed with %d errors", len(bulkErrors))).
+			String("total_errors", fmt.Sprintf("%d", len(bulkErrors))).
+			Log()
 		for _, bErr := range bulkErrors {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Error for ID %s: %s\n", bErr.ID, bErr.Message)
-			logging.FluentEvent(logger).Error("Individual error during bulk update.", errfmt.Errorf("%s", bErr.Message)).
+			logging.FluentEvent(logger).Error("Individual error during bulk update.", errfmt.Errorf("error for ID %s: %s", bErr.ID, bErr.Message)).
 				String("error_id", bErr.ID).
+				String("error_message", bErr.Message).
 				Log()
 		}
 		return errfmt.Errorf("bulk update failed with %d errors", len(bulkErrors))
 	}
 
-	if len(updatedObjectMaps) > 0 {
-		projectFields, ferr := clitool.FieldsFromCmd(cmd)
-		if ferr != nil {
-			return cli.Guard(cmd).Err(ferr).Return()
-		}
-		applyHybridProjectionToObjectMaps(updatedObjectMaps, projectFields)
-
-		outputBytes, err := clitool.OutputBulkResult(
-			len(entries),
-			updatedCount,
-			len(bulkErrors),
-			updatedObjectMaps,
-			bulkErrors,
-			"update",
-			string(cliContext.Format),
-		)
-		if err != nil {
-			return errfmt.Newf("failed to format bulk output").Wrap(err)
-		}
-		if err := cli.WriteOutput(cmd, outputBytes); err != nil {
-			return err
-		}
+	if len(updatedObjectMaps) == 0 {
+		return nil
 	}
+	projectFields, ferr := clitool.FieldsFromCmd(cmd)
+	if ferr != nil {
+		return cli.Guard(cmd).Err(ferr).Return()
+	}
+	applyHybridProjectionToObjectMaps(updatedObjectMaps, projectFields)
 
-	return nil
+	outputBytes, err := clitool.OutputBulkResult(
+		totalCount,
+		updatedCount,
+		len(bulkErrors),
+		updatedObjectMaps,
+		bulkErrors,
+		"update",
+		string(cliContext.Format),
+	)
+	if err != nil {
+		return errfmt.Newf("failed to format bulk output").Wrap(err)
+	}
+	return cli.WriteOutput(cmd, outputBytes)
 }
 
 // pruneUnknownFields strips top-level fields not recognized by the kind specification to ensure
