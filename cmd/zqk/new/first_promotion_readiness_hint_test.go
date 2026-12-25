@@ -15,6 +15,179 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+type firstPromotionDynamicCase struct {
+	kind         string
+	id           string
+	wantMissing  []string
+	wantCommands []string
+}
+
+type completeHintFixture struct {
+	kind string
+	id   string
+	data map[string]any
+}
+
+func firstPromotionDynamicCases() []firstPromotionDynamicCase {
+	updateCmd := paths.CLIUsage("object", "update")
+	refAddCmd := paths.CLIUsage("object", "ref", "add")
+	traceCmd := paths.CLIUsage("workflow", "gen-trace-pipeline")
+	return []firstPromotionDynamicCase{
+		{
+			kind:         objects.KindGoal,
+			id:           "GOAL-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` GOAL-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:        objects.KindRequirement,
+			id:          "REQ-101",
+			wantMissing: []string{objects.FieldKeyDescription, objects.FieldKeyCriteriaRefs},
+			wantCommands: []string{
+				updateCmd + ` REQ-101 --field description="<describe this object>"`,
+				refAddCmd + " REQ-101 <CRIT-id>",
+				traceCmd + " REQ-101",
+			},
+		},
+		{
+			kind:        objects.KindBacklogItem,
+			id:          "BLI-101",
+			wantMissing: []string{objects.FieldKeyDescription, "goal_ref or requirement_refs"},
+			wantCommands: []string{
+				updateCmd + ` BLI-101 --field description="<describe this object>"`,
+				refAddCmd + " BLI-101 <GOAL-id-or-REQ-id>",
+			},
+		},
+		{
+			kind:         objects.KindMilestone,
+			id:           "MIL-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` MIL-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:         objects.KindPriorityPlan,
+			id:           "PRI-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` PRI-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:         objects.KindCriteria,
+			id:           "CRIT-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` CRIT-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:        objects.KindQuestion,
+			id:          "QUE-101",
+			wantMissing: []string{objects.FieldKeyDescription, objects.FieldKeyQuestionText},
+			wantCommands: []string{
+				updateCmd + ` QUE-101 --field description="<describe this object>"`,
+				updateCmd + ` QUE-101 --field question_text="<your question>"`,
+			},
+		},
+		{
+			kind: objects.KindTechnicalDebt,
+			id:   "TDE-101",
+			wantMissing: []string{
+				objects.FieldKeyDescription,
+				objects.FieldKeyDebtType,
+				objects.FieldKeyImpactAssessment,
+				objects.FieldKeyTargetResolutionDate,
+			},
+			wantCommands: []string{
+				updateCmd + ` TDE-101 --field description="<describe this object>"`,
+				updateCmd + ` TDE-101 --field debt_type="maintainability"`,
+				updateCmd + ` TDE-101 --field impact_assessment="medium"`,
+				updateCmd + ` TDE-101 --field target_resolution_date="YYYY-MM-DD"`,
+			},
+		},
+		{
+			kind:         objects.KindDecision,
+			id:           "DEC-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` DEC-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:         objects.KindEpic,
+			id:           "EPC-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` EPC-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:         objects.KindRoadmap,
+			id:           "RDM-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` RDM-101 --field description="<describe this object>"`},
+		},
+		{
+			kind:         objects.KindTestCase,
+			id:           "TST-101",
+			wantMissing:  []string{objects.FieldKeyDescription},
+			wantCommands: []string{updateCmd + ` TST-101 --field description="<describe this object>"`},
+		},
+	}
+}
+
+func completeFirstPromotionObjects() []completeHintFixture {
+	return []completeHintFixture{
+		{objects.KindGoal, "GOAL-1", map[string]any{objects.FieldKeyID: "GOAL-1", objects.FieldKeyDescription: "Clear strategic goal"}},
+		{objects.KindMilestone, "MIL-1", map[string]any{objects.FieldKeyID: "MIL-1", objects.FieldKeyDescription: "Clear release milestone"}},
+		{objects.KindPriorityPlan, "PRI-1", map[string]any{objects.FieldKeyID: "PRI-1", objects.FieldKeyDescription: "Clear priority plan"}},
+		{objects.KindCriteria, "CRIT-1", map[string]any{objects.FieldKeyID: "CRIT-1", objects.FieldKeyDescription: "Clear acceptance criteria"}},
+		{
+			objects.KindRequirement,
+			"REQ-1",
+			map[string]any{
+				objects.FieldKeyID:           "REQ-1",
+				objects.FieldKeyDescription:  "Clear functional requirement",
+				objects.FieldKeyCriteriaRefs: []string{"CRIT-1"},
+			},
+		},
+		{
+			objects.KindBacklogItem,
+			"BLI-1",
+			map[string]any{
+				objects.FieldKeyID:          "BLI-1",
+				objects.FieldKeyDescription: "Clear backlog item",
+				objects.FieldKeyGoalRefs:    []string{"GOAL-1"},
+			},
+		},
+		{
+			objects.KindBacklogItem,
+			"BLI-2",
+			map[string]any{
+				objects.FieldKeyID:              "BLI-2",
+				objects.FieldKeyDescription:     "Clear backlog item",
+				objects.FieldKeyRequirementRefs: []string{"REQ-1"},
+			},
+		},
+		{
+			objects.KindQuestion,
+			"QUE-1",
+			map[string]any{
+				objects.FieldKeyID:           "QUE-1",
+				objects.FieldKeyDescription:  "Clear architectural question context",
+				objects.FieldKeyQuestionText: "Should we adopt event-sourced snapshots?",
+			},
+		},
+		{
+			objects.KindTechnicalDebt,
+			"TDE-1",
+			map[string]any{
+				objects.FieldKeyID:                   "TDE-1",
+				objects.FieldKeyDescription:          "Clear maintainability debt narrative",
+				objects.FieldKeyDebtType:             "maintainability",
+				objects.FieldKeyImpactAssessment:     "medium",
+				objects.FieldKeyTargetResolutionDate: "2026-12-31",
+			},
+		},
+		{objects.KindDecision, "DEC-1", map[string]any{objects.FieldKeyID: "DEC-1", objects.FieldKeyDescription: "Clear governance decision"}},
+		{objects.KindEpic, "EPC-1", map[string]any{objects.FieldKeyID: "EPC-1", objects.FieldKeyDescription: "Clear epic enclave scope"}},
+		{objects.KindRoadmap, "RDM-1", map[string]any{objects.FieldKeyID: "RDM-1", objects.FieldKeyDescription: "Clear strategic roadmap"}},
+		{objects.KindTestCase, "TST-1", map[string]any{objects.FieldKeyID: "TST-1", objects.FieldKeyDescription: "Clear test case description"}},
+	}
+}
+
 func TestFirstPromotionReadinessHint_StaticFloor_NoPlaceholderSpecsAndCoreKindsCovered(t *testing.T) {
 	root, err := findModuleRoot()
 	if err != nil {
@@ -53,6 +226,12 @@ func TestFirstPromotionReadinessHint_StaticFloor_NoPlaceholderSpecsAndCoreKindsC
 		objects.KindMilestone,
 		objects.KindPriorityPlan,
 		objects.KindCriteria,
+		objects.KindQuestion,
+		objects.KindTechnicalDebt,
+		objects.KindDecision,
+		objects.KindEpic,
+		objects.KindRoadmap,
+		objects.KindTestCase,
 	}
 	for _, kind := range coreKinds {
 		missing, commands := firstPromotionMissingGuidance(kind, "ID-1", map[string]any{
@@ -66,58 +245,7 @@ func TestFirstPromotionReadinessHint_StaticFloor_NoPlaceholderSpecsAndCoreKindsC
 }
 
 func TestFirstPromotionReadinessHint_OperationalDynamic_EmitsMissingFieldsAndCommands(t *testing.T) {
-	cases := []struct {
-		kind         string
-		id           string
-		wantMissing  []string
-		wantCommands []string
-	}{
-		{
-			kind:         objects.KindGoal,
-			id:           "GOAL-101",
-			wantMissing:  []string{"description"},
-			wantCommands: []string{paths.CLIUsage("object", "update") + " GOAL-101 --field description=\"<describe this object>\""},
-		},
-		{
-			kind:        objects.KindRequirement,
-			id:          "REQ-101",
-			wantMissing: []string{"description", "criteria_refs"},
-			wantCommands: []string{
-				paths.CLIUsage("object", "update") + " REQ-101 --field description=\"<describe this object>\"",
-				paths.CLIUsage("object", "ref", "add") + " REQ-101 <CRIT-id>",
-				paths.CLIUsage("workflow", "gen-trace-pipeline") + " REQ-101",
-			},
-		},
-		{
-			kind:        objects.KindBacklogItem,
-			id:          "BLI-101",
-			wantMissing: []string{"description", "goal_ref or requirement_refs"},
-			wantCommands: []string{
-				paths.CLIUsage("object", "update") + " BLI-101 --field description=\"<describe this object>\"",
-				paths.CLIUsage("object", "ref", "add") + " BLI-101 <GOAL-id-or-REQ-id>",
-			},
-		},
-		{
-			kind:         objects.KindMilestone,
-			id:           "MIL-101",
-			wantMissing:  []string{"description"},
-			wantCommands: []string{paths.CLIUsage("object", "update") + " MIL-101 --field description=\"<describe this object>\""},
-		},
-		{
-			kind:         objects.KindPriorityPlan,
-			id:           "PRI-101",
-			wantMissing:  []string{"description"},
-			wantCommands: []string{paths.CLIUsage("object", "update") + " PRI-101 --field description=\"<describe this object>\""},
-		},
-		{
-			kind:         objects.KindCriteria,
-			id:           "CRIT-101",
-			wantMissing:  []string{"description"},
-			wantCommands: []string{paths.CLIUsage("object", "update") + " CRIT-101 --field description=\"<describe this object>\""},
-		},
-	}
-
-	for _, tc := range cases {
+	for _, tc := range firstPromotionDynamicCases() {
 		t.Run(tc.kind, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			cmd := &cobra.Command{Use: "test"}
@@ -193,44 +321,25 @@ func TestFirstPromotionReadinessHint_NegativeBoundary_SuppressedOnStructuredOrCo
 	}
 	assertNoHintEmitted(t, "quiet=true", quietCmd, objects.KindGoal, "GOAL-200", minimalGoal, false)
 
-	completeObjects := []struct {
-		kind string
-		id   string
-		data map[string]any
-	}{
-		{objects.KindGoal, "GOAL-1", map[string]any{objects.FieldKeyID: "GOAL-1", objects.FieldKeyDescription: "Clear strategic goal"}},
-		{objects.KindMilestone, "MIL-1", map[string]any{objects.FieldKeyID: "MIL-1", objects.FieldKeyDescription: "Clear release milestone"}},
-		{objects.KindPriorityPlan, "PRI-1", map[string]any{objects.FieldKeyID: "PRI-1", objects.FieldKeyDescription: "Clear priority plan"}},
-		{objects.KindCriteria, "CRIT-1", map[string]any{objects.FieldKeyID: "CRIT-1", objects.FieldKeyDescription: "Clear acceptance criteria"}},
-		{
-			objects.KindRequirement,
-			"REQ-1",
-			map[string]any{
-				objects.FieldKeyID:           "REQ-1",
-				objects.FieldKeyDescription:  "Clear functional requirement",
-				objects.FieldKeyCriteriaRefs: []string{"CRIT-1"},
-			},
-		},
-		{
-			objects.KindBacklogItem,
-			"BLI-1",
-			map[string]any{
-				objects.FieldKeyID:          "BLI-1",
-				objects.FieldKeyDescription: "Clear backlog item",
-				objects.FieldKeyGoalRefs:    []string{"GOAL-1"},
-			},
-		},
-		{
-			objects.KindBacklogItem,
-			"BLI-2",
-			map[string]any{
-				objects.FieldKeyID:              "BLI-2",
-				objects.FieldKeyDescription:     "Clear backlog item",
-				objects.FieldKeyRequirementRefs: []string{"REQ-1"},
-			},
-		},
-	}
-	for _, item := range completeObjects {
+	for _, item := range completeFirstPromotionObjects() {
 		assertNoHintEmitted(t, "complete "+item.kind+" "+item.id, &cobra.Command{Use: "test"}, item.kind, item.id, item.data, false)
 	}
+
+	partialQuestion := map[string]any{
+		objects.FieldKeyID:          "QUE-200",
+		objects.FieldKeyTitle:       "Question with description but no question_text",
+		objects.FieldKeyDescription: "Substantive question context already provided via -d.",
+	}
+	missing, cmds := firstPromotionMissingGuidance(objects.KindQuestion, "QUE-200", partialQuestion)
+	if len(missing) != 1 || missing[0] != objects.FieldKeyQuestionText || len(cmds) != 1 {
+		t.Errorf("expected only question_text missing for described question, got missing=%v cmds=%v", missing, cmds)
+	}
+	assertNoHintEmitted(t, "question wantCAS=true", &cobra.Command{Use: "test"}, objects.KindQuestion, "QUE-200", partialQuestion, true)
+	assertNoHintEmitted(t, "question quiet=true", quietCmd, objects.KindQuestion, "QUE-200", partialQuestion, false)
+	jsonCmd := &cobra.Command{Use: "test"}
+	jsonCmd.Flags().String("format", "", "")
+	if err := jsonCmd.Flags().Set("format", string(cli.FormatJSON)); err != nil {
+		t.Fatalf("set format json: %v", err)
+	}
+	assertNoHintEmitted(t, "question format=json", jsonCmd, objects.KindQuestion, "QUE-200", partialQuestion, false)
 }
