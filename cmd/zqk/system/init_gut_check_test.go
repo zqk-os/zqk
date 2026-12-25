@@ -32,7 +32,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"test", []string{"run", "discover", "dashboard"}},
 		{"mcp", []string{"doctor"}},
 		{"scheduler", []string{"stop"}},
-		{"object", []string{"count", "create", "update", "park", "delete", "bulk", "pplan", "draft", "promote", "ref", "import", "export", "daemon", "inspect"}},
+		{"object", []string{"count", "create", "get", "show", "list", "update", "park", "delete", "bulk", "pplan", "draft", "promote", "ref", "import", "export", "daemon", "inspect"}},
 		{"pre-commit", []string{"write-result", "aggregate", "attestation"}},
 		{"grant", []string{"issue", "list", "revoke"}},
 		{"attest", []string{"record", "verify", "disparity"}},
