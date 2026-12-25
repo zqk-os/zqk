@@ -84,19 +84,21 @@ func (h *EmergencyManagerHandler) Execute(ctx context.Context, job *ScheduledJob
 		return errfmt.Errorf("emergency_manager: project root required")
 	}
 	allowStash := emergencyAllowStash(job)
-	failSnap, _ := h.readFailure()
+	failSnap, failErr := h.readFailure()
+	logging.LogSwallowedError(failErr)
 	lastOK, haveOK := h.lastCAPSuccess()
 	now := h.now()
 
 	unhealthy := false
 	reason := ""
-	if failSnap.ConsecutiveFailures >= defaultCAPFailThreshold {
+	switch {
+	case failSnap.ConsecutiveFailures >= defaultCAPFailThreshold:
 		unhealthy = true
 		reason = fmt.Sprintf("cap consecutive_failures=%d (threshold=%d)", failSnap.ConsecutiveFailures, defaultCAPFailThreshold)
-	} else if haveOK && now.Sub(lastOK) > defaultCAPStaleAfter {
+	case haveOK && now.Sub(lastOK) > defaultCAPStaleAfter:
 		unhealthy = true
 		reason = fmt.Sprintf("cap last success %s ago (stale after %s)", now.Sub(lastOK).Round(time.Minute), defaultCAPStaleAfter)
-	} else if !haveOK && failSnap.LastFailure != "" {
+	case !haveOK && failSnap.LastFailure != "":
 		unhealthy = true
 		reason = "cap has failure history and no recent success event"
 	}
@@ -128,7 +130,8 @@ func (h *EmergencyManagerHandler) Execute(ctx context.Context, job *ScheduledJob
 			logging.Bool("allow_stash", allowStash),
 		)
 		h.appendEmergencyChat(reason, failSnap)
-		if dirty && allowStash {
+		switch {
+		case dirty && allowStash:
 			report.StashAttempted = true
 			msg := fmt.Sprintf("%s at %s", emergencyStashMessagePrefix, now.Format(time.RFC3339))
 			if err := h.gitStash(msg); err != nil {
@@ -138,9 +141,9 @@ func (h *EmergencyManagerHandler) Execute(ctx context.Context, job *ScheduledJob
 				report.StashPerformed = true
 				h.logger.Info("emergency_manager_stash_performed", logging.String("message", msg))
 			}
-		} else if dirty && !allowStash {
+		case dirty && !allowStash:
 			report.StashSkippedReason = "allow_stash not set on job metadata (set metadata.allow_stash=true to enable stash)"
-		} else if !dirty {
+		case !dirty:
 			report.StashSkippedReason = "worktree clean"
 		}
 	}
@@ -232,12 +235,12 @@ func (h *EmergencyManagerHandler) gitStashDefault(msg string) error {
 
 func (h *EmergencyManagerHandler) writeReport(report emergencyManagerReport) {
 	stateDir := filepath.Join(h.projectRoot, paths.ProjectDataDir, paths.StateDir)
-	_ = fileutil.EnsureDir(stateDir)
+	logging.LogSwallowedError(fileutil.EnsureDir(stateDir))
 	b, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return
 	}
-	_ = fileutil.WriteSecureFile(h.statePath(emergencyManagerStateFile), b)
+	logging.LogSwallowedError(fileutil.WriteSecureFile(h.statePath(emergencyManagerStateFile), b))
 }
 
 func (h *EmergencyManagerHandler) appendEmergencyChat(reason string, snap capFailureSnapshot) {
@@ -252,9 +255,9 @@ func (h *EmergencyManagerHandler) appendEmergencyChat(reason string, snap capFai
 	defer f.Close()
 	msg := fmt.Sprintf("EMERGENCY MANAGER: CAP unhealthy — %s. consecutive_failures=%d last_stage=%s. Review %s; stash gated (metadata.allow_stash).",
 		reason, snap.ConsecutiveFailures, snap.LastStage, CapOrchestratorJobID)
-	_ = json.NewEncoder(f).Encode(map[string]any{
+	logging.LogSwallowedError(json.NewEncoder(f).Encode(map[string]any{
 		"timestamp": h.now().Format(time.RFC3339),
 		"sender":    "emergency_manager",
 		"message":   msg,
-	})
+	}))
 }

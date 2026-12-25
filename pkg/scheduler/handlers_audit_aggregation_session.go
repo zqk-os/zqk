@@ -79,7 +79,7 @@ func (s *auditAggregationSession) loadConfiguration() error {
 
 	// Get contexts
 	s.secCtx = pkgctx.NewSystemSecurityContext()
-	s.storageCtx = pkgctx.NewStorageContext()
+	s.storageCtx = pkgctx.GetStorageContext()
 
 	// Defaults are lean (1h window, 2h retention) so audit_event count stays near target (~600 per retention_tolerance.yaml).
 	s.windowDuration = 1 * time.Hour
@@ -264,7 +264,8 @@ func (s *auditAggregationSession) determineEffectiveRetention() {
 	s.earlyEventCount, s.earlyCountErr = s.handler.storage.Count(s.preAggCtx, s.secCtx, eventFilter)
 
 	if s.earlyCountErr == nil && s.deleteAfterDuration > 0 {
-		if s.earlyEventCount > auditEventCountCriticalThreshold {
+		switch {
+		case s.earlyEventCount > auditEventCountCriticalThreshold:
 			s.effectiveRetention = aggressiveRetentionCritical
 			if s.retentionMaxBatches < 25 {
 				s.retentionMaxBatches = 25
@@ -272,12 +273,12 @@ func (s *auditAggregationSession) determineEffectiveRetention() {
 			if s.catchUpMaxBatches < 12 {
 				s.catchUpMaxBatches = 12
 			}
-		} else if s.earlyEventCount > auditEventCountVeryHighThreshold {
+		case s.earlyEventCount > auditEventCountVeryHighThreshold:
 			s.effectiveRetention = aggressiveRetentionVeryHigh
 			if s.retentionMaxBatches < 12 {
 				s.retentionMaxBatches = 12
 			}
-		} else if s.earlyEventCount > auditEventCountHighThreshold {
+		case s.earlyEventCount > auditEventCountHighThreshold:
 			s.effectiveRetention = aggressiveRetentionHigh
 			if s.retentionMaxBatches < 10 {
 				s.retentionMaxBatches = 10
@@ -555,7 +556,7 @@ func (s *auditAggregationSession) runProactiveCleanup() {
 		if listErr == nil && listResult != nil && len(listResult.Objects) > 0 {
 			ids := make([]string, 0, len(listResult.Objects))
 			for _, o := range listResult.Objects {
-				if id, ok := o[objects.FieldKeyID].(string); ok && id != emptyValue {
+				if id := objects.GetString(o, objects.FieldKeyID); id != emptyValue {
 					ids = append(ids, id)
 				}
 			}
@@ -610,7 +611,8 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 	result, err := s.service.AggregateAuditEvents(s.ctx, s.secCtx, s.storageCtx, s.windowStart, s.windowEnd)
 	if err != nil {
 		errStr := err.Error()
-		if strings.Contains(errStr, aggErrHashMismatch) || strings.Contains(errStr, aggErrReadHashFile) {
+		switch {
+		case strings.Contains(errStr, aggErrHashMismatch) || strings.Contains(errStr, aggErrReadHashFile):
 			AuditAggregationLog(s.handler.logger).Warn(LogEventAuditAggregationHashMismatchPartialContinue).
 				WithFields(jobLogFieldsWithErr(s.job, err)...).
 				Log()
@@ -626,7 +628,7 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 				return nil, errfmt.Newf("aggregation failed with hash mismatch, will retry").Wrap(err)
 			}
 			s.aggregationDegradedNote = OutcomeDegradedNoteHashMismatchPartial
-		} else if strings.Contains(errStr, "object already exists") || strings.Contains(errStr, "stale CAS index") {
+		case strings.Contains(errStr, "object already exists") || strings.Contains(errStr, "stale CAS index"):
 			AuditAggregationLog(s.handler.logger).Warn(LogEventAuditAggregationAggregationMetricStaleCASOK).
 				WithFields(jobLogFieldsWithErr(s.job, err)...).
 				Log()
@@ -638,7 +640,7 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 					OutcomeKeyAggregationNote:           OutcomeNoteStaleCASOrMetricExists,
 				})
 			return nil, nil // Treated as success
-		} else {
+		default:
 			aggSec := time.Since(s.phaseStart).Seconds()
 			AuditAggregationLog(s.handler.logger).Error(LogEventAuditAggregationAggregationFailed, err).
 				JobID(s.job.ID).

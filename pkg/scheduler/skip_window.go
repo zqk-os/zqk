@@ -117,16 +117,16 @@ func SaveSchedulerSkipWindow(schedulerDir string, sw *SchedulerSkipWindow) error
 	}
 	tmpPath := tmp.Name()
 	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
-		_ = fileutil.Remove(tmpPath)
+		logging.LogSwallowedError(tmp.Close())
+		logging.LogSwallowedError(fileutil.Remove(tmpPath))
 		return errfmt.Errorf("write temp skip_window: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		_ = fileutil.Remove(tmpPath)
+		logging.LogSwallowedError(fileutil.Remove(tmpPath))
 		return err
 	}
 	if err := fileutil.Rename(tmpPath, p); err != nil {
-		_ = fileutil.Remove(tmpPath)
+		logging.LogSwallowedError(fileutil.Remove(tmpPath))
 		return errfmt.Errorf("rename skip_window: %w", err)
 	}
 	return nil

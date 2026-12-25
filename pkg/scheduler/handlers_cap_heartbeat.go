@@ -149,99 +149,9 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		jobID = strings.TrimSpace(job.ID)
 	}
 
-	// 1. Defense-in-depth jobs_paused check.
-	if cfg, err := LoadSchedulerConfig(h.projectRoot); err == nil && cfg != nil && cfg.JobsPaused {
-		ev := CAPHeartbeatEvidence{
-			Timestamp: now.Format(time.RFC3339),
-			JobID:     jobID,
-			Outcome:   CAPHeartbeatOutcomeSkippedPaused,
-			Reason:    "scheduler jobs_paused is enabled",
-		}
-		h.recordAndLog(ev, nil)
-		return nil
-	}
-
-	// 2. Skip window check (UTC HH:MM-HH:MM, comma-separated, supports midnight wrap-around).
-	if matchedWindow, inWindow := matchCAPHeartbeatSkipWindow(now, resolveCAPHeartbeatSkipWindowsRaw(job)); inWindow {
-		ev := CAPHeartbeatEvidence{
-			Timestamp: now.Format(time.RFC3339),
-			JobID:     jobID,
-			Outcome:   CAPHeartbeatOutcomeSkippedWindow,
-			Reason:    fmt.Sprintf("current UTC time %02d:%02d is within skip window %s", now.Hour(), now.Minute(), matchedWindow),
-		}
-		h.recordAndLog(ev, nil)
-		return nil
-	}
-
-	// 3. Load CAPGateState via community.CAPGovernor.
-	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
-		ProjectRoot: h.projectRoot,
-	})
-	if err != nil {
-		ev := CAPHeartbeatEvidence{
-			Timestamp: now.Format(time.RFC3339),
-			JobID:     jobID,
-			Outcome:   CAPHeartbeatOutcomeError,
-			Reason:    err.Error(),
-		}
-		h.recordAndLog(ev, err)
+	gov, binding, proceed, err := h.evaluateCAPHeartbeatPreGates(now, jobID, job)
+	if err != nil || !proceed {
 		return err
-	}
-
-	gate, present, err := gov.LoadGateState()
-	if err != nil {
-		ev := CAPHeartbeatEvidence{
-			Timestamp: now.Format(time.RFC3339),
-			JobID:     jobID,
-			Outcome:   CAPHeartbeatOutcomeError,
-			Reason:    err.Error(),
-		}
-		h.recordAndLog(ev, err)
-		return err
-	}
-
-	binding, err := resolveCAPHeartbeatBinding(h.projectRoot, gate)
-	if err != nil {
-		ev := CAPHeartbeatEvidence{
-			Timestamp: now.Format(time.RFC3339),
-			JobID:     jobID,
-			Outcome:   CAPHeartbeatOutcomeError,
-			Reason:    err.Error(),
-		}
-		h.recordAndLog(ev, err)
-		return err
-	}
-
-	if !present || !gate.Enabled {
-		reason := "cap gate is disabled"
-		if !present {
-			reason = "cap gate state not present"
-		}
-		ev := CAPHeartbeatEvidence{
-			Timestamp:    now.Format(time.RFC3339),
-			JobID:        jobID,
-			Outcome:      CAPHeartbeatOutcomeSkippedGateOff,
-			Reason:       reason,
-			Vendor:       binding.Adapter,
-			AgentID:      binding.AgentID,
-			DispatchMode: binding.DispatchMode,
-		}
-		h.recordAndLog(ev, nil)
-		return nil
-	}
-
-	if gate.OperatorEngaged {
-		ev := CAPHeartbeatEvidence{
-			Timestamp:    now.Format(time.RFC3339),
-			JobID:        jobID,
-			Outcome:      CAPHeartbeatOutcomeSkippedOperatorEngaged,
-			Reason:       "operator engaged; yielding heartbeat",
-			Vendor:       binding.Adapter,
-			AgentID:      binding.AgentID,
-			DispatchMode: binding.DispatchMode,
-		}
-		h.recordAndLog(ev, nil)
-		return nil
 	}
 
 	// 3b. Evaluate vendor-neutral CAP stage gate in host-driven mode (zero LLM key required)
@@ -249,11 +159,113 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 	// host-session delivery still advances cap_cycle and appends cap_advance_journal.jsonl.
 	currentStage, advancedTo, stageHoldReason := h.evaluateHostDrivenCAPStage(ctx, now, gov)
 
+	return h.dispatchCAPHeartbeatWake(ctx, now, jobID, job, gov, binding, currentStage, advancedTo, stageHoldReason)
+}
+
+func (h *CapHeartbeatHandler) evaluateCAPHeartbeatPreGates(
+	now time.Time,
+	jobID string,
+	job *ScheduledJob,
+) (*community.CAPGovernor, primaryorch.Binding, bool, error) {
+	ts := now.Format(time.RFC3339)
+
+	// 1. Defense-in-depth jobs_paused check.
+	if cfg, err := LoadSchedulerConfig(h.projectRoot); err == nil && cfg != nil && cfg.JobsPaused {
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp: ts,
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeSkippedPaused,
+			Reason:    "scheduler jobs_paused is enabled",
+		}, nil)
+		return nil, primaryorch.Binding{}, false, nil
+	}
+
+	// 2. Skip window check (UTC HH:MM-HH:MM, comma-separated, supports midnight wrap-around).
+	if matchedWindow, inWindow := matchCAPHeartbeatSkipWindow(now, resolveCAPHeartbeatSkipWindowsRaw(job)); inWindow {
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp: ts,
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeSkippedWindow,
+			Reason:    fmt.Sprintf("current UTC time %02d:%02d is within skip window %s", now.Hour(), now.Minute(), matchedWindow),
+		}, nil)
+		return nil, primaryorch.Binding{}, false, nil
+	}
+
+	// 3. Load CAPGateState via community.CAPGovernor.
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: h.projectRoot,
+	})
+	if err != nil {
+		return nil, primaryorch.Binding{}, false, h.recordCAPHeartbeatError(ts, jobID, err)
+	}
+
+	gate, present, err := gov.LoadGateState()
+	if err != nil {
+		return nil, primaryorch.Binding{}, false, h.recordCAPHeartbeatError(ts, jobID, err)
+	}
+
+	binding, err := resolveCAPHeartbeatBinding(h.projectRoot, gate)
+	if err != nil {
+		return nil, primaryorch.Binding{}, false, h.recordCAPHeartbeatError(ts, jobID, err)
+	}
+
+	if !present || !gate.Enabled {
+		reason := "cap gate is disabled"
+		if !present {
+			reason = "cap gate state not present"
+		}
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:    ts,
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedGateOff,
+			Reason:       reason,
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}, nil)
+		return nil, primaryorch.Binding{}, false, nil
+	}
+
+	if gate.OperatorEngaged {
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:    ts,
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedOperatorEngaged,
+			Reason:       "operator engaged; yielding heartbeat",
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}, nil)
+		return nil, primaryorch.Binding{}, false, nil
+	}
+
+	return gov, binding, true, nil
+}
+
+func (h *CapHeartbeatHandler) recordCAPHeartbeatError(ts, jobID string, err error) error {
+	h.recordAndLog(CAPHeartbeatEvidence{
+		Timestamp: ts,
+		JobID:     jobID,
+		Outcome:   CAPHeartbeatOutcomeError,
+		Reason:    err.Error(),
+	}, err)
+	return err
+}
+
+func (h *CapHeartbeatHandler) checkCAPHeartbeatDispatchGuards(
+	now time.Time,
+	jobID string,
+	job *ScheduledJob,
+	binding primaryorch.Binding,
+	currentStage, advancedTo, stageHoldReason string,
+) ([]string, bool) {
+	ts := now.Format(time.RFC3339)
+
 	// 4. Seat idleness check via active_turn.lock, operator_activity.json, and seat-scoped continuation_budget.
 	threshold := resolveCAPHeartbeatIdleThreshold(h.idleThreshold, job)
 	if busy, busyReason := h.isSeatRecentlyActive(now, threshold, binding.AgentID); busy {
-		ev := CAPHeartbeatEvidence{
-			Timestamp:       now.Format(time.RFC3339),
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:       ts,
 			JobID:           jobID,
 			Outcome:         CAPHeartbeatOutcomeSkippedBusy,
 			Reason:          busyReason,
@@ -263,17 +275,16 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			Stage:           currentStage,
 			StageAdvancedTo: advancedTo,
 			StageHoldReason: stageHoldReason,
-		}
-		h.recordAndLog(ev, nil)
-		return nil
+		}, nil)
+		return nil, false
 	}
 
 	// 5. Per-root hourly dispatch budget check (.zqk/state/cap_heartbeat_budget.json).
 	maxPerHour := resolveCAPHeartbeatMaxDispatchesPerHour(job)
 	recentDispatches := h.loadRecentDispatches(now)
 	if maxPerHour > 0 && len(recentDispatches) >= maxPerHour {
-		ev := CAPHeartbeatEvidence{
-			Timestamp:       now.Format(time.RFC3339),
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:       ts,
 			JobID:           jobID,
 			Outcome:         CAPHeartbeatOutcomeSkippedBudgetExhausted,
 			Reason:          fmt.Sprintf("hourly dispatch budget exhausted (%d/%d in last hour)", len(recentDispatches), maxPerHour),
@@ -283,10 +294,27 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			Stage:           currentStage,
 			StageAdvancedTo: advancedTo,
 			StageHoldReason: stageHoldReason,
-		}
-		h.recordAndLog(ev, nil)
+		}, nil)
+		return nil, false
+	}
+	return recentDispatches, true
+}
+
+func (h *CapHeartbeatHandler) dispatchCAPHeartbeatWake(
+	ctx context.Context,
+	now time.Time,
+	jobID string,
+	job *ScheduledJob,
+	gov *community.CAPGovernor,
+	binding primaryorch.Binding,
+	currentStage, advancedTo, stageHoldReason string,
+) error {
+	recentDispatches, ok := h.checkCAPHeartbeatDispatchGuards(now, jobID, job, binding, currentStage, advancedTo, stageHoldReason)
+	if !ok {
 		return nil
 	}
+
+	ts := now.Format(time.RFC3339)
 
 	// 6. Compute next step summary (best-effort; never fails if storage is nil).
 	planID, nextStep := h.computeNextStepForStage(ctx, gov, currentStage, stageHoldReason)
@@ -306,8 +334,8 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 
 	res, err := wakeFn(ctx, h.projectRoot, binding, req)
 	if err != nil {
-		ev := CAPHeartbeatEvidence{
-			Timestamp:       now.Format(time.RFC3339),
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:       ts,
 			JobID:           jobID,
 			Outcome:         CAPHeartbeatOutcomeError,
 			Reason:          err.Error(),
@@ -319,8 +347,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			StageAdvancedTo: advancedTo,
 			StageHoldReason: stageHoldReason,
 			NextStep:        nextStep,
-		}
-		h.recordAndLog(ev, err)
+		}, err)
 		return err
 	}
 
@@ -331,8 +358,8 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 	if stageHoldReason != emptyValue {
 		dispatchReason = "stage held: " + stageHoldReason
 	}
-	ev := CAPHeartbeatEvidence{
-		Timestamp:         now.Format(time.RFC3339),
+	h.recordAndLog(CAPHeartbeatEvidence{
+		Timestamp:         ts,
 		JobID:             jobID,
 		Outcome:           CAPHeartbeatOutcomeDispatched,
 		Reason:            dispatchReason,
@@ -346,8 +373,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		StageAdvancedTo:   advancedTo,
 		StageHoldReason:   stageHoldReason,
 		NextStep:          nextStep,
-	}
-	h.recordAndLog(ev, nil)
+	}, nil)
 	return nil
 }
 
@@ -445,7 +471,7 @@ func (h *CapHeartbeatHandler) countBacklogByStatus(ctx context.Context, secCtx *
 	if h == nil || h.storage == nil {
 		return counts
 	}
-	res, err := h.storage.List(ctx, secCtx, pkgctx.NewStorageContext(), storagepkg.ListFilter{
+	res, err := h.storage.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
 		Kind:   objects.KindBacklogItem,
 		Fields: []string{objects.FieldKeyStatus},
 	})
@@ -766,7 +792,7 @@ func (h *CapHeartbeatHandler) inspectPlanActionableWork(ctx context.Context, pla
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storCtx := pkgctx.NewStorageContext()
+	storCtx := pkgctx.GetStorageContext()
 
 	planBLISet := make(map[string]struct{})
 	if planObj, err := h.storage.Read(ctx, secCtx, normPlanID); err == nil && planObj != nil {
@@ -825,7 +851,7 @@ func capObjectBelongsToPlan(obj map[string]any, objID, planID string, planBLISet
 	if _, ok := planBLISet[objID]; ok {
 		return true
 	}
-	if raw, ok := obj[objects.FieldKeyPriorityPlanRef].(string); ok && normalizeCAPRefID(raw) == planID {
+	if raw := objects.GetString(obj, objects.FieldKeyPriorityPlanRef); raw != emptyValue && normalizeCAPRefID(raw) == planID {
 		return true
 	}
 	for _, ref := range extractCAPRefList(obj[objects.FieldKeyPriorityPlanRefs]) {
@@ -837,10 +863,10 @@ func capObjectBelongsToPlan(obj map[string]any, objID, planID string, planBLISet
 }
 
 func capTaskBelongsToPlan(obj map[string]any, planID string, planBLISet map[string]struct{}) bool {
-	if raw, ok := obj[objects.FieldKeyPriorityPlanRef].(string); ok && normalizeCAPRefID(raw) == planID {
+	if raw := objects.GetString(obj, objects.FieldKeyPriorityPlanRef); raw != emptyValue && normalizeCAPRefID(raw) == planID {
 		return true
 	}
-	if raw, ok := obj[objects.FieldKeyBacklogItemRef].(string); ok {
+	if raw := objects.GetString(obj, objects.FieldKeyBacklogItemRef); raw != emptyValue {
 		if _, matched := planBLISet[normalizeCAPRefID(raw)]; matched {
 			return true
 		}

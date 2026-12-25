@@ -39,7 +39,7 @@ import (
 func (h *CapOrchestratorHandler) nestPlanWorkstreams(ctx context.Context, planID string, planObj map[string]any) map[string]map[string]any {
 	bliMap := make(map[string]map[string]any)
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	var wsObjects []map[string]any
 	allWs, wsErr := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
@@ -129,156 +129,193 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 	if shared.openATK == nil {
 		shared.openATK = h.buildOpenAgentTaskIndex(ctx)
 	}
-	openAGI := shared.openAGI
 	// Stage label stays `instruction` for routing/reuse; AGI body is the kernel prompt template.
 	agiInstruction := h.capStageAGIInstruction(ctx, instruction, planID)
 
-	var activePersonas []string
-
-	// Attempt to resolve from priority_plan -> team_configuration_ref
-	planOut, err := execwrap.RunCombinedOutputWithRetry(ctx, func() *exec.Cmd {
-		cmd := execwrap.CommandContext(ctx, exe, "object", "show", planID, "--format", "json")
-		return h.prepareCmd(cmd)
-	}, 5, 10*time.Millisecond)
-	if err != nil {
-		h.logger.Error("cap_orchestrator_plan_fetch_failed", err, logging.OutputField(string(planOut)))
-		return errfmt.Errorf("failed to fetch priority plan: %w", err)
-	}
-
-	var planObj map[string]any
-	if err := decodeCAPPlanOutput(planOut, &planObj); err != nil {
-		h.logger.Error("cap_orchestrator_plan_parse_failed", err)
-		return errfmt.Errorf("failed to parse priority plan: %w", err)
-	}
-
-	planStatus, _ := planObj[objects.FieldKeyStatus].(string)
-	planStatus = strings.ToLower(strings.TrimSpace(planStatus))
-	planComplete, _ := planObj["priority_plan_complete"].(bool)
-	if planStatus == objects.ObjectStatusComplete || planStatus == objects.ObjectStatusArchived || planComplete {
-		h.logger.Info("cap_orchestrator_plan_terminal_status",
-			logging.PlanIDField(planID),
-			logging.String("status", planStatus),
-		)
-		return nil
+	planObj, terminal, err := h.fetchCAPPlanForDispatch(ctx, exe, planID)
+	if err != nil || terminal {
+		return err
 	}
 
 	bliMap := h.nestPlanWorkstreams(ctx, planID, planObj)
-
 	if isLead {
-		// Only open (planned|in_progress) rows are CAP fuel. Completed BLIs can still
-		// pass CRI-SHOVEL-READY field checks; counting them as "shovel-ready" caused
-		// false confidence, and counting only EvaluateShovelReady without status
-		// produced ATTN empty-column while planned>0 but DoR-incomplete (dor-gap).
-		// empty-column vs dor-gap diagnostic split.
-		openCount := 0
-		shovelReadyOpen := 0
-		for _, bliObj := range bliMap {
-			st, _ := bliObj[objects.FieldKeyStatus].(string)
-			st = strings.ToLower(strings.TrimSpace(st))
-			if st != objects.ObjectStatusPlanned && st != objects.ObjectStatusInProgress {
-				continue
-			}
-			openCount++
-			if res := validation.EvaluateShovelReady(bliObj); res.Ready {
-				shovelReadyOpen++
-			}
-		}
-		if openCount == 0 {
-			h.logger.Warn("cap_orchestrator_empty_column",
-				logging.PlanIDField(planID),
-				logging.String("message", "Lead PRI has zero planned/in_progress BLIs. Refusing idle theater."),
-			)
-			h.wakeAgentAndScheduleHourglass(planID, "tpm")
-			return fmt.Errorf("ATTN empty-column: lead PRI %s has zero shovel-ready BLIs", planID)
-		}
-		if shovelReadyOpen == 0 {
-			h.logger.Warn("cap_orchestrator_dor_gap",
-				logging.PlanIDField(planID),
-				logging.Int("open_bli_count", openCount),
-				logging.String("message", "Lead PRI has open BLIs but none pass CRI-SHOVEL-READY. Groom DoR, not empty-column."),
-				logging.String("criteria_ref", validation.CriteriaIDShovelReady),
-			)
-			h.wakeAgentAndScheduleHourglass(planID, "tpm")
-			return fmt.Errorf("ATTN dor-gap: lead PRI %s has %d open BLIs but zero CRI-SHOVEL-READY", planID, openCount)
+		if err := h.verifyLeadPlanShovelReady(planID, bliMap); err != nil {
+			return err
 		}
 	}
 
 	// Use PipelineRouter to automatically split into workstreams and assign personas
 	router := pipeline.NewPipelineRouter()
 	if routeResult, routeErr := router.Route(planObj); routeErr == nil && len(routeResult.TaskAssignments) > 0 {
-		h.logger.Info("cap_orchestrator_routed_plan", logging.Int("task_count", len(routeResult.TaskAssignments)))
-
-		pool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "sub_kernel", "provisioning federated team tasks", 5, 5)
-		pool.Start(ctx)
-
-		var (
-			dispatchErrMu sync.Mutex
-			dispatchErr   error
-		)
-		recordDispatchErr := func(err error) {
-			if err == nil {
-				return
-			}
-			dispatchErrMu.Lock()
-			defer dispatchErrMu.Unlock()
-			if dispatchErr == nil {
-				dispatchErr = err
-			}
-		}
-
-		for taskID, persona := range routeResult.TaskAssignments {
-			taskID := taskID
-			persona := persona
-			if submitErr := pool.Submit(ctx, func(workerCtx context.Context) error {
-				_ = workerCtx
-				var bliObj map[string]any
-				if bli, ok := bliMap[taskID]; ok {
-					bliObj = bli
-				}
-
-				// CRI-SHOVEL-READY: do not wake for non-actionable BLIs.
-				if bliObj != nil {
-					if res := validation.EvaluateShovelReady(bliObj); !res.Ready {
-						h.logger.Info("cap_orchestrator_skip_non_shovel_ready",
-							logging.PlanIDField(planID),
-							logging.TaskIDField(taskID),
-							logging.String("missing", strings.Join(res.Missing, ",")),
-							logging.String("criteria_ref", validation.CriteriaIDShovelReady),
-						)
-						return nil
-					}
-				}
-
-				if shared.openATK.has(planID, taskID) {
-					h.logger.Info("cap_orchestrator_reusing_open_task", logging.PlanIDField(planID), logging.TaskIDField(taskID))
-					h.wakeAgentAndScheduleHourglass(taskID, persona)
-					return nil
-				}
-
-				// Do not mint agent_task here. REQ-CAPH-001 is CVS-bound verified
-				// delivery + journal — not ATK Create. Open/proposed ATKs are
-				// insufficient for dispatch (TestDispatchDeliveryComplete_OpenATKInsufficient).
-				// CAP_LOOP_CONTRACT forbids treating those ATKs as delivery.
-				// TPM charter: hourglass is not a license to micro-mint a conveyor.
-				// Untagged router personas default to PER-DEFAULT-AGENT, which hid
-				// inventory from PER-ORCH-* orchestrate. Primaries mint ATKs via
-				// prepare-context + orchestrate (WFL-SUBAGENT-DISPATCH).
-				h.logger.Info("cap_orchestrator_skip_atk_mint_wake_focus",
-					logging.PlanIDField(planID),
-					logging.TaskIDField(taskID),
-					logging.String("persona", persona),
-				)
-				h.wakeAgentAndScheduleHourglass(planID, persona)
-				return nil
-			}); submitErr != nil {
-				recordDispatchErr(submitErr)
-			}
-		}
-		pool.Stop()
-		return dispatchErr
+		return h.dispatchRoutedPlanTasks(ctx, planID, bliMap, routeResult, shared)
 	}
 
-	if teamConfigRef, _ := planObj[objects.FieldKeyTeamConfigurationRef].(string); teamConfigRef != "" {
+	activePersonas := h.resolveDispatchPlanPersonas(ctx, exe, planObj)
+	// Fallback: If no team configured, list personas once per CAP tick (concurrent
+	// List(persona) across plans hung FileObjectStorage — dump 20260805-010604).
+	// Do not fan out to every persona when the plan lacks dispatch identity —
+	// lifecycle now requires team_configuration_ref or persona_refs before active.
+	// TRACK: follow-up in kernel backlog
+	if len(activePersonas) == 0 {
+		h.logger.Info("cap_orchestrator_skip_no_team_or_personas",
+			logging.PlanIDField(planID),
+			logging.String(objects.FieldKeyInstruction, instruction))
+		return nil
+	}
+
+	activePersonas = h.filterSkillBoundPersonas(ctx, planID, activePersonas)
+	if len(activePersonas) == 0 {
+		return nil
+	}
+
+	h.dispatchPersonaInstructions(ctx, planID, instruction, agiInstruction, activePersonas, shared.openAGI)
+	return nil
+}
+
+func (h *CapOrchestratorHandler) fetchCAPPlanForDispatch(ctx context.Context, exe, planID string) (map[string]any, bool, error) {
+	planOut, err := execwrap.RunCombinedOutputWithRetry(ctx, func() *exec.Cmd {
+		cmd := execwrap.CommandContext(ctx, exe, "object", "show", planID, "--format", "json")
+		return h.prepareCmd(cmd)
+	}, 5, 10*time.Millisecond)
+	if err != nil {
+		h.logger.Error("cap_orchestrator_plan_fetch_failed", err, logging.OutputField(string(planOut)))
+		return nil, false, errfmt.Errorf("failed to fetch priority plan: %w", err)
+	}
+
+	var planObj map[string]any
+	if err := decodeCAPPlanOutput(planOut, &planObj); err != nil {
+		h.logger.Error("cap_orchestrator_plan_parse_failed", err)
+		return nil, false, errfmt.Errorf("failed to parse priority plan: %w", err)
+	}
+
+	planStatus := strings.ToLower(strings.TrimSpace(objects.GetString(planObj, objects.FieldKeyStatus)))
+	planComplete, _ := planObj["priority_plan_complete"].(bool)
+	if planStatus == objects.ObjectStatusComplete || planStatus == objects.ObjectStatusArchived || planComplete {
+		h.logger.Info("cap_orchestrator_plan_terminal_status",
+			logging.PlanIDField(planID),
+			logging.String("status", planStatus),
+		)
+		return nil, true, nil
+	}
+	return planObj, false, nil
+}
+
+func (h *CapOrchestratorHandler) verifyLeadPlanShovelReady(planID string, bliMap map[string]map[string]any) error {
+	// Only open (planned|in_progress) rows are CAP fuel. Completed BLIs can still
+	// pass CRI-SHOVEL-READY field checks; counting them as "shovel-ready" caused
+	// false confidence, and counting only EvaluateShovelReady without status
+	// produced ATTN empty-column while planned>0 but DoR-incomplete (dor-gap).
+	// empty-column vs dor-gap diagnostic split.
+	openCount := 0
+	shovelReadyOpen := 0
+	for _, bliObj := range bliMap {
+		st := strings.ToLower(strings.TrimSpace(objects.GetString(bliObj, objects.FieldKeyStatus)))
+		if st != objects.ObjectStatusPlanned && st != objects.ObjectStatusInProgress {
+			continue
+		}
+		openCount++
+		if res := validation.EvaluateShovelReady(bliObj); res.Ready {
+			shovelReadyOpen++
+		}
+	}
+	if openCount == 0 {
+		h.logger.Warn("cap_orchestrator_empty_column",
+			logging.PlanIDField(planID),
+			logging.String("message", "Lead PRI has zero planned/in_progress BLIs. Refusing idle theater."),
+		)
+		h.wakeAgentAndScheduleHourglass(planID, "tpm")
+		return fmt.Errorf("ATTN empty-column: lead PRI %s has zero shovel-ready BLIs", planID)
+	}
+	if shovelReadyOpen == 0 {
+		h.logger.Warn("cap_orchestrator_dor_gap",
+			logging.PlanIDField(planID),
+			logging.Int("open_bli_count", openCount),
+			logging.String("message", "Lead PRI has open BLIs but none pass CRI-SHOVEL-READY. Groom DoR, not empty-column."),
+			logging.String("criteria_ref", validation.CriteriaIDShovelReady),
+		)
+		h.wakeAgentAndScheduleHourglass(planID, "tpm")
+		return fmt.Errorf("ATTN dor-gap: lead PRI %s has %d open BLIs but zero CRI-SHOVEL-READY", planID, openCount)
+	}
+	return nil
+}
+
+func (h *CapOrchestratorHandler) dispatchRoutedPlanTasks(
+	ctx context.Context,
+	planID string,
+	bliMap map[string]map[string]any,
+	routeResult *pipeline.RouteResult,
+	shared *capDispatchShared,
+) error {
+	h.logger.Info("cap_orchestrator_routed_plan", logging.Int("task_count", len(routeResult.TaskAssignments)))
+
+	pool := goroutinelabels.NewPool(goroutinelabels.DefaultBudget(), "sub_kernel", "provisioning federated team tasks", 5, 5)
+	pool.Start(ctx)
+
+	var (
+		dispatchErrMu sync.Mutex
+		dispatchErr   error
+	)
+	recordDispatchErr := func(err error) {
+		if err == nil {
+			return
+		}
+		dispatchErrMu.Lock()
+		defer dispatchErrMu.Unlock()
+		if dispatchErr == nil {
+			dispatchErr = err
+		}
+	}
+
+	for taskID, persona := range routeResult.TaskAssignments {
+		taskID := taskID
+		persona := persona
+		if submitErr := pool.Submit(ctx, func(workerCtx context.Context) error {
+			_ = workerCtx
+			if bliObj, ok := bliMap[taskID]; ok && bliObj != nil {
+				// CRI-SHOVEL-READY: do not wake for non-actionable BLIs.
+				if res := validation.EvaluateShovelReady(bliObj); !res.Ready {
+					h.logger.Info("cap_orchestrator_skip_non_shovel_ready",
+						logging.PlanIDField(planID),
+						logging.TaskIDField(taskID),
+						logging.String("missing", strings.Join(res.Missing, ",")),
+						logging.String("criteria_ref", validation.CriteriaIDShovelReady),
+					)
+					return nil
+				}
+			}
+
+			if shared.openATK.has(planID, taskID) {
+				h.logger.Info("cap_orchestrator_reusing_open_task", logging.PlanIDField(planID), logging.TaskIDField(taskID))
+				h.wakeAgentAndScheduleHourglass(taskID, persona)
+				return nil
+			}
+
+			// Do not mint agent_task here. REQ-CAPH-001 is CVS-bound verified
+			// delivery + journal — not ATK Create. Open/proposed ATKs are
+			// insufficient for dispatch (TestDispatchDeliveryComplete_OpenATKInsufficient).
+			// CAP_LOOP_CONTRACT forbids treating those ATKs as delivery.
+			// TPM charter: hourglass is not a license to micro-mint a conveyor.
+			// Untagged router personas default to PER-DEFAULT-AGENT, which hid
+			// inventory from PER-ORCH-* orchestrate. Primaries mint ATKs via
+			// prepare-context + orchestrate (WFL-SUBAGENT-DISPATCH).
+			h.logger.Info("cap_orchestrator_skip_atk_mint_wake_focus",
+				logging.PlanIDField(planID),
+				logging.TaskIDField(taskID),
+				logging.String("persona", persona),
+			)
+			h.wakeAgentAndScheduleHourglass(planID, persona)
+			return nil
+		}); submitErr != nil {
+			recordDispatchErr(submitErr)
+		}
+	}
+	pool.Stop()
+	return dispatchErr
+}
+
+func (h *CapOrchestratorHandler) resolveDispatchPlanPersonas(ctx context.Context, exe string, planObj map[string]any) []string {
+	var activePersonas []string
+	if teamConfigRef := objects.GetString(planObj, objects.FieldKeyTeamConfigurationRef); teamConfigRef != "" {
 		h.logger.Info("cap_orchestrator_resolving_team", logging.String("team_configuration_ref", teamConfigRef))
 		teamCmd := execwrap.CommandContext(ctx, exe, "object", "show", "team_configuration", teamConfigRef, "--format", "json")
 		teamCmd = h.prepareCmd(teamCmd)
@@ -288,7 +325,7 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 				if allocations, ok := teamObj[objects.FieldKeyPersonaAllocations].([]any); ok {
 					for _, alloc := range allocations {
 						if allocMap, ok := alloc.(map[string]any); ok {
-							if personaRef, _ := allocMap[objects.FieldKeyPersonaRef].(string); personaRef != "" {
+							if personaRef := objects.GetString(allocMap, objects.FieldKeyPersonaRef); personaRef != "" {
 								count := 1
 								if c, ok := allocMap["count"].(float64); ok {
 									count = int(c)
@@ -303,43 +340,37 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 			}
 		}
 	}
-	if len(activePersonas) == 0 {
-		if refsVal, ok := planObj[objects.FieldKeyPersonaRefs]; ok {
-			if refs, ok := refsVal.([]any); ok {
-				for _, rAny := range refs {
-					if rStr, ok := rAny.(string); ok && rStr != "" {
-						activePersonas = append(activePersonas, rStr)
-					}
+	if len(activePersonas) > 0 {
+		return activePersonas
+	}
+
+	if refsVal, ok := planObj[objects.FieldKeyPersonaRefs]; ok {
+		switch refs := refsVal.(type) {
+		case []any:
+			for _, rAny := range refs {
+				if rStr, ok := rAny.(string); ok && rStr != "" {
+					activePersonas = append(activePersonas, rStr)
 				}
-			} else if refs, ok := refsVal.([]string); ok {
-				for _, rStr := range refs {
-					if rStr != "" {
-						activePersonas = append(activePersonas, rStr)
-					}
+			}
+		case []string:
+			for _, rStr := range refs {
+				if rStr != "" {
+					activePersonas = append(activePersonas, rStr)
 				}
 			}
 		}
-		if len(activePersonas) == 0 {
-			if pRef, _ := planObj[objects.FieldKeyPersonaRef].(string); pRef != "" {
-				activePersonas = append(activePersonas, pRef)
-			} else if pID, _ := planObj["persona_id"].(string); pID != "" {
-				activePersonas = append(activePersonas, pID)
-			}
+	}
+	if len(activePersonas) == 0 {
+		if pRef := objects.GetString(planObj, objects.FieldKeyPersonaRef); pRef != "" {
+			activePersonas = append(activePersonas, pRef)
+		} else if pID := objects.GetString(planObj, "persona_id"); pID != "" {
+			activePersonas = append(activePersonas, pID)
 		}
 	}
+	return activePersonas
+}
 
-	// Fallback: If no team configured, list personas once per CAP tick (concurrent
-	// List(persona) across plans hung FileObjectStorage — dump 20260805-010604).
-	// Do not fan out to every persona when the plan lacks dispatch identity —
-	// lifecycle now requires team_configuration_ref or persona_refs before active.
-	// TRACK: follow-up in kernel backlog
-	if len(activePersonas) == 0 {
-		h.logger.Info("cap_orchestrator_skip_no_team_or_personas",
-			logging.PlanIDField(planID),
-			logging.String(objects.FieldKeyInstruction, instruction))
-		return nil
-	}
-
+func (h *CapOrchestratorHandler) filterSkillBoundPersonas(ctx context.Context, planID string, activePersonas []string) []string {
 	// CRI-PERSONA-SKILL-BOUND: skip personas without resolving ASK links (fail-closed dispatch).
 	// TRACK: follow-up in kernel backlog
 	secForPersona := pkgctx.NewSystemSecurityContext()
@@ -369,16 +400,17 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 			logging.PlanIDField(planID),
 			logging.Int("persona_candidates", len(activePersonas)),
 			logging.String("criteria", validation.CriteriaIDPersonaSkillBound))
-		return nil
 	}
-	activePersonas = boundPersonas
+	return boundPersonas
+}
 
+func (h *CapOrchestratorHandler) dispatchPersonaInstructions(
+	ctx context.Context,
+	planID, instruction, agiInstruction string,
+	activePersonas []string,
+	openAGI *openAgentInstructionIndex,
+) {
 	numPersonas := len(activePersonas)
-	if numPersonas == 0 {
-		h.logger.Info("cap_orchestrator_no_personas")
-		return nil
-	}
-
 	maxConcurrency := 5
 	if numPersonas < maxConcurrency {
 		maxConcurrency = numPersonas
@@ -440,7 +472,7 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 
 	for _, pid := range activePersonas {
 		pid := pid // capture loop var
-		_ = pool.Submit(ctx, func(workerCtx context.Context) error {
+		if submitErr := pool.Submit(ctx, func(workerCtx context.Context) error {
 			_, dispatchErr := agentLoop.Run(&pipeline.Context{Ctx: workerCtx}, map[string]any{
 				"pid":                       pid,
 				"planID":                    planID,
@@ -457,7 +489,12 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 				logging.PlanIDField(planID),
 				logging.String("persona", pid))
 			return nil
-		})
+		}); submitErr != nil {
+			h.logger.Warn("sub_kernel_pool_submit_failed",
+				logging.PlanIDField(planID),
+				logging.String("persona", pid),
+				logging.Error(submitErr))
+		}
 	}
 
 	pool.Stop() // Waits for the team pod to finish the cycle
@@ -467,7 +504,6 @@ func (h *CapOrchestratorHandler) executeDispatchStage(ctx context.Context, exe, 
 		logging.Int("reused", int(reuseCount.Load())),
 		logging.Int("minted", int(mintCount.Load())),
 		logging.Int("personas", numPersonas))
-	return nil
 }
 
 // resumePendingVerificationTasks consumes durable executor evidence after a restart
@@ -483,7 +519,7 @@ func (h *CapOrchestratorHandler) resumePendingVerificationTasks(ctx context.Cont
 		return errfmt.Errorf("CAP continuation storage is unavailable")
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	res, err := store.List(ctx, secCtx, pkgctx.NewStorageContext(), storagepkg.ListFilter{
+	res, err := store.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
 		Kind: objects.KindAgentTask,
 		Filters: map[string]any{
 			objects.FieldKeyStatus:          objects.ObjectStatusPendingVerification,

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -111,7 +112,7 @@ func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationN
 	if notice.Timestamp == "" {
 		notice.Timestamp = nowUTC.Format(time.RFC3339)
 	}
-	_ = fileutil.EnsureDir(p.InboxDir)
+	logging.LogSwallowedError(fileutil.EnsureDir(p.InboxDir))
 
 	data, err := json.MarshalIndent(notice, "", "  ")
 	if err != nil {
@@ -153,7 +154,7 @@ func (p *InboxEscalationProvider) pruneHistory() {
 	sort.Strings(escalationFiles)
 	toRemove := len(escalationFiles) - p.MaxHistory
 	for i := 0; i < toRemove; i++ {
-		_ = fileutil.Remove(filepath.Join(p.InboxDir, escalationFiles[i]))
+		logging.LogSwallowedError(fileutil.Remove(filepath.Join(p.InboxDir, escalationFiles[i])))
 	}
 }
 
@@ -224,10 +225,12 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+		logging.LogSwallowedError(readErr)
 		return fmt.Errorf("webhook rejected with status %d: %s", resp.StatusCode, string(respBody))
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	logging.LogSwallowedError(copyErr)
 	return nil
 }
 
@@ -380,16 +383,12 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	prompt := notice.buildPrompt()
 
 	// Write prompt to temp file for command to read
-	var promptFile string
+	promptDir := filepath.Join(fileutil.TempDir(), "zqk_escalation")
 	if p.ProjectRoot != "" {
-		stateDir := filepath.Join(p.ProjectRoot, paths.ProjectDataDir, paths.StateDir)
-		_ = fileutil.EnsureDir(stateDir)
-		promptFile = filepath.Join(stateDir, "cap_escalation_prompt.txt")
-	} else {
-		promptDir := filepath.Join(fileutil.TempDir(), "zqk_escalation")
-		_ = fileutil.EnsureDir(promptDir)
-		promptFile = filepath.Join(promptDir, "cap_escalation_prompt.txt")
+		promptDir = filepath.Join(p.ProjectRoot, paths.ProjectDataDir, paths.StateDir)
 	}
+	logging.LogSwallowedError(fileutil.EnsureDir(promptDir))
+	promptFile := filepath.Join(promptDir, "cap_escalation_prompt.txt")
 	if err := fileutil.WriteFileAtomic(promptFile, []byte(prompt), paths.FilePerm600); err != nil {
 		return fmt.Errorf("failed to write prompt file: %w", err)
 	}
