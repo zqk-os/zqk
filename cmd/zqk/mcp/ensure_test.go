@@ -3,10 +3,12 @@ package mcp
 import (
 	"net"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -105,6 +107,7 @@ func TestEnsureDoesNotMutateGlobalIDEConfigs(t *testing.T) {
 		filepath.Join(fakeHome, ".cursor", "mcp.json"),
 		filepath.Join(fakeHome, ".claude.json"),
 		filepath.Join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+		filepath.Join(fakeHome, ".gemini", "config", "mcp_config.json"),
 	}
 	for _, gf := range globalFiles {
 		if err := fileutil.EnsureDir(filepath.Dir(gf)); err != nil {
@@ -137,5 +140,28 @@ func TestEnsureDoesNotMutateGlobalIDEConfigs(t *testing.T) {
 		if string(got) != sentinel {
 			t.Fatalf("mcp ensure mutated global IDE config %s:\ngot:  %s\nwant: %s", gf, string(got), sentinel)
 		}
+	}
+
+	// Verify `mcp ensure` created .zqk/mcp/stdio.token (0600) and gitignored it.
+	tok := mcppkg.ReadStdioToken(projectRoot)
+	if len(tok) != 64 {
+		t.Fatalf("expected mcp ensure to provision 64-char .zqk/mcp/stdio.token, got %q", tok)
+	}
+	if runtime.GOOS != "windows" {
+		tokPath := filepath.Join(filepath.Dir(paths.MCPConfigPath(projectRoot)), "stdio.token")
+		st, statErr := fileutil.Stat(tokPath)
+		if statErr != nil {
+			t.Fatalf("stat stdio.token: %v", statErr)
+		}
+		if st.Mode().Perm() != paths.FilePerm600 {
+			t.Fatalf("stdio.token mode = %o, want %o", st.Mode().Perm(), paths.FilePerm600)
+		}
+	}
+	gitignoreBytes, giErr := fileutil.ReadFile(filepath.Join(projectRoot, ".gitignore"))
+	if giErr != nil {
+		t.Fatalf("read .gitignore: %v", giErr)
+	}
+	if !strings.Contains(string(gitignoreBytes), ".zqk/mcp/stdio.token") {
+		t.Fatalf("expected .zqk/mcp/stdio.token in .gitignore, got:\n%s", string(gitignoreBytes))
 	}
 }

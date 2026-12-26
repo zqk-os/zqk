@@ -20,6 +20,7 @@ import (
 
 var mcpRuntimeGitignorePatterns = []string{
 	paths.ProjectDataDir + "/mcp/daemon.token",
+	paths.ProjectDataDir + "/mcp/stdio.token",
 	paths.ProjectDataDir + "/mcp/daemon-*.pid",
 	paths.ProjectDataDir + "/mcp/*.pid",
 }

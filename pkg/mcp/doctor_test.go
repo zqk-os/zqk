@@ -454,3 +454,99 @@ func TestRunDoctor_ClaudeCodeHostArtifacts_2701(t *testing.T) {
 		assert.Equal(t, "pass", byName["claude_agents"].Status)
 	})
 }
+
+func TestRunDoctor_AntigravityCLIGlobalConfig_ThreeFoldProof(t *testing.T) {
+	projectRoot := t.TempDir()
+	otherRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	script := `#!/bin/sh
+read line1
+read line2
+read line3
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"agy-mcp","version":"1.0.0"},"capabilities":{"tools":{}}}}\n'
+printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tool_a"}]}}\n'
+`
+	fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+	geminiCfg := filepath.Join(fakeHome, ".gemini", "config", "mcp_config.json")
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(geminiCfg)))
+
+	projKey := brand.ExecutableName() + "-" + filepath.Base(projectRoot)
+	cfgDoc := map[string]any{
+		"mcpServers": map[string]any{
+			brand.ExecutableName() + "-alpha": map[string]any{
+				"command": "/nonexistent/other/zqk",
+				"args":    []string{"mcp", "serve"},
+				"env":     map[string]any{zqkenv.ProjectRoot().Name(): otherRoot},
+			},
+			projKey: map[string]any{
+				"command": fakeBin,
+				"args":    []string{"mcp", "serve"},
+				"cwd":     projectRoot,
+				"env": map[string]any{
+					zqkenv.ProjectRoot().Name(): projectRoot,
+					zqkenv.Managed().Name():     "1",
+				},
+			},
+		},
+	}
+	b, err := json.MarshalIndent(cfgDoc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteStandardFile(geminiCfg, b))
+
+	rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot:  projectRoot,
+		HomeDir:      fakeHome,
+		Host:         "antigravity-cli",
+		Probes:       1,
+		ProbesSet:    true,
+		ProbeTimeout: 5 * time.Second,
+	})
+	require.NoError(t, err)
+	assert.True(t, rep.OK, "expected doctor to pass for ~/.gemini/config/mcp_config.json: %+v", rep)
+	assert.Equal(t, nodesovereignty.HostAntigravity, rep.Host)
+	assert.Equal(t, geminiCfg, rep.ConfigPath)
+	assert.Equal(t, projKey, rep.ServerKey, "must select project-specific key instead of alphabetical zqk-alpha")
+	require.Len(t, rep.Probes, 1)
+	assert.True(t, rep.Probes[0].OK)
+
+	foundGeminiPin := false
+	for _, pin := range rep.CrossRootAudit.HostGlobalPins {
+		if pin.Path == geminiCfg && pin.Label == "Gemini (Global)" {
+			foundGeminiPin = true
+		}
+	}
+	assert.True(t, foundGeminiPin, "cross-root audit must include ~/.gemini/config/mcp_config.json")
+
+	// Negative boundary: non-stdio transport type fails config_type check.
+	cfgDoc["mcpServers"].(map[string]any)[projKey].(map[string]any)["type"] = "http"
+	badBytes, err := json.MarshalIndent(cfgDoc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteStandardFile(geminiCfg, badBytes))
+	badRep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot: projectRoot,
+		HomeDir:     fakeHome,
+		Host:        "agy",
+		Probes:      0,
+		ProbesSet:   true,
+	})
+	require.NoError(t, err)
+	assert.False(t, badRep.OK, "non-stdio type in ~/.gemini/config/mcp_config.json must fail closed")
+
+	// Side-effects guard must detect mutations to ~/.gemini/config/mcp_config.json.
+	if runtime.GOOS != "windows" {
+		seRep, seErr := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:   projectRoot,
+			HomeDir:       fakeHome,
+			SideEffects:   true,
+			SideEffectCmd: []string{"sh", "-c", `echo '{"mutated":true}' > "` + geminiCfg + `"`},
+		})
+		require.NoError(t, seErr)
+		assert.False(t, seRep.OK)
+		require.NotNil(t, seRep.SideEffects)
+		require.Len(t, seRep.SideEffects.Changes, 1)
+		assert.Equal(t, filepath.Clean(geminiCfg), seRep.SideEffects.Changes[0].Path)
+	}
+}
