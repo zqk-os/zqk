@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -28,11 +29,19 @@ func appendOutputCASAndReverseRefInventories(cmd *cobra.Command, projectRoot str
 	return out, casDup, revOrphan
 }
 
-func appendOutputCASAndReverseRefInventoriesWithContext(ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, caspkg.CASDuplicateIDInventory, ReverseRefOrphanInventory, error) {
+func ensureNonCanceledContext(ctx context.Context) (context.Context, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
+
+func appendOutputCASAndReverseRefInventoriesWithContext(ctx context.Context, cmd *cobra.Command, projectRoot string, results []CheckResult) ([]CheckResult, caspkg.CASDuplicateIDInventory, ReverseRefOrphanInventory, error) {
+	ctx, err := ensureNonCanceledContext(ctx)
+	if err != nil {
 		return nil, caspkg.CASDuplicateIDInventory{}, ReverseRefOrphanInventory{}, err
 	}
 	casDupInv := inventoryCASDuplicateIDsForOutput(cmd, projectRoot)
@@ -41,9 +50,40 @@ func appendOutputCASAndReverseRefInventoriesWithContext(ctx context.Context, cmd
 	if err != nil {
 		return nil, casDupInv, ReverseRefOrphanInventory{}, err
 	}
+	if revOrphanInv.OrphanCount > 0 && cmd != nil && shouldAutoFix(cmd) {
+		if repairedInv, repairErr := repairReverseRefIndexCache(ctx, projectRoot, results); repairErr != nil {
+			logging.LogSwallowedError(repairErr)
+		} else {
+			revOrphanInv = repairedInv
+		}
+	}
 	results = appendReverseRefOrphanCheckResults(results, revOrphanInv)
 	results = appendDraftPlaneDanglingRefCheckResults(cmd, projectRoot, results)
 	return results, casDupInv, revOrphanInv, nil
+}
+
+// repairReverseRefIndexCache rebuilds only .zqk/cache/reverse-reference-index.json
+// without mutating any CAS objects, lifecycle statuses, or WAL entries.
+func repairReverseRefIndexCache(ctx context.Context, projectRoot string, results []CheckResult) (ReverseRefOrphanInventory, error) {
+	ctx, err := ensureNonCanceledContext(ctx)
+	if err != nil {
+		return ReverseRefOrphanInventory{}, err
+	}
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+	kinds := DiscoverObjectKindsWithContext(ctx, processDir)
+	revIndex := storage.GetGlobalReverseReferenceIndex()
+	if err := revIndex.BuildFromScan(projectRoot, processDir, kinds); err != nil {
+		return ReverseRefOrphanInventory{}, err
+	}
+	if err := revIndex.SaveCache(projectRoot); err != nil {
+		return ReverseRefOrphanInventory{}, err
+	}
+	if projIdx := storage.GetReverseReferenceIndexForProject(projectRoot); projIdx != nil && projIdx != revIndex {
+		if _, loadErr := projIdx.LoadCache(projectRoot); loadErr != nil {
+			return ReverseRefOrphanInventory{}, loadErr
+		}
+	}
+	return inventoryReverseRefOrphansWithContext(ctx, projectRoot, results)
 }
 
 const (
@@ -77,10 +117,8 @@ func inventoryReverseRefOrphans(projectRoot string, results []CheckResult) Rever
 }
 
 func inventoryReverseRefOrphansWithContext(ctx context.Context, projectRoot string, results []CheckResult) (ReverseRefOrphanInventory, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	ctx, err := ensureNonCanceledContext(ctx)
+	if err != nil {
 		return ReverseRefOrphanInventory{}, err
 	}
 	if projectRoot == emptyValue {
@@ -93,7 +131,7 @@ func inventoryReverseRefOrphansWithContext(ctx context.Context, projectRoot stri
 	}
 
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
-	remaining, err := reconcileReverseRefCandidatesAgainstDisk(ctx, processDir, remaining)
+	remaining, err = reconcileReverseRefCandidatesAgainstDisk(ctx, processDir, remaining)
 	if err != nil {
 		return ReverseRefOrphanInventory{}, err
 	}
