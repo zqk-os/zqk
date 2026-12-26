@@ -129,7 +129,7 @@ var curatedToolCommandPaths = map[string]string{
 	"whats_next":           "workflow whats-next",
 	"grep":                 "grep",
 	"prepare_context":      "agent prepare-context",
-	"feed_read":            "feed list",
+	"feed_read":            "feed pending",
 	"feed_wake":            "feed wake",
 	"test_run":             "test run",
 	"query":                "query",

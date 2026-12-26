@@ -48,6 +48,26 @@ func TestListToolsCmd_DefaultPlainText(t *testing.T) {
 	}
 }
 
+func assertFullListToolsPayload(t *testing.T, payload listToolsPayload) {
+	t.Helper()
+	assert.Equal(t, mcpcore.ToolProfileFull, payload.Profile)
+	assert.Equal(t, len(payload.Tools), payload.Count)
+	require.NotEmpty(t, payload.Tools)
+	for _, tool := range payload.Tools {
+		assert.NotEmpty(t, tool.Name)
+	}
+}
+
+func assertWithCommandPayload(t *testing.T, payload listToolsPayload) {
+	t.Helper()
+	assert.Equal(t, mcpcore.ToolProfileKernel, payload.Profile)
+	assert.Equal(t, 3, payload.Count)
+	require.Len(t, payload.Tools, 3)
+	assert.Equal(t, "object list", payload.Tools[0].CommandPath)
+	assert.Equal(t, "system check", payload.Tools[1].CommandPath)
+	assert.Empty(t, payload.Tools[2].CommandPath)
+}
+
 func TestListToolsCmd_FormatJSON(t *testing.T) {
 	cases := []struct {
 		name string
@@ -65,13 +85,8 @@ func TestListToolsCmd_FormatJSON(t *testing.T) {
 
 			var payload listToolsPayload
 			require.NoError(t, json.Unmarshal([]byte(raw), &payload), "output must be valid JSON: %s", raw)
-			assert.Equal(t, mcpcore.ToolProfileFull, payload.Profile)
-			assert.Equal(t, len(payload.Tools), payload.Count)
-			require.NotEmpty(t, payload.Tools)
 			assert.NotContains(t, raw, `"command_path"`)
-			for _, tool := range payload.Tools {
-				assert.NotEmpty(t, tool.Name)
-			}
+			assertFullListToolsPayload(t, payload)
 		})
 	}
 }
@@ -93,12 +108,7 @@ func TestListToolsCmd_FormatYAML(t *testing.T) {
 
 			var payload listToolsPayload
 			require.NoError(t, yaml.Unmarshal([]byte(raw), &payload), "output must be valid YAML: %s", raw)
-			assert.Equal(t, mcpcore.ToolProfileFull, payload.Profile)
-			assert.Equal(t, len(payload.Tools), payload.Count)
-			require.NotEmpty(t, payload.Tools)
-			for _, tool := range payload.Tools {
-				assert.NotEmpty(t, tool.Name)
-			}
+			assertFullListToolsPayload(t, payload)
 		})
 	}
 }
@@ -142,12 +152,7 @@ func TestWriteStructuredListTools_WithCommand(t *testing.T) {
 
 		var payload listToolsPayload
 		require.NoError(t, json.Unmarshal([]byte(raw), &payload))
-		assert.Equal(t, mcpcore.ToolProfileKernel, payload.Profile)
-		assert.Equal(t, 3, payload.Count)
-		require.Len(t, payload.Tools, 3)
-		assert.Equal(t, "object list", payload.Tools[0].CommandPath)
-		assert.Equal(t, "system check", payload.Tools[1].CommandPath)
-		assert.Empty(t, payload.Tools[2].CommandPath)
+		assertWithCommandPayload(t, payload)
 	})
 
 	t.Run("json omits command_path when withCommand is false", func(t *testing.T) {
@@ -162,12 +167,7 @@ func TestWriteStructuredListTools_WithCommand(t *testing.T) {
 
 		var payload listToolsPayload
 		require.NoError(t, yaml.Unmarshal(buf.Bytes(), &payload))
-		assert.Equal(t, mcpcore.ToolProfileKernel, payload.Profile)
-		assert.Equal(t, 3, payload.Count)
-		require.Len(t, payload.Tools, 3)
-		assert.Equal(t, "object list", payload.Tools[0].CommandPath)
-		assert.Equal(t, "system check", payload.Tools[1].CommandPath)
-		assert.Empty(t, payload.Tools[2].CommandPath)
+		assertWithCommandPayload(t, payload)
 	})
 }
 
@@ -191,4 +191,8 @@ func TestListToolsCmd_WithCommandAndDeterministicOrder(t *testing.T) {
 		}
 	}
 	assert.True(t, hasCommandComment, "--with-command must include '# <command>' annotations")
+}
+
+func TestCuratedToolCommandPaths_FeedReadMatchesPending(t *testing.T) {
+	assert.Equal(t, "feed pending", curatedToolCommandPaths["feed_read"])
 }

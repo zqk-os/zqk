@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -93,6 +94,98 @@ func TestFeedAuth_MCPChatAndFeedToolsFailClosed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, guidance, "Observer Coach Guidance")
 		assert.GreaterOrEqual(t, countMCPFeedRows(t, eventsPath), 1)
+	})
+}
+
+func TestFeedRead_ToolsCallParityAndDeniedDetail(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, datacell.WriteAgentChatChannelConfig(root, datacell.AgentChatChannelConfig{
+		SchemaVersion:         datacell.AgentChatChannelSchemaVersion,
+		Enabled:               true,
+		DeliveryMode:          datacell.DeliveryModeLog,
+		FeedID:                "AGF-mcp-read-parity",
+		ContractSchemaVersion: "1",
+	}))
+
+	newReadyServer := func(sec *pkgctx.SecurityContext) *Server {
+		s := NewServer()
+		s.SetProjectRoot(root)
+		if sec != nil {
+			s.SetSecurityContext(sec)
+		}
+		registerFeedReadTool(s)
+		s.initialized.Store(true)
+		return s
+	}
+
+	callFeedRead := func(ctx context.Context, s *Server, args map[string]any) ToolCallResult {
+		raw, err := json.Marshal(map[string]any{
+			objects.FieldKeyName: GetToolName(coreToolFeedRead),
+			"arguments":          args,
+		})
+		require.NoError(t, err)
+		res, err := s.handleToolsCall(ctx, "tools/call", raw)
+		require.NoError(t, err)
+		toolRes, ok := res.(ToolCallResult)
+		require.True(t, ok, "expected ToolCallResult, got %#v", res)
+		return toolRes
+	}
+
+	t.Run("system_and_own_seat_succeed", func(t *testing.T) {
+		sysSrv := newReadyServer(pkgctx.NewSystemSecurityContext())
+		sysRes := callFeedRead(context.Background(), sysSrv, map[string]any{
+			objects.FieldKeyAgentID: "seat-1",
+			"persona_ref":           "PER-DEFAULT-OPERATOR",
+		})
+		assert.False(t, sysRes.IsError)
+		require.NotEmpty(t, sysRes.Content)
+		assert.Contains(t, sysRes.Content[0].Text, `"status":"success"`)
+		assert.Contains(t, sysRes.Content[0].Text, `"agent_id":"seat-1"`)
+
+		workerSrv := newReadyServer(pkgctx.NewSecurityContext("ACC-AGENT-WORKER-A", []string{"developer"}, []string{"read:*"}))
+		ownRes := callFeedRead(context.Background(), workerSrv, map[string]any{objects.FieldKeyAgentID: "worker-a"})
+		assert.False(t, ownRes.IsError)
+		assert.Contains(t, ownRes.Content[0].Text, `"agent_id":"worker-a"`)
+
+		defaultRes := callFeedRead(context.Background(), workerSrv, map[string]any{})
+		assert.False(t, defaultRes.IsError)
+		assert.Contains(t, defaultRes.Content[0].Text, `"agent_id":"ACC-AGENT-WORKER-A"`)
+	})
+
+	t.Run("cross_seat_denied_preserves_actionable_reason", func(t *testing.T) {
+		devSrv := newReadyServer(pkgctx.NewSecurityContext("ACC-DEV-1", []string{"developer"}, []string{"read:*"}))
+		deniedRes := callFeedRead(context.Background(), devSrv, map[string]any{
+			objects.FieldKeyAgentID: "seat-1",
+			"persona_ref":           "PER-DEFAULT-OPERATOR",
+		})
+		assert.True(t, deniedRes.IsError)
+		require.NotEmpty(t, deniedRes.Content)
+		text := deniedRes.Content[0].Text
+		assert.Contains(t, text, "-32002")
+		assert.Contains(t, text, "operation=agent_feed")
+		assert.Contains(t, text, "ACC-DEV-1")
+		assert.Contains(t, text, "seat-1")
+		assert.Contains(t, text, "omit agent_id")
+	})
+
+	t.Run("format_tools_call_error_data_variants", func(t *testing.T) {
+		assert.Equal(t, "Error: JSON-RPC error -32002: denied (just reason)", formatToolsCallError(&JSONRPCError{
+			Code:    PermissionDenied,
+			Message: "denied",
+			Data:    map[string]any{"reason": "just reason"},
+		}))
+		assert.Equal(t, "Error: JSON-RPC error -32002: denied (operation=op_only)", formatToolsCallError(&JSONRPCError{
+			Code:    PermissionDenied,
+			Message: "denied",
+			Data:    map[string]any{objects.FieldKeyOperation: "op_only"},
+		}))
+		assert.Equal(t, "Error: JSON-RPC error -32002: denied", formatToolsCallError(&JSONRPCError{
+			Code:    PermissionDenied,
+			Message: "denied",
+			Data:    map[string]any{"other": "ignored"},
+		}))
 	})
 }
 

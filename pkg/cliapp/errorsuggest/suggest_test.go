@@ -60,6 +60,36 @@ func TestSuggest_validationPromote(t *testing.T) {
 	}
 }
 
+func TestSuggest_validationPromoteCrossPlane(t *testing.T) {
+	cases := []struct {
+		name  string
+		err   string
+		level ExperienceLevel
+	}{
+		{
+			name:  "raw_rule_standard",
+			err:   "mission_refs [no_draft_plane_refs_from_cas]: CAS object VIS-1 (vision) cannot reference draft-plane object MIS-1 (cross-plane reference prohibited)",
+			level: ExperienceStandard,
+		},
+		{
+			name:  "validation_prefix_expert",
+			err:   "validation failed: CAS object VIS-1 (vision) cannot reference draft-plane object MIS-1 (cross-plane reference prohibited)",
+			level: ExperienceExpert,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Suggest(errors.New(tc.err), Options{Verbose: false, ExperienceLevel: tc.level, CommandPath: "zqk object promote"})
+			if !strings.Contains(s.Hint, "--cascade") || !strings.Contains(s.Hint, "ref remove") {
+				t.Fatalf("expected cross-plane promote hint to mention --cascade and ref remove, got %q", s.Hint)
+			}
+			if strings.Contains(s.Hint, "object update") {
+				t.Fatalf("cross-plane promote hint must not tell users to run object update, got %q", s.Hint)
+			}
+		})
+	}
+}
+
 func TestSuggest_permission(t *testing.T) {
 	err := errors.New("permission denied")
 	opts := Options{Verbose: false, ExperienceLevel: ExperienceStandard}

@@ -185,6 +185,7 @@ func runRefAddForSource(cmd *cobra.Command, proc *cli.Processor, sourceRawID str
 	kinds := newFlushKindTracker(len(targetRawIDs) + 1)
 	kinds.add(source.kind)
 	var associatedLivePlanID string
+	invertedHandled := false
 
 	for _, rawTarget := range targetRawIDs {
 		targetID, targetKind, targetObj, readErr := resolveAndReadRefTarget(cmd, proc, source.id, rawTarget)
@@ -196,6 +197,7 @@ func runRefAddForSource(cmd *cobra.Command, proc *cli.Processor, sourceRawID str
 			return invErr
 		}
 		if handled {
+			invertedHandled = true
 			continue
 		}
 		livePlanID, applyErr := applyDirectRefTarget(cmd, proc, source, targetID, targetKind, targetObj, opts, updates)
@@ -209,7 +211,9 @@ func runRefAddForSource(cmd *cobra.Command, proc *cli.Processor, sourceRawID str
 	}
 
 	if len(updates) == 0 {
-		cmd.Println("No reference changes required (idempotent).")
+		if !invertedHandled {
+			cmd.Println("No reference changes required (idempotent).")
+		}
 		return nil
 	}
 
