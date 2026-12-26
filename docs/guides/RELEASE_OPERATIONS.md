@@ -39,17 +39,22 @@ gh run list --workflow=release.yml --limit 3
    - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges.
 2. **Synthesizes sanitized release notes automatically (`prepare`)**:
    - Uses `docs/releases/vX.Y.Z.md` if already committed, otherwise builds `zqk` from `main` and runs `zqk ci release-notes --version vX.Y.Z --to <sha> --strip-internal-ids` (zero manual release-notes PR required).
-3. **Cuts the annotated Git tag on `main` (`prepare`)**:
+3. **Requires the cross-repository docs deploy token (`prepare`)**:
+   - Fails closed before tagging or publishing when `RELEASE_PUBLISH_TOKEN` and legacy `DOCS_DEPLOY_TOKEN` are both unset.
+   - `GITHUB_TOKEN` cannot push `zqk-os/zqk-docs`, so a missing token must stop the release before `docs.zqk.dev` can drift from the published version.
+4. **Cuts the annotated Git tag on `main` (`prepare`)**:
    - Creates the annotated tag object and pushes `refs/tags/vX.Y.Z` via the GitHub Git Data API on `main`'s exact commit SHA.
-4. **Builds, signs, attests & publishes GitHub Release + Homebrew Tap (`goreleaser`)**:
+5. **Builds, verifies & deploys the Documentation Portal (`docs-portal`)**:
+   - Stages the synthesized release notes into `docs/releases/vX.Y.Z.md`, generates and verifies the static portal archive (`dist-docs.tar.gz`), stores that archive as the `dist-docs` workflow artifact, and deploys to `https://docs.zqk.dev`.
+   - This job runs before GitHub Release publication. A docs deploy failure leaves the previous portal in place and prevents the new GitHub Release from being published.
+6. **Builds, signs, attests & publishes GitHub Release + Homebrew Tap (`goreleaser`)**:
+   - Runs only after `docs-portal` succeeds.
    - Cross-compiles all release archives via GoReleaser v2 (`archives.formats: [tar.gz]`).
    - Signs checksums with keyless Cosign (OIDC), generates SPDX SBOMs via Syft, and attaches GitHub build provenance attestations.
    - Publishes the GitHub Release with human-readable synthesized release notes.
    - Updates `zqk-os/homebrew-tap/Formula/zqk.rb` across `darwin_arm64`, `darwin_amd64`, `linux_arm64`, and `linux_amd64`.
-5. **Publishes multi-arch container images (`publish-containers`)**:
+7. **Publishes multi-arch container images (`publish-containers`)**:
    - Invokes `.github/workflows/publish-containers.yml` via `workflow_call` with `release_tag: vX.Y.Z`, building and pushing `linux/amd64` + `linux/arm64` images for `ghcr.io/zqk-os/zqk` and `ghcr.io/zqk-os/zqk-standalone` (`X.Y.Z`, `X.Y`, and `latest` for stable tags) with provenance attestations.
-6. **Builds, verifies & deploys the Documentation Portal (`docs-portal`)**:
-   - Stages the synthesized release notes into `docs/releases/vX.Y.Z.md`, generates and verifies the static portal archive (`dist-docs.tar.gz`), uploads it to the GitHub Release, and deploys to `https://docs.zqk.dev`.
 
 ---
 

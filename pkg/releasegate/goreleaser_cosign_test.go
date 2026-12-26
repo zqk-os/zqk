@@ -733,9 +733,37 @@ type releaseWorkflowStepDoc struct {
 }
 
 type releaseWorkflowJobsDoc struct {
-	Jobs map[string]struct {
-		Steps []releaseWorkflowStepDoc `yaml:"steps"`
-	} `yaml:"jobs"`
+	Jobs map[string]releaseWorkflowJobDoc `yaml:"jobs"`
+}
+
+type releaseWorkflowJobDoc struct {
+	Needs any                      `yaml:"needs"`
+	If    string                   `yaml:"if"`
+	Steps []releaseWorkflowStepDoc `yaml:"steps"`
+}
+
+func releaseWorkflowNeeds(raw any) []string {
+	switch needs := raw.(type) {
+	case nil:
+		return nil
+	case string:
+		if strings.TrimSpace(needs) == "" {
+			return nil
+		}
+		return []string{needs}
+	case []any:
+		out := make([]string, 0, len(needs))
+		for _, item := range needs {
+			if name, ok := item.(string); ok && strings.TrimSpace(name) != "" {
+				out = append(out, name)
+			}
+		}
+		return out
+	case []string:
+		return needs
+	default:
+		return nil
+	}
 }
 
 func loadDocsPortalDeployStep(t *testing.T, root string) releaseWorkflowStepDoc {
@@ -854,4 +882,125 @@ func TestReleaseWorkflow_DocsPortalDeployTokenFailClosedContract(t *testing.T) {
 		require.Error(t, err, "deploy script failure must propagate fail-closed (F-SUP-005)")
 		assert.NotContains(t, string(out), sentinelSecret, "failed deploy step must never leak raw secret values")
 	})
+}
+
+func loadPrepareJob(t *testing.T, root string) releaseWorkflowJobDoc {
+	t.Helper()
+	var wf releaseWorkflowJobsDoc
+	_ = loadReleaseWorkflowYAML(t, root, &wf)
+	job, ok := wf.Jobs["prepare"]
+	require.True(t, ok, "release.yml must declare prepare job")
+	return job
+}
+
+func loadPrepareDocsTokenStep(t *testing.T, root string) releaseWorkflowStepDoc {
+	t.Helper()
+	job := loadPrepareJob(t, root)
+	for _, step := range job.Steps {
+		if step.Name == "Require Cross-Repository Docs Deploy Token" {
+			return step
+		}
+	}
+	t.Fatal("release.yml prepare job missing 'Require Cross-Repository Docs Deploy Token' step")
+	return releaseWorkflowStepDoc{}
+}
+
+func TestReleaseWorkflow_DocsPortalPublishesBeforeGitHubRelease(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	var wf releaseWorkflowJobsDoc
+	_ = loadReleaseWorkflowYAML(t, root, &wf)
+
+	docsJob, ok := wf.Jobs["docs-portal"]
+	require.True(t, ok, "release.yml must declare docs-portal job")
+	goreleaserJob, ok := wf.Jobs["goreleaser"]
+	require.True(t, ok, "release.yml must declare goreleaser job")
+
+	docsNeeds := releaseWorkflowNeeds(docsJob.Needs)
+	assert.Contains(t, docsNeeds, "prepare", "docs-portal must wait for release preparation")
+	assert.NotContains(t, docsNeeds, "goreleaser", "docs-portal must not wait for GitHub release publication")
+
+	goreleaserNeeds := releaseWorkflowNeeds(goreleaserJob.Needs)
+	assert.Contains(t, goreleaserNeeds, "prepare", "goreleaser must wait for release preparation")
+	assert.Contains(t, goreleaserNeeds, "docs-portal", "GitHub release publication must wait until docs.zqk.dev deploy succeeds")
+}
+
+func TestReleaseWorkflow_PrepareRequiresDocsTokenBeforeTag(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	job := loadPrepareJob(t, root)
+	step := loadPrepareDocsTokenStep(t, root)
+
+	tokenIdx, tagIdx := -1, -1
+	for i, candidate := range job.Steps {
+		switch candidate.Name {
+		case "Require Cross-Repository Docs Deploy Token":
+			tokenIdx = i
+		case "Cut Annotated Release Tag on Main":
+			tagIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, tokenIdx, 0)
+	require.GreaterOrEqual(t, tagIdx, 0)
+	assert.Less(t, tokenIdx, tagIdx, "missing docs deploy token must fail before the release tag is cut")
+	assert.Equal(t, "${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}", strings.TrimSpace(step.Env["DOCS_PAT"]))
+	assert.NotContains(t, step.Env["DOCS_PAT"], "GITHUB_TOKEN")
+
+	t.Run("missing_token_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		out, err := runDocsDeployStepScript(t, t.TempDir(), step.Run, []string{"DOCS_PAT="})
+		require.Error(t, err, "prepare must fail closed when the docs deploy token is missing")
+		var exitErr *exec.ExitError
+		require.True(t, errors.As(err, &exitErr))
+		assert.Equal(t, 1, exitErr.ExitCode())
+		output := string(out)
+		for _, want := range []string{
+			"::error::",
+			"RELEASE_PUBLISH_TOKEN",
+			"DOCS_DEPLOY_TOKEN",
+			"zqk-os/zqk-docs",
+			"docs/guides/RELEASE_OPERATIONS.md",
+		} {
+			assert.Contains(t, output, want)
+		}
+	})
+
+	t.Run("present_token_does_not_leak", func(t *testing.T) {
+		t.Parallel()
+		const sentinelSecret = "prepare-docs-token-sentinel-do-not-leak"
+		out, err := runDocsDeployStepScript(t, t.TempDir(), step.Run, []string{"DOCS_PAT=" + sentinelSecret})
+		require.NoError(t, err, "present docs deploy token must pass the prepare gate; output: %s", string(out))
+		assert.NotContains(t, string(out), sentinelSecret)
+	})
+}
+
+func TestDocsPortalDeployScript_RejectsGitHubTokenCrossRepoFallback(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	scriptPath := filepath.Join(root, "scripts", "open-core", "docs-portal", "deploy-docs-portal.sh")
+	scriptBytes, err := fileutil.ReadFile(scriptPath)
+	require.NoError(t, err)
+	script := string(scriptBytes)
+
+	assert.NotContains(t, script, `AUTH_TOKEN="${GITHUB_TOKEN}"`,
+		"deploy-docs-portal.sh must not authenticate the zqk-docs push with GITHUB_TOKEN")
+	assert.Contains(t, script, "DOCS_PAT", "deploy script must require the cross-repo docs deploy token")
+
+	cmd := testkit.ManagedCommand(t, context.Background(), "bash", scriptPath)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(),
+		"GITHUB_ACTIONS=true",
+		"DOCS_PAT=",
+		"GITHUB_TOKEN=github-actions-token-must-not-deploy-docs",
+	)
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err, "GitHub Actions deploy without DOCS_PAT must fail closed")
+	var exitErr *exec.ExitError
+	require.True(t, errors.As(err, &exitErr))
+	assert.Equal(t, 1, exitErr.ExitCode())
+	output := string(out)
+	assert.Contains(t, output, "DOCS_PAT")
+	assert.Contains(t, output, "GITHUB_TOKEN")
+	assert.NotContains(t, output, "github-actions-token-must-not-deploy-docs")
+	assert.NotContains(t, output, "Pushing to", "script must fail before attempting the cross-repo push")
 }
