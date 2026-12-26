@@ -87,7 +87,7 @@ func (p *kernelPlanProvider) ListCandidatePlans(ctx context.Context) ([]steward.
 
 func resolveStewardDaemon(proc *cli.Processor) (*steward.Daemon, string, error) {
 	projectRoot := proc.ProjectRoot()
-	if projectRoot == "" {
+	if projectRoot == "" || projectRoot == "." {
 		projectRoot = paths.ResolveProjectRoot(".")
 	}
 	if projectRoot == "" {
@@ -146,12 +146,7 @@ func newStewardDaemonCmd() *cobra.Command {
 		}
 
 		// Run initial sweep on boot
-		sweep, err := daemon.ExecuteSweep(ctx)
-		if err != nil {
-			logging.Fluent(logger).Warn("Initial kernel steward sweep error").WithError(err).Log()
-		} else {
-			logSweepSummary(logger, sweep)
-		}
+		runDaemonSweepOnce(ctx, logger, daemon, "Initial kernel steward sweep error")
 
 		for {
 			select {
@@ -159,16 +154,28 @@ func newStewardDaemonCmd() *cobra.Command {
 				logging.Fluent(logger).Info("Kernel steward daemon shutting down").Log()
 				return nil
 			case <-ticker.C:
-				sweep, err := daemon.ExecuteSweep(ctx)
-				if err != nil {
-					logging.Fluent(logger).Warn("Kernel steward sweep error").WithError(err).Log()
-				} else {
-					logSweepSummary(logger, sweep)
-				}
+				runDaemonSweepOnce(ctx, logger, daemon, "Kernel steward sweep error")
 			}
 		}
 	})
 	return cmd
+}
+
+func runDaemonSweepOnce(ctx context.Context, logger logging.Logger, daemon *steward.Daemon, errMsg string) {
+	sweep, err := daemon.ExecuteSweep(ctx)
+	if err != nil {
+		logging.Fluent(logger).Warn(errMsg).WithError(err).Log()
+		return
+	}
+	logSweepSummary(logger, sweep)
+}
+
+func executeSweepAndFormat(cmd *cobra.Command, daemon *steward.Daemon) error {
+	sweep, err := daemon.ExecuteSweep(cmd.Context())
+	if err != nil {
+		return errfmt.Newf("execute kernel steward sweep").Wrap(err)
+	}
+	return cli.FormatOutput(cmd, sweep)
 }
 
 func newStewardSweepCmd() *cobra.Command {
@@ -179,12 +186,7 @@ func newStewardSweepCmd() *cobra.Command {
 			return err
 		}
 
-		sweep, err := daemon.ExecuteSweep(cmd.Context())
-		if err != nil {
-			return errfmt.Newf("execute kernel steward sweep").Wrap(err)
-		}
-
-		return cli.FormatOutput(cmd, sweep)
+		return executeSweepAndFormat(cmd, daemon)
 	})
 	return cmd
 }
