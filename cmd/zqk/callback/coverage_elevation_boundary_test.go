@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/outputtypes"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func newCanceledBoundaryContext() context.Context {
@@ -175,6 +176,9 @@ func TestCallbackCLI_FlagsPayloadFormatsAndHelpers(t *testing.T) {
 }
 
 func TestCallbackCLI_HandleCallbackBranches(t *testing.T) {
+	// Clear ambient project/test root env overrides so empty-root discovery hits "project root not found".
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
 	// handleCallback with empty ProjectRoot in uninitialized dir -> project root not found
 	emptyDir := t.TempDir()
 	t.Chdir(emptyDir)

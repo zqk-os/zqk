@@ -238,7 +238,7 @@ func (f *FileObjectStorage) checkCrossPlaneReferenceAllowed(obj map[string]any, 
 			caspkg.ParkCriteriaWithoutCategory(kind, obj) ||
 			caspkg.ParkObjectWithoutDescription(kind, obj))
 	if !isSubjectDraftPlane && IsDraftPlaneOnly(f.projectRoot, refKind, actualRefID) {
-		return errfmt.Errorf("CAS object %s (%s) cannot reference draft-plane object %s in field %s: cross-plane reference prohibited", subjID, kind, refID, fieldName)
+		return errfmt.Errorf("CAS object %s (%s) cannot reference draft-plane object %s in field %s: cross-plane reference prohibited. Promote %s first, or remove the link from %s", subjID, kind, refID, fieldName, actualRefID, fieldName)
 	}
 	return nil
 }

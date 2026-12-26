@@ -57,14 +57,7 @@ func runFeedAck(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return errfmt.Newf("feed ack").Wrap(err)
 		}
-
-		completed, cerr := agentfeed.CompletePeerAckAwaits(root, inReplyTo, agentID)
-		if cerr != nil {
-			logging.Fluent(logging.GetLoggerFromProfile(proc.Context().Profile)).Warn("peer-ack await callback fire had errors").
-				String("error", cerr.Error()).
-				String("in_reply_to", inReplyTo).
-				Log()
-		}
+		completed := res.AwaitsCompleted
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		logging.Fluent(logger).Info("feed peer_ack appended").

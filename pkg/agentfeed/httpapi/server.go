@@ -595,10 +595,7 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	completed, compErr := agentfeed.CompletePeerAckAwaits(s.cfg.ProjectRoot, inReplyTo, agentID)
-	if compErr != nil {
-		logging.LogSwallowedError(compErr)
-	}
+	completed := res.AwaitsCompleted
 	out := map[string]any{
 		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
 		agentfeed.JSONFieldEventID:   res.EventID,
