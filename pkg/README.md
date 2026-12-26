@@ -166,7 +166,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [precommit](./precommit/) | `github.com/zqk-os/zqk/pkg/precommit` | 1+6 | 6 | - | ❌ - | Types and logic for the pre-commit hook that reads background-check results. Category files are written by scheduler jobs (lint... |
 | [predicate](./predicate/) | `github.com/zqk-os/zqk/pkg/predicate` | 2+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [primaryorch](./primaryorch/) | `github.com/zqk-os/zqk/pkg/primaryorch` | 5+11 | 11 | - | ❌ - | Primary agent orchestration engine, session coordination, and run tracking. |
-| [prime](./prime/) | `github.com/zqk-os/zqk/pkg/prime` | 3+5 | 5 | - | ❌ - | Prime component and domain abstractions for ZQK Core. |
+| [prime](./prime/) | `github.com/zqk-os/zqk/pkg/prime` | 3+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [process](./process/) | `github.com/zqk-os/zqk/pkg/process` | 7+11 | 11 | - | ❌ - | Operating system process management, PID tracking, and graceful signal handling. |
 | [processhygiene](./processhygiene/) | `github.com/zqk-os/zqk/pkg/processhygiene` | 6+18 | 18 | - | ❌ - | Workspace hygiene auditing, dead-code detection, and repository cleanliness. |
 | [processing](./processing/) | `github.com/zqk-os/zqk/pkg/processing` | 2+5 | 5 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
@@ -496,7 +496,7 @@ pkg/
 ├── precommit/          # Types and logic for the pre-commit hook that reads backgroun
 ├── predicate/          # Use of this source code is governed by an Apache-2.0 license
 ├── primaryorch/          # Primary agent orchestration engine, session coordination, an
-├── prime/          # Prime component and domain abstractions for ZQK Core.
+├── prime/          # Use of this source code is governed by an Apache-2.0 license
 ├── process/          # Operating system process management, PID tracking, and grace
 ├── processhygiene/          # Workspace hygiene auditing, dead-code detection, and reposit
 ├── processing/          # Use of this source code is governed by an Apache-2.0 license
