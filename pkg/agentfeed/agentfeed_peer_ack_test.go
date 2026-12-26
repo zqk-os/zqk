@@ -102,13 +102,12 @@ func TestCycle146_AppendPeerAckWithSession_Validations(t *testing.T) {
 func TestCycle146_AwaitPeerAck_LifecycleAndFire(t *testing.T) {
 	root := setupTestFeedRoot(t)
 
-	prevFire := PeerAckAwaitFire
-	defer func() { PeerAckAwaitFire = prevFire }()
 	var fired []PeerAckAwait
-	PeerAckAwaitFire = func(a PeerAckAwait) error {
+	prevFire := SetPeerAckAwaitFire(func(a PeerAckAwait) error {
 		fired = append(fired, a)
 		return nil
-	}
+	})
+	t.Cleanup(func() { SetPeerAckAwaitFire(prevFire) })
 
 	// Register await
 	registered, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
