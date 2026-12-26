@@ -68,7 +68,7 @@ func parseSchedulerStopWaitArgs(args []string) (maxWait time.Duration, wait bool
 // adjustOuterTimeoutForSchedulerStopWait raises the hook timeout when --wait is used so it covers
 // inner polling (see stopScheduler runSchedulerControlWithTimeoutDur wall).
 func adjustOuterTimeoutForSchedulerStopWait(normalizedCmd string, args []string, timeout time.Duration) time.Duration {
-	if !strings.Contains(normalizedCmd, "scheduler stop") {
+	if !matchesCommandPrefix(normalizedCmd, "scheduler stop") {
 		return timeout
 	}
 	maxWait, wait := parseSchedulerStopWaitArgs(args)
@@ -97,7 +97,7 @@ func adjustOuterTimeoutForSchedulerStopWait(normalizedCmd string, args []string,
 // schedulerStopWaitExemptFromChildCap returns true when "scheduler stop --wait" should not be capped
 // to 2m for non-zqk parents (IDE wrappers); inner --max-wait can exceed that cap.
 func schedulerStopWaitExemptFromChildCap(normalizedCmd string, args []string) bool {
-	if !strings.Contains(normalizedCmd, "scheduler stop") {
+	if !matchesCommandPrefix(normalizedCmd, "scheduler stop") {
 		return false
 	}
 	_, wait := parseSchedulerStopWaitArgs(args)
