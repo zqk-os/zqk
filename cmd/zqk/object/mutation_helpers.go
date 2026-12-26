@@ -2,6 +2,7 @@ package object
 
 import (
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -22,6 +23,7 @@ func processDryRunResult(cmd *cobra.Command, handled bool, result any, err error
 }
 
 // enforceOverrideFrictionFromFlags checks the reason-code flag and enforces friction when --override is active.
+// Under --dry-run only the side-effect-free preconditions run: no TTY prompt and no process-debt record.
 func enforceOverrideFrictionFromFlags(cmd *cobra.Command, proc *cli.Processor, id, objKind, missingReasonMsg string) error {
 	reasonCode := emptyValue
 	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("reason-code") != nil {
@@ -35,10 +37,17 @@ func enforceOverrideFrictionFromFlags(cmd *cobra.Command, proc *cli.Processor, i
 		}
 		return cli.Guard(cmd).Require(false, missingReasonMsg).Return()
 	}
+	if isDryRunRequested(cmd) {
+		return clipkg.CheckOverrideFrictionPreconditions(reasonCode)
+	}
 	if proc == nil {
 		return nil
 	}
 	return clipkg.EnforceOverrideFriction(cmd, proc.OperationContext(), proc.SecurityContext(), proc.Storage(), id, objKind, reasonCode)
+}
+
+func isDryRunRequested(cmd *cobra.Command) bool {
+	return readOptionalFlag(cmd, "dry-run", (*pflag.FlagSet).GetBool)
 }
 
 // configureRelaxedMode enables batch relaxed mode when --relaxed is present.

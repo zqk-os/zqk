@@ -110,6 +110,9 @@ func runMultiTargetUpdate(cmd *cobra.Command, proc *cli.Processor, rawIDs []stri
 	if err != nil {
 		return err
 	}
+	if isDryRunRequested(cmd) {
+		return cli.FormatOutput(cmd, newMultiTargetUpdateDryRunResult(bulkItems))
+	}
 	result, err := proc.Storage().BulkUpdate(bulkCtx, proc.SecurityContext(), bulkItems)
 	if err != nil {
 		return cli.Guard(cmd).Err(err).Wrapf("bulk update failed").Return()
@@ -122,6 +125,28 @@ func runMultiTargetUpdate(cmd *cobra.Command, proc *cli.Processor, rawIDs []stri
 
 	outputBulkResult(cmd, result, string(proc.Format()), "update")
 	return nil
+}
+
+// multiTargetUpdateDryRunResult previews a guarded multi-ID update without writing.
+type multiTargetUpdateDryRunResult struct {
+	Message string                     `json:"message" yaml:"message"`
+	Items   []multiTargetUpdateDryItem `json:"items" yaml:"items"`
+}
+
+type multiTargetUpdateDryItem struct {
+	ID      string         `json:"id" yaml:"id"`
+	Updates map[string]any `json:"updates" yaml:"updates"`
+}
+
+func newMultiTargetUpdateDryRunResult(bulkItems []storage.BulkUpdateItem) multiTargetUpdateDryRunResult {
+	items := make([]multiTargetUpdateDryItem, 0, len(bulkItems))
+	for _, item := range bulkItems {
+		items = append(items, multiTargetUpdateDryItem{ID: item.ID, Updates: item.Updates})
+	}
+	return multiTargetUpdateDryRunResult{
+		Message: fmt.Sprintf("Would update %d objects (dry-run, no changes made)", len(items)),
+		Items:   items,
+	}
 }
 
 func buildMultiTargetUpdateItem(
@@ -258,8 +283,12 @@ func runSingleTargetUpdate(cmd *cobra.Command, proc *cli.Processor, rawIDs []str
 
 	addOptimisticLocking(cmd, updates)
 
+	previewUpdates, err := preflightSingleUpdateDryRun(cmd, proc, id, current, updates, force, reconstituteUnreadable)
+	if err != nil {
+		return err
+	}
 	handled, err := handleDryRunAndRelaxed(cmd, proc, func() (bool, error) {
-		return handleUpdateDryRun(cmd, id, current, updates, proc)
+		return handleUpdateDryRun(cmd, id, current, previewUpdates, proc)
 	})
 	if err != nil {
 		return err
@@ -382,13 +411,22 @@ func executeForceCreateUpdate(cmd *cobra.Command, proc *cli.Processor, id string
 	return nil
 }
 
-func executeNormalObjectUpdate(
+// preparedObjectUpdate is the guarded, normalized mutation shared by commit and --dry-run.
+type preparedObjectUpdate struct {
+	current map[string]any
+	updates map[string]any
+	opCtx   context.Context
+}
+
+// prepareNormalObjectUpdate normalizes updates, arms break-glass, and runs the manual
+// status/ref/provenance guards. It performs no writes.
+func prepareNormalObjectUpdate(
 	cmd *cobra.Command,
 	proc *cli.Processor,
 	id string,
 	current, updates map[string]any,
 	reconstituteUnreadable bool,
-) (map[string]any, error) {
+) (preparedObjectUpdate, error) {
 	if current == nil {
 		current = make(map[string]any, len(updates))
 		for k, v := range updates {
@@ -416,25 +454,59 @@ func executeNormalObjectUpdate(
 	var glassErr error
 	opCtx, glassErr = withUpdateBreakGlass(cmd, opCtx, objKind)
 	if glassErr != nil {
-		return nil, cli.Guard(cmd).Require(false, glassErr.Error()).Return()
+		return preparedObjectUpdate{}, cli.Guard(cmd).Require(false, glassErr.Error()).Return()
 	}
-
-	clipkg.EmitContextHUD(proc.OperationContext(), proc.SecurityContext(), current, "mutating", id)
 
 	// --file rewrite of an unreadable live blob reconstitutes occupancy; status in
 	// the replacement map is the recovered value, not a lifecycle hop.
 	if !reconstituteUnreadable {
 		if err := guardUpdateManualMutations(cmd, proc, id, objKind, current, updates); err != nil {
-			return nil, err
+			return preparedObjectUpdate{}, err
 		}
 	}
-	if err := proc.Storage().Update(opCtx, proc.SecurityContext(), id, updates); err != nil {
+	return preparedObjectUpdate{current: current, updates: updates, opCtx: opCtx}, nil
+}
+
+// preflightSingleUpdateDryRun runs the commit path's preparation under --dry-run so a
+// preview is refused exactly where the real update would be. Force-create has no guards.
+func preflightSingleUpdateDryRun(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	id string,
+	current, updates map[string]any,
+	force, reconstituteUnreadable bool,
+) (map[string]any, error) {
+	if !isDryRunRequested(cmd) || (current == nil && force) {
+		return updates, nil
+	}
+	prepared, err := prepareNormalObjectUpdate(cmd, proc, id, current, updates, reconstituteUnreadable)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.updates, nil
+}
+
+func executeNormalObjectUpdate(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	id string,
+	current, updates map[string]any,
+	reconstituteUnreadable bool,
+) (map[string]any, error) {
+	prepared, err := prepareNormalObjectUpdate(cmd, proc, id, current, updates, reconstituteUnreadable)
+	if err != nil {
+		return nil, err
+	}
+
+	clipkg.EmitContextHUD(proc.OperationContext(), proc.SecurityContext(), prepared.current, "mutating", id)
+
+	if err := proc.Storage().Update(prepared.opCtx, proc.SecurityContext(), id, prepared.updates); err != nil {
 		logging.FluentEvent(proc.Logger()).Error("Failed to update object", err).
 			ObjectID(id).
 			Log()
 		return nil, cli.Guard(cmd).Err(err).Wrapf("failed to update object: %w").Return()
 	}
-	return current, nil
+	return prepared.current, nil
 }
 
 func finalizeSingleObjectUpdate(cmd *cobra.Command, proc *cli.Processor, id string, current, updates map[string]any) error {
