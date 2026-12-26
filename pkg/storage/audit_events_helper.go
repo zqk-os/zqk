@@ -73,6 +73,9 @@ var (
 // Uses ResourceCache abstraction for thread-safe caching
 var (
 	cachedStorageProviders = GetGlobalStorageProviderCache()
+	loadAuditEventSpec     = func() (*objects.Spec, error) {
+		return objects.GetGlobalSpecLoader().LoadSpecWithInheritance(auditEventSpecFile)
+	}
 )
 
 type allowedAuditEventTypeInfo struct {
@@ -85,8 +88,7 @@ type allowedAuditEventTypeInfo struct {
 // - Prefer "system_config_change" if present (stable and general-purpose)
 // - Otherwise, use the first enum entry as defined in the spec
 func loadAllowedAuditEventTypeInfo() allowedAuditEventTypeInfo {
-	loader := objects.GetGlobalSpecLoader()
-	spec, err := loader.LoadSpecWithInheritance(auditEventSpecFile)
+	spec, err := loadAuditEventSpec()
 	if err != nil || spec == nil {
 		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 			Warn(LogEventStorageAuditAllowedTypesSpecLoadFailed).

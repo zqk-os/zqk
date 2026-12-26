@@ -59,23 +59,23 @@ func runCliHooks(cmd *cobra.Command, ctx *cli.Context, args []string) error {
 	case "list":
 		return listCliHooks(cmd, prof, projectRoot)
 	case "get":
-		if err := requireCliHooksArgs(args, 2, cliHooksUsageGet); err != nil {
-			return err
+		if len(args) < 2 {
+			return requireCliHooksArgs(args, 2, cliHooksUsageGet)
 		}
 		return getCliHook(cmd, prof, args[1])
 	case "enable":
-		if err := requireCliHooksArgs(args, 2, cliHooksUsageEnable); err != nil {
-			return err
+		if len(args) < 2 {
+			return requireCliHooksArgs(args, 2, cliHooksUsageEnable)
 		}
 		return mutateCliHook(cmd, prof, args[1], true, projectRoot)
 	case "disable":
-		if err := requireCliHooksArgs(args, 2, cliHooksUsageDisable); err != nil {
-			return err
+		if len(args) < 2 {
+			return requireCliHooksArgs(args, 2, cliHooksUsageDisable)
 		}
 		return mutateCliHook(cmd, prof, args[1], false, projectRoot)
 	case "set-tray":
-		if err := requireCliHooksArgs(args, 3, cliHooksUsageSetTray); err != nil {
-			return err
+		if len(args) < 3 {
+			return requireCliHooksArgs(args, 3, cliHooksUsageSetTray)
 		}
 		trayArg := args[2]
 		if trayArg == "--clear" {
@@ -83,8 +83,8 @@ func runCliHooks(cmd *cobra.Command, ctx *cli.Context, args []string) error {
 		}
 		return setCliHookTray(cmd, prof, args[1], trayArg, projectRoot)
 	case "is-enabled":
-		if err := requireCliHooksArgs(args, 2, cliHooksUsageIsEnabled); err != nil {
-			return err
+		if len(args) < 2 {
+			return requireCliHooksArgs(args, 2, cliHooksUsageIsEnabled)
 		}
 		if !prof.Has(args[1]) {
 			return errfmt.Errorf("unknown cli hook %q", args[1])
@@ -94,8 +94,8 @@ func runCliHooks(cmd *cobra.Command, ctx *cli.Context, args []string) error {
 		}
 		return nil
 	case "print-tray-entry":
-		if err := requireCliHooksArgs(args, 2, cliHooksUsagePrintTrayEntry); err != nil {
-			return err
+		if len(args) < 2 {
+			return requireCliHooksArgs(args, 2, cliHooksUsagePrintTrayEntry)
 		}
 		return printTrayEntryCLI(cmd, prof, args[1])
 	default:
