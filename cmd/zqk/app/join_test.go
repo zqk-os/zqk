@@ -3,11 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/federation"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -76,33 +76,35 @@ func TestJoinCommand_NoArgsReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "accepts 1 arg")
 }
 
-func TestJoinCommand_ExecutionAttempt(t *testing.T) {
+func setupJoinIsolatedProject(t *testing.T) testkit.IsolatedTempProject {
+	t.Helper()
 	isolateAppInternalTestHostEnv(t)
 	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		ForceRemoveRootOnCleanup: true,
 		SeedSchemaPlane:          true,
 	})
-	origDir, _ := os.Getwd()
-	require.NoError(t, os.Chdir(env.Root))
-	defer func() { _ = os.Chdir(origDir) }()
+	t.Chdir(env.Root)
+	return env
+}
 
+func executeJoinWithIsolatedStorage(env testkit.IsolatedTempProject, args ...string) error {
 	cmd := NewJoinCmd()
-	cmd.SetArgs([]string{"http://127.0.0.1:65530/invalid"})
-	err := cmd.Execute()
+	cmd.SetContext(cli.WithStorageProvider(context.Background(), env.FileStorage))
+	cmd.SetArgs(args)
+	return cmd.Execute()
+}
+
+func TestJoinCommand_ExecutionAttempt(t *testing.T) {
+	env := setupJoinIsolatedProject(t)
+
+	err := executeJoinWithIsolatedStorage(env, "http://127.0.0.1:65530/invalid")
 	if err == nil {
 		t.Error("expected error attempting to join invalid peer URL, got nil")
 	}
 }
 
 func TestJoinCommand_WithMockTransport_Declined(t *testing.T) {
-	isolateAppInternalTestHostEnv(t)
-	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		ForceRemoveRootOnCleanup: true,
-		SeedSchemaPlane:          true,
-	})
-	origDir, _ := os.Getwd()
-	require.NoError(t, os.Chdir(env.Root))
-	defer func() { _ = os.Chdir(origDir) }()
+	env := setupJoinIsolatedProject(t)
 
 	mock := &mockJoinTransport{
 		response: &federation.HandshakeResponse{
@@ -113,22 +115,13 @@ func TestJoinCommand_WithMockTransport_Declined(t *testing.T) {
 	federation.SetDefaultTransport(mock)
 	defer federation.SetDefaultTransport(nil)
 
-	cmd := NewJoinCmd()
-	cmd.SetArgs([]string{"http://mock-peer.mesh/mcp"})
-	err := cmd.Execute()
+	err := executeJoinWithIsolatedStorage(env, "http://mock-peer.mesh/mcp")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "peer declined handshake")
 }
 
 func TestJoinCommand_WithMockTransport_Accepted(t *testing.T) {
-	isolateAppInternalTestHostEnv(t)
-	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		ForceRemoveRootOnCleanup: true,
-		SeedSchemaPlane:          true,
-	})
-	origDir, _ := os.Getwd()
-	require.NoError(t, os.Chdir(env.Root))
-	defer func() { _ = os.Chdir(origDir) }()
+	env := setupJoinIsolatedProject(t)
 
 	mock := &mockJoinTransport{
 		response: &federation.HandshakeResponse{
@@ -144,14 +137,8 @@ func TestJoinCommand_WithMockTransport_Accepted(t *testing.T) {
 	defer federation.SetDefaultTransport(nil)
 
 	// Execute with custom alias
-	cmd := NewJoinCmd()
-	cmd.SetArgs([]string{"http://mock-peer.mesh/mcp", "--alias", "remote-alpha"})
-	err := cmd.Execute()
-	assert.NoError(t, err)
+	assert.NoError(t, executeJoinWithIsolatedStorage(env, "http://mock-peer.mesh/mcp", "--alias", "remote-alpha"))
 
 	// Execute again to trigger update path (Upsert) without alias (auto-alias)
-	cmd2 := NewJoinCmd()
-	cmd2.SetArgs([]string{"http://mock-peer.mesh/mcp"})
-	err = cmd2.Execute()
-	assert.NoError(t, err)
+	assert.NoError(t, executeJoinWithIsolatedStorage(env, "http://mock-peer.mesh/mcp"))
 }
