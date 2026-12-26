@@ -829,6 +829,7 @@ func TestJoinCommand_InteractiveAbortAndConfirm(t *testing.T) {
 		var execErr error
 		withPipedStdin(t, input, func() {
 			cmd := NewJoinCmd()
+			cmd.SetContext(cli.WithStorageProvider(context.Background(), env.FileStorage))
 			cmd.SetOut(&out)
 			cmd.SetErr(&out)
 			cmd.SetArgs([]string{"http://mock-peer.mesh/mcp", "--interactive"})
