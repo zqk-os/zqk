@@ -138,6 +138,7 @@ type AppendEventResult struct {
 	EventID         string
 	NonInterrupting bool
 	InFlightRePrime bool
+	AwaitsCompleted []PeerAckAwait
 }
 
 // NewEventID returns a stable feed event id (AFE-<nano>-<hex>).
@@ -390,15 +391,17 @@ func AppendPeerAckWithSession(projectRoot, agentID, personaRef, sessionID, inRep
 			logging.LogSwallowedError(cfgErr)
 		}
 		eventPath := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
-		if _, compErr := CompletePeerAckAwaits(projectRoot, inReplyTo, agentID); compErr != nil {
+		completed, compErr := CompletePeerAckAwaits(projectRoot, inReplyTo, agentID)
+		if compErr != nil {
 			logging.LogSwallowedError(compErr)
 		}
 		return AppendEventResult{
-			EventPath:    eventPath,
-			Enabled:      cfg.Enabled,
-			DeliveryMode: cfg.DeliveryMode,
-			FeedID:       cfg.FeedID,
-			EventID:      existingID,
+			EventPath:       eventPath,
+			Enabled:         cfg.Enabled,
+			DeliveryMode:    cfg.DeliveryMode,
+			FeedID:          cfg.FeedID,
+			EventID:         existingID,
+			AwaitsCompleted: completed,
 		}, nil
 	}
 	res, err := AppendEvent(AppendEventInput{
@@ -418,7 +421,9 @@ func AppendPeerAckWithSession(projectRoot, agentID, personaRef, sessionID, inRep
 	// Seat-worker and HTTP/CLI all go through here. Completing here is the
 	// hourglass close — POL-AGENT-ORCH-HOURGLASS-001. Do not leave this to
 	// zqk feed ack alone (that path is unused by seat-worker).
-	if _, cerr := CompletePeerAckAwaits(projectRoot, inReplyTo, agentID); cerr != nil {
+	completed, cerr := CompletePeerAckAwaits(projectRoot, inReplyTo, agentID)
+	res.AwaitsCompleted = completed
+	if cerr != nil {
 		return res, errfmt.Newf("peer_ack appended but await complete failed for %s", inReplyTo).Wrap(cerr)
 	}
 	return res, nil

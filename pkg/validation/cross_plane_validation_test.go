@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -38,6 +39,11 @@ func TestValidateCrossPlaneReferences_OptionsCallback(t *testing.T) {
 	}
 	if errs[0].Rule != "no_draft_plane_refs_from_cas" {
 		t.Errorf("expected rule 'no_draft_plane_refs_from_cas', got %q", errs[0].Rule)
+	}
+	for _, want := range []string{"Promote " + draftOnlyID + " first", "--cascade", "ref remove REQ-COMMUNITY-001 " + draftOnlyID} {
+		if !strings.Contains(errs[0].Message, want) {
+			t.Errorf("expected cross-plane message to contain %q, got %q", want, errs[0].Message)
+		}
 	}
 
 	// 2. CAS requirement referencing CAS criterion -> must PASS
@@ -111,6 +117,11 @@ func TestValidateCrossPlaneReferences_FilesystemFallback(t *testing.T) {
 	if errs[0].Rule != "no_draft_plane_refs_from_cas" {
 		t.Errorf("expected rule 'no_draft_plane_refs_from_cas', got %q", errs[0].Rule)
 	}
+	for _, want := range []string{"Promote " + draftID + " first", "--cascade", "ref remove BLI-CAS-001 " + draftID} {
+		if !strings.Contains(errs[0].Message, want) {
+			t.Errorf("expected cross-plane message to contain %q, got %q", want, errs[0].Message)
+		}
+	}
 }
 
 func TestValidateCrossPlaneReferences_CASBackedPreliminaryStatusStillChecked(t *testing.T) {
@@ -141,5 +152,10 @@ func TestValidateCrossPlaneReferences_CASBackedPreliminaryStatusStillChecked(t *
 	}
 	if errs[0].Rule != "no_draft_plane_refs_from_cas" {
 		t.Errorf("expected rule 'no_draft_plane_refs_from_cas', got %q", errs[0].Rule)
+	}
+	for _, want := range []string{"Promote " + draftMilID + " first", "--cascade", "ref remove " + casBLIID + " " + draftMilID} {
+		if !strings.Contains(errs[0].Message, want) {
+			t.Errorf("expected cross-plane message to contain %q, got %q", want, errs[0].Message)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
@@ -38,7 +39,8 @@ func requireAuthenticatedFeedCaller(ctx context.Context, server *Server, request
 			return emptyValue, nil, NewUnauthenticatedError("agent_feed")
 		}
 		if errors.Is(err, agentfeed.ErrFeedSeatUnauthorized) {
-			return emptyValue, nil, NewPermissionDeniedError("agent_feed", err.Error())
+			reason := fmt.Sprintf("%s (omit agent_id to use caller account %q, or authenticate as that seat / admin / planner)", err.Error(), secCtx.AccountID)
+			return emptyValue, nil, NewPermissionDeniedError("agent_feed", reason)
 		}
 		return emptyValue, nil, err
 	}

@@ -128,7 +128,7 @@ func (s *Server) buildToolsCallErrorResponse(err error, result any) (any, error)
 	}
 
 	if resultMap, ok := result.(map[string]any); ok {
-		errorText := fmt.Sprintf("Error: %v", err)
+		errorText := formatToolsCallError(err)
 		if execErr := objects.GetString(resultMap, "execution_error"); execErr != emptyValue {
 			errorText = execErr
 		}
@@ -150,7 +150,33 @@ func (s *Server) buildToolsCallErrorResponse(err error, result any) (any, error)
 	}
 
 	return ToolCallResult{
-		Content: s.buildToolCallContent(fmt.Sprintf("Error: %v", err), emptyValue),
+		Content: s.buildToolCallContent(formatToolsCallError(err), emptyValue),
 		IsError: true,
 	}, nil
+}
+
+// formatToolsCallError formats tool errors while preserving JSON-RPC Data fields
+// (such as operation and reason on -32002 PermissionDenied) so callers see actionable detail.
+func formatToolsCallError(err error) string {
+	base := fmt.Sprintf("Error: %v", err)
+	var jsonrpcErr *JSONRPCError
+	if !errors.As(err, &jsonrpcErr) || jsonrpcErr == nil {
+		return base
+	}
+	dataMap, ok := jsonrpcErr.Data.(map[string]any)
+	if !ok || len(dataMap) == 0 {
+		return base
+	}
+	op := strings.TrimSpace(objects.GetString(dataMap, objects.FieldKeyOperation))
+	reason := strings.TrimSpace(objects.GetString(dataMap, "reason"))
+	switch {
+	case op != emptyValue && reason != emptyValue:
+		return fmt.Sprintf("%s (operation=%s: %s)", base, op, reason)
+	case reason != emptyValue:
+		return fmt.Sprintf("%s (%s)", base, reason)
+	case op != emptyValue:
+		return fmt.Sprintf("%s (operation=%s)", base, op)
+	default:
+		return base
+	}
 }

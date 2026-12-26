@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -114,4 +116,52 @@ func TestFeedAuth_HTTPStrictBearerAndFailClosedRoutes(t *testing.T) {
 		h.ServeHTTP(pendingRR, pendingReq)
 		require.Equal(t, http.StatusOK, pendingRR.Code, pendingRR.Body.String())
 	})
+}
+
+func TestHandleAck_ReturnsCompletedAwaits(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, datacell.WriteAgentChatChannelConfig(root, datacell.AgentChatChannelConfig{
+		SchemaVersion: datacell.AgentChatChannelSchemaVersion,
+		Enabled:       true,
+		DeliveryMode:  datacell.DeliveryModeLog,
+		FeedID:        "AGF-http-ack-awaits",
+	}))
+	steer, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		ProjectRoot: root,
+		Message:     "review request",
+		AgentID:     "tpm-1",
+		ToAgentID:   "worker-a",
+		Sender:      agentfeed.FeedSenderHumanSteer,
+		EventType:   agentfeed.FeedEventTypeSteering,
+	})
+	require.NoError(t, err)
+	awaitRec, err := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
+		EventID:     steer.EventID,
+		FromAgentID: "tpm-1",
+		ToAgentID:   "worker-a",
+		Action:      agentfeed.AwaitActionWake,
+	})
+	require.NoError(t, err)
+
+	srv, err := New(Config{ProjectRoot: root, Token: "ack-secret", SkipMCPProbe: true})
+	require.NoError(t, err)
+	body, err := json.Marshal(map[string]any{
+		"in_reply_to": steer.EventID,
+		"agent_id":    "worker-a",
+		"persona_ref": "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		"summary":     "acked via http",
+	})
+	require.NoError(t, err)
+	req := newLoopbackRequest(http.MethodPost, pathFeedAck, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer ack-secret")
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+	assert.Equal(t, []any{awaitRec.ID}, payload[agentfeed.JSONFieldAwaitsCompleted])
 }
