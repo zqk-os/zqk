@@ -114,6 +114,21 @@ MATCH (p:priority_plan) WHERE NOT (p.active_order < 100000) OR p.active_order IS
 
 Operands must share an ordered domain. Numbers compare numerically, and strings that parse completely as finite numbers count as numbers (`'120000' > 100000`). Booleans compare `false < true`. Other strings compare lexicographically. A pair with no shared domain, such as a number against `'first'` or a boolean against a number, is unknown and never matches. The same rules apply to literal and property right-hand operands (`a.active_order < b.active_order`), and on every seed path (kind scan, untyped scan, ID seek, and equality pushdown).
 
+### 3.2 Chronological Date Comparison
+
+When both operands are instants, ordering operators compare points in time, not text. An instant is a timestamp field value, an RFC3339 string with any UTC offset or fractional seconds, or a date-only `YYYY-MM-DD` string, which means midnight UTC that day.
+
+```zparql
+// Plans created on or after 2026-12-26 00:00:00Z, whatever offset they were stored with.
+MATCH (p:priority_plan) WHERE p.created_at >= '2026-12-26' RETURN p.id, p.created_at;
+// One whole UTC day: use a half-open range, because '2026-12-26' alone is midnight.
+MATCH (b:backlog_item) WHERE b.updated_at >= '2026-12-26' AND b.updated_at < '2026-12-27' RETURN b.id;
+// Offsets and fractions compare as instants: 2026-12-25T20:00:00-08:00 is after 2026-12-26T00:00:00.5Z.
+MATCH (p:priority_plan) WHERE p.created_at > '2026-12-26T00:00:00.5Z' RETURN p.id;
+```
+
+An instant never orders against a number. A plain string that is not a timestamp still compares lexicographically. Equality (`=`) is unchanged and compares text.
+
 ---
 
 ## 4. ZQL: Declarative Atomic Mutations

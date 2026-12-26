@@ -1150,12 +1150,17 @@ func orderingTruth(actual any, op ComparisonOp, expected any) truthValue {
 	return truthUnknown
 }
 
-// orderValues compares two non-null operands of one ordered domain: numbers
-// (numeric strings included), booleans, or strings. Any other pairing is
-// incomparable.
+// orderValues compares two non-null operands of one ordered domain: instants
+// (timestamp strings included), numbers (numeric strings included), booleans,
+// or strings. Any other pairing is incomparable.
 func orderValues(a, b any) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false
+	}
+	if aTime, ok := orderingInstant(a); ok {
+		if bTime, ok := orderingInstant(b); ok {
+			return aTime.Compare(bTime), true
+		}
 	}
 	if aNum, ok := orderingNumber(a); ok {
 		if bNum, ok := orderingNumber(b); ok {
@@ -1185,6 +1190,26 @@ func compareBools(a, b bool) int {
 	default:
 		return -1
 	}
+}
+
+// orderingInstant accepts time.Time values, RFC3339 strings with any offset or
+// fractional seconds, and date-only strings, which denote midnight UTC.
+func orderingInstant(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
+	case string:
+		if len(t) < len(time.DateOnly) || t[4] != '-' {
+			return time.Time{}, false
+		}
+		layout := time.RFC3339Nano
+		if len(t) == len(time.DateOnly) {
+			layout = time.DateOnly
+		}
+		parsed, err := time.Parse(layout, t)
+		return parsed, err == nil
+	}
+	return time.Time{}, false
 }
 
 // orderingNumber accepts numeric kinds and strings that parse completely as a
