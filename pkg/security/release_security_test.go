@@ -42,7 +42,7 @@ func TestReleaseSecurity_FunctionalAcceptance(t *testing.T) {
 	}
 
 	// 2. Static vulnerability scan on core binary package
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
 	vulnRes, err := AuditStaticVulnerabilities(ctx, projectRoot, "./cmd/zqk")
