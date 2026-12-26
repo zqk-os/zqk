@@ -22,9 +22,10 @@ const (
 )
 
 var (
-	absFn      = filepath.Abs
-	relFn      = filepath.Rel
-	readlinkFn = fileutil.Readlink
+	absFn          = filepath.Abs
+	relFn          = filepath.Rel
+	readlinkFn     = fileutil.Readlink
+	evalSymlinksFn = filepath.EvalSymlinks
 )
 
 // JoinUnderRoot is filepath.Join(root, elems...) followed by a containment check:
@@ -71,7 +72,7 @@ func isContainedUnder(base, candidate string) bool {
 }
 
 func verifySymlinkContainment(root, p string) error {
-	realRoot, rErr := filepath.EvalSymlinks(root)
+	realRoot, rErr := evalSymlinksFn(root)
 	if rErr != nil {
 		observeSwallowedError(rErr)
 		return nil
@@ -79,7 +80,7 @@ func verifySymlinkContainment(root, p string) error {
 
 	curr := p
 	for {
-		if realPath, err := filepath.EvalSymlinks(curr); err == nil {
+		if realPath, err := evalSymlinksFn(curr); err == nil {
 			if !isContainedUnder(realRoot, realPath) {
 				return errors.New(errPathEscapesRoot)
 			}
