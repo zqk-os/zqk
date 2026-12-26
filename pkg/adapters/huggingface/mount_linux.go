@@ -19,7 +19,20 @@ const (
 )
 
 func statPathMount(path string) (RawMountStats, error) {
-	st, avail, err := statfsAvailableBytes(path)
+	return statPathMountWithProc(path, "/proc/mounts", func(p string) (uint64, int64, error) {
+		st, avail, err := statfsAvailableBytes(p)
+		if err != nil {
+			return 0, 0, err
+		}
+		return uint64(st.Type), avail, nil //nolint:gosec // G115: statfs magic constant comparison
+	})
+}
+
+func statPathMountWithProc(
+	path, procMountsPath string,
+	statfsFn func(string) (uint64, int64, error),
+) (RawMountStats, error) {
+	fsMagic, avail, err := statfsFn(path)
 	if err != nil {
 		return RawMountStats{}, err
 	}
@@ -29,7 +42,7 @@ func statPathMount(path string) (RawMountStats, error) {
 	}
 
 	if abs, err := filepath.Abs(path); err == nil {
-		if mp, fsType, src, ok := lookupProcMount("/proc/mounts", abs); ok {
+		if mp, fsType, src, ok := lookupProcMount(procMountsPath, abs); ok {
 			res.MountPoint = mp
 			res.FSType = fsType
 			res.Source = src
@@ -37,17 +50,23 @@ func statPathMount(path string) (RawMountStats, error) {
 		}
 	}
 
-	switch uint64(st.Type) { //nolint:gosec // G115: statfs magic constant comparison
-	case linuxNFSSuperMagic:
-		res.FSType = "nfs"
-	case linuxFUSESuperMagic:
-		res.FSType = "fuse"
-	case linuxSMBSuperMagic, linuxSMB2Magic:
-		res.FSType = "smbfs"
-	case linuxCIFSMagic:
-		res.FSType = "cifs"
-	}
+	res.FSType = fsTypeFromStatfsMagic(fsMagic)
 	return res, nil
+}
+
+func fsTypeFromStatfsMagic(magic uint64) string {
+	switch magic {
+	case linuxNFSSuperMagic:
+		return "nfs"
+	case linuxFUSESuperMagic:
+		return "fuse"
+	case linuxSMBSuperMagic, linuxSMB2Magic:
+		return "smbfs"
+	case linuxCIFSMagic:
+		return "cifs"
+	default:
+		return ""
+	}
 }
 
 func lookupProcMount(procMountsPath, targetPath string) (mountPoint, fsType, source string, ok bool) {
