@@ -8,7 +8,14 @@ import "github.com/shirou/gopsutil/v3/cpu"
 // supplies idle/user/system ticks so short AV bursts are visible.
 func readCPUTicks() (idle, total uint64, ok bool) {
 	times, err := cpu.Times(false)
-	if err != nil || len(times) == 0 {
+	if err != nil {
+		return 0, 0, false
+	}
+	return cpuTicksFromTimes(times)
+}
+
+func cpuTicksFromTimes(times []cpu.TimesStat) (idle, total uint64, ok bool) {
+	if len(times) == 0 {
 		return 0, 0, false
 	}
 	t := times[0]

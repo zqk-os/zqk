@@ -28,12 +28,13 @@ func activeSampler() Sampler {
 }
 
 type osSampler struct {
-	mu       sync.Mutex
-	prevIdle uint64
-	prevTot  uint64
-	prevOK   bool
-	idleEMA  float64
-	haveEMA  bool
+	mu          sync.Mutex
+	prevIdle    uint64
+	prevTot     uint64
+	prevOK      bool
+	idleEMA     float64
+	haveEMA     bool
+	allowInTest bool
 }
 
 func newOSSampler() *osSampler {
@@ -48,7 +49,7 @@ func (s *osSampler) Snapshot() Snapshot {
 	now := time.Now()
 	ncpu := runtime.NumCPU()
 	// go test must not wait on a noisy developer host or flake CI.
-	if underGoTest() {
+	if !s.allowInTest && underGoTest() {
 		return Snapshot{NCPU: ncpu, Load1: 0, IdleFraction: 1, SampledAt: now}
 	}
 	load1, loadOK := readLoadAvg()
