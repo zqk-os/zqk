@@ -719,19 +719,24 @@ func resolveDiscoveryKinds(checkCtx *AsyncCheckContext, processDir string, objec
 		return []string{checkCtx.TargetKind}
 	case len(checkCtx.TargetIDs) > 0:
 		kindSet := make(map[string]bool)
+		allInferred := true
 		for _, id := range checkCtx.TargetIDs {
 			if k := inferKindFromID(id); k != emptyValue {
 				kindSet[k] = true
+			} else {
+				allInferred = false
 			}
 		}
-		if len(kindSet) > 0 {
+		if allInferred && len(kindSet) > 0 {
 			kinds = make([]string, 0, len(kindSet))
 			for k := range kindSet {
 				kinds = append(kinds, k)
 			}
 			return kinds
 		}
-		kinds = objectIDCache.GetKinds()
+		if useCacheDiscovery {
+			kinds = objectIDCache.GetKinds()
+		}
 	default:
 		if useCacheDiscovery {
 			kinds = objectIDCache.GetKinds()
@@ -953,7 +958,80 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 			Log()
 	}
 
+	if err := validateRequestedTargetIDsFound(checkCtx); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// validateRequestedTargetIDsFound fails closed when explicit target ID(s) were
+// requested via positional arguments or --ids-from-file and any ID was not found
+// in CAS discovery (preventing silent "Validating 0 objects" exit 0).
+func validateRequestedTargetIDsFound(checkCtx *AsyncCheckContext) error {
+	if checkCtx == nil || len(checkCtx.TargetIDs) == 0 {
+		return nil
+	}
+	if checkCtx.Cmd != nil && checkCtx.Cmd.Context() != nil && checkCtx.Cmd.Context().Err() != nil {
+		return checkCtx.Cmd.Context().Err()
+	}
+
+	missing := make([]string, 0)
+	seen := make(map[string]bool, len(checkCtx.TargetIDs))
+	for _, rawID := range checkCtx.TargetIDs {
+		id := strings.TrimSpace(rawID)
+		if id == emptyValue || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if !checkCtx.EnqueuedObjectIDs[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	if len(missing) == 1 {
+		id := missing[0]
+		if targetIDExistsInDraftPlane(checkCtx.ProjectRoot, checkCtx.TargetKind, id) {
+			return errfmt.Errorf("object %q not found in CAS (present in draft plane; promote to materialize into CAS)", id)
+		}
+		return errfmt.Errorf("object %q not found", id)
+	}
+
+	parts := make([]string, 0, len(missing))
+	for _, id := range missing {
+		if targetIDExistsInDraftPlane(checkCtx.ProjectRoot, checkCtx.TargetKind, id) {
+			parts = append(parts, id+" (in draft plane)")
+		} else {
+			parts = append(parts, id)
+		}
+	}
+	return errfmt.Errorf("objects not found: %s", strings.Join(parts, ", "))
+}
+
+func targetIDExistsInDraftPlane(projectRoot, targetKind, id string) bool {
+	if projectRoot == emptyValue || id == emptyValue {
+		return false
+	}
+	kind := targetKind
+	if kind == emptyValue {
+		kind = inferKindFromID(id)
+	}
+	if kind != emptyValue {
+		return storagepkg.ObjectDraftPlaneExists(projectRoot, kind, id)
+	}
+	entries, err := fileutil.ReadDir(storagepkg.ObjectDraftPlaneRoot(projectRoot))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && storagepkg.ObjectDraftPlaneExists(projectRoot, entry.Name(), id) {
+			return true
+		}
+	}
+	return false
 }
 
 // shouldUseCachedState returns true if the cached state is valid to use as a cache hit:
