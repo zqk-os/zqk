@@ -38,6 +38,23 @@ type refSourceState struct {
 	obj  map[string]any
 }
 
+type refRemoveStatusChange struct {
+	ObjectID string `json:"object_id"`
+	Before   string `json:"status_before"`
+	After    string `json:"status_after"`
+	Reason   string `json:"status_change_reason"`
+}
+
+type refRemoveJSONResult struct {
+	SourceID           string `json:"source_id"`
+	TargetID           string `json:"target_id,omitempty"`
+	Removed            bool   `json:"removed"`
+	StatusObjectID     string `json:"status_object_id,omitempty"`
+	StatusBefore       string `json:"status_before,omitempty"`
+	StatusAfter        string `json:"status_after,omitempty"`
+	StatusChangeReason string `json:"status_change_reason,omitempty"`
+}
+
 // NewRefCmd creates the top-level 'object ref' command.
 func NewRefCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectRefCommandBuilder()
@@ -140,6 +157,69 @@ func finishRefMutationSuccess(cmd *cobra.Command, proc *cli.Processor, op string
 	// Ensure post-print processor cleanup/close cannot turn a committed,
 	// printed success into a timeout exit code (GH-1370).
 	process.MarkCommandCommitted()
+}
+
+func resolveRefFormat(cmd *cobra.Command, proc *cli.Processor) cli.OutputFormat {
+	if cmd != nil && cmd.Flags().Changed(cli.FlagFormat) {
+		if f, err := cmd.Flags().GetString(cli.FlagFormat); err == nil && strings.TrimSpace(f) != "" {
+			return cli.OutputFormat(strings.ToLower(strings.TrimSpace(f)))
+		}
+	}
+	return proc.Format()
+}
+
+func resolveRefRemoveStatusChange(objID, objKind string, obj map[string]any, fieldName, removedRefID string, updates map[string]any) *refRemoveStatusChange {
+	statusChecker := objects.GetGlobalStatusChecker()
+	beforeStatus := objects.GetString(obj, objects.FieldKeyStatus)
+	if statusChecker.Role(objKind, beforeStatus) != objects.LifecycleRoleShovelReady {
+		return nil
+	}
+	afterStatus := demoteUnlinkedChildStatus(objKind, beforeStatus)
+	if afterStatus == "" || afterStatus == beforeStatus {
+		return nil
+	}
+	updates[objects.FieldKeyStatus] = afterStatus
+	return &refRemoveStatusChange{
+		ObjectID: objID,
+		Before:   beforeStatus,
+		After:    afterStatus,
+		Reason:   fmt.Sprintf("removing %s %s invalidated %s lifecycle preconditions", fieldName, removedRefID, beforeStatus),
+	}
+}
+
+func formatRefRemoveMessage(baseMsg string, statusChange *refRemoveStatusChange) string {
+	if statusChange == nil {
+		return baseMsg
+	}
+	return fmt.Sprintf("%s\nstatus changed: %s %s -> %s (%s)", baseMsg, statusChange.ObjectID, statusChange.Before, statusChange.After, statusChange.Reason)
+}
+
+func finishRefRemoveSuccess(cmd *cobra.Command, proc *cli.Processor, affectedKinds []string, sourceID, targetID, baseMsg string, statusChange *refRemoveStatusChange) error {
+	msg := formatRefRemoveMessage(baseMsg, statusChange)
+	if resolveRefFormat(cmd, proc) != cli.FormatJSON {
+		finishRefMutationSuccess(cmd, proc, "ref_remove", affectedKinds, msg)
+		return nil
+	}
+	flushRefMutationVisibility(proc, "ref_remove", affectedKinds)
+	logging.FluentEvent(proc.Logger()).Info(strings.ReplaceAll(msg, "\n", "; ")).Log()
+	result := refRemoveJSONResult{
+		SourceID: sourceID,
+		TargetID: targetID,
+		Removed:  true,
+	}
+	if statusChange != nil {
+		result.StatusObjectID = statusChange.ObjectID
+		result.StatusBefore = statusChange.Before
+		result.StatusAfter = statusChange.After
+		result.StatusChangeReason = statusChange.Reason
+	}
+	if err := cli.FormatOutputAs(cmd, cli.FormatJSON, result); err != nil {
+		return cli.Guard(cmd).Err(errfmt.Errorf("failed to format ref remove output: %w", err)).Return()
+	}
+	// Ensure post-print processor cleanup/close cannot turn a committed,
+	// printed success into a timeout exit code (GH-1370).
+	process.MarkCommandCommitted()
+	return nil
 }
 
 func loadRefSourceState(cmd *cobra.Command, proc *cli.Processor, sourceRawID string) (refSourceState, error) {
@@ -429,6 +509,16 @@ func runRefRemove(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if len(updates) == 0 {
+			if resolveRefFormat(cmd, proc) == cli.FormatJSON {
+				result := refRemoveJSONResult{
+					SourceID: source.id,
+					Removed:  false,
+				}
+				if err := cli.FormatOutputAs(cmd, cli.FormatJSON, result); err != nil {
+					return cli.Guard(cmd).Err(errfmt.Errorf("failed to format ref remove output: %w", err)).Return()
+				}
+				return nil
+			}
 			cmd.Println("No matching references found to remove.")
 			return nil
 		}
@@ -575,11 +665,7 @@ func tryRemoveInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSou
 		return false, nil
 	}
 
-	statusChecker := objects.GetGlobalStatusChecker()
-	targetStatus := objects.GetString(targetObj, objects.FieldKeyStatus)
-	if statusChecker.Role(targetKind, targetStatus) == objects.LifecycleRoleShovelReady {
-		targetUpdates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(targetKind, targetStatus)
-	}
+	statusChange := resolveRefRemoveStatusChange(tid, targetKind, targetObj, invField, source.id, targetUpdates)
 	updateCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), tid, targetKind, "")
 	if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), tid, targetUpdates); err != nil {
 		return true, cli.Guard(cmd).Err(errfmt.Errorf("failed to unlink %s from %s: %w", tid, source.id, err)).Return()
@@ -596,7 +682,9 @@ func tryRemoveInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSou
 		)
 	}
 	msg := fmt.Sprintf("✓ Successfully removed %s %s association from %s %s", targetKind, tid, source.kind, source.id)
-	finishRefMutationSuccess(cmd, proc, "ref_remove", []string{targetKind, source.kind}, msg)
+	if err := finishRefRemoveSuccess(cmd, proc, []string{targetKind, source.kind}, source.id, tid, msg, statusChange); err != nil {
+		return true, err
+	}
 	return true, nil
 }
 
@@ -666,12 +754,9 @@ func filterSourceRefsRemovingTargets(sourceObj map[string]any, directTargetIDs [
 }
 
 func commitDirectRefRemove(cmd *cobra.Command, proc *cli.Processor, source refSourceState, updates map[string]any, clearedPlanRef string, parkFlag bool) error {
+	var statusChange *refRemoveStatusChange
 	if clearedPlanRef != "" {
-		statusChecker := objects.GetGlobalStatusChecker()
-		sourceStatus := objects.GetString(source.obj, objects.FieldKeyStatus)
-		if statusChecker.Role(source.kind, sourceStatus) == objects.LifecycleRoleShovelReady {
-			updates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(source.kind, sourceStatus)
-		}
+		statusChange = resolveRefRemoveStatusChange(source.id, source.kind, source.obj, objects.FieldKeyPriorityPlanRef, clearedPlanRef, updates)
 	}
 
 	updateCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), source.id, source.kind, "")
@@ -693,8 +778,7 @@ func commitDirectRefRemove(cmd *cobra.Command, proc *cli.Processor, source refSo
 		affectedKinds = append(affectedKinds, objects.KindPriorityPlan)
 	}
 	msg := fmt.Sprintf("✓ Successfully removed reference(s) from %s", source.id)
-	finishRefMutationSuccess(cmd, proc, "ref_remove", affectedKinds, msg)
-	return nil
+	return finishRefRemoveSuccess(cmd, proc, affectedKinds, source.id, "", msg, statusChange)
 }
 
 // demoteUnlinkedChildStatus finds the demoted status when an unlinked child leaves shovel_ready.
