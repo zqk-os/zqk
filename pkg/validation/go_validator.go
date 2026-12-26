@@ -645,11 +645,10 @@ func GitMutationEvidenceMatches(obj map[string]any, options *ValidationOptions) 
 }
 
 func objectBranchName(obj map[string]any) string {
-	if branchName, ok := obj[objects.FieldKeyBranchName].(string); ok && strings.TrimSpace(branchName) != "" {
+	if branchName := objects.GetString(obj, objects.FieldKeyBranchName); strings.TrimSpace(branchName) != "" {
 		return branchName
 	}
-	branchRef, _ := obj[objects.FieldKeyBranchRef].(string)
-	return branchRef
+	return objects.GetString(obj, objects.FieldKeyBranchRef)
 }
 
 // planBranchName resolves the priority plan's branch_name; an unreadable plan contributes no branch.
