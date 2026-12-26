@@ -866,7 +866,9 @@ jobs:
   integration-tests-shard:
     name: Integration Tests Shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Must exceed the longest go test -timeout in test-public-release-gates.sh (20m) so a hung
+    # test fails with a goroutine dump instead of a silent job cancellation.
+    timeout-minutes: 30
     needs: [changes, build]
     strategy:
       fail-fast: false
