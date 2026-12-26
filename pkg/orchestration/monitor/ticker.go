@@ -2,11 +2,13 @@ package monitor
 
 import (
 	"fmt"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
+
+var newTickerEventLogger = logging.NewEventLogger
 
 // OmniTicker renders agent status to the terminal using ANSI formatting.
 type OmniTicker struct{}
@@ -16,7 +18,7 @@ func NewOmniTicker() *OmniTicker {
 }
 
 func (t *OmniTicker) Render(activeAgents []string) {
-	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
+	logger := newTickerEventLogger(pkgctx.NewSystemContext())
 	if logger == nil {
 		return
 	}
