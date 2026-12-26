@@ -1052,7 +1052,7 @@ jobs:
   race-hot-packages-shard:
     name: Race Shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     needs: [changes]
     strategy:
       fail-fast: false
@@ -1115,8 +1115,9 @@ jobs:
           SHARD_PACKAGES: ${{ matrix.packages }}
         run: |
           set -o pipefail
+          # pkg/storage alone needs ~14m under -race on ubuntu-latest; keep headroom below timeout-minutes.
           # shellcheck disable=SC2086
-          go test -race -count=1 -timeout=15m ${SHARD_PACKAGES} 2>&1 | tee race.log
+          go test -race -count=1 -timeout=25m ${SHARD_PACKAGES} 2>&1 | tee race.log
 
       - name: Race report
         if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
