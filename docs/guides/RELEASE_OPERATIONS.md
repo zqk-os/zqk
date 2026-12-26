@@ -24,7 +24,20 @@ gh workflow run release.yml --ref main -f bump=minor -f dry_run=true
 
 # Optional: explicit SemVer tag override
 gh workflow run release.yml --ref main -f version=v0.15.0
+
+# Recovery: re-run the docs portal stage for the latest published release
+gh workflow run release.yml --ref main -f rerun_latest=true
 ```
+
+### Re-run the Docs Portal for the Latest Release
+
+When a release publishes but `docs.zqk.dev` is not refreshed (for example a transient failure in **Deploy Canonical Documentation Portal to docs.zqk.dev**), dispatch off `main` with `-f rerun_latest=true` after fixing the cause, such as a missing `RELEASE_PUBLISH_TOKEN`:
+
+- `prepare` resolves the latest stable tag (an explicit `-f version=` must equal it), requires its GitHub Release to exist, and reuses that release's published notes.
+- Tag creation, `goreleaser`, and `publish-containers` are skipped, so no tag, asset, Homebrew formula, or image is rewritten.
+- `docs-portal` checks out the existing tag and rebuilds, verifies, and deploys the portal from it.
+
+Older releases cannot be re-run; a normal dispatch still fails closed when the computed or explicit tag already exists.
 
 Monitor the single pipeline run end-to-end:
 
@@ -36,7 +49,7 @@ gh run list --workflow=release.yml --limit 3
 
 1. **Enforces `refs/heads/main` & computes next SemVer tag (`prepare`)**:
    - Rejects any dispatch off a non-`main` branch.
-   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges.
+   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges, unless `rerun_latest` re-runs the docs portal for the latest existing release.
 2. **Synthesizes sanitized release notes automatically (`prepare`)**:
    - Uses `docs/releases/vX.Y.Z.md` if already committed, otherwise builds `zqk` from `main` and runs `zqk ci release-notes --version vX.Y.Z --to <sha> --strip-internal-ids` (zero manual release-notes PR required).
 3. **Cuts the annotated Git tag on `main` (`prepare`)**:
