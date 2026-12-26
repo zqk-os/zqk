@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -307,25 +308,20 @@ func ResolveSlackWebhookURL(projectRoot string) string {
 }
 
 // MacOSNotificationProvider displays a native macOS desktop notification banner with sound.
-type MacOSNotificationProvider struct{}
+type MacOSNotificationProvider struct {
+	ProjectRoot string
+}
 
 func (p *MacOSNotificationProvider) Escalate(ctx context.Context, notice EscalationNotice) error {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
 
-	msg := notice.Title
-	if len(notice.Issues) > 0 {
-		msg = notice.Issues[0]
+	root := ""
+	if p != nil {
+		root = p.ProjectRoot
 	}
-	if runes := []rune(msg); len(runes) > 120 {
-		msg = string(runes[:117]) + "..."
-	}
-
-	title := "ZQK Scheduler Alert"
-	if notice.Severity == EscalationSeverityCritical {
-		title = "🚨 ZQK Critical Escalation"
-	}
+	title, msg := macOSEscalationText(root, notice)
 
 	cmd := execwrap.CommandContext(ctx, "osascript",
 		"-e", "on run argv",
@@ -339,6 +335,29 @@ func (p *MacOSNotificationProvider) Escalate(ctx context.Context, notice Escalat
 		return fmt.Errorf("macos notification failed: %s: %w", string(out), err)
 	}
 	return nil
+}
+
+const (
+	macOSEscalationTitle         = "ZQK Scheduler Alert"
+	macOSCriticalEscalationTitle = "🚨 ZQK Critical Escalation"
+	macOSEscalationBodyLimit     = 120
+	macOSEscalationBodyTrim      = 117
+)
+
+func macOSEscalationText(projectRoot string, notice EscalationNotice) (string, string) {
+	msg := notice.Title
+	if len(notice.Issues) > 0 {
+		msg = notice.Issues[0]
+	}
+	if runes := []rune(msg); len(runes) > macOSEscalationBodyLimit {
+		msg = string(runes[:macOSEscalationBodyTrim]) + "..."
+	}
+
+	title := macOSEscalationTitle
+	if notice.Severity == EscalationSeverityCritical {
+		title = macOSCriticalEscalationTitle
+	}
+	return hostservice.QualifyNotificationText(projectRoot, title, msg)
 }
 
 // MultiEscalationProvider broadcasts escalation notices to multiple providers.

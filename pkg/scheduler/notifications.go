@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -78,14 +79,21 @@ type JobNotification struct {
 
 // NotificationDisplay displays a notification to the user in an attention-grabbing way
 type NotificationDisplay struct {
-	logger logging.Logger
+	logger      logging.Logger
+	projectRoot string
 }
 
 // NewNotificationDisplay creates a new notification display
 // NewNotificationDisplay creates a new notification display
 func NewNotificationDisplay(logger logging.Logger) NotificationDisplayInterface {
+	return NewNotificationDisplayForRoot(logger, "")
+}
+
+// NewNotificationDisplayForRoot creates a notification display bound to one kernel root.
+func NewNotificationDisplayForRoot(logger logging.Logger, projectRoot string) NotificationDisplayInterface {
 	return &NotificationDisplay{
-		logger: logger,
+		logger:      logger,
+		projectRoot: projectRoot,
 	}
 }
 
@@ -199,6 +207,9 @@ func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotificatio
 	if notif.Category != emptyValue {
 		lines = append(lines, fmt.Sprintf("  Category:  %s", notif.Category))
 	}
+	if label := hostservice.InstanceLabel(nd.projectRoot); label != emptyValue {
+		lines = append(lines, fmt.Sprintf("  Kernel:    %s", label))
+	}
 	if notif.Duration > 0 {
 		lines = append(lines, fmt.Sprintf("  Duration:  %s", formatDuration(notif.Duration)))
 	}
@@ -228,11 +239,7 @@ func (nd *NotificationDisplay) displayDesktopNotification(notif *JobNotification
 	}
 
 	var cmd *exec.Cmd
-	title := notif.Title
-	body := notif.Message
-	if body == emptyValue {
-		body = fmt.Sprintf("Job %s (%s)", notif.JobID, notif.JobType)
-	}
+	title, body := desktopNotificationText(nd.projectRoot, notif)
 
 	switch runtime.GOOS {
 	case "darwin": // macOS
@@ -276,6 +283,18 @@ func (nd *NotificationDisplay) displayDesktopNotification(notif *JobNotification
 				Log()
 		}
 	}
+}
+
+// desktopNotificationText builds the OS banner title and body for one kernel.
+func desktopNotificationText(projectRoot string, notif *JobNotification) (string, string) {
+	if notif == nil {
+		return hostservice.QualifyNotificationText(projectRoot, "", "")
+	}
+	body := notif.Message
+	if body == emptyValue {
+		body = fmt.Sprintf("Job %s (%s)", notif.JobID, notif.JobType)
+	}
+	return hostservice.QualifyNotificationText(projectRoot, notif.Title, body)
 }
 
 // formatDuration formats a duration with appropriate precision

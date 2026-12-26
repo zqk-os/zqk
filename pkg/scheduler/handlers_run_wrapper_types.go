@@ -42,22 +42,29 @@ func NewRunWrapperHandlerWithProjectRoot(storage storagepkg.ObjectStorageProvide
 // NewRunWrapperHandlerWithProjectRootAndDetector creates a run wrapper handler with an optional
 // pre-built test command detector.
 func NewRunWrapperHandlerWithProjectRootAndDetector(storage storagepkg.ObjectStorageProvider, logger logging.Logger, notificationContext NotificationContextInterface, asyncRouter *transceiver.AsyncRouter, projectRoot string, detector TestCommandDetector) RunWrapperHandlerInterface {
-	// If no context provided, create a default one
-	if notificationContext == nil {
-		notificationContext = NewNotificationContext(logger, nil)
-	}
-
-	// Create process group manager with 30 second shutdown timeout
-	// This allows critical operations to complete, but prevents hanging
-	// Note: Handler may be created before command context exists, use system context
-	processGroupManager := NewProcessGroupManager(pkgctx.NewSystemContext(), 30*time.Second)
-
 	// If project root not provided, try to get from file-based storage
 	if projectRoot == emptyValue {
 		if fileStorage, ok := storage.(*storagepkg.FileObjectStorage); ok {
 			projectRoot = fileStorage.GetProjectRoot()
 		}
 	}
+
+	// If no context provided, create a default one
+	if notificationContext == nil {
+		notificationContext = NewNotificationContext(logger, &NotificationContextOptions{
+			Enabled:        true,
+			MinPriority:    PriorityLow,
+			ShowDesktop:    true,
+			ShowTerminal:   true,
+			MaxHistorySize: 100,
+			ProjectRoot:    projectRoot,
+		})
+	}
+
+	// Create process group manager with 30 second shutdown timeout
+	// This allows critical operations to complete, but prevents hanging
+	// Note: Handler may be created before command context exists, use system context
+	processGroupManager := NewProcessGroupManager(pkgctx.NewSystemContext(), 30*time.Second)
 
 	if detector == nil {
 		detector = LoadTestCommandDetectorFromStorage(storage)

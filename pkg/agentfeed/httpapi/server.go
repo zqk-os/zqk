@@ -750,7 +750,7 @@ func (s *Server) attachPeerWake(ctx context.Context, out map[string]any, message
 		out["peer_wake_transport"] = wake.Transport
 	}
 	if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-		out["peer_wake_unrepaired"] = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
+		out["peer_wake_unrepaired"] = agentfeed.AlertUnrepairedWakeForProject(s.cfg.ProjectRoot, res.EventID, detail, reason)
 	}
 }
 

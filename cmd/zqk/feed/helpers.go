@@ -287,7 +287,7 @@ func dispatchPeerWakeWithTarget(
 		})
 		wakePtr = &wake
 		if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-			alertMsg := agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
+			alertMsg := agentfeed.AlertUnrepairedWakeForProject(root, res.EventID, detail, reason)
 			logging.Fluent(logger).Warn("feed "+opName+" peer wake unrepaired (event still appended; human alerted)").
 				String("reason", string(reason)).
 				String("detail", detail).
