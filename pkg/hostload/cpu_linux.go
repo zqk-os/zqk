@@ -14,6 +14,10 @@ func readLoadAvg() (float64, bool) {
 	if err != nil {
 		return 0, false
 	}
+	return parseLinuxLoadAvg(data)
+}
+
+func parseLinuxLoadAvg(data []byte) (float64, bool) {
 	fields := bytes.Fields(data)
 	if len(fields) < 1 {
 		return 0, false
@@ -30,6 +34,10 @@ func readCPUTicks() (idle, total uint64, ok bool) {
 	if err != nil {
 		return 0, 0, false
 	}
+	return parseLinuxCPUTicks(data)
+}
+
+func parseLinuxCPUTicks(data []byte) (idle, total uint64, ok bool) {
 	line := data
 	if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
 		line = data[:idx]
