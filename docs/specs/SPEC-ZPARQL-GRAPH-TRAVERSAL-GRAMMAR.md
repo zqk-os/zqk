@@ -31,10 +31,13 @@ query
     = ( query_arm | unwind_query ) , { "UNION" , query_arm } , ";" ;
 
 query_arm
-    = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+    = match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , [ unwind_clause ] , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+
+unwind_clause
+    = "UNWIND" , list_literal , "AS" , variable_name ;
 
 unwind_query
-    = "UNWIND" , list_literal , "AS" , variable_name , return_clause , [ order_by_clause ] , [ pagination_clause ] ;
+    = "UNWIND" , list_literal , "AS" , variable_name , ( return_clause | match_clause , [ where_clause ] , { optional_match_clause } , [ where_clause ] , [ with_clause ] , return_clause ) , [ order_by_clause ] , [ pagination_clause ] ;
 
 (* --- Pattern Matching Clause --- *)
 match_clause
@@ -72,10 +75,10 @@ where_clause
     = "WHERE" , boolean_expr ;
 
 boolean_expr
-    = predicate , { ( "AND" | "OR" ) , predicate } ;
+    = predicate , { ( "AND" | "OR" | "XOR" ) , predicate } ;
 
 predicate
-    = [ "NOT" ] , ( comparison_expr | paren_boolean_expr | exists_expr ) ;
+    = [ "NOT" ] , ( comparison_expr | is_null_expr | is_empty_expr | paren_boolean_expr | exists_expr ) ;
 
 paren_boolean_expr
     = "(" , boolean_expr , ")" ;
@@ -83,8 +86,16 @@ paren_boolean_expr
 comparison_expr
     = property_ref , comparison_op , ( literal | property_ref | variable_name ) ;
 
+is_null_expr
+    = property_ref , "IS" , [ "NOT" ] , "NULL" ;
+
+is_empty_expr
+    = property_ref , "IS" , [ "NOT" ] , "EMPTY" ;
+
 comparison_op
-    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" ;
+    = "=" | "!=" | "<" | "<=" | ">" | ">=" | "CONTAINS" | "IN" | "STARTS" , "WITH" | "ENDS" , "WITH" | "=~" ;
+
+(* CONTAINS, STARTS WITH, ENDS WITH, and =~ require string operands. =~ is a full-string match. *)
 
 exists_expr
     = "EXISTS" , "(" , path_pattern , ")" ;
@@ -97,10 +108,16 @@ return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
 projection_item
-    = ( property_ref | aggregate_expr | variable_name | case_expr | literal ) , [ "AS" , identifier ] ;
+    = ( property_ref | aggregate_expr | variable_name | case_expr | coalesce_expr | literal ) , [ "AS" , identifier ] ;
 
 case_expr
     = "CASE" , "WHEN" , boolean_expr , "THEN" , literal , [ "ELSE" , literal ] , "END" ;
+
+coalesce_expr
+    = "COALESCE" , "(" , coalesce_arg , { "," , coalesce_arg } , ")" ;
+
+coalesce_arg
+    = property_ref | variable_name | literal ;
 
 aggregate_expr
     = ( "COUNT" | "COLLECT" | "MIN" | "MAX" ) , "(" , ( property_ref | variable_name | "*" ) , ")" ;

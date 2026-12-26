@@ -44,6 +44,12 @@ const (
 	OpContains   ComparisonOp = "CONTAINS"
 	OpIn         ComparisonOp = "IN"
 	OpStartsWith ComparisonOp = "STARTS WITH"
+	OpEndsWith   ComparisonOp = "ENDS WITH"
+	OpIsNull     ComparisonOp = "IS NULL"
+	OpIsNotNull  ComparisonOp = "IS NOT NULL"
+	OpRegex      ComparisonOp = "=~"
+	OpIsEmpty    ComparisonOp = "IS EMPTY"
+	OpIsNotEmpty ComparisonOp = "IS NOT EMPTY"
 )
 
 // PropertyRef references variable.field.
@@ -99,17 +105,31 @@ type CaseExpr struct {
 	Else any  `json:"else,omitempty"`
 }
 
+// CoalesceArg is one coalesce argument: a property, variable, or literal.
+type CoalesceArg struct {
+	Variable  string `json:"variable,omitempty"`
+	Property  string `json:"property,omitempty"`
+	Literal   any    `json:"literal,omitempty"`
+	IsLiteral bool   `json:"is_literal,omitempty"`
+}
+
+// CoalesceExpr returns the first non-null argument.
+type CoalesceExpr struct {
+	Args []CoalesceArg `json:"args"`
+}
+
 // ProjectionItem represents an element in the RETURN clause.
 type ProjectionItem struct {
-	Expression string    `json:"expression"`
-	Alias      string    `json:"alias,omitempty"`
-	Distinct   bool      `json:"distinct,omitempty"`
-	Aggregate  string    `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
-	Variable   string    `json:"variable,omitempty"`
-	Property   string    `json:"property,omitempty"`
-	Case       *CaseExpr `json:"case,omitempty"`
-	Literal    any       `json:"literal,omitempty"`
-	IsLiteral  bool      `json:"is_literal,omitempty"`
+	Expression string        `json:"expression"`
+	Alias      string        `json:"alias,omitempty"`
+	Distinct   bool          `json:"distinct,omitempty"`
+	Aggregate  string        `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
+	Variable   string        `json:"variable,omitempty"`
+	Property   string        `json:"property,omitempty"`
+	Case       *CaseExpr     `json:"case,omitempty"`
+	Coalesce   *CoalesceExpr `json:"coalesce,omitempty"`
+	Literal    any           `json:"literal,omitempty"`
+	IsLiteral  bool          `json:"is_literal,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.

@@ -3,6 +3,8 @@ package traversal
 import (
 	"context"
 	"fmt"
+	"maps"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +47,7 @@ type QueryExecutor struct {
 	lastDistinctOutput    int
 	lastDistinctElapsedMs float64
 	lastDistinctSet       bool
+	unwindVariable        string
 	explicitAccess        explicitEphemeralAccess
 }
 
@@ -309,6 +312,10 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	if ast.Unwind != nil && len(ast.Patterns) == 0 {
 		return e.executeUnwind(ast), nil
 	}
+	e.unwindVariable = ""
+	if ast.Unwind != nil {
+		e.unwindVariable = ast.Unwind.Variable
+	}
 
 	e.resetExecutionMetrics()
 
@@ -331,6 +338,9 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastFilterOutput = len(filteredBindings)
 		e.lastFilterElapsedMs = float64(time.Since(filterStart).Microseconds()) / 1000.0
 		e.lastFilterSet = true
+	}
+	if ast.Unwind != nil {
+		filteredBindings = unwindMatchBindings(filteredBindings, ast.Unwind)
 	}
 
 	projectStart := time.Now()
@@ -947,6 +957,19 @@ func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr)
 				return truthUnknown, nil
 			}
 			return truthFalse, nil
+		} else if strings.EqualFold(x.Op, "XOR") {
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+			if err != nil {
+				return truthFalse, err
+			}
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+			if err != nil {
+				return truthFalse, err
+			}
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthFromBool(leftMatch != rightMatch), nil
 		}
 		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
 
@@ -983,16 +1006,21 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 	case OpNotEq:
 		return !valuesEqual(actual, expected), nil
 	case OpContains:
-		actualStr := fmt.Sprintf("%v", actual)
-		expectedStr := fmt.Sprintf("%v", expected)
-		return strings.Contains(actualStr, expectedStr), nil
+		return compareStringAffix(actual, expected, OpContains, strings.Contains)
 	case OpStartsWith:
-		actualStr, actualOK := actual.(string)
-		expectedStr, expectedOK := expected.(string)
-		if !actualOK || !expectedOK {
-			return false, fmt.Errorf("%s requires string operands", OpStartsWith)
-		}
-		return strings.HasPrefix(actualStr, expectedStr), nil
+		return compareStringAffix(actual, expected, OpStartsWith, strings.HasPrefix)
+	case OpEndsWith:
+		return compareStringAffix(actual, expected, OpEndsWith, strings.HasSuffix)
+	case OpRegex:
+		return compareRegex(actual, expected)
+	case OpIsNull:
+		return actual == nil, nil
+	case OpIsNotNull:
+		return actual != nil, nil
+	case OpIsEmpty:
+		return isEmptyValue(actual), nil
+	case OpIsNotEmpty:
+		return !isEmptyValue(actual), nil
 	case OpIn:
 		// Expected should be a slice
 		switch expList := expected.(type) {
@@ -1018,6 +1046,46 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return compareNumeric(actual, op, expected)
 	}
 	return false, nil
+}
+
+func compareStringAffix(actual, expected any, op ComparisonOp, match func(string, string) bool) (bool, error) {
+	actualStr, actualOK := actual.(string)
+	expectedStr, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return false, fmt.Errorf("%s requires string operands", op)
+	}
+	return match(actualStr, expectedStr), nil
+}
+
+func isEmptyValue(actual any) bool {
+	if actual == nil {
+		return true
+	}
+	switch v := actual.(type) {
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case []string:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	default:
+		return false
+	}
+}
+
+func compareRegex(actual, expected any) (bool, error) {
+	actualStr, actualOK := actual.(string)
+	expectedStr, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return false, fmt.Errorf("%s requires string operands", OpRegex)
+	}
+	re, err := regexp.Compile("^(?:" + expectedStr + ")$")
+	if err != nil {
+		return false, fmt.Errorf("%s invalid pattern: %w", OpRegex, err)
+	}
+	return re.MatchString(actualStr), nil
 }
 
 func valuesEqual(a, b any) bool {
@@ -1101,12 +1169,33 @@ func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionIt
 	if ret.Case != nil {
 		return e.resolveCaseValue(b, ret.Case)
 	}
+	if ret.Coalesce != nil {
+		return e.resolveCoalesceValue(b, ret.Coalesce)
+	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
 			return e.resolveProjectionValue(b, item)
 		}
 	}
 	return e.resolveProjectionValue(b, ret)
+}
+
+func (e *QueryExecutor) resolveCoalesceValue(b map[string]string, c *CoalesceExpr) any {
+	if c == nil {
+		return nil
+	}
+	for _, arg := range c.Args {
+		var val any
+		if arg.IsLiteral {
+			val = arg.Literal
+		} else {
+			val = e.resolveProjectionValue(b, ProjectionItem{Variable: arg.Variable, Property: arg.Property})
+		}
+		if val != nil {
+			return val
+		}
+	}
+	return nil
 }
 
 func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
@@ -1123,9 +1212,43 @@ func (e *QueryExecutor) resolveCaseValue(b map[string]string, c *CaseExpr) any {
 	return c.Else
 }
 
+func unwindMatchBindings(bindings []map[string]string, unwind *UnwindClause) []map[string]string {
+	if unwind == nil || len(unwind.List) == 0 {
+		return bindings
+	}
+	out := make([]map[string]string, 0)
+	for _, binding := range bindings {
+		for _, item := range unwind.List {
+			cloned := maps.Clone(binding)
+			if cloned == nil {
+				cloned = make(map[string]string)
+			}
+			cloned[unwind.Variable] = unwindLiteralString(item)
+			out = append(out, cloned)
+		}
+	}
+	return out
+}
+
+func unwindLiteralString(item any) string {
+	if item == nil {
+		return ""
+	}
+	if s, ok := item.(string); ok {
+		return s
+	}
+	return fmt.Sprint(item)
+}
+
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
 	if ret.IsLiteral {
 		return ret.Literal
+	}
+	if e.unwindVariable != "" && ret.Variable == e.unwindVariable && ret.Property == "" {
+		if value, ok := b[ret.Variable]; ok {
+			return value
+		}
+		return nil
 	}
 	nodeID, ok := b[ret.Variable]
 	if !ok {
