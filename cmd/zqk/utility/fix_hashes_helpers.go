@@ -17,7 +17,7 @@ import (
 // initializeUtilityCommandContext initializes context, logger, and project root
 func initializeUtilityCommandContext(cmd *cobra.Command) (*cli.Context, logging.Logger, string, error) {
 	ctx := cli.GetContext(cmd)
-	if ctx == nil {
+	if ctx == nil || ctx.Context == nil {
 		return nil, nil, "", errfmt.Errorf("failed to get context")
 	}
 
