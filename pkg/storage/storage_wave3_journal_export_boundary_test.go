@@ -42,7 +42,7 @@ func newWave3ExportImportStub() *wave3ExportImportStub {
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter.
-func (s *wave3ExportImportStub) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, _ ListFilter) (*QueryResult, error) {
+func (s *wave3ExportImportStub) List(_ context.Context, _ *pkgctx.SecurityContext, _ *StorageContext, _ ListFilter) (*QueryResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listErr != nil {
@@ -117,6 +117,10 @@ func waitWave3Condition(t *testing.T, timeout time.Duration, check func() bool, 
 	}
 }
 
+func newWave3ExportImportFixture() (context.Context, *pkgctx.SecurityContext, *wave3ExportImportStub) {
+	return context.Background(), pkgctx.NewSystemSecurityContext(), newWave3ExportImportStub()
+}
+
 func wave3NilContext() context.Context { return nil }
 
 func TestStorageWave3_ChangeJournal_PendingBatchAndFlush(t *testing.T) {
@@ -148,10 +152,11 @@ func TestStorageWave3_ChangeJournal_PendingBatchAndFlush(t *testing.T) {
 	})
 
 	// Flush nil ctx + nil provider falls back to batch[0].FileStorage and preserves otherRoot items.
-	beforeCreated, _ := GetChangeJournalHelperStats()
+	beforeCreated, beforeFailed := GetChangeJournalHelperStats()
 	FlushPendingChangeJournalEntries(wave3NilContext(), root, nil, secCtx)
-	afterCreated, _ := GetChangeJournalHelperStats()
+	afterCreated, afterFailed := GetChangeJournalHelperStats()
 	assert.GreaterOrEqual(t, afterCreated, beforeCreated)
+	assert.GreaterOrEqual(t, afterFailed, beforeFailed)
 
 	// Flush otherRoot with non-file storage and nil FileStorage returns cleanly without panicking.
 	FlushPendingChangeJournalEntries(context.Background(), otherRoot, newWave3ExportImportStub(), secCtx)
@@ -201,9 +206,7 @@ func TestStorageWave3_ChangeJournal_AsyncDispatchAndSeparators(t *testing.T) {
 }
 
 func TestStorageWave3_ExportObjects_PaginationFormatsAndErrors(t *testing.T) {
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	stub := newWave3ExportImportStub()
+	ctx, secCtx, stub := newWave3ExportImportFixture()
 
 	// Nil provider or nil secCtx fails fast.
 	_, err := ExportObjects(ctx, nil, secCtx, nil, ListFilter{}, ExportFormatYAML)
@@ -238,9 +241,7 @@ func TestStorageWave3_ExportObjects_PaginationFormatsAndErrors(t *testing.T) {
 }
 
 func TestStorageWave3_ImportObjects_UnmarshalValidateAndCreateOnly(t *testing.T) {
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	stub := newWave3ExportImportStub()
+	ctx, secCtx, stub := newWave3ExportImportFixture()
 
 	// Guard rails: nil provider/secCtx, bad YAML, bad JSON, unsupported format, unsupported mode.
 	_, err := ImportObjects(ctx, nil, secCtx, []byte("[]"), ExportFormatYAML, ImportOptions{Mode: ImportModeCreateOnly})
@@ -281,9 +282,7 @@ func TestStorageWave3_ImportObjects_UnmarshalValidateAndCreateOnly(t *testing.T)
 }
 
 func TestStorageWave3_ImportObjects_UpsertBranchesAndContinueOnError(t *testing.T) {
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	stub := newWave3ExportImportStub()
+	ctx, secCtx, stub := newWave3ExportImportFixture()
 	stub.existsMap["GOAL-UPD-OK"] = true
 	stub.existsMap["GOAL-UPD-ERR"] = true
 	stub.existsErr["GOAL-EX-ERR"] = errors.New("exists err")
