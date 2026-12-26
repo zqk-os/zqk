@@ -25,17 +25,18 @@ gh workflow run release.yml --ref main -f bump=minor -f dry_run=true
 # Optional: explicit SemVer tag override
 gh workflow run release.yml --ref main -f version=v0.15.0
 
-# Recovery: re-run the docs portal stage for the latest published release
+# Recovery: resume or re-run the latest release tag without re-tagging
 gh workflow run release.yml --ref main -f rerun_latest=true
 ```
 
-### Re-run the Docs Portal for the Latest Release
+### Resume or Re-run the Latest Release
 
-When a release publishes but `docs.zqk.dev` is not refreshed (for example a transient failure in **Deploy Canonical Documentation Portal to docs.zqk.dev**), dispatch off `main` with `-f rerun_latest=true` after fixing the cause, such as a missing `RELEASE_PUBLISH_TOKEN`:
+When the latest release tag was cut but `docs.zqk.dev` was not refreshed (for example a transient failure in **Deploy Canonical Documentation Portal to docs.zqk.dev**), dispatch off `main` with `-f rerun_latest=true` after fixing the cause, such as a missing `RELEASE_PUBLISH_TOKEN`:
 
-- `prepare` resolves the latest stable tag (an explicit `-f version=` must equal it), requires its GitHub Release to exist, and reuses that release's published notes.
-- Tag creation, `goreleaser`, and `publish-containers` are skipped, so no tag, asset, Homebrew formula, or image is rewritten.
+- `prepare` resolves the latest stable tag (an explicit `-f version=` must equal it) and skips tag creation.
 - `docs-portal` checks out the existing tag and rebuilds, verifies, and deploys the portal from it.
+- If the tag has no GitHub Release yet (the docs failure stopped the run before publication), `goreleaser` and `publish-containers` then publish it from the same tag, with notes from `docs/releases/vX.Y.Z.md` or synthesized up to the tag's commit.
+- If the GitHub Release already exists, its published notes are reused and `goreleaser` and `publish-containers` are skipped, so no asset, Homebrew formula, or image is rewritten.
 
 Older releases cannot be re-run; a normal dispatch still fails closed when the computed or explicit tag already exists.
 
@@ -49,20 +50,25 @@ gh run list --workflow=release.yml --limit 3
 
 1. **Enforces `refs/heads/main` & computes next SemVer tag (`prepare`)**:
    - Rejects any dispatch off a non-`main` branch.
-   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges, unless `rerun_latest` re-runs the docs portal for the latest existing release.
+   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges, unless `rerun_latest` resumes the latest existing release tag.
 2. **Synthesizes sanitized release notes automatically (`prepare`)**:
    - Uses `docs/releases/vX.Y.Z.md` if already committed, otherwise builds `zqk` from `main` and runs `zqk ci release-notes --version vX.Y.Z --to <sha> --strip-internal-ids` (zero manual release-notes PR required).
-3. **Cuts the annotated Git tag on `main` (`prepare`)**:
+3. **Requires the cross-repository docs deploy token (`prepare`)**:
+   - Fails closed before tagging or publishing when `RELEASE_PUBLISH_TOKEN` and legacy `DOCS_DEPLOY_TOKEN` are both unset.
+   - `GITHUB_TOKEN` cannot push `zqk-os/zqk-docs`, so a missing token must stop the release before `docs.zqk.dev` can drift from the published version.
+4. **Cuts the annotated Git tag on `main` (`prepare`)**:
    - Creates the annotated tag object and pushes `refs/tags/vX.Y.Z` via the GitHub Git Data API on `main`'s exact commit SHA.
-4. **Builds, signs, attests & publishes GitHub Release + Homebrew Tap (`goreleaser`)**:
+5. **Builds, verifies & deploys the Documentation Portal (`docs-portal`)**:
+   - Stages the synthesized release notes into `docs/releases/vX.Y.Z.md`, generates and verifies the static portal archive (`dist-docs.tar.gz`), stores that archive as the `dist-docs` workflow artifact, and deploys to `https://docs.zqk.dev`.
+   - This job runs before GitHub Release publication. A docs deploy failure leaves the previous portal in place and prevents the new GitHub Release from being published.
+6. **Builds, signs, attests & publishes GitHub Release + Homebrew Tap (`goreleaser`)**:
+   - Runs only after `docs-portal` succeeds.
    - Cross-compiles all release archives via GoReleaser v2 (`archives.formats: [tar.gz]`).
    - Signs checksums with keyless Cosign (OIDC), generates SPDX SBOMs via Syft, and attaches GitHub build provenance attestations.
    - Publishes the GitHub Release with human-readable synthesized release notes.
    - Updates `zqk-os/homebrew-tap/Formula/zqk.rb` across `darwin_arm64`, `darwin_amd64`, `linux_arm64`, and `linux_amd64`.
-5. **Publishes multi-arch container images (`publish-containers`)**:
+7. **Publishes multi-arch container images (`publish-containers`)**:
    - Invokes `.github/workflows/publish-containers.yml` via `workflow_call` with `release_tag: vX.Y.Z`, building and pushing `linux/amd64` + `linux/arm64` images for `ghcr.io/zqk-os/zqk` and `ghcr.io/zqk-os/zqk-standalone` (`X.Y.Z`, `X.Y`, and `latest` for stable tags) with provenance attestations.
-6. **Builds, verifies & deploys the Documentation Portal (`docs-portal`)**:
-   - Stages the synthesized release notes into `docs/releases/vX.Y.Z.md`, generates and verifies the static portal archive (`dist-docs.tar.gz`), uploads it to the GitHub Release, and deploys to `https://docs.zqk.dev`.
 
 ---
 

@@ -2,6 +2,7 @@ package releasegate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,7 @@ type releaseRerunWorkflowDoc struct {
 	} `yaml:"on"`
 	Jobs map[string]struct {
 		If      string                `yaml:"if"`
+		Needs   any                   `yaml:"needs"`
 		Outputs map[string]string     `yaml:"outputs"`
 		Steps   []releaseRerunStepDoc `yaml:"steps"`
 	} `yaml:"jobs"`
@@ -74,18 +76,18 @@ func TestReleaseWorkflow_RerunLatestGating(t *testing.T) {
 
 	prepare := wf.Jobs["prepare"]
 	assert.Equal(t, "${{ steps.resolve.outputs.rerun }}", prepare.Outputs["rerun"])
+	assert.Equal(t, "${{ steps.resolve.outputs.publish_assets }}", prepare.Outputs["publish_assets"])
 	cutTag := findReleaseRerunStep(t, prepare.Steps, func(s releaseRerunStepDoc) bool { return s.Name == cutTagStepName })
 	assert.Contains(t, cutTag.If, "steps.resolve.outputs.rerun != 'true'", "re-runs must never cut a tag")
 
 	for _, job := range []string{"goreleaser", "publish-containers"} {
-		assert.Contains(t, wf.Jobs[job].If, "needs.prepare.outputs.rerun != 'true'", "%s must be skipped on re-runs so published assets are not rewritten", job)
+		assert.Contains(t, wf.Jobs[job].If, "needs.prepare.outputs.publish_assets == 'true'", "%s must be skipped when re-running a published release so its assets are not rewritten", job)
 	}
 
-	docsIf := wf.Jobs["docs-portal"].If
-	assert.Contains(t, docsIf, "needs.prepare.result == 'success'")
-	assert.Contains(t, docsIf, "needs.goreleaser.result == 'success'")
-	assert.Contains(t, docsIf, "needs.prepare.outputs.rerun == 'true' && needs.goreleaser.result == 'skipped'",
-		"docs-portal must still run when goreleaser is skipped only because of a re-run")
+	docs := wf.Jobs["docs-portal"]
+	assert.Equal(t, "prepare", docs.Needs, "docs-portal must depend only on prepare so a re-run reaches it while goreleaser is skipped")
+	assert.NotContains(t, docs.If, "rerun", "docs-portal must run on re-runs")
+	assert.Contains(t, fmt.Sprint(wf.Jobs["goreleaser"].Needs), "docs-portal", "release assets must publish only after the docs portal deploys")
 }
 
 type resolveScriptFixture struct {
@@ -179,31 +181,32 @@ func TestReleaseWorkflow_RerunLatestResolveScript(t *testing.T) {
 	require.NotEmpty(t, resolve.Run)
 
 	cases := []struct {
-		name      string
-		tags      []string
-		env       map[string]string
-		wantErr   string
-		wantTag   string
-		wantRerun string
+		name        string
+		tags        []string
+		env         map[string]string
+		wantErr     string
+		wantTag     string
+		wantRerun   string
+		wantPublish string
 	}{
-		{name: "rerun_defaults_to_latest_tag", tags: []string{previousTestTag, latestTestTag},
-			env: map[string]string{"INPUT_RERUN_LATEST": "true"}, wantTag: latestTestTag, wantRerun: "true"},
+		{name: "rerun_published_release_skips_assets", tags: []string{previousTestTag, latestTestTag},
+			env: map[string]string{"INPUT_RERUN_LATEST": "true"}, wantTag: latestTestTag, wantRerun: "true", wantPublish: "false"},
 		{name: "rerun_accepts_explicit_latest_tag", tags: []string{previousTestTag, latestTestTag},
-			env: map[string]string{"INPUT_RERUN_LATEST": "true", "INPUT_VERSION": latestTestTag}, wantTag: latestTestTag, wantRerun: "true"},
+			env: map[string]string{"INPUT_RERUN_LATEST": "true", "INPUT_VERSION": latestTestTag}, wantTag: latestTestTag, wantRerun: "true", wantPublish: "false"},
 		{name: "rerun_rejects_older_tag", tags: []string{previousTestTag, latestTestTag},
 			env: map[string]string{"INPUT_RERUN_LATEST": "true", "INPUT_VERSION": previousTestTag}, wantErr: "only re-runs the latest release tag " + latestTestTag},
-		{name: "rerun_requires_published_release", tags: []string{previousTestTag, latestTestTag},
-			env: map[string]string{"INPUT_RERUN_LATEST": "true", "GH_STUB_RELEASES": previousTestTag}, wantErr: "requires a published GitHub Release for " + latestTestTag},
+		{name: "rerun_unpublished_release_resumes_assets", tags: []string{previousTestTag, latestTestTag},
+			env: map[string]string{"INPUT_RERUN_LATEST": "true", "GH_STUB_RELEASES": previousTestTag}, wantTag: latestTestTag, wantRerun: "true", wantPublish: "true"},
 		{name: "rerun_requires_existing_tag", tags: nil,
 			env: map[string]string{"INPUT_RERUN_LATEST": "true"}, wantErr: "requires an existing release tag"},
 		{name: "rerun_still_main_only", tags: []string{latestTestTag},
 			env: map[string]string{"INPUT_RERUN_LATEST": "true", "REF": "refs/tags/" + latestTestTag}, wantErr: "may only be cut off refs/heads/main"},
 		{name: "normal_dispatch_refuses_existing_tag_with_hint", tags: []string{previousTestTag, latestTestTag},
-			env: map[string]string{"INPUT_VERSION": latestTestTag}, wantErr: "already exists; to re-run the docs portal for the latest release, dispatch with -f rerun_latest=true"},
+			env: map[string]string{"INPUT_VERSION": latestTestTag}, wantErr: "already exists; to resume or re-run the latest release, dispatch with -f rerun_latest=true"},
 		{name: "normal_dispatch_bumps_patch", tags: []string{previousTestTag, latestTestTag},
-			env: map[string]string{}, wantTag: "v0.15.5", wantRerun: "false"},
+			env: map[string]string{}, wantTag: "v0.15.5", wantRerun: "false", wantPublish: "true"},
 		{name: "tag_push_never_reruns", tags: []string{latestTestTag},
-			env: map[string]string{"EVENT_NAME": "push", "REF": "refs/tags/v0.15.5", "REF_NAME": "v0.15.5", "INPUT_RERUN_LATEST": "true"}, wantTag: "v0.15.5", wantRerun: "false"},
+			env: map[string]string{"EVENT_NAME": "push", "REF": "refs/tags/v0.15.5", "REF_NAME": "v0.15.5", "INPUT_RERUN_LATEST": "true"}, wantTag: "v0.15.5", wantRerun: "false", wantPublish: "true"},
 	}
 
 	for _, tc := range cases {
@@ -220,6 +223,7 @@ func TestReleaseWorkflow_RerunLatestResolveScript(t *testing.T) {
 			require.NoError(t, err, out)
 			assert.Equal(t, tc.wantTag, outputs["tag"])
 			assert.Equal(t, tc.wantRerun, outputs["rerun"])
+			assert.Equal(t, tc.wantPublish, outputs["publish_assets"])
 			assert.Equal(t, "false", outputs["dry_run"])
 		})
 	}
