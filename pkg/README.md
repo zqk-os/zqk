@@ -147,7 +147,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [observer](./observer/) | `github.com/zqk-os/zqk/pkg/observer` | 13+15 | 15 | - | ❌ - | Event observation, AST entity extraction, and state tracking across system components. |
 | [ontology](./ontology/) | `github.com/zqk-os/zqk/pkg/ontology` | 5+5 | 5 | - | ❌ - | Ontological relationship validation, semantic modeling, and hierarchy graphs. |
 | [opencore](./opencore/) | `github.com/zqk-os/zqk/pkg/opencore` | 2+4 | 4 | - | ❌ - | Open core boundary enforcement, feature segregation, and open-source distribution. |
-| [operational](./operational/) | `github.com/zqk-os/zqk/pkg/operational` | 6+6 | 6 | - | ❌ - | Operational congruence reporting: disk vs index vs internal counts, disparity detection, and hooks for metrics and alerts. |
+| [operational](./operational/) | `github.com/zqk-os/zqk/pkg/operational` | 6+7 | 7 | - | ❌ - | Operational congruence reporting: disk vs index vs internal counts, disparity detection, and hooks for metrics and alerts. |
 | [orchestration](./orchestration/) | `github.com/zqk-os/zqk/pkg/orchestration` | 14+11 | 11 | adversarial, intent, +4 more | ❌ - | Orchestration component and domain abstractions for ZQK Core. |
 | [orgpack](./orgpack/) | `github.com/zqk-os/zqk/pkg/orgpack` | 1+1 | 1 | - | ❌ - | Organizational hierarchy and team structure pack. |
 | [osmosis](./osmosis/) | `github.com/zqk-os/zqk/pkg/osmosis` | 0+0 | 0 | github | ❌ - | Bi-directional state osmosis between local workspace and Knowledge Kernel graph. |
@@ -217,7 +217,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [supply](./supply/) | `github.com/zqk-os/zqk/pkg/supply` | 1+7 | 7 | - | ❌ - | Dependency supply chain validation, vendor verification, and bill of materials. |
 | [swarm](./swarm/) | `github.com/zqk-os/zqk/pkg/swarm` | 24+29 | 29 | metabolism, pack, remote | ❌ - | Multi-agent swarm coordination, task allocation, and consensus protocols. |
 | [swarminit](./swarminit/) | `github.com/zqk-os/zqk/pkg/swarminit` | 6+10 | 10 | - | ❌ - | Runs configurable mesh bring-up recipes stored as kernel pipeline (PIP-*) objects. It is a mesh ops runner, not the kernel CAS... |
-| [system](./system/) | `github.com/zqk-os/zqk/pkg/system` | 6+8 | 8 | - | ❌ - | System-level diagnostics, host environment inspection, and OS capabilities. |
+| [system](./system/) | `github.com/zqk-os/zqk/pkg/system` | 6+9 | 9 | - | ❌ - | System-level diagnostics, host environment inspection, and OS capabilities. |
 | [systemcheck](./systemcheck/) | `github.com/zqk-os/zqk/pkg/systemcheck` | 7+8 | 8 | asynccheck, autofix, +4 more | ❌ - | Holds shared types and helpers for zqk system check / validation surfaces that used to live only in cmd/zqk/system (F-ARCH-001)... |
 | [systemcheckwake](./systemcheckwake/) | `github.com/zqk-os/zqk/pkg/systemcheckwake` | 1+4 | 4 | - | ❌ - | Evaluates system-check summaries and optionally wakes a mesh seat. Opt-in only via `zqk system check --notify [agent-id]` — nev... |
 | [systempeel](./systempeel/) | `github.com/zqk-os/zqk/pkg/systempeel` | 1+3 | 3 | - | ❌ - | Layered system abstraction peeling and kernel introspection tools. |
