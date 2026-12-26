@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      rerun_latest:
+        description: "Re-run the docs portal stage for the latest published release tag (no re-tagging, asset upload, or container publish)"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -43,6 +48,7 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
+      rerun: ${{ steps.resolve.outputs.rerun }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +65,9 @@ jobs:
           INPUT_BUMP: ${{ inputs.bump }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_RERUN_LATEST: ${{ inputs.rerun_latest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
@@ -67,13 +76,34 @@ jobs:
             DRY_RUN="true"
           fi
 
+          RERUN="false"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_RERUN_LATEST}" = "true" ]; then
+            RERUN="true"
+          fi
+
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             if [ "${REF}" != "refs/heads/main" ]; then
               echo "FAIL: releases may only be cut off refs/heads/main (got ${REF})" >&2
               exit 1
             fi
 
-            if [ -n "${INPUT_VERSION}" ]; then
+            if [ "${RERUN}" = "true" ]; then
+              LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+              if [ -z "${LATEST_TAG}" ]; then
+                echo "FAIL: rerun_latest requires an existing release tag; none found" >&2
+                exit 1
+              fi
+              TAG="${INPUT_VERSION:-${LATEST_TAG}}"
+              if [ "${TAG}" != "${LATEST_TAG}" ]; then
+                echo "FAIL: rerun_latest only re-runs the latest release tag ${LATEST_TAG} (got ${TAG})" >&2
+                exit 1
+              fi
+              if ! gh release view "${TAG}" --repo "${REPO}" --json tagName >/dev/null; then
+                echo "FAIL: rerun_latest requires a published GitHub Release for ${TAG}; cut it with a normal dispatch first" >&2
+                exit 1
+              fi
+              echo "Re-running docs portal stage for existing release ${TAG}; tagging, GoReleaser, and container publish are skipped"
+            elif [ -n "${INPUT_VERSION}" ]; then
               TAG="${INPUT_VERSION}"
               if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
                 echo "FAIL: explicit version '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
@@ -111,8 +141,8 @@ jobs:
               fi
             fi
 
-            if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-              echo "FAIL: tag ${TAG} already exists" >&2
+            if [ "${RERUN}" != "true" ] && git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+              echo "FAIL: tag ${TAG} already exists; to re-run the docs portal for the latest release, dispatch with -f rerun_latest=true" >&2
               exit 1
             fi
           else
@@ -123,9 +153,10 @@ jobs:
             fi
           fi
 
-          echo "Resolved release tag: ${TAG} (dry_run=${DRY_RUN})"
+          echo "Resolved release tag: ${TAG} (dry_run=${DRY_RUN}, rerun=${RERUN})"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "dry_run=${DRY_RUN}" >> "${GITHUB_OUTPUT}"
+          echo "rerun=${RERUN}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -135,13 +166,19 @@ jobs:
       - name: Resolve or Synthesize Release Notes
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          RERUN: ${{ steps.resolve.outputs.rerun }}
           COMMIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           NOTES_OUT="${RUNNER_TEMP}/release-notes.md"
           COMMITTED_NOTES="docs/releases/${RELEASE_TAG}.md"
 
-          if [ -s "${COMMITTED_NOTES}" ]; then
+          if [ "${RERUN}" = "true" ]; then
+            gh release view "${RELEASE_TAG}" --repo "${REPO}" --json body --jq '.body' > "${NOTES_OUT}"
+            echo "Using published GitHub Release notes for ${RELEASE_TAG} ($(wc -c < "${NOTES_OUT}") bytes)"
+          elif [ -s "${COMMITTED_NOTES}" ]; then
             cp "${COMMITTED_NOTES}" "${NOTES_OUT}"
             echo "Using committed release notes: ${COMMITTED_NOTES} ($(wc -c < "${NOTES_OUT}") bytes)"
           else
@@ -170,7 +207,7 @@ jobs:
           retention-days: 7
 
       - name: Cut Annotated Release Tag on Main
-        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.rerun != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
@@ -192,7 +229,7 @@ jobs:
   goreleaser:
     name: Build, Sign & Publish Release
     needs: prepare
-    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.rerun != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -278,7 +315,7 @@ jobs:
   publish-containers:
     name: Publish Container Images
     needs: [prepare, goreleaser]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.rerun != 'true' }}
     permissions:
       contents: read
       packages: write
@@ -292,7 +329,7 @@ jobs:
   docs-portal:
     name: Build & Verify Docs Portal
     needs: [prepare, goreleaser]
-    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.dry_run != 'true' && (needs.goreleaser.result == 'success' || (needs.prepare.outputs.rerun == 'true' && needs.goreleaser.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
