@@ -306,11 +306,15 @@ func performAllChecks(checkCtx *CheckObjectContext, objMap map[string]any) Check
 	logValidationPhaseStart(checkCtx, "auto_fix")
 	t0 = time.Now()
 	if shouldAutoFix(checkCtx.Cmd) {
-		// For individual object checks, always run synchronous auto-fix
-		// This ensures fixes are applied immediately and can be verified
-		// NOTE: In async mode, this runs in validation goroutines, so fixes are applied during validation
-		autoFixedFromIssues := autoFixIssues(checkCtx.Ctx, checkCtx.Cmd, checkCtx.Obj, checkCtx.FilePath, checkCtx.Kind, result.Issues, checkCtx.Registry, checkCtx.HashRegistryCache, checkCtx.ObjectIDCache, checkCtx.StorageProvider)
-		result.AutoFixed = append(result.AutoFixed, autoFixedFromIssues...)
+		issuesForAutoFix := filterIssuesForAutoFixTier(checkCtx.Cmd, result.Issues)
+		var autoFixedFromIssues []string
+		if len(issuesForAutoFix) > 0 {
+			// For individual object checks, always run synchronous auto-fix
+			// This ensures fixes are applied immediately and can be verified
+			// NOTE: In async mode, this runs in validation goroutines, so fixes are applied during validation
+			autoFixedFromIssues = autoFixIssues(checkCtx.Ctx, checkCtx.Cmd, checkCtx.Obj, checkCtx.FilePath, checkCtx.Kind, issuesForAutoFix, checkCtx.Registry, checkCtx.HashRegistryCache, checkCtx.ObjectIDCache, checkCtx.StorageProvider)
+			result.AutoFixed = append(result.AutoFixed, autoFixedFromIssues...)
+		}
 
 		// Emit auto-fix event via coordinator (especially important in async mode)
 		if len(autoFixedFromIssues) > 0 {
@@ -351,6 +355,22 @@ func shouldAutoFix(cmd *cobra.Command) bool {
 	force := cli.OptionalBoolFlag(cmd, "force")
 
 	return autoFix || force
+}
+
+// filterIssuesForAutoFixTier restricts auto-fix candidates to issues at or below
+// the requested --tier flag when explicitly set (tier > 0).
+func filterIssuesForAutoFixTier(cmd *cobra.Command, issues []Issue) []Issue {
+	tierFilter := checkIntFlag(cmd, "tier")
+	if tierFilter <= 0 || len(issues) == 0 {
+		return issues
+	}
+	filtered := make([]Issue, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Tier == 0 || issue.Tier <= tierFilter {
+			filtered = append(filtered, issue)
+		}
+	}
+	return filtered
 }
 
 // handleDeferredHashCheckForObject handles deferred hash checks after auto-fix for a single object

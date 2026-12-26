@@ -151,7 +151,7 @@ func appendDraftPlaneDependentsForKind(f *FileObjectStorage, id, candKind string
 			if refID == id {
 				seen[oid] = struct{}{}
 				out = append(out, oid)
-				if revIndex != nil {
+				if revIndex != nil && shouldIndexInReverseReferenceIndexForProject(f.projectRoot, oid, obj) {
 					revIndex.AddReference(oid, id)
 				}
 				break
@@ -267,7 +267,15 @@ func appendCASDependentsForKind(ctx context.Context, sp ObjectStorageProvider, s
 				seen[oid] = struct{}{}
 				out = append(out, oid)
 				if revIndex != nil {
-					revIndex.AddReference(oid, id)
+					projRoot := revIndex.ProjectRoot()
+					if projRoot == emptyValue {
+						if fs := UnwrapToFileObjectStorage(sp); fs != nil {
+							projRoot = fs.projectRoot
+						}
+					}
+					if shouldIndexInReverseReferenceIndexForProject(projRoot, oid, obj) {
+						revIndex.AddReference(oid, id)
+					}
 				}
 				break
 			}
