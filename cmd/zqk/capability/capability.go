@@ -40,17 +40,29 @@ func NewCapabilityCmd() *cobra.Command {
 	return cmd
 }
 
+var defaultDemoCapabilities = []hivecap.StaticCapability{
+	{CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true},
+	{CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false},
+}
+
 func demoRegistry() hivecap.Registry {
 	reg := hivecap.NewRegistry()
-	for _, capDef := range []hivecap.StaticCapability{
-		{CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true},
-		{CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false},
-	} {
+	registerDemoCapabilities(reg, defaultDemoCapabilities)
+	return reg
+}
+
+func registerDemoCapabilities(reg hivecap.Registry, defs []hivecap.StaticCapability) {
+	for _, capDef := range defs {
 		if err := reg.Register(capDef); err != nil {
 			logging.LogSwallowedError(err)
 		}
 	}
-	return reg
+}
+
+func markRequiredFlag(cmd *cobra.Command, name string) {
+	if err := cmd.MarkFlagRequired(name); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func newAuthorizeCmd() *cobra.Command {
@@ -71,9 +83,7 @@ func newAuthorizeCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 	cmd.Flags().String("name", "", "Capability name to authorize (for example demo:safe)")
 	cmd.Flags().String("agent-id", "", "Optional agent id recorded in the evaluation context")
-	if err := cmd.MarkFlagRequired("name"); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	markRequiredFlag(cmd, "name")
 	return cmd
 }
 
