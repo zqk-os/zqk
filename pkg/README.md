@@ -192,7 +192,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [screencap](./screencap/) | `github.com/zqk-os/zqk/pkg/screencap` | 2+5 | 5 | - | ✅ [README](./screencap/README.md) | pkg/screencap provides headless and interactive terminal automation coupled with native screen, window, and rectangular region... |
 | [search](./search/) | `github.com/zqk-os/zqk/pkg/search` | 32+35 | 35 | interceptor | ✅ [README](./search/README.md) | pkg/search provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural quer... |
 | [seatworker](./seatworker/) | `github.com/zqk-os/zqk/pkg/seatworker` | 1+5 | 5 | - | ✅ [README](./seatworker/README.md) | pkg/seatworker provides OS supervisor installation and lifecycle management for persistent autonomous agent worker processes (z... |
-| [security](./security/) | `github.com/zqk-os/zqk/pkg/security` | 4+6 | 6 | secretpatterns | ❌ - | Security policies, credential isolation, and capability verification. |
+| [security](./security/) | `github.com/zqk-os/zqk/pkg/security` | 4+7 | 7 | secretpatterns | ❌ - | Security policies, credential isolation, and capability verification. |
 | [semantic](./semantic/) | `github.com/zqk-os/zqk/pkg/semantic` | 5+9 | 9 | graph, translator | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [service](./service/) | `github.com/zqk-os/zqk/pkg/service` | 6+5 | 5 | - | ❌ - | Core service lifecycle, daemon startup, and background worker orchestration. |
 | [sessionpaging](./sessionpaging/) | `github.com/zqk-os/zqk/pkg/sessionpaging` | 3+8 | 8 | - | ❌ - | Plane: core Cold episodic pages — durable store for facts evicted from the hot window. TRACK: https://github.com/zqk-os/zqk/pul... |
@@ -245,7 +245,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [utils](./utils/) | `github.com/zqk-os/zqk/pkg/utils` | 0+0 | 0 | chunking, fileutil, +3 more | ❌ - | Generic cross-cutting utility functions and data structures. |
 | [validation](./validation/) | `github.com/zqk-os/zqk/pkg/validation` | 70+125 | 125 | qa, scenario | ✅ [README](./validation/README.md) | This package provides object validation for zqk: instance validation (schema, lifecycle, semantic types), ID validation (prefix... |
 | [vds](./vds/) | `github.com/zqk-os/zqk/pkg/vds` | 11+11 | 11 | - | ❌ - | Verifiable Decomposition Spine (VDS) verification, traceability, and done-gates. |
-| [vector](./vector/) | `github.com/zqk-os/zqk/pkg/vector` | 4+4 | 4 | - | ❌ - | Vector component and domain abstractions for ZQK Core. |
+| [vector](./vector/) | `github.com/zqk-os/zqk/pkg/vector` | 4+5 | 5 | - | ❌ - | Vector component and domain abstractions for ZQK Core. |
 | [vendorregistry](./vendorregistry/) | `github.com/zqk-os/zqk/pkg/vendorregistry` | 2+1 | 1 | - | ❌ - | The unified, thread-safe leaf registry of canonical agent and host vendor identifiers, alias normalization, model-tier alias ma... |
 | [verification](./verification/) | `github.com/zqk-os/zqk/pkg/verification` | 2+5 | 5 | matrix | ❌ - | Formal verification of kernel constraints, schemas, and invariants. |
 | [vet](./vet/) | `github.com/zqk-os/zqk/pkg/vet` | 25+31 | 31 | - | ❌ - | Code quality vetting, static analysis rules, and repository linting. |
