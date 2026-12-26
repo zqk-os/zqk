@@ -72,7 +72,7 @@ func (s *wave3StrategyStubStorage) Delete(_ context.Context, _ *pkgctx.SecurityC
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter.
-func (s *wave3StrategyStubStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, _ ListFilter) (*QueryResult, error) {
+func (s *wave3StrategyStubStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *StorageContext, _ ListFilter) (*QueryResult, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
@@ -115,6 +115,22 @@ func (p *wave3FailingStrategyProvider) DeleteStrategy(_ context.Context, _ strin
 }
 
 func (p *wave3FailingStrategyProvider) GetBackendType() string { return "stub" }
+
+func setupWave3TestRoot(t *testing.T) string {
+	t.Helper()
+	testRoot, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	require.NotNil(t, fos)
+	require.NotNil(t, secCtx)
+	return testRoot
+}
+
+func newWave3BucketStrategyRegistryForTest(t *testing.T) (context.Context, *DefaultBucketStrategyRegistry) {
+	t.Helper()
+	ctx := context.Background()
+	reg, err := NewDefaultBucketStrategyRegistryWithProvider(ctx, &wave3FailingStrategyProvider{})
+	require.NoError(t, err)
+	return ctx, reg
+}
 
 func writeWave3BucketingConfig(t *testing.T, root, content string) *BucketingConfigRegistry {
 	t.Helper()
@@ -320,7 +336,7 @@ func TestStorageWave3_BucketStrategyStorage_ProvidersAndFactory(t *testing.T) {
 
 	// BucketStrategyStorageFactory reports both file and graph backends cleanly.
 	ctx := context.Background()
-	testRoot, _, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	testRoot := setupWave3TestRoot(t)
 	factory, err := NewBucketStrategyStorageFactory(ctx, testRoot)
 	require.NoError(t, err)
 	assert.Equal(t, "file", factory.GetBackendType())
@@ -333,7 +349,7 @@ func TestStorageWave3_BucketStrategyStorage_ProvidersAndFactory(t *testing.T) {
 
 func TestStorageWave3_FileBucketStrategyStorage_CRUDAndErrors(t *testing.T) {
 	ctx := context.Background()
-	testRoot, _, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	testRoot := setupWave3TestRoot(t)
 	fbs := NewFileBucketStrategyStorage(testRoot)
 	assert.Equal(t, "file", fbs.GetBackendType())
 
@@ -409,12 +425,10 @@ func TestStorageWave3_BucketStrategyDefaults_ConvertAndComposite(t *testing.T) {
 }
 
 func TestStorageWave3_BucketStrategyDefaults_AllTypesAndErrors(t *testing.T) {
-	ctx := context.Background()
-	reg, err := NewDefaultBucketStrategyRegistryWithProvider(ctx, &wave3FailingStrategyProvider{})
-	require.NoError(t, err)
+	_, reg := newWave3BucketStrategyRegistryForTest(t)
 
 	// Missing strategy_type and chrono without format/granularity both error.
-	_, err = reg.convertStrategyToBucketStrategy(map[string]any{})
+	_, err := reg.convertStrategyToBucketStrategy(map[string]any{})
 	require.Error(t, err)
 	_, err = reg.convertStrategyToBucketStrategy(map[string]any{objects.FieldKeyStrategyType: StrategyTypeChronological})
 	require.Error(t, err)
@@ -455,9 +469,7 @@ func TestStorageWave3_BucketStrategyDefaults_AllTypesAndErrors(t *testing.T) {
 }
 
 func TestStorageWave3_BucketStrategyDefaults_MultiStrategyAndEnsureAll(t *testing.T) {
-	ctx := context.Background()
-	reg, err := NewDefaultBucketStrategyRegistryWithProvider(ctx, &wave3FailingStrategyProvider{})
-	require.NoError(t, err)
+	ctx, reg := newWave3BucketStrategyRegistryForTest(t)
 
 	// Inject two enabled strategies for the same kind into loader cache to exercise composite creation.
 	sA := makeWave3BucketStrategyObj("STRAT-A", StrategyTypeState, objects.FieldKeyStatus, "", true, []any{objects.KindGoal})
