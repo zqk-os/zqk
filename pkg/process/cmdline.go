@@ -2,7 +2,7 @@ package process
 
 import (
 	"context"
-	"fmt"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,12 +17,16 @@ import (
 // On Darwin and other Unix systems, it queries ps.
 // On Windows, it returns an empty string without invoking ps.
 func ProcessCommandLine(pid int) string {
+	return processCommandLineForOS(runtime.GOOS, pid, "/proc", time.Sleep)
+}
+
+func processCommandLineForOS(goos string, pid int, procRoot string, sleepFn func(time.Duration)) string {
 	if pid <= 0 {
 		return ""
 	}
-	if runtime.GOOS == "linux" {
-		procDir := fmt.Sprintf("/proc/%d", pid)
-		cmdlinePath := fmt.Sprintf("/proc/%d/cmdline", pid)
+	if goos == "linux" {
+		procDir := filepath.Join(procRoot, strconv.Itoa(pid))
+		cmdlinePath := filepath.Join(procDir, "cmdline")
 		for attempt := 0; attempt < 5; attempt++ {
 			data, err := fileutil.ReadFile(cmdlinePath)
 			if err == nil && len(data) > 0 {
@@ -32,11 +36,13 @@ func ProcessCommandLine(pid int) string {
 			if !fileutil.Exists(procDir) {
 				return ""
 			}
-			time.Sleep(5 * time.Millisecond)
+			if sleepFn != nil {
+				sleepFn(5 * time.Millisecond)
+			}
 		}
 		return ""
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
