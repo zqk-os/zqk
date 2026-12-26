@@ -99,3 +99,46 @@ func TestGraphLock_ErrorAndCancellationBoundaries(t *testing.T) {
 	err = glCancel.LockWithTimeout(cancelCtx, 5*time.Second)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+type cancelOnExecConn struct {
+	provider.GraphConnection
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnExecConn) ExecuteQuery(_ context.Context, _ provider.Query) (*provider.QueryResult, error) {
+	c.cancel()
+	return &provider.QueryResult{Rows: []map[string]any{{"acquired": false}}}, nil
+}
+
+func TestGraphLock_NilContextNotHeldAndSelectCancel(t *testing.T) {
+	acquiredPool := &stubGraphPool{conn: &stubGraphConn{execRes: &provider.QueryResult{
+		Rows: []map[string]any{{"acquired": true}},
+	}}}
+
+	// 1. Unlock when lock is not held returns error.
+	gl := NewGraphLock(acquiredPool, "res-unheld", "owner-1")
+	err := gl.Unlock(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lock not held")
+
+	// 2. TryLock, Unlock, and LockWithTimeout handle nil context safely.
+	acq, err := gl.TryLock(nil) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.True(t, acq)
+	assert.True(t, gl.IsLocked())
+
+	err = gl.Unlock(nil) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.False(t, gl.IsLocked())
+
+	err = gl.LockWithTimeout(nil, time.Second) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.True(t, gl.IsLocked())
+
+	// 3. LockWithTimeout cancels inside select wait loop deterministically.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	pCancelInLoop := &stubGraphPool{conn: &cancelOnExecConn{cancel: cancel}}
+	glLoop := NewGraphLock(pCancelInLoop, "res-loop", "owner-2")
+	err = glLoop.LockWithTimeout(cancelCtx, 5*time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+}
