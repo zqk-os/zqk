@@ -515,7 +515,6 @@ func NewSchedulerWithProjectRoot(storage storagepkg.ObjectStorageProvider, specL
 	c := cron.New(cron.WithSeconds(), cron.WithLocation(time.UTC))
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	notificationContext := NewNotificationContext(logger, nil)
 
 	// If project root not provided, try to get from file-based storage
 	if projectRoot == emptyValue {
@@ -523,6 +522,14 @@ func NewSchedulerWithProjectRoot(storage storagepkg.ObjectStorageProvider, specL
 			projectRoot = fileStorage.GetProjectRoot()
 		}
 	}
+	notificationContext := NewNotificationContext(logger, &NotificationContextOptions{
+		Enabled:        true,
+		MinPriority:    PriorityLow,
+		ShowDesktop:    true,
+		ShowTerminal:   true,
+		MaxHistorySize: 100,
+		ProjectRoot:    projectRoot,
+	})
 
 	metricsPipeline, metricsCollector := initSchedulerMetricsAndPipeline(storage, projectRoot, logger)
 	router, asyncRouter := initSchedulerTransceiverRouters(logger)

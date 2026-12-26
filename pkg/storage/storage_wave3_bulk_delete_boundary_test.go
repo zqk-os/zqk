@@ -198,15 +198,17 @@ func TestStorageWave3_BulkDeleteOptimized_GuardsAndLeafFastPath(t *testing.T) {
 	// 12 IDs with a non-leaf at index 11 triggers false in second collectLeafKindsInRange call.
 	sysLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	mixedIDs := append(append([]string(nil), leafIDs[:11]...), "GOAL-NONLEAF-1")
-	allLeaf, _ := fos.detectAllLeafNodeBatch(mixedIDs, NewDependencyGraph(), sysLogger)
+	allLeaf, leafKinds := fos.detectAllLeafNodeBatch(mixedIDs, NewDependencyGraph(), sysLogger)
 	assert.False(t, allLeaf)
+	assert.True(t, leafKinds[objects.KindAuditEvent])
 
 	// Nil idValidator safely disables leaf fast-path detection.
 	origValidator := fos.idValidator
 	fos.idValidator = nil
-	allLeafNil, _ := fos.detectAllLeafNodeBatch(leafIDs[:2], NewDependencyGraph(), sysLogger)
+	allLeafNil, leafKindsNil := fos.detectAllLeafNodeBatch(leafIDs[:2], NewDependencyGraph(), sysLogger)
 	fos.idValidator = origValidator
 	assert.False(t, allLeafNil)
+	assert.Empty(t, leafKindsNil)
 
 	// Closed storage returns ErrStorageClosed immediately.
 	fos.closed.Store(true)

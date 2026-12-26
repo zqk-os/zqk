@@ -65,6 +65,13 @@ func TestEncodeAndValidateDraftManifest_RoundTripValidationFailure(t *testing.T)
 	}
 }
 
+func newMinimalSwarmPackDir(t *testing.T) string {
+	t.Helper()
+	packDir := t.TempDir()
+	writeMinimalValidSwarmPack(t, packDir)
+	return packDir
+}
+
 func TestComputePackDigest_ManifestSymlinkAndWalkBoundaries(t *testing.T) {
 	t.Parallel()
 
@@ -82,8 +89,7 @@ func TestComputePackDigest_ManifestSymlinkAndWalkBoundaries(t *testing.T) {
 
 	t.Run("dangling_symlink_fails_digest", func(t *testing.T) {
 		t.Parallel()
-		packDir := t.TempDir()
-		writeMinimalValidSwarmPack(t, packDir)
+		packDir := newMinimalSwarmPackDir(t)
 		if err := fileutil.Symlink("nonexistent-target.txt", filepath.Join(packDir, "dangling.txt")); err != nil {
 			t.Fatalf("create dangling symlink: %v", err)
 		}
@@ -95,8 +101,7 @@ func TestComputePackDigest_ManifestSymlinkAndWalkBoundaries(t *testing.T) {
 
 	t.Run("symlink_to_internal_directory_fails_read", func(t *testing.T) {
 		t.Parallel()
-		packDir := t.TempDir()
-		writeMinimalValidSwarmPack(t, packDir)
+		packDir := newMinimalSwarmPackDir(t)
 		subDir := filepath.Join(packDir, "nested")
 		if err := fileutil.MkdirAll(subDir, paths.DirPerm755); err != nil {
 			t.Fatalf("mkdir nested: %v", err)
@@ -121,8 +126,7 @@ func TestSealAndVerifyPack_DigestErrorBoundaries(t *testing.T) {
 
 	t.Run("seal_fails_when_digest_fails", func(t *testing.T) {
 		t.Parallel()
-		packDir := t.TempDir()
-		writeMinimalValidSwarmPack(t, packDir)
+		packDir := newMinimalSwarmPackDir(t)
 		if err := fileutil.Symlink("missing-target", filepath.Join(packDir, "broken-link")); err != nil {
 			t.Fatalf("create broken symlink: %v", err)
 		}
@@ -134,8 +138,7 @@ func TestSealAndVerifyPack_DigestErrorBoundaries(t *testing.T) {
 
 	t.Run("verify_fails_when_digest_fails", func(t *testing.T) {
 		t.Parallel()
-		packDir := t.TempDir()
-		writeMinimalValidSwarmPack(t, packDir)
+		packDir := newMinimalSwarmPackDir(t)
 		if _, sealErr := SealPack(packDir, priv, "signer-boundary"); sealErr != nil {
 			t.Fatalf("SealPack: %v", sealErr)
 		}

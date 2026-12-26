@@ -163,7 +163,9 @@ func TestHostService_ResolveBinaryAndRoleSymlinkFallbacks(t *testing.T) {
 	extBin := createAdversarialExecutable(t, workDir, "standalone-bin")
 	require.NoError(t, fileutil.Chdir(workDir))
 	t.Cleanup(func() {
-		_ = fileutil.Chdir(origCwd)
+		if chdirErr := fileutil.Chdir(origCwd); chdirErr != nil {
+			t.Errorf("restore cwd %q: %v", origCwd, chdirErr)
+		}
 	})
 
 	linkPath, relErr := EnsureServiceRoleSymlink("rel-proj-single", "sched", extBin)

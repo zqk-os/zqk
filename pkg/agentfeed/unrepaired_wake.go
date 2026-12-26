@@ -8,6 +8,8 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // UnrepairedWakeReason classifies why a peer wake did not succeed after feed append.
@@ -29,6 +31,12 @@ var desktopNotifyMu sync.Mutex
 //
 // session last_activity lease lives in pkg/mcp (TouchSessionLastActivity).
 func AlertUnrepairedWake(eventID, detail string, reason UnrepairedWakeReason) string {
+	return AlertUnrepairedWakeForProject(zqkenv.ProjectRoot().Get(), eventID, detail, reason)
+}
+
+// AlertUnrepairedWakeForProject records an unrepaired wake and names the kernel
+// that emitted the desktop notification.
+func AlertUnrepairedWakeForProject(projectRoot, eventID, detail string, reason UnrepairedWakeReason) string {
 	detail = strings.TrimSpace(detail)
 	eventID = strings.TrimSpace(eventID)
 	title := "ZQK peer wake unrepaired"
@@ -36,6 +44,7 @@ func AlertUnrepairedWake(eventID, detail string, reason UnrepairedWakeReason) st
 	if detail != "" {
 		body = body + " — " + truncateRunes(detail, 180)
 	}
+	title, body = hostservice.QualifyNotificationText(projectRoot, title, body)
 	desktopNotifyMu.Lock()
 	fn := desktopNotifyFn
 	desktopNotifyMu.Unlock()
