@@ -17,6 +17,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -239,6 +241,7 @@ func TestWave8_DarwinCASVisibility_WaitPollAndFingerprint(t *testing.T) {
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(fpDir, "ignore.txt"), []byte("x")))
 	deepDir := filepath.Join(fpDir, "a", "b", "c", "d")
 	require.NoError(t, fileutil.EnsureDir(deepDir))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(fpDir, "a", "b", "c", "too_deep_file.yaml"), []byte("a: 1\n")))
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(deepDir, "too_deep.yaml"), []byte("a: 1\n")))
 
 	fp, err := DarwinKindDirYAMLFingerprintForTest(fpDir)
@@ -337,15 +340,39 @@ func TestWave8_DarwinCASVisibility_BlockedAndMissingBlobErrors(t *testing.T) {
 	missIdx, err := json.Marshal(map[string]any{"version": "1.0", "mappings": map[string]string{"GOAL-M": "missinghash"}})
 	require.NoError(t, err)
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(kindDirMissBlob, fmt.Sprintf(".%s.index", objects.KindGoal)), missIdx))
+	// Register pending visibility so GetFilePathForID does not drop GOAL-M as a ghost mapping
+	// before the next poll iteration (fast index-queue flushes on Linux otherwise empty the index
+	// and cause darwinWaitCASKindVisible to return nil).
+	pendingCache := caspkg.GetCASPendingVisibilityCache(rootMissingBlob)
+	require.NoError(t, pendingCache.PublishPending("GOAL-M", objects.KindGoal, "missinghash", ""))
+	t.Cleanup(func() {
+		assert.NoError(t, pendingCache.EvictPending("GOAL-M"))
+	})
 	shortMissCtx, shortMissCancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer shortMissCancel()
 	require.Error(t, DarwinWaitCASKindVisibleForTest(shortMissCtx, rootMissingBlob, objects.KindGoal, time.Now().Add(time.Second)))
+	require.Error(t, DarwinWaitCASKindVisibleForTest(ctx, rootMissingBlob, objects.KindGoal, time.Now().Add(20*time.Millisecond)))
 	postErr := PostFlushDarwinCASVisibilityIfNeededForTest(shortMissCtx, rootMissingBlob, []string{objects.KindGoal})
 	if runtime.GOOS == "darwin" {
 		require.Error(t, postErr)
 	} else {
 		require.NoError(t, postErr)
 	}
+
+	// Empty in-memory CAS view while on-disk index has mappings exercises disk-probe retry & cancel.
+	rootMismatch := t.TempDir()
+	kindDirMismatch := datacell.CellCASPrimaryDir(rootMismatch, dirName)
+	require.NoError(t, fileutil.EnsureDir(kindDirMismatch))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(kindDirMismatch, fmt.Sprintf(".%s.index", objects.KindGoal)), missIdx))
+	emptyCASDir := t.TempDir()
+	SetWave6CASStoreProvider(func(_, k string, wq ...filecas.IndexWriteQueue) *filecas.ContentAddressableStorage {
+		return defaultWave6CASStoreProvider(emptyCASDir, k, wq...)
+	})
+	t.Cleanup(func() { SetWave6CASStoreProvider(nil) })
+	mismatchCtx, mismatchCancel := context.WithTimeout(ctx, 15*time.Millisecond)
+	defer mismatchCancel()
+	require.Error(t, DarwinWaitCASKindVisibleForTest(mismatchCtx, rootMismatch, objects.KindGoal, time.Now().Add(time.Second)))
+	SetWave6CASStoreProvider(nil)
 }
 
 func newWave8HybridFixture(t *testing.T) (context.Context, *SecurityContext, *wave8HybridStub, *wave8HybridStub, *HybridObjectStorage) {
@@ -511,8 +538,8 @@ func TestWave8_GraphListAndQuery_FiltersGroupingVectorAndCypher(t *testing.T) {
 			lastQuery = q
 			return &provider.QueryResult{
 				Rows: []map[string]any{
-					{"n": &provider.Node{ID: "GOAL-1", Labels: []string{"Goal"}, Properties: map[string]any{objects.FieldKeyKind: objects.KindGoal, objects.FieldKeyStatus: "active"}}},
-					{"other": &provider.Node{ID: "GOAL-2", Labels: []string{"Goal"}, Properties: map[string]any{objects.FieldKeyKind: objects.KindGoal, objects.FieldKeyStatus: "draft"}}},
+					{"n": &provider.Node{ID: "GOAL-1", Labels: []string{"Goal"}, Properties: map[string]any{objects.FieldKeyKind: objects.KindGoal, objects.FieldKeyStatus: objects.ObjectStatusActive}}},
+					{"other": &provider.Node{ID: "GOAL-2", Labels: []string{"Goal"}, Properties: map[string]any{objects.FieldKeyKind: objects.KindGoal, objects.FieldKeyStatus: objects.ObjectStatusConceptual}}},
 					{"no_node": "ignored"},
 				},
 			}, nil

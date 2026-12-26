@@ -182,7 +182,7 @@ func TestWave8UpdatePersist_WriteBehindPathsAndErrors(t *testing.T) {
 	require.NoError(t, env.fos.persistFileObjectUpdate(skipPrep))
 	BuildPathAliasCacheForProject(env.root)
 	streamDirectPrep := newWave8UpdatePrep(WithSkipWriteBehind(ctx), env.secCtx, "AUD-W8-DIRECT-1", objects.KindAuditEvent, map[string]any{
-		objects.FieldKeyID: "AUD-W8-DIRECT-1", objects.FieldKeyKind: objects.KindAuditEvent, objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyID: "AUD-W8-DIRECT-1", objects.FieldKeyKind: objects.KindAuditEvent, objects.FieldKeyStatus: objects.ObjectStatusCompleted,
 	})
 	require.NoError(t, env.fos.persistFileObjectUpdate(streamDirectPrep))
 	require.NotNil(t, attachWave2WALAndBuffer(t, env.fos, env.root, false))
@@ -193,7 +193,7 @@ func TestWave8UpdatePersist_WriteBehindPathsAndErrors(t *testing.T) {
 	assert.Error(t, err)
 
 	streamPrep := newWave8UpdatePrep(ctx, env.secCtx, "AUD-W8-WB-1", objects.KindAuditEvent, map[string]any{
-		objects.FieldKeyID: "AUD-W8-WB-1", objects.FieldKeyKind: objects.KindAuditEvent, objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyID: "AUD-W8-WB-1", objects.FieldKeyKind: objects.KindAuditEvent, objects.FieldKeyStatus: objects.ObjectStatusCompleted,
 	})
 	require.NoError(t, env.fos.persistFileObjectUpdate(streamPrep))
 
