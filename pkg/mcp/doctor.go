@@ -265,7 +265,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
 	}
 
 	// 1. Config shape validation.
-	configPath := doctorConfigPathForHost(projectRoot, host)
+	configPath := resolveDoctorConfigPath(projectRoot, homeDir, host)
 	report.ConfigPath = configPath
 	serverKey, serverCfg, configChecks, configValid := validateDoctorConfigShape(projectRoot, host, configPath)
 	report.ServerKey = serverKey
@@ -408,6 +408,21 @@ func resolveDoctorHost(projectRoot, explicitHost string) string {
 	return nodesovereignty.HostClaudeCode
 }
 
+func resolveDoctorConfigPath(projectRoot, homeDir, host string) string {
+	if host == nodesovereignty.HostAntigravity && strings.TrimSpace(homeDir) != "" {
+		cleanHome := filepath.Clean(homeDir)
+		for _, candidate := range []string{
+			filepath.Join(cleanHome, ".gemini", "config", "mcp_config.json"),
+			filepath.Join(cleanHome, ".gemini", "antigravity", "mcp_config.json"),
+		} {
+			if fileutil.IsRegularFile(candidate) {
+				return candidate
+			}
+		}
+	}
+	return doctorConfigPathForHost(projectRoot, host)
+}
+
 func doctorConfigPathForHost(projectRoot, host string) string {
 	switch host {
 	case nodesovereignty.HostClaudeCode:
@@ -436,6 +451,25 @@ func doctorClientNameForHost(host string) string {
 	default:
 		return "mcp-doctor"
 	}
+}
+
+func findDoctorServerEntryForProject(servers map[string]mcpServerConfig, exeName, projectRoot string) (string, mcpServerConfig) {
+	if trimmedRoot := strings.TrimSpace(projectRoot); trimmedRoot != "" {
+		projectKey := exeName + "-" + filepath.Base(filepath.Clean(trimmedRoot))
+		if e, exists := servers[projectKey]; exists {
+			return projectKey, e
+		}
+		prefix := exeName + "-"
+		for _, k := range slices.Sorted(maps.Keys(servers)) {
+			if k != exeName && !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			if pin := extractServerConfigProjectPin(servers[k]); pin != "" && sameProjectRootPath(pin, trimmedRoot) {
+				return k, servers[k]
+			}
+		}
+	}
+	return findDoctorServerEntry(servers, exeName)
 }
 
 func findDoctorServerEntry(servers map[string]mcpServerConfig, exeName string) (string, mcpServerConfig) {
@@ -556,17 +590,21 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	exeName := brand.ExecutableName()
-	serverKey, entry := findDoctorServerEntry(parsed.MCPServers, exeName)
+	serverKey, entry := findDoctorServerEntryForProject(parsed.MCPServers, exeName, projectRoot)
 	if serverKey == "" {
 		addCheck("config_server_entry", doctorStatusFail, fmt.Sprintf("no %q server entry found in mcpServers", exeName))
 		return "", nil, checks, false
 	}
 	addCheck("config_server_entry", doctorStatusPass, fmt.Sprintf("found server key %q", serverKey))
 
-	if entry.Type != mcpTransportStdio {
-		addCheck("config_type", doctorStatusFail, fmt.Sprintf("expected type=%q, got %q", mcpTransportStdio, entry.Type))
-	} else {
+	implicitStdioAllowed := host == nodesovereignty.HostAntigravity && filepath.Base(configPath) == "mcp_config.json"
+	switch {
+	case entry.Type == mcpTransportStdio:
 		addCheck("config_type", doctorStatusPass, "type=stdio")
+	case implicitStdioAllowed && strings.TrimSpace(entry.Type) == "":
+		addCheck("config_type", doctorStatusPass, "type=stdio (implicit)")
+	default:
+		addCheck("config_type", doctorStatusFail, fmt.Sprintf("expected type=%q, got %q", mcpTransportStdio, entry.Type))
 	}
 
 	portable := IsPortableProjectMCPJSON(configPath) && IsPortableMCPServeCommand(entry.Command, entry.Args)
@@ -1044,6 +1082,7 @@ func collectGlobalConfigSnapshotTargets(homeDir string) map[string]string {
 		}
 	}
 	targets["Antigravity (Global)"] = filepath.Join(cleanHome, ".gemini", "antigravity", "mcp_config.json")
+	targets["Gemini (Global)"] = filepath.Join(cleanHome, ".gemini", "config", "mcp_config.json")
 	targets["Windsurf (Global)"] = filepath.Join(cleanHome, ".codeium", "windsurf", "mcp_config.json")
 	return targets
 }

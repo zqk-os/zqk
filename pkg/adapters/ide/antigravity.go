@@ -3,6 +3,8 @@ package ide
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // AntigravityAdapter implements Adapter for Google Antigravity / Gemini.
@@ -20,7 +22,22 @@ func (a *AntigravityAdapter) WorkspaceConfig(projectRoot string) (string, string
 }
 
 func (a *AntigravityAdapter) GlobalConfigs(homeDir string) map[string]string {
-	return nil
+	if homeDir == "" {
+		return nil
+	}
+	out := make(map[string]string)
+	cliCfg := filepath.Join(homeDir, ".gemini", "config", "mcp_config.json")
+	if fileutil.Exists(cliCfg) || fileutil.Exists(filepath.Dir(cliCfg)) {
+		out["Gemini (Global)"] = cliCfg
+	}
+	agyCfg := filepath.Join(homeDir, ".gemini", "antigravity", "mcp_config.json")
+	if fileutil.Exists(agyCfg) {
+		out["Antigravity (Global)"] = agyCfg
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (a *AntigravityAdapter) SearchDirs(homeDir, goos, appData string) []string {

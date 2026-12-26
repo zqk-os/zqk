@@ -110,9 +110,6 @@ func collectPruneTargets(opts PruneOptions, homeDir string) map[string]string {
 		for label, p := range collectGlobalConfigSnapshotTargets(homeDir) {
 			targets[label] = p
 		}
-		if cleanHome := filepath.Clean(strings.TrimSpace(homeDir)); cleanHome != "" && cleanHome != "." {
-			targets["Gemini (Global)"] = filepath.Join(cleanHome, ".gemini", "config", "mcp_config.json")
-		}
 		return targets
 	}
 

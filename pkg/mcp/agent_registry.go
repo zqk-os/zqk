@@ -37,6 +37,11 @@ var exactHumanClientAllowlist = map[string]struct{}{
 	"claude-desktop":     {},
 	"claude":             {},
 	"antigravity":        {},
+	"antigravity-cli":    {},
+	"antigravity_cli":    {},
+	"antigravity-ide":    {},
+	"agy":                {},
+	"agy-cli":            {},
 	"vscode":             {},
 	"visual studio code": {},
 	"ide":                {},
@@ -49,6 +54,7 @@ var exactHumanClientAllowlist = map[string]struct{}{
 	"roo":                {},
 	"aider":              {},
 	"codex":              {},
+	"gemini":             {},
 	"gemini-cli":         {},
 	"code":               {},
 	"neovim":             {},
@@ -209,27 +215,24 @@ func readTrimmedTokenFile(path string) string {
 	return strings.TrimSpace(string(raw))
 }
 
-// ReadLoopbackDaemonToken reads the project's loopback daemon token (.zqk/mcp/daemon.token,
-// falling back to .zqk/mcp/stdio.token) if present.
-func ReadLoopbackDaemonToken(projectRoot string) string {
+func readFirstProjectToken(projectRoot string, filenames ...string) string {
 	trimmedRoot := strings.TrimSpace(projectRoot)
 	if trimmedRoot == emptyValue {
 		return ""
 	}
 	mcpDir := filepath.Dir(paths.MCPConfigPath(trimmedRoot))
-	if tok := readTrimmedTokenFile(filepath.Join(mcpDir, daemonTokenFilename)); tok != emptyValue {
-		return tok
+	for _, name := range filenames {
+		if tok := readTrimmedTokenFile(filepath.Join(mcpDir, name)); tok != emptyValue {
+			return tok
+		}
 	}
-	return readTrimmedTokenFile(filepath.Join(mcpDir, stdioTokenFilename))
+	return ""
 }
 
-// EnsureLoopbackDaemonToken returns an existing daemon loopback token for projectRoot
-// or generates a fresh 256-bit secret (persisting to .zqk/mcp/daemon.token with 0600 perms
-// when .zqk already exists on disk).
-func EnsureLoopbackDaemonToken(projectRoot string) (string, error) {
+func ensureProjectTokenFile(projectRoot, filename string, readExisting func(string) string, failOnMkdir bool) (string, error) {
 	trimmedRoot := strings.TrimSpace(projectRoot)
 	if trimmedRoot != emptyValue {
-		if existing := ReadLoopbackDaemonToken(trimmedRoot); existing != emptyValue {
+		if existing := readExisting(trimmedRoot); existing != emptyValue {
 			return existing, nil
 		}
 	}
@@ -239,14 +242,43 @@ func EnsureLoopbackDaemonToken(projectRoot string) (string, error) {
 	}
 	if trimmedRoot != emptyValue && fileutil.Exists(paths.ProjectDataDirPath(trimmedRoot)) {
 		mcpDir := filepath.Dir(paths.MCPConfigPath(trimmedRoot))
-		if mkErr := fileutil.MkdirAll(mcpDir, paths.DirPerm700); mkErr == nil {
-			tokenPath := filepath.Join(mcpDir, daemonTokenFilename)
-			if wErr := fileutil.WriteFile(tokenPath, []byte(tok+"\n"), paths.FilePerm600); wErr != nil {
-				return "", wErr
+		if mkErr := fileutil.MkdirAll(mcpDir, paths.DirPerm700); mkErr != nil {
+			if failOnMkdir {
+				return "", mkErr
 			}
+			return tok, nil
+		}
+		tokenPath := filepath.Join(mcpDir, filename)
+		if wErr := fileutil.WriteFile(tokenPath, []byte(tok+"\n"), paths.FilePerm600); wErr != nil {
+			return "", wErr
 		}
 	}
 	return tok, nil
+}
+
+// ReadStdioToken reads the project's local stdio trust token (.zqk/mcp/stdio.token) if present.
+func ReadStdioToken(projectRoot string) string {
+	return readFirstProjectToken(projectRoot, stdioTokenFilename)
+}
+
+// EnsureStdioToken returns an existing local stdio trust token for projectRoot
+// or generates a fresh 256-bit secret (persisting to .zqk/mcp/stdio.token with 0600 perms
+// when .zqk already exists on disk).
+func EnsureStdioToken(projectRoot string) (string, error) {
+	return ensureProjectTokenFile(projectRoot, stdioTokenFilename, ReadStdioToken, true)
+}
+
+// ReadLoopbackDaemonToken reads the project's loopback daemon token (.zqk/mcp/daemon.token,
+// falling back to .zqk/mcp/stdio.token) if present.
+func ReadLoopbackDaemonToken(projectRoot string) string {
+	return readFirstProjectToken(projectRoot, daemonTokenFilename, stdioTokenFilename)
+}
+
+// EnsureLoopbackDaemonToken returns an existing daemon loopback token for projectRoot
+// or generates a fresh 256-bit secret (persisting to .zqk/mcp/daemon.token with 0600 perms
+// when .zqk already exists on disk).
+func EnsureLoopbackDaemonToken(projectRoot string) (string, error) {
+	return ensureProjectTokenFile(projectRoot, daemonTokenFilename, ReadLoopbackDaemonToken, false)
 }
 
 func (s *Server) ensureLoopbackToken() string {

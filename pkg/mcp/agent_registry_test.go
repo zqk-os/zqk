@@ -2,12 +2,16 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -671,6 +675,174 @@ func TestIsTrustedLoopbackAdapterExactMatchOnly(t *testing.T) {
 		p.ClientInfo.Name = name
 		if _, _, err := s.handleAuthenticationFlow(context.Background(), name, map[string]any{"name": name}, p); err == nil {
 			t.Fatalf("%q without daemon_token must fail closed in multiClient mode", name)
+		}
+	}
+}
+
+// TestAntigravityCLIStdioAuth_ThreeFoldProof verifies TDE-1798289897147663000-e9b4bcbf:
+//  1. Static Floor: exact allowlist accepts Antigravity CLI aliases (antigravity-cli, agy, etc.)
+//     and EnsureStdioToken creates/reuses 0600 .zqk/mcp/stdio.token.
+//  2. Operational Dynamic Proof: local stdio initialize succeeds for Antigravity CLI client names
+//     and for unknown client names presenting a valid ZQK_MCP_STDIO_TOKEN.
+//  3. Negative Adversarial Boundary: spoofed/substring client names, wrong stdio tokens, and
+//     loopback/TCP multiClient sessions remain strictly fail-closed.
+func TestAntigravityCLIStdioAuth_ThreeFoldProof(t *testing.T) {
+	t.Run("static_floor_allowlist_and_stdio_token", verifyAntigravityAllowlistAndToken)
+	t.Run("operational_dynamic_stdio_initialize", verifyAntigravityStdioInitialize)
+	t.Run("negative_adversarial_spoof_and_loopback_fail_closed", verifyAntigravityNegativeBoundaries)
+}
+
+func verifyAntigravityAllowlistAndToken(t *testing.T) {
+	for _, name := range []string{
+		"antigravity", "antigravity-cli", "antigravity_cli", "antigravity-ide",
+		"Antigravity-CLI", "agy", "AGY", "agy-cli", "gemini", "gemini-cli",
+	} {
+		if !isHumanClient(name, "") {
+			t.Fatalf("expected exact Antigravity/Gemini client %q to be allowlisted", name)
+		}
+		if !isTrustedStdioClient(name, "", nil) {
+			t.Fatalf("expected exact Antigravity/Gemini client %q to be trusted on local stdio", name)
+		}
+	}
+
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(paths.ProjectDataDirPath(root)); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	tok1, err := EnsureStdioToken(root)
+	if err != nil {
+		t.Fatalf("EnsureStdioToken first call: %v", err)
+	}
+	if len(tok1) != loopbackTokenBytes*2 {
+		t.Fatalf("expected %d-char hex stdio token, got %d (%q)", loopbackTokenBytes*2, len(tok1), tok1)
+	}
+	if got := ReadStdioToken(root); got != tok1 {
+		t.Fatalf("ReadStdioToken = %q, want %q", got, tok1)
+	}
+	tok2, err := EnsureStdioToken(root)
+	if err != nil {
+		t.Fatalf("EnsureStdioToken repeat call: %v", err)
+	}
+	if tok2 != tok1 {
+		t.Fatalf("EnsureStdioToken must be idempotent: %q != %q", tok2, tok1)
+	}
+	if runtime.GOOS != "windows" {
+		tokPath := filepath.Join(filepath.Dir(paths.MCPConfigPath(root)), stdioTokenFilename)
+		st, statErr := fileutil.Stat(tokPath)
+		if statErr != nil {
+			t.Fatalf("stat stdio.token: %v", statErr)
+		}
+		if st.Mode().Perm() != paths.FilePerm600 {
+			t.Fatalf("stdio.token mode = %o, want %o", st.Mode().Perm(), paths.FilePerm600)
+		}
+	}
+}
+
+func verifyAntigravityStdioInitialize(t *testing.T) {
+	t.Setenv(zqkenv.MCPAccountID().Name(), "")
+	t.Setenv(zqkenv.MCPStdioToken().Name(), "")
+
+	for _, clientName := range []string{"antigravity-cli", "agy", "antigravity-ide"} {
+		s := NewServer()
+		params, err := json.Marshal(map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": clientName, "version": "1.0.0"},
+		})
+		if err != nil {
+			t.Fatalf("marshal init params: %v", err)
+		}
+		res, initErr := s.handleInitialize(context.Background(), "initialize", params)
+		if initErr != nil {
+			t.Fatalf("stdio initialize for %q failed: %v", clientName, initErr)
+		}
+		initRes, ok := res.(InitializeResult)
+		if !ok {
+			t.Fatalf("unexpected initialize result type %T", res)
+		}
+		if _, hasElicit := initRes.Capabilities["elicitation"]; hasElicit {
+			t.Fatalf("human client %q must not advertise elicitation gate", clientName)
+		}
+		if sec := s.GetSecurityContext(); sec == nil || sec.AccountID != SystemAccountID {
+			t.Fatalf("expected %s security context for %q, got %+v", SystemAccountID, clientName, sec)
+		}
+	}
+
+	// Unknown client name succeeds on local stdio when presenting a valid ZQK_MCP_STDIO_TOKEN.
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(paths.ProjectDataDirPath(root)); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	tok, err := EnsureStdioToken(root)
+	if err != nil {
+		t.Fatalf("EnsureStdioToken: %v", err)
+	}
+	t.Setenv(zqkenv.MCPStdioToken().Name(), tok)
+	s := NewServer()
+	s.SetProjectRoot(root)
+	params, err := json.Marshal(map[string]any{
+		"protocolVersion": "2024-11-05",
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "custom-unlisted-host", "version": "1.0.0"},
+	})
+	if err != nil {
+		t.Fatalf("marshal init params: %v", err)
+	}
+	if _, initErr := s.handleInitialize(context.Background(), "initialize", params); initErr != nil {
+		t.Fatalf("stdio initialize with valid ZQK_MCP_STDIO_TOKEN failed: %v", initErr)
+	}
+}
+
+func verifyAntigravityNegativeBoundaries(t *testing.T) {
+	t.Setenv(zqkenv.MCPAccountID().Name(), "")
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(paths.ProjectDataDirPath(root)); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	tok, err := EnsureStdioToken(root)
+	if err != nil {
+		t.Fatalf("EnsureStdioToken: %v", err)
+	}
+	t.Setenv(zqkenv.MCPStdioToken().Name(), "wrong-token-value")
+
+	for _, spoof := range []string{"evil-antigravity-cli", "my-agy-bot", "antigravity-spoof", "gemini-bot", "unknown-client"} {
+		if isHumanClient(spoof, "") {
+			t.Fatalf("substring spoof %q must not match exactHumanClientAllowlist", spoof)
+		}
+		s := NewServer()
+		s.SetProjectRoot(root)
+		params, mErr := json.Marshal(map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": spoof, "version": "1.0.0"},
+		})
+		if mErr != nil {
+			t.Fatalf("marshal spoof params: %v", mErr)
+		}
+		_, initErr := s.handleInitialize(context.Background(), "initialize", params)
+		if initErr == nil {
+			t.Fatalf("spoof client %q with wrong token must fail closed", spoof)
+		}
+		var elicitErr *ElicitationError
+		if !errors.As(initErr, &elicitErr) || !strings.Contains(initErr.Error(), "Authentication required") {
+			t.Fatalf("spoof client %q expected Authentication required elicitation, got %v", spoof, initErr)
+		}
+	}
+
+	// Loopback/TCP multiClient mode MUST remain strictly fail-closed for Antigravity CLI names
+	// even when stdio_token is present (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001).
+	t.Setenv(zqkenv.MCPStdioToken().Name(), tok)
+	tcpSrv := NewServer()
+	tcpSrv.SetProjectRoot(root)
+	tcpSrv.multiClient.Store(true)
+	for _, name := range []string{"antigravity", "antigravity-cli", "agy", "gemini-cli"} {
+		if isTrustedLoopbackAdapter(name, name) {
+			t.Fatalf("Antigravity/Gemini client %q must never bypass loopback adapter allowlist", name)
+		}
+		p := InitializeParams{Capabilities: map[string]any{clientInfoStdioTok: tok}}
+		p.ClientInfo.Name = name
+		if _, _, authErr := tcpSrv.handleAuthenticationFlow(context.Background(), name, map[string]any{"name": name}, p); authErr == nil {
+			t.Fatalf("multiClient TCP auth must reject %q without credentials/mTLS", name)
 		}
 	}
 }

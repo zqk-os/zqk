@@ -502,3 +502,88 @@ func TestInstallProjectForVendors_DryRunAndForeignSkip_2700(t *testing.T) {
 	assert.False(t, fileutil.Exists(filepath.Join(projectDir, ".aider.conf.yml")))
 	assert.False(t, fileutil.Exists(filepath.Join(projectDir, ".zed", "settings.json")))
 }
+
+func TestInstallToIDE_AntigravityCLIGlobalConfig_ThreeFoldProof(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	projectRoot := t.TempDir()
+	otherRoot := t.TempDir()
+	require.NoError(t, fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProjectDataDir)))
+
+	geminiCfg := filepath.Join(fakeHome, ".gemini", "config", "mcp_config.json")
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(geminiCfg)))
+
+	initialDoc := map[string]any{
+		"theme": "dark",
+		"mcpServers": map[string]any{
+			"github-mcp": map[string]any{
+				"url":         "https://example.test/mcp",
+				"alwaysAllow": []string{"read_file"},
+			},
+			"zqk-other-project": map[string]any{
+				"command": "/other/bin/zqk",
+				"args":    []string{"mcp", "serve"},
+				"env":     map[string]string{zqkenv.ProjectRoot().Name(): otherRoot},
+			},
+		},
+	}
+	rawInit, err := json.MarshalIndent(initialDoc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteStandardFile(geminiCfg, rawInit))
+
+	logger := logging.GetLoggerFromProfile("")
+	fakeExec := filepath.Join(projectRoot, "bin", "zqk")
+	require.NoError(t, mcp.InstallToIDE("Gemini (Global)", geminiCfg, fakeExec, projectRoot, logger))
+
+	firstBytes, err := fileutil.ReadFile(geminiCfg)
+	require.NoError(t, err)
+
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(firstBytes, &parsed))
+	assert.Equal(t, "dark", parsed["theme"], "top-level fields must be preserved")
+
+	servers, ok := parsed["mcpServers"].(map[string]any)
+	require.True(t, ok)
+	// Foreign server fields (url, alwaysAllow) must remain lossless.
+	gh, ok := servers["github-mcp"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "https://example.test/mcp", gh["url"])
+	assert.NotEmpty(t, gh["alwaysAllow"])
+	assert.Contains(t, servers, "zqk-other-project", "other project entry must be preserved")
+
+	serverKey := "zqk-" + filepath.Base(projectRoot)
+	entry, ok := servers[serverKey].(map[string]any)
+	require.True(t, ok, "expected server key %q in ~/.gemini/config/mcp_config.json", serverKey)
+	envMap, ok := entry["env"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, projectRoot, envMap[zqkenv.ProjectRoot().Name()])
+	assert.Equal(t, "1", envMap[zqkenv.Managed().Name()])
+
+	expectedTok := mcp.ReadStdioToken(projectRoot)
+	require.NotEmpty(t, expectedTok, "InstallToIDE must persist .zqk/mcp/stdio.token")
+	assert.Equal(t, expectedTok, envMap[zqkenv.MCPStdioToken().Name()], "ZQK_MCP_STDIO_TOKEN must match .zqk/mcp/stdio.token")
+
+	// Idempotent re-run produces identical output and keeps the same token.
+	require.NoError(t, mcp.InstallToIDE("Gemini (Global)", geminiCfg, fakeExec, projectRoot, logger))
+	secondBytes, err := fileutil.ReadFile(geminiCfg)
+	require.NoError(t, err)
+	assert.Equal(t, string(firstBytes), string(secondBytes))
+
+	// Negative boundary: foreign pin on same server key must not be overwritten.
+	conflictDoc := map[string]any{
+		"mcpServers": map[string]any{
+			serverKey: map[string]any{
+				"command": "/foreign/bin/zqk",
+				"args":    []string{"mcp", "serve"},
+				"env":     map[string]string{zqkenv.ProjectRoot().Name(): otherRoot},
+			},
+		},
+	}
+	conflictBytes, err := json.MarshalIndent(conflictDoc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteStandardFile(geminiCfg, conflictBytes))
+	require.NoError(t, mcp.InstallToIDE("Gemini (Global)", geminiCfg, fakeExec, projectRoot, logger))
+	afterConflict, err := fileutil.ReadFile(geminiCfg)
+	require.NoError(t, err)
+	assert.Equal(t, string(conflictBytes), string(afterConflict), "must not overwrite entry pinned to a foreign root")
+}
