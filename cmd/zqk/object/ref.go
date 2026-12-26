@@ -360,17 +360,18 @@ func applyDirectRefTarget(cmd *cobra.Command, proc *cli.Processor, source refSou
 }
 
 func validateRelatedObjectRef(cmd *cobra.Command, proc *cli.Processor, sourceID string, sourceObj, updates map[string]any, targetID string, targetObj map[string]any) error {
+	if sourceID != "" && sourceID == targetID {
+		return cli.Guard(cmd).Err(errfmt.Errorf("cannot reference self (%s)", sourceID)).Return()
+	}
 	if typedField := findInTypedRefFields(sourceObj, updates, targetID); typedField != "" {
 		return cli.Guard(cmd).Err(errfmt.Errorf("association denied: target %s is already referenced in typed field '%s'; redundant reference in related_object_refs prohibited", targetID, typedField)).Return()
 	}
-	if targetRelated, ok := targetObj[objects.FieldKeyRelatedObjectRefs].([]any); ok {
-		for _, r := range targetRelated {
-			if rs, ok := r.(string); ok && rs == sourceID {
-				return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: target %s already references %s in related_object_refs; bidirectional cycle prohibited", targetID, sourceID)).Return()
-			}
+	for _, rs := range getRefSlice(targetObj, nil, objects.FieldKeyRelatedObjectRefs) {
+		if sourceID != "" && refIDFromRef(rs) == sourceID {
+			return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: target %s already references %s in related_object_refs; bidirectional cycle prohibited", targetID, sourceID)).Return()
 		}
 	}
-	if hasTransitiveCycle(proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, sourceID, 5) {
+	if sourceID != "" && hasTransitiveCycle(proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, sourceID, 5) {
 		return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: adding %s to %s.related_object_refs creates a cycle across transitive links", targetID, sourceID)).Return()
 	}
 	return nil
@@ -976,11 +977,10 @@ func hasTransitiveCycle(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 			if err != nil {
 				continue
 			}
-			if related, ok := obj[objects.FieldKeyRelatedObjectRefs].([]any); ok {
-				for _, r := range related {
-					if rs, ok := r.(string); ok && !visited[rs] {
-						queue = append(queue, rs)
-					}
+			for _, rs := range getRefSlice(obj, nil, objects.FieldKeyRelatedObjectRefs) {
+				nextID := refIDFromRef(rs)
+				if nextID != "" && !visited[nextID] {
+					queue = append(queue, nextID)
 				}
 			}
 		}

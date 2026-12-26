@@ -165,7 +165,7 @@ func wave5FinalizeAndOutputValidationResults(vpc *ValidationProgressContext, res
 		if _, hygieneErr := resourcehygiene.ExecuteHygiene(projectRoot, resourcehygiene.DefaultHygieneOptions()); hygieneErr != nil {
 			logging.Fluent(vpc.Logger).Debug("Resource hygiene during validation completion failed").WithError(hygieneErr).Log()
 		}
-		wave5MaybeSubmitAutoFixBatch(vpc, projectRoot, results)
+		wave5MaybeSubmitAutoFixBatch(vpc, projectRoot, filterResultsByTierIfNeeded(vpc.Cmd, results))
 	}
 	results = filterResultsByTierIfNeeded(vpc.Cmd, results)
 	return outputResults(vpc.Cmd, vpc.Ctx, results, nil, staleCASPtr, runIssues)

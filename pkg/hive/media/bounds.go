@@ -28,6 +28,14 @@ const (
 	defaultMediaRetryBackoff  = 2 * time.Second
 )
 
+var (
+	mediaNewSpecBuilder   = specbuilder.NewBuilder
+	mediaAbsPath          = filepath.Abs
+	mediaCreateConcatFile = func(listPath string) (io.WriteCloser, error) {
+		return fileutil.Create(listPath)
+	}
+)
+
 func readBoundedErrorBody(r io.Reader) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r, maxMediaErrorBodyBytes))
 }
@@ -67,7 +75,7 @@ func buildMediaSpecClient(name, baseURL string) (specbuilder.APIClient, error) {
 			Backoff:    defaultMediaRetryBackoff,
 		},
 	}
-	client, err := specbuilder.NewBuilder().
+	client, err := mediaNewSpecBuilder().
 		WithSpec(spec).
 		WithTelemetry(true).
 		WithResiliency(true).
@@ -99,12 +107,12 @@ func validateMediaPayloadSchema(targetSystem, endpoint string, payload, schema m
 }
 
 func writeConcatListFile(listPath string, videoFiles []string) error {
-	listFile, err := fileutil.Create(listPath)
+	listFile, err := mediaCreateConcatFile(listPath)
 	if err != nil {
 		return err
 	}
 	for _, vf := range videoFiles {
-		abs, absErr := filepath.Abs(vf)
+		abs, absErr := mediaAbsPath(vf)
 		if absErr != nil {
 			logging.LogSwallowedError(absErr)
 			abs = vf

@@ -25,13 +25,13 @@ const (
 	msgPackRecordLoadFailed = "failed to load recorded packs"
 )
 
-// init ensures the pure-Go DNS resolver is used instead of cgo's getaddrinfo.
-// cgo DNS acquires libc pthread mutexes that deadlock with fork() in
-// multi-threaded processes (observed in scheduler daemon crashes).
-func init() {
+func setProcessGoDebug(val string) error {
+	return zqkenv.GoDebug().Set(val)
+}
+
+func bootstrapProcessEnv(projectRoot string, setGoDebug func(string) error, exitFn func(int)) {
 	// Load environment variables from .env file (if present) from project root.
 	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
-	projectRoot := paths.ResolveProjectRoot(".")
 	envPath := filepath.Join(projectRoot, ".env")
 	if _, err := fileutil.Stat(envPath); err == nil {
 		if err := godotenv.Load(envPath); err != nil {
@@ -50,23 +50,34 @@ func init() {
 		} else {
 			next = godebug + ",netdns=go"
 		}
-		if err := zqkenv.GoDebug().Set(next); err != nil {
+		if err := setGoDebug(next); err != nil {
 			logging.FluentEvent(logger).
 				Error(msgGoDebugSetFailed, err).
 				String("godebug", next).
 				Log()
-			os.Exit(1)
+			exitFn(1)
 		}
 	}
 }
 
-// main is the entry point for the primary zqk CLI binary.
-func main() {
+func runMain(projectRoot string, loadPacks func(string) error, execApp func()) {
 	registerIncludedWorkPack()
-	if err := packrecord.Load(paths.ResolveProjectRoot(".")); err != nil {
+	if err := loadPacks(projectRoot); err != nil {
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
 			Error(msgPackRecordLoadFailed, err).
 			Log()
 	}
-	app.Execute()
+	execApp()
+}
+
+// init ensures the pure-Go DNS resolver is used instead of cgo's getaddrinfo.
+// cgo DNS acquires libc pthread mutexes that deadlock with fork() in
+// multi-threaded processes (observed in scheduler daemon crashes).
+func init() {
+	bootstrapProcessEnv(paths.ResolveProjectRoot("."), setProcessGoDebug, os.Exit)
+}
+
+// main is the entry point for the primary zqk CLI binary.
+func main() {
+	runMain(paths.ResolveProjectRoot("."), packrecord.Load, app.Execute)
 }

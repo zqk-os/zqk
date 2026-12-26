@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -181,7 +180,7 @@ func (w *RuntimeWrangler) Stop() error {
 	terminateAndRemovePIDFile(filepath.Join(w.AbsRoot, paths.ProjectDataDir, "mcp", "daemon-8443.pid"))
 
 	// 3. Stop LaunchAgents if darwin
-	if (runtime.GOOS == "darwin" || launchctlRunner != nil) && (!isHostServiceLiveDisabled() || launchctlRunner != nil) {
+	if (hostGOOS() == "darwin" || launchctlRunner != nil) && (!isHostServiceLiveDisabled() || launchctlRunner != nil) {
 		home := resolveUserHomeDir()
 		labels := []string{
 			UnitLabel(rootID),
@@ -230,7 +229,7 @@ func readPidFile(path string) (int, bool) {
 }
 
 func inspectLaunchAgent(label string) (int, bool, string) {
-	if runtime.GOOS != "darwin" && launchctlRunner == nil {
+	if hostGOOS() != "darwin" && launchctlRunner == nil {
 		return 0, false, "unsupported OS"
 	}
 	out, err := launchctlOutput("list")

@@ -128,9 +128,20 @@ func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 		var buf bytes.Buffer
 		rootCmd.SetOut(&buf)
 		rootCmd.SetErr(&buf)
-		rootCmd.SetArgs([]string{"scheduler", "convergence", "record-overseer-run"})
+		args := []string{"scheduler", "convergence", "record-overseer-run"}
+		targetCmd, _, findErr := rootCmd.Find(args)
+		if findErr != nil {
+			t.Fatalf("find %v: %v", args, findErr)
+		}
+		outCtx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+		t.Cleanup(func() {
+			targetCmd.SetContext(context.Background())
+			rootCmd.SetContext(context.Background())
+		})
+		rootCmd.SetArgs(args)
 		cli.SetContext(rootCmd, cli.ContextForProjectRoot(proj.Root))
-		rootCmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
+		rootCmd.SetContext(outCtx)
+		targetCmd.SetContext(outCtx)
 
 		if err := rootCmd.Execute(); err != nil {
 			t.Fatalf("scheduler convergence record-overseer-run on empty kernel failed: %v (output: %s)", err, buf.String())

@@ -218,7 +218,7 @@ func applySpecFix(fixCtx *AutoFixContext, originalObj map[string]any, updatedObj
 		return false
 	}
 
-	updateCtx := buildSpecFixUpdateContext(stdctx, originalObj, updatedObj, isDemotingToError)
+	updateCtx := buildSpecFixUpdateContext(stdctx, fixCtx.Kind, originalObj, updatedObj, isDemotingToError)
 	updatesToPersist := buildSpecFixUpdatesMap(originalObj, updatedObj)
 	updateErr := storageProvider.Update(updateCtx, secCtx, fixCtx.Obj.ID, updatesToPersist)
 	if updateErr != nil {
@@ -373,11 +373,19 @@ func countOriginalSpecValidationErrors(
 	return len(origResult.Errors)
 }
 
-func buildSpecFixUpdateContext(stdctx context.Context, originalObj, updatedObj map[string]any, isDemotingToError bool) context.Context {
+func buildSpecFixUpdateContext(stdctx context.Context, kind string, originalObj, updatedObj map[string]any, isDemotingToError bool) context.Context {
 	origStatus := objects.GetString(originalObj, objects.FieldKeyStatus)
 	newStatus := objects.GetString(updatedObj, objects.FieldKeyStatus)
 	if origStatus == "" || newStatus == "" || newStatus == origStatus {
 		return stdctx
+	}
+	// Only authorize lifecycle break-glass when demoting to error or repairing an
+	// actually invalid status. Never grant break-glass to rewrite a valid lifecycle status.
+	if !isDemotingToError {
+		valid, err := objects.NewLifecycleLoader("").IsValidStatus(kind, origStatus)
+		if err != nil || valid {
+			return stdctx
+		}
 	}
 	reason := "spec auto-fixer lifecycle status repair"
 	if isDemotingToError {

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -163,7 +162,7 @@ type launchAgentPlist struct {
 // on Darwin or when ZQK_LAUNCH_AGENTS_DIR is explicitly overridden.
 func readLaunchAgentPlists() ([]launchAgentPlist, error) {
 	// Darwin LaunchAgents by default; ZQK_LAUNCH_AGENTS_DIR enables the same scan in tests on any GOOS.
-	if runtime.GOOS != "darwin" && strings.TrimSpace(zqkenv.LaunchAgentsDir().Get()) == "" {
+	if hostGOOS() != "darwin" && strings.TrimSpace(zqkenv.LaunchAgentsDir().Get()) == "" {
 		return nil, nil
 	}
 	dir, err := LaunchAgentsDir()
