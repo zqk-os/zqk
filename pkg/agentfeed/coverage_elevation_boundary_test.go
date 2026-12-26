@@ -61,9 +61,8 @@ func newBoundaryFeedRoot(t *testing.T) string {
 
 func saveAndRestorePeerAckFire(t *testing.T, fn func(PeerAckAwait) error) {
 	t.Helper()
-	orig := PeerAckAwaitFire
-	PeerAckAwaitFire = fn
-	t.Cleanup(func() { PeerAckAwaitFire = orig })
+	orig := SetPeerAckAwaitFire(fn)
+	t.Cleanup(func() { SetPeerAckAwaitFire(orig) })
 }
 
 func saveAndRestoreWakeAdapter(t *testing.T, adapter PeerWakeAdapter) {

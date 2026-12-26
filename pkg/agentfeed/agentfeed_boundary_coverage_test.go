@@ -30,32 +30,41 @@ func (f failingReader) Read([]byte) (int, error) {
 	return 0, f.err
 }
 
-func writeCorruptFeedConfig(t *testing.T, root string) {
+func writeFeedConfigFile(t *testing.T, root, body string) {
 	t.Helper()
 	cfgPath := datacell.AgentChatChannelConfigPath(root)
 	if err := fileutil.EnsureDir(filepath.Dir(cfgPath)); err != nil {
 		t.Fatalf("ensure config dir: %v", err)
 	}
-	if err := fileutil.WriteStandardFile(cfgPath, []byte("{not-valid-json")); err != nil {
-		t.Fatalf("write corrupt config: %v", err)
+	if err := fileutil.WriteStandardFile(cfgPath, []byte(body)); err != nil {
+		t.Fatalf("write feed config: %v", err)
 	}
+}
+
+func writeCorruptFeedConfig(t *testing.T, root string) {
+	t.Helper()
+	writeFeedConfigFile(t, root, "{not-valid-json")
 }
 
 func writeEnabledFeedConfig(t *testing.T, root string, enabled bool) string {
 	t.Helper()
-	cfgPath := datacell.AgentChatChannelConfigPath(root)
-	if err := fileutil.EnsureDir(filepath.Dir(cfgPath)); err != nil {
-		t.Fatalf("ensure config dir: %v", err)
-	}
 	enabledStr := "true"
 	if !enabled {
 		enabledStr = "false"
 	}
 	body := `{"enabled":` + enabledStr + `,"delivery_mode":"notify","feed_id":"test-feed-boundary"}` + "\n"
-	if err := fileutil.WriteStandardFile(cfgPath, []byte(body)); err != nil {
-		t.Fatalf("write feed config: %v", err)
-	}
+	writeFeedConfigFile(t, root, body)
 	return datacell.AgentChatChannelEventsJSONLPath(root)
+}
+
+func newDirFeedRoot(t *testing.T) string {
+	t.Helper()
+	dirFeedRoot := t.TempDir()
+	dirFeedPath := writeEnabledFeedConfig(t, dirFeedRoot, true)
+	if err := fileutil.EnsureDir(dirFeedPath); err != nil {
+		t.Fatalf("mkdir feed dir: %v", err)
+	}
+	return dirFeedRoot
 }
 
 func writeCorruptPeerSeats(t *testing.T, root string) {
@@ -203,11 +212,7 @@ func TestTailEvents_BoundaryPaths(t *testing.T) {
 		t.Fatalf("expected 1 event with blank lines skipped, got %v err=%v", tres.Events, err)
 	}
 
-	dirFeedRoot := t.TempDir()
-	dirFeedPath := writeEnabledFeedConfig(t, dirFeedRoot, true)
-	if err := fileutil.EnsureDir(dirFeedPath); err != nil {
-		t.Fatalf("mkdir feed dir: %v", err)
-	}
+	dirFeedRoot := newDirFeedRoot(t)
 	if _, err := TailEvents(dirFeedRoot, TailFilter{}); err == nil {
 		t.Fatal("expected TailEvents error when feed path is directory")
 	}
@@ -221,11 +226,7 @@ func TestFollowEventsIO_BoundaryPaths(t *testing.T) {
 		t.Fatal("expected FollowEvents error on corrupt config")
 	}
 
-	dirFeedRoot := t.TempDir()
-	dirFeedPath := writeEnabledFeedConfig(t, dirFeedRoot, true)
-	if err := fileutil.EnsureDir(dirFeedPath); err != nil {
-		t.Fatalf("mkdir feed dir: %v", err)
-	}
+	dirFeedRoot := newDirFeedRoot(t)
 	if err := FollowEvents(context.Background(), dirFeedRoot, FollowFilter{}, func(TailEvent) error { return nil }); err == nil {
 		t.Fatal("expected FollowEvents error when feed path is directory")
 	}
@@ -250,7 +251,9 @@ func TestFollowEventsIO_BoundaryPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
 	closeFeedFileWithLog(f)
 
 	watchRoot := t.TempDir()
@@ -309,7 +312,9 @@ func TestFollowEventsCancelAndEmitErr_BoundaryPaths(t *testing.T) {
 		SkipInitialBacklog: true,
 		PollInterval:       5 * time.Millisecond,
 		OnReady: func() {
-			_ = fileutil.WriteStandardFile(liveFeed, []byte("{\"event_id\":\"AFE-LIVE\",\"timestamp\":\""+nowStr+"\",\"event_type\":\"chat\",\"agent_id\":\"a1\",\"message\":\"live\"}\n"))
+			if err := fileutil.WriteStandardFile(liveFeed, []byte("{\"event_id\":\"AFE-LIVE\",\"timestamp\":\""+nowStr+"\",\"event_type\":\"chat\",\"agent_id\":\"a1\",\"message\":\"live\"}\n")); err != nil {
+				t.Errorf("write live feed: %v", err)
+			}
 		},
 	}, func(TailEvent) error {
 		return errors.New("live emit boom")
@@ -442,9 +447,8 @@ func TestAppendEnsureDirAndPeerAck_BoundaryPaths(t *testing.T) {
 	if _, err := RegisterPeerAckAwait(ackRoot, PeerAckAwaitInput{EventID: parentRes.EventID, FromAgentID: "coord-1", ToAgentID: "worker-1"}); err != nil {
 		t.Fatalf("register await: %v", err)
 	}
-	origFire := PeerAckAwaitFire
-	PeerAckAwaitFire = func(PeerAckAwait) error { return errors.New("fire boom") }
-	t.Cleanup(func() { PeerAckAwaitFire = origFire })
+	prevFire := SetPeerAckAwaitFire(func(PeerAckAwait) error { return errors.New("fire boom") })
+	t.Cleanup(func() { SetPeerAckAwaitFire(prevFire) })
 	if _, err := AppendPeerAckWithSession(ackRoot, "worker-1", "PER-DEV", "sess-1", parentRes.EventID, "ack"); err == nil {
 		t.Fatal("expected error when await fire fails on fresh peer_ack")
 	}
@@ -487,11 +491,7 @@ func TestSeatWorkerAndPeerAckAuth_BoundaryPaths(t *testing.T) {
 		t.Fatal("expected LookupFeedEvent config error")
 	}
 
-	dirFeedRoot := t.TempDir()
-	dirFeedPath := writeEnabledFeedConfig(t, dirFeedRoot, true)
-	if err := fileutil.EnsureDir(dirFeedPath); err != nil {
-		t.Fatalf("mkdir dirFeedPath: %v", err)
-	}
+	dirFeedRoot := newDirFeedRoot(t)
 	if _, _, err := LookupFeedEvent(dirFeedRoot, "AFE-1"); err == nil {
 		t.Fatal("expected LookupFeedEvent read error when feed path is dir")
 	}
@@ -624,12 +624,14 @@ func TestDeliverReprimeAndShellAdapter_BoundaryPaths(t *testing.T) {
 		t.Fatalf("expected non-interrupting live result, got %+v", niRes)
 	}
 	var nilCtx context.Context
-	_ = WakePeerOpts(nilCtx, WakePeerOptions{
+	if wakeRes := WakePeerOpts(nilCtx, WakePeerOptions{
 		ProjectRoot: delivRoot, FromAgentID: "coord-1", ToAgentID: "worker-pid", Message: "hello",
 		Adapter: funcPeerWakeAdapter(func(context.Context, PeerWakeRequest) (PeerWakeAdapterResult, error) {
 			return PeerWakeAdapterResult{Transport: TransportAgentAPINotify, Live: true}, nil
 		}),
-	})
+	}); !wakeRes.Live {
+		t.Fatalf("expected live wake result with nil ctx fallback, got %+v", wakeRes)
+	}
 	mcpRes := PeerWakeResult{}
 	ApplyMCPLiveInterrupt(&mcpRes, WakeMembraneMCP, datacell.DeliveryModePaste, true, 1, true)
 	if mcpRes.Live {

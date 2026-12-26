@@ -39,6 +39,7 @@ const (
 	TokenLte       // <=
 	TokenGt        // >
 	TokenGte       // >=
+	TokenRegex     // =~
 
 	// Keywords
 	TokenMatch
@@ -57,6 +58,7 @@ const (
 	TokenUnwind
 	TokenAnd
 	TokenOr
+	TokenXor
 	TokenNot
 	TokenContains
 	TokenIn
@@ -71,6 +73,7 @@ const (
 	TokenThen
 	TokenElse
 	TokenEnd
+	TokenCoalesce
 )
 
 // Token represents a lexical token with source position.
@@ -239,6 +242,10 @@ func (l *Lexer) scanOperatorToken(ch rune, startLine, startCol int) (Token, bool
 		}
 	case '=':
 		l.advance()
+		if l.current() == '~' {
+			l.advance()
+			return Token{Type: TokenRegex, Value: "=~", Line: startLine, Column: startCol}, true
+		}
 		if l.current() == '=' {
 			l.advance()
 		}
@@ -389,6 +396,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenAnd
 	case "OR":
 		tokenType = TokenOr
+	case "XOR":
+		tokenType = TokenXor
 	case "NOT":
 		tokenType = TokenNot
 	case "CONTAINS":
@@ -417,6 +426,8 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenElse
 	case keywordEnd:
 		tokenType = TokenEnd
+	case keywordCoalesce:
+		tokenType = TokenCoalesce
 	case "TRUE", "FALSE":
 		tokenType = TokenBool
 	case "NULL":
