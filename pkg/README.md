@@ -22,7 +22,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [agentdelivery](./agentdelivery/) | `github.com/zqk-os/zqk/pkg/agentdelivery` | 9+8 | 8 | adapter | ❌ - | Host-neutral delivery of messages, steers, and task notifications to agent environments. |
 | [agentfeed](./agentfeed/) | `github.com/zqk-os/zqk/pkg/agentfeed` | 24+31 | 31 | bridge, httpapi | ❌ - | Bidirectional agent message feed, event streaming, human-in-the-loop correspondence, and HTTP API. |
 | [agentidle](./agentidle/) | `github.com/zqk-os/zqk/pkg/agentidle` | 2+6 | 6 | - | ❌ - | Agent idle state detection, persistence, sleep management, and reactive wakeup triggers. |
-| [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 10+25 | 25 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
+| [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 10+26 | 26 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
 | [agentpack](./agentpack/) | `github.com/zqk-os/zqk/pkg/agentpack` | 1+1 | 1 | - | ❌ - | Domain object pack loader and runtime registration for agent entities. |
 | [agentprompt](./agentprompt/) | `github.com/zqk-os/zqk/pkg/agentprompt` | 17+20 | 20 | - | ❌ - | Prompt assembly, template rendering, and contextual prompt injection for agent sessions. |
 | [agentrules](./agentrules/) | `github.com/zqk-os/zqk/pkg/agentrules` | 2+9 | 9 | - | ❌ - | Parsing, validation, and enforcement of agent behavioral rules, directives, and constraints. |
@@ -59,7 +59,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [contractchange](./contractchange/) | `github.com/zqk-os/zqk/pkg/contractchange` | 2+4 | 4 | - | ❌ - | Tracking and auditing schema and contract mutations across kernel versions. |
 | [convergence](./convergence/) | `github.com/zqk-os/zqk/pkg/convergence` | 5+6 | 6 | - | ❌ - | Target state convergence controllers, admission checks, and milestone progression. |
 | [convergerollup](./convergerollup/) | `github.com/zqk-os/zqk/pkg/convergerollup` | 8+10 | 10 | - | ❌ - | Rollup reporting and outcome aggregation for convergence evaluation ticks. |
-| [coordination](./coordination/) | `github.com/zqk-os/zqk/pkg/coordination` | 15+13 | 13 | - | ✅ [README](./coordination/README.md) | The coordination package provides the central event coordination system for the entire codebase. It serves as the "spinal cord"... |
+| [coordination](./coordination/) | `github.com/zqk-os/zqk/pkg/coordination` | 15+14 | 14 | - | ✅ [README](./coordination/README.md) | The coordination package provides the central event coordination system for the entire codebase. It serves as the "spinal cord"... |
 | [coverage](./coverage/) | `github.com/zqk-os/zqk/pkg/coverage` | 1+3 | 3 | - | ❌ - | High-performance multi-shard Go coverprofile parsing, atomic statement deduplication, and verified package rollup aggregation f... |
 | [crypto](./crypto/) | `github.com/zqk-os/zqk/pkg/crypto` | 1+5 | 5 | - | ❌ - | Ed25519 cryptographic signing, token validation, and artifact provenance verification. |
 | [daemon](./daemon/) | `github.com/zqk-os/zqk/pkg/daemon` | 0+0 | 0 | overseer, singleton | ❌ - | Background daemon supervisor, process lifecycle management, and health monitoring. |
