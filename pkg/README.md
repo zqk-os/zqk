@@ -51,7 +51,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 4+59 | 59 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
 | [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 13+14 | 14 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
-| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+16 | 16 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
+| [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+17 | 17 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
 | [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+2 | 2 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
 | [consensus](./consensus/) | `github.com/zqk-os/zqk/pkg/consensus` | 6+6 | 6 | - | ❌ - | Consensus component and domain abstractions for ZQK Core. |
 | [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+13 | 13 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |
@@ -72,7 +72,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [dispatch](./dispatch/) | `github.com/zqk-os/zqk/pkg/dispatch` | 4+5 | 5 | - | ❌ - | Thread-safe execution dispatching, worker routing, and context propagation. |
 | [displaypack](./displaypack/) | `github.com/zqk-os/zqk/pkg/displaypack` | 1+1 | 1 | - | ❌ - | Display and visual formatting pack for terminal rendering and UI output. |
 | [dna](./dna/) | `github.com/zqk-os/zqk/pkg/dna` | 6+10 | 10 | pm | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+14 | 14 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
+| [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+15 | 15 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
 | [domain](./domain/) | `github.com/zqk-os/zqk/pkg/domain` | 0+0 | 0 | organizational | ❌ - | Domain-driven design entity models, value objects, and organizational boundaries. |
 | [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+7 | 7 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
 | [entitlements](./entitlements/) | `github.com/zqk-os/zqk/pkg/entitlements` | 1+5 | 5 | - | ❌ - | Role-based feature access control, license entitlement gates, and tier verification. |
@@ -98,7 +98,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [gotestparse](./gotestparse/) | `github.com/zqk-os/zqk/pkg/gotestparse` | 1+5 | 5 | - | ❌ - | Streaming parser and event normalizer for go test terminal output and JSON test events. |
 | [graph](./graph/) | `github.com/zqk-os/zqk/pkg/graph` | 4+6 | 6 | databook, memgraph, +4 more | ✅ [README](./graph/README.md) | This package implements the pluggable graph backend interface for the zqk knowledge kernel. |
 | [grooming](./grooming/) | `github.com/zqk-os/zqk/pkg/grooming` | 0+2 | 2 | - | ❌ - | Automated backlog grooming, criteria validation, and orphaned object detection. |
-| [guard](./guard/) | `github.com/zqk-os/zqk/pkg/guard` | 8+7 | 7 | - | ❌ - | Protected-path write grants, change attestation, disparity requests, and cryptographically signed overrides (Issue #2768). |
+| [guard](./guard/) | `github.com/zqk-os/zqk/pkg/guard` | 8+8 | 8 | - | ❌ - | Protected-path write grants, change attestation, disparity requests, and cryptographically signed overrides (Issue #2768). |
 | [handslapper](./handslapper/) | `github.com/zqk-os/zqk/pkg/handslapper` | 2+4 | 4 | - | ❌ - | Path containment enforcement, directory traversal prevention, and boundary guards. |
 | [healthcheck](./healthcheck/) | `github.com/zqk-os/zqk/pkg/healthcheck` | 3+11 | 11 | monitors | ❌ - | Subsystem health monitors, liveness/readiness probes, and diagnostic suites. |
 | [hive](./hive/) | `github.com/zqk-os/zqk/pkg/hive` | 1+1 | 1 | capability, inbox, media | ❌ - | Multi-agent hive primitives, shared memory structures, and collective decision making. |

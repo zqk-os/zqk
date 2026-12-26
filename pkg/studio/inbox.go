@@ -249,11 +249,6 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 		summary = defaultStudioAckSummary
 	}
 
-	var candidateAwaitIDs []string
-	if openBefore, openErr := agentfeed.ListOpenPeerAckAwaits(s.projectRoot, ""); openErr == nil {
-		candidateAwaitIDs = matchingOpenAwaitIDs(openBefore, inReplyTo, agentID)
-	}
-
 	res, err := agentfeed.AppendPeerAck(s.projectRoot, agentID, personaRef, inReplyTo, summary)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -264,7 +259,6 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 	if cErr != nil && s.logger != nil {
 		logging.Fluent(s.logger).Warn(warnPeerAckAwaits).WithError(cErr).Log()
 	}
-	completedIDs := s.resolveCompletedAwaitIDs(candidateAwaitIDs, completed)
 	out := map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusSuccess,
 		"event_id":             res.EventID,
@@ -273,8 +267,12 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 		"agent_id":             agentID,
 		"persona_ref":          personaRef,
 	}
-	if len(completedIDs) > 0 {
-		out[keyAwaitsCompleted] = completedIDs
+	if len(completed) > 0 {
+		var ids []string
+		for _, a := range completed {
+			ids = append(ids, a.ID)
+		}
+		out[keyAwaitsCompleted] = ids
 	}
 
 	writeJSONResponse(w, http.StatusOK, out)
@@ -375,78 +373,6 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSONResponse(w, http.StatusOK, out)
-}
-
-func matchingOpenAwaitIDs(awaits []agentfeed.PeerAckAwait, eventID, agentID string) []string {
-	evID := strings.TrimSpace(eventID)
-	acking := strings.TrimSpace(agentID)
-	if evID == "" {
-		return nil
-	}
-	var ids []string
-	for _, a := range awaits {
-		if a.EventID != evID {
-			continue
-		}
-		if to := strings.TrimSpace(a.ToAgentID); to != "" && acking != "" && to != acking {
-			continue
-		}
-		if id := strings.TrimSpace(a.ID); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-func collectCompletedAwaitIDs(beforeIDs []string, openAfter, completed []agentfeed.PeerAckAwait) []string {
-	stillOpen := make(map[string]struct{}, len(openAfter))
-	for _, a := range openAfter {
-		if id := strings.TrimSpace(a.ID); id != "" {
-			stillOpen[id] = struct{}{}
-		}
-	}
-	seen := make(map[string]struct{})
-	var ids []string
-	for _, id := range beforeIDs {
-		trimmed := strings.TrimSpace(id)
-		if trimmed == "" {
-			continue
-		}
-		if _, open := stillOpen[trimmed]; open {
-			continue
-		}
-		if _, dup := seen[trimmed]; dup {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		ids = append(ids, trimmed)
-	}
-	for _, a := range completed {
-		id := strings.TrimSpace(a.ID)
-		if id == "" {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	return ids
-}
-
-func (s *Server) resolveCompletedAwaitIDs(candidateAwaitIDs []string, completed []agentfeed.PeerAckAwait) []string {
-	if len(candidateAwaitIDs) == 0 {
-		return collectCompletedAwaitIDs(nil, nil, completed)
-	}
-	openAfter, afterErr := agentfeed.ListOpenPeerAckAwaits(s.projectRoot, "")
-	if afterErr != nil {
-		if s.logger != nil {
-			logging.Fluent(s.logger).Warn(warnPeerAckAwaits).WithError(afterErr).Log()
-		}
-		candidateAwaitIDs = nil
-	}
-	return collectCompletedAwaitIDs(candidateAwaitIDs, openAfter, completed)
 }
 
 func truncateText(s string, max int) string {
