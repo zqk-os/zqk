@@ -105,7 +105,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [hivemind](./hivemind/) | `github.com/zqk-os/zqk/pkg/hivemind` | 3+5 | 5 | bridge, indexer, +2 more | ❌ - | Distributed agent knowledge graph, activity logging, and shared context storage. |
 | [hostload](./hostload/) | `github.com/zqk-os/zqk/pkg/hostload` | 8+15 | 15 | - | ❌ - | Host machine CPU, memory, and I/O load monitoring for dynamic worker scheduling. |
 | [httpheaders](./httpheaders/) | `github.com/zqk-os/zqk/pkg/httpheaders` | 6+3 | 3 | - | ❌ - | HTTP header constants, canonical header names, and utility parsers. |
-| [idebridge](./idebridge/) | `github.com/zqk-os/zqk/pkg/idebridge` | 3+6 | 6 | - | ❌ - | IDE communication protocol bridge, editor command integration, and live sync. |
+| [idebridge](./idebridge/) | `github.com/zqk-os/zqk/pkg/idebridge` | 3+7 | 7 | - | ❌ - | IDE communication protocol bridge, editor command integration, and live sync. |
 | [idehooks](./idehooks/) | `github.com/zqk-os/zqk/pkg/idehooks` | 1+2 | 2 | - | ❌ - | IDE lifecycle event hooks, workspace notification triggers, and editor bindings. |
 | [infrastructure](./infrastructure/) | `github.com/zqk-os/zqk/pkg/infrastructure` | 4+4 | 4 | crypto, hts | ❌ - | Core infrastructure components, hardware abstraction, and cryptographic storage. |
 | [ingestion](./ingestion/) | `github.com/zqk-os/zqk/pkg/ingestion` | 0+0 | 0 | adapters | ❌ - | Data ingestion pipeline, file format adapters, and document translation. |
@@ -180,7 +180,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [releasepack](./releasepack/) | `github.com/zqk-os/zqk/pkg/releasepack` | 1+2 | 2 | - | ❌ - | Release gates, artifact generation, and deployment pack. |
 | [reports](./reports/) | `github.com/zqk-os/zqk/pkg/reports` | 5+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [reqharness](./reqharness/) | `github.com/zqk-os/zqk/pkg/reqharness` | 1+3 | 3 | - | ❌ - | The test-requirements verification harness. It closes the loop between a requirement (kernel object shape: id, claim, test_crit... |
-| [resourcehygiene](./resourcehygiene/) | `github.com/zqk-os/zqk/pkg/resourcehygiene` | 10+15 | 15 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
+| [resourcehygiene](./resourcehygiene/) | `github.com/zqk-os/zqk/pkg/resourcehygiene` | 10+16 | 16 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [rollback](./rollback/) | `github.com/zqk-os/zqk/pkg/rollback` | 7+8 | 8 | - | ❌ - | Lock operation names for RunInLockWithLogger / RunInRLockWithLogger. CONSTANTS_AND_DRY_INVENTORY_PLAN Phase A. |
 | [rollup](./rollup/) | `github.com/zqk-os/zqk/pkg/rollup` | 3+4 | 4 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [router](./router/) | `github.com/zqk-os/zqk/pkg/router` | 11+12 | 12 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
