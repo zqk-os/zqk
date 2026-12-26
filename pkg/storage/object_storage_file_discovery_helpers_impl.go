@@ -234,6 +234,10 @@ func (f *FileObjectStorage) ListPathsForDiscovery(ctx context.Context, kind stri
 	}
 
 	// Legacy: use bucketing strategy when kind is not CAS (all kinds are CAS in practice).
+	return f.listPathsForDiscoveryLegacy(ctx, kind, kindDir, eventLogger)
+}
+
+func (f *FileObjectStorage) listPathsForDiscoveryLegacy(ctx context.Context, kind, kindDir string, eventLogger *logging.EventLogger) ([]crud.PathWithID, error) {
 	var bucketStrategy BucketStrategy
 	if kind != objects.KindBucketingStrategy && kind != objects.KindSynonym {
 		registry := f.getBucketStrategyRegistry(ctx)

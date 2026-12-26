@@ -340,7 +340,7 @@ func buildHumanProvider(projectRoot string) EscalationProvider {
 
 	// 2. On macOS, add native desktop banner notification with sound
 	if runtime.GOOS == "darwin" {
-		providers = append(providers, &MacOSNotificationProvider{})
+		providers = append(providers, &MacOSNotificationProvider{ProjectRoot: projectRoot})
 	}
 
 	// 3. Maintain bounded inbox directory with auto-pruning to prevent file clutter
