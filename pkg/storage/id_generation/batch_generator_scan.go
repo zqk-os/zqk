@@ -81,6 +81,11 @@ func (g *BatchIDGenerator) applyCachedSequence(cacheKey, mapLockName, entryLockN
 	return true
 }
 
+var (
+	readDirFn          = fileutil.ReadDir
+	waitRetryBackoffFn = waitRetryBackoff
+)
+
 func (g *BatchIDGenerator) readDirEntriesWithRetry(ctx context.Context) ([]fileutil.DirEntry, error) {
 	config := dirScanConfig
 	var lastErr error
@@ -103,7 +108,7 @@ func (g *BatchIDGenerator) readDirEntriesWithRetry(ctx context.Context) ([]fileu
 		if attempt == config.RetryMaxAttempts-1 {
 			break
 		}
-		if err := waitRetryBackoff(ctx, delay); err != nil {
+		if err := waitRetryBackoffFn(ctx, delay); err != nil {
 			return nil, err
 		}
 		delay = time.Duration(float64(delay) * config.RetryBackoffFactor)
@@ -122,10 +127,11 @@ func readDirWithTimeout(ctx context.Context, kindDir string, attempt int, config
 	}
 	resultChan := make(chan readDirResult, 1)
 
+	readDir := readDirFn
 	goroutinelabels.NewGoroutine(ConstBatchGeneratorReaddirTimeout, fmt.Sprintf("reading directory %s with timeout (attempt %d/%d)", kindDir, attempt+1, config.RetryMaxAttempts)).
 		WithContext(ctx).
 		StartSimple(func() {
-			readEntries, readErr := fileutil.ReadDir(kindDir)
+			readEntries, readErr := readDir(kindDir)
 			resultChan <- readDirResult{entries: readEntries, err: readErr}
 		})
 

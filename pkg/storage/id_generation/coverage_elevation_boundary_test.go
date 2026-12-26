@@ -503,32 +503,68 @@ func TestQueueRefillFallback_AndScanInitErrors(t *testing.T) {
 }
 
 func TestBatchGeneratorScan_RetryLoop_NonParallel(t *testing.T) {
-	// Non-parallel test: safely swaps package-level dirScanConfig with deterministic restore.
+	// Non-parallel test: safely swaps package-level scan config and seams with deterministic restore.
 	origCfg := dirScanConfig
-	t.Cleanup(func() { dirScanConfig = origCfg })
-
-	dirScanConfig = &DirectoryScanConfig{
-		ReadDirTimeout:     0,
-		RetryMaxAttempts:   3,
-		RetryInitialDelay:  2 * time.Millisecond,
-		RetryMaxDelay:      2 * time.Millisecond,
-		RetryBackoffFactor: 2.0,
-		CacheTTL:           5 * time.Second,
-	}
+	origReadDir := readDirFn
+	origWaitBackoff := waitRetryBackoffFn
+	t.Cleanup(func() {
+		dirScanConfig = origCfg
+		readDirFn = origReadDir
+		waitRetryBackoffFn = origWaitBackoff
+	})
 
 	tmpDir := t.TempDir()
 	gen := NewBatchIDGenerator(context.Background(), tmpDir, "goal", "RT", 3, 1)
+
+	// 1. Deterministic timeout retry exhaustion: readDirFn stays blocked until cleanup,
+	// so ReadDirTimeout always wins the select without racing filesystem latency.
+	releaseTimeoutReads := make(chan struct{})
+	t.Cleanup(func() { close(releaseTimeoutReads) })
+	readDirFn = func(string) ([]fileutil.DirEntry, error) {
+		<-releaseTimeoutReads
+		return nil, nil
+	}
+	dirScanConfig = &DirectoryScanConfig{
+		ReadDirTimeout:     1 * time.Millisecond,
+		RetryMaxAttempts:   3,
+		RetryInitialDelay:  1 * time.Millisecond,
+		RetryMaxDelay:      1 * time.Millisecond,
+		RetryBackoffFactor: 2.0,
+		CacheTTL:           5 * time.Second,
+	}
 	if _, err := gen.readDirEntriesWithRetry(context.Background()); err == nil {
-		t.Fatalf("expected retry exhaustion error with zero ReadDirTimeout")
+		t.Fatalf("expected deterministic retry exhaustion error on blocked ReadDir")
 	}
 
-	// Cancelled context during backoff aborts retry loop early.
+	// 2. Deterministic context cancellation during retry backoff: readDirFn returns a
+	// retryable error immediately, and waitRetryBackoffFn cancels ctx before delegating
+	// to waitRetryBackoff with a long delay so ctx.Done() deterministically wins.
 	cancelCtx, cancel := context.WithCancel(context.Background())
-	dirScanConfig.RetryInitialDelay = 50 * time.Millisecond
-	dirScanConfig.RetryMaxDelay = 50 * time.Millisecond
-	timer := time.AfterFunc(5*time.Millisecond, cancel)
-	defer timer.Stop()
-	if _, err := gen.readDirEntriesWithRetry(cancelCtx); err == nil {
-		t.Fatalf("expected cancellation error during retry backoff")
+	defer cancel()
+	dirScanConfig.ReadDirTimeout = 5 * time.Second
+	dirScanConfig.RetryInitialDelay = 5 * time.Second
+	dirScanConfig.RetryMaxDelay = 5 * time.Second
+	readDirFn = func(string) ([]fileutil.DirEntry, error) {
+		return nil, errors.New("temporary read failure")
+	}
+	waitRetryBackoffFn = func(ctx context.Context, delay time.Duration) error {
+		cancel()
+		return waitRetryBackoff(ctx, delay)
+	}
+	if _, err := gen.readDirEntriesWithRetry(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled during retry backoff, got: %v", err)
+	}
+
+	// 3. Deterministic context cancellation while readDirWithTimeout is in flight.
+	releaseCancelRead := make(chan struct{})
+	t.Cleanup(func() { close(releaseCancelRead) })
+	readDirFn = func(string) ([]fileutil.DirEntry, error) {
+		<-releaseCancelRead
+		return nil, nil
+	}
+	preCanceledCtx, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	if _, err, retryable := readDirWithTimeout(preCanceledCtx, tmpDir, 0, dirScanConfig); !errors.Is(err, context.Canceled) || retryable {
+		t.Fatalf("expected non-retryable context.Canceled, got err=%v retryable=%v", err, retryable)
 	}
 }
