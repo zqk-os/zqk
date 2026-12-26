@@ -17,6 +17,14 @@ import (
 
 // File lock metric constants are now in metrics_constants.go
 
+var (
+	fileLockSchemaVersion = instance_builders.SchemaVersionForKind
+	fileLockNewBuilder    = instance_builders.NewForKind
+	fileLockUsesCAS       = func(f *FileObjectStorage, kind string) bool {
+		return f.usesContentAddressableStorage(kind)
+	}
+)
+
 // FileLockMetricsCollector collects file lock metrics and creates metric objects
 type FileLockMetricsCollector struct {
 	storage               ObjectStorageProvider
@@ -62,7 +70,7 @@ func (c *FileLockMetricsCollector) CollectMetrics(
 
 func (c *FileLockMetricsCollector) resolveFileLockMetricID(ctx context.Context, now time.Time) string {
 	fileStorage, ok := c.storage.(*FileObjectStorage)
-	if !ok || fileStorage.usesContentAddressableStorage(MetricKindFileLockMetric) {
+	if !ok || fileLockUsesCAS(fileStorage, MetricKindFileLockMetric) {
 		return fmt.Sprintf("FLM-%d", now.UnixNano())
 	}
 	generatedID, err := fileStorage.generateID(ctx, MetricKindFileLockMetric)
@@ -83,12 +91,12 @@ func (c *FileLockMetricsCollector) buildFileLockMetricInstance(
 		zqktime.FormatLayoutUTC(windowEnd, zqktime.LayoutDateTimeSpace))
 	now, windowStartStr, windowEndStr := zqktime.WindowStrings(windowStart, windowEnd)
 
-	schemaVersion, err := instance_builders.SchemaVersionForKind(MetricKindFileLockMetric)
+	schemaVersion, err := fileLockSchemaVersion(MetricKindFileLockMetric)
 	if err != nil {
 		return nil, errfmt.Newf(ConstMiscFailedToGetLatestSchemaVersionForFileLoc).Wrap(err)
 	}
 
-	builder := instance_builders.NewForKind(MetricKindFileLockMetric, schemaVersion)
+	builder := fileLockNewBuilder(MetricKindFileLockMetric, schemaVersion)
 	builder.SetID(c.resolveFileLockMetricID(ctx, now)).
 		SetStatus("completed").
 		SetField(MetricFieldTitle, title).

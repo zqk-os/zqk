@@ -17,6 +17,14 @@ import (
 
 const pipelineKindAuditAggregationAggregateAuditEvents = "storage.audit_aggregation_aggregate_audit_events"
 
+var (
+	auditAggregationSchemaVersion = instance_builders.SchemaVersionForKind
+	auditAggregationNewBuilder    = instance_builders.NewForKind
+	auditAggregationUsesCAS       = func(f *FileObjectStorage, kind string) bool {
+		return f.usesContentAddressableStorage(kind)
+	}
+)
+
 // auditEventAggregationAllowedStatuses are audit_event lifecycle statuses that are eligible for aggregation.
 // Pending is excluded because it represents in-flight work; archived is excluded because it is a post-aggregation state.
 var auditEventAggregationAllowedStatuses = audit.EligibleAggregationStatuses
@@ -92,7 +100,7 @@ func (s *AuditAggregationService) aggregateEvents(
 	windowEndStr := windowEnd.Format(time.RFC3339)
 
 	// Get instance builder from registry (spec-driven); fallback to valid schema version so instance validation passes
-	schemaVersion, err := instance_builders.SchemaVersionForKind(MetricKindAuditAggregation)
+	schemaVersion, err := auditAggregationSchemaVersion(MetricKindAuditAggregation)
 	if err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageAuditAggregationSchemaDefaultWarn).
@@ -102,12 +110,12 @@ func (s *AuditAggregationService) aggregateEvents(
 	} else {
 		schemaVersion = objects.ValidSchemaVersion(schemaVersion)
 	}
-	builder := instance_builders.NewForKind(MetricKindAuditAggregation, schemaVersion)
+	builder := auditAggregationNewBuilder(MetricKindAuditAggregation, schemaVersion)
 
 	// Generate ID for the metric (required by builder.Build())
 	var metricID string
 	if fileStorage, ok := s.storage.(*FileObjectStorage); ok {
-		if fileStorage.usesContentAddressableStorage(MetricKindAuditAggregation) {
+		if auditAggregationUsesCAS(fileStorage, MetricKindAuditAggregation) {
 			metricID = fmt.Sprintf("%s%d", PrefixAuditAggregationMetric, time.Now().UTC().UnixNano())
 		} else {
 			generatedID, err := fileStorage.generateID(ctx, MetricKindAuditAggregation)
