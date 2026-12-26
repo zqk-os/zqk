@@ -2,11 +2,25 @@ package scenario
 
 import (
 	"bytes"
+	"io"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"gopkg.in/yaml.v3"
+)
+
+type draftBundleEncoder interface {
+	SetIndent(spaces int)
+	Encode(v any) error
+	Close() error
+}
+
+var (
+	newDraftBundleEncoder = func(w io.Writer) draftBundleEncoder {
+		return yaml.NewEncoder(w)
+	}
+	loadDraftBundle = LoadBundle
 )
 
 // DraftBundleYAML returns a minimal valid scenario_bundle document for editing before apply.
@@ -30,7 +44,7 @@ func DraftBundleYAML(name, description string) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString(paths.RewriteCanonicalCLIInvocations("# Draft scenario bundle (zqk new bundle)\n"))
 	buf.WriteString("# Add goals, requirements, criteria, doc_entries, convergence_sessions, fixtures under objects: as needed.\n\n")
-	enc := yaml.NewEncoder(&buf)
+	enc := newDraftBundleEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(b); err != nil {
 		return nil, errfmt.Newf("encode bundle").Wrap(err)
@@ -39,7 +53,7 @@ func DraftBundleYAML(name, description string) ([]byte, error) {
 		return nil, err
 	}
 	// Verify round-trip
-	if _, err := LoadBundle(bytes.NewReader(buf.Bytes())); err != nil {
+	if _, err := loadDraftBundle(bytes.NewReader(buf.Bytes())); err != nil {
 		return nil, errfmt.Newf("generated bundle failed validation").Wrap(err)
 	}
 	return buf.Bytes(), nil
