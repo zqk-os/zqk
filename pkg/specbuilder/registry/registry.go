@@ -26,13 +26,22 @@ type FieldMetadata struct {
 	Description string `json:"description"`
 }
 
+type builderRegistrySource interface {
+	GetAllOntologies() []string
+	GetLatestVersion(ontology string) (string, error)
+	GetBuilder(ontology, version string) (builders.SpecBuilder, error)
+}
+
 // GenerateRegistry iterates over all registered builders and generates a FieldRegistry.
 func GenerateRegistry() (*FieldRegistry, error) {
+	return generateRegistryFrom(builders.GetGlobalRegistry())
+}
+
+func generateRegistryFrom(reg builderRegistrySource) (*FieldRegistry, error) {
 	registry := &FieldRegistry{
 		Fields: make(map[string]FieldMetadata),
 	}
 
-	reg := builders.GetGlobalRegistry()
 	ontologies := reg.GetAllOntologies()
 	sort.Strings(ontologies)
 
