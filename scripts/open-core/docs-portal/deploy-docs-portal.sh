@@ -15,6 +15,11 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   echo "🔍 [DRY RUN] Will generate and verify portal without pushing to remote."
 fi
 
+if [[ "${DRY_RUN}" -eq 0 && "${GITHUB_ACTIONS:-}" == "true" && -z "${DOCS_PAT:-}" ]]; then
+  echo "ERROR: DOCS_PAT is required to publish docs.zqk.dev from GitHub Actions. GITHUB_TOKEN cannot write zqk-os/zqk-docs. Configure RELEASE_PUBLISH_TOKEN or DOCS_DEPLOY_TOKEN." >&2
+  exit 1
+fi
+
 AUTO_BUILD_DIR=0
 if [[ -z "${BUILD_DIR:-}" ]]; then
   BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zqk-docs-build.XXXXXX")"
@@ -31,9 +36,6 @@ DOCS_REPO="${DOCS_REPO:-git@github.com:zqk-os/zqk-docs.git}"
 AUTH_TOKEN=""
 if [[ -n "${DOCS_PAT:-}" ]]; then
   AUTH_TOKEN="${DOCS_PAT}"
-  DOCS_REPO="https://github.com/zqk-os/zqk-docs.git"
-elif [[ -n "${GITHUB_TOKEN:-}" && "${DOCS_REPO}" == git@github.com:* ]]; then
-  AUTH_TOKEN="${GITHUB_TOKEN}"
   DOCS_REPO="https://github.com/zqk-os/zqk-docs.git"
 fi
 DOCS_REPO_DISPLAY="$(printf '%s' "${DOCS_REPO}" | sed -E 's#(https?://)[^/@]+@#\1***@#g')"
