@@ -212,7 +212,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
 | [strutil](./strutil/) | `github.com/zqk-os/zqk/pkg/strutil` | 8+10 | 10 | - | ❌ - | String manipulation, token extraction, and text formatting utilities. |
-| [studio](./studio/) | `github.com/zqk-os/zqk/pkg/studio` | 5+8 | 8 | components | ❌ - | Visual Studio Web UI backend, asset serving, and interactive dashboard APIs. |
+| [studio](./studio/) | `github.com/zqk-os/zqk/pkg/studio` | 5+9 | 9 | components | ❌ - | Visual Studio Web UI backend, asset serving, and interactive dashboard APIs. |
 | [supervision](./supervision/) | `github.com/zqk-os/zqk/pkg/supervision` | 4+4 | 4 | - | ❌ - | Process supervision trees, worker restarts, and crash resilience. |
 | [supply](./supply/) | `github.com/zqk-os/zqk/pkg/supply` | 1+7 | 7 | - | ❌ - | Dependency supply chain validation, vendor verification, and bill of materials. |
 | [swarm](./swarm/) | `github.com/zqk-os/zqk/pkg/swarm` | 24+29 | 29 | metabolism, pack, remote | ❌ - | Multi-agent swarm coordination, task allocation, and consensus protocols. |
