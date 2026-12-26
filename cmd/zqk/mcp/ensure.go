@@ -52,9 +52,15 @@ func runEnsure(cmd *cobra.Command, _ []string) error {
 		if err := ensureProjectIDEConfigsWithTCP(target.projectRoot, target.addr, target.logger); err != nil {
 			return err
 		}
-		// Guarantee daemon.token and daemon-*.pid are gitignored before spawning or probing (#3160).
+		// Guarantee daemon.token, stdio.token, and daemon-*.pid are gitignored before spawning or probing (#3160).
 		if err := ensureMCPGitignoreHygiene(target.projectRoot); err != nil {
 			return err
+		}
+		// Ensure project-local .zqk/mcp/stdio.token exists (0600) for stdio host authentication.
+		if _, tokErr := mcppkg.EnsureStdioToken(target.projectRoot); tokErr != nil {
+			logging.Fluent(target.logger).Warn("mcp stdio.token unavailable").
+				WithError(tokErr).
+				Log()
 		}
 
 		if probeExistingMCPDaemon(target) {

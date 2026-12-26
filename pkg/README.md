@@ -24,7 +24,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [agentidle](./agentidle/) | `github.com/zqk-os/zqk/pkg/agentidle` | 2+6 | 6 | - | ❌ - | Agent idle state detection, persistence, sleep management, and reactive wakeup triggers. |
 | [agentonboard](./agentonboard/) | `github.com/zqk-os/zqk/pkg/agentonboard` | 10+26 | 26 | - | ❌ - | Workspace-to-kernel synchronization and agent seating for first-contact initialization. |
 | [agentpack](./agentpack/) | `github.com/zqk-os/zqk/pkg/agentpack` | 1+1 | 1 | - | ❌ - | Domain object pack loader and runtime registration for agent entities. |
-| [agentprompt](./agentprompt/) | `github.com/zqk-os/zqk/pkg/agentprompt` | 17+20 | 20 | - | ❌ - | Prompt assembly, template rendering, and contextual prompt injection for agent sessions. |
+| [agentprompt](./agentprompt/) | `github.com/zqk-os/zqk/pkg/agentprompt` | 17+21 | 21 | - | ❌ - | Prompt assembly, template rendering, and contextual prompt injection for agent sessions. |
 | [agentrules](./agentrules/) | `github.com/zqk-os/zqk/pkg/agentrules` | 2+9 | 9 | - | ❌ - | Parsing, validation, and enforcement of agent behavioral rules, directives, and constraints. |
 | [aliases](./aliases/) | `github.com/zqk-os/zqk/pkg/aliases` | 2+2 | 2 | - | ❌ - | Command and object alias resolution, shorthand mapping, and synonym expansion. |
 | [ambience](./ambience/) | `github.com/zqk-os/zqk/pkg/ambience` | 4+7 | 7 | - | ❌ - | Background ambient intelligence, contextual awareness, and environment state tracking. |
@@ -207,7 +207,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [stampmemo](./stampmemo/) | `github.com/zqk-os/zqk/pkg/stampmemo` | 6+3 | 3 | - | ❌ - | A stamp-invalidated memo: the key is a stable identity, the stamp is the generation. There is no size limit, LRU, or TTL. Maps... |
 | [steer](./steer/) | `github.com/zqk-os/zqk/pkg/steer` | 4+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [stewardbase](./stewardbase/) | `github.com/zqk-os/zqk/pkg/stewardbase` | 1+3 | 3 | - | ❌ - | Base interfaces and common abstractions for stream storage stewards. |
-| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 344+403 | 403 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
+| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 344+405 | 405 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
 | [storagetesting](./storagetesting/) | `github.com/zqk-os/zqk/pkg/storagetesting` | 4+3 | 3 | - | ❌ - | Holds the minimal interfaces and option structs shared by [github.com/zqk-os/zqk/pkg/testing.SetupCompleteTestEnvironment] and... |
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
@@ -215,7 +215,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [studio](./studio/) | `github.com/zqk-os/zqk/pkg/studio` | 5+9 | 9 | components | ❌ - | Visual Studio Web UI backend, asset serving, and interactive dashboard APIs. |
 | [supervision](./supervision/) | `github.com/zqk-os/zqk/pkg/supervision` | 4+4 | 4 | - | ❌ - | Process supervision trees, worker restarts, and crash resilience. |
 | [supply](./supply/) | `github.com/zqk-os/zqk/pkg/supply` | 1+7 | 7 | - | ❌ - | Dependency supply chain validation, vendor verification, and bill of materials. |
-| [swarm](./swarm/) | `github.com/zqk-os/zqk/pkg/swarm` | 24+29 | 29 | metabolism, pack, remote | ❌ - | Multi-agent swarm coordination, task allocation, and consensus protocols. |
+| [swarm](./swarm/) | `github.com/zqk-os/zqk/pkg/swarm` | 24+30 | 30 | metabolism, pack, remote | ❌ - | Multi-agent swarm coordination, task allocation, and consensus protocols. |
 | [swarminit](./swarminit/) | `github.com/zqk-os/zqk/pkg/swarminit` | 6+10 | 10 | - | ❌ - | Runs configurable mesh bring-up recipes stored as kernel pipeline (PIP-*) objects. It is a mesh ops runner, not the kernel CAS... |
 | [system](./system/) | `github.com/zqk-os/zqk/pkg/system` | 6+9 | 9 | - | ❌ - | System-level diagnostics, host environment inspection, and OS capabilities. |
 | [systemcheck](./systemcheck/) | `github.com/zqk-os/zqk/pkg/systemcheck` | 7+8 | 8 | asynccheck, autofix, +4 more | ❌ - | Holds shared types and helpers for zqk system check / validation surfaces that used to live only in cmd/zqk/system (F-ARCH-001)... |

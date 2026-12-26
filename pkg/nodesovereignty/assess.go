@@ -81,7 +81,7 @@ func NormalizeHost(host string) string {
 		return HostClaudeCode
 	case "cursor":
 		return HostCursor
-	case "antigravity", "agy", "gemini", "gemini-cli":
+	case "antigravity", "antigravity-cli", "antigravity_cli", "antigravity-ide", "agy", "agy-cli", "gemini", "gemini-cli":
 		return HostAntigravity
 	default:
 		return strings.ToLower(strings.TrimSpace(host))

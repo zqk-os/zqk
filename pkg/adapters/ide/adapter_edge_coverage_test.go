@@ -72,6 +72,35 @@ func TestClaudeGlobalConfig_ExistsVsMissing(t *testing.T) {
 	}
 }
 
+func TestAntigravityGlobalConfigs_CLIConfigAndDesktopConfig(t *testing.T) {
+	home := t.TempDir()
+	a := &AntigravityAdapter{}
+	if got := a.GlobalConfigs(home); got != nil {
+		t.Fatalf("expected nil when ~/.gemini/config and ~/.gemini/antigravity missing, got %v", got)
+	}
+
+	cliCfg := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	if err := fileutil.MkdirAll(filepath.Dir(cliCfg), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir .gemini/config: %v", err)
+	}
+	got := a.GlobalConfigs(home)
+	if got["Gemini (Global)"] != cliCfg {
+		t.Fatalf("expected Gemini (Global)=%q when ~/.gemini/config exists, got %v", cliCfg, got)
+	}
+
+	agyCfg := filepath.Join(home, ".gemini", "antigravity", "mcp_config.json")
+	if err := fileutil.MkdirAll(filepath.Dir(agyCfg), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir .gemini/antigravity: %v", err)
+	}
+	if err := fileutil.WriteFile(agyCfg, []byte("{}"), paths.FilePerm644); err != nil {
+		t.Fatalf("write antigravity mcp_config.json: %v", err)
+	}
+	got = a.GlobalConfigs(home)
+	if got["Gemini (Global)"] != cliCfg || got["Antigravity (Global)"] != agyCfg {
+		t.Fatalf("expected both Gemini (Global) and Antigravity (Global), got %v", got)
+	}
+}
+
 func TestFindConfigs_EmptyHomeAndDiscoveryBranches(t *testing.T) {
 	projectRoot := t.TempDir()
 	// Empty homeDir returns only workspace configs.

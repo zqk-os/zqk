@@ -222,7 +222,7 @@ func mapVendorIDsToAdapterVendors(vendorIDs []string) map[string]struct{} {
 			allowed["aider"] = struct{}{}
 		case "windsurf", "codeium":
 			allowed["codeium"] = struct{}{}
-		case "gemini", "agent", "antigravity":
+		case "gemini", "gemini-cli", "agent", "antigravity", "antigravity-cli", "antigravity_cli", "antigravity-ide", "agy", "agy-cli":
 			allowed["google"] = struct{}{}
 		}
 	}
@@ -390,7 +390,12 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 	}
 
 	config.MCPServers[serverName] = entry
-	rawConfig["mcpServers"] = config.MCPServers
+	if rawServers, ok := rawConfig["mcpServers"].(map[string]any); ok && rawServers != nil {
+		rawServers[serverName] = entry
+		rawConfig["mcpServers"] = rawServers
+	} else {
+		rawConfig["mcpServers"] = config.MCPServers
+	}
 
 	// Write back without HTML-escaping shell operators (&&, >) in portable .mcp.json.
 	data, err := json.MarshalIndent(rawConfig, "", "  ")
@@ -520,7 +525,35 @@ func resolveMCPServerCommandAndEnv(ideName, configPath, execPath, projectRoot st
 	if !strings.Contains(ideName, "Workspace") && ideName != "Claude Code" {
 		serverName = exeName + "-" + filepath.Base(projectRoot)
 	}
+	if !isWorkspaceConfig(ideName, projectRoot, configPath) {
+		if tok := resolveInstallStdioToken(projectRoot, configPath, logger); tok != emptyValue {
+			mcpEnv[zqkenv.MCPStdioToken().Name()] = tok
+		}
+	}
 	return serverName, resolveMCPServerCommand(execPath, projectRoot), []string{"mcp", "serve"}, mcpEnv, projectRoot
+}
+
+func resolveInstallStdioToken(projectRoot, configPath string, logger logging.Logger) string {
+	if existing := ReadStdioToken(projectRoot); existing != emptyValue {
+		return existing
+	}
+	if !fileutil.Exists(paths.ProjectDataDirPath(projectRoot)) {
+		return ""
+	}
+	// Under go test, never write .zqk/mcp/stdio.token into a real repository checkout
+	// when a test exercises empty-projectRoot fallback (allow only os.TempDir() roots).
+	if err := GuardHostGlobalConfigWrite("", paths.MCPConfigPath(projectRoot)); err != nil {
+		return ""
+	}
+	tok, err := EnsureStdioToken(projectRoot)
+	if err != nil {
+		logging.Fluent(logger).Warn("MCP stdio.token unavailable; host config will rely on client allowlist").
+			WithError(err).
+			Path(configPath).
+			Log()
+		return ""
+	}
+	return tok
 }
 
 // portableMCPServeCommand returns a worktree- and clone-portable stdio launcher
