@@ -440,9 +440,7 @@ func TestCoverageElevation_CountCommandPreRunAndErrors(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, proc := newProcessorForStub(t, root, &elevatedStubStorage{}, cli.FormatJSON)
-	workCh := make(chan string, 1)
-	workCh <- "goal"
-	close(workCh)
+	workCh := make(chan string)
 	resCh := make(chan countKindResult, 1)
 	if err := runCountWorker(canceledCtx, countWorkerConfig{proc: proc, storageProvider: &elevatedStubStorage{}, flags: &CountFlags{}}, workCh, resCh); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled from runCountWorker, got %v", err)
