@@ -36,6 +36,11 @@ func TestRegisterStrategy_Errors(t *testing.T) {
 
 	// 3. Successful registration
 	strat := &dummyStrategy{name: "test_strat_unique"}
+	t.Cleanup(func() {
+		runInLockLogged(&strategiesLock, "test_cleanup_strategy", func() {
+			delete(strategies, strat.Name())
+		})
+	})
 	err = RegisterStrategy(strat)
 	if err != nil {
 		t.Fatalf("unexpected error registering strategy: %v", err)
