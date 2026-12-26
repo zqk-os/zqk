@@ -95,6 +95,11 @@ func (gv *GoValidator) formatUnmetPreconditionDetailForOptions(precondition stri
 	return formatUnmetPreconditionDetailWithReason(precondition, obj, reason)
 }
 
+// IsGitMutationEvidencePrecondition reports whether a lifecycle precondition is the git mutation evidence gate.
+func IsGitMutationEvidencePrecondition(precondition string) bool {
+	return isGitMutationEvidencePrecondition(precondition)
+}
+
 // isGitMutationEvidencePrecondition reports whether precondition is the (un-enriched) git mutation evidence gate.
 func isGitMutationEvidencePrecondition(precondition string) bool {
 	normPre := strings.ToLower(strings.TrimSpace(precondition))
