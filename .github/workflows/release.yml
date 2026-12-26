@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      rerun_latest:
+        description: "Resume the latest release tag without re-tagging: re-run the docs portal, and publish assets and containers only if its GitHub Release does not exist yet"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -43,6 +48,8 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
+      rerun: ${{ steps.resolve.outputs.rerun }}
+      publish_assets: ${{ steps.resolve.outputs.publish_assets }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +66,9 @@ jobs:
           INPUT_BUMP: ${{ inputs.bump }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_RERUN_LATEST: ${{ inputs.rerun_latest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
@@ -67,13 +77,36 @@ jobs:
             DRY_RUN="true"
           fi
 
+          RERUN="false"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_RERUN_LATEST}" = "true" ]; then
+            RERUN="true"
+          fi
+          PUBLISH_ASSETS="true"
+
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             if [ "${REF}" != "refs/heads/main" ]; then
               echo "FAIL: releases may only be cut off refs/heads/main (got ${REF})" >&2
               exit 1
             fi
 
-            if [ -n "${INPUT_VERSION}" ]; then
+            if [ "${RERUN}" = "true" ]; then
+              LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+              if [ -z "${LATEST_TAG}" ]; then
+                echo "FAIL: rerun_latest requires an existing release tag; none found" >&2
+                exit 1
+              fi
+              TAG="${INPUT_VERSION:-${LATEST_TAG}}"
+              if [ "${TAG}" != "${LATEST_TAG}" ]; then
+                echo "FAIL: rerun_latest only re-runs the latest release tag ${LATEST_TAG} (got ${TAG})" >&2
+                exit 1
+              fi
+              if gh release view "${TAG}" --repo "${REPO}" --json tagName >/dev/null 2>&1; then
+                PUBLISH_ASSETS="false"
+                echo "Re-running docs portal stage for published release ${TAG}; tagging, GoReleaser, and container publish are skipped"
+              else
+                echo "Resuming release ${TAG}: no GitHub Release exists yet, so the docs portal, GoReleaser, and container publish run against the existing tag; tagging is skipped"
+              fi
+            elif [ -n "${INPUT_VERSION}" ]; then
               TAG="${INPUT_VERSION}"
               if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
                 echo "FAIL: explicit version '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
@@ -111,8 +144,8 @@ jobs:
               fi
             fi
 
-            if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-              echo "FAIL: tag ${TAG} already exists" >&2
+            if [ "${RERUN}" != "true" ] && git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+              echo "FAIL: tag ${TAG} already exists; to resume or re-run the latest release, dispatch with -f rerun_latest=true" >&2
               exit 1
             fi
           else
@@ -123,9 +156,11 @@ jobs:
             fi
           fi
 
-          echo "Resolved release tag: ${TAG} (dry_run=${DRY_RUN})"
+          echo "Resolved release tag: ${TAG} (dry_run=${DRY_RUN}, rerun=${RERUN}, publish_assets=${PUBLISH_ASSETS})"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "dry_run=${DRY_RUN}" >> "${GITHUB_OUTPUT}"
+          echo "rerun=${RERUN}" >> "${GITHUB_OUTPUT}"
+          echo "publish_assets=${PUBLISH_ASSETS}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -135,13 +170,24 @@ jobs:
       - name: Resolve or Synthesize Release Notes
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          RERUN: ${{ steps.resolve.outputs.rerun }}
+          PUBLISH_ASSETS: ${{ steps.resolve.outputs.publish_assets }}
           COMMIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           NOTES_OUT="${RUNNER_TEMP}/release-notes.md"
           COMMITTED_NOTES="docs/releases/${RELEASE_TAG}.md"
+          NOTES_TO="${COMMIT_SHA}"
+          if [ "${RERUN}" = "true" ]; then
+            NOTES_TO="$(git rev-list -n 1 "${RELEASE_TAG}")"
+          fi
 
-          if [ -s "${COMMITTED_NOTES}" ]; then
+          if [ "${RERUN}" = "true" ] && [ "${PUBLISH_ASSETS}" != "true" ]; then
+            gh release view "${RELEASE_TAG}" --repo "${REPO}" --json body --jq '.body' > "${NOTES_OUT}"
+            echo "Using published GitHub Release notes for ${RELEASE_TAG} ($(wc -c < "${NOTES_OUT}") bytes)"
+          elif [ -s "${COMMITTED_NOTES}" ]; then
             cp "${COMMITTED_NOTES}" "${NOTES_OUT}"
             echo "Using committed release notes: ${COMMITTED_NOTES} ($(wc -c < "${NOTES_OUT}") bytes)"
           else
@@ -149,7 +195,7 @@ jobs:
             go build -o "${RUNNER_TEMP}/zqk" ./cmd/zqk
             "${RUNNER_TEMP}/zqk" ci release-notes \
               --version "${RELEASE_TAG}" \
-              --to "${COMMIT_SHA}" \
+              --to "${NOTES_TO}" \
               --strip-internal-ids \
               --output "${NOTES_OUT}" \
               --force
@@ -181,7 +227,7 @@ jobs:
           fi
 
       - name: Cut Annotated Release Tag on Main
-        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.rerun != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
@@ -203,7 +249,7 @@ jobs:
   goreleaser:
     name: Build, Sign & Publish Release
     needs: [prepare, docs-portal]
-    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -289,7 +335,7 @@ jobs:
   publish-containers:
     name: Publish Container Images
     needs: [prepare, goreleaser]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
     permissions:
       contents: read
       packages: write

@@ -24,6 +24,9 @@ gh workflow run release.yml --ref main -f bump=minor -f dry_run=true
 
 # Optional: explicit SemVer tag override
 gh workflow run release.yml --ref main -f version=v0.15.0
+
+# Recovery: resume or re-run the latest release tag (see section 4)
+gh workflow run release.yml --ref main -f rerun_latest=true
 ```
 
 Monitor the single pipeline run end-to-end:
@@ -36,7 +39,7 @@ gh run list --workflow=release.yml --limit 3
 
 1. **Enforces `refs/heads/main` & computes next SemVer tag (`prepare`)**:
    - Rejects any dispatch off a non-`main` branch.
-   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges.
+   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges, unless `rerun_latest` resumes the latest existing release tag.
 2. **Synthesizes sanitized release notes automatically (`prepare`)**:
    - Uses `docs/releases/vX.Y.Z.md` if already committed, otherwise builds `zqk` from `main` and runs `zqk ci release-notes --version vX.Y.Z --to <sha> --strip-internal-ids` (zero manual release-notes PR required).
 3. **Requires the cross-repository docs deploy token (`prepare`)**:
@@ -82,3 +85,14 @@ Before dispatching a release off `main`, operators or CI can optionally run loca
 # Verify workflow invariants and release-gate suites
 go test -count=1 ./pkg/releasegate/... ./pkg/supply/... ./pkg/community -run 'TestGoreleaser|TestSupplyChain|TestContainerPackaging'
 ```
+
+## 4. Resume or Re-run the Latest Release
+
+When the latest release tag was cut but `docs.zqk.dev` was not refreshed (for example a transient failure in **Deploy Canonical Documentation Portal to docs.zqk.dev**), dispatch off `main` with `-f rerun_latest=true` after fixing the cause, such as a missing `RELEASE_PUBLISH_TOKEN`:
+
+- `prepare` resolves the latest stable tag (an explicit `-f version=` must equal it) and skips tag creation.
+- `docs-portal` checks out the existing tag and rebuilds, verifies, and deploys the portal from it.
+- If the tag has no GitHub Release yet (the docs failure stopped the run before publication), `goreleaser` and `publish-containers` then publish it from the same tag, with notes from `docs/releases/vX.Y.Z.md` or synthesized up to the tag's commit.
+- If the GitHub Release already exists, its published notes are reused and `goreleaser` and `publish-containers` are skipped, so no asset, Homebrew formula, or image is rewritten.
+
+Older releases cannot be re-run; a normal dispatch still fails closed when the computed or explicit tag already exists.
