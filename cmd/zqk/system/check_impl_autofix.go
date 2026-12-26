@@ -514,12 +514,14 @@ func processInvalidLifecycleStatusIssue(fixCtx *AutoFixContext, issue Issue) str
 		kind = fixCtx.Obj.Kind
 	}
 	prev, _ := fixCtx.Obj.Properties[objects.FieldKeyStatus].(string)
-	// Stale-batch guard: if status is already lifecycle-valid, the snapshotted issue is resolved.
-	if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(kind, prev); err == nil && valid {
+	// Stale-batch & fail-closed guard: resolve against current project root and refuse
+	// to rewrite when status is already lifecycle-valid or lifecycle state cannot be verified.
+	lcLoader := objects.NewLifecycleLoader("")
+	if valid, err := lcLoader.IsValidStatus(kind, prev); err != nil || valid {
 		return ""
 	}
 	target := "error"
-	if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(kind, target); err != nil || !valid {
+	if valid, err := lcLoader.IsValidStatus(kind, target); err != nil || !valid {
 		target = lifecycleOriginStatus(kind)
 		if target == emptyValue || target == prev {
 			return ""

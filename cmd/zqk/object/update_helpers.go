@@ -265,6 +265,26 @@ func currentRefFieldValue(field string, overrides, baseUpdates, currentObj map[s
 	return strings.HasSuffix(field, "_refs"), "", nil
 }
 
+func validateAddRefRelatedObject(cmd *cobra.Command, proc *cli.Processor, currentObj, baseUpdates, refUpdates map[string]any, objectID, refVal string, relaxed bool) error {
+	sourceID := objects.GetString(currentObj, objects.FieldKeyID)
+	if sourceID != emptyValue && objectID == sourceID {
+		return errfmt.Errorf("cannot reference self (%s)", sourceID)
+	}
+	targetObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), objectID)
+	if err != nil {
+		if relaxed {
+			return nil
+		}
+		return errfmt.Errorf("reference target does not exist: %s (resolved id: %s)", refVal, objectID)
+	}
+	mergedUpdates := maps.Clone(baseUpdates)
+	if mergedUpdates == nil {
+		mergedUpdates = make(map[string]any)
+	}
+	maps.Copy(mergedUpdates, refUpdates)
+	return validateRelatedObjectRef(cmd, proc, sourceID, currentObj, mergedUpdates, objectID, targetObj)
+}
+
 func applyAddRefUpdates(cmd *cobra.Command, proc *cli.Processor, addRefs []string, currentObj, baseUpdates, refUpdates map[string]any) error {
 	relaxed := readOptionalFlag(cmd, "relaxed", (*pflag.FlagSet).GetBool)
 	for _, s := range addRefs {
@@ -283,6 +303,11 @@ func applyAddRefUpdates(cmd *cobra.Command, proc *cli.Processor, addRefs []strin
 			}
 			if !exists {
 				return errfmt.Errorf("reference target does not exist: %s (resolved id: %s)", refVal, objectID)
+			}
+		}
+		if field == objects.FieldKeyRelatedObjectRefs {
+			if err := validateAddRefRelatedObject(cmd, proc, currentObj, baseUpdates, refUpdates, objectID, refVal, relaxed); err != nil {
+				return err
 			}
 		}
 		isSlice, _, slice := currentRefFieldValue(field, refUpdates, baseUpdates, currentObj)

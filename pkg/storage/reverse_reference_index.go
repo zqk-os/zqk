@@ -671,7 +671,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 				continue
 			}
 			scannedIDs = append(scannedIDs, id)
-			if !shouldIndexInReverseReferenceIndex(id, obj) {
+			if !shouldIndexInReverseReferenceIndexForProject(projectRoot, id, obj) {
 				continue
 			}
 			for _, refID := range extractReferenceIDsFromObject(obj) {

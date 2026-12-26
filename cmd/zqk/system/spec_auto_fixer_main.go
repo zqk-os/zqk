@@ -296,6 +296,11 @@ func resolveMissingRequiredFieldFix(fixKind, fieldName string, fieldMap map[stri
 }
 
 func resolveEnumValidationFix(fixKind, fieldName string, currentVal any, fieldMap map[string]any) (any, string) {
+	if fieldName == objects.FieldKeyStatus {
+		// Lifecycle status repairs belong strictly to processInvalidLifecycleStatusIssue;
+		// never fall back to spec enum[0] (e.g. "exploring"), which silently regresses valid statuses.
+		return nil, ""
+	}
 	if fieldName == objects.FieldKeyModelTier {
 		canonical, changed, ok := normalizeLegacyModelTier(currentVal)
 		if !ok || !changed {
