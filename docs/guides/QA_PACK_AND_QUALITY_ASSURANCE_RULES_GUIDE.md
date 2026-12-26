@@ -64,3 +64,10 @@ In the ZQK open-core architecture, domain capabilities are decomposed into modul
    Ensure deliverable-bearing items declare existing files in `artifacts` (`zqk object update <id> --field 'artifacts=["path/to/deliverable"]'`). Running `zqk system truth-sentinel --once --ids <id>` emits a structured verdict per audited ID: either `QASuccess issued` when structural and verification preconditions pass, or `QASuccess withheld: <reason>` surfacing the exact AST disparity, missing `artifacts`, or missing test proof. The scheduler daemon (`zqk scheduler start` / `zqk daemon recycle`) also runs the Truth Sentinel (`qa.AuditorService`) in-process unless `--minimal` is passed.
 3. **Commit Evidence Hygiene:**
    Delivered backlog items must cite non-merge commits reachable from the target integration branch that modify artifacts outside the process store so automated QA attestation and closure remain deterministic.
+   `pkg/gitevidence` also accepts a merged pull request when the cited merge or squash is on the default branch's first-parent history, its merged side changes a file outside `.zqk/process/`, and local git data ties it to the item:
+   - `merge_names_item`: the merge message names the item or its `priority_plan_ref`.
+   - `merge_head_branch`: the merged head was the item or plan `branch_name`, read from the merge subject, a `Head-Branch:` trailer, or a surviving local or `origin/` ref.
+   - `merge_closes_recorded_issue`: the merge message closes (`Fixes #N`) an issue recorded in the item's text.
+   - `squash_head_branch`: a `(#N)` squash carries a matching `Head-Branch:` trailer, or a surviving `branch_name` tip has the squash's tree.
+   - `merge_pr_recorded_on_item` / `squash_pr_recorded_on_item`: the item records the pull request as `PR #N`, `pull request #N`, or a `/pull/N` URL.
+   Validation never calls GitHub. Rejections are typed (`gitevidence.RejectionError.Reason`), and the matched rule is printed by `zqk object requirements --to complete` and `zqk object promote`.

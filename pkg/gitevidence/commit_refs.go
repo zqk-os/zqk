@@ -64,29 +64,51 @@ func splitRepoCommitEntry(defaultRepoRoot, rawEntry string) (string, string) {
 // ValidateBacklogCommitHashesWithPlan ensures commit_hashes are real non-merge commits that
 // change product paths and mention the backlog item id or priority plan id in the commit message.
 func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branchRef string, hashes []string) error {
+	_, err := ValidateEvidence(Evidence{
+		RepoRoot:      repoRoot,
+		BacklogItemID: backlogItemID,
+		PlanID:        planID,
+		BranchName:    branchRef,
+		CommitHashes:  hashes,
+	})
+	return err
+}
+
+// ValidateEvidence validates every cited commit and reports the rule each one matched.
+// A non-merge commit naming the item counts as before; a mainline pull request merge or
+// squash counts when its merged side changes product paths and it is tied to the item
+// (see Rule). Every cited entry must be accepted.
+func ValidateEvidence(ev Evidence) ([]Match, error) {
 	if zqkenv.TestBypassGitevidence().Get() == "1" {
-		return nil
+		return nil, nil
 	}
-	bli := strings.TrimSpace(backlogItemID)
+	bli := strings.TrimSpace(ev.BacklogItemID)
 	if bli == "" {
-		return fmt.Errorf("backlog item id is required for commit_hashes evidence")
+		return nil, fmt.Errorf("backlog item id is required for commit_hashes evidence")
 	}
-	plan := strings.TrimSpace(planID)
+	plan := strings.TrimSpace(ev.PlanID)
+	hashes := ev.CommitHashes
 	if len(hashes) == 0 {
-		return fmt.Errorf("commit_hashes is empty")
+		return nil, fmt.Errorf("commit_hashes is empty")
 	}
-	root := strings.TrimSpace(repoRoot)
+	root := strings.TrimSpace(ev.RepoRoot)
 	if root == "" {
-		return fmt.Errorf("git repo root is required for commit_hashes evidence")
+		return nil, fmt.Errorf("git repo root is required for commit_hashes evidence")
 	}
-	branchRef = strings.TrimSpace(branchRef)
-	if branchRef != "" {
-		if err := validateGitRefToken("branch_name", branchRef); err != nil {
-			return err
+	branchRef := strings.TrimSpace(ev.BranchName)
+	planBranch := strings.TrimSpace(ev.PlanBranchName)
+	for _, ref := range []string{branchRef, planBranch} {
+		if ref == "" {
+			continue
+		}
+		if err := validateGitRefToken("branch_name", ref); err != nil {
+			return nil, err
 		}
 	}
+	in := newItemTies(bli, plan, []string{branchRef, planBranch}, ev.RecordedText)
 
 	var last error
+	var matches []Match
 	for _, raw := range hashes {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
@@ -95,13 +117,25 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 		}
 		entryRoot, hash := splitRepoCommitEntry(root, entry)
 		if err := validateGitRefToken("commit_hashes entry", hash); err != nil {
-			return err
+			return nil, err
 		}
-		if err := validateOne(entryRoot, bli, plan, branchRef, hash); err != nil {
-			return err
+		m, err := validateOne(entryRoot, in, branchRef, hash)
+		if err != nil {
+			return nil, err
 		}
+		matches = append(matches, m)
 	}
 
+	if err := rejectDuplicateImplementations(root, bli, branchRef); err != nil {
+		return nil, err
+	}
+	if last != nil {
+		return nil, last
+	}
+	return matches, nil
+}
+
+func rejectDuplicateImplementations(root, bli, branchRef string) error {
 	targetBranch := branchRef
 	if targetBranch != "" {
 		if _, err := gitOutput(root, "rev-parse", "--verify", targetBranch+"^{commit}"); err != nil {
@@ -124,73 +158,83 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 			}
 		}
 	}
-
-	return last
+	return nil
 }
 
-func validateOne(repoRoot, bliID, planID, branchRef, hash string) error {
+func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, error) {
 	full, err := gitOutput(repoRoot, "rev-parse", "--verify", hash+"^{commit}")
 	if err != nil {
-		return fmt.Errorf("commit_hashes %q is not a resolvable git commit in %s (for cross-repo work, set code_location on the backlog_item or use \"<repo_path>:<sha>\" in commit_hashes): %w", hash, repoRoot, err)
+		return Match{}, &RejectionError{
+			Commit:  hash,
+			Reason:  RejectUnresolvable,
+			Message: fmt.Sprintf("commit_hashes %q is not a resolvable git commit in %s (for cross-repo work, set code_location on the backlog_item or use \"<repo_path>:<sha>\" in commit_hashes): %v", hash, repoRoot, err),
+			Err:     err,
+		}
 	}
 	full = strings.TrimSpace(full)
 
-	targetRef := branchRef
-	if targetRef != "" {
-		if _, err := gitOutput(repoRoot, "rev-parse", "--verify", targetRef+"^{commit}"); err != nil {
-			if _, errMain := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, "main"); errMain == nil {
-				targetRef = "main"
-			} else if _, errHead := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, "HEAD"); errHead == nil {
-				targetRef = "HEAD"
-			}
-		}
-		if _, err := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, targetRef); err != nil {
-			return fmt.Errorf("commit_hashes %q is not an ancestor of branch_name %q (YAML-only promotion attempt)", short(full), branchRef)
-		}
-	}
-
-	parents, err := gitOutput(repoRoot, "rev-list", "--parents", "-n", "1", full)
+	parentsOut, err := gitOutput(repoRoot, "rev-list", "--parents", "-n", "1", full)
 	if err != nil {
-		return fmt.Errorf("commit_hashes %q: cannot read parents: %w", hash, err)
+		return Match{}, &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read parents: %v", hash, err), Err: err}
 	}
 	// "sha p1 p2..." — more than one parent ⇒ merge commit
-	fields := strings.Fields(strings.TrimSpace(parents))
-	if len(fields) > 2 {
-		return fmt.Errorf("commit_hashes %q is a merge commit; cite a non-merge commit that implements %s", short(full), bliID)
+	parents := strings.Fields(strings.TrimSpace(parentsOut))[1:]
+	if len(parents) > 1 {
+		return validateMerge(repoRoot, in, full, hash, parents)
 	}
 
 	msg, err := gitOutput(repoRoot, "log", "-1", "--format=%B", full)
 	if err != nil {
-		return fmt.Errorf("commit_hashes %q: cannot read message: %w", hash, err)
+		return Match{}, &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read message: %v", hash, err), Err: err}
 	}
-	matched := (bliID != "" && strings.Contains(msg, bliID)) || (planID != "" && strings.Contains(msg, planID))
-	if !matched && planID != "" {
-		cycleToken := resolveCycleToken(repoRoot, planID)
-		if cycleToken != "" && strings.Contains(strings.ToLower(msg), strings.ToLower(cycleToken)) {
-			matched = true
+	named := in.namedID(msg)
+	if named == "" && in.plan != "" {
+		if cycleToken := resolveCycleToken(repoRoot, in.plan); cycleToken != "" && strings.Contains(strings.ToLower(msg), strings.ToLower(cycleToken)) {
+			named = cycleToken
 		}
 	}
-	if !matched {
-		return fmt.Errorf("commit_hashes %q message does not mention %s (refuse unrelated SHA cites)", short(full), bliID)
+	if named == "" {
+		if pr := squashPullRequestNumber(msg); pr > 0 {
+			return validateSquash(repoRoot, in, full, hash, parents, msg, pr)
+		}
 	}
+	if err := requireOnBranch(repoRoot, full, branchRef); err != nil {
+		return Match{}, err
+	}
+	if named == "" {
+		return Match{}, reject(short(full), RejectMessageNotTied, "commit_hashes %q message does not mention %s (refuse unrelated SHA cites)", short(full), in.bli)
+	}
+	if err := requireProductChange(repoRoot, full, hash, in.bli); err != nil {
+		return Match{}, err
+	}
+	return Match{Commit: short(full), Rule: RuleCommitNamesItem, Detail: "commit message names " + named}, nil
+}
 
+func requireOnBranch(repoRoot, full, branchRef string) error {
+	targetRef := branchRef
+	if targetRef == "" {
+		return nil
+	}
+	if _, err := gitOutput(repoRoot, "rev-parse", "--verify", targetRef+"^{commit}"); err != nil {
+		if _, errMain := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, "main"); errMain == nil {
+			targetRef = "main"
+		} else if _, errHead := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, "HEAD"); errHead == nil {
+			targetRef = "HEAD"
+		}
+	}
+	if _, err := gitOutput(repoRoot, "merge-base", "--is-ancestor", full, targetRef); err != nil {
+		return reject(short(full), RejectNotOnBranch, "commit_hashes %q is not an ancestor of branch_name %q (YAML-only promotion attempt)", short(full), branchRef)
+	}
+	return nil
+}
+
+func requireProductChange(repoRoot, full, hash, bliID string) error {
 	names, err := gitOutput(repoRoot, "show", "--name-only", "--pretty=format:", full)
 	if err != nil {
-		return fmt.Errorf("commit_hashes %q: cannot list files: %w", hash, err)
+		return &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot list files: %v", hash, err), Err: err}
 	}
-	var product bool
-	for _, line := range strings.Split(names, "\n") {
-		p := strings.TrimSpace(line)
-		if p == "" {
-			continue
-		}
-		if isProductEvidencePath(p) {
-			product = true
-			break
-		}
-	}
-	if !product {
-		return fmt.Errorf("commit_hashes %q has no product-path changes (process-only CAS is not evidence for %s)", short(full), bliID)
+	if !changedFilesHaveProduct(names) {
+		return reject(short(full), RejectNoProductChange, "commit_hashes %q has no product-path changes (process-only CAS is not evidence for %s)", short(full), bliID)
 	}
 	return nil
 }

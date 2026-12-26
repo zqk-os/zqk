@@ -142,10 +142,14 @@ const (
 	// ExplanationGitMutationEvidenceFormat explains the expected git commit message tag format.
 	// Args: backlog item id (bare), accepted-ids clause, bracketed tag example.
 	// Mirrors pkg/gitevidence.validateOne: non-merge, reachable from branch_name, changes a
-	// product path (anything outside .zqk/process/ and .zqk/specs/), message mentions the id.
+	// product path (anything outside .zqk/process/ and .zqk/specs/), message mentions the id;
+	// or a mainline pull request merge/squash tied to the item (pkg/gitevidence.Rule).
 	ExplanationGitMutationEvidenceFormat = ExplanationGitMutationEvidencePrefix +
 		" is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/," +
-		" and mentions %s in its commit message (recommended subject tag: \"%s <summary>\")"
+		" and mentions %s in its commit message (recommended subject tag: \"%s <summary>\")," +
+		" or is a pull request merge or squash on the default branch's first-parent history whose merged side changes such a file" +
+		" and that names the item, merged the item or plan branch_name, closes a GitHub issue recorded on the item," +
+		" or is a pull request recorded on the item (\"PR #N\")"
 	// ExplanationGitMutationEvidencePrefix is the stable lead-in used to detect an already-enriched message.
 	ExplanationGitMutationEvidencePrefix = "ensure at least one cited commit"
 	// ExplanationGitMutationEvidencePlanAltFormat names the priority_plan_ref id as an accepted alternative mention.
