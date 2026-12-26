@@ -26,7 +26,10 @@ type SynthesisService struct {
 // synthesisIntentWorkers caps concurrent ProcessIntent goroutines.
 // previously one goroutine per WAL intent.
 func synthesisIntentWorkers() int {
-	n := runtime.GOMAXPROCS(0)
+	return clampSynthesisIntentWorkers(runtime.GOMAXPROCS(0))
+}
+
+func clampSynthesisIntentWorkers(n int) int {
 	if n < 1 {
 		return 1
 	}
@@ -34,6 +37,22 @@ func synthesisIntentWorkers() int {
 		return 8
 	}
 	return n
+}
+
+func normalizeRunContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func stopAndDrainTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
 }
 
 func NewSynthesisService(wal *lifecycle.LifecycleEventWAL, manager orchestration.OrchestrationManager, t *ticker.ActivityTicker) *SynthesisService {
@@ -55,9 +74,7 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 	if s.manager == nil {
 		return fmt.Errorf("synthesis service manager is nil")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = normalizeRunContext(ctx)
 	logger := logging.NewEventLogger(ctx)
 
 	if s.ticker != nil {
@@ -92,28 +109,7 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 	for {
 		var delivered int
 		next, err := s.wal.ReplayFromCursor(cursor, func(ev *lifecycle.LifecycleEvent) error {
-			if ev == nil {
-				return nil
-			}
-			delivered++
-			if ev.EventType != orchestration.LogKeyIntentSubmission {
-				return nil
-			}
-
-			if s.ticker != nil {
-				s.ticker.Tick(orchestration.LogKeySynthesisAgent, orchestration.LogFmtOrchestratingIntent+ev.ID)
-			}
-
-			intent := orchestration.RawIntent{
-				Signature: ev.ID,
-				Payload:   map[string]any{objects.FieldKeyScope: ev.Scope},
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case intentCh <- intent:
-			}
-			return nil
+			return s.handleReplayEvent(ctx, intentCh, ev, &delivered)
 		})
 		if err != nil {
 			logging.FluentEvent(logger).Error(orchestration.ErrMsgSynthesisReplayFailed, err).Log()
@@ -130,14 +126,34 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+			stopAndDrainTimer(timer)
 			return ctx.Err()
 		case <-timer.C:
 		}
 	}
+}
+
+func (s *SynthesisService) handleReplayEvent(ctx context.Context, intentCh chan<- orchestration.RawIntent, ev *lifecycle.LifecycleEvent, delivered *int) error {
+	if ev == nil {
+		return nil
+	}
+	*delivered++
+	if ev.EventType != orchestration.LogKeyIntentSubmission {
+		return nil
+	}
+
+	if s.ticker != nil {
+		s.ticker.Tick(orchestration.LogKeySynthesisAgent, orchestration.LogFmtOrchestratingIntent+ev.ID)
+	}
+
+	intent := orchestration.RawIntent{
+		Signature: ev.ID,
+		Payload:   map[string]any{objects.FieldKeyScope: ev.Scope},
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case intentCh <- intent:
+	}
+	return nil
 }
