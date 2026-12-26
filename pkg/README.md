@@ -104,7 +104,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [hive](./hive/) | `github.com/zqk-os/zqk/pkg/hive` | 1+1 | 1 | capability, inbox, media | ❌ - | Multi-agent hive primitives, shared memory structures, and collective decision making. |
 | [hivemind](./hivemind/) | `github.com/zqk-os/zqk/pkg/hivemind` | 3+5 | 5 | bridge, indexer, +2 more | ❌ - | Distributed agent knowledge graph, activity logging, and shared context storage. |
 | [hostload](./hostload/) | `github.com/zqk-os/zqk/pkg/hostload` | 8+15 | 15 | - | ❌ - | Host machine CPU, memory, and I/O load monitoring for dynamic worker scheduling. |
-| [httpheaders](./httpheaders/) | `github.com/zqk-os/zqk/pkg/httpheaders` | 6+3 | 3 | - | ❌ - | HTTP header constants, canonical header names, and utility parsers. |
+| [httpheaders](./httpheaders/) | `github.com/zqk-os/zqk/pkg/httpheaders` | 6+4 | 4 | - | ❌ - | HTTP header constants, canonical header names, and utility parsers. |
 | [idebridge](./idebridge/) | `github.com/zqk-os/zqk/pkg/idebridge` | 3+7 | 7 | - | ❌ - | IDE communication protocol bridge, editor command integration, and live sync. |
 | [idehooks](./idehooks/) | `github.com/zqk-os/zqk/pkg/idehooks` | 1+2 | 2 | - | ❌ - | IDE lifecycle event hooks, workspace notification triggers, and editor bindings. |
 | [infrastructure](./infrastructure/) | `github.com/zqk-os/zqk/pkg/infrastructure` | 4+4 | 4 | crypto, hts | ❌ - | Core infrastructure components, hardware abstraction, and cryptographic storage. |
@@ -257,7 +257,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [workpack](./workpack/) | `github.com/zqk-os/zqk/pkg/workpack` | 3+4 | 4 | - | ❌ - | The included planning and verification pack. The composition root links it by default. A root that passes the build tag zqk_omi... |
 | [wsobs](./wsobs/) | `github.com/zqk-os/zqk/pkg/wsobs` | 1+4 | 4 | - | ❌ - | Wsobs component and domain abstractions for ZQK Core. |
 | [zqkcli](./zqkcli/) | `github.com/zqk-os/zqk/pkg/zqkcli` | 30+26 | 26 | - | ❌ - | Cobra command integration, flag binding, and CLI command dispatch. |
-| [zqkdev](./zqkdev/) | `github.com/zqk-os/zqk/pkg/zqkdev` | 14+6 | 6 | - | ❌ - | Developer tooling, local test fixtures, and environment setup aids. |
+| [zqkdev](./zqkdev/) | `github.com/zqk-os/zqk/pkg/zqkdev` | 14+7 | 7 | - | ❌ - | Developer tooling, local test fixtures, and environment setup aids. |
 | [zqkenv](./zqkenv/) | `github.com/zqk-os/zqk/pkg/zqkenv` | 9+14 | 14 | agentguard | ❌ - | Environment variable configuration, test mode detection, and runtime switches. |
 | [zqksession](./zqksession/) | `github.com/zqk-os/zqk/pkg/zqksession` | 5+11 | 11 | - | ❌ - | Manages persisted ZQK session lifecycle state. |
 | [zqktime](./zqktime/) | `github.com/zqk-os/zqk/pkg/zqktime` | 1+4 | 4 | - | ❌ - | Deterministic UTC time helpers and RFC3339 compliance enforcement. |
