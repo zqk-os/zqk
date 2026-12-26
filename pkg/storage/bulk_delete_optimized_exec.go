@@ -388,24 +388,24 @@ func runBulkDeleteWorkerPool(
 		WithCleanup(func() {
 			close(jobs)
 		}).
-		StartWithContext(ctx, func(ctx context.Context) error {
+		StartSimple(func() {
 			for i, id := range deletionOrder {
 				select {
 				case <-ctx.Done():
-					return ctx.Err()
+					return
 				case jobs <- bulkDeleteJob{id: id, idx: i}:
 				}
 			}
-			return nil
 		})
 
+	// Use StartSimple so results is always closed after wg.Wait() even when ctx
+	// is already cancelled before this goroutine reaches runBuilderTask.
 	goroutinelabels.NewGoroutine(DescBulkDeleteResCollector, DescCollectDelRes).
 		WithCleanup(func() {
 			close(results)
 		}).
-		StartWithContext(ctx, func(ctx context.Context) error {
+		StartSimple(func() {
 			wg.Wait()
-			return nil
 		})
 }
 
