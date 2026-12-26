@@ -63,11 +63,12 @@ const (
 	systemResourceHygieneDefaultTimeout      = 3 * time.Minute
 	systemResourceHygieneDefaultIdleShutdown = 3 * time.Minute
 
-	// feedServeCommandFragment identifies `zqk feed serve` (and `zqk agent feed serve`)
+	// feedServeCommandFragment identifies `zqk feed serve` (and alias `zqk agent feed serve`)
 	// invocations so they never fall back to the 10s idle watchdog or 2m childMaxTimeout cap.
-	feedServeCommandFragment     = "feed serve"
-	feedServeDefaultTimeout      = 4 * time.Hour
-	feedServeDefaultIdleShutdown = 4 * time.Hour
+	feedServeCommandFragment      = "feed serve"
+	agentFeedServeCommandFragment = "agent feed serve"
+	feedServeDefaultTimeout       = 4 * time.Hour
+	feedServeDefaultIdleShutdown  = 4 * time.Hour
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -166,15 +167,48 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		childMaxTimeoutExempt:           true,
 		childMaxTimeoutExemptIfExplicit: true,
 	},
+	{
+		fragment:                        agentFeedServeCommandFragment,
+		timeout:                         feedServeDefaultTimeout,
+		idleShutdown:                    feedServeDefaultIdleShutdown,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
 }
 
 func findBuiltinCommandTimeoutRule(normalizedCmd string) (builtinCommandTimeoutRule, bool) {
 	for _, r := range builtinCommandTimeoutRules {
-		if strings.Contains(normalizedCmd, r.fragment) {
+		if matchesCommandPrefix(normalizedCmd, r.fragment) {
 			return r, true
 		}
 	}
 	return builtinCommandTimeoutRule{}, false
+}
+
+// matchesTimeoutRulePattern matches a command_timeouts.yaml rule pattern against normalizedCmd
+// on command-prefix token boundaries while preserving trailing-hyphen subcommand prefix rules
+// (e.g. "system generate-") and "<arg>" placeholders (e.g. "<arg> write-result").
+func matchesTimeoutRulePattern(normalizedCmd, pattern string) bool {
+	patTokens := strings.Fields(pattern)
+	if len(patTokens) == 0 {
+		return false
+	}
+	cmdTokens := commandPathTokens(normalizedCmd)
+	if len(cmdTokens) < len(patTokens) {
+		return false
+	}
+	for i, pt := range patTokens {
+		if i == len(patTokens)-1 && strings.HasSuffix(pt, "-") {
+			if !strings.HasPrefix(cmdTokens[i], pt) {
+				return false
+			}
+			continue
+		}
+		if cmdTokens[i] != pt {
+			return false
+		}
+	}
+	return true
 }
 
 // BuiltinCommandTimeoutPatterns returns the compiled-in command pattern fragments
@@ -595,7 +629,7 @@ func (h *TimeoutHook) resolveMCPCommandTimeout(normalizedCmd string) (timeoutRes
 
 func (h *TimeoutHook) resolveTimeoutFromMetrics(normalizedCmd string, args []string, maxTimeout time.Duration, metrics *CommandMetrics) timeoutResolution {
 	if metrics.BaselineDuration <= 0 {
-		if strings.Contains(normalizedCmd, "system check") {
+		if matchesCommandPrefix(normalizedCmd, "system check") {
 			return h.resolveSystemCheckTimeout(normalizedCmd, args, maxTimeout, 0)
 		}
 		return timeoutResolution{duration: maxTimeout, source: timeoutSourceFallbackDefault}
@@ -609,12 +643,12 @@ func (h *TimeoutHook) resolveTimeoutFromMetrics(normalizedCmd string, args []str
 			detail:   fmt.Sprintf("capped to max %v", maxTimeout),
 		}
 	}
-	if strings.Contains(normalizedCmd, "system check") {
+	if matchesCommandPrefix(normalizedCmd, "system check") {
 		return h.resolveSystemCheckTimeout(normalizedCmd, args, maxTimeout, metrics.BaselineDuration)
 	}
 
 	config := h.getTimeoutConfig()
-	if !strings.Contains(normalizedCmd, "mcp serve") {
+	if !matchesCommandPrefix(normalizedCmd, "mcp serve") {
 		maxReasonableTimeout := config.DefaultTimeoutBounds.MaxReasonableTimeout
 		if maxTimeout < maxReasonableTimeout {
 			maxReasonableTimeout = maxTimeout
@@ -667,7 +701,7 @@ func (h *TimeoutHook) resolveSystemCheckTimeout(normalizedCmd string, args []str
 		if baselineTimeout := baseline * 3; baselineTimeout > timeout {
 			timeout = baselineTimeout
 		}
-		if strings.Contains(normalizedCmd, "--auto-fix") {
+		if hasCommandFlag(normalizedCmd, "--auto-fix") {
 			minAutoFixTimeout := 2 * time.Minute
 			if timeout < minAutoFixTimeout {
 				timeout = minAutoFixTimeout
@@ -741,15 +775,15 @@ func (h *TimeoutHook) loadCommandTimeoutsConfig() *commandTimeoutsConfig {
 	return cfg
 }
 
-// findMatchingRule returns the first rule whose pattern is a substring of normalizedCmd,
-// regardless of whether Timeout is set. Returns nil if no rule matches.
+// findMatchingRule returns the first rule whose pattern matches normalizedCmd on command-prefix
+// token boundaries, regardless of whether Timeout is set. Returns nil if no rule matches.
 func findMatchingRule(normalizedCmd string, cfg *commandTimeoutsConfig) *commandTimeoutRule {
 	if cfg == nil {
 		return nil
 	}
 	for i := range cfg.Rules {
 		rule := &cfg.Rules[i]
-		if rule.Pattern != emptyValue && strings.Contains(normalizedCmd, rule.Pattern) {
+		if rule.Pattern != emptyValue && matchesTimeoutRulePattern(normalizedCmd, rule.Pattern) {
 			return rule
 		}
 	}
@@ -783,7 +817,7 @@ func (h *TimeoutHook) matchCommandTimeoutsConfig(normalizedCmd string, maxTimeou
 		if rule.Pattern == emptyValue || rule.Timeout == emptyValue {
 			continue
 		}
-		if !strings.Contains(normalizedCmd, rule.Pattern) {
+		if !matchesTimeoutRulePattern(normalizedCmd, rule.Pattern) {
 			continue
 		}
 		d, err := time.ParseDuration(rule.Timeout)
