@@ -54,12 +54,42 @@ type peerAckAwaitFile struct {
 	Awaits []PeerAckAwait `json:"awaits"`
 }
 
+// PeerAckAwaitFireFunc is the callback invoked when a peer-ack await completes.
+type PeerAckAwaitFireFunc func(PeerAckAwait) error
+
 var (
-	peerAckAwaitMu sync.Mutex
-	// PeerAckAwaitFire invokes the registered action (default: PeerWakeAdapter).
-	// Tests replace this.
-	PeerAckAwaitFire = defaultPeerAckAwaitFire
+	peerAckAwaitMu     sync.Mutex
+	peerAckAwaitFireMu sync.RWMutex
+	peerAckAwaitFireFn PeerAckAwaitFireFunc = defaultPeerAckAwaitFire
 )
+
+// SetPeerAckAwaitFire replaces the peer-ack await callback safely across goroutines
+// and returns the previous callback. Passing nil disables firing callbacks.
+func SetPeerAckAwaitFire(fn PeerAckAwaitFireFunc) PeerAckAwaitFireFunc {
+	peerAckAwaitFireMu.Lock()
+	prev := peerAckAwaitFireFn
+	peerAckAwaitFireFn = fn
+	peerAckAwaitFireMu.Unlock()
+	return prev
+}
+
+// CurrentPeerAckAwaitFire returns the active peer-ack await callback (may be nil when disabled).
+func CurrentPeerAckAwaitFire() PeerAckAwaitFireFunc {
+	peerAckAwaitFireMu.RLock()
+	fn := peerAckAwaitFireFn
+	peerAckAwaitFireMu.RUnlock()
+	return fn
+}
+
+// PeerAckAwaitFire invokes the active peer-ack await callback safely across goroutines.
+// Use SetPeerAckAwaitFire to override or disable it.
+func PeerAckAwaitFire(a PeerAckAwait) error {
+	fn := CurrentPeerAckAwaitFire()
+	if fn == nil {
+		return nil
+	}
+	return fn(a)
+}
 
 func peerAckAwaitStorePath(projectRoot string) string {
 	return paths.PeerAckAwaitsPath(projectRoot)
@@ -178,9 +208,6 @@ func CompletePeerAckAwaits(projectRoot, eventID, ackingAgentID string) ([]PeerAc
 	unlock()
 
 	for _, a := range done {
-		if PeerAckAwaitFire == nil {
-			continue
-		}
 		if err := PeerAckAwaitFire(a); err != nil {
 			return done, errfmt.Newf("peer-ack await fired with error for %s", a.ID).Wrap(err)
 		}

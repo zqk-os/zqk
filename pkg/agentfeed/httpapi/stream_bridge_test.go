@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,55 +34,43 @@ func setupFeedTestRoot(t *testing.T, feedID string) string {
 	return root
 }
 
-func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
-	t.Parallel()
-	root := setupFeedTestRoot(t, "AGF-bridge")
-	srv, err := New(Config{ProjectRoot: root, Token: "bridge-secret", SkipMCPProbe: true})
-	if err != nil {
-		t.Fatalf("New: %v", err)
+func doBridgeRequest(h http.Handler, method, target, token, contentType string, body io.Reader) *httptest.ResponseRecorder {
+	req := newLoopbackRequest(method, target, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	h := srv.Handler()
-
-	// 1. 401 Unauthorized without Bearer token
-	req := newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(`{"text":"hello"}`))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusUnauthorized {
+	return rr
+}
+
+func TestServer_BridgeIngress_AdversarialValidation(t *testing.T) {
+	t.Parallel()
+	h := newFeedTestHandler(t, "AGF-bridge", "bridge-secret")
+
+	// 401 Unauthorized without Bearer token
+	if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/slack", "", "", bytes.NewBufferString(`{"text":"hello"}`)); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("missing auth: want 401, got %d (%s)", rr.Code, rr.Body.String())
 	}
 
-	// 2. 405 Method Not Allowed on GET
-	req = newLoopbackRequest(http.MethodGet, "http://127.0.0.1/v1/bridge/slack", nil)
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusMethodNotAllowed {
+	// 405 Method Not Allowed on GET
+	if rr := doBridgeRequest(h, http.MethodGet, "http://127.0.0.1/v1/bridge/slack", "bridge-secret", "", nil); rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET bridge: want 405, got %d", rr.Code)
 	}
 
-	// 3. 400 Bad Request on unknown channel, empty channel, nested path, flag-like channel
-	badPaths := []string{
-		"/v1/bridge/",
-		"/v1/bridge/slack/extra",
-		"/v1/bridge/-flag",
-		"/v1/bridge/unknown_channel",
-	}
-	for _, p := range badPaths {
-		req = newLoopbackRequest(http.MethodPost, p, bytes.NewBufferString(`{"text":"hi"}`))
-		req.Header.Set("Authorization", "Bearer bridge-secret")
-		req.Header.Set("Content-Type", "application/json")
-		rr = httptest.NewRecorder()
-		h.ServeHTTP(rr, req)
-		if rr.Code != http.StatusBadRequest {
+	// 400 Bad Request on invalid channel paths
+	for _, p := range []string{"/v1/bridge/", "/v1/bridge/slack/extra", "/v1/bridge/-flag", "/v1/bridge/unknown_channel"} {
+		if rr := doBridgeRequest(h, http.MethodPost, p, "bridge-secret", "application/json", bytes.NewBufferString(`{"text":"hi"}`)); rr.Code != http.StatusBadRequest {
 			t.Fatalf("path %q: want 400, got %d (%s)", p, rr.Code, rr.Body.String())
 		}
 	}
 
-	// 4. 400 Bad Request on empty body, malformed JSON, missing text, reserved agent_id
+	// 400 Bad Request on invalid bodies
 	badBodies := []struct {
-		name    string
-		channel string
-		body    string
+		name, channel, body string
 	}{
 		{"empty", "generic", "   "},
 		{"malformed", "slack", "{not-json"},
@@ -90,93 +78,56 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 		{"reserved_agent_id", "generic", `{"text":"spoof","agent_id":"kernel"}`},
 	}
 	for _, tc := range badBodies {
-		req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/"+tc.channel, bytes.NewBufferString(tc.body))
-		req.Header.Set("Authorization", "Bearer bridge-secret")
-		req.Header.Set("Content-Type", "application/json")
-		rr = httptest.NewRecorder()
-		h.ServeHTTP(rr, req)
-		if rr.Code != http.StatusBadRequest {
+		if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/"+tc.channel, "bridge-secret", "application/json", bytes.NewBufferString(tc.body)); rr.Code != http.StatusBadRequest {
 			t.Fatalf("%s: want 400, got %d (%s)", tc.name, rr.Code, rr.Body.String())
 		}
 	}
 
-	// 5. 413 Request Entity Too Large on > 1 MiB payload
-	oversized := append([]byte(`{"text":"`), bytes.Repeat([]byte("a"), maxBodyBytes+10)...)
-	oversized = append(oversized, []byte(`"}`)...)
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewReader(oversized))
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusRequestEntityTooLarge {
+	// 413 Request Entity Too Large on > 1 MiB payload
+	oversized := append(append([]byte(`{"text":"`), bytes.Repeat([]byte("a"), maxBodyBytes+10)...), []byte(`"}`)...)
+	if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/generic", "bridge-secret", "application/json", bytes.NewReader(oversized)); rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body: want 413, got %d (%s)", rr.Code, rr.Body.String())
 	}
 
-	// 6. 415 Unsupported Media Type on text/plain
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(`{"text":"hi"}`))
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "text/plain")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusUnsupportedMediaType {
+	// 415 Unsupported Media Type on text/plain
+	if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/slack", "bridge-secret", "text/plain", bytes.NewBufferString(`{"text":"hi"}`)); rr.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("wrong content-type: want 415, got %d", rr.Code)
 	}
+}
 
-	// 7. Positive Slack webhook ingress
+func TestServer_BridgeIngress_PositiveAndFailureModes(t *testing.T) {
+	t.Parallel()
+	h := newFeedTestHandler(t, "AGF-bridge-pos", "bridge-secret")
+
+	// Positive Slack webhook ingress
 	slackBody := `{"type":"event_callback","event_id":"Ev01","event":{"type":"app_mention","user":"U123","text":"deploy v0.15.0","channel":"C999","ts":"1700000001.000100","thread_ts":"1700000000.000050"}}`
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/slack", bytes.NewBufferString(slackBody))
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
+	rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/slack", "bridge-secret", "application/json", bytes.NewBufferString(slackBody))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("slack ingress: want 200, got %d (%s)", rr.Code, rr.Body.String())
 	}
-	var out map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
-		t.Fatalf("unmarshal slack receipt: %v", err)
+	out := decodeTestJSONMap(t, rr.Body.Bytes())
+	if out[objects.FieldKeyStatus] != objects.ObjectStatusSuccess || out[agentfeed.JSONFieldEventID] == "" {
+		t.Fatalf("unexpected slack receipt status/id: %v", out)
 	}
-	if out[objects.FieldKeyStatus] != objects.ObjectStatusSuccess {
-		t.Fatalf("status=%v", out[objects.FieldKeyStatus])
+	if out[agentfeed.JSONFieldSender] != agentfeed.FeedSenderMessagingBridge+"_slack" || out[objects.FieldKeyEventType] != agentfeed.FeedEventTypeSteering {
+		t.Fatalf("unexpected slack sender/event_type: %v", out)
 	}
-	if out[agentfeed.JSONFieldEventID] == "" {
-		t.Fatalf("missing event_id: %v", out)
-	}
-	if out[agentfeed.JSONFieldSender] != agentfeed.FeedSenderMessagingBridge+"_slack" {
-		t.Fatalf("sender=%v", out[agentfeed.JSONFieldSender])
-	}
-	if out[objects.FieldKeyEventType] != agentfeed.FeedEventTypeSteering {
-		t.Fatalf("event_type=%v", out[objects.FieldKeyEventType])
-	}
-	if out["channel"] != "slack" || out["external_id"] != "Ev01" || out["from_user"] != "U123" || out["thread_id"] != "1700000000.000050" {
+	if out["channel"] != "slack" || out["external_id"] != "Ev01" || out["from_user"] != "U123" || out["thread_id"] != "1700000000.000050" || out[agentfeed.JSONFieldInReplyTo] != "ext:slack:Ev01" {
 		t.Fatalf("unexpected bridge metadata: %v", out)
 	}
-	if out[agentfeed.JSONFieldInReplyTo] != "ext:slack:Ev01" {
-		t.Fatalf("in_reply_to=%v", out[agentfeed.JSONFieldInReplyTo])
-	}
 
-	// 8. Positive Telegram webhook ingress
+	// Positive Telegram webhook ingress
 	tgBody := `{"update_id":42,"message":{"message_id":77,"text":"status check","from":{"id":9,"username":"ops_lead"},"chat":{"id":500}}}`
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/telegram", bytes.NewBufferString(tgBody))
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
+	if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/telegram", "bridge-secret", "application/json", bytes.NewBufferString(tgBody)); rr.Code != http.StatusOK {
 		t.Fatalf("telegram ingress: want 200, got %d (%s)", rr.Code, rr.Body.String())
 	}
 
-	// 9. Body read error returns 400
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", errReader{})
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest {
+	// Body read error returns 400
+	if rr := doBridgeRequest(h, http.MethodPost, "http://127.0.0.1/v1/bridge/generic", "bridge-secret", "application/json", errReader{}); rr.Code != http.StatusBadRequest {
 		t.Fatalf("body read error: want 400, got %d", rr.Code)
 	}
 
-	// 10. Disabled feed returns 400 on AppendEvent failure
+	// Disabled feed returns 400 on AppendEvent failure
 	disabledRoot := t.TempDir()
 	if err := datacell.WriteAgentChatChannelConfig(disabledRoot, datacell.AgentChatChannelConfig{
 		SchemaVersion: datacell.AgentChatChannelSchemaVersion,
@@ -190,12 +141,7 @@ func TestServer_BridgeIngress_PositiveAndAdversarial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New disabledSrv: %v", err)
 	}
-	req = newLoopbackRequest(http.MethodPost, "http://127.0.0.1/v1/bridge/generic", bytes.NewBufferString(`{"text":"should fail"}`))
-	req.Header.Set("Authorization", "Bearer bridge-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	disabledSrv.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest {
+	if rr := doBridgeRequest(disabledSrv.Handler(), http.MethodPost, "http://127.0.0.1/v1/bridge/generic", "bridge-secret", "application/json", bytes.NewBufferString(`{"text":"should fail"}`)); rr.Code != http.StatusBadRequest {
 		t.Fatalf("disabled feed: want 400, got %d", rr.Code)
 	}
 }
@@ -206,44 +152,27 @@ func (errReader) Read([]byte) (int, error) { return 0, errors.New("read failed")
 
 func TestServer_FeedStream_AuthValidationAndFlusherGuard(t *testing.T) {
 	t.Parallel()
-	root := setupFeedTestRoot(t, "AGF-stream-guard")
-	srv, err := New(Config{ProjectRoot: root, Token: "stream-secret", SkipMCPProbe: true})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	h := srv.Handler()
+	h := newFeedTestHandler(t, "AGF-stream-guard", "stream-secret")
 
 	// 401 without auth
-	req := newLoopbackRequest(http.MethodGet, pathFeedStream, nil)
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusUnauthorized {
+	if rr := doBridgeRequest(h, http.MethodGet, pathFeedStream, "", "", nil); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("missing auth: want 401, got %d", rr.Code)
 	}
 
 	// 405 on POST
-	req = newLoopbackRequest(http.MethodPost, pathFeedStream, bytes.NewBufferString(`{}`))
-	req.Header.Set("Authorization", "Bearer stream-secret")
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusMethodNotAllowed {
+	if rr := doBridgeRequest(h, http.MethodPost, pathFeedStream, "stream-secret", "application/json", bytes.NewBufferString(`{}`)); rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST stream: want 405, got %d", rr.Code)
 	}
 
 	// 400 on bad since / bad limit
 	for _, qs := range []string{"?since=../bad", "?limit=-1", "?limit=notanint"} {
-		req = newLoopbackRequest(http.MethodGet, pathFeedStream+qs, nil)
-		req.Header.Set("Authorization", "Bearer stream-secret")
-		rr = httptest.NewRecorder()
-		h.ServeHTTP(rr, req)
-		if rr.Code != http.StatusBadRequest {
+		if rr := doBridgeRequest(h, http.MethodGet, pathFeedStream+qs, "stream-secret", "", nil); rr.Code != http.StatusBadRequest {
 			t.Fatalf("query %q: want 400, got %d (%s)", qs, rr.Code, rr.Body.String())
 		}
 	}
 
 	// 500 when ResponseWriter does not implement http.Flusher
-	req = newLoopbackRequest(http.MethodGet, pathFeedStream, nil)
+	req := newLoopbackRequest(http.MethodGet, pathFeedStream, nil)
 	req.Header.Set("Authorization", "Bearer stream-secret")
 	nf := &nonFlusherWriter{header: make(http.Header)}
 	h.ServeHTTP(nf, req)
@@ -262,11 +191,8 @@ func (n *nonFlusherWriter) Header() http.Header         { return n.header }
 func (n *nonFlusherWriter) Write(p []byte) (int, error) { return n.buf.Write(p) }
 func (n *nonFlusherWriter) WriteHeader(statusCode int)  { n.code = statusCode }
 
-func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
-	t.Parallel()
-	root := setupFeedTestRoot(t, "AGF-stream-live")
-
-	// Seed two events before connecting.
+func seedStreamBacklogEvents(t *testing.T, root string) (string, string) {
+	t.Helper()
 	ev1, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 		ProjectRoot: root,
 		Message:     "first backlog event",
@@ -289,6 +215,71 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendEvent 2: %v", err)
 	}
+	return ev1.EventID, ev2.EventID
+}
+
+func openSSEStream(t *testing.T, ctx context.Context, client *http.Client, streamURL, token string) (*http.Response, <-chan string, <-chan struct{}) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, streamURL, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("want 200, got %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		resp.Body.Close()
+		t.Fatalf("want text/event-stream, got %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		resp.Body.Close()
+		t.Fatalf("want Cache-Control: no-cache, got %q", cc)
+	}
+
+	linesCh := make(chan string, 64)
+	doneRead := make(chan struct{})
+	goroutinelabels.NewGoroutine("test_sse_reader", "read SSE lines in test").StartSimple(func() {
+		defer close(doneRead)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			select {
+			case linesCh <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+	return resp, linesCh, doneRead
+}
+
+func postLiveBridgeMessage(t *testing.T, client *http.Client, baseURL, token, body string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/bridge/generic", bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatalf("bridge req: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("bridge POST: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bridge POST status=%d", resp.StatusCode)
+	}
+}
+
+func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
+	t.Parallel()
+	root := setupFeedTestRoot(t, "AGF-stream-live")
+	ev1ID, ev2ID := seedStreamBacklogEvents(t, root)
 
 	srv, err := New(Config{
 		ProjectRoot:             root,
@@ -303,84 +294,32 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// Connect with ?since=ev1.EventID&limit=10 — should replay ev2, receive keepalive,
-	// then receive a live event appended via POST /v1/bridge/generic, then cancel cleanly.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+pathFeedStream+"?since="+ev1.EventID+"&limit=10", nil)
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
-	}
-	req.Header.Set("Authorization", "Bearer live-secret")
-	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatalf("GET stream: %v", err)
-	}
+	streamURL := ts.URL + pathFeedStream + "?since=" + ev1ID + "&limit=10"
+	resp, linesCh, doneRead := openSSEStream(t, ctx, ts.Client(), streamURL, "live-secret")
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("want 200, got %d", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
-		t.Fatalf("want text/event-stream, got %q", ct)
-	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("want Cache-Control: no-cache, got %q", cc)
-	}
-
-	linesCh := make(chan string, 64)
-	doneRead := make(chan struct{})
-	goroutinelabels.NewGoroutine("test_sse_reader", "read SSE lines in test").StartSimple(func() {
-		defer close(doneRead)
-		sc := bufio.NewScanner(resp.Body)
-		for sc.Scan() {
-			linesCh <- sc.Text()
-		}
-	})
-
-	// Trigger a live bridge event once stream is open.
-	bridgeReq, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/bridge/generic", bytes.NewBufferString(`{"text":"live bridge msg","external_id":"gen-1"}`))
-	if err != nil {
-		t.Fatalf("bridge req: %v", err)
-	}
-	bridgeReq.Header.Set("Authorization", "Bearer live-secret")
-	bridgeReq.Header.Set("Content-Type", "application/json")
-	bridgeResp, err := ts.Client().Do(bridgeReq)
-	if err != nil {
-		t.Fatalf("bridge POST: %v", err)
-	}
-	bridgeResp.Body.Close()
-	if bridgeResp.StatusCode != http.StatusOK {
-		t.Fatalf("bridge POST status=%d", bridgeResp.StatusCode)
-	}
+	postLiveBridgeMessage(t, ts.Client(), ts.URL, "live-secret", `{"text":"live bridge msg","external_id":"gen-1"}`)
 
 	var sawEv1, sawEv2, sawLive, sawKeepalive bool
 	deadline := time.After(3 * time.Second)
 	for !sawEv2 || !sawLive || !sawKeepalive {
 		select {
 		case line := <-linesCh:
-			if strings.Contains(line, ev1.EventID) {
-				sawEv1 = true
-			}
-			if strings.Contains(line, ev2.EventID) {
-				sawEv2 = true
-			}
-			if strings.Contains(line, "live bridge msg") {
-				sawLive = true
-			}
-			if line == ": keepalive" {
-				sawKeepalive = true
-			}
+			sawEv1 = sawEv1 || strings.Contains(line, ev1ID)
+			sawEv2 = sawEv2 || strings.Contains(line, ev2ID)
+			sawLive = sawLive || strings.Contains(line, "live bridge msg")
+			sawKeepalive = sawKeepalive || line == ": keepalive"
 		case <-deadline:
 			t.Fatalf("timed out waiting for SSE frames (sawEv2=%v sawLive=%v sawKeepalive=%v)", sawEv2, sawLive, sawKeepalive)
 		}
 	}
 	if sawEv1 {
-		t.Fatalf("event before ?since=%s should not have been replayed", ev1.EventID)
+		t.Fatalf("event before ?since=%s should not have been replayed", ev1ID)
 	}
 
-	// Cancel context and confirm stream closes promptly.
 	cancel()
 	select {
 	case <-doneRead:
@@ -391,20 +330,11 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 
 func TestServer_OpenAPI_IncludesStreamAndBridge(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	srv, err := New(Config{Token: "test-token", ProjectRoot: root})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	rr := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rr, newLoopbackRequest(http.MethodGet, pathOpenAPI, nil))
+	rr := doAuthedJSON(newDefaultTestServer(t).Handler(), http.MethodGet, pathOpenAPI, "", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("openapi: %d", rr.Code)
 	}
-	var spec map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &spec); err != nil {
-		t.Fatalf("unmarshal openapi: %v", err)
-	}
+	spec := decodeTestJSONMap(t, rr.Body.Bytes())
 	pathsMap, ok := spec["paths"].(map[string]any)
 	if !ok {
 		t.Fatalf("missing paths in openapi spec")
@@ -417,15 +347,13 @@ func TestServer_OpenAPI_IncludesStreamAndBridge(t *testing.T) {
 	}
 }
 
-func TestStreamHelpers_EdgeCases(t *testing.T) {
+func TestStreamHelpers_ParseAndSelectBacklog(t *testing.T) {
 	t.Parallel()
 
-	// sanitizeSSEField strips CR/LF
 	if got := sanitizeSSEField("  ev\r\n123  "); got != "ev123" {
 		t.Fatalf("sanitizeSSEField=%q", got)
 	}
 
-	// parseCompleteFeedLines skips blank/malformed lines and preserves trailing partial line
 	raw := []byte("\nnot-json\n{\"event_id\":\"E1\",\"event_type\":\"steering\"}\n{\"partial\":")
 	parsed, consumed := parseCompleteFeedLines(raw)
 	if len(parsed) != 1 || parsed[0].EventID != "E1" {
@@ -435,7 +363,6 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 		t.Fatalf("consumed=%d want=%d", consumed, want)
 	}
 
-	// selectBacklogLines variations
 	items := []parsedFeedLine{
 		{EventID: "E1", RawJSON: []byte(`{}`)},
 		{EventID: "E2", RawJSON: []byte(`{}`)},
@@ -462,8 +389,11 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 	if got := selectBacklogLines(items, "E1", 0, true); got != nil {
 		t.Fatalf("since+limit=0: %+v", got)
 	}
+}
 
-	// readFeedDelta handles missing file, unchanged size, and truncation reset
+func TestStreamHelpers_ReadDeltaAndWriteSSE(t *testing.T) {
+	t.Parallel()
+
 	tmpFile := t.TempDir() + "/events.jsonl"
 	if added, off := readFeedDelta(tmpFile, 0); len(added) != 0 || off != 0 {
 		t.Fatalf("missing file: added=%d off=%d", len(added), off)
@@ -476,11 +406,9 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 	if len(added) != 1 || off != int64(len(line1)) {
 		t.Fatalf("first read: added=%d off=%d", len(added), off)
 	}
-	// Unchanged size
 	if added2, off2 := readFeedDelta(tmpFile, off); len(added2) != 0 || off2 != off {
 		t.Fatalf("unchanged: added=%d off=%d", len(added2), off2)
 	}
-	// Truncation recovery (file smaller than previous offset)
 	shortLine := []byte("{\"event_id\":\"B\"}\n")
 	if err := fileutil.WriteStandardFile(tmpFile, shortLine); err != nil {
 		t.Fatal(err)
@@ -490,7 +418,6 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 		t.Fatalf("truncated: added=%+v off=%d", added3, off3)
 	}
 
-	// writeSSEEvent default event name + write error propagation
 	var buf bytes.Buffer
 	if err := writeSSEEvent(&buf, parsedFeedLine{RawJSON: []byte(`{"x":1}`)}); err != nil {
 		t.Fatalf("writeSSEEvent: %v", err)
@@ -507,12 +434,12 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 	if err := writeSSEEvent(&failAfterNWriter{allow: 2}, parsedFeedLine{EventID: "E1", RawJSON: []byte(`{}`)}); err == nil {
 		t.Fatal("expected write error on data")
 	}
+}
 
-	// Default intervals and missing initial file
-	defaultSrv, err := New(Config{Token: "test-token", ProjectRoot: t.TempDir()})
-	if err != nil {
-		t.Fatalf("New defaultSrv: %v", err)
-	}
+func TestStreamHelpers_DefaultsAndEmptyStreamCancel(t *testing.T) {
+	t.Parallel()
+
+	defaultSrv := newDefaultTestServer(t)
 	if defaultSrv.streamPollInterval() != defaultStreamPollInterval {
 		t.Fatalf("poll interval=%v", defaultSrv.streamPollInterval())
 	}
@@ -523,19 +450,14 @@ func TestStreamHelpers_EdgeCases(t *testing.T) {
 		t.Fatalf("missing initial: lines=%v off=%d", lines, off)
 	}
 
-	// Last-Event-ID + limit capping (> maxStreamLimit) + empty file connect + immediate cancel
-	emptyRoot := setupFeedTestRoot(t, "AGF-stream-empty")
-	emptySrv, err := New(Config{ProjectRoot: emptyRoot, Token: "tok", SkipMCPProbe: true})
-	if err != nil {
-		t.Fatalf("New emptySrv: %v", err)
-	}
+	emptyHandler := newFeedTestHandler(t, "AGF-stream-empty", "tok")
 	cctx, ccancel := context.WithCancel(context.Background())
 	ccancel()
 	req := newLoopbackRequest(http.MethodGet, pathFeedStream+"?limit=9999", nil).WithContext(cctx)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Last-Event-ID", "AFE-last")
 	rr := httptest.NewRecorder()
-	emptySrv.Handler().ServeHTTP(rr, req)
+	emptyHandler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("empty stream: want 200, got %d", rr.Code)
 	}

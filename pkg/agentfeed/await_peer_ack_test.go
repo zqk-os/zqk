@@ -1,12 +1,15 @@
 package agentfeed
 
 import (
+	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -45,15 +48,14 @@ func TestRegisterPeerAckAwait_listsOpen(t *testing.T) {
 func TestCompletePeerAckAwaits_firesCallbackOnce(t *testing.T) {
 	root := t.TempDir()
 	var fires int32
-	prev := PeerAckAwaitFire
-	PeerAckAwaitFire = func(a PeerAckAwait) error {
+	prev := SetPeerAckAwaitFire(func(a PeerAckAwait) error {
 		atomic.AddInt32(&fires, 1)
 		if a.EventID != "AFE-parent-2" {
 			t.Errorf("event=%s", a.EventID)
 		}
 		return nil
-	}
-	t.Cleanup(func() { PeerAckAwaitFire = prev })
+	})
+	t.Cleanup(func() { SetPeerAckAwaitFire(prev) })
 
 	_, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
 		EventID:     "AFE-parent-2",
@@ -92,9 +94,8 @@ func TestCompletePeerAckAwaits_firesCallbackOnce(t *testing.T) {
 
 func stubPeerAckAwaitFireNoop(t *testing.T) {
 	t.Helper()
-	prev := PeerAckAwaitFire
-	PeerAckAwaitFire = func(a PeerAckAwait) error { return nil }
-	t.Cleanup(func() { PeerAckAwaitFire = prev })
+	prev := SetPeerAckAwaitFire(func(a PeerAckAwait) error { return nil })
+	t.Cleanup(func() { SetPeerAckAwaitFire(prev) })
 }
 
 func TestAppendPeerAckWithSession_completesOpenAwait(t *testing.T) {
@@ -267,5 +268,78 @@ func TestExpirePeerAckAwaits(t *testing.T) {
 	}
 	if len(open) != 0 {
 		t.Fatalf("expected 0 open awaits, got %d", len(open))
+	}
+}
+
+func TestCompletePeerAckAwaits_ConcurrentHookSwapRaceClean(t *testing.T) {
+	root := t.TempDir()
+	var firedCount atomic.Int64
+	prev := SetPeerAckAwaitFire(func(PeerAckAwait) error {
+		firedCount.Add(1)
+		return nil
+	})
+	t.Cleanup(func() { SetPeerAckAwaitFire(prev) })
+
+	const totalAwaits = 16
+	eventIDs := make([]string, totalAwaits)
+	for i := range totalAwaits {
+		eventIDs[i] = fmt.Sprintf("AFE-race-%d", i)
+		if _, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
+			EventID:     eventIDs[i],
+			FromAgentID: "coord-race",
+			ToAgentID:   "worker-race",
+			Action:      AwaitActionWake,
+		}); err != nil {
+			t.Fatalf("RegisterPeerAckAwait(%d): %v", i, err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, totalAwaits*2)
+
+	goroutinelabels.NewGoroutine("agentfeed_await_hook_swapper", "concurrent hook swap during CompletePeerAckAwaits").
+		WithWaitGroup(&wg).
+		StartSimple(func() {
+			noop := func(PeerAckAwait) error {
+				firedCount.Add(1)
+				return nil
+			}
+			for i := range 64 {
+				if i%2 == 0 {
+					SetPeerAckAwaitFire(nil)
+				} else {
+					SetPeerAckAwaitFire(noop)
+				}
+				if fn := CurrentPeerAckAwaitFire(); fn != nil {
+					if err := fn(PeerAckAwait{EventID: "AFE-probe"}); err != nil {
+						errCh <- err
+					}
+				}
+				runtime.Gosched()
+			}
+		})
+
+	for _, eventID := range eventIDs {
+		id := eventID
+		goroutinelabels.NewGoroutine("agentfeed_await_completer", "concurrent CompletePeerAckAwaits call").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				if _, err := CompletePeerAckAwaits(root, id, "worker-race"); err != nil {
+					errCh <- err
+				}
+			})
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("unexpected concurrent await completion error: %v", err)
+	}
+	open, err := ListOpenPeerAckAwaits(root, "coord-race")
+	if err != nil {
+		t.Fatalf("ListOpenPeerAckAwaits: %v", err)
+	}
+	if len(open) != 0 {
+		t.Fatalf("expected all awaits completed, still open=%d", len(open))
 	}
 }
