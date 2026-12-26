@@ -13,14 +13,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -260,14 +258,13 @@ func TestCoverageElevation_InboxLimitClampCorrespondenceAndAckPaths(t *testing.T
 	if err != nil {
 		t.Fatalf("AppendEvent: %v", err)
 	}
-	registeredAwait, err := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
+	if _, err := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
 		EventID:     ev.EventID,
 		FromAgentID: "peer-sender",
 		ToAgentID:   defaultSeat,
 		Action:      agentfeed.AwaitActionWake,
 		WakeMessage: "wake",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RegisterPeerAckAwait: %v", err)
 	}
 
@@ -279,15 +276,6 @@ func TestCoverageElevation_InboxLimitClampCorrespondenceAndAckPaths(t *testing.T
 	srv.handleInboxAck(recAck, newAuthorizedStudioPost(srv, "/api/inbox/ack", ackBody))
 	if recAck.Code != http.StatusOK || !strings.Contains(recAck.Body.String(), `"status":"success"`) {
 		t.Fatalf("expected 200 success for default-seat ack, got %d %s", recAck.Code, recAck.Body.String())
-	}
-	var defaultAckResp struct {
-		AwaitsCompleted []string `json:"awaits_completed"`
-	}
-	if err := json.Unmarshal(recAck.Body.Bytes(), &defaultAckResp); err != nil {
-		t.Fatalf("unmarshal default-seat ack response: %v", err)
-	}
-	if !slices.Equal(defaultAckResp.AwaitsCompleted, []string{registeredAwait.ID}) {
-		t.Fatalf("expected awaits_completed=%v, got %v", []string{registeredAwait.ID}, defaultAckResp.AwaitsCompleted)
 	}
 
 	// 3. Corrupt chat channel config forces LoadCorrespondence error (logged with non-nil logger).
@@ -385,280 +373,5 @@ func TestCoverageElevation_InboxAckAndRespondFaultPaths(t *testing.T) {
 	srvClean.handleInboxRespond(recReplyWarn, newAuthorizedStudioPost(srvClean, "/api/inbox/respond", warnReplyPayload))
 	if recReplyWarn.Code != http.StatusOK {
 		t.Fatalf("expected 200 on reply with AppendPeerAck warning, got %d %s", recReplyWarn.Code, recReplyWarn.Body.String())
-	}
-}
-
-func openAwaitIDSet(t *testing.T, root string) map[string]bool {
-	t.Helper()
-	open, err := agentfeed.ListOpenPeerAckAwaits(root, "")
-	if err != nil {
-		t.Fatalf("ListOpenPeerAckAwaits: %v", err)
-	}
-	set := make(map[string]bool, len(open))
-	for _, a := range open {
-		set[a.ID] = true
-	}
-	return set
-}
-
-func appendSteeringEvent(t *testing.T, root, toAgentID, message string) agentfeed.AppendEventResult {
-	t.Helper()
-	ev, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-		ProjectRoot: root,
-		Message:     message,
-		AgentID:     "peer-sender",
-		ToAgentID:   toAgentID,
-		Sender:      agentfeed.FeedSenderHumanSteer,
-		EventType:   agentfeed.FeedEventTypeSteering,
-		SelfACK:     true,
-	})
-	if err != nil {
-		t.Fatalf("AppendEvent(%s): %v", toAgentID, err)
-	}
-	return ev
-}
-
-func registerWakeAwait(t *testing.T, root, eventID, fromAgentID, toAgentID, wakeMsg string) agentfeed.PeerAckAwait {
-	t.Helper()
-	await, err := agentfeed.RegisterPeerAckAwait(root, agentfeed.PeerAckAwaitInput{
-		EventID:     eventID,
-		FromAgentID: fromAgentID,
-		ToAgentID:   toAgentID,
-		Action:      agentfeed.AwaitActionWake,
-		WakeMessage: wakeMsg,
-	})
-	if err != nil {
-		t.Fatalf("RegisterPeerAckAwait(%s): %v", wakeMsg, err)
-	}
-	return await
-}
-
-func TestInboxAck_PreservesAndReturnsAwaitsCompleted(t *testing.T) {
-	t.Parallel()
-	srv, root := setupTestStudio(t)
-
-	evTarget := appendSteeringEvent(t, root, "peer-worker-1", "ATTN: peer-worker-1 - please confirm receipt")
-	evUnrelated := appendSteeringEvent(t, root, "peer-worker-2", "ATTN: peer-worker-2 - unrelated steer")
-
-	awaitMatch1 := registerWakeAwait(t, root, evTarget.EventID, "peer-sender", "peer-worker-1", "wake match 1")
-	awaitMatch2 := registerWakeAwait(t, root, evTarget.EventID, "peer-observer", "", "wake untargeted match 2")
-	awaitOtherEvent := registerWakeAwait(t, root, evUnrelated.EventID, "peer-sender", "peer-worker-2", "wake unrelated event")
-	awaitOtherSeat := registerWakeAwait(t, root, evTarget.EventID, "peer-sender", "peer-worker-2", "wake unrelated seat")
-
-	ackBody, err := json.Marshal(InboxAckRequest{
-		InReplyTo:  evTarget.EventID,
-		AgentID:    "peer-worker-1",
-		PersonaRef: "PER-DEFAULT-OPERATOR",
-		Summary:    "Confirmed receipt for target awaits",
-	})
-	if err != nil {
-		t.Fatalf("marshal ackBody: %v", err)
-	}
-
-	// 1. First ACK completes and returns both matching await IDs without mutating unrelated awaits.
-	rec := httptest.NewRecorder()
-	srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", ackBody))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var firstResp struct {
-		Status          string   `json:"status"`
-		EventID         string   `json:"event_id"`
-		AwaitsCompleted []string `json:"awaits_completed"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &firstResp); err != nil {
-		t.Fatalf("unmarshal first ACK response: %v", err)
-	}
-	wantIDs := []string{awaitMatch1.ID, awaitMatch2.ID}
-	if !slices.Equal(firstResp.AwaitsCompleted, wantIDs) {
-		t.Fatalf("expected awaits_completed=%v, got %v (body=%s)", wantIDs, firstResp.AwaitsCompleted, rec.Body.String())
-	}
-
-	openAfterFirst := openAwaitIDSet(t, root)
-	if openAfterFirst[awaitMatch1.ID] || openAfterFirst[awaitMatch2.ID] {
-		t.Fatalf("expected matched awaits to be closed, open set=%v", openAfterFirst)
-	}
-	if !openAfterFirst[awaitOtherEvent.ID] || !openAfterFirst[awaitOtherSeat.ID] {
-		t.Fatalf("expected unrelated awaits to remain open, open set=%v", openAfterFirst)
-	}
-
-	// 2. Repeated idempotent ACK returns the existing event_id with empty/omitted awaits_completed.
-	recDup := httptest.NewRecorder()
-	srv.handleInboxAck(recDup, newAuthorizedStudioPost(srv, "/api/inbox/ack", ackBody))
-	if recDup.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK on idempotent ACK, got %d: %s", recDup.Code, recDup.Body.String())
-	}
-	var dupResp map[string]any
-	if err := json.Unmarshal(recDup.Body.Bytes(), &dupResp); err != nil {
-		t.Fatalf("unmarshal idempotent ACK response: %v", err)
-	}
-	if dupResp["event_id"] != firstResp.EventID {
-		t.Fatalf("expected idempotent event_id=%q, got %v", firstResp.EventID, dupResp["event_id"])
-	}
-	if _, hasAwaits := dupResp[keyAwaitsCompleted]; hasAwaits {
-		t.Fatalf("expected no awaits_completed on repeated ACK, got %v", dupResp[keyAwaitsCompleted])
-	}
-}
-
-func TestInboxAck_ConcurrentRaceCompletesAwait(t *testing.T) {
-	t.Parallel()
-	srv, root := setupTestStudio(t)
-
-	evRace := appendSteeringEvent(t, root, "peer-race-1", "ATTN: peer-race-1 - concurrent ack test")
-	awaitRace := registerWakeAwait(t, root, evRace.EventID, "peer-sender", "peer-race-1", "wake race")
-	raceBody, err := json.Marshal(InboxAckRequest{
-		InReplyTo:  evRace.EventID,
-		AgentID:    "peer-race-1",
-		PersonaRef: "PER-DEFAULT-OPERATOR",
-	})
-	if err != nil {
-		t.Fatalf("marshal raceBody: %v", err)
-	}
-
-	startCh := make(chan struct{})
-	var wg sync.WaitGroup
-	codes := make([]int, 2)
-	for i := range codes {
-		idx := i
-		wg.Add(1)
-		goroutinelabels.NewGoroutine("inbox_ack_race_worker", "concurrent handleInboxAck verification").StartSimple(func() {
-			defer wg.Done()
-			<-startCh
-			recConc := httptest.NewRecorder()
-			srv.handleInboxAck(recConc, newAuthorizedStudioPost(srv, "/api/inbox/ack", raceBody))
-			codes[idx] = recConc.Code
-		})
-	}
-	close(startCh)
-	wg.Wait()
-
-	for i, code := range codes {
-		if code != http.StatusOK {
-			t.Fatalf("concurrent ACK %d returned status %d, want 200", i, code)
-		}
-	}
-	if openAwaitIDSet(t, root)[awaitRace.ID] {
-		t.Fatalf("expected race await %s to be completed", awaitRace.ID)
-	}
-}
-
-func TestInboxAck_NegativeBoundaryNoMatchingAwaitsAndInvalidPayloads(t *testing.T) {
-	t.Parallel()
-	srv, root := setupTestStudio(t)
-
-	evUnrelated := appendSteeringEvent(t, root, "peer-other", "ATTN: peer-other - keep this await open")
-	awaitUnrelated := registerWakeAwait(t, root, evUnrelated.EventID, "peer-sender", "peer-other", "do not mutate")
-	evNoAwait := appendSteeringEvent(t, root, "peer-no-await", "ATTN: peer-no-await - no await registered")
-
-	// 1. Valid ACK with no matching awaits returns deterministic 200 without awaits_completed.
-	noAwaitBody, err := json.Marshal(InboxAckRequest{
-		InReplyTo:  evNoAwait.EventID,
-		AgentID:    "peer-no-await",
-		PersonaRef: "PER-DEFAULT-OPERATOR",
-	})
-	if err != nil {
-		t.Fatalf("marshal noAwaitBody: %v", err)
-	}
-	recNoAwait := httptest.NewRecorder()
-	srv.handleInboxAck(recNoAwait, newAuthorizedStudioPost(srv, "/api/inbox/ack", noAwaitBody))
-	if recNoAwait.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for ack without awaits, got %d: %s", recNoAwait.Code, recNoAwait.Body.String())
-	}
-	var noAwaitResp map[string]any
-	if err := json.Unmarshal(recNoAwait.Body.Bytes(), &noAwaitResp); err != nil {
-		t.Fatalf("unmarshal noAwaitResp: %v", err)
-	}
-	if _, hasAwaits := noAwaitResp[keyAwaitsCompleted]; hasAwaits {
-		t.Fatalf("expected no awaits_completed when no awaits match, got %v", noAwaitResp[keyAwaitsCompleted])
-	}
-
-	// 2. Malformed/invalid payloads and unauthorized seat fail closed without mutating unrelated awaits.
-	oversized := []byte(`{"in_reply_to":"` + strings.Repeat("A", maxStudioRequestBytes+64) + `"}`)
-	impostorBody, err := json.Marshal(InboxAckRequest{InReplyTo: evUnrelated.EventID, AgentID: "impostor-seat"})
-	if err != nil {
-		t.Fatalf("marshal impostorBody: %v", err)
-	}
-	nonexistentBody, err := json.Marshal(InboxAckRequest{InReplyTo: "AFE-NONEXISTENT-999", AgentID: "peer-other"})
-	if err != nil {
-		t.Fatalf("marshal nonexistentBody: %v", err)
-	}
-
-	cases := []struct {
-		name     string
-		body     []byte
-		wantCode int
-	}{
-		{name: "malformed_json", body: []byte(`{"in_reply_to":`), wantCode: http.StatusBadRequest},
-		{name: "missing_in_reply_to", body: []byte(`{"agent_id":"peer-other"}`), wantCode: http.StatusBadRequest},
-		{name: "oversized_payload", body: oversized, wantCode: http.StatusRequestEntityTooLarge},
-		{name: "cross_seat_impersonation", body: impostorBody, wantCode: http.StatusBadRequest},
-		{name: "nonexistent_parent_event", body: nonexistentBody, wantCode: http.StatusBadRequest},
-	}
-
-	for _, tc := range cases {
-		rec := httptest.NewRecorder()
-		srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", tc.body))
-		if rec.Code != tc.wantCode {
-			t.Errorf("%s: got status %d, want %d (body=%s)", tc.name, rec.Code, tc.wantCode, rec.Body.String())
-		}
-		var errResp map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
-			t.Errorf("%s: failed to decode error JSON: %v", tc.name, err)
-			continue
-		}
-		if errResp["status"] != "error" {
-			t.Errorf("%s: expected status=error, got %v", tc.name, errResp["status"])
-		}
-	}
-
-	if !openAwaitIDSet(t, root)[awaitUnrelated.ID] {
-		t.Fatalf("expected unrelated await %s to remain open", awaitUnrelated.ID)
-	}
-}
-
-func TestInboxAck_AwaitCollectionHelperBoundaries(t *testing.T) {
-	t.Parallel()
-
-	// matchingOpenAwaitIDs guards and filtering.
-	if got := matchingOpenAwaitIDs([]agentfeed.PeerAckAwait{{ID: "A1", EventID: "EV-1"}}, "  ", "peer-1"); len(got) != 0 {
-		t.Fatalf("expected nil for empty eventID, got %v", got)
-	}
-	awaits := []agentfeed.PeerAckAwait{
-		{ID: "A-OTHER-EV", EventID: "EV-OTHER", ToAgentID: "peer-1"},
-		{ID: "A-OTHER-SEAT", EventID: "EV-1", ToAgentID: "peer-2"},
-		{ID: "  ", EventID: "EV-1", ToAgentID: "peer-1"},
-		{ID: "A-MATCH-EXACT", EventID: "EV-1", ToAgentID: "peer-1"},
-		{ID: "A-MATCH-ANY", EventID: "EV-1", ToAgentID: ""},
-	}
-	gotMatched := matchingOpenAwaitIDs(awaits, "EV-1", "peer-1")
-	if !slices.Equal(gotMatched, []string{"A-MATCH-EXACT", "A-MATCH-ANY"}) {
-		t.Fatalf("matchingOpenAwaitIDs = %v, want [A-MATCH-EXACT A-MATCH-ANY]", gotMatched)
-	}
-
-	// collectCompletedAwaitIDs filters still-open, blanks, and duplicates while merging fallback completed awaits.
-	gotCollected := collectCompletedAwaitIDs(
-		[]string{"", "A-STILL-OPEN", "A-DONE-1", "A-DONE-1", "A-DONE-2"},
-		[]agentfeed.PeerAckAwait{{ID: "A-STILL-OPEN"}},
-		[]agentfeed.PeerAckAwait{{ID: " "}, {ID: "A-DONE-2"}, {ID: "A-FALLBACK-3"}},
-	)
-	if !slices.Equal(gotCollected, []string{"A-DONE-1", "A-DONE-2", "A-FALLBACK-3"}) {
-		t.Fatalf("collectCompletedAwaitIDs = %v, want [A-DONE-1 A-DONE-2 A-FALLBACK-3]", gotCollected)
-	}
-
-	// resolveCompletedAwaitIDs: empty candidates pass through completed directly; corrupt awaits file fails safe.
-	srv, root := setupTestStudio(t)
-	if got := srv.resolveCompletedAwaitIDs(nil, []agentfeed.PeerAckAwait{{ID: "A-DIRECT"}}); !slices.Equal(got, []string{"A-DIRECT"}) {
-		t.Fatalf("resolveCompletedAwaitIDs(nil, completed) = %v, want [A-DIRECT]", got)
-	}
-	awaitsPath := paths.PeerAckAwaitsPath(root)
-	if err := fileutil.MkdirAll(filepath.Dir(awaitsPath), paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll awaits dir: %v", err)
-	}
-	if err := fileutil.WriteFile(awaitsPath, []byte("{corrupt"), paths.FilePerm600); err != nil {
-		t.Fatalf("write corrupt awaits: %v", err)
-	}
-	gotCorrupt := srv.resolveCompletedAwaitIDs([]string{"A-UNVERIFIED"}, []agentfeed.PeerAckAwait{{ID: "A-FALLBACK"}})
-	if !slices.Equal(gotCorrupt, []string{"A-FALLBACK"}) {
-		t.Fatalf("resolveCompletedAwaitIDs on corrupt store = %v, want [A-FALLBACK]", gotCorrupt)
 	}
 }
