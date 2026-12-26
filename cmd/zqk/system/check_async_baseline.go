@@ -1,18 +1,18 @@
 package system
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -75,7 +75,7 @@ func runCheckAsyncBaseline(cmd *cobra.Command, ctx *cli.Context, _ []string) err
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	// Load baseline metrics
-	baselineFile, _ := cmd.Flags().GetString("baseline-file") //nolint:errcheck // Flag parsing errors are non-critical
+	baselineFile := flagutil.String(cmd, "baseline-file")
 	if baselineFile == emptyValue {
 		baselineFile = filepath.Join(paths.ProjectDataDir, "baseline.json")
 	}
@@ -91,16 +91,13 @@ func runCheckAsyncBaseline(cmd *cobra.Command, ctx *cli.Context, _ []string) err
 		Log()
 
 	// Get workers count
-	workers, _ := cmd.Flags().GetInt("workers") //nolint:errcheck // Flag parsing errors are non-critical
-	if workers <= 0 {
-		workers = 4 // Default
-	}
+	workers := flagutil.IntOrDefault(cmd, "workers", 4)
 
 	// Check if we should include full results
-	includeResults, _ := cmd.Flags().GetBool("include-results") //nolint:errcheck // Flag parsing errors are non-critical
+	includeResults := flagutil.Bool(cmd, "include-results")
 
 	// Check output file
-	outputFile, _ := cmd.Flags().GetString("comparison-output") //nolint:errcheck // Flag parsing errors are non-critical
+	outputFile := flagutil.String(cmd, "comparison-output")
 
 	// Run async validator
 	startTime := time.Now()
@@ -138,66 +135,87 @@ func runCheckAsyncBaseline(cmd *cobra.Command, ctx *cli.Context, _ []string) err
 // runAsyncValidator runs the async validator on all objects
 func runAsyncValidator(projectRoot string, workers int, cmd *cobra.Command, ctx *cli.Context) ([]CheckResult, error) {
 	startTime := time.Now()
-	// Get async validator
-	validator := GetAsyncValidator(cmd.Context(), projectRoot, 0) // Use default worker count
-
-	// Configure workers
+	validator := GetAsyncValidator(cmd.Context(), projectRoot, 0)
 	if workers > 0 {
-		// Recreate validator with specified workers
 		validator = validation.NewAsyncValidator(cmd.Context(), projectRoot, workers, validation.DefaultValidationStateCacheMaxAge)
 	}
 
-	// Set up validation function (same as regular async check)
-	// Create a dummy command context for setupAsyncValidationFunction
 	dummyCmd := &cobra.Command{}
 	setupAsyncValidationFunction(validator, dummyCmd, ctx, projectRoot, nil, "", nil, nil)
 
-	// Start validator
 	if err := validator.Start(); err != nil {
 		return nil, errfmt.Newf("failed to start async validator").Wrap(err)
 	}
-	defer func() { _ = validator.Stop() }() //nolint:errcheck // Cleanup errors are non-critical
+	defer stopAsyncValidatorBestEffort(validator)
 
-	// Discover all objects using scanner (handles CAS hash-based files correctly)
 	processDir, err := resolveProcessDirForProject(projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("resolve process directory").Wrap(err)
 	}
 
-	// Use YAMLScanner to discover objects (handles both ID-based and hash-based files)
-	scnr := scanner.NewYAMLScanner(processDir)
-	scannedFiles, err := scnr.Scan()
+	totalEnqueued, err := enqueueAsyncBaselineObjects(validator, processDir)
 	if err != nil {
-		return nil, errfmt.Newf("failed to scan for objects").Wrap(err)
-	}
-
-	// Enqueue all objects
-	totalEnqueued := 0
-	for _, file := range scannedFiles {
-		// Skip files without object IDs (shouldn't happen, but be safe)
-		if file.ObjectID == emptyValue {
-			continue
-		}
-
-		// Determine priority (Tier 1 = highest priority)
-		// Use default priority based on kind (simplified)
-		priority := 2 // Default priority (Tier 2)
-		if file.ObjectType == objects.KindBacklogItem || file.ObjectType == objects.KindRequirement || file.ObjectType == objects.KindTestCase {
-			priority = 1 // Higher priority for core objects
-		}
-
-		// Enqueue for validation
-		validator.Enqueue(file.ObjectID, file.ObjectType, file.Path, priority)
-		totalEnqueued++
+		return nil, err
 	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	logging.Fluent(logger).Info("Enqueued objects for async validation").Total(totalEnqueued).Log()
 
-	// Wait for all validations to complete
-	timeoutTimer := time.NewTimer(10 * time.Minute) // Increased timeout for large datasets
+	return waitForAsyncBaselineResults(validator, logger, projectRoot, processDir, totalEnqueued, startTime, ctx), nil
+}
+
+func enqueueAsyncBaselineObjects(validator *validation.AsyncValidator, processDir string) (int, error) {
+	scnr := scanner.NewYAMLScanner(processDir)
+	scannedFiles, err := scnr.Scan()
+	if err != nil {
+		return 0, errfmt.Newf("failed to scan for objects").Wrap(err)
+	}
+
+	totalEnqueued := 0
+	for _, file := range scannedFiles {
+		if file.ObjectID == emptyValue {
+			continue
+		}
+		priority := 2
+		if file.ObjectType == objects.KindBacklogItem || file.ObjectType == objects.KindRequirement || file.ObjectType == objects.KindTestCase {
+			priority = 1
+		}
+		validator.Enqueue(file.ObjectID, file.ObjectType, file.Path, priority)
+		totalEnqueued++
+	}
+	return totalEnqueued, nil
+}
+
+func withBaselineCoordinatorStorage(projectRoot string, ctx *cli.Context, emit func(fileStorage storage.ObjectStorageProvider, operationID, profile string)) {
+	if projectRoot == emptyValue {
+		return
+	}
+	fileStorage, cleanup, err := openStorageProvider(pkgctx.NewSystemContext(), projectRoot)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	defer cleanup()
+
+	profile := systemProfileSystem
+	if ctx != nil && ctx.Profile != emptyValue {
+		profile = ctx.Profile
+	}
+	operationID := fmt.Sprintf("baseline_check_%d", time.Now().Unix())
+	emit(fileStorage, operationID, profile)
+}
+
+func waitForAsyncBaselineResults(
+	validator *validation.AsyncValidator,
+	logger logging.Logger,
+	projectRoot, processDir string,
+	totalEnqueued int,
+	startTime time.Time,
+	ctx *cli.Context,
+) []CheckResult {
+	timeoutTimer := time.NewTimer(10 * time.Minute)
 	defer timeoutTimer.Stop()
-	ticker := time.NewTicker(1 * time.Second) // Check every second
+	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
 	lastQueueSize := -1
@@ -206,136 +224,43 @@ func runAsyncValidator(projectRoot string, workers int, cmd *cobra.Command, ctx 
 	for {
 		select {
 		case <-timeoutTimer.C:
-			// Get final stats before timeout
 			total, stale, _, queueSize := validator.GetValidationStats()
 			logging.Fluent(logger).Warn("Timeout waiting for async validation").
 				Total(total).
 				Enqueued(totalEnqueued).
 				QueueSize(queueSize).
 				Log()
-
-			// Emit timeout event via coordinator if project root available
-			if projectRoot != emptyValue {
-				factory, storageErr := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
-				if storageErr == nil {
-					fileStorage := factory.GetStorage()
-					profile := systemProfileSystem // Default for baseline runs
-					if ctx != nil && ctx.Profile != emptyValue {
-						profile = ctx.Profile
-					}
-					operationID := fmt.Sprintf("baseline_check_%d", time.Now().Unix())
-					timeoutDuration := 30 * time.Minute // Default timeout
-					completedCount := total - stale
-					emitCheckTimeoutEvent(
-						pkgctx.NewSystemContext(),
-						projectRoot,
-						fileStorage,
-						operationID,
-						completedCount,
-						totalEnqueued,
-						completedCount,
-						0, // Failed count
-						queueSize,
-						timeoutDuration,
-						profile,
-					)
-					_ = fileStorage.Shutdown(context.Background()) // Background: request-or-shutdown derived
-				}
-			}
-
-			// Continue to collect results anyway
-			results := collectAsyncResults(validator, processDir)
-			return results, nil
+			withBaselineCoordinatorStorage(projectRoot, ctx, func(fileStorage storage.ObjectStorageProvider, operationID, profile string) {
+				completedCount := total - stale
+				emitCheckTimeoutEvent(pkgctx.NewSystemContext(), projectRoot, fileStorage, operationID, completedCount, totalEnqueued, completedCount, 0, queueSize, 30*time.Minute, profile)
+			})
+			return collectAsyncResults(validator, processDir)
 		case <-ticker.C:
 			total, stale, withIssues, queueSize := validator.GetValidationStats()
-
-			// Log progress periodically (also emit via coordinator if available)
 			if queueSize != lastQueueSize {
 				logging.Fluent(logger).Info("Async validation progress").
-					Total(total).
-					Stale(stale).
-					WithIssues(withIssues).
-					QueueSize(queueSize).
-					Enqueued(totalEnqueued).
-					Log()
+					Total(total).Stale(stale).WithIssues(withIssues).QueueSize(queueSize).Enqueued(totalEnqueued).Log()
 				lastQueueSize = queueSize
-
-				// Emit progress event via coordinator if project root available
-				// This provides unified observability for baseline comparison runs
-				if projectRoot != emptyValue {
-					factory, storageErr := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
-					if storageErr == nil {
-						fileStorage := factory.GetStorage()
-						profile := systemProfileSystem // Default for baseline runs
-						if ctx != nil && ctx.Profile != emptyValue {
-							profile = ctx.Profile
-						}
-						operationID := fmt.Sprintf("baseline_check_%d", time.Now().Unix())
-						completedCount := total - stale
-						emitCheckProgressEventViaCoordinator(
-							pkgctx.NewSystemContext(),
-							projectRoot,
-							fileStorage,
-							operationID,
-							"progress",
-							completedCount,
-							totalEnqueued,
-							completedCount,
-							0, // Failed count (not tracked in baseline)
-							queueSize,
-							fmt.Sprintf("Baseline validation: %d/%d processed (queue: %d)", completedCount, totalEnqueued, queueSize),
-							profile,
-						)
-						_ = fileStorage.Shutdown(context.Background()) // Background: request-or-shutdown derived
-					}
-				}
+				withBaselineCoordinatorStorage(projectRoot, ctx, func(fileStorage storage.ObjectStorageProvider, operationID, profile string) {
+					completedCount := total - stale
+					msg := fmt.Sprintf("Baseline validation: %d/%d processed (queue: %d)", completedCount, totalEnqueued, queueSize)
+					emitCheckProgressEventViaCoordinator(pkgctx.NewSystemContext(), projectRoot, fileStorage, operationID, "progress", completedCount, totalEnqueued, completedCount, 0, queueSize, msg, profile)
+				})
 			}
-
-			// Check if queue is empty and we've processed enough
-			if queueSize == 0 {
-				stableCount++
-				// Wait for 3 consecutive checks with empty queue to ensure completion
-				if stableCount >= 3 {
-					logging.Fluent(logger).Info("Async validation completed").
-						Total(total).
-						Stale(stale).
-						WithIssues(withIssues).
-						Log()
-
-					// Emit completion event via coordinator if project root available
-					if projectRoot != emptyValue {
-						factory, storageErr := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
-						if storageErr == nil {
-							fileStorage := factory.GetStorage()
-							profile := systemProfileSystem // Default for baseline runs
-							if ctx != nil && ctx.Profile != emptyValue {
-								profile = ctx.Profile
-							}
-							operationID := fmt.Sprintf("baseline_check_%d", time.Now().Unix())
-							duration := time.Since(startTime)
-							completedCount := total - stale
-							emitCheckCompletionEvent(
-								pkgctx.NewSystemContext(),
-								projectRoot,
-								fileStorage,
-								operationID,
-								totalEnqueued,
-								completedCount,
-								0, // Failed count (not tracked in baseline)
-								duration,
-								profile,
-							)
-							_ = fileStorage.Shutdown(context.Background()) // Background: request-or-shutdown derived
-						}
-					}
-
-					// Collect results from cache
-					results := collectAsyncResults(validator, processDir)
-					return results, nil
-				}
-			} else {
-				stableCount = 0 // Reset stable count if queue has items
+			if queueSize != 0 {
+				stableCount = 0
+				continue
 			}
+			stableCount++
+			if stableCount < 3 {
+				continue
+			}
+			logging.Fluent(logger).Info("Async validation completed").Total(total).Stale(stale).WithIssues(withIssues).Log()
+			withBaselineCoordinatorStorage(projectRoot, ctx, func(fileStorage storage.ObjectStorageProvider, operationID, profile string) {
+				completedCount := total - stale
+				emitCheckCompletionEvent(pkgctx.NewSystemContext(), projectRoot, fileStorage, operationID, totalEnqueued, completedCount, 0, time.Since(startTime), profile)
+			})
+			return collectAsyncResults(validator, processDir)
 		}
 	}
 }
@@ -523,13 +448,23 @@ func loadBaselineMetrics(filePath string) (BaselineMetrics, error) {
 	// Convert string keys to int keys for IssuesByTier
 	issuesByTier := make(map[int]int)
 	for k, v := range baselineJSON.IssuesByTier {
-		var tier int
-		_, _ = fmt.Sscanf(k, "%d", &tier)
+		tier, parseErr := strconv.Atoi(k)
+		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
+		}
 		issuesByTier[tier] = v
 	}
 
 	// Parse timestamp
-	timestamp, _ := time.Parse(time.RFC3339, baselineJSON.Timestamp) //nolint:errcheck // Timestamp parsing errors use zero value
+	var timestamp time.Time
+	if baselineJSON.Timestamp != emptyValue {
+		parsed, parseErr := time.Parse(time.RFC3339, baselineJSON.Timestamp)
+		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
+		} else {
+			timestamp = parsed
+		}
+	}
 
 	return BaselineMetrics{
 		Timestamp:       timestamp,
@@ -608,7 +543,7 @@ func NewCheckAsyncBaselineCmd() *cobra.Command {
 		AddExample("Save comparison results", "%s system check-async-baseline --comparison-output comparison.json").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCheckAsyncBaselineCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("check-async-baseline").WithShort("Run async validator and compare with baseline metrics").Build(), &cobra.Command{
 		Use: "check-async-baseline",
 	})
 	bindSystemCliContextRunner(cmd, runCheckAsyncBaseline)

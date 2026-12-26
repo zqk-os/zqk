@@ -50,10 +50,11 @@ func (h *CapOrchestratorHandler) executeSentinelStage(ctx context.Context, exe s
 
 	// Convert structs to map[string]any for json injection
 	b, err := json.Marshal(whatsNextRes)
-	if err == nil {
-		_ = json.Unmarshal(b, &state)
-	} else {
+	if err != nil {
 		return fmt.Errorf("marshal whats-next struct: %w", err)
+	}
+	if err := json.Unmarshal(b, &state); err != nil {
+		return fmt.Errorf("unmarshal whats-next struct: %w", err)
 	}
 	if auditErr == nil {
 		var audit map[string]any
@@ -70,7 +71,10 @@ func (h *CapOrchestratorHandler) executeSentinelStage(ctx context.Context, exe s
 	// 2. Build the LLM prompt using the builder
 	secCtx := pkgctx.NewSystemSecurityContext()
 	healthSignals := gatherHealthSignals(h.projectRoot)
-	pending, _ := h.readPendingStage()
+	pending, pendingErr := h.readPendingStage()
+	if pendingErr != nil {
+		SLog(h.logger).Debug("Failed to read pending CAP stage for sentinel report").WithError(pendingErr).Log()
+	}
 	report := capMorningReport{
 		GeneratedAt:           zqktime.NowRFC3339UTC(),
 		PriorityPlan:          whatsNextRes.PriorityPlan,

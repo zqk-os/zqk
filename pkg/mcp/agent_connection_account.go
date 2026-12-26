@@ -45,7 +45,7 @@ func handleAgentConnectionCreateAccount(ctx context.Context, s *Server, info obs
 	if s.storageProvider == nil {
 		return
 	}
-	secCtx, _ := s.GetSecurityContext().(*pkgctx.SecurityContext)
+	secCtx := s.GetSecurityContext()
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
@@ -97,7 +97,7 @@ func handleAgentConnectionCreateAccount(ctx context.Context, s *Server, info obs
 
 	// BLI-860: Notify the new agent so they can re-initialize with the account and get proper permissions.
 	notificationMsg := accountCreatedNotificationMessage(accountID)
-	_ = s.SendMessageToClientByID(info.ClientID, notificationMsg, "account_created", "high")
+	logging.LogSwallowedError(s.SendMessageToClientByID(info.ClientID, notificationMsg, "account_created", "high"))
 }
 
 func sanitizeUsername(clientID string) string {

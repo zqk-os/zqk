@@ -19,30 +19,34 @@ const dataCellsStagesJSONL = "data_cells_stages.jsonl"
 // emitDataCellsStageMetrics records spec load vs output-build durations asynchronously.
 // streamSummaryRead is non-zero when stream_summary/test_bundle_health.json was read (JSON envelope and/or table footer).
 func emitDataCellsStageMetrics(projectRoot string, specLoad, buildOutput, streamSummaryRead time.Duration, kindFilter string) {
-	goroutinelabels.NewGoroutine("data_cells_stage_metrics", "data-cells stage timing (async)").
-		StartSimple(func() {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			fields := []logging.Field{
-				logging.String("spec_load", specLoad.String()),
-				logging.String("build_output", buildOutput.String()),
-				dataCellsDurationNSField("spec_load_ns", specLoad),
-				dataCellsDurationNSField("build_output_ns", buildOutput),
-				logging.String("kind_filter", kindFilter),
-			}
-			if streamSummaryRead > 0 {
-				fields = append(fields,
-					logging.String("stream_summary_read", streamSummaryRead.String()),
-					dataCellsDurationNSField("stream_summary_read_ns", streamSummaryRead),
-				)
-			}
-			logging.Fluent(logger).Debug("data-cells stage timing").
-				WithFields(fields...).
-				Log()
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("data_cells_stage_metrics", "data-cells stage timing (async)").
+			StartSimple(work)
+	}, func() {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		fields := []logging.Field{
+			logging.String("spec_load", specLoad.String()),
+			logging.String("build_output", buildOutput.String()),
+			dataCellsDurationNSField("spec_load_ns", specLoad),
+			dataCellsDurationNSField("build_output_ns", buildOutput),
+			logging.String("kind_filter", kindFilter),
+		}
+		if streamSummaryRead > 0 {
+			fields = append(fields,
+				logging.String("stream_summary_read", streamSummaryRead.String()),
+				dataCellsDurationNSField("stream_summary_read_ns", streamSummaryRead),
+			)
+		}
+		logging.Fluent(logger).Debug("data-cells stage timing").
+			WithFields(fields...).
+			Log()
 
-			if metricsrecording.Enabled() && projectRoot != "" {
-				_ = appendDataCellsStagesJSONL(projectRoot, specLoad, buildOutput, streamSummaryRead, kindFilter)
+		if metricsrecording.Enabled() && projectRoot != "" {
+			if err := appendDataCellsStagesJSONL(projectRoot, specLoad, buildOutput, streamSummaryRead, kindFilter); err != nil {
+				logging.LogSwallowedError(err)
 			}
-		})
+		}
+	})
 }
 
 func appendDataCellsStagesJSONL(projectRoot string, specLoad, buildOutput, streamSummaryRead time.Duration, kindFilter string) error {

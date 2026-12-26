@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 
@@ -93,6 +94,10 @@ func InvalidateValidationCacheForCacheContext(projectRoot string, cacheCtx *pkgc
 
 	// Incremental cache repopulation: enqueue affected objects for async validation
 	// so the validation state cache is repopulated without a full system check.
+	// Skip background per-object validation storms during bulk seeding/restore.
+	if filecas.GetSkipIndexUpdateWait() {
+		return
+	}
 	// For update/create we enqueue the new object; for delete we only invalidate.
 	switch cacheCtx.Operation {
 	case pkgctx.CacheOperationUpdate, pkgctx.CacheOperationInvalidateAndUpdate:
@@ -115,7 +120,9 @@ func EnqueueValidationForObject(projectRoot, objectID, kind, filePath string) {
 	}
 	pr, id, k, fp := projectRoot, objectID, kind, filePath
 	err := incrementalValidationPool().SubmitNonBlocking(context.Background(), func(context.Context) error {
-		_ = RunEnqueueValidationForObjectViaPipeline(pr, id, k, fp)
+		if runErr := RunEnqueueValidationForObjectViaPipeline(pr, id, k, fp); runErr != nil {
+			logging.LogSwallowedError(runErr)
+		}
 		return nil
 	})
 	if err != nil {
@@ -207,5 +214,7 @@ func emitIncrementalValidationComplete(projectRoot, objectID string) {
 		WithEventData(eventData).
 		WithChannels(false, false, false, true)
 	// Coordinator.buildEmitPipeline runs operational delivery sync when subscribers exist.
-	_ = ec.Emit(context.Background(), eventCtx) //nolint:errcheck // Best-effort // Background: request-or-shutdown derived
+	if err := ec.Emit(context.Background(), eventCtx); err != nil { // Background: request-or-shutdown derived
+		logging.LogSwallowedError(err)
+	}
 }

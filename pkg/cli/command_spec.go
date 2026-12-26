@@ -13,6 +13,14 @@ type CommandSpec struct {
 	Short       string `yaml:"short"`       // Short description
 	Description string `yaml:"description"` // Long description (can be multi-line)
 
+	// BuilderName overrides the generated builder file stem and constructor name.
+	// Use it when the default stem is already owned by another command builder,
+	// for example the root "steer" spec generating kernel_steer_command_builder.go.
+	BuilderName string `yaml:"builder_name,omitempty"`
+	// Hidden keeps the generated command out of help listings.
+	Hidden bool `yaml:"hidden,omitempty"`
+	// BuilderRunE names a function in the generated builder package to assign to cmd.RunE.
+	BuilderRunE string `yaml:"builder_run_e,omitempty"`
 	// Command structure
 	Args        *ArgsSpec        `yaml:"args,omitempty"`        // Argument validation
 	Flags       []FlagSpec       `yaml:"flags,omitempty"`       // Custom flags
@@ -63,6 +71,7 @@ type CommandSpec struct {
 type ArgsSpec struct {
 	Type      string `yaml:"type"`                // "exact", "minimum", "maximum", "range"
 	Count     *int   `yaml:"count,omitempty"`     // Exact count (for "exact")
+	Exact     *int   `yaml:"exact,omitempty"`     // Alias for count used by some command specs
 	Min       *int   `yaml:"min,omitempty"`       // Minimum count (for "minimum", "range")
 	Max       *int   `yaml:"max,omitempty"`       // Maximum count (for "maximum", "range")
 	Validator string `yaml:"validator,omitempty"` // Custom validator function name
@@ -72,6 +81,7 @@ type ArgsSpec struct {
 type FlagSpec struct {
 	Name         string `yaml:"name"`                    // Flag name
 	Shorthand    string `yaml:"shorthand,omitempty"`     // Short flag (e.g., "f" for --file)
+	Short        string `yaml:"short,omitempty"`         // Alias for shorthand used by some command specs
 	Type         string `yaml:"type"`                    // "string", "bool", "int", "string_array"
 	Default      any    `yaml:"default,omitempty"`       // Default value
 	Description  string `yaml:"description"`             // Flag description

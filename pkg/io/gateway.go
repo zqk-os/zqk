@@ -13,6 +13,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -58,30 +59,9 @@ func Fetch(
 		return nil, errfmt.Newf("rate limit throttle aborted for %s: %v", domain, err)
 	}
 
-	// Prepare hardened HTTP client (enforces SSRF checks across redirects and dials)
-	client := newHardenedFetchClient(opts.HTTPClient, opts.Timeout, opts.AllowPrivateNetworks)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	statusCode, rawBytes, truncated, err := executeFetchHTTP(ctx, targetURL, safeURL, opts)
 	if err != nil {
-		return nil, errfmt.Newf("failed to create HTTP request for %s: %v", safeURL, err)
-	}
-	req.Header.Set("User-Agent", userAgentRespiration)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, errfmt.Newf("failed to fetch URL %s: %v", safeURL, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize+1))
-	if err != nil {
-		return nil, errfmt.Newf("failed to read response body from %s: %v", safeURL, err)
-	}
-	truncated := false
-	if len(rawBytes) > maxResponseBodySize {
-		truncated = true
-		rawBytes = rawBytes[:maxResponseBodySize]
+		return nil, err
 	}
 
 	rawHash := ComputeSHA256(rawBytes)
@@ -93,7 +73,7 @@ func Fetch(
 		URL:          safeURL,
 		SourceURL:    safeURL,
 		Domain:       domain,
-		StatusCode:   resp.StatusCode,
+		StatusCode:   statusCode,
 		RawHash:      rawHash,
 		CleanHash:    cleanHash,
 		CleanContent: cleanContent,
@@ -104,10 +84,58 @@ func Fetch(
 		Truncated:    truncated,
 	}
 
-	// Look up previous cached version if diff is requested or for history tracking
-	var previousRecord *IoCacheRecord
-	previousRecord = findPreviousFetch(ctx, store, opts.ProjectRoot, safeURL)
+	applyFetchDiff(ctx, store, opts, safeURL, cleanContent, cleanHash, now, result)
 
+	if opts.CacheCAS {
+		cacheFetchResult(ctx, store, opts, result, rawBytes)
+		result.Cached = true
+	}
+
+	return result, nil
+}
+
+func executeFetchHTTP(ctx context.Context, targetURL, safeURL string, opts FetchOptions) (int, []byte, bool, error) {
+	// Prepare hardened HTTP client (enforces SSRF checks across redirects and dials)
+	client := newHardenedFetchClient(opts.HTTPClient, opts.Timeout, opts.AllowPrivateNetworks)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return 0, nil, false, errfmt.Newf("failed to create HTTP request for %s: %v", safeURL, err)
+	}
+	req.Header.Set("User-Agent", userAgentRespiration)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, false, errfmt.Newf("failed to fetch URL %s: %v", safeURL, err)
+	}
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+
+	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize+1))
+	if err != nil {
+		return 0, nil, false, errfmt.Newf("failed to read response body from %s: %v", safeURL, err)
+	}
+	truncated := false
+	if len(rawBytes) > maxResponseBodySize {
+		truncated = true
+		rawBytes = rawBytes[:maxResponseBodySize]
+	}
+	return resp.StatusCode, rawBytes, truncated, nil
+}
+
+func applyFetchDiff(
+	ctx context.Context,
+	store storage.ObjectStorageProvider,
+	opts FetchOptions,
+	safeURL, cleanContent, cleanHash, now string,
+	result *FetchResult,
+) {
+	// Look up previous cached version if diff is requested or for history tracking
+	previousRecord := findPreviousFetch(ctx, store, opts.ProjectRoot, safeURL)
 	if previousRecord != nil {
 		result.PreviousHash = previousRecord.CleanHash
 		result.PreviousFetchedAt = previousRecord.FetchedAt
@@ -116,58 +144,72 @@ func Fetch(
 			labelNew := fmt.Sprintf("%s (%s)", cleanHash[:min(8, len(cleanHash))], now)
 			result.Diff = DiffClean(previousRecord.CleanContent, cleanContent, labelOld, labelNew)
 		}
-	} else if opts.Diff {
+		return
+	}
+	if opts.Diff {
 		result.Diff = "No previous fetch found for URL to diff against."
 	}
+}
 
-	// CAS Caching
-	if opts.CacheCAS {
-		recordID := fmt.Sprintf("IOC-%s", cleanHash[:min(16, len(cleanHash))])
-		rec := &IoCacheRecord{
-			ID:           recordID,
-			Kind:         KindIoCache,
-			Title:        fmt.Sprintf("Respiration Cache: %s", domain),
-			URL:          safeURL,
-			SourceURL:    safeURL,
-			Domain:       domain,
-			RawHash:      rawHash,
-			CleanHash:    cleanHash,
-			RawContent:   string(rawBytes),
-			CleanContent: cleanContent,
-			FetchedAt:    now,
-			Status:       "active",
-			Untrusted:    true,
-			Provenance:   ProvenanceExternalWebUntrusted,
-			Truncated:    truncated,
-		}
-
-		if opts.ProjectRoot != "" {
-			casDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "cache", "cas")
-			_ = fileutil.EnsureDir(casDir)
-
-			rawBlobPath := filepath.Join(casDir, rawHash)
-			cleanBlobPath := filepath.Join(casDir, cleanHash)
-
-			_ = fileutil.WriteSecureFile(rawBlobPath, rawBytes)
-			_ = fileutil.WriteSecureFile(cleanBlobPath, []byte(cleanContent))
-
-			saveToIoIndex(opts.ProjectRoot, safeURL, rec)
-		}
-
-		if store != nil {
-			secCtx := pkgctx.NewSystemSecurityContext()
-			if err := store.Create(ctx, secCtx, rec.ToMap()); err != nil {
-				// If already exists, update
-				_ = store.Update(ctx, secCtx, recordID, rec.ToMap())
-			}
-			if opts.ProjectRoot != "" {
-				_ = caspkg.GetListingIndexWriteQueueForProjectRoot(opts.ProjectRoot).FlushKind(KindIoCache, 2*time.Second)
-			}
-		}
-		result.Cached = true
+func cacheFetchResult(
+	ctx context.Context,
+	store storage.ObjectStorageProvider,
+	opts FetchOptions,
+	result *FetchResult,
+	rawBytes []byte,
+) {
+	recordID := fmt.Sprintf("IOC-%s", result.CleanHash[:min(16, len(result.CleanHash))])
+	rec := &IoCacheRecord{
+		ID:           recordID,
+		Kind:         KindIoCache,
+		Title:        fmt.Sprintf("Respiration Cache: %s", result.Domain),
+		URL:          result.URL,
+		SourceURL:    result.SourceURL,
+		Domain:       result.Domain,
+		RawHash:      result.RawHash,
+		CleanHash:    result.CleanHash,
+		RawContent:   result.RawContent,
+		CleanContent: result.CleanContent,
+		FetchedAt:    result.FetchedAt,
+		Status:       "active",
+		Untrusted:    true,
+		Provenance:   ProvenanceExternalWebUntrusted,
+		Truncated:    result.Truncated,
 	}
 
-	return result, nil
+	if opts.ProjectRoot != "" {
+		casDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "cache", "cas")
+		if err := fileutil.EnsureDir(casDir); err != nil {
+			logging.LogSwallowedError(err)
+		}
+
+		rawBlobPath := filepath.Join(casDir, result.RawHash)
+		cleanBlobPath := filepath.Join(casDir, result.CleanHash)
+
+		if err := fileutil.WriteSecureFile(rawBlobPath, rawBytes); err != nil {
+			logging.LogSwallowedError(err)
+		}
+		if err := fileutil.WriteSecureFile(cleanBlobPath, []byte(result.CleanContent)); err != nil {
+			logging.LogSwallowedError(err)
+		}
+
+		saveToIoIndex(opts.ProjectRoot, result.URL, rec)
+	}
+
+	if store != nil {
+		secCtx := pkgctx.NewSystemSecurityContext()
+		if err := store.Create(ctx, secCtx, rec.ToMap()); err != nil {
+			// If already exists, update
+			if updateErr := store.Update(ctx, secCtx, recordID, rec.ToMap()); updateErr != nil {
+				logging.LogSwallowedError(updateErr)
+			}
+		}
+		if opts.ProjectRoot != "" {
+			if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(opts.ProjectRoot).FlushKind(KindIoCache, 2*time.Second); flushErr != nil {
+				logging.LogSwallowedError(flushErr)
+			}
+		}
+	}
 }
 
 var ioIndexMu sync.Mutex
@@ -189,7 +231,9 @@ func saveToIoIndex(projectRoot, targetURL string, rec *IoCacheRecord) {
 	if fileutil.Exists(indexPath) {
 		data, err := fileutil.ReadFile(indexPath)
 		if err == nil {
-			_ = json.Unmarshal(data, &index)
+			if unmarshalErr := json.Unmarshal(data, &index); unmarshalErr != nil {
+				logging.LogSwallowedError(unmarshalErr)
+			}
 		}
 	}
 
@@ -197,7 +241,9 @@ func saveToIoIndex(projectRoot, targetURL string, rec *IoCacheRecord) {
 	data, err := json.Marshal(index)
 	if err == nil {
 		if mkErr := fileutil.MkdirAll(filepath.Dir(indexPath), fileutil.StandardDirPerm); mkErr == nil {
-			_ = fileutil.WriteFileAtomic(indexPath, data, paths.FilePerm600)
+			if writeErr := fileutil.WriteFileAtomic(indexPath, data, paths.FilePerm600); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
 }
@@ -242,7 +288,7 @@ func findPreviousFetch(ctx context.Context, store storage.ObjectStorageProvider,
 	})
 	if err == nil {
 		for _, obj := range allRes.Objects {
-			if u, ok := obj["url"].(string); ok && u == targetURL {
+			if objects.GetString(obj, "url") == targetURL {
 				return mapToRecord(obj)
 			}
 		}

@@ -308,14 +308,15 @@ func (s *SecurityContext) GetLLMAPIKey(provider string) string {
 	if s != nil && s.LLMKeys != nil && s.LLMKeys[provLower] != "" {
 		return s.LLMKeys[provLower]
 	}
-	if provLower == "gemini" {
+	switch provLower {
+	case "gemini":
 		if k := zqkenv.GeminiAPIKey().Get(); k != "" {
 			return k
 		}
 		if k := zqkenv.Get("GEMINI_API_KEY").OrDefault(""); k != "" {
 			return k
 		}
-	} else if provLower == "qwen" {
+	case "qwen":
 		if k := zqkenv.QwenAPIKey().Get(); k != "" {
 			return k
 		}
@@ -339,11 +340,12 @@ func (s *SecurityContext) GetLLMBaseURL(provider string) string {
 	if s != nil && s.LLMBaseURLs != nil && s.LLMBaseURLs[provLower] != "" {
 		return s.LLMBaseURLs[provLower]
 	}
-	if provLower == "gemini" {
+	switch provLower {
+	case "gemini":
 		if u := zqkenv.Get("GEMINI_BASE_URL").OrDefault(""); u != "" {
 			return u
 		}
-	} else if provLower == "qwen" {
+	case "qwen":
 		if u := zqkenv.QwenBaseURL().Get(); u != "" {
 			return u
 		}
@@ -396,6 +398,7 @@ func (s *SecurityContext) Merge(target ChainableContext) ChainableContext {
 
 // securityContextKey is a private type for context keys to avoid collisions
 type securityContextKey struct{}
+type delegatedSecurityContextKey struct{}
 
 // WithSecurityContext adds SecurityContext to the Go context
 func WithSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) stdcontext.Context {
@@ -403,6 +406,26 @@ func WithSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) s
 		return ctx
 	}
 	return stdcontext.WithValue(ctx, securityContextKey{}, securityCtx)
+}
+
+// WithDelegatedSecurityContext marks securityCtx as explicitly verified and bound by a
+// trusted in-process caller (such as the MCP server's in-process CLI runner).
+// Default ambient contexts created via NewSystemContext never carry this marker.
+func WithDelegatedSecurityContext(ctx stdcontext.Context, securityCtx *SecurityContext) stdcontext.Context {
+	if ctx == nil || securityCtx == nil {
+		return ctx
+	}
+	return stdcontext.WithValue(WithSecurityContext(ctx, securityCtx), delegatedSecurityContextKey{}, true)
+}
+
+// HasDelegatedSecurityContext reports whether ctx carries a SecurityContext explicitly
+// bound via WithDelegatedSecurityContext.
+func HasDelegatedSecurityContext(ctx stdcontext.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	delegated, ok := ctx.Value(delegatedSecurityContextKey{}).(bool)
+	return ok && delegated
 }
 
 // GetSecurityContext retrieves SecurityContext from the Go context

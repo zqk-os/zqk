@@ -76,7 +76,7 @@ func (e *ShovelReadyEvaluator) Evaluate(bli map[string]any) Result {
 	}
 
 	if e.strictEffort {
-		if s, ok := bli[objects.FieldKeyEstimatedEffort].(string); !ok || strings.TrimSpace(s) == "" {
+		if strings.TrimSpace(objects.GetString(bli, objects.FieldKeyEstimatedEffort)) == "" {
 			missing = append(missing, objects.FieldKeyEstimatedEffort)
 		}
 	} else if !hasEstimatedScope(bli) {

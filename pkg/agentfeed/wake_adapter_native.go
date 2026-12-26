@@ -20,7 +20,7 @@ func NewNativePeerWakeAdapter() *NativePeerWakeAdapter {
 
 // Wake implements PeerWakeAdapter.
 func (n *NativePeerWakeAdapter) Wake(_ context.Context, req PeerWakeRequest) (PeerWakeAdapterResult, error) {
-	transport := TransportAgentAPINotify
+	var transport string
 	live := false
 
 	if req.SeatKind == SeatKindCoordinator {

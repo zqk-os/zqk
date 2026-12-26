@@ -43,6 +43,7 @@ func FindFiles(searchDirs []string, knownFiles map[string]string) []FileMatch {
 
 		if walkErr := filepath.WalkDir(cleanDir, func(path string, d DirEntry, err error) error {
 			if err != nil {
+				observeSwallowedError(err)
 				return nil
 			}
 

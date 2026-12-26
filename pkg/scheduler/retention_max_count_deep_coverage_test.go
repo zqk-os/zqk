@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"testing"
 
@@ -19,12 +20,12 @@ func TestExtended_RetentionMaxCount_DeepBranches(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))

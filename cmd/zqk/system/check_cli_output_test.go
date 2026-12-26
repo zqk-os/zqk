@@ -2,6 +2,7 @@ package system
 
 import (
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"context"
@@ -11,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
@@ -63,14 +64,12 @@ func TestCheckCommand_JSONLOutput(t *testing.T) {
 	if err != nil && !strings.Contains(err.Error(), "no objects") && !strings.Contains(err.Error(), "not found") {
 		// Only fail if it's not a "no data" error
 		// For format testing, we care more about whether the file was created correctly
+		logging.LogSwallowedError(err)
 	}
 
 	// Check if output file exists
-	if _, err := fileutil.Stat(outputPath); fileutil.IsNotExist(err) {
-		// File doesn't exist - command might have failed before writing
-		// This is okay for this test - we're testing the format, not the full execution
-		t.Skip("Output file not created (likely no test data) - skipping format test")
-		return
+	if _, err := fileutil.Stat(outputPath); err != nil {
+		t.Fatalf("Output file not created at %s: %v", outputPath, err)
 	}
 
 	// Read the output file
@@ -190,10 +189,9 @@ func TestCheckCommand_JSONLOutput_FileCreation(t *testing.T) {
 	// Execute (may timeout in minimal env; we skip if no output file)
 	err := checkCmd.Execute()
 
-	// Check if file was created (in minimal env command may exit before writing)
-	if _, statErr := fileutil.Stat(outputPath); fileutil.IsNotExist(statErr) {
-		t.Skipf("Output file not created (minimal project env or command exited early) - err=%v", err)
-		return
+	// Check if file was created
+	if _, statErr := fileutil.Stat(outputPath); statErr != nil {
+		t.Fatalf("Output file not created at %s (exec err=%v): %v", outputPath, err, statErr)
 	}
 
 	// Read file

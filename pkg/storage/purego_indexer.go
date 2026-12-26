@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -452,11 +453,13 @@ func (p *PureGoIndexer) IndexProjectDir(ctx context.Context, projectRoot string)
 
 			data, err := fileutil.ReadFile(path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
 			var obj map[string]any
 			if err := yaml.Unmarshal(data, &obj); err != nil || len(obj) == 0 {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 
@@ -587,7 +590,8 @@ func parseIndexedNodeFromMap(id, kind string, obj map[string]any) *IndexedNode {
 		}
 
 		// Detect references: fields ending in _ref or _refs
-		if strings.HasSuffix(k, "_refs") {
+		switch {
+		case strings.HasSuffix(k, "_refs"):
 			if list, ok := v.([]any); ok {
 				for _, item := range list {
 					if refStr, ok := item.(string); ok && refStr != "" {
@@ -597,11 +601,11 @@ func parseIndexedNodeFromMap(id, kind string, obj map[string]any) *IndexedNode {
 			} else if list, ok := v.([]string); ok {
 				node.References[k] = append(node.References[k], list...)
 			}
-		} else if strings.HasSuffix(k, "_ref") {
+		case strings.HasSuffix(k, "_ref"):
 			if refStr, ok := v.(string); ok && refStr != "" {
 				node.References[k] = append(node.References[k], refStr)
 			}
-		} else {
+		default:
 			node.Attributes[k] = v
 		}
 	}
@@ -619,19 +623,12 @@ func removeStringFromSlice(slice []string, val string) []string {
 	return out
 }
 
-func uniqueStrings(slice []string) []string {
-	seen := make(map[string]bool, len(slice))
-	out := make([]string, 0, len(slice))
-	for _, s := range slice {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
+func init() {
+	RegisterGobIndexTypes()
 }
 
-func init() {
+// RegisterGobIndexTypes registers the interface value types stored by gob indexes.
+func RegisterGobIndexTypes() {
 	gob.Register(map[string]any{})
 	gob.Register([]any{})
 	gob.Register([]string{})

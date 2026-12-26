@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/gotestparse"
@@ -141,45 +140,7 @@ func (h *RunWrapperHandler) runWrapperRecordSuccessfulAttempt(
 	fp := FingerprintBundleCommand(cmdStr)
 	successEntry[KeyBundleCommandFingerprint] = fp
 	if isTestBundle {
-		healthOutcome := "ok"
-		testsFailed := 0
-		if h.isTestCommand(job.Command, job.CommandArgs) {
-			healthOutcome = runWrapperTestOutcomePass
-			testOut := gatherTestOutputForParsing(streamedToFiles, h.projectRoot, job.ID, stdoutWriter, stderrWriter)
-			if summary, parseErr := gotestparse.ParseGoTestOutput(testOut); parseErr == nil {
-				successEntry[KeyTestSummary] = map[string]any{
-					runWrapperFieldTotalTests:       summary.TotalTests,
-					runWrapperFieldPassedTests:      summary.PassedCount,
-					runWrapperFieldFailedTests:      summary.FailedCount,
-					runWrapperFieldSkippedTests:     summary.SkippedCount,
-					objects.FieldKeyDurationSeconds: summary.Duration.Seconds(),
-				}
-				testsFailed = summary.FailedCount
-				successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
-				if summary.FailedCount > 0 {
-					successEntry[KeyTestOutcome] = runWrapperTestOutcomeTF
-					healthOutcome = runWrapperTestOutcomeTF
-					names := summary.GetFailedTestNames()
-					successEntry[KeyTestFailures] = names
-					ts := effectiveRunWrapperTimeoutSeconds(a.maxRuntimeSeconds, job)
-					if sug := BuildSuggestedGoTestRerunCommands(cmdStr, job.Command, job.CommandArgs, names, ts); len(sug) > 0 {
-						successEntry[KeySuggestedRerunCommands] = sug
-					}
-					h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, names, false)
-				} else {
-					h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, nil, true)
-				}
-			} else {
-				successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
-			}
-		}
-		pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-		bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-		AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventCompleted, healthOutcome, testsFailed, fp, nil, pkgRel, bundleLog, nil))
-		h.emitBundleProgress(ctx, job, healthOutcome)
-		MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, healthOutcome, testsFailed, fp)
-		h.maybeAutoValidateCriteriaFromSatisfiedTestBundle(ctx, job, healthOutcome, testsFailed)
-		h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
+		h.recordSuccessfulTestBundleAttempt(ctx, job, a, cmdStr, fp, stdoutWriter, stderrWriter, streamedToFiles, successEntry)
 	}
 	writeEventEntry(successEntry)
 	terminalEntryWritten := true
@@ -248,6 +209,56 @@ func (h *RunWrapperHandler) runWrapperRecordSuccessfulAttempt(
 	return true
 }
 
+func (h *RunWrapperHandler) recordSuccessfulTestBundleAttempt(
+	ctx context.Context,
+	job *ScheduledJob,
+	a *runWrapperRetryArgs,
+	cmdStr, fp string,
+	stdoutWriter, stderrWriter *streamingOutputWriter,
+	streamedToFiles bool,
+	successEntry map[string]any,
+) {
+	healthOutcome := "ok"
+	testsFailed := 0
+	if h.isTestCommand(job.Command, job.CommandArgs) {
+		healthOutcome = runWrapperTestOutcomePass
+		testOut := gatherTestOutputForParsing(streamedToFiles, h.projectRoot, job.ID, stdoutWriter, stderrWriter)
+		if summary, parseErr := gotestparse.ParseGoTestOutput(testOut); parseErr == nil {
+			successEntry[KeyTestSummary] = map[string]any{
+				runWrapperFieldTotalTests:       summary.TotalTests,
+				runWrapperFieldPassedTests:      summary.PassedCount,
+				runWrapperFieldFailedTests:      summary.FailedCount,
+				runWrapperFieldSkippedTests:     summary.SkippedCount,
+				objects.FieldKeyDurationSeconds: summary.Duration.Seconds(),
+			}
+			testsFailed = summary.FailedCount
+			successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
+			if summary.FailedCount > 0 {
+				successEntry[KeyTestOutcome] = runWrapperTestOutcomeTF
+				healthOutcome = runWrapperTestOutcomeTF
+				names := summary.GetFailedTestNames()
+				successEntry[KeyTestFailures] = names
+				ts := effectiveRunWrapperTimeoutSeconds(a.maxRuntimeSeconds, job)
+				if sug := BuildSuggestedGoTestRerunCommands(cmdStr, job.Command, job.CommandArgs, names, ts); len(sug) > 0 {
+					successEntry[KeySuggestedRerunCommands] = sug
+				}
+				h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, names, false)
+			} else {
+				h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, nil, true)
+			}
+		} else {
+			successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
+		}
+	}
+	pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
+	bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
+	AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventCompleted, healthOutcome, testsFailed, fp, nil, pkgRel, bundleLog, nil))
+	h.emitBundleProgress(ctx, job, healthOutcome)
+	MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, healthOutcome, testsFailed, fp)
+	h.maybeAutoValidateCriteriaFromSatisfiedTestBundle(ctx, job, healthOutcome, testsFailed)
+	h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
+}
+
 // runWrapperLogFailedAttempt classifies failure (timeout vs exit), writes timeout events when applicable, and logs stderr preview.
 func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	ctx context.Context,
@@ -266,87 +277,14 @@ func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	terminalEntryWritten bool,
 ) (bool, string, string, error) {
 	var failureKind, failureReason string
-	when.When(func() bool { return cmdCtx.Err() == context.DeadlineExceeded }).Then(func() {
-		timeoutSeconds := effectiveRunWrapperTimeoutSeconds(maxRuntimeSeconds, job)
-		failureKind, failureReason = failureKindAndReason(0, stderrPreviewForReason, true, timeoutSeconds)
-
-		stdoutPreview := stdoutWriter.Preview()
-		stderrPreview := stderrWriter.Preview()
-		if h.isTestCommand(job.Command, job.CommandArgs) {
-			stdoutPreview = h.sanitizeTestOutput(stdoutPreview)
-			stderrPreview = h.sanitizeTestOutput(stderrPreview)
-		}
-
-		if len(stdoutPreview) > 500 {
-			stdoutPreview = stdoutPreview[:500] + runWrapperOutputTruncated
-		}
-		if len(stderrPreview) > 500 {
-			stderrPreview = stderrPreview[:500] + runWrapperOutputTruncated
-		}
-
-		timeoutFields := []logging.Field{
-			logging.JobIDField(job.ID),
-			logging.String(KeyCommand, cmdStr),
-			logging.Int("max_runtime_seconds", timeoutSeconds),
-			logging.Int(runWrapperFieldAttempt, attempt+1),
-			logging.String(runWrapperFieldDuration, duration.String()),
-			logging.String("duration_seconds", fmt.Sprintf("%.2f", duration.Seconds())),
-		}
-
-		if stdoutPreview != emptyValue {
-			timeoutFields = append(timeoutFields, logging.String("stdout_preview", stdoutPreview))
-		}
-		if stderrPreview != emptyValue {
-			timeoutFields = append(timeoutFields, logging.String("stderr_preview", stderrPreview))
-		}
-
-		timeoutFields = append(timeoutFields,
-			logging.String("diagnostic_note", "Command timed out - may be waiting for: file locks, network I/O, database connections, or other blocking operations"),
+	if cmdCtx.Err() == context.DeadlineExceeded {
+		failureKind, failureReason, lastErr = h.recordRunWrapperTimeoutFailure(
+			ctx, job, cmdStr, attempt, duration, stdoutWriter, stderrWriter,
+			writeEventEntry, streamedToFiles, isTestBundle, workingDir,
+			maxRuntimeSeconds, stderrPreviewForReason, waitErr,
 		)
-
-		if workingDir != emptyValue {
-			timeoutFields = append(timeoutFields, logging.String("working_directory", workingDir))
-		}
-
-		timeoutEntry := map[string]any{
-			KeyTimestamp:      zqktime.NowRFC3339UTC(),
-			KeyJobID:          job.ID,
-			KeyEventType:      runWrapperEventTimeout,
-			KeyFailureKind:    failureKind,
-			KeyFailureReason:  failureReason,
-			KeyCommand:        cmdStr,
-			KeyDuration:       duration.Seconds(),
-			KeyAttempt:        attempt + 1,
-			KeyTimeoutSeconds: timeoutSeconds,
-			KeySuccess:        false,
-			KeyError:          failureReason,
-		}
-		if stdoutWriter.Len() > 0 && (job.LogLevel == runWrapperLogLevelVerbose || job.LogLevel == runWrapperLogLevelDebug) {
-			timeoutEntry[KeyStdout] = stdoutWriter.Preview()
-		}
-		if stderrWriter.Len() > 0 {
-			timeoutEntry[KeyStderr] = stderrWriter.Preview()
-		}
-		tfp := FingerprintBundleCommand(cmdStr)
-		timeoutEntry[KeyBundleCommandFingerprint] = tfp
-		timeoutEntry[KeyTestOutcome] = runWrapperEventTimeout
-		if isTestBundle {
-			pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-			bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-			AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventTimeout, runWrapperEventTimeout, 0, tfp, nil, pkgRel, bundleLog, nil))
-			h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
-		}
-		writeEventEntry(timeoutEntry)
 		terminalEntryWritten = true
-		if !streamedToFiles {
-			writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
-		}
-
-		RunWrapperLog(h.logger).Warn(LogEventRunWrapperCommandTimedOut).
-			WithFields(timeoutFields...).
-			Log()
-		lastErr = errfmt.Errorf("command timed out after %d seconds: %w", timeoutSeconds, waitErr)
-	}).OrElse(func() {
+	} else {
 		failureKind, failureReason = failureKindAndReason(exitCode, stderrPreviewForReason, false, 0)
 		RunWrapperLog(h.logger).Warn(LogEventRunWrapperCommandFailed).
 			WithFields(jobLogFieldsForFailedCommand(job, cmdStr, failureKind, failureReason, exitCode, attempt+1, duration, waitErr)...).
@@ -360,7 +298,7 @@ func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 				h.scheduler.DisableJobInStorage(ctx, job)
 			}
 		}
-	}).Run()
+	}
 
 	if stderrWriter.Len() > 0 {
 		stderrOutput := stderrWriter.Preview()
@@ -385,6 +323,96 @@ func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	}
 
 	return terminalEntryWritten, failureKind, failureReason, lastErr
+}
+
+func (h *RunWrapperHandler) recordRunWrapperTimeoutFailure(
+	ctx context.Context,
+	job *ScheduledJob,
+	cmdStr string,
+	attempt int,
+	duration time.Duration,
+	stdoutWriter, stderrWriter *streamingOutputWriter,
+	writeEventEntry func(map[string]any),
+	streamedToFiles, isTestBundle bool,
+	workingDir string,
+	maxRuntimeSeconds int,
+	stderrPreviewForReason string,
+	waitErr error,
+) (string, string, error) {
+	timeoutSeconds := effectiveRunWrapperTimeoutSeconds(maxRuntimeSeconds, job)
+	failureKind, failureReason := failureKindAndReason(0, stderrPreviewForReason, true, timeoutSeconds)
+
+	stdoutPreview := stdoutWriter.Preview()
+	stderrPreview := stderrWriter.Preview()
+	if h.isTestCommand(job.Command, job.CommandArgs) {
+		stdoutPreview = h.sanitizeTestOutput(stdoutPreview)
+		stderrPreview = h.sanitizeTestOutput(stderrPreview)
+	}
+	if len(stdoutPreview) > 500 {
+		stdoutPreview = stdoutPreview[:500] + runWrapperOutputTruncated
+	}
+	if len(stderrPreview) > 500 {
+		stderrPreview = stderrPreview[:500] + runWrapperOutputTruncated
+	}
+
+	timeoutFields := []logging.Field{
+		logging.JobIDField(job.ID),
+		logging.String(KeyCommand, cmdStr),
+		logging.Int("max_runtime_seconds", timeoutSeconds),
+		logging.Int(runWrapperFieldAttempt, attempt+1),
+		logging.String(runWrapperFieldDuration, duration.String()),
+		logging.String("duration_seconds", fmt.Sprintf("%.2f", duration.Seconds())),
+	}
+	if stdoutPreview != emptyValue {
+		timeoutFields = append(timeoutFields, logging.String("stdout_preview", stdoutPreview))
+	}
+	if stderrPreview != emptyValue {
+		timeoutFields = append(timeoutFields, logging.String("stderr_preview", stderrPreview))
+	}
+	timeoutFields = append(timeoutFields,
+		logging.String("diagnostic_note", "Command timed out - may be waiting for: file locks, network I/O, database connections, or other blocking operations"),
+	)
+	if workingDir != emptyValue {
+		timeoutFields = append(timeoutFields, logging.String("working_directory", workingDir))
+	}
+
+	timeoutEntry := map[string]any{
+		KeyTimestamp:      zqktime.NowRFC3339UTC(),
+		KeyJobID:          job.ID,
+		KeyEventType:      runWrapperEventTimeout,
+		KeyFailureKind:    failureKind,
+		KeyFailureReason:  failureReason,
+		KeyCommand:        cmdStr,
+		KeyDuration:       duration.Seconds(),
+		KeyAttempt:        attempt + 1,
+		KeyTimeoutSeconds: timeoutSeconds,
+		KeySuccess:        false,
+		KeyError:          failureReason,
+	}
+	if stdoutWriter.Len() > 0 && (job.LogLevel == runWrapperLogLevelVerbose || job.LogLevel == runWrapperLogLevelDebug) {
+		timeoutEntry[KeyStdout] = stdoutWriter.Preview()
+	}
+	if stderrWriter.Len() > 0 {
+		timeoutEntry[KeyStderr] = stderrWriter.Preview()
+	}
+	tfp := FingerprintBundleCommand(cmdStr)
+	timeoutEntry[KeyBundleCommandFingerprint] = tfp
+	timeoutEntry[KeyTestOutcome] = runWrapperEventTimeout
+	if isTestBundle {
+		pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
+		bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
+		AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventTimeout, runWrapperEventTimeout, 0, tfp, nil, pkgRel, bundleLog, nil))
+		h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
+	}
+	writeEventEntry(timeoutEntry)
+	if !streamedToFiles {
+		writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
+	}
+
+	RunWrapperLog(h.logger).Warn(LogEventRunWrapperCommandTimedOut).
+		WithFields(timeoutFields...).
+		Log()
+	return failureKind, failureReason, errfmt.Errorf("command timed out after %d seconds: %w", timeoutSeconds, waitErr)
 }
 
 // runWrapperCollectTestFailuresFromOutput parses go test output after retries are exhausted (best-effort).
@@ -542,22 +570,7 @@ func (h *RunWrapperHandler) getExecutor() CommandExecutor {
 }
 
 func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *ScheduledJob, a *runWrapperRetryArgs) bool {
-	cmdStr := a.cmdStr
-	command := a.command
-	args := a.args
-	isShellScript := a.isShellScript
-	workingDir := a.workingDir
-	retryCount := a.retryCount
-	retryDelay := a.retryDelay
-	maxRuntimeSeconds := a.maxRuntimeSeconds
-	streamedToFiles := a.streamedToFiles
-	writeEventEntry := a.writeEventEntry
-	isTestBundle := a.isTestBundle
-	stdoutStreamFile := a.stdoutStreamFile
-	stderrStreamFile := a.stderrStreamFile
 	testRootsToClean := *a.testRootsToClean
-	currentProcess := a.currentProcess
-	scriptForExec := a.scriptForExec
 	var (
 		lastErr      error
 		testFailures []string
@@ -565,322 +578,47 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 	)
 	terminalEntryWritten := *a.terminalEntryWritten
 
-	for attempt := 0; attempt <= retryCount; attempt++ {
-		if attempt > 0 {
-			RunWrapperLog(h.logger).Info(LogEventRunWrapperRetryingCommand).
-				JobID(job.ID).
-				Command(cmdStr).
-				Int(runWrapperFieldAttempt, attempt+1).
-				Int(runWrapperFieldMaxAttempts, retryCount+1).
-				Log()
-			retryTimer := time.NewTimer(retryDelay)
-			select {
-			case <-ctx.Done():
-				if !retryTimer.Stop() {
-					select {
-					case <-retryTimer.C:
-					default:
-					}
-				}
-				return false
-			case <-retryTimer.C:
-			}
+	for attempt := 0; attempt <= a.retryCount; attempt++ {
+		if attempt > 0 && !h.waitRunWrapperRetryDelay(ctx, job, a.cmdStr, attempt, a.retryCount, a.retryDelay) {
+			return false
 		}
 		// Create command with timeout context (same resolution as timeout diagnostics—[effectiveRunWrapperTimeoutSeconds]).
-		cmdTimeoutSeconds := effectiveRunWrapperTimeoutSeconds(maxRuntimeSeconds, job)
+		cmdTimeoutSeconds := effectiveRunWrapperTimeoutSeconds(a.maxRuntimeSeconds, job)
 		cmdCtx, cancel := context.WithTimeout(ctx, time.Duration(cmdTimeoutSeconds)*time.Second)
 
-		// Create exec.Command
-		// If command is a shell script, execute it through /bin/sh -c.
-		// When streamedToFiles we may have stripped "> path 2>&1" so output goes to our writers.
-		var cmd Cmd
-		runScript := command
-		if !isShellScript && isShellWithInlineScript(command, args) {
-			if len(args) >= 2 && args[0] == runWrapperShellFlagC {
-				runScript = args[1]
-				if len(args) > 2 {
-					runScript = strings.Join(args[1:], " ")
-				}
-			} else {
-				runScript = args[2]
-				if len(args) > 3 {
-					runScript = strings.Join(args[2:], " ")
-				}
-			}
-		}
-		if scriptForExec != emptyValue {
-			runScript = scriptForExec
-		}
-		// Tag process with job ID for visibility in ps/top/Activity Monitor (e.g. "zqk [scheduler: SCH-xxx]")
-		// Strategy: Always wrap in shell that sets ZQK_JOB_ID env var so it shows in command line.
-		// For shell scripts: prepend env assignment to script.
-		// For direct commands: wrap in shell that sets env and exec's original command.
-		jobTag := fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.JobID().Name(), job.ID)
-		jobComment := fmt.Sprintf("# zqk-job: %s", job.ID)
-
-		cmd = when.Result[Cmd]().
-			When(func() bool { return isShellScript }).Then(func() Cmd {
-			// Prepend env var assignment and comment to script so it shows in ps
-			taggedScript := fmt.Sprintf("%s %s\n%s", jobTag, jobComment, runScript)
-			return h.getExecutor().CommandContext(cmdCtx, runWrapperShellPath, runWrapperShellFlagC, taggedScript)
-		}).
-			OrElseWhen(func() bool { return isShellWithInlineScript(command, args) }).Then(func() Cmd {
-			shellBin := command
-			// 3-arg form has shell path in args[0]; 2-arg form has runWrapperShellFlagC in args[0]
-			if len(args) >= 3 && strings.HasPrefix(args[0], "/") {
-				shellBin = args[0] // prefer absolute path from args so we run the same binary the job specified
-			}
-			// Prepend env var assignment and comment to script so it shows in ps
-			taggedScript := fmt.Sprintf("%s %s\n%s", jobTag, jobComment, runScript)
-			return h.getExecutor().CommandContext(cmdCtx, shellBin, runWrapperShellFlagC, taggedScript)
-		}).
-			OrElse(func() Cmd {
-				// For direct commands, wrap in shell that sets env and exec's original command.
-				// This ensures ZQK_JOB_ID shows in ps/Activity Monitor command line and is safe for all commands.
-				// Format: /bin/sh -c "ZQK_JOB_ID=SCH-xxx exec /path/to/command args..."
-				// The exec replaces the shell process, so the command runs directly (no extra process).
-				// exec resolves command via PATH or relative to working directory (set via cmd.Dir below).
-				escapedArgs := make([]string, len(args))
-				for i, arg := range args {
-					// Escape single quotes in args for shell safety
-					escapedArgs[i] = strings.ReplaceAll(arg, "'", "'\"'\"'")
-				}
-				// Escape command path for shell (handle spaces, special chars)
-				escapedCmd := strings.ReplaceAll(command, "'", "'\"'\"'")
-				execCmdStr := fmt.Sprintf("%s exec %s", jobTag, escapedCmd)
-				if len(escapedArgs) > 0 {
-					execCmdStr += " '" + strings.Join(escapedArgs, "' '") + "'"
-				}
-				return h.getExecutor().CommandContext(cmdCtx, runWrapperShellPath, runWrapperShellFlagC, execCmdStr)
-			}).Run()
-
-		// CRITICAL: Set process group to ensure child processes are killed on timeout
-		// This prevents process leaks when commands spawn subprocesses
-		// Setpgid: true creates a new process group, allowing us to kill the entire group
-		setRunWrapperProcessGroup(cmd)
-
-		// Set working directory: explicit job value, or project root so jobs run in project context
-		if workingDir != emptyValue {
-			cmd.SetDir(workingDir)
-		} else if h.projectRoot != emptyValue {
-			cmd.SetDir(h.projectRoot)
-		}
-
-		// Set environment variables (POL-CODE-006: isolate test runs from project data)
-		env := os.Environ()
-		env = ensureEnvHasSchedulerTools(env)
-		if h.isTestCommand(command, args) {
-			testRoot, err := fileutil.MkdirTemp("", "zqk-test-job-")
-			if err == nil {
-				testRootsToClean = append(testRootsToClean, testRoot)
-				if err := testenvroot.BootstrapRoot(testRoot, h.projectRoot); err != nil {
-					RunWrapperLog(h.logger).Warn(LogEventRunWrapperBootstrapTestRootFailed).
-						String("test_root", testRoot).
-						WithFields(logErrField(err)...).
-						Log()
-				}
-				env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.TestRoot().Name(), testRoot))
-			}
-			// Let tests use the same zqk binary so object tests (e.g. TestUpdateFileHashValidation) skip per-test go build and avoid timeouts
-			if exe, err := fileutil.Executable(); err == nil && exe != emptyValue {
-				if _, err := fileutil.Stat(exe); err == nil {
-					env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.TestCLIBinary().Name(), exe))
-				}
-			}
-		}
-		if len(job.EnvironmentVariables) > 0 {
-			for key, value := range job.EnvironmentVariables {
-				env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, key, value))
-			}
-		}
-		// Always set ZQK_JOB_ID so child processes can identify the scheduler job
-		env = setEnvKeyValue(env, zqkenv.JobID().Name(), job.ID)
-		// Pin ZQK_BIN to the scheduler's own executable unless explicitly overridden in job env
-		// so seeded scripts using ZQK="${ZQK_BIN:-zqk}" do not fall back to a stale zqk on PATH.
-		env = ensureEnvHasZqkBin(env, job.EnvironmentVariables, h.projectRoot)
-		// Enforce system authentication for scheduler jobs
-		env = setEnvKeyValue(env, zqkenv.APIKey().Name(), pkgctx.SystemAccountID)
-		cmd.SetEnv(env)
+		cmd := h.buildRunWrapperAttemptCmd(cmdCtx, job, a, &testRootsToClean)
 
 		// Stream stdout/stderr to files and a small ring buffer (avoids holding full output in memory)
 		// Write run/retry separator so recurring jobs show multiple runs in one file
-		runTs := zqktime.NowRFC3339UTC()
-		if stdoutStreamFile != nil {
-			if attempt == 0 {
-				if _, err := fmt.Fprintf(stdoutStreamFile, "\n--- run %s ---\n", runTs); err != nil {
-					RunWrapperLog(h.logger).Debug("Failed to write run header to stdout stream").WithError(err).Log()
-				}
-			} else {
-				if _, err := fmt.Fprintf(stdoutStreamFile, "\n--- retry %d %s ---\n", attempt+1, runTs); err != nil {
-					RunWrapperLog(h.logger).Debug("Failed to write retry header to stdout stream").WithError(err).Log()
-				}
-			}
-		}
-		if stderrStreamFile != nil {
-			if attempt == 0 {
-				if _, err := fmt.Fprintf(stderrStreamFile, "\n--- run %s ---\n", runTs); err != nil {
-					RunWrapperLog(h.logger).Debug("Failed to write run header to stderr stream").WithError(err).Log()
-				}
-			} else {
-				if _, err := fmt.Fprintf(stderrStreamFile, "\n--- retry %d %s ---\n", attempt+1, runTs); err != nil {
-					RunWrapperLog(h.logger).Debug("Failed to write retry header to stderr stream").WithError(err).Log()
-				}
-			}
-		}
-		stdoutWriter := newStreamingOutputWriter(stdoutStreamFile, DefaultPreviewBytes)
-		stderrWriter := newStreamingOutputWriter(stderrStreamFile, DefaultPreviewBytes)
+		h.writeRunWrapperStreamHeaders(a.stdoutStreamFile, a.stderrStreamFile, attempt)
+		stdoutWriter := newStreamingOutputWriter(a.stdoutStreamFile, DefaultPreviewBytes)
+		stderrWriter := newStreamingOutputWriter(a.stderrStreamFile, DefaultPreviewBytes)
 		cmd.SetStdout(stdoutWriter)
 		cmd.SetStderr(stderrWriter)
 
-		// Execute command with status callback support
 		startTime := time.Now()
+		h.recordRunWrapperAttemptStart(ctx, job, a, attempt, startTime)
 
-		// Write execution start event to events file
-		writeEventEntry(map[string]any{
-			KeyTimestamp:   zqktime.FormatRFC3339UTC(startTime),
-			KeyJobID:       job.ID,
-			KeyEventType:   runWrapperEventStarted,
-			KeyCommand:     cmdStr,
-			KeyAttempt:     attempt + 1,
-			KeyMaxAttempts: retryCount + 1,
-		})
-		if isTestBundle && attempt == 0 {
-			h.emitBundleProgress(ctx, job, "started")
-		}
-
-		// If status callback is configured, call it at start (only on first attempt)
-		if job.CallbackOnStatus != emptyValue && attempt == 0 {
-			h.executeCallback(ctx, job, "status", map[string]any{
-				KeyJobID:               job.ID,
-				KeyCommand:             cmdStr,
-				objects.FieldKeyStatus: runWrapperStatusStarted,
-				KeyTimestamp:           zqktime.FormatRFC3339UTC(startTime),
-			})
-
-			// Non-blocking route for status
-			statusMsg := CreateStatusMessage(job, runWrapperStatusStarted, nil)
-			h.routeAsync(ctx, statusMsg)
-		}
-
-		// For long-running commands, log periodic progress updates
-		// This helps diagnose what the command was doing when it times out
-		progressTicker := time.NewTicker(30 * time.Second) // Log progress every 30 seconds
-		progressDone := make(chan bool, 1)
-		goroutinelabels.NewGoroutine("job_progress_monitor", fmt.Sprintf("monitoring progress for job %s", job.ID)).
-			WithCleanup(func() {
-				progressTicker.Stop()
-			}).
-			StartWithContext(ctx, func(ctx context.Context) error {
-				for {
-					select {
-					case <-ctx.Done():
-						// Context cancelled - exit gracefully
-						return ctx.Err()
-					case <-progressDone:
-						return nil
-					case <-progressTicker.C:
-						elapsed := time.Since(startTime)
-						stdoutLen := stdoutWriter.Len()
-						stderrLen := stderrWriter.Len()
-						RunWrapperLog(h.logger).Debug(LogEventRunWrapperCommandStillRunning).
-							JobID(job.ID).
-							Command(cmdStr).
-							String("elapsed", elapsed.String()).
-							Int("stdout_preview_bytes", stdoutLen).
-							Int("stderr_preview_bytes", stderrLen).
-							String("note", "Command may be waiting for I/O, locks, or other blocking operations").
-							Log()
-					}
-				}
-			})
-
-		// Start command and set up process group cleanup
-		// We need to start the command first to get the PID, then set up cleanup
-		if err := cmd.Start(); err != nil {
-			progressTicker.Stop()
-			select {
-			case progressDone <- true:
-			default:
-			}
-			lastErr = err
+		progressTicker, progressDone := h.startRunWrapperProgressMonitor(ctx, job, a.cmdStr, startTime, stdoutWriter, stderrWriter)
+		if startErr := cmd.Start(); startErr != nil {
+			stopRunWrapperProgressMonitor(progressTicker, progressDone)
+			lastErr = startErr
 			if cancel != nil {
 				cancel()
 			}
 			continue // Try next attempt
 		}
 
-		// CRITICAL: Register subprocess with process group manager
-		// This ensures the subprocess can be tracked and controlled during shutdown
-		processPID := cmd.GetPid()
-		processGroupID := -processPID // Negative PID for process group
-		subprocessID := fmt.Sprintf("job-%s-attempt-%d", job.ID, attempt)
-
-		// Persist running-job lease on disk so crash recovery detects and reaps
-		// orphaned process groups without re-running one-time jobs (issue #1919).
-		if h.projectRoot != emptyValue && processPID > 0 {
-			_ = writeRunningJobLease(h.projectRoot, RunningJobLease{
-				JobID:             job.ID,
-				ExecutionMode:     job.ExecutionMode,
-				PID:               processPID,
-				PGID:              processPID,
-				SchedulerPID:      os.Getpid(),
-				StartedAt:         zqktime.FormatRFC3339UTC(startTime),
-				MaxRuntimeSeconds: cmdTimeoutSeconds,
-			})
-		}
-
-		// Track for single defer outside loop (cleanup on panic/return)
-		currentProcess.cmd = cmd
-		currentProcess.processGroupID = processGroupID
-		currentProcess.subprocessID = subprocessID
-		currentProcess.reaped = false
-		currentProcess.progressTicker = progressTicker
-		currentProcess.progressDone = progressDone
-
-		killFunc := func() error {
-			if processGroupID != 0 {
-				// Kill entire process group using negative PID
-				return killPID(processGroupID, syscall.SIGKILL)
-			}
-			return nil
-		}
-
-		// Register subprocess (non-critical by default, can be made critical per job config)
-		critical := false // TODO: Add job config field for critical processes
-		h.processGroupManager.RegisterSubprocess(
-			subprocessID,
-			job.ID,
-			fmt.Sprintf("Command: %s (attempt %d/%d)", cmdStr, attempt+1, retryCount+1),
-			processPID,
-			processGroupID,
-			critical,
-			killFunc,
+		duration, waitErr := h.registerAndWaitRunWrapperCmd(
+			cmdCtx, job, cmd, a.cmdStr, attempt, a.retryCount, cmdTimeoutSeconds,
+			startTime, progressTicker, progressDone, a.currentProcess,
 		)
-
-		// Kill process group on cmdCtx cancel only while the child is unreaped (F-CONC-011).
-		// Disarm immediately after Wait so later cancel() cannot SIGKILL a recycled PGID.
-		disarmKiller := startProcessGroupKiller(cmdCtx, processGroupID, job.ID, attempt+1, h.logger, func() {
-			h.processGroupManager.UnregisterSubprocess(subprocessID)
-		})
-
-		// Wait for command to complete
-		err := cmd.Wait()
-		currentProcess.reaped = true
-		disarmKiller()
-		progressTicker.Stop()
-		select {
-		case progressDone <- true:
-		default:
-		}
-		duration := time.Since(startTime)
-
-		// Unregister subprocess after completion (cleanup)
-		h.processGroupManager.UnregisterSubprocess(subprocessID)
-		removeRunningJobLease(h.projectRoot, job.ID)
-
-		// Check if command succeeded
-		if err == nil {
-			return h.runWrapperRecordSuccessfulAttempt(ctx, job, a, cmdStr, duration, attempt, stdoutWriter, stderrWriter, writeEventEntry, streamedToFiles, isTestBundle, lastErr, testFailures, testSummary, testRootsToClean, cancel)
+		if waitErr == nil {
+			return h.runWrapperRecordSuccessfulAttempt(
+				ctx, job, a, a.cmdStr, duration, attempt, stdoutWriter, stderrWriter,
+				a.writeEventEntry, a.streamedToFiles, a.isTestBundle, lastErr,
+				testFailures, testSummary, testRootsToClean, cancel,
+			)
 		}
 
 		// Clean up timeout context if created (killer already disarmed — no post-reap SIGKILL)
@@ -888,111 +626,22 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 			cancel()
 		}
 
-		// Command failed
-		lastErr = err
-		exitCode := 1
-		exitError := &exec.ExitError{}
-		if errors.As(err, &exitError) {
-			exitCode = exitError.ExitCode()
-		}
-
-		stderrPreviewForReason := stderrWriter.Preview()
+		lastErr = waitErr
+		exitCode := extractRunWrapperExitCode(waitErr)
 		var failureKind, failureReason string
 		terminalEntryWritten, failureKind, failureReason, lastErr = h.runWrapperLogFailedAttempt(
-			ctx, cmdCtx, job, cmdStr, attempt, duration, stdoutWriter, stderrWriter,
-			writeEventEntry, streamedToFiles, isTestBundle, workingDir,
-			maxRuntimeSeconds, exitCode, stderrPreviewForReason, err, lastErr, terminalEntryWritten,
+			ctx, cmdCtx, job, a.cmdStr, attempt, duration, stdoutWriter, stderrWriter,
+			a.writeEventEntry, a.streamedToFiles, a.isTestBundle, a.workingDir,
+			a.maxRuntimeSeconds, exitCode, stderrWriter.Preview(), waitErr, lastErr, terminalEntryWritten,
 		)
 
-		if attempt >= retryCount {
-			errorStderr := stderrWriter.Preview()
-
-			tf, ts := h.runWrapperCollectTestFailuresFromOutput(job, streamedToFiles, stdoutWriter, stderrWriter, errorStderr)
-			if tf != nil {
-				testFailures = tf
-			}
-			if ts != nil {
-				testSummary = ts
-			}
-			isTestCommand := h.isTestCommand(job.Command, job.CommandArgs)
-
-			// Write failure event to events file
-			failureEntry := map[string]any{
-				KeyTimestamp:     zqktime.NowRFC3339UTC(),
-				KeyJobID:         job.ID,
-				KeyEventType:     runWrapperEventFailed,
-				KeyFailureKind:   failureKind,
-				KeyFailureReason: failureReason,
-				KeyCommand:       cmdStr,
-				KeyDuration:      duration.Seconds(),
-				KeyAttempt:       attempt + 1,
-				KeyExitCode:      exitCode,
-				KeySuccess:       false,
-				KeyError:         lastErr.Error(),
-			}
-			if errorStderr != emptyValue {
-				failureEntry[KeyStderr] = errorStderr
-			}
-			if stdoutWriter.Len() > 0 && (job.LogLevel == runWrapperLogLevelVerbose || job.LogLevel == runWrapperLogLevelDebug) {
-				failureEntry[KeyStdout] = stdoutWriter.Preview()
-			}
-			if len(testFailures) > 0 {
-				failureEntry[KeyTestFailures] = testFailures
-				failureEntry[KeyTestSummary] = testSummary
-			}
-			failFP := FingerprintBundleCommand(cmdStr)
-			failureEntry[KeyBundleCommandFingerprint] = failFP
-			var suggested []string
-			if len(testFailures) > 0 {
-				failureEntry[KeyTestOutcome] = runWrapperTestOutcomeTF
-				suggested = BuildSuggestedGoTestRerunCommands(cmdStr, job.Command, job.CommandArgs, testFailures, cmdTimeoutSeconds)
-				if len(suggested) > 0 {
-					failureEntry[KeySuggestedRerunCommands] = suggested
-				}
-			} else {
-				failureEntry[KeyTestOutcome] = runWrapperTestOutcomeFail
-			}
-			if isTestBundle {
-				if len(testFailures) > 0 {
-					h.maybePersistCVSPerTestFailureLedger(ctx, job, failFP, testFailures, false)
-				}
-				healthFailCount := len(testFailures)
-				if testSummary != nil {
-					if v, ok := testSummary[runWrapperFieldFailedTests]; ok {
-						switch n := v.(type) {
-						case float64:
-							if int(n) > healthFailCount {
-								healthFailCount = int(n)
-							}
-						case int:
-							if n > healthFailCount {
-								healthFailCount = n
-							}
-						case int64:
-							if int(n) > healthFailCount {
-								healthFailCount = int(n)
-							}
-						}
-					}
-				}
-				ho := runWrapperTestOutcomeFail
-				if healthFailCount > 0 {
-					ho = runWrapperTestOutcomeTF
-				}
-				pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-				bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-				AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventFailed, ho, healthFailCount, failFP, suggested, pkgRel, bundleLog, testFailures))
-				h.emitBundleProgress(ctx, job, ho)
-				MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, ho, healthFailCount, failFP)
-				h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
-			}
-			writeEventEntry(failureEntry)
+		if attempt >= a.retryCount {
+			testFailures, testSummary = h.recordExhaustedRunWrapperFailure(
+				ctx, job, a, attempt, duration, exitCode, cmdTimeoutSeconds,
+				failureKind, failureReason, lastErr, stdoutWriter, stderrWriter,
+				testFailures, testSummary,
+			)
 			terminalEntryWritten = true
-			if !streamedToFiles {
-				writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
-			}
-
-			h.runWrapperNotifyExhaustedFailure(ctx, job, cmdStr, attempt, retryCount, duration, errorStderr, lastErr, failureKind, failureReason, exitCode, cmdTimeoutSeconds, isTestCommand, testFailures, testSummary)
 			break
 		}
 	}
@@ -1000,117 +649,454 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 	return false
 }
 
+func (h *RunWrapperHandler) waitRunWrapperRetryDelay(
+	ctx context.Context,
+	job *ScheduledJob,
+	cmdStr string,
+	attempt, retryCount int,
+	retryDelay time.Duration,
+) bool {
+	RunWrapperLog(h.logger).Info(LogEventRunWrapperRetryingCommand).
+		JobID(job.ID).
+		Command(cmdStr).
+		Int(runWrapperFieldAttempt, attempt+1).
+		Int(runWrapperFieldMaxAttempts, retryCount+1).
+		Log()
+	retryTimer := time.NewTimer(retryDelay)
+	select {
+	case <-ctx.Done():
+		if !retryTimer.Stop() {
+			select {
+			case <-retryTimer.C:
+			default:
+			}
+		}
+		return false
+	case <-retryTimer.C:
+		return true
+	}
+}
+
+func (h *RunWrapperHandler) buildRunWrapperAttemptCmd(
+	cmdCtx context.Context,
+	job *ScheduledJob,
+	a *runWrapperRetryArgs,
+	testRootsToClean *[]string,
+) Cmd {
+	runScript := a.command
+	if !a.isShellScript && isShellWithInlineScript(a.command, a.args) {
+		if len(a.args) >= 2 && a.args[0] == runWrapperShellFlagC {
+			runScript = a.args[1]
+			if len(a.args) > 2 {
+				runScript = strings.Join(a.args[1:], " ")
+			}
+		} else {
+			runScript = a.args[2]
+			if len(a.args) > 3 {
+				runScript = strings.Join(a.args[2:], " ")
+			}
+		}
+	}
+	if a.scriptForExec != emptyValue {
+		runScript = a.scriptForExec
+	}
+
+	// Tag process with job ID for visibility in ps/top/Activity Monitor (e.g. "zqk [scheduler: SCH-xxx]")
+	jobTag := fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.JobID().Name(), job.ID)
+	jobComment := fmt.Sprintf("# zqk-job: %s", job.ID)
+
+	cmd := when.Result[Cmd]().
+		When(func() bool { return a.isShellScript }).Then(func() Cmd {
+		taggedScript := fmt.Sprintf("%s %s\n%s", jobTag, jobComment, runScript)
+		return h.getExecutor().CommandContext(cmdCtx, runWrapperShellPath, runWrapperShellFlagC, taggedScript)
+	}).
+		OrElseWhen(func() bool { return isShellWithInlineScript(a.command, a.args) }).Then(func() Cmd {
+		shellBin := a.command
+		if len(a.args) >= 3 && strings.HasPrefix(a.args[0], "/") {
+			shellBin = a.args[0]
+		}
+		taggedScript := fmt.Sprintf("%s %s\n%s", jobTag, jobComment, runScript)
+		return h.getExecutor().CommandContext(cmdCtx, shellBin, runWrapperShellFlagC, taggedScript)
+	}).
+		OrElse(func() Cmd {
+			escapedArgs := make([]string, len(a.args))
+			for i, arg := range a.args {
+				escapedArgs[i] = strings.ReplaceAll(arg, "'", "'\"'\"'")
+			}
+			escapedCmd := strings.ReplaceAll(a.command, "'", "'\"'\"'")
+			execCmdStr := fmt.Sprintf("%s exec %s", jobTag, escapedCmd)
+			if len(escapedArgs) > 0 {
+				execCmdStr += " '" + strings.Join(escapedArgs, "' '") + "'"
+			}
+			return h.getExecutor().CommandContext(cmdCtx, runWrapperShellPath, runWrapperShellFlagC, execCmdStr)
+		}).Run()
+
+	// CRITICAL: Set process group to ensure child processes are killed on timeout
+	setRunWrapperProcessGroup(cmd)
+	if a.workingDir != emptyValue {
+		cmd.SetDir(a.workingDir)
+	} else if h.projectRoot != emptyValue {
+		cmd.SetDir(h.projectRoot)
+	}
+	cmd.SetEnv(h.configureRunWrapperCmdEnv(job, a.command, a.args, testRootsToClean))
+	return cmd
+}
+
+func (h *RunWrapperHandler) configureRunWrapperCmdEnv(job *ScheduledJob, command string, args []string, testRootsToClean *[]string) []string {
+	// Set environment variables (POL-CODE-006: isolate test runs from project data)
+	env := os.Environ()
+	env = ensureEnvHasSchedulerTools(env)
+	if h.isTestCommand(command, args) {
+		testRoot, err := fileutil.MkdirTemp("", "zqk-test-job-")
+		if err == nil {
+			*testRootsToClean = append(*testRootsToClean, testRoot)
+			if err := testenvroot.BootstrapRoot(testRoot, h.projectRoot); err != nil {
+				RunWrapperLog(h.logger).Warn(LogEventRunWrapperBootstrapTestRootFailed).
+					String("test_root", testRoot).
+					WithFields(logErrField(err)...).
+					Log()
+			}
+			env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.TestRoot().Name(), testRoot))
+		}
+		// Let tests use the same zqk binary so object tests (e.g. TestUpdateFileHashValidation) skip per-test go build and avoid timeouts
+		if exe, err := fileutil.Executable(); err == nil && exe != emptyValue {
+			if _, err := fileutil.Stat(exe); err == nil {
+				env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.TestCLIBinary().Name(), exe))
+			}
+		}
+	}
+	for key, value := range job.EnvironmentVariables {
+		env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, key, value))
+	}
+	env = setEnvKeyValue(env, zqkenv.JobID().Name(), job.ID)
+	env = ensureEnvHasZqkBin(env, job.EnvironmentVariables, h.projectRoot)
+	return dropBareAccountAPIKey(env)
+}
+
+func (h *RunWrapperHandler) writeRunWrapperStreamHeaders(stdoutStreamFile, stderrStreamFile *fileutil.File, attempt int) {
+	runTs := zqktime.NowRFC3339UTC()
+	header := fmt.Sprintf("\n--- run %s ---\n", runTs)
+	if attempt > 0 {
+		header = fmt.Sprintf("\n--- retry %d %s ---\n", attempt+1, runTs)
+	}
+	if stdoutStreamFile != nil {
+		if _, err := fmt.Fprint(stdoutStreamFile, header); err != nil {
+			RunWrapperLog(h.logger).Debug("Failed to write header to stdout stream").WithError(err).Log()
+		}
+	}
+	if stderrStreamFile != nil {
+		if _, err := fmt.Fprint(stderrStreamFile, header); err != nil {
+			RunWrapperLog(h.logger).Debug("Failed to write header to stderr stream").WithError(err).Log()
+		}
+	}
+}
+
+func (h *RunWrapperHandler) recordRunWrapperAttemptStart(ctx context.Context, job *ScheduledJob, a *runWrapperRetryArgs, attempt int, startTime time.Time) {
+	a.writeEventEntry(map[string]any{
+		KeyTimestamp:   zqktime.FormatRFC3339UTC(startTime),
+		KeyJobID:       job.ID,
+		KeyEventType:   runWrapperEventStarted,
+		KeyCommand:     a.cmdStr,
+		KeyAttempt:     attempt + 1,
+		KeyMaxAttempts: a.retryCount + 1,
+	})
+	if a.isTestBundle && attempt == 0 {
+		h.emitBundleProgress(ctx, job, "started")
+	}
+	if job.CallbackOnStatus != emptyValue && attempt == 0 {
+		h.executeCallback(ctx, job, "status", map[string]any{
+			KeyJobID:               job.ID,
+			KeyCommand:             a.cmdStr,
+			objects.FieldKeyStatus: runWrapperStatusStarted,
+			KeyTimestamp:           zqktime.FormatRFC3339UTC(startTime),
+		})
+		statusMsg := CreateStatusMessage(job, runWrapperStatusStarted, nil)
+		h.routeAsync(ctx, statusMsg)
+	}
+}
+
+func (h *RunWrapperHandler) startRunWrapperProgressMonitor(
+	ctx context.Context,
+	job *ScheduledJob,
+	cmdStr string,
+	startTime time.Time,
+	stdoutWriter, stderrWriter *streamingOutputWriter,
+) (*time.Ticker, chan bool) {
+	progressTicker := time.NewTicker(30 * time.Second)
+	progressDone := make(chan bool, 1)
+	goroutinelabels.NewGoroutine("job_progress_monitor", fmt.Sprintf("monitoring progress for job %s", job.ID)).
+		WithCleanup(func() {
+			progressTicker.Stop()
+		}).
+		StartWithContext(ctx, func(ctx context.Context) error {
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-progressDone:
+					return nil
+				case <-progressTicker.C:
+					RunWrapperLog(h.logger).Debug(LogEventRunWrapperCommandStillRunning).
+						JobID(job.ID).
+						Command(cmdStr).
+						String("elapsed", time.Since(startTime).String()).
+						Int("stdout_preview_bytes", stdoutWriter.Len()).
+						Int("stderr_preview_bytes", stderrWriter.Len()).
+						String("note", "Command may be waiting for I/O, locks, or other blocking operations").
+						Log()
+				}
+			}
+		})
+	return progressTicker, progressDone
+}
+
+func stopRunWrapperProgressMonitor(progressTicker *time.Ticker, progressDone chan bool) {
+	if progressTicker != nil {
+		progressTicker.Stop()
+	}
+	if progressDone != nil {
+		select {
+		case progressDone <- true:
+		default:
+		}
+	}
+}
+
+func (h *RunWrapperHandler) registerAndWaitRunWrapperCmd(
+	cmdCtx context.Context,
+	job *ScheduledJob,
+	cmd Cmd,
+	cmdStr string,
+	attempt, retryCount, cmdTimeoutSeconds int,
+	startTime time.Time,
+	progressTicker *time.Ticker,
+	progressDone chan bool,
+	currentProcess *runWrapperProcState,
+) (time.Duration, error) {
+	processPID := cmd.GetPid()
+	processGroupID := -processPID // Negative PID for process group
+	subprocessID := fmt.Sprintf("job-%s-attempt-%d", job.ID, attempt)
+
+	// Persist running-job lease on disk so crash recovery detects and reaps
+	// orphaned process groups without re-running one-time jobs (issue #1919).
+	if h.projectRoot != emptyValue && processPID > 0 {
+		logging.LogSwallowedError(writeRunningJobLease(h.projectRoot, RunningJobLease{
+			JobID:             job.ID,
+			ExecutionMode:     job.ExecutionMode,
+			PID:               processPID,
+			PGID:              processPID,
+			SchedulerPID:      os.Getpid(),
+			StartedAt:         zqktime.FormatRFC3339UTC(startTime),
+			MaxRuntimeSeconds: cmdTimeoutSeconds,
+		}))
+	}
+
+	currentProcess.cmd = cmd
+	currentProcess.processGroupID = processGroupID
+	currentProcess.subprocessID = subprocessID
+	currentProcess.reaped = false
+	currentProcess.progressTicker = progressTicker
+	currentProcess.progressDone = progressDone
+
+	killFunc := func() error {
+		if processGroupID != 0 {
+			return killPID(processGroupID, syscall.SIGKILL)
+		}
+		return nil
+	}
+
+	h.processGroupManager.RegisterSubprocess(
+		subprocessID,
+		job.ID,
+		fmt.Sprintf("Command: %s (attempt %d/%d)", cmdStr, attempt+1, retryCount+1),
+		processPID,
+		processGroupID,
+		false,
+		killFunc,
+	)
+
+	// Kill process group on cmdCtx cancel only while the child is unreaped (F-CONC-011).
+	// Disarm immediately after Wait so later cancel() cannot SIGKILL a recycled PGID.
+	disarmKiller := startProcessGroupKiller(cmdCtx, processGroupID, job.ID, attempt+1, h.logger, func() {
+		h.processGroupManager.UnregisterSubprocess(subprocessID)
+	})
+
+	err := cmd.Wait()
+	currentProcess.reaped = true
+	disarmKiller()
+	stopRunWrapperProgressMonitor(progressTicker, progressDone)
+	duration := time.Since(startTime)
+
+	h.processGroupManager.UnregisterSubprocess(subprocessID)
+	removeRunningJobLease(h.projectRoot, job.ID)
+	return duration, err
+}
+
+func extractRunWrapperExitCode(err error) int {
+	exitError := &exec.ExitError{}
+	if errors.As(err, &exitError) {
+		return exitError.ExitCode()
+	}
+	return 1
+}
+
+func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
+	ctx context.Context,
+	job *ScheduledJob,
+	a *runWrapperRetryArgs,
+	attempt int,
+	duration time.Duration,
+	exitCode, cmdTimeoutSeconds int,
+	failureKind, failureReason string,
+	lastErr error,
+	stdoutWriter, stderrWriter *streamingOutputWriter,
+	testFailures []string,
+	testSummary map[string]any,
+) ([]string, map[string]any) {
+	errorStderr := stderrWriter.Preview()
+	tf, ts := h.runWrapperCollectTestFailuresFromOutput(job, a.streamedToFiles, stdoutWriter, stderrWriter, errorStderr)
+	if tf != nil {
+		testFailures = tf
+	}
+	if ts != nil {
+		testSummary = ts
+	}
+	isTestCommand := h.isTestCommand(job.Command, job.CommandArgs)
+
+	failureEntry := map[string]any{
+		KeyTimestamp:     zqktime.NowRFC3339UTC(),
+		KeyJobID:         job.ID,
+		KeyEventType:     runWrapperEventFailed,
+		KeyFailureKind:   failureKind,
+		KeyFailureReason: failureReason,
+		KeyCommand:       a.cmdStr,
+		KeyDuration:      duration.Seconds(),
+		KeyAttempt:       attempt + 1,
+		KeyExitCode:      exitCode,
+		KeySuccess:       false,
+		KeyError:         lastErr.Error(),
+	}
+	if errorStderr != emptyValue {
+		failureEntry[KeyStderr] = errorStderr
+	}
+	if stdoutWriter.Len() > 0 && (job.LogLevel == runWrapperLogLevelVerbose || job.LogLevel == runWrapperLogLevelDebug) {
+		failureEntry[KeyStdout] = stdoutWriter.Preview()
+	}
+	if len(testFailures) > 0 {
+		failureEntry[KeyTestFailures] = testFailures
+		failureEntry[KeyTestSummary] = testSummary
+	}
+	failFP := FingerprintBundleCommand(a.cmdStr)
+	failureEntry[KeyBundleCommandFingerprint] = failFP
+	var suggested []string
+	if len(testFailures) > 0 {
+		failureEntry[KeyTestOutcome] = runWrapperTestOutcomeTF
+		suggested = BuildSuggestedGoTestRerunCommands(a.cmdStr, job.Command, job.CommandArgs, testFailures, cmdTimeoutSeconds)
+		if len(suggested) > 0 {
+			failureEntry[KeySuggestedRerunCommands] = suggested
+		}
+	} else {
+		failureEntry[KeyTestOutcome] = runWrapperTestOutcomeFail
+	}
+	if a.isTestBundle {
+		h.recordFailedTestBundleHealth(ctx, job, a.cmdStr, failFP, suggested, testFailures, testSummary)
+	}
+	a.writeEventEntry(failureEntry)
+	if !a.streamedToFiles {
+		writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
+	}
+
+	h.runWrapperNotifyExhaustedFailure(ctx, job, a.cmdStr, attempt, a.retryCount, duration, errorStderr, lastErr, failureKind, failureReason, exitCode, cmdTimeoutSeconds, isTestCommand, testFailures, testSummary)
+	return testFailures, testSummary
+}
+
+func (h *RunWrapperHandler) recordFailedTestBundleHealth(
+	ctx context.Context,
+	job *ScheduledJob,
+	cmdStr, failFP string,
+	suggested, testFailures []string,
+	testSummary map[string]any,
+) {
+	if len(testFailures) > 0 {
+		h.maybePersistCVSPerTestFailureLedger(ctx, job, failFP, testFailures, false)
+	}
+	healthFailCount := len(testFailures)
+	if testSummary != nil {
+		if v, ok := testSummary[runWrapperFieldFailedTests]; ok {
+			switch n := v.(type) {
+			case float64:
+				if int(n) > healthFailCount {
+					healthFailCount = int(n)
+				}
+			case int:
+				if n > healthFailCount {
+					healthFailCount = n
+				}
+			case int64:
+				if int(n) > healthFailCount {
+					healthFailCount = int(n)
+				}
+			}
+		}
+	}
+	ho := runWrapperTestOutcomeFail
+	if healthFailCount > 0 {
+		ho = runWrapperTestOutcomeTF
+	}
+	pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
+	bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
+	AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventFailed, ho, healthFailCount, failFP, suggested, pkgRel, bundleLog, testFailures))
+	h.emitBundleProgress(ctx, job, ho)
+	MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, ho, healthFailCount, failFP)
+	h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
+}
+
 func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *ScheduledJob, eventType string) {
 	if !IsTestBundleJob(job.ID) {
 		return
 	}
 
-	// 1. Resolve all test bundle jobs
 	var bundleJobs []*ScheduledJob
+	runningIDs := map[string]bool{}
 	if h.scheduler != nil {
 		for _, j := range h.scheduler.ListJobs() {
 			if strings.HasPrefix(j.ID, "SCH-run-bundle-") {
 				bundleJobs = append(bundleJobs, j)
 			}
 		}
-	}
-
-	totalCount := len(bundleJobs)
-	if totalCount == 0 {
-		totalCount = 8 // Default fallback
-	}
-
-	// 2. Read latest state of each bundle
-	runningIDs := map[string]bool{}
-	if h.scheduler != nil {
 		for _, id := range h.scheduler.GetRunningJobIDs() {
 			runningIDs[id] = true
 		}
 	}
 
-	completedCount := 0
-	passCount := 0
-	failCount := 0
-
-	lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, 200)
 	latestOutcome := map[string]string{}
-	if err == nil {
+	if lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, 200); err == nil {
 		for _, m := range lines {
-			jID, _ := m[KeyJobID].(string)
+			jID := objects.GetString(m, KeyJobID)
 			if jID == "" {
 				continue
 			}
-			o, _ := m[KeyTestOutcome].(string)
-			latestOutcome[jID] = o
+			latestOutcome[jID] = objects.GetString(m, KeyTestOutcome)
 		}
 	}
 
 	// Override/inject the current transition
-	if eventType == "started" {
+	switch eventType {
+	case "started":
 		runningIDs[job.ID] = true
 		delete(latestOutcome, job.ID)
-	} else if eventType == "pass" || eventType == "passed" || eventType == "ok" {
+	case "pass", "passed", "ok":
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "pass"
-	} else if eventType == "skipped" {
+	case "skipped":
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "skipped"
-	} else {
+	default:
 		delete(runningIDs, job.ID)
 		latestOutcome[job.ID] = "fail"
 	}
 
-	// Iterate over the known bundle jobs to count stats
-	if len(bundleJobs) > 0 {
-		for _, j := range bundleJobs {
-			outcome := latestOutcome[j.ID]
-			if outcome != "" {
-				completedCount++
-				if outcome == "pass" || outcome == "ok" {
-					passCount++
-				} else if outcome == "skipped" {
-					// skipped is completed but not pass or fail
-				} else {
-					failCount++
-				}
-			}
-		}
-	} else {
-		// If we don't have list of jobs in memory, build it from latest outcomes + running
-		for jID, outcome := range latestOutcome {
-			if strings.HasPrefix(jID, "SCH-run-bundle-") {
-				completedCount++
-				if outcome == "pass" || outcome == "ok" {
-					passCount++
-				} else if outcome == "skipped" {
-					// skipped is completed but not pass or fail
-				} else {
-					failCount++
-				}
-			}
-		}
-		totalCount = completedCount
-		for rID := range runningIDs {
-			if strings.HasPrefix(rID, "SCH-run-bundle-") {
-				totalCount++
-			}
-		}
-	}
-
-	fp := ""
-	if job.Metadata != nil {
-		if v, ok := job.Metadata[KeyBundleCommandFingerprint].(string); ok {
-			fp = v
-		}
-	}
-	if fp == "" {
-		cmdStr := job.Command
-		if len(job.CommandArgs) > 0 {
-			cmdStr += " " + strings.Join(job.CommandArgs, " ")
-		}
-		fp = FingerprintBundleCommand(cmdStr)
-	}
-
+	completedCount, passCount, failCount, totalCount := tallyBundleProgressCounts(bundleJobs, latestOutcome, runningIDs)
 	progressEntry := map[string]any{
 		"timestamp":                  zqktime.NowRFC3339UTC(),
 		"job_id":                     job.ID,
@@ -1119,10 +1105,57 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 		"total_count":                totalCount,
 		"pass_count":                 passCount,
 		"fail_count":                 failCount,
-		"bundle_command_fingerprint": fp,
+		"bundle_command_fingerprint": resolveBundleJobFingerprint(job),
 	}
-
 	AppendTestBundleProgressEvent(h.projectRoot, job.ID, progressEntry)
+}
+
+func tallyBundleProgressCounts(bundleJobs []*ScheduledJob, latestOutcome map[string]string, runningIDs map[string]bool) (completedCount, passCount, failCount, totalCount int) {
+	classifyOutcome := func(outcome string) {
+		completedCount++
+		switch outcome {
+		case "pass", "ok":
+			passCount++
+		case "skipped":
+			// skipped is completed but not pass or fail
+		default:
+			failCount++
+		}
+	}
+	if len(bundleJobs) > 0 {
+		totalCount = len(bundleJobs)
+		for _, j := range bundleJobs {
+			if outcome := latestOutcome[j.ID]; outcome != "" {
+				classifyOutcome(outcome)
+			}
+		}
+		return completedCount, passCount, failCount, totalCount
+	}
+	for jID, outcome := range latestOutcome {
+		if strings.HasPrefix(jID, "SCH-run-bundle-") {
+			classifyOutcome(outcome)
+		}
+	}
+	totalCount = completedCount
+	for rID := range runningIDs {
+		if strings.HasPrefix(rID, "SCH-run-bundle-") {
+			totalCount++
+		}
+	}
+	return completedCount, passCount, failCount, totalCount
+}
+
+func resolveBundleJobFingerprint(job *ScheduledJob) string {
+	if job.Metadata != nil {
+		if fp := objects.GetString(job.Metadata, KeyBundleCommandFingerprint); fp != "" {
+			return fp
+		}
+	}
+	cmdStr := job.Command
+	if len(job.CommandArgs) > 0 {
+		cmdStr += " " + strings.Join(job.CommandArgs, " ")
+	}
+	return FingerprintBundleCommand(cmdStr)
 }
 
 // startProcessGroupKiller watches cmdCtx and SIGKILLs processGroupID on cancel unless disarmed.
@@ -1130,6 +1163,7 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 // cancel() cannot signal a recycled PGID (F-CONC-011).
 func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID string, attempt int, logger logging.Logger, onCleanup func()) (disarm func()) {
 	var disarmed atomic.Bool
+	started := make(chan struct{})
 	goroutinelabels.NewGoroutine("job_process_killer", fmt.Sprintf("killing process group for job %s (attempt %d)", jobID, attempt)).
 		WithPostCleanup(func() {
 			if onCleanup != nil {
@@ -1137,6 +1171,7 @@ func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID s
 			}
 		}).
 		StartWithContext(cmdCtx, func(ctx context.Context) error {
+			close(started)
 			<-ctx.Done()
 			if disarmed.Load() || processGroupID == 0 {
 				return ctx.Err()
@@ -1146,6 +1181,10 @@ func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID s
 			}
 			return ctx.Err()
 		})
+	select {
+	case <-started:
+	case <-cmdCtx.Done():
+	}
 	return func() {
 		disarmed.Store(true)
 	}

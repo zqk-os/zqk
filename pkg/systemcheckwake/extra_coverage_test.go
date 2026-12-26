@@ -13,13 +13,20 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestLoadConfig_ExistingValid(t *testing.T) {
+func writeWakeConfigFixture(t *testing.T, data []byte) string {
+	t.Helper()
 	root := t.TempDir()
 	configDir := filepath.Dir(ConfigPath(root))
 	if err := fileutil.MkdirAll(configDir, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
+	if err := fileutil.WriteFile(ConfigPath(root), data, paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
 
+func TestLoadConfig_ExistingValid(t *testing.T) {
 	one := 5
 	pulse := false
 	cfg := Config{
@@ -28,10 +35,11 @@ func TestLoadConfig_ExistingValid(t *testing.T) {
 		PulseHuman:             &pulse,
 		IncludeRecommendations: true,
 	}
-	data, _ := json.Marshal(cfg)
-	if err := fileutil.WriteFile(ConfigPath(root), data, paths.FilePerm644); err != nil {
+	data, err := json.Marshal(cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
+	root := writeWakeConfigFixture(t, data)
 
 	loaded, err := LoadConfig(root)
 	if err != nil {
@@ -49,10 +57,7 @@ func TestLoadConfig_ExistingValid(t *testing.T) {
 }
 
 func TestLoadConfig_InvalidJSON(t *testing.T) {
-	root := t.TempDir()
-	configDir := filepath.Dir(ConfigPath(root))
-	_ = fileutil.MkdirAll(configDir, paths.DirPerm755)
-	_ = fileutil.WriteFile(ConfigPath(root), []byte("{bad-json"), paths.FilePerm644)
+	root := writeWakeConfigFixture(t, []byte("{bad-json"))
 
 	_, err := LoadConfig(root)
 	if err == nil {
@@ -119,7 +124,9 @@ func TestNotify_Tripped_EmptyAgentID(t *testing.T) {
 func TestNotify_Tripped_FeedWake(t *testing.T) {
 	root := t.TempDir()
 	// Set up .zqk dir structure
-	_ = fileutil.MkdirAll(filepath.Join(root, paths.ProjectDataDir), paths.DirPerm755)
+	if err := fileutil.MkdirAll(filepath.Join(root, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
 
 	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
 	feedWake := true

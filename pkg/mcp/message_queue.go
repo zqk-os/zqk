@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -123,27 +122,19 @@ func NewMessageQueue(writer *bufio.Writer, format *MessageFormat, config QueueCo
 
 // SetMetricsCallback sets a callback for metrics updates
 func (q *MessageQueue) SetMetricsCallback(callback func(depth, dropped, sent, errors int64)) {
-	_ = concurrency.RunInLockWithLogger(
-		&q.mu, LockNameMessageQueueSetMetricsCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.metricsCallback = callback
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, LockNameMessageQueueSetMetricsCallback, func() {
+		q.metricsCallback = callback
+	})
 }
 
 // SetCoordinator sets the coordinator for event emission
 func (q *MessageQueue) SetCoordinator(coordinator interface {
 	Emit(ctx context.Context, eventCtx any) error
 }, ctx context.Context) {
-	_ = concurrency.RunInLockWithLogger(
-		&q.mu, LockNameMessageQueueSetCoordinator, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.coordinator = coordinator
-			q.coordinatorCtx = ctx
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, LockNameMessageQueueSetCoordinator, func() {
+		q.coordinator = coordinator
+		q.coordinatorCtx = ctx
+	})
 }
 
 // Enqueue adds a message to the queue
@@ -175,10 +166,22 @@ func (q *MessageQueue) Enqueue(data []byte, format *MessageFormat, priority stri
 			q.updateMetrics()
 			return false
 		}
-		// Block until space is available
-		q.queue <- msg
-		return true
+		// Block until space is available or the queue stops.
+		select {
+		case q.queue <- msg:
+			return true
+		case <-q.ctx.Done():
+			return false
+		}
 	}
+}
+
+func (q *MessageQueue) recordWriteError(lockName string, err error) {
+	q.errors.Add(1)
+	runInLockLogged(&q.mu, lockName, func() {
+		q.lastError = err
+		q.lastErrorAt = time.Now()
+	})
 }
 
 // writerLoop continuously drains the queue and writes messages
@@ -202,26 +205,14 @@ func (q *MessageQueue) writerLoop() {
 
 		case msg := <-q.queue:
 			if err := q.writeMessage(msg); err != nil {
-				q.errors.Add(1)
-				_ = concurrency.RunInLockWithLogger(
-					&q.mu, LockNameMessageQueueWriteError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						q.lastError = err
-						q.lastErrorAt = time.Now()
-						return nil
-					},
-				)
+				q.recordWriteError(LockNameMessageQueueWriteError, err)
 
 				// If write fails, mark queue as inactive
 				// This prevents further queuing attempts
 				if q.isWriteErrorFatal(err) {
-					_ = concurrency.RunInLockWithLogger(
-						&q.mu, LockNameMessageQueueWriteFatal, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							q.active.Store(false)
-							return nil
-						},
-					)
+					runInLockLogged(&q.mu, LockNameMessageQueueWriteFatal, func() {
+						q.active.Store(false)
+					})
 					return
 				}
 			} else {
@@ -231,10 +222,8 @@ func (q *MessageQueue) writerLoop() {
 				// Double flushing is redundant and could potentially cause timing issues
 				// The flush in transport.WriteMessage ensures each message is sent atomically
 				// Only flush if using periodic flush interval (for batching)
-				if q.config.FlushInterval > 0 {
-					// Periodic flush will be handled by flushTickerC case
-					// No need to flush here
-				}
+				// Periodic flush will be handled by flushTickerC case
+				// No need to flush here
 
 				// Update metrics
 				q.updateMetrics()
@@ -262,25 +251,13 @@ func (q *MessageQueue) writerLoop() {
 
 		case <-flushTickerC:
 			// Periodic flush under write lock to ensure writer is not nil or being released
-			_ = concurrency.RunInLockWithLogger(
-				&q.writeMu, LockNameMessageQueueWriteSerialize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					if q.writer != nil {
-						if err := q.writer.Flush(); err != nil {
-							q.errors.Add(1)
-							_ = concurrency.RunInLockWithLogger(
-								&q.mu, LockNameMessageQueueFlushError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-								func() error {
-									q.lastError = err
-									q.lastErrorAt = time.Now()
-									return nil
-								},
-							)
-						}
+			runInLockLogged(&q.writeMu, LockNameMessageQueueWriteSerialize, func() {
+				if q.writer != nil {
+					if err := q.writer.Flush(); err != nil {
+						q.recordWriteError(LockNameMessageQueueFlushError, err)
 					}
-					return nil
-				},
-			)
+				}
+			})
 		}
 	}
 }
@@ -295,20 +272,16 @@ func (q *MessageQueue) writeMessage(msg *QueuedMessage) error {
 	// Even though writerLoop processes messages sequentially, this provides extra safety
 	// bufio.Writer is NOT thread-safe, so we must serialize all writes
 	var writeErr error
-	_ = concurrency.RunInLockWithLogger(
-		&q.writeMu, LockNameMessageQueueWriteSerialize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if q.writer == nil {
-				// Connection released; drop quietly so writerLoop survives until UpdateWriter/recreate.
-				writeErr = errfmt.Errorf("mcp message queue: writer released")
-				return nil
-			}
-			// Write directly - writerLoop already serializes writes by processing messages sequentially
-			// The timeout mechanism with goroutines was causing potential interleaving issues
-			writeErr = q.transport.WriteMessage(q.writer, msg.Data, msg.Format)
-			return nil
-		},
-	)
+	runInLockLogged(&q.writeMu, LockNameMessageQueueWriteSerialize, func() {
+		if q.writer == nil {
+			// Connection released; drop quietly so writerLoop survives until UpdateWriter/recreate.
+			writeErr = errfmt.Errorf("mcp message queue: writer released")
+			return
+		}
+		// Write directly - writerLoop already serializes writes by processing messages sequentially
+		// The timeout mechanism with goroutines was causing potential interleaving issues
+		writeErr = q.transport.WriteMessage(q.writer, msg.Data, msg.Format)
+	})
 	return writeErr
 }
 
@@ -318,18 +291,14 @@ func (q *MessageQueue) flushRemaining() {
 	for {
 		select {
 		case msg := <-q.queue:
-			_ = q.writeMessage(msg) //nolint:errcheck // Best effort - queue cleanup
+			logging.LogSwallowedError(q.writeMessage(msg))
 		default:
 			// Queue is empty
-			_ = concurrency.RunInLockWithLogger(
-				&q.writeMu, LockNameMessageQueueWriteSerialize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					if q.writer != nil {
-						_ = q.writer.Flush()
-					}
-					return nil
-				},
-			)
+			runInLockLogged(&q.writeMu, LockNameMessageQueueWriteSerialize, func() {
+				if q.writer != nil {
+					logging.LogSwallowedError(q.writer.Flush())
+				}
+			})
 			return
 		}
 	}
@@ -362,16 +331,12 @@ func (q *MessageQueue) updateMetrics() {
 	}
 	var coordinatorCtx context.Context
 	var depth int64
-	_ = concurrency.RunInRLockWithLogger(
-		&q.mu, LockNameMessageQueueUpdateMetrics, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			callback = q.metricsCallback
-			coordinator = q.coordinator
-			coordinatorCtx = q.coordinatorCtx
-			depth = int64(len(q.queue))
-			return nil
-		},
-	)
+	runInRLockLogged(&q.mu, LockNameMessageQueueUpdateMetrics, func() {
+		callback = q.metricsCallback
+		coordinator = q.coordinator
+		coordinatorCtx = q.coordinatorCtx
+		depth = int64(len(q.queue))
+	})
 	dropped := q.dropped.Load()
 	sent := q.sent.Load()
 	errors := q.errors.Load()
@@ -383,29 +348,25 @@ func (q *MessageQueue) updateMetrics() {
 	// Emit queue metrics via coordinator if available
 	if coordinator != nil && coordinatorCtx != nil {
 		eventCtx := BuildMCPQueueMetricsEventContext(depth, dropped, sent, errors)
-		_ = coordinator.Emit(coordinatorCtx, eventCtx) //nolint:errcheck // Async, best-effort
+		logging.LogSwallowedError(coordinator.Emit(coordinatorCtx, eventCtx))
 	}
 }
 
 // Stats returns queue statistics
 func (q *MessageQueue) Stats() QueueStats {
 	var stats QueueStats
-	_ = concurrency.RunInRLockWithLogger(
-		&q.mu, LockNameMessageQueueStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			stats = QueueStats{
-				QueueDepth:   len(q.queue),
-				MaxQueueSize: q.config.MaxQueueSize,
-				Dropped:      q.dropped.Load(),
-				Sent:         q.sent.Load(),
-				Errors:       q.errors.Load(),
-				LastError:    q.lastError,
-				LastErrorAt:  q.lastErrorAt,
-				Active:       q.active.Load(),
-			}
-			return nil
-		},
-	)
+	runInRLockLogged(&q.mu, LockNameMessageQueueStats, func() {
+		stats = QueueStats{
+			QueueDepth:   len(q.queue),
+			MaxQueueSize: q.config.MaxQueueSize,
+			Dropped:      q.dropped.Load(),
+			Sent:         q.sent.Load(),
+			Errors:       q.errors.Load(),
+			LastError:    q.lastError,
+			LastErrorAt:  q.lastErrorAt,
+			Active:       q.active.Load(),
+		}
+	})
 
 	// Update metrics when stats are retrieved
 	q.updateMetrics()
@@ -432,13 +393,9 @@ func (s QueueStats) IsHealthy() bool {
 
 // Stop stops the queue and flushes remaining messages
 func (q *MessageQueue) Stop() {
-	_ = concurrency.RunInLockWithLogger(
-		&q.mu, LockNameMessageQueueStop, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			q.active.Store(false)
-			return nil
-		},
-	)
+	runInLockLogged(&q.mu, LockNameMessageQueueStop, func() {
+		q.active.Store(false)
+	})
 
 	q.cancel()
 	<-q.writerDone
@@ -446,23 +403,15 @@ func (q *MessageQueue) Stop() {
 
 // UpdateWriter updates the writer and format (e.g., when client reconnects)
 func (q *MessageQueue) UpdateWriter(writer *bufio.Writer, format *MessageFormat) {
-	_ = concurrency.RunInLockWithLogger(
-		&q.writeMu, LockNameMessageQueueWriteSerialize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			_ = concurrency.RunInLockWithLogger(
-				&q.mu, LockNameMessageQueueUpdateWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					q.writer = writer
-					q.format = format
-					if writer != nil {
-						q.active.Store(true)
-					}
-					return nil
-				},
-			)
-			return nil
-		},
-	)
+	runInLockLogged(&q.writeMu, LockNameMessageQueueWriteSerialize, func() {
+		runInLockLogged(&q.mu, LockNameMessageQueueUpdateWriter, func() {
+			q.writer = writer
+			q.format = format
+			if writer != nil {
+				q.active.Store(true)
+			}
+		})
+	})
 }
 
 // IsActive reports whether the writerLoop is still accepting work.

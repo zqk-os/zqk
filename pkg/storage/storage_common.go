@@ -139,45 +139,7 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 	actor := pkgctx.ActorIDForAttribution(accountID)
 
 	if isCreate {
-		if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
-			obj[objects.FieldKeyCreatedAt] = now
-			obj[objects.FieldKeyCreatedBy] = actor
-			delete(obj, "cas_address")
-			delete(obj, "hash")
-		} else {
-			if _, ok := obj[objects.FieldKeyCreatedAt]; !ok {
-				obj[objects.FieldKeyCreatedAt] = now
-			}
-			if existing, ok := obj[objects.FieldKeyCreatedBy].(string); !ok || existing == emptyValue {
-				obj[objects.FieldKeyCreatedBy] = actor
-			} else {
-				obj[objects.FieldKeyCreatedBy] = pkgctx.ActorIDForAttribution(existing)
-			}
-		}
-		// Ensure create status is a valid lifecycle origin (or another valid status).
-		// Missing or invalid status → lifecycle origin. Avoids stranded objects
-		// (promote requires a known status) without CLI hard-reject friction.
-		// WithPromoteOnCreate, non-CLI, or bypass kinds keep a valid non-preliminary status (skip draft plane).
-		ensureCreateLifecycleStatus(ctx, obj, pkgctx.GetPromoteOnCreate(ctx))
-
-		// On create, preserve caller-supplied updated_at/updated_by for break-glass or system
-		// fixtures/migrations; always stamp for standard accounts.
-		if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
-			obj[objects.FieldKeyUpdatedAt] = now
-			obj[objects.FieldKeyUpdatedBy] = actor
-			delete(obj, "cas_address")
-			delete(obj, "hash")
-		} else {
-			if !hasNonEmptyMetadataValue(obj, objects.FieldKeyUpdatedAt) {
-				obj[objects.FieldKeyUpdatedAt] = now
-			}
-			if existing, ok := obj[objects.FieldKeyUpdatedBy].(string); !ok || existing == emptyValue {
-				obj[objects.FieldKeyUpdatedBy] = actor
-			} else {
-				obj[objects.FieldKeyUpdatedBy] = pkgctx.ActorIDForAttribution(existing)
-			}
-		}
-
+		ensureCreateMetadataTimestampsAndActors(ctx, obj, secCtx, actor, now)
 		ensureCreateProvenance(ctx, obj, secCtx, actor, now)
 	} else {
 		// On update, always bump updated_at and updated_by for every mutation (including system/CLI
@@ -197,8 +159,47 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 		obj[ConstVersionContext] = "default"
 	}
 
-	// Normalize or set namespace_id so it always matches the validation pattern.
-	// Invalid values (e.g. "cli" from operation_type) cause "namespace_id does not match pattern" on create.
+	ensureObjectNamespaceMetadata(obj, idValidator)
+}
+
+func ensureCreateMetadataTimestampsAndActors(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, actor, now string) {
+	isStandardActor := !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID))
+	if isStandardActor {
+		obj[objects.FieldKeyCreatedAt] = now
+		obj[objects.FieldKeyCreatedBy] = actor
+		delete(obj, "cas_address")
+		delete(obj, "hash")
+	} else {
+		if _, ok := obj[objects.FieldKeyCreatedAt]; !ok {
+			obj[objects.FieldKeyCreatedAt] = now
+		}
+		ensureCreateActorField(obj, objects.FieldKeyCreatedBy, actor)
+	}
+
+	ensureCreateLifecycleStatus(ctx, obj, pkgctx.GetPromoteOnCreate(ctx))
+
+	if isStandardActor {
+		obj[objects.FieldKeyUpdatedAt] = now
+		obj[objects.FieldKeyUpdatedBy] = actor
+		delete(obj, "cas_address")
+		delete(obj, "hash")
+	} else {
+		if !hasNonEmptyMetadataValue(obj, objects.FieldKeyUpdatedAt) {
+			obj[objects.FieldKeyUpdatedAt] = now
+		}
+		ensureCreateActorField(obj, objects.FieldKeyUpdatedBy, actor)
+	}
+}
+
+func ensureCreateActorField(obj map[string]any, key, actor string) {
+	if existing := objects.GetString(obj, key); existing == emptyValue {
+		obj[key] = actor
+	} else {
+		obj[key] = pkgctx.ActorIDForAttribution(existing)
+	}
+}
+
+func ensureObjectNamespaceMetadata(obj map[string]any, idValidator IDValidatorProvider) {
 	kind, _ := obj[objects.FieldKeyKind].(string)
 	if ns := objects.GetString(obj, objects.FieldKeyNamespaceID); ns != emptyValue {
 		config := validation.GetGlobalNamespacesConfig()
@@ -206,7 +207,6 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 			pattern := config.GetNamespaceValidationPattern()
 			if pattern != emptyValue {
 				if re, err := validation.GetCachedRegexp(pattern); err == nil && !re.MatchString(ns) {
-					// Present but invalid — replace with default for this kind
 					if kind != emptyValue {
 						registry := validation.GetNamespaceRegistry()
 						if defaultNS := registry.GetNamespaceForKind(kind); defaultNS != emptyValue {
@@ -218,24 +218,18 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 		}
 	}
 
-	// Derive namespace from object ID if not already set
-	// This enables namespace-aware operations while maintaining backward compatibility
 	if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
 		if _, hasNamespace := obj[objects.FieldKeyNamespaceID]; !hasNamespace {
 			parsed := validation.ParseNamespace(id)
 			if parsed != nil && parsed.NamespaceID != emptyValue {
-				// Object has a namespaced ID, store the namespace
 				obj[objects.FieldKeyNamespaceID] = parsed.NamespaceID
 			} else if idValidator != nil {
-				// Legacy format (no namespace) - look up default namespace for this kind
 				if kind == emptyValue {
-					// Try to infer kind from ID
 					kind = idValidator.InferKindFromID(id)
 				}
 				if kind != emptyValue {
 					registry := validation.GetNamespaceRegistry()
-					namespaceID := registry.GetNamespaceForKind(kind)
-					if namespaceID != emptyValue {
+					if namespaceID := registry.GetNamespaceForKind(kind); namespaceID != emptyValue {
 						obj[objects.FieldKeyNamespaceID] = namespaceID
 					}
 				}

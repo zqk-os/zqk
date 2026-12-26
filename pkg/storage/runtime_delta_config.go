@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -53,17 +54,19 @@ func RuntimeDeltaEnabledKindsList(projectRoot string) []string {
 
 func loadRuntimeDeltaKindsConfig(projectRoot string) map[string]bool {
 	cands := processInternalYAMLConfigCandidates(projectRoot, runtimeDeltaKindsConfigFile)
-	cfg, _ := runtimeDeltaKindSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string]bool, error) {
+	cfg, err := runtimeDeltaKindSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string]bool, error) {
 		path := stampmemo.FirstExisting(cands)
 		if path == emptyValue {
 			return map[string]bool{}, nil
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return map[string]bool{}, nil
 		}
 		var parsed runtimeDeltaKindsConfig
 		if err := yaml.Unmarshal(data, &parsed); err != nil {
+			logging.LogSwallowedError(err)
 			return map[string]bool{}, nil
 		}
 		out := make(map[string]bool, len(parsed.Kinds))
@@ -74,6 +77,10 @@ func loadRuntimeDeltaKindsConfig(projectRoot string) map[string]bool {
 		}
 		return out, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return map[string]bool{}
+	}
 	if cfg == nil {
 		return map[string]bool{}
 	}
@@ -108,17 +115,19 @@ func updateIsRuntimeDeltaOnly(projectRoot, kind string, updates map[string]any) 
 
 func loadRuntimeDeltaFieldsConfig(projectRoot string) map[string][]string {
 	cands := processInternalYAMLConfigCandidates(projectRoot, runtimeDeltaFieldsConfigFile)
-	cfg, _ := runtimeDeltaFieldSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string][]string, error) {
+	cfg, err := runtimeDeltaFieldSets.Load(projectRoot, stampmemo.OfAll(cands...), func() (map[string][]string, error) {
 		path := stampmemo.FirstExisting(cands)
 		if path == emptyValue {
 			return map[string][]string{}, nil
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return map[string][]string{}, nil
 		}
 		var parsed map[string][]string
 		if err := yaml.Unmarshal(data, &parsed); err != nil {
+			logging.LogSwallowedError(err)
 			return map[string][]string{}, nil
 		}
 		if parsed == nil {
@@ -126,6 +135,10 @@ func loadRuntimeDeltaFieldsConfig(projectRoot string) map[string][]string {
 		}
 		return parsed, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return map[string][]string{}
+	}
 	if cfg == nil {
 		return map[string][]string{}
 	}

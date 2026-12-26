@@ -125,6 +125,47 @@ func TestScrubSQLiteIfUnlocked_RollsBackOnDeleteError(t *testing.T) {
 	}
 }
 
+func TestScrubSQLiteIfUnlocked_ErrorBranchesAndCloseFailure(t *testing.T) {
+	t.Parallel()
+
+	// Nil DB fails closed.
+	if err := ScrubSQLiteIfUnlocked(context.Background(), nil, []string{sqlDeleteComposerData}); err == nil {
+		t.Fatal("expected error for nil db")
+	}
+
+	// Closed DB fails db.Conn.
+	closedState := &scrubFakeState{}
+	closedDB := openScrubTestDB(t, closedState)
+	if err := closedDB.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	if err := ScrubSQLiteIfUnlocked(context.Background(), closedDB, []string{sqlDeleteComposerData}); err == nil {
+		t.Fatal("expected error for closed db")
+	}
+
+	cases := []struct {
+		name      string
+		makeState func() *scrubFakeState
+		want      string
+	}{
+		{name: "delete_and_rollback_fail", makeState: func() *scrubFakeState { return &scrubFakeState{failDelete: true, failRollback: true} }, want: "rollback"},
+		{name: "commit_fails", makeState: func() *scrubFakeState { return &scrubFakeState{failCommit: true} }, want: "commit failed"},
+		{name: "checkpoint_fails", makeState: func() *scrubFakeState { return &scrubFakeState{failCheckpoint: true} }, want: "checkpoint failed"},
+		{name: "vacuum_fails", makeState: func() *scrubFakeState { return &scrubFakeState{failVacuum: true} }, want: "vacuum failed"},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := openScrubTestDB(t, tc.makeState())
+			err := ScrubSQLiteIfUnlocked(context.Background(), db, []string{sqlDeleteComposerData})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func assertScrubBusyDefer(t *testing.T, state *scrubFakeState, expectNoBegin bool) {
 	t.Helper()
 	db := openScrubTestDB(t, state)
@@ -150,9 +191,14 @@ func assertScrubBusyDefer(t *testing.T, state *scrubFakeState, expectNoBegin boo
 }
 
 type scrubFakeState struct {
-	busy         bool
-	busyOnPragma bool
-	failDelete   bool
+	busy           bool
+	busyOnPragma   bool
+	failDelete     bool
+	failRollback   bool
+	failCommit     bool
+	failCheckpoint bool
+	failVacuum     bool
+	failClose      bool
 
 	busyTimeout    atomic.Int32
 	beganImmediate atomic.Bool
@@ -223,7 +269,12 @@ func (c *scrubFakeConn) Prepare(query string) (driver.Stmt, error) {
 	return &scrubFakeStmt{conn: c, query: query}, nil
 }
 
-func (c *scrubFakeConn) Close() error { return nil }
+func (c *scrubFakeConn) Close() error {
+	if c.state.failClose {
+		return errors.New("close failed")
+	}
+	return nil
+}
 
 func (c *scrubFakeConn) Begin() (driver.Tx, error) {
 	return nil, errors.New(errUseBeginExec)
@@ -255,15 +306,27 @@ func (c *scrubFakeConn) exec(query string) (driver.Result, error) {
 		c.state.beganImmediate.Store(true)
 		return driver.RowsAffected(0), nil
 	case strings.HasPrefix(upper, "ROLLBACK"):
+		if c.state.failRollback {
+			return nil, errors.New("rollback failed")
+		}
 		c.state.rolledBack.Store(true)
 		return driver.RowsAffected(0), nil
 	case strings.HasPrefix(upper, "COMMIT"):
+		if c.state.failCommit {
+			return nil, errors.New("commit failed")
+		}
 		c.state.committed.Store(true)
 		return driver.RowsAffected(0), nil
 	case strings.Contains(upper, tokenWalCheckpoint):
+		if c.state.failCheckpoint {
+			return nil, errors.New("checkpoint failed")
+		}
 		c.state.checkpointed.Store(true)
 		return driver.RowsAffected(0), nil
 	case upper == "VACUUM" || strings.HasPrefix(upper, "VACUUM"):
+		if c.state.failVacuum {
+			return nil, errors.New("vacuum failed")
+		}
 		c.state.vacuumed.Store(true)
 		return driver.RowsAffected(0), nil
 	case strings.HasPrefix(upper, "DELETE"):
@@ -297,7 +360,6 @@ func (s *scrubFakeStmt) Query(args []driver.Value) (driver.Rows, error) {
 
 var (
 	_ driver.Conn          = (*scrubFakeConn)(nil)
-	_ driver.Execer        = (*scrubFakeConn)(nil)
 	_ driver.ExecerContext = (*scrubFakeConn)(nil)
 	_ driver.Stmt          = (*scrubFakeStmt)(nil)
 )

@@ -454,7 +454,7 @@ func validateIdentifier(id, predType string) error {
 		return fmt.Errorf("%s argument cannot be empty", predType)
 	}
 	for _, r := range id {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
 			return fmt.Errorf("%s argument %q contains invalid characters", predType, id)
 		}
 	}
@@ -470,7 +470,7 @@ func validatePathOrIdentifier(val, predType string) error {
 		return fmt.Errorf("%s argument %q cannot contain path traversal '..'", predType, val)
 	}
 	for _, r := range val {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '/' || r == '.') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '/' && r != '.' {
 			return fmt.Errorf("%s argument %q contains invalid characters", predType, val)
 		}
 	}

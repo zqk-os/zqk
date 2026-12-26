@@ -40,11 +40,25 @@ fields:
 	return root
 }
 
-func TestViolationResolver_AllCategories(t *testing.T) {
+func newTestViolationResolver(t *testing.T) (string, *ViolationResolver) {
+	t.Helper()
 	root := setupTestSpecDir(t)
 	loader := objects.NewSpecLoader(filepath.Join(root, paths.ProcessInternalObjectSpecsDir))
 	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
-	resolver := NewViolationResolver(root, loader, logger)
+	return root, NewViolationResolver(root, loader, logger)
+}
+
+func mustResolveViolation(t *testing.T, resolver *ViolationResolver, result *CheckResult, issue Issue) *ResolutionResult {
+	t.Helper()
+	res, err := resolver.ResolveViolation(result, issue)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return res
+}
+
+func TestViolationResolver_AllCategories(t *testing.T) {
+	root, resolver := newTestViolationResolver(t)
 
 	if path := resolver.GetObjectSpecPath("sample"); path != filepath.Join(root, paths.ProcessInternalObjectSpecsDir, "sample.yaml") {
 		t.Errorf("unexpected spec path: %s", path)
@@ -58,9 +72,8 @@ func TestViolationResolver_AllCategories(t *testing.T) {
 
 	// 1. Spec not found
 	missingRes := &CheckResult{ObjectKind: "nonexistent"}
-	res, err := resolver.ResolveViolation(missingRes, Issue{Category: "instance_validation"})
-	if err != nil || res.Resolved {
-		t.Errorf("expected unresolved result when spec missing, got err: %v", err)
+	if res := mustResolveViolation(t, resolver, missingRes, Issue{Category: "instance_validation"}); res.Resolved {
+		t.Errorf("expected unresolved result when spec missing, got %+v", res)
 	}
 
 	// 2. Instance validation issues
@@ -76,10 +89,7 @@ func TestViolationResolver_AllCategories(t *testing.T) {
 		{"unrelated instance error", 0.0, false},
 	}
 	for _, tc := range ivTests {
-		res, err := resolver.ResolveViolation(result, Issue{Category: "instance_validation", Message: tc.message})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		res := mustResolveViolation(t, resolver, result, Issue{Category: "instance_validation", Message: tc.message})
 		if res.AutoLinkable != tc.autoLink {
 			t.Errorf("msg %q: got AutoLinkable=%v, want %v", tc.message, res.AutoLinkable, tc.autoLink)
 		}
@@ -89,59 +99,37 @@ func TestViolationResolver_AllCategories(t *testing.T) {
 	}
 
 	// 3. Reference issues
-	refRes, err := resolver.ResolveViolation(result, Issue{Category: "reference", Message: "field points to non-existent target"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(refRes.Suggestions) == 0 {
+	if refRes := mustResolveViolation(t, resolver, result, Issue{Category: "reference", Message: "field points to non-existent target"}); len(refRes.Suggestions) == 0 {
 		t.Error("expected suggestion for non-existent target")
 	}
-
-	refOther, _ := resolver.ResolveViolation(result, Issue{Category: "reference", Message: "other ref error"})
-	if len(refOther.Suggestions) != 0 {
+	if refOther := mustResolveViolation(t, resolver, result, Issue{Category: "reference", Message: "other ref error"}); len(refOther.Suggestions) != 0 {
 		t.Error("expected no suggestion for other ref error")
 	}
 
 	// 4. Lifecycle issues
-	lcRes, err := resolver.ResolveViolation(result, Issue{Category: objects.KindLifecycle, Message: "Invalid lifecycle status detected"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !lcRes.AutoLinkable || lcRes.Confidence != 0.8 {
+	if lcRes := mustResolveViolation(t, resolver, result, Issue{Category: objects.KindLifecycle, Message: "Invalid lifecycle status detected"}); !lcRes.AutoLinkable || lcRes.Confidence != 0.8 {
 		t.Errorf("unexpected lcRes: %+v", lcRes)
 	}
-
-	lcOther, _ := resolver.ResolveViolation(result, Issue{Category: objects.KindLifecycle, Message: "other lifecycle error"})
-	if lcOther.AutoLinkable {
+	if lcOther := mustResolveViolation(t, resolver, result, Issue{Category: objects.KindLifecycle, Message: "other lifecycle error"}); lcOther.AutoLinkable {
 		t.Error("expected not autolinkable for other lifecycle error")
 	}
 
 	// 5. Integrity issues
-	integRes, err := resolver.ResolveViolation(result, Issue{Category: "integrity", Message: "Hash mismatch detected"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !integRes.AutoLinkable || integRes.Confidence != 0.9 {
+	if integRes := mustResolveViolation(t, resolver, result, Issue{Category: "integrity", Message: "Hash mismatch detected"}); !integRes.AutoLinkable || integRes.Confidence != 0.9 {
 		t.Errorf("unexpected integRes: %+v", integRes)
 	}
-
-	integOther, _ := resolver.ResolveViolation(result, Issue{Category: "integrity", Message: "other integrity error"})
-	if integOther.AutoLinkable {
+	if integOther := mustResolveViolation(t, resolver, result, Issue{Category: "integrity", Message: "other integrity error"}); integOther.AutoLinkable {
 		t.Error("expected not autolinkable for other integrity error")
 	}
 
 	// 6. Unknown category
-	unknownRes, err := resolver.ResolveViolation(result, Issue{Category: "unknown_cat"})
-	if err != nil || unknownRes.AutoLinkable {
+	if unknownRes := mustResolveViolation(t, resolver, result, Issue{Category: "unknown_cat"}); unknownRes.AutoLinkable {
 		t.Errorf("unexpected unknown category result: %+v", unknownRes)
 	}
 }
 
 func TestViolationResolver_FilterResolvableViolations(t *testing.T) {
-	root := setupTestSpecDir(t)
-	loader := objects.NewSpecLoader(filepath.Join(root, paths.ProcessInternalObjectSpecsDir))
-	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewTextFormatter(pkgctx.NewSystemContext()))
-	resolver := NewViolationResolver(root, loader, logger)
+	_, resolver := newTestViolationResolver(t)
 
 	snapshot := &CheckSnapshot{
 		Metadata: CheckSnapshotMetadata{TotalObjects: 2},

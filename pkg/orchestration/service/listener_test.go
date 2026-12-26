@@ -10,33 +10,41 @@ import (
 	"github.com/zqk-os/zqk/pkg/orchestration/ticker"
 )
 
-type mockOrchestrator struct{}
+type mockOrchestrator struct {
+	called chan struct{}
+}
 
 func (m *mockOrchestrator) ProcessIntent(ctx context.Context, intent orchestration.RawIntent) (orchestration.CapabilityRef, error) {
+	if m.called != nil {
+		select {
+		case m.called <- struct{}{}:
+		default:
+		}
+	}
 	return orchestration.CapabilityRef{ID: "test-cap"}, nil
 }
 
 func TestSynthesisService(t *testing.T) {
-	tmpDir := t.TempDir()
-	wal, _ := lifecycle.GetOrCreateLifecycleWAL(tmpDir)
-	orchestrator := &mockOrchestrator{}
+	wal, err := lifecycle.GetOrCreateLifecycleWAL(t.TempDir())
+	if err != nil {
+		t.Fatalf("GetOrCreateLifecycleWAL: %v", err)
+	}
+	orchestrator := &mockOrchestrator{called: make(chan struct{}, 1)}
 	tck := ticker.NewActivityTicker()
 	svc := NewSynthesisService(wal, orchestrator, tck)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Append intent event
-	_ = wal.Append(&lifecycle.LifecycleEvent{
-		EventType: "intent_submission",
+	seedWALEvents(t, wal, &lifecycle.LifecycleEvent{
+		EventType: orchestration.LogKeyIntentSubmission,
 		ID:        "INTENT-1",
 	})
-	_ = wal.Sync()
 
-	// Run service
-	go func() {
-		_ = svc.Run(ctx)
-	}()
+	cancel, errCh := startCancelableService(t, svc, "run synthesis service")
 
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-orchestrator.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for synthesis service to process intent")
+	}
+	cancel()
+	awaitServiceStop(t, errCh, 2*time.Second, context.Canceled)
 }

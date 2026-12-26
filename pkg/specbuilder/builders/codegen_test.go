@@ -1,6 +1,7 @@
 package builders
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -402,5 +403,39 @@ func TestGenerateBuilderFromYAML_ConstantsGeneration(t *testing.T) {
 	constantCount := strings.Count(constantsCode, " = \"")
 	if constantCount != len(expectedFields) {
 		t.Errorf("Expected %d field constants, found %d", len(expectedFields), constantCount)
+	}
+}
+
+func TestGenerateBuilderCode_ChunksOversizedSpecFields(t *testing.T) {
+	t.Parallel()
+
+	fields := make(map[string]any, 20)
+	for i := 0; i < 20; i++ {
+		fields[fmt.Sprintf("field_%02d", i)] = map[string]any{
+			"type":        "string",
+			"permissions": "rwx",
+			"checklist": map[string]any{
+				"authority":   "system",
+				"cardinality": "one",
+				"criticality": "composition",
+				"purpose":     "synthetic field for chunking verification",
+				"validation":  "non-empty",
+			},
+			"validation": map[string]any{
+				"required": true,
+			},
+		}
+	}
+	spec := &objects.Spec{
+		Ontology:      "large_spec",
+		SchemaVersion: objects.DefaultSchemaVersion,
+		Fields:        fields,
+	}
+	code, err := generateBuilderCode(spec, "large_spec", "v2_0_0", "bldr_v2")
+	if err != nil {
+		t.Fatalf("generateBuilderCode failed: %v", err)
+	}
+	if !strings.Contains(code, "b.addLargeSpecFieldsPart1()") || !strings.Contains(code, "b.addLargeSpecFieldsPart2()") {
+		t.Fatalf("expected chunked field adder helpers in generated code")
 	}
 }

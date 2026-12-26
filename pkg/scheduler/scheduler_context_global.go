@@ -2,13 +2,14 @@ package scheduler
 
 import (
 	"context"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"io"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/robfig/cron/v3"
 	"github.com/zqk-os/zqk/pkg/ambience"
@@ -327,7 +328,6 @@ type Scheduler struct {
 	cron            *cron.Cron
 	jobs            map[string]*ScheduledJob
 	jobsMu          sync.RWMutex
-	executionMu     sync.Mutex // Added for scheduler thread safety
 	running         bool
 	stopped         bool
 	runningMu       sync.RWMutex
@@ -410,6 +410,10 @@ type Scheduler struct {
 
 	// cronStartOnce ensures cron.Start runs once per Scheduler lifetime (initial load schedules timers before immediate jobs submit).
 	cronStartOnce sync.Once
+
+	// lifecycleBackground tracks asynchronous lifecycle handlers started by TriggerJobByLifecycle
+	// and fallback TriggerJob goroutines started when triggered pools are inactive.
+	lifecycleBackground lifecycleBackgroundTracker
 
 	// TestHookLoadSchedulingPhase is invoked during loadAndScheduleJobs at phase boundaries (tests only; nil in production).
 	TestHookLoadSchedulingPhase func(phase string)

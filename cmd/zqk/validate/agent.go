@@ -21,9 +21,11 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/crypto"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/quality"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -51,43 +53,9 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 		return err
 	}
 	if stamp != "" {
-		var claims map[string]interface{}
-		if localFallback {
-			pubKey, err := agent.GetAuthorizedPublicKey()
-			if err != nil {
-				return errfmt.Errorf("failed to get authorized public key: %w", err)
-			}
-			claims, err = agent.VerifyStamp(stamp, pubKey)
-			if err != nil {
-				return errfmt.Errorf("cryptographic stamp verification failed: %w", err)
-			}
-		} else {
-			pubKeyEnv := zqkenv.AgentPubKey().Get()
-			if pubKeyEnv == "" {
-				return errfmt.Errorf("%s must be set to verify cryptographic stamp", zqkenv.AgentPubKey())
-			}
-			claimsStruct, err := crypto.VerifyStamp(stamp, pubKeyEnv)
-			if err != nil {
-				return errfmt.Errorf("cryptographic stamp verification failed: %w", err)
-			}
-			claims = map[string]interface{}{
-				"AgentID": claimsStruct.AgentID,
-				"Commit":  claimsStruct.Commit,
-			}
+		if err := verifyAgentStamp(cmd, stamp, localFallback); err != nil {
+			return err
 		}
-		agentID, _ := claims["AgentID"].(string)
-		commit, _ := claims["Commit"].(string)
-		if agentID == "" {
-			if v, ok := claims["agent_id"].(string); ok {
-				agentID = v
-			}
-		}
-		if commit == "" {
-			if v, ok := claims["commit"].(string); ok {
-				commit = v
-			}
-		}
-		cmd.Printf("✅ Verified cryptographic stamp for agent %s (commit: %s)\n", agentID, commit)
 	}
 
 	cmd.Println("🔍 Scanning for modified Go files...")
@@ -101,37 +69,8 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 		return errfmt.Errorf("validation failed: no code changes detected")
 	}
 
-	// Enforce target artifact/package changes if ZQK_TASK_ARTIFACTS is set
-	if targetArtsEnv := zqkenv.TaskArtifacts().Get(); targetArtsEnv != "" {
-		targetArts := strings.Split(targetArtsEnv, ",")
-		hasTargetChange := false
-		for _, changedFile := range changedFiles {
-			// Get path relative to projectRoot
-			relFile, err := filepath.Rel(projectRoot, changedFile)
-			if err != nil {
-				continue
-			}
-			for _, art := range targetArts {
-				art = strings.TrimSpace(art)
-				if art == "" {
-					continue
-				}
-				// If the artifact is a directory, check if the changed file is inside it
-				// If it's a file, check if it matches exactly
-				if strings.HasPrefix(relFile, art) || strings.Contains(filepath.ToSlash(relFile), filepath.ToSlash(art)) {
-					hasTargetChange = true
-					break
-				}
-			}
-			if hasTargetChange {
-				break
-			}
-		}
-		if !hasTargetChange {
-			cmd.Printf("❌ Validation Rejected: No changes detected in required target artifacts/packages: %s\n", targetArtsEnv)
-			return errfmt.Errorf("validation failed: no changes detected in required target artifacts: %s. You must write/modify the required code files to complete the task.", targetArtsEnv)
-		}
-		cmd.Printf("✅ Verified: Changes detected in target artifacts: %s\n", targetArtsEnv)
+	if err := verifyTargetArtifactChanges(cmd, projectRoot, changedFiles); err != nil {
+		return err
 	}
 
 	cmd.Println("🔍 Ingesting and checking AST violations...")
@@ -156,49 +95,111 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 	// Kernel test_case objects are the process: discover, then run.
 	cmd.Println("✅ Validation analysis complete.")
 	cmd.Println(paths.RewriteCanonicalCLIInvocations("⏳ Queueing zqk test discover for kernel test_case refresh..."))
-	exe, err := fileutil.Executable()
-	if err == nil && !zqkenv.IsInTest() {
-		disc := execwrap.Command(exe, "test", "discover")
-		disc.Dir = projectRoot
-		if err := disc.Start(); err == nil {
-			goroutinelabels.NewGoroutine("test_discover_wait", "waiting for background test discover").
-				StartSimple(func() {
-					_ = disc.Wait()
-				})
-			cmd.Println(paths.RewriteCanonicalCLIInvocations("✅ Background test discover queued. Run zqk test run for execution."))
-		} else {
-			cmd.Printf("⚠️ Background test discover failed: %v\n", err)
-		}
-	}
+	queueBackgroundTestDiscover(cmd, projectRoot)
 
 	return nil
 }
 
-func findChangedGoFiles(projectRoot string) ([]string, error) {
-	gitCheck := execwrap.Command("git", "rev-parse", "--verify", "HEAD")
-	gitCheck.Dir = projectRoot
-	if err := gitCheck.Run(); err != nil {
-		return nil, errfmt.Errorf("agent validate requires a git repository with at least one commit (run 'git init && git commit' first)")
+func verifyAgentStamp(cmd *cobra.Command, stamp string, localFallback bool) error {
+	var claims map[string]interface{}
+	if localFallback {
+		pubKey, err := agent.GetAuthorizedPublicKey()
+		if err != nil {
+			return errfmt.Errorf("failed to get authorized public key: %w", err)
+		}
+		claims, err = agent.VerifyStamp(stamp, pubKey)
+		if err != nil {
+			return errfmt.Errorf("cryptographic stamp verification failed: %w", err)
+		}
+	} else {
+		pubKeyEnv := zqkenv.AgentPubKey().Get()
+		if pubKeyEnv == "" {
+			return errfmt.Errorf("%s must be set to verify cryptographic stamp", zqkenv.AgentPubKey())
+		}
+		claimsStruct, err := crypto.VerifyStamp(stamp, pubKeyEnv)
+		if err != nil {
+			return errfmt.Errorf("cryptographic stamp verification failed: %w", err)
+		}
+		claims = map[string]interface{}{
+			"AgentID": claimsStruct.AgentID,
+			"Commit":  claimsStruct.Commit,
+		}
 	}
-
-	cmd := execwrap.Command("git", "diff", "--name-only", "HEAD")
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
+	agentID := objects.GetString(claims, "AgentID")
+	if agentID == "" {
+		agentID = objects.GetString(claims, "agent_id")
 	}
-
-	lines := strings.Split(string(out), "\n")
-
-	cmd2 := execwrap.Command("git", "ls-files", "--others", "--exclude-standard")
-	cmd2.Dir = projectRoot
-	out2, err := cmd2.Output()
-	if err == nil {
-		lines = append(lines, strings.Split(string(out2), "\n")...)
+	commit := objects.GetString(claims, "Commit")
+	if commit == "" {
+		commit = objects.GetString(claims, "commit")
 	}
+	cmd.Printf("✅ Verified cryptographic stamp for agent %s (commit: %s)\n", agentID, commit)
+	return nil
+}
 
-	var changed []string
-	seen := make(map[string]bool)
+func verifyTargetArtifactChanges(cmd *cobra.Command, projectRoot string, changedFiles []string) error {
+	targetArtsEnv := zqkenv.TaskArtifacts().Get()
+	if targetArtsEnv == "" {
+		return nil
+	}
+	targetArts := strings.Split(targetArtsEnv, ",")
+	for _, changedFile := range changedFiles {
+		relFile, err := filepath.Rel(projectRoot, changedFile)
+		if err != nil {
+			continue
+		}
+		if matchesAnyTargetArtifact(relFile, targetArts) {
+			cmd.Printf("✅ Verified: Changes detected in target artifacts: %s\n", targetArtsEnv)
+			return nil
+		}
+	}
+	cmd.Printf("❌ Validation Rejected: No changes detected in required target artifacts/packages: %s\n", targetArtsEnv)
+	return errfmt.Errorf("validation failed: no changes detected in required target artifacts: %s. You must write/modify the required code files to complete the task.", targetArtsEnv)
+}
+
+func matchesAnyTargetArtifact(relFile string, targetArts []string) bool {
+	slashRel := filepath.ToSlash(relFile)
+	for _, art := range targetArts {
+		art = strings.TrimSpace(art)
+		if art == "" {
+			continue
+		}
+		if strings.HasPrefix(relFile, art) || strings.Contains(slashRel, filepath.ToSlash(art)) {
+			return true
+		}
+	}
+	return false
+}
+
+func queueBackgroundTestDiscover(cmd *cobra.Command, projectRoot string) {
+	exe, err := fileutil.Executable()
+	if err != nil || zqkenv.IsInTest() {
+		return
+	}
+	disc := execwrap.Command(exe, "test", "discover")
+	disc.Dir = projectRoot
+	if err := disc.Start(); err != nil {
+		cmd.Printf("⚠️ Background test discover failed: %v\n", err)
+		return
+	}
+	goroutinelabels.NewGoroutine("test_discover_wait", "waiting for background test discover").
+		StartSimple(func() {
+			if waitErr := disc.Wait(); waitErr != nil {
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+					Warn("Background test discover exited with error").
+					String("error", waitErr.Error()).
+					Log()
+			}
+		})
+	cmd.Println(paths.RewriteCanonicalCLIInvocations("✅ Background test discover queued. Run zqk test run for execution."))
+}
+
+func gitDiffNameOnly(projectRoot string, extraArgs ...string) (string, error) {
+	args := append([]string{"diff", "--name-only"}, extraArgs...)
+	return execwrap.OutputInDir(projectRoot, "git", args...)
+}
+
+func appendUniqueGoFiles(projectRoot string, lines []string, seen map[string]bool, changed []string) []string {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || seen[line] {
@@ -209,24 +210,37 @@ func findChangedGoFiles(projectRoot string) ([]string, error) {
 			changed = append(changed, filepath.Join(projectRoot, line))
 		}
 	}
+	return changed
+}
+
+func findChangedGoFiles(projectRoot string) ([]string, error) {
+	gitCheck := execwrap.Command("git", "rev-parse", "--verify", "HEAD")
+	gitCheck.Dir = projectRoot
+	if err := gitCheck.Run(); err != nil {
+		return nil, errfmt.Errorf("agent validate requires a git repository with at least one commit (run 'git init && git commit' first)")
+	}
+
+	diffOut, err := gitDiffNameOnly(projectRoot, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+
+	lines := strings.Split(diffOut, "\n")
+
+	cmd2 := execwrap.Command("git", "ls-files", "--others", "--exclude-standard")
+	cmd2.Dir = projectRoot
+	out2, err := cmd2.Output()
+	if err == nil {
+		lines = append(lines, strings.Split(string(out2), "\n")...)
+	}
+
+	seen := make(map[string]bool)
+	changed := appendUniqueGoFiles(projectRoot, lines, seen, nil)
 
 	// Try diffing against HEAD~1 if working tree is clean
 	if len(changed) == 0 {
-		cmd3 := execwrap.Command("git", "diff", "--name-only", "HEAD~1", "HEAD")
-		cmd3.Dir = projectRoot
-		out3, err := cmd3.Output()
-		if err == nil {
-			lines3 := strings.Split(string(out3), "\n")
-			for _, line := range lines3 {
-				line = strings.TrimSpace(line)
-				if line == "" || seen[line] {
-					continue
-				}
-				if strings.HasSuffix(line, ".go") {
-					seen[line] = true
-					changed = append(changed, filepath.Join(projectRoot, line))
-				}
-			}
+		if prevOut, prevErr := gitDiffNameOnly(projectRoot, "HEAD~1", "HEAD"); prevErr == nil {
+			changed = appendUniqueGoFiles(projectRoot, strings.Split(prevOut, "\n"), seen, changed)
 		}
 	}
 
@@ -339,13 +353,11 @@ func getImpactedPackages(projectRoot string, files []string) []string {
 }
 
 func gitDiffContains(projectRoot, pattern string) (bool, error) {
-	cmd := execwrap.Command("git", "diff", "--name-only", "HEAD")
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
+	out, err := gitDiffNameOnly(projectRoot, "HEAD")
 	if err != nil {
 		return false, err
 	}
-	return strings.Contains(string(out), pattern), nil
+	return strings.Contains(out, pattern), nil
 }
 
 func verifyVettingMatrix(projectRoot string, changedFiles []string) error {

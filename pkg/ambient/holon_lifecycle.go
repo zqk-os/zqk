@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Ambient Holon Lifecycle Registry & Invariant Concurrency Supervisor — middle-brain
@@ -237,7 +238,7 @@ func (s *InvariantConcurrencySupervisor) Go(parent context.Context, holonID, nam
 	s.mu.Lock()
 	rt := s.rt[holonID]
 	if rt == nil {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 		rt = &holonRuntime{ctx: ctx, cancel: cancel}
 		s.rt[holonID] = rt
 	}
@@ -311,7 +312,9 @@ func (s *InvariantConcurrencySupervisor) StopHolon(ctx context.Context, holonID 
 		select {
 		case <-done:
 		case <-ctx.Done():
-			_ = s.reg.Transition(holonID, HolonPhaseFailed)
+			if transErr := s.reg.Transition(holonID, HolonPhaseFailed); transErr != nil {
+				logging.LogSwallowedError(transErr)
+			}
 			return errfmt.Errorf("%w: stop wait canceled: %v", ErrUnmanagedGoroutines, ctx.Err())
 		}
 	}

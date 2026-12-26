@@ -27,19 +27,19 @@ Inspect generated diagnostics under `.zqk/scheduler/diagnostics/` for mutex cont
 ### Step 2: Identify Contended Lock Names
 Filter the recent daemon logs for slow lock acquisitions:
 ```bash
-grep "lock held longer than threshold" .zqk/state/logs/scheduler.log | tail -n 20
+grep "lock held longer than threshold" .zqk/logs/scheduler/*/*.log | tail -n 20
 ```
 Note the specific `LockName*` reported.
 
 ### Step 3: Clear Stale Lockfiles (if filesystem-based)
-If locks are backed by file locks (`flock`) under `.zqk/locks/`:
+If locks are backed by file locks (`flock`) under `.zqk/state/daemon_locks/`:
 1. Check for stale lock holder PIDs:
    ```bash
-   lsof +D .zqk/locks/
+   lsof +D .zqk/state/daemon_locks/
    ```
 2. If the owning process has terminated ungracefully:
    ```bash
-   rm -f .zqk/locks/*.lock
+   rm -f .zqk/state/daemon_locks/*.lock
    ```
 
 ### Step 4: Verification Gate

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 func canonicalLifecycleRootKey(projectRoot string) string {
@@ -93,8 +94,12 @@ func appendLifecycleEvent(projectRoot string, ev *LifecycleEvent) {
 	if err != nil {
 		return
 	}
-	_ = wal.Append(ev)
-	_ = wal.Sync()
+	if appendErr := wal.Append(ev); appendErr != nil {
+		logging.LogSwallowedError(appendErr)
+	}
+	if syncErr := wal.Sync(); syncErr != nil {
+		logging.LogSwallowedError(syncErr)
+	}
 }
 
 // AppendStatusTransition appends a status_transition event to the lifecycle WAL for projectRoot.

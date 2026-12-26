@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -43,20 +44,13 @@ const (
 
 // StreamEvent represents a single hook observation event persisted as redacted JSONL.
 type StreamEvent struct {
-	Seq         uint64         `json:"seq"`
-	Timestamp   time.Time      `json:"timestamp"`
-	Hook        string         `json:"hook"`
-	Vendor      string         `json:"vendor,omitempty"`
-	SessionID   string         `json:"session_id,omitempty"`
-	ToolName    string         `json:"tool_name,omitempty"`
-	Decision    string         `json:"decision,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	CommandLine string         `json:"command_line,omitempty"`
-	TargetPath  string         `json:"target_path,omitempty"`
-	Cwd         string         `json:"cwd,omitempty"`
-	ProjectRoot string         `json:"project_root,omitempty"`
-	DurationMs  int64          `json:"duration_ms,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	Seq       uint64    `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+	StreamEventCommon
+	SessionID   string `json:"session_id,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	ProjectRoot string `json:"project_root,omitempty"`
+	DurationMs  int64  `json:"duration_ms,omitempty"`
 }
 
 // StreamTeeConfig configures a bounded non-blocking StreamTee.
@@ -322,7 +316,11 @@ func (t *StreamTee) ensureWriterInitialized() {
 	if err != nil {
 		return
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, streamTeeScannerInitBytes), streamTeeScannerMaxBytes)
@@ -353,6 +351,18 @@ func (t *StreamTee) ensureWriterInitialized() {
 }
 
 func (t *StreamTee) writeBatch(batch []StreamEvent) {
+	unlock, lockErr := lockObserverStreamFiles(t.eventsPath)
+	if lockErr != nil {
+		t.writeErrors.Add(1)
+		return
+	}
+	defer unlock()
+
+	// Re-read sequence and line counts while holding the cross-process lock so
+	// concurrent writers cannot assign duplicate sequence numbers.
+	t.writerInit = false
+	t.lineCount = 0
+	t.oldestTS = time.Time{}
 	t.ensureWriterInitialized()
 
 	if err := fileutil.MkdirAll(filepath.Dir(t.eventsPath), paths.DirPerm700); err != nil {
@@ -378,8 +388,7 @@ func (t *StreamTee) writeBatch(batch []StreamEvent) {
 			t.writeErrors.Add(1)
 			continue
 		}
-		_, _ = buf.Write(line)
-		_ = buf.WriteByte('\n')
+		appendJSONLine(&buf, line)
 		t.lineCount++
 		t.written.Add(1)
 		t.lastSeq.Store(scrubbed.Seq)
@@ -400,7 +409,7 @@ func (t *StreamTee) writeBatch(batch []StreamEvent) {
 		}
 	}
 
-	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents
+	needsCountPrune := t.maxEvents > 0 && t.lineCount > t.maxEvents+t.maxEvents/5
 	needsAgePrune := t.maxAge > 0 && !t.oldestTS.IsZero() && now.Sub(t.oldestTS) > t.maxAge
 	if needsCountPrune || needsAgePrune {
 		if err := t.pruneEventsFile(now); err != nil {
@@ -450,14 +459,16 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 		kept = append(kept, retainedLine{raw: cp, ts: meta.Timestamp})
 	}
 	scanErr := scanner.Err()
-	_ = f.Close()
+	if closeErr := f.Close(); closeErr != nil {
+		logging.LogSwallowedError(closeErr)
+	}
 	if scanErr != nil {
 		return scanErr
 	}
 
 	if t.maxEvents > 0 && len(kept) > t.maxEvents {
 		excess := len(kept) - t.maxEvents
-		pruned += uint64(excess)
+		pruned += uint64(excess) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		kept = kept[excess:]
 	}
 
@@ -467,8 +478,7 @@ func (t *StreamTee) pruneEventsFile(now time.Time) error {
 		if newOldest.IsZero() && !item.ts.IsZero() {
 			newOldest = item.ts
 		}
-		_, _ = out.Write(item.raw)
-		_ = out.WriteByte('\n')
+		appendJSONLine(&out, item.raw)
 	}
 
 	if err := fileutil.WriteDurableSecureFile(t.eventsPath, out.Bytes()); err != nil {
@@ -606,15 +616,17 @@ func isStreamObserverConfigured(projectRoot string) bool {
 
 	ffPath := datacell.FeatureFlagsPath(trimmedRoot)
 	if stamp := stampmemo.Of(ffPath); stamp != 0 {
-		enabled, _ := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
+		enabled, loadErr := featureFlagStreamObserverMemo.Load(ffPath, stamp, func() (bool, error) {
 			data, err := fileutil.ReadFile(ffPath)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			var doc struct {
 				Flags []*featureflags.FeatureFlag `json:"flags"`
 			}
 			if err := json.Unmarshal(data, &doc); err != nil {
+				logging.LogSwallowedError(err)
 				return false, nil
 			}
 			for _, f := range doc.Flags {
@@ -624,6 +636,9 @@ func isStreamObserverConfigured(projectRoot string) bool {
 			}
 			return false, nil
 		})
+		if loadErr != nil {
+			logging.LogSwallowedError(loadErr)
+		}
 		if enabled {
 			return true
 		}
@@ -729,7 +744,9 @@ func FlushDefaultStreamTee(timeout time.Duration) {
 		defer cancel()
 	}
 	for _, tee := range tees {
-		_ = tee.Flush(ctx)
+		if err := tee.Flush(ctx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -739,6 +756,17 @@ func CloseDefaultStreamTee() {
 		return
 	}
 	for _, tee := range snapshotDefaultStreamTees(true) {
-		_ = tee.Close()
+		if err := tee.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func appendJSONLine(buf *bytes.Buffer, line []byte) {
+	if _, err := buf.Write(line); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := buf.WriteByte('\n'); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }

@@ -132,7 +132,7 @@ func (pq *PriorityQueue) Size() int {
 // Clear removes all tasks from the queue
 func (pq *PriorityQueue) Clear() {
 	for priority := 1; priority <= 4; priority++ {
-		_ = concurrency.RunInLockWithLogger(
+		if err := concurrency.RunInLockWithLogger(
 			&pq.mu[priority],
 			LockNamePriorityQueueClear,
 			lockLoggerSystem(),
@@ -140,7 +140,10 @@ func (pq *PriorityQueue) Clear() {
 				pq.tasks[priority] = pq.tasks[priority][:0]
 				return nil
 			},
-		)
+		); err != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Error("PriorityQueue.Clear: %v\n", err).Log()
+		}
 	}
 	atomic.StoreInt64(&pq.size, 0)
 }
@@ -151,7 +154,7 @@ func (pq *PriorityQueue) GetByPriority(priority int) []*ValidationTask {
 		return nil
 	}
 	var results []*ValidationTask
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&pq.mu[priority],
 		LockNamePriorityQueueGetByPriority,
 		lockLoggerSystem(),
@@ -162,7 +165,10 @@ func (pq *PriorityQueue) GetByPriority(priority int) []*ValidationTask {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error("PriorityQueue.GetByPriority: %v\n", err).Log()
+	}
 	return results
 }
 
@@ -170,7 +176,7 @@ func (pq *PriorityQueue) GetByPriority(priority int) []*ValidationTask {
 func (pq *PriorityQueue) SnapshotObjectIDs() []string {
 	var ids []string
 	for priority := 1; priority <= 4; priority++ {
-		_ = concurrency.RunInLockWithLogger(
+		if err := concurrency.RunInLockWithLogger(
 			&pq.mu[priority],
 			LockNamePriorityQueueSnapshotIds,
 			lockLoggerSystem(),
@@ -182,7 +188,10 @@ func (pq *PriorityQueue) SnapshotObjectIDs() []string {
 				}
 				return nil
 			},
-		)
+		); err != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+				Error("PriorityQueue.SnapshotObjectIDs: %v\n", err).Log()
+		}
 	}
 	return ids
 }

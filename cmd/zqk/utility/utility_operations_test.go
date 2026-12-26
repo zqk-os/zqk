@@ -3,6 +3,7 @@ package utility
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,8 +66,9 @@ func TestConfigFileWatcher_FullLifecycleAndEdgeCases(t *testing.T) {
 
 	// Test checkForChanges when file is modified
 	ctx := pkgctx.NewSystemContext()
-	time.Sleep(10 * time.Millisecond)
 	require.NoError(t, fileutil.WriteFile(sampleFile, []byte("key: value2_longer\n"), paths.FilePerm644))
+	futureTime := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(sampleFile, futureTime, futureTime))
 	watcher.checkForChanges(ctx)
 	assert.True(t, reloaded)
 

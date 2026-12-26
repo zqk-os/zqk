@@ -5,89 +5,101 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// TestReleaseDispatcher_FunctionalAcceptance verifies that .github/workflows/release-community.yml
-// defines automated GitHub Actions release dispatching triggered on tag push and manual workflow_dispatch,
-// including multi-arch container image packaging and cross-platform binary releases
-// (CRIT-1789707543449927000-ea7d527d).
-func TestReleaseDispatcher_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
-	workflowPath := filepath.Join(root, ".github", "workflows", "release-community.yml")
-	if !fileutil.Exists(workflowPath) {
-		t.Skip("release-community.yml workflow not present in open-core distribution")
+func resolveReleaseWorkflowPath(t *testing.T, root string) (string, bool) {
+	t.Helper()
+	studioWorkflow := filepath.Join(root, ".github", "workflows", "release-community.yml")
+	if fileutil.Exists(studioWorkflow) {
+		return studioWorkflow, true
 	}
+	openCoreWorkflow := filepath.Join(root, ".github", "workflows", "publish-containers.yml")
+	if !fileutil.Exists(openCoreWorkflow) {
+		t.Fatalf("neither release-community.yml nor publish-containers.yml found under %s/.github/workflows", root)
+	}
+	return openCoreWorkflow, false
+}
+
+// TestReleaseDispatcher_FunctionalAcceptance verifies that the container/release workflow
+// defines automated GitHub Actions release dispatching triggered on tag push and manual workflow_dispatch,
+// including multi-arch container image packaging and GHCR publishing.
+func TestReleaseDispatcher_FunctionalAcceptance(t *testing.T) {
+	root := communityCheckoutRoot(t)
+	workflowPath, isStudio := resolveReleaseWorkflowPath(t, root)
 
 	contentBytes, err := fileutil.ReadFile(workflowPath)
 	if err != nil {
-		t.Fatalf("failed reading workflow file: %v", err)
+		t.Fatalf("failed reading workflow file %s: %v", workflowPath, err)
 	}
 	content := string(contentBytes)
 
-	// Verify triggers
-	if !strings.Contains(content, "community-v*") {
-		t.Errorf("expected tag push trigger 'community-v*' in workflow")
-	}
 	if !strings.Contains(content, "workflow_dispatch:") {
-		t.Errorf("expected workflow_dispatch trigger in workflow")
+		t.Errorf("expected workflow_dispatch trigger in %s", workflowPath)
+	}
+	if isStudio {
+		if !strings.Contains(content, "community-v*") {
+			t.Errorf("expected tag push trigger 'community-v*' in workflow")
+		}
+	} else {
+		if !strings.Contains(content, `"v*"`) && !strings.Contains(content, "'v*'") {
+			t.Errorf("expected semver tag trigger 'v*' in %s", workflowPath)
+		}
 	}
 
-	// Verify multi-arch and packaging steps
 	expectedKeywords := []string{
 		"setup-qemu-action",
 		"setup-buildx-action",
-		"package-community.sh",
-		"linux/amd64,linux/arm64",
 		"build-push-action",
 		"ghcr.io",
 	}
+	if isStudio {
+		expectedKeywords = append(expectedKeywords, "package-community.sh", "linux/amd64,linux/arm64")
+	}
 	for _, kw := range expectedKeywords {
 		if !strings.Contains(content, kw) {
-			t.Errorf("expected keyword '%s' in release-community.yml", kw)
+			t.Errorf("expected keyword %q in %s", kw, workflowPath)
 		}
 	}
 }
 
 // TestReleaseDispatcher_BoundaryAndErrorHandling verifies security boundaries,
-// dry-run protections, and input parameter sanitization (CRIT-1789707543449928000-636f33f5).
+// least-privilege permissions, and safe tag/dispatch handling.
 func TestReleaseDispatcher_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
-	workflowPath := filepath.Join(root, ".github", "workflows", "release-community.yml")
-	if !fileutil.Exists(workflowPath) {
-		t.Skip("release-community.yml workflow not present in open-core distribution")
-	}
+	root := communityCheckoutRoot(t)
+	workflowPath, isStudio := resolveReleaseWorkflowPath(t, root)
+
 	contentBytes, err := fileutil.ReadFile(workflowPath)
 	if err != nil {
-		t.Fatalf("failed reading workflow file: %v", err)
+		t.Fatalf("failed reading workflow file %s: %v", workflowPath, err)
 	}
 	content := string(contentBytes)
 
-	// Verify dry-run guard prevents unauthenticated or test pushes
-	if !strings.Contains(content, "dry_run") {
-		t.Errorf("expected dry_run parameter handling in workflow")
-	}
-	if !strings.Contains(content, "inputs.dry_run != true") {
-		t.Errorf("expected conditional push guard based on dry_run")
+	if isStudio {
+		if !strings.Contains(content, "dry_run") {
+			t.Errorf("expected dry_run parameter handling in workflow")
+		}
+		if !strings.Contains(content, "inputs.dry_run != true") {
+			t.Errorf("expected conditional push guard based on dry_run")
+		}
+	} else {
+		if !strings.Contains(content, "persist-credentials: false") {
+			t.Errorf("expected persist-credentials: false hardening in %s", workflowPath)
+		}
 	}
 
-	// Verify token permissions are strictly bounded
-	if !strings.Contains(content, "permissions:") ||
-		!strings.Contains(content, "contents: write") ||
-		!strings.Contains(content, "packages: write") {
-		t.Errorf("expected explicit least-privilege permissions in release-community.yml")
+	if !strings.Contains(content, "permissions:") || !strings.Contains(content, "packages: write") {
+		t.Errorf("expected explicit least-privilege permissions in %s", workflowPath)
 	}
 }
 
 // TestReleaseDispatcher_IntegrationAndConformance verifies Dockerfile.community
-// exists, enforces non-root execution, and aligns with package-community.sh
-// (CRIT-1789707543449929000-f3a403b4).
+// exists, enforces non-root execution, and aligns with package-community.sh.
 func TestReleaseDispatcher_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	dockerfilePath := filepath.Join(root, "Dockerfile.community")
 	if !fileutil.Exists(dockerfilePath) {
-		t.Skip("Dockerfile.community not present in open-core distribution")
+		t.Fatalf("Dockerfile.community not found at %s", dockerfilePath)
 	}
 
 	dockerContentBytes, err := fileutil.ReadFile(dockerfilePath)
@@ -96,7 +108,6 @@ func TestReleaseDispatcher_IntegrationAndConformance(t *testing.T) {
 	}
 	dockerContent := string(dockerContentBytes)
 
-	// Verify multi-stage build and non-root execution
 	if !strings.Contains(dockerContent, "AS builder") {
 		t.Errorf("expected multi-stage builder in Dockerfile.community")
 	}
@@ -107,7 +118,6 @@ func TestReleaseDispatcher_IntegrationAndConformance(t *testing.T) {
 		t.Errorf("expected ENTRYPOINT in Dockerfile.community")
 	}
 
-	// Verify package script exists and is executable
 	scriptPath := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("expected package-community.sh script at %s", scriptPath)

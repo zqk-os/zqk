@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -65,27 +66,17 @@ func extractTarGz(srcTarGz, destDir string) error {
 
 // TestQuickstartSmoke_FunctionalAcceptance verifies that a release tarball can be unpacked
 // into a clean, empty directory by a stranger, and successfully execute system init,
-// agent-onboard, and whats-next with zero monorepo dependencies (CRIT-1789616219409901000-13d41df4).
+// agent-onboard, and whats-next with zero monorepo dependencies.
 func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping tarball generation in short mode")
 	}
+	preserveGoBuildCaches(t)
 	testutil.IsolateHome(t)
 
-	root := paths.ResolveProjectRoot(".")
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
-
+	root := communityCheckoutRoot(t)
 	distDir := t.TempDir()
-	cmd := execwrap.Command("bash", pkgScript, "v2.9.5", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v2.9.5", distDir)
 
 	// Unpack host architecture release tarball
 	archiveName := FormatArchiveName("2.9.5", runtime.GOOS, runtime.GOARCH)
@@ -125,7 +116,7 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	}
 
 	// 2. Run 'system agent-onboard'
-	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--format", "json")
+	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--apply", "--format", "json")
 	onboardCmd.Dir = strangerWorkspace
 	onboardOut, onboardErr := onboardCmd.CombinedOutput()
 	if onboardErr != nil {
@@ -156,14 +147,15 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 }
 
 // TestQuickstartSmoke_BoundaryAndErrorHandling verifies error handling when stranger environment
-// lacks permissions, runs in non-existent directory, or runs quickstart help/walkthrough (CRIT-1789616219409902000-2ccc4d24).
+// lacks permissions, runs in non-existent directory, or runs quickstart help/walkthrough.
 func TestQuickstartSmoke_BoundaryAndErrorHandling(t *testing.T) {
-	testutil.IsolateHome(t)
-	root := paths.ResolveProjectRoot(".")
+	preserveGoBuildCaches(t)
+	root := communityCheckoutRoot(t)
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
-		t.Skipf("bin/zqk-stable not found at %s", binPath)
+		binPath = testkit.EnsureZqkBinary(t, root)
 	}
+	testutil.IsolateHome(t)
 
 	// 1. Verify quickstart command walkthrough executes cleanly
 	quickCmd := execwrap.Command(binPath, "quickstart", "--format", "json")
@@ -180,14 +172,15 @@ func TestQuickstartSmoke_BoundaryAndErrorHandling(t *testing.T) {
 	badRoot := filepath.Join(t.TempDir(), "nonexistent_subfolder")
 	onboardCmd := execwrap.Command(binPath, "system", "agent-onboard", "--detect-only", "--format", "json")
 	onboardCmd.Dir = badRoot
-	// Even if it runs or fails, it must not panic or crash
-	_ = onboardCmd.Run()
+	if err := onboardCmd.Run(); err == nil {
+		t.Errorf("expected agent-onboard to fail when working directory does not exist: %s", badRoot)
+	}
 }
 
 // TestQuickstartSmoke_IntegrationAndConformance verifies documentation and release packaging
-// conformance for first-contact stranger experience (CRIT-1789616219409903000-fffea071).
+// conformance for first-contact stranger experience.
 func TestQuickstartSmoke_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// 1. Verify COMMUNITY_FIRST_RUN.md exists and contains accurate walkthrough instructions
 	guidePath := filepath.Join(root, "docs", "onboarding", "COMMUNITY_FIRST_RUN.md")

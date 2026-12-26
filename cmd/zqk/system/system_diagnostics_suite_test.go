@@ -782,7 +782,9 @@ func TestSystemDiagnostic_AgentLockdown(t *testing.T) {
 	})
 
 	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
-	zqkenv.ProjectRoot().Set(tmpDir)
+	if err := zqkenv.ProjectRoot().Set(tmpDir); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	for _, d := range []string{".gemini", ".ide", ".claude"} {
 		target := filepath.Join(tmpDir, d)

@@ -44,7 +44,7 @@ func TestParsePublicKeyHex_RejectsOffCurveAndMalformedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
-	rawHex := fmt.Sprintf("%064x%064x", priv.PublicKey.X, priv.PublicKey.Y)
+	rawHex := fmt.Sprintf("%064x%064x", priv.X, priv.Y)
 	if _, err := ParsePublicKeyHex(rawHex); err != nil {
 		t.Fatalf("expected valid 128-hex P-256 key to pass, got %v", err)
 	}

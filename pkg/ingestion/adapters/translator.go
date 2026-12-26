@@ -37,36 +37,25 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 	var parsed map[string]any
 
 	format = strings.ToLower(strings.TrimSpace(format))
-	if format == "json" {
+	switch format {
+	case "json":
 		if err := json.Unmarshal(externalData, &parsed); err != nil {
 			return nil, fmt.Errorf("failed to parse JSON: %w", err)
 		}
-	} else if format == "yaml" || format == "yml" {
+	case "yaml", "yml":
 		if err := yaml.Unmarshal(externalData, &parsed); err != nil {
 			return nil, fmt.Errorf("failed to parse YAML: %w", err)
 		}
-	} else {
+	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
 	if parsed == nil {
 		parsed = make(map[string]any)
 	}
 
-	if parsed == nil {
-		parsed = make(map[string]any)
-	}
-
 	// Determine kind based on structure heuristics
 	if _, ok := parsed[objects.FieldKeyKind]; !ok {
-		if _, hasRules := parsed["rules"]; hasRules {
-			parsed[objects.FieldKeyKind] = "policy"
-		} else if _, hasInst := parsed[objects.FieldKeyInstructions]; hasInst {
-			parsed[objects.FieldKeyKind] = "tool_spec"
-		} else if _, hasSkills := parsed[objects.FieldKeySkills]; hasSkills {
-			parsed[objects.FieldKeyKind] = "tool_spec"
-		} else {
-			parsed[objects.FieldKeyKind] = "tool_spec" // fallback
-		}
+		parsed[objects.FieldKeyKind] = inferTranslatedKind(parsed)
 	}
 
 	// Generate stable ID based on source name
@@ -77,4 +66,11 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 	}
 
 	return parsed, nil
+}
+
+func inferTranslatedKind(parsed map[string]any) string {
+	if _, hasRules := parsed["rules"]; hasRules {
+		return "policy"
+	}
+	return "tool_spec"
 }

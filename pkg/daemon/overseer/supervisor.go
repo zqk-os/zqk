@@ -30,6 +30,7 @@ type StandaloneStopper func(ctx context.Context, pid int, grace time.Duration) e
 type CommandExecutor func(ctx context.Context, name string, args ...string) *exec.Cmd
 
 type managedProcess struct {
+	name        string
 	cmd         *exec.Cmd
 	pid         int
 	gen         uint64
@@ -53,6 +54,7 @@ type Supervisor struct {
 	projectRoot             string
 	registry                *Registry
 	pgMgr                   *ProcessGroupManager
+	healthMonitor           *HealthMonitor
 	statuses                map[string]*DaemonStatus
 	processes               map[string]*managedProcess
 	nextGen                 uint64
@@ -63,6 +65,7 @@ type Supervisor struct {
 	adoptGracePeriod        time.Duration
 	statusWriteInterval     time.Duration
 	lastStatusWrite         time.Time
+	healthDirty             bool
 	stopCh                  chan struct{}
 	doneCh                  chan struct{}
 	lifetimeCtx             context.Context
@@ -75,11 +78,12 @@ type Supervisor struct {
 // NewSupervisor instantiates a daemon supervisor.
 func NewSupervisor(projectRoot string, registry *Registry, pgMgr *ProcessGroupManager) *Supervisor {
 	sup := &Supervisor{
-		projectRoot: projectRoot,
-		registry:    registry,
-		pgMgr:       pgMgr,
-		statuses:    make(map[string]*DaemonStatus),
-		processes:   make(map[string]*managedProcess),
+		projectRoot:   projectRoot,
+		registry:      registry,
+		pgMgr:         pgMgr,
+		healthMonitor: NewHealthMonitor(defaultHealthMaxErrors, defaultHealthTimeout),
+		statuses:      make(map[string]*DaemonStatus),
+		processes:     make(map[string]*managedProcess),
 		cmdExecutor: func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			return exec.CommandContext(ctx, name, args...)
 		},
@@ -305,6 +309,7 @@ func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*man
 	// Restart holds reconcileMu for the whole terminate+wait window; blocking inside
 	// TerminateGroup's grace poll after the exit monitor has already signaled exited
 	// nests waiters behind signal delivery and stalls the supervisor loop.
+	stopStart := time.Now()
 	var terminations sync.WaitGroup
 	for _, proc := range procs {
 		if proc == nil {
@@ -328,6 +333,7 @@ func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*man
 			}
 		})
 	}
+	var waitErr error
 	for _, proc := range procs {
 		if proc == nil || proc.exited == nil {
 			continue
@@ -335,12 +341,23 @@ func (s *Supervisor) terminateProcessesAndWait(ctx context.Context, procs []*man
 		select {
 		case <-proc.exited:
 		case <-ctx.Done():
-			terminations.Wait()
-			return ctx.Err()
+			waitErr = ctx.Err()
+		}
+		if waitErr != nil {
+			break
 		}
 	}
 	terminations.Wait()
-	return nil
+	stopDur := time.Since(stopStart)
+	for _, proc := range procs {
+		if proc == nil {
+			continue
+		}
+		recordOverseerTelemetry("daemon_stop", proc.name, stopDur, waitErr, map[string]any{
+			"pid": proc.pid,
+		})
+	}
+	return waitErr
 }
 
 // writeStatusSnapshot atomically updates the project-local overseer heartbeat/status file
@@ -357,11 +374,12 @@ func (s *Supervisor) writeStatusSnapshot(force bool) {
 		interval = DefaultStatusFileWriteInterval
 	}
 	now := time.Now().UTC()
-	if !force && !s.lastStatusWrite.IsZero() && now.Sub(s.lastStatusWrite) < interval {
+	if !force && !s.healthDirty && !s.lastStatusWrite.IsZero() && now.Sub(s.lastStatusWrite) < interval {
 		s.mu.Unlock()
 		return
 	}
 	s.lastStatusWrite = now
+	s.healthDirty = false
 
 	statuses := make([]DaemonStatus, 0, len(s.statuses))
 	for _, st := range s.statuses {
@@ -457,7 +475,8 @@ func (s *Supervisor) reconcileLocked(ctx context.Context) error {
 			}
 
 		case DesiredStateDisabled:
-			if status.ActualState == ActualStateRunning {
+			switch status.ActualState {
+			case ActualStateRunning:
 				if proc, ok := s.processes[spec.Name]; ok && proc != nil {
 					procsToStop = append(procsToStop, proc)
 				}
@@ -466,15 +485,27 @@ func (s *Supervisor) reconcileLocked(ctx context.Context) error {
 				status.PID = 0
 				status.PGID = 0
 				status.Supervised = false
-			} else if status.ActualState == ActualStateBackoff {
+				status.HealthState = ""
+				status.HealthFailureCount = 0
+				if s.healthMonitor != nil {
+					s.healthMonitor.ResetDaemon(spec.Name)
+				}
+			case ActualStateBackoff:
 				status.ActualState = ActualStateStopped
 				status.BackoffUntil = time.Time{}
+				status.HealthState = ""
+				status.HealthFailureCount = 0
 			}
 		}
 	}
+	healthCandidates := s.collectRunningHealthCandidatesLocked()
 	s.mu.Unlock()
 
-	return s.terminateProcessesAndWait(ctx, procsToStop, 200*time.Millisecond)
+	if err := s.terminateProcessesAndWait(ctx, procsToStop, 200*time.Millisecond); err != nil {
+		return err
+	}
+	s.evaluateRunningHealth(ctx, healthCandidates)
+	return nil
 }
 
 // adoptStandaloneCandidates identifies enabled daemons not currently supervised
@@ -527,6 +558,7 @@ func (s *Supervisor) adoptStandaloneDaemon(ctx context.Context, spec *DaemonSpec
 
 	running, pid, err := singleton.IsDaemonRunning(s.projectRoot, spec.Name)
 	if err != nil || !running {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -652,20 +684,25 @@ func (s *Supervisor) buildDaemonCmdLocked(exe string, args []string, spec *Daemo
 }
 
 func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, status *DaemonStatus) error {
+	launchStart := time.Now()
 	exe, args, err := s.resolveDaemonCommandLocked(spec)
 	if err != nil {
+		recordOverseerTelemetry("daemon_launch", spec.Name, time.Since(launchStart), err, nil)
 		return err
 	}
 	cmd, stderrBuf := s.buildDaemonCmdLocked(exe, args, spec)
 
 	if err := cmd.Start(); err != nil {
-		return errfmt.Newf("spawn daemon %s", spec.Name).Wrap(err)
+		wrapErr := errfmt.Newf("spawn daemon %s", spec.Name).Wrap(err)
+		recordOverseerTelemetry("daemon_launch", spec.Name, time.Since(launchStart), wrapErr, nil)
+		return wrapErr
 	}
 
 	pid := cmd.Process.Pid
 	s.pgMgr.RegisterChild(cmd)
 	s.nextGen++
 	proc := &managedProcess{
+		name:   spec.Name,
 		cmd:    cmd,
 		pid:    pid,
 		gen:    s.nextGen,
@@ -679,6 +716,8 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	status.PID = pid
 	status.PGID = pid
 	status.Supervised = true
+	status.HealthState = HealthStateHealthy
+	status.HealthFailureCount = 0
 	status.StartedAt = time.Now()
 	status.LastError = ""
 	status.BinaryPath = fp.Path
@@ -687,6 +726,13 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	status.BinarySHA256 = fp.SHA256
 	status.StaleBinary = false
 	status.Hint = ""
+
+	if s.healthMonitor != nil {
+		s.healthMonitor.RecordHeartbeat(spec.Name)
+	}
+	recordOverseerTelemetry("daemon_launch", spec.Name, time.Since(launchStart), nil, map[string]any{
+		"pid": pid,
+	})
 
 	// Launch async monitor for unexpected exit
 	goroutinelabels.NewGoroutine(fmt.Sprintf("overseer_exit_mon_%s", spec.Name), fmt.Sprintf("monitor process exit for daemon %s", spec.Name)).
@@ -728,6 +774,51 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 	return fallbackExe
 }
 
+func computeRestartBackoff(spec *DaemonSpec, restartCount int) time.Duration {
+	shift := restartCount - 1
+	if shift < 0 {
+		shift = 0
+	}
+	if shift > 6 {
+		shift = 6
+	}
+	backoff := spec.BackoffMin * time.Duration(1<<shift)
+	if backoff > spec.BackoffMax {
+		backoff = spec.BackoffMax
+	}
+	if backoff < spec.BackoffMin {
+		backoff = spec.BackoffMin
+	}
+	return backoff
+}
+
+func applyProcessExitStatusLocked(status *DaemonStatus, spec *DaemonSpec, stderrBuf *boundedTailBuffer, waitErr error, shuttingDown bool) {
+	status.PID = 0
+	status.PGID = 0
+	status.Supervised = false
+	status.HealthState = ""
+	status.HealthFailureCount = 0
+	if shuttingDown {
+		status.ActualState = ActualStateStopped
+		return
+	}
+	status.ExitedAt = time.Now()
+	if status.DesiredState == DesiredStateDisabled {
+		status.ActualState = ActualStateStopped
+		return
+	}
+	status.RestartCount++
+	if waitErr != nil {
+		if detail := stderrBuf.TailSummary(defaultLastErrorMaxLength); detail != "" {
+			status.LastError = fmt.Sprintf("%s: %s", waitErr.Error(), detail)
+		} else {
+			status.LastError = waitErr.Error()
+		}
+	}
+	status.BackoffUntil = time.Now().Add(computeRestartBackoff(spec, status.RestartCount))
+	status.ActualState = ActualStateBackoff
+}
+
 func (s *Supervisor) monitorProcessExit(name string, proc *managedProcess, spec *DaemonSpec, stderrBuf *boundedTailBuffer, cycleStopCh chan struct{}) {
 	if proc == nil || proc.cmd == nil {
 		if proc != nil {
@@ -750,9 +841,10 @@ func (s *Supervisor) monitorProcessExit(name string, proc *managedProcess, spec 
 		hold()
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var emitExit bool
+	var exitFields map[string]any
 
+	s.mu.Lock()
 	pid := proc.pid
 	if pid <= 0 && proc.cmd.Process != nil {
 		pid = proc.cmd.Process.Pid
@@ -765,64 +857,36 @@ func (s *Supervisor) monitorProcessExit(name string, proc *managedProcess, spec 
 	// stopped, restarted, or removed, this stale callback must not clobber live state.
 	current, tracked := s.processes[name]
 	if !tracked || current != proc || current.cmd != proc.cmd || current.gen != proc.gen {
+		s.mu.Unlock()
 		return
 	}
 
-	// If the supervisor is shutting down, transition to stopped without backoff/restart
-	if isChannelClosed(cycleStopCh) || isChannelClosed(s.stopCh) {
-		delete(s.processes, name)
-		if status, exists := s.statuses[name]; exists {
-			status.ActualState = ActualStateStopped
-			status.PID = 0
-			status.PGID = 0
-			status.Supervised = false
-		}
-		return
-	}
-
-	// Clean up process tracking
 	delete(s.processes, name)
-
-	status, exists := s.statuses[name]
-	if !exists {
-		return
+	if s.healthMonitor != nil {
+		s.healthMonitor.ResetDaemon(name)
 	}
 
-	status.ExitedAt = time.Now()
-	status.PID = 0
-	status.PGID = 0
-	status.Supervised = false
-
-	// If disabled or stopping, do not restart
-	if status.DesiredState == DesiredStateDisabled {
-		status.ActualState = ActualStateStopped
-		return
-	}
-
-	// Handle exit and exponential backoff
-	status.RestartCount++
-	if waitErr != nil {
-		if detail := stderrBuf.TailSummary(defaultLastErrorMaxLength); detail != "" {
-			status.LastError = fmt.Sprintf("%s: %s", waitErr.Error(), detail)
-		} else {
-			status.LastError = waitErr.Error()
+	shuttingDown := isChannelClosed(cycleStopCh) || isChannelClosed(s.stopCh)
+	if status, exists := s.statuses[name]; exists {
+		applyProcessExitStatusLocked(status, spec, stderrBuf, waitErr, shuttingDown)
+		emitExit = true
+		exitFields = map[string]any{
+			"pid":           pid,
+			"actual_state":  string(status.ActualState),
+			"restart_count": status.RestartCount,
+		}
+	} else if shuttingDown {
+		emitExit = true
+		exitFields = map[string]any{
+			"pid":          pid,
+			"actual_state": string(ActualStateStopped),
 		}
 	}
+	s.mu.Unlock()
 
-	shift := status.RestartCount - 1
-	if shift > 6 {
-		shift = 6
+	if emitExit {
+		recordOverseerTelemetry("daemon_exit", name, 0, waitErr, exitFields)
 	}
-	backoff := spec.BackoffMin * time.Duration(1<<shift)
-	if backoff > spec.BackoffMax {
-		backoff = spec.BackoffMax
-	}
-	if backoff < spec.BackoffMin {
-		backoff = spec.BackoffMin
-	}
-
-	status.BackoffUntil = time.Now().Add(backoff)
-	status.ActualState = ActualStateBackoff
 }
 
 // Enable marks a daemon as enabled in the registry and triggers reconciliation.
@@ -866,6 +930,9 @@ func (s *Supervisor) detachProcessesLocked(names []string, removeStatus bool) []
 }
 
 func (s *Supervisor) resetOrDeleteStatusLocked(name string, removeStatus bool) {
+	if s.healthMonitor != nil {
+		s.healthMonitor.ResetDaemon(name)
+	}
 	if removeStatus {
 		delete(s.statuses, name)
 		return
@@ -875,6 +942,8 @@ func (s *Supervisor) resetOrDeleteStatusLocked(name string, removeStatus bool) {
 		status.PID = 0
 		status.PGID = 0
 		status.Supervised = false
+		status.HealthState = ""
+		status.HealthFailureCount = 0
 		status.BackoffUntil = time.Time{}
 	}
 }

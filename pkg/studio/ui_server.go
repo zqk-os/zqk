@@ -2,13 +2,15 @@ package studio
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -72,7 +74,9 @@ func NewServer(projectRoot string, opts ...ServerOption) *Server {
 		s.indexer = storage.NewPureGoIndexer()
 		// Eagerly index the project root if available
 		if projectRoot != "" {
-			_, _ = s.indexer.IndexProjectDir(context.Background(), projectRoot)
+			if _, err := s.indexer.IndexProjectDir(context.Background(), projectRoot); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 	return s
@@ -131,7 +135,9 @@ func (s *Server) Start(addr string) error {
 	goroutinelabels.NewGoroutine("studio_ui_http_serve", "serving studio UI HTTP traffic").
 		AsControlPlane().
 		StartSimple(func() {
-			_ = s.httpServer.Serve(ln)
+			if serveErr := s.httpServer.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				logging.LogSwallowedError(serveErr)
+			}
 		})
 
 	return nil
@@ -142,12 +148,12 @@ func (s *Server) Addr() string {
 	if s == nil {
 		return ""
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.listener != nil {
-		return s.listener.Addr().String()
-	}
-	return ""
+	return concurrency.WithRLocked(&s.mu, func() string {
+		if s.listener != nil {
+			return s.listener.Addr().String()
+		}
+		return ""
+	})
 }
 
 // Shutdown gracefully stops the server.
@@ -155,16 +161,16 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return concurrency.WithLocked(&s.mu, func() error {
 
-	if !s.started || s.httpServer == nil {
-		return nil
-	}
+		if !s.started || s.httpServer == nil {
+			return nil
+		}
 
-	err := s.httpServer.Shutdown(ctx)
-	s.started = false
-	return err
+		err := s.httpServer.Shutdown(ctx)
+		s.started = false
+		return err
+	})
 }
 
 func setNoCacheHeaders(w http.ResponseWriter) {
@@ -177,8 +183,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if !prepareReadJSON(w, r) {
 		return
 	}
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSONResponse(w, http.StatusOK, map[string]any{
 		"status":    "ok",
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 		"nodeCount": s.indexer.NodeCount(),
@@ -257,6 +262,93 @@ func canonicalizeStructuralEdge(nodeID, targetID, rel string) (source, target st
 	}
 }
 
+func buildGraphNode(node *storage.IndexedNode) GraphNode {
+	var ca, ua string
+	if !node.CreatedAt.IsZero() {
+		ca = node.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if !node.UpdatedAt.IsZero() {
+		ua = node.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	var wsRefs []string
+	for _, k := range []string{"workstream_refs", "workstream_ref", "from_workstream_ref", "to_workstream_ref"} {
+		if refs, ok := node.References[k]; ok {
+			for _, r := range refs {
+				if r != "" {
+					wsRefs = append(wsRefs, r)
+				}
+			}
+		}
+	}
+	var sd, td, dd, eff, actEff, startAt, compAt, assignee string
+	if node.Attributes != nil {
+		if v, ok := node.Attributes["start_date"].(string); ok {
+			sd = v
+		}
+		if v, ok := node.Attributes["target_date"].(string); ok {
+			td = v
+		}
+		if v, ok := node.Attributes["due_date"].(string); ok {
+			dd = v
+		}
+		if v, ok := node.Attributes["started_at"].(string); ok {
+			startAt = v
+		}
+		if v, ok := node.Attributes["completed_at"].(string); ok {
+			compAt = v
+		}
+		if v, ok := node.Attributes["estimated_effort"].(string); ok {
+			eff = v
+		}
+		if v, ok := node.Attributes["actual_effort"].(string); ok {
+			actEff = v
+		}
+		if v, ok := node.Attributes["assignee_persona_ref"].(string); ok {
+			assignee = v
+		}
+	}
+	return GraphNode{
+		ID:              node.ID,
+		Kind:            node.Kind,
+		Status:          node.Status,
+		Title:           node.Title,
+		CreatedAt:       ca,
+		UpdatedAt:       ua,
+		StartedAt:       startAt,
+		CompletedAt:     compAt,
+		StartDate:       sd,
+		TargetDate:      td,
+		DueDate:         dd,
+		EstimatedEffort: eff,
+		ActualEffort:    actEff,
+		Assignee:        assignee,
+		References:      node.References,
+		WorkstreamRefs:  wsRefs,
+	}
+}
+
+func appendNodeGraphEdges(node *storage.IndexedNode, seenEdges map[string]bool, edges []GraphEdge) []GraphEdge {
+	for rel, targets := range node.References {
+		for _, target := range targets {
+			if target == "" {
+				continue
+			}
+			src, tgt, structural := canonicalizeStructuralEdge(node.ID, target, rel)
+			edgeKey := fmt.Sprintf("%s->%s:%s", src, tgt, rel)
+			if !seenEdges[edgeKey] {
+				seenEdges[edgeKey] = true
+				edges = append(edges, GraphEdge{
+					Source:     src,
+					Target:     tgt,
+					Relation:   rel,
+					Structural: structural,
+				})
+			}
+		}
+	}
+	return edges
+}
+
 func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 	if !prepareReadJSON(w, r) {
 		return
@@ -274,92 +366,12 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 
 	for _, kind := range kinds {
 		for _, node := range s.indexer.GetNodesByKind(kind) {
-			var ca, ua string
-			if !node.CreatedAt.IsZero() {
-				ca = node.CreatedAt.UTC().Format(time.RFC3339)
-			}
-			if !node.UpdatedAt.IsZero() {
-				ua = node.UpdatedAt.UTC().Format(time.RFC3339)
-			}
-			var wsRefs []string
-			for _, k := range []string{"workstream_refs", "workstream_ref", "from_workstream_ref", "to_workstream_ref"} {
-				if refs, ok := node.References[k]; ok {
-					for _, r := range refs {
-						if r != "" {
-							wsRefs = append(wsRefs, r)
-						}
-					}
-				}
-			}
-			var sd, td, dd, eff, actEff, startAt, compAt, assignee string
-			if node.Attributes != nil {
-				if v, ok := node.Attributes["start_date"].(string); ok {
-					sd = v
-				}
-				if v, ok := node.Attributes["target_date"].(string); ok {
-					td = v
-				}
-				if v, ok := node.Attributes["due_date"].(string); ok {
-					dd = v
-				}
-				if v, ok := node.Attributes["started_at"].(string); ok {
-					startAt = v
-				}
-				if v, ok := node.Attributes["completed_at"].(string); ok {
-					compAt = v
-				}
-				if v, ok := node.Attributes["estimated_effort"].(string); ok {
-					eff = v
-				}
-				if v, ok := node.Attributes["actual_effort"].(string); ok {
-					actEff = v
-				}
-				if v, ok := node.Attributes["assignee_persona_ref"].(string); ok {
-					assignee = v
-				}
-			}
-			nodes = append(nodes, GraphNode{
-				ID:              node.ID,
-				Kind:            node.Kind,
-				Status:          node.Status,
-				Title:           node.Title,
-				CreatedAt:       ca,
-				UpdatedAt:       ua,
-				StartedAt:       startAt,
-				CompletedAt:     compAt,
-				StartDate:       sd,
-				TargetDate:      td,
-				DueDate:         dd,
-				EstimatedEffort: eff,
-				ActualEffort:    actEff,
-				Assignee:        assignee,
-				References:      node.References,
-				WorkstreamRefs:  wsRefs,
-			})
-
-			for rel, targets := range node.References {
-				for _, target := range targets {
-					if target == "" {
-						continue
-					}
-					src, tgt, structural := canonicalizeStructuralEdge(node.ID, target, rel)
-					edgeKey := fmt.Sprintf("%s->%s:%s", src, tgt, rel)
-					if !seenEdges[edgeKey] {
-						seenEdges[edgeKey] = true
-						edges = append(edges, GraphEdge{
-							Source:     src,
-							Target:     tgt,
-							Relation:   rel,
-							Structural: structural,
-						})
-					}
-				}
-			}
+			nodes = append(nodes, buildGraphNode(node))
+			edges = appendNodeGraphEdges(node, seenEdges, edges)
 		}
 	}
 
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(GraphPayload{
+	writeJSONResponse(w, http.StatusOK, GraphPayload{
 		Nodes: nodes,
 		Edges: edges,
 	})
@@ -390,8 +402,7 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 		results = make([]*storage.IndexedNode, 0)
 	}
 
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(results)
+	writeJSONResponse(w, http.StatusOK, results)
 }
 
 func (s *Server) handleObjectByID(w http.ResponseWriter, r *http.Request) {
@@ -411,8 +422,13 @@ func (s *Server) handleObjectByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(node)
+	writeJSONResponse(w, http.StatusOK, node)
+}
+
+func writeStudioBytes(w http.ResponseWriter, data []byte) {
+	if _, err := w.Write(data); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -430,7 +446,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	} else {
 		htmlDoc = NewDashboardBuilder(s.projectRoot).RenderHTML()
 	}
-	_, _ = w.Write([]byte(injectStudioTokenMeta(htmlDoc, s.sessionToken)))
+	writeStudioBytes(w, []byte(injectStudioTokenMeta(htmlDoc, s.sessionToken)))
 }
 
 func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
@@ -445,11 +461,11 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	case "style.css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(builder.resolveCSS()))
+		writeStudioBytes(w, []byte(builder.resolveCSS()))
 	case "app.js":
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(builder.resolveJS()))
+		writeStudioBytes(w, []byte(builder.resolveJS()))
 	default:
 		http.NotFound(w, r)
 	}
@@ -459,7 +475,7 @@ func (s *Server) handleAcronyms(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	all := acronyms.ListAll()
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSONResponse(w, http.StatusOK, map[string]any{
 		"scheme_id": acronyms.KernelAcronymsSchemeID,
 		"acronyms":  all,
 		"count":     len(all),
@@ -477,12 +493,11 @@ func (s *Server) handleExplain(w http.ResponseWriter, r *http.Request) {
 	item, found := acronyms.Lookup(q)
 	if !found {
 		suggestions := acronyms.FindClosest(q)
-		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONResponse(w, http.StatusNotFound, map[string]any{
 			"error":       fmt.Sprintf("unknown acronym %q", q),
 			"suggestions": suggestions,
 		})
 		return
 	}
-	_ = json.NewEncoder(w).Encode(item)
+	writeJSONResponse(w, http.StatusOK, item)
 }

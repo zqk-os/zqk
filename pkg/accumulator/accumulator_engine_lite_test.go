@@ -239,11 +239,16 @@ func TestCycle150_SaveToLiteFileErrors(t *testing.T) {
 	require.Error(t, saveErr)
 }
 
+func prepareLifecycleWALPath(t *testing.T, root string) string {
+	t.Helper()
+	walDir := filepath.Join(root, paths.ProjectDataDir, paths.WalDir)
+	require.NoError(t, fileutil.MkdirAll(walDir, paths.DirPerm755))
+	return filepath.Join(walDir, "lifecycle_events.wal")
+}
+
 func TestCycle150_IsQuiescentSince(t *testing.T) {
 	tmpDir := t.TempDir()
-	walDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.WalDir)
-	require.NoError(t, fileutil.MkdirAll(walDir, paths.DirPerm755))
-	walFile := filepath.Join(walDir, "lifecycle_events.wal")
+	walFile := prepareLifecycleWALPath(t, tmpDir)
 
 	acc := &DummyAccumulator{name: "quiescent-acc"}
 	engine, err := NewEngine[DummyPayload](AccumulatorSpec{
@@ -276,9 +281,7 @@ func TestCycle150_IsQuiescentSince(t *testing.T) {
 func TestCycle150_GetOrRecoverPayloadQuiescentWatermarkTouch(t *testing.T) {
 	tmpDir := t.TempDir()
 	storagePath := filepath.Join(tmpDir, "state.json")
-	walDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.WalDir)
-	require.NoError(t, fileutil.MkdirAll(walDir, paths.DirPerm755))
-	walFile := filepath.Join(walDir, "lifecycle_events.wal")
+	walFile := prepareLifecycleWALPath(t, tmpDir)
 	require.NoError(t, fileutil.WriteFile(walFile, []byte("wal-data\n"), paths.FilePerm644))
 
 	acc := &DummyAccumulator{name: "quiescent-touch-acc"}
@@ -426,17 +429,15 @@ func TestCycle150_LoadEnvelopeFromLiteFile_StatModTimeFallback(t *testing.T) {
 	assert.False(t, loaded.MaterializedAt.IsZero())
 }
 
-func TestCycle150_SubscribeWALWithExistingCheckpoint(t *testing.T) {
+func runSubscribeWALWithCheckpoint(t *testing.T, name string, checkpoint []byte, updateCh chan<- struct{}) {
+	t.Helper()
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "state.json")
-	cursorPath := statePath + ".cursor"
+	require.NoError(t, fileutil.WriteFile(statePath+".cursor", checkpoint, paths.FilePerm644))
 
-	// Write valid checkpoint
-	require.NoError(t, fileutil.WriteFile(cursorPath, []byte("seq:5\n"), paths.FilePerm644))
-
-	acc := &DummyAccumulator{name: "checkpoint-acc"}
+	acc := &DummyAccumulator{name: name}
 	engine, err := NewEngine[DummyPayload](AccumulatorSpec{
-		Name:               "checkpoint-acc",
+		Name:               name,
 		ProjectRoot:        tmpDir,
 		StoragePath:        statePath,
 		StalenessTolerance: 100 * time.Millisecond,
@@ -447,30 +448,63 @@ func TestCycle150_SubscribeWALWithExistingCheckpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 	defer cancel()
 
-	updateCh := make(chan struct{}, 5)
 	engine.SubscribeWAL(ctx, updateCh)
 }
 
+func TestCycle150_SubscribeWALWithExistingCheckpoint(t *testing.T) {
+	updateCh := make(chan struct{}, 5)
+	runSubscribeWALWithCheckpoint(t, "checkpoint-acc", []byte("seq:5\n"), updateCh)
+}
+
 func TestCycle150_SubscribeWALWithCorruptCheckpoint(t *testing.T) {
+	runSubscribeWALWithCheckpoint(t, "corrupt-checkpoint-acc", []byte("invalid-checkpoint-data-no-delimiter"), nil)
+}
+
+func TestCycle150_HeartbeatAndCheckpointErrorPaths(t *testing.T) {
 	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "state.json")
-	cursorPath := statePath + ".cursor"
-
-	// Write corrupt checkpoint
-	require.NoError(t, fileutil.WriteFile(cursorPath, []byte("invalid-checkpoint-data-no-delimiter"), paths.FilePerm644))
-
-	acc := &DummyAccumulator{name: "corrupt-checkpoint-acc"}
+	acc := &DummyAccumulator{name: "heartbeat-acc"}
+	storagePath := filepath.Join(tmpDir, "heartbeat.json")
 	engine, err := NewEngine[DummyPayload](AccumulatorSpec{
-		Name:               "corrupt-checkpoint-acc",
-		ProjectRoot:        tmpDir,
-		StoragePath:        statePath,
-		StalenessTolerance: 100 * time.Millisecond,
-		PollInterval:       20 * time.Millisecond,
+		Name:        "heartbeat-acc",
+		ProjectRoot: tmpDir,
+		StoragePath: storagePath,
 	}, acc)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
-	defer cancel()
+	// 1. persistWALHeartbeat creates lite file when absent, then updates watermark when present.
+	t1 := time.Now().UTC().Add(-time.Second)
+	engine.persistWALHeartbeat(t1)
+	env1, err := engine.LoadFromLiteFile()
+	require.NoError(t, err)
+	assert.False(t, env1.MaterializedAt.IsZero())
 
-	engine.SubscribeWAL(ctx, nil)
+	t2 := time.Now().UTC()
+	engine.persistWALHeartbeat(t2)
+	env2, err := engine.LoadFromLiteFile()
+	require.NoError(t, err)
+	assert.False(t, env2.Stale)
+	assert.False(t, env2.Recovering)
+
+	// 2. Unwritable storage path logs best-effort errors cleanly without panicking.
+	badEngine, err := NewEngine[DummyPayload](AccumulatorSpec{
+		Name:        "bad-heartbeat",
+		StoragePath: "/dev/null/impossible/heartbeat.json",
+	}, acc)
+	require.NoError(t, err)
+	badEngine.persistWALHeartbeat(t2)
+	badEngine.saveWALCheckpoint("", badEngine.loadWALCheckpoint(""))
+	badEngine.saveWALCheckpoint("/dev/null/impossible/cursor", badEngine.loadWALCheckpoint(""))
+
+	emptyPathEngine := &Engine[DummyPayload]{spec: AccumulatorSpec{Name: "empty-path"}, acc: acc}
+	assert.Equal(t, "", emptyPathEngine.walCheckpointPath())
+
+	// 3. Flat JSON with non-string schema_version and invalid materialized_at falls back cleanly.
+	badMetaPath := filepath.Join(tmpDir, "bad_meta_flat.json")
+	badMetaJSON := []byte(`{"schema_version":123,"materialized_at":"not-a-time","count":7,"note":"fallback"}`)
+	require.NoError(t, fileutil.WriteFile(badMetaPath, badMetaJSON, paths.FilePerm644))
+	loaded, err := LoadEnvelopeFromLiteFile[DummyPayload](badMetaPath, "2.5.0")
+	require.NoError(t, err)
+	assert.Equal(t, "2.5.0", loaded.SchemaVersion)
+	assert.Equal(t, 7, loaded.Payload.Count)
+	assert.False(t, loaded.MaterializedAt.IsZero())
 }

@@ -105,47 +105,14 @@ func ApplyScenarioBundle(ctx stdcontext.Context, projectRoot string, r io.Reader
 	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	storageProvider, cleanupStorage, err := resolveApplyStorage(ctx, projectRoot, opts...)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupStorage()
 
-	var storageProvider storage.ObjectStorageProvider
-	createdStorageProvider := false
-	if len(opts) > 0 && opts[0] != nil && opts[0].Storage != nil {
-		storageProvider = opts[0].Storage
-	} else {
-		var err error
-		storageProvider, err = storage.NewFileObjectStorage(projectRoot)
-		if err != nil {
-			return nil, errfmt.Errorf("create storage for project root %q: %w", projectRoot, err)
-		}
-		createdStorageProvider = true
-	}
-	if createdStorageProvider {
-		defer func() {
-			// Ensure we don't leak background workers after apply, which can race with
-			// t.TempDir() cleanup in unit tests.
-			if s, ok := storageProvider.(interface {
-				Shutdown(stdcontext.Context) error
-			}); ok {
-				ctx2, cancel := stdcontext.WithTimeout(ctx, 5*time.Second)
-				defer cancel()
-				_ = s.Shutdown(ctx2)
-			}
-		}()
-	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-
-	summary := &BundleSummary{
-		ProjectRoot: projectRoot,
-		BundleName:  bundle.Metadata.Name,
-		HintToID:    make(map[string]string),
-	}
-	if len(opts) > 0 && opts[0] != nil {
-		summary.TargetObjectID = opts[0].TargetObjectID
-		summary.TargetKind = opts[0].TargetKind
-		summary.TargetTitle = opts[0].TargetTitle
-		summary.TargetPreExisted = opts[0].TargetPreExisted
-		summary.LinkedExistingIDs = opts[0].LinkedExistingIDs
-		summary.LinkageNote = opts[0].LinkageNote
-	}
+	summary := newBundleSummary(projectRoot, bundle.Metadata.Name, opts...)
 
 	// Fixtures: scheduler_jobs (first so HintToID is populated for any refs from traceability objects)
 	if len(bundle.Objects.Fixtures.SchedulerJobs) > 0 {
@@ -154,114 +121,8 @@ func ApplyScenarioBundle(ctx stdcontext.Context, projectRoot string, r io.Reader
 		}
 	}
 
-	// Traceability: create order derived from spec index (dependencies first; cycles broken with deferred ref updates).
-	// Set a cache checker so ref validation accepts IDs we've already created in this apply (avoids CAS index
-	// visibility delay when creating requirement/criteria/test_case/backlog_item that reference each other).
-	applyCacheCheckerMu.Lock()
-	createdIDsChecker := makeCreatedIDsCacheChecker(summary)
-	prevChecker := storage.GetCacheChecker()
-	storage.SetCacheChecker(createdIDsChecker)
-	defer func() {
-		storage.SetCacheChecker(prevChecker)
-		applyCacheCheckerMu.Unlock()
-	}()
-
-	bundleKinds := bundleTraceabilityKinds(bundle)
-	createOrder, _, err := CreateOrderFromSpecIndex(projectRoot, bundleKinds)
-	if err != nil {
+	if err := applyBundleTraceability(ctx, storageProvider, secCtx, projectRoot, bundle, summary, logger); err != nil {
 		return nil, err
-	}
-	for _, kind := range createOrder {
-		switch kind {
-		case objects.KindGoal:
-			if len(bundle.Objects.Goals) > 0 {
-				if err := applyGoals(ctx, storageProvider, secCtx, bundle.Objects.Goals, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				// Flush CAS index so requirement goal_refs validation can resolve goals.
-				if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(projectRoot, objects.KindGoal, 15*time.Second); flushErr != nil {
-					logging.Fluent(logger).Warn("CAS flush after goals failed (requirement refs may fail)").
-						WithError(flushErr).
-						Log()
-				}
-			}
-		case objects.KindCriteria:
-			if len(bundle.Objects.Criteria) > 0 {
-				if err := applyCriteria(ctx, storageProvider, secCtx, bundle.Objects.Criteria, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				// Flush so requirement criteria_refs validation can resolve criteria.
-				flushKind(projectRoot, objects.KindCriteria, logger)
-			}
-		case objects.KindRequirement:
-			if len(bundle.Objects.Requirements) > 0 {
-				if err := applyRequirements(ctx, storageProvider, secCtx, bundle.Objects.Requirements, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				flushKind(projectRoot, objects.KindRequirement, logger)
-			}
-		case objects.KindTestCase:
-			if len(bundle.Objects.TestCases) > 0 {
-				if err := applyTestCases(ctx, storageProvider, secCtx, bundle.Objects.TestCases, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				flushKind(projectRoot, objects.KindTestCase, logger)
-			}
-		case objects.KindBacklogItem:
-			if len(bundle.Objects.BacklogItems) > 0 {
-				if err := applyBacklogItems(ctx, storageProvider, secCtx, bundle.Objects.BacklogItems, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				flushKind(projectRoot, objects.KindBacklogItem, logger)
-			}
-		case objects.KindDocEntry:
-			if len(bundle.Objects.DocEntries) > 0 {
-				if err := applyDocEntries(ctx, storageProvider, secCtx, bundle.Objects.DocEntries, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				flushKind(projectRoot, objects.KindDocEntry, logger)
-			}
-		case objects.KindConvergenceSession:
-			if len(bundle.Objects.ConvergenceSessions) > 0 {
-				if err := applyConvergenceSessions(ctx, storageProvider, secCtx, bundle.Objects.ConvergenceSessions, summary); err != nil {
-					_ = emitScenarioSummary(projectRoot, summary)
-					return nil, err
-				}
-				flushKind(projectRoot, objects.KindConvergenceSession, logger)
-			}
-		}
-	}
-
-	// Deferred ref updates rely on referenced objects being visible via CAS indexes.
-	// On larger workspaces those indexes can lag behind; flush once here with a
-	// longer timeout so we don't fail mid-apply with "object not found".
-	if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 15*time.Second); flushErr != nil {
-		_ = emitScenarioSummary(projectRoot, summary) // best-effort for debugging
-		return nil, errfmt.Newf("CAS index flush before deferred refs failed").Wrap(flushErr)
-	}
-	if len(bundle.Objects.Criteria) > 0 {
-		updateErr := linkCriteriaTemplatesOntoRequirements(ctx, storageProvider, secCtx, bundle.Objects.Criteria, summary)
-		if updateErr != nil {
-			if strings.Contains(updateErr.Error(), "object not found") {
-				if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 15*time.Second); flushErr == nil {
-					if retryErr := linkCriteriaTemplatesOntoRequirements(ctx, storageProvider, secCtx, bundle.Objects.Criteria, summary); retryErr == nil {
-						updateErr = nil
-					} else {
-						updateErr = retryErr
-					}
-				}
-			}
-			if updateErr != nil {
-				_ = EmitScenarioSummary(projectRoot, summary)
-				return nil, updateErr
-			}
-		}
 	}
 
 	if err := EmitScenarioSummary(projectRoot, summary); err != nil {
@@ -283,6 +144,201 @@ func ApplyScenarioBundle(ctx stdcontext.Context, projectRoot string, r io.Reader
 	}
 
 	return summary, nil
+}
+
+func resolveApplyStorage(ctx stdcontext.Context, projectRoot string, opts ...*ApplyOptions) (storage.ObjectStorageProvider, func(), error) {
+	if len(opts) > 0 && opts[0] != nil && opts[0].Storage != nil {
+		return opts[0].Storage, func() {}, nil
+	}
+	var storageProvider storage.ObjectStorageProvider
+	var err error
+	storageProvider, err = storage.GetFileObjectStorage(projectRoot)
+	if err != nil {
+		return nil, nil, errfmt.Errorf("create storage for project root %q: %w", projectRoot, err)
+	}
+	cleanup := func() {
+		// Ensure we don't leak background workers after apply, which can race with
+		// t.TempDir() cleanup in unit tests.
+		if s, ok := storageProvider.(interface {
+			Shutdown(stdcontext.Context) error
+		}); ok {
+			ctx2, cancel := stdcontext.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if shutdownErr := s.Shutdown(ctx2); shutdownErr != nil {
+				logging.LogSwallowedError(shutdownErr)
+			}
+		}
+	}
+	return storageProvider, cleanup, nil
+}
+
+func newBundleSummary(projectRoot, bundleName string, opts ...*ApplyOptions) *BundleSummary {
+	summary := &BundleSummary{
+		ProjectRoot: projectRoot,
+		BundleName:  bundleName,
+		HintToID:    make(map[string]string),
+	}
+	if len(opts) > 0 && opts[0] != nil {
+		summary.TargetObjectID = opts[0].TargetObjectID
+		summary.TargetKind = opts[0].TargetKind
+		summary.TargetTitle = opts[0].TargetTitle
+		summary.TargetPreExisted = opts[0].TargetPreExisted
+		summary.LinkedExistingIDs = opts[0].LinkedExistingIDs
+		summary.LinkageNote = opts[0].LinkageNote
+	}
+	return summary
+}
+
+func emitScenarioSummaryBestEffort(projectRoot string, summary *BundleSummary) {
+	if err := EmitScenarioSummary(projectRoot, summary); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func applyBundleTraceability(
+	ctx stdcontext.Context,
+	storageProvider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	projectRoot string,
+	bundle *Bundle,
+	summary *BundleSummary,
+	logger logging.Logger,
+) error {
+	// Traceability: create order derived from spec index (dependencies first; cycles broken with deferred ref updates).
+	// Set a cache checker so ref validation accepts IDs we've already created in this apply (avoids CAS index
+	// visibility delay when creating requirement/criteria/test_case/backlog_item that reference each other).
+	applyCacheCheckerMu.Lock()
+	createdIDsChecker := makeCreatedIDsCacheChecker(summary)
+	prevChecker := storage.GetCacheChecker()
+	storage.SetCacheChecker(createdIDsChecker)
+	defer func() {
+		storage.SetCacheChecker(prevChecker)
+		applyCacheCheckerMu.Unlock()
+	}()
+
+	bundleKinds := bundleTraceabilityKinds(bundle)
+	createOrder, _, err := CreateOrderFromSpecIndex(projectRoot, bundleKinds)
+	if err != nil {
+		return err
+	}
+	for _, kind := range createOrder {
+		if err := applyTraceabilityKind(ctx, storageProvider, secCtx, projectRoot, bundle, summary, kind, logger); err != nil {
+			emitScenarioSummaryBestEffort(projectRoot, summary)
+			return err
+		}
+	}
+
+	// Deferred ref updates rely on referenced objects being visible via CAS indexes.
+	// On larger workspaces those indexes can lag behind; flush once here with a
+	// longer timeout so we don't fail mid-apply with "object not found".
+	if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 15*time.Second); flushErr != nil {
+		emitScenarioSummaryBestEffort(projectRoot, summary) // best-effort for debugging
+		return errfmt.Newf("CAS index flush before deferred refs failed").Wrap(flushErr)
+	}
+	if len(bundle.Objects.Criteria) > 0 {
+		if updateErr := linkCriteriaWithRetry(ctx, storageProvider, secCtx, projectRoot, bundle.Objects.Criteria, summary); updateErr != nil {
+			emitScenarioSummaryBestEffort(projectRoot, summary)
+			return updateErr
+		}
+	}
+	return nil
+}
+
+func applyTraceabilityKind(
+	ctx stdcontext.Context,
+	storageProvider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	projectRoot string,
+	bundle *Bundle,
+	summary *BundleSummary,
+	kind string,
+	logger logging.Logger,
+) error {
+	switch kind {
+	case objects.KindGoal:
+		if len(bundle.Objects.Goals) == 0 {
+			return nil
+		}
+		if err := applyGoals(ctx, storageProvider, secCtx, bundle.Objects.Goals, summary); err != nil {
+			return err
+		}
+		// Flush CAS index so requirement goal_refs validation can resolve goals.
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(projectRoot, objects.KindGoal, 15*time.Second); flushErr != nil {
+			logging.Fluent(logger).Warn("CAS flush after goals failed (requirement refs may fail)").
+				WithError(flushErr).
+				Log()
+		}
+	case objects.KindCriteria:
+		if len(bundle.Objects.Criteria) == 0 {
+			return nil
+		}
+		if err := applyCriteria(ctx, storageProvider, secCtx, bundle.Objects.Criteria, summary); err != nil {
+			return err
+		}
+		// Flush so requirement criteria_refs validation can resolve criteria.
+		flushKind(projectRoot, objects.KindCriteria, logger)
+	case objects.KindRequirement:
+		if len(bundle.Objects.Requirements) == 0 {
+			return nil
+		}
+		if err := applyRequirements(ctx, storageProvider, secCtx, bundle.Objects.Requirements, summary); err != nil {
+			return err
+		}
+		flushKind(projectRoot, objects.KindRequirement, logger)
+	case objects.KindTestCase:
+		if len(bundle.Objects.TestCases) == 0 {
+			return nil
+		}
+		if err := applyTestCases(ctx, storageProvider, secCtx, bundle.Objects.TestCases, summary); err != nil {
+			return err
+		}
+		flushKind(projectRoot, objects.KindTestCase, logger)
+	case objects.KindBacklogItem:
+		if len(bundle.Objects.BacklogItems) == 0 {
+			return nil
+		}
+		if err := applyBacklogItems(ctx, storageProvider, secCtx, bundle.Objects.BacklogItems, summary); err != nil {
+			return err
+		}
+		flushKind(projectRoot, objects.KindBacklogItem, logger)
+	case objects.KindDocEntry:
+		if len(bundle.Objects.DocEntries) == 0 {
+			return nil
+		}
+		if err := applyDocEntries(ctx, storageProvider, secCtx, bundle.Objects.DocEntries, summary); err != nil {
+			return err
+		}
+		flushKind(projectRoot, objects.KindDocEntry, logger)
+	case objects.KindConvergenceSession:
+		if len(bundle.Objects.ConvergenceSessions) == 0 {
+			return nil
+		}
+		if err := applyConvergenceSessions(ctx, storageProvider, secCtx, bundle.Objects.ConvergenceSessions, summary); err != nil {
+			return err
+		}
+		flushKind(projectRoot, objects.KindConvergenceSession, logger)
+	}
+	return nil
+}
+
+func linkCriteriaWithRetry(
+	ctx stdcontext.Context,
+	storageProvider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	projectRoot string,
+	criteria []CriteriaTemplate,
+	summary *BundleSummary,
+) error {
+	updateErr := linkCriteriaTemplatesOntoRequirements(ctx, storageProvider, secCtx, criteria, summary)
+	if updateErr == nil {
+		return nil
+	}
+	if strings.Contains(updateErr.Error(), "object not found") {
+		if flushErr := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 15*time.Second); flushErr == nil {
+			return linkCriteriaTemplatesOntoRequirements(ctx, storageProvider, secCtx, criteria, summary)
+		}
+	}
+	return updateErr
 }
 
 // scenarioSummaryDir returns the directory for a bundle's scenario output: .zqk/scenarios/<sanitized-name>,
@@ -519,7 +575,7 @@ func applySchedulerJobFixtures(
 		if finalID == emptyValue {
 			if fx.IDHint != emptyValue {
 				finalID = fx.IDHint
-			} else if rawID, ok := fx.Template[objects.FieldKeyID].(string); ok && rawID != emptyValue {
+			} else if rawID := objects.GetString(fx.Template, objects.FieldKeyID); rawID != emptyValue {
 				finalID = rawID
 			}
 		}

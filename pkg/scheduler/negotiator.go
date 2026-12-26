@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/zqk-os/zqk/pkg/entitlements"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // ProposalType defines the category of policy adjustment.
@@ -61,6 +62,7 @@ func (n *Negotiator) Propose(ctx context.Context, p Proposal) (*NegotiationResul
 	case ProposalOverride:
 		// Check entitlement
 		if err := entitlements.CheckEvolveEntitlement(ctx, 1); err != nil {
+			logging.LogSwallowedError(err)
 			return &NegotiationResult{Accepted: false, Reason: err.Error()}, nil
 		}
 		return &NegotiationResult{Accepted: true, Reason: "authorized override"}, nil

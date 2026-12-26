@@ -43,39 +43,49 @@ func PostRetentionStreamStewardship(projectRoot string, cycleID string, logger l
 // non-nil, only kinds present in the filter are stewarded (dedicated retention KINDS=… jobs).
 // TRACK: follow-up in kernel backlog
 func PostRetentionStreamStewardshipFiltered(projectRoot string, cycleID string, logger logging.Logger, kindFilter map[string]bool) {
-	if projectRoot == emptyValue {
+	if projectRoot == emptyValue || logger == nil {
 		return
 	}
-	if logger == nil {
-		return
-	}
-	streamKinds := StreamStorageEnabledKindsList()
+	streamKinds := filterAndSortStewardshipKinds(StreamStorageEnabledKindsList(), kindFilter)
+	logStreamStewardshipSpecMismatches(projectRoot, cycleID, streamKinds, logger)
+	stewardStreamKinds(projectRoot, cycleID, streamKinds, logger)
+
+	rtKinds := filterAndSortStewardshipKinds(RuntimeDeltaEnabledKindsList(projectRoot), kindFilter)
+	stewardRuntimeDeltaKinds(projectRoot, cycleID, rtKinds, logger)
+}
+
+func filterAndSortStewardshipKinds(kinds []string, kindFilter map[string]bool) []string {
 	if kindFilter != nil {
 		filtered := make([]string, 0, len(kindFilter))
-		for _, kind := range streamKinds {
+		for _, kind := range kinds {
 			if kindFilter[kind] {
 				filtered = append(filtered, kind)
 			}
 		}
-		streamKinds = filtered
+		kinds = filtered
 	}
-	sort.Strings(streamKinds)
+	sort.Strings(kinds)
+	return kinds
+}
 
+func logStreamStewardshipSpecMismatches(projectRoot, cycleID string, streamKinds []string, logger logging.Logger) {
 	mismatches, err := datacellregistry.HighVolumeStreamSpecProfileMismatches(projectRoot, streamKinds)
 	if err != nil {
 		StorageLog(logger).Warn(LogEventStorageStreamStewardshipSpecIndexUnavailableWarn).
 			String("cycle_id", cycleID).
 			WithError(err).
 			Log()
-	} else {
-		for _, detail := range mismatches {
-			StorageLog(logger).Warn(LogEventStorageStreamStewardshipSpecDriftWarn).
-				String("cycle_id", cycleID).
-				String("detail", detail).
-				Log()
-		}
+		return
 	}
+	for _, detail := range mismatches {
+		StorageLog(logger).Warn(LogEventStorageStreamStewardshipSpecDriftWarn).
+			String("cycle_id", cycleID).
+			String("detail", detail).
+			Log()
+	}
+}
 
+func stewardStreamKinds(projectRoot, cycleID string, streamKinds []string, logger logging.Logger) {
 	var totalFilesRemoved int
 	var totalBytesFreed int64
 	for _, kind := range streamKinds {
@@ -86,12 +96,7 @@ func PostRetentionStreamStewardshipFiltered(projectRoot string, cycleID string, 
 				Kind(kind).
 				WithError(compactErr).
 				Log()
-			detail := streamStewardEnqueueDetail(cycleID, kind, streamStewardPhaseSegments)
-			if err := datacell.EnqueueStewardMaintenance(context.Background(), projectRoot, datacell.ProfileStream, // Background: request-or-shutdown derived
-				datacell.MaintenanceOp{Name: datacell.MaintenanceOpStreamStewardKind, Detail: detail}, logger); err != nil {
-				StorageLog(logger).Warn(ConstStreamStewardEnqueueFailedAfterRegistryCompactError).
-					String("cycle_id", cycleID).Kind(kind).WithError(err).Log()
-			}
+			enqueueStreamStewardPhase(projectRoot, cycleID, kind, streamStewardPhaseSegments, ConstStreamStewardEnqueueFailedAfterRegistryCompactError, logger)
 			continue
 		}
 		totalFilesRemoved += gc.FilesRemoved
@@ -105,14 +110,8 @@ func PostRetentionStreamStewardshipFiltered(projectRoot string, cycleID string, 
 				Int("errors", gc.Errors).
 				Log()
 		}
-		detail := streamStewardEnqueueDetail(cycleID, kind, streamStewardPhaseSegments)
-		if err := datacell.EnqueueStewardMaintenance(context.Background(), projectRoot, datacell.ProfileStream, // Background: request-or-shutdown derived
-			datacell.MaintenanceOp{Name: datacell.MaintenanceOpStreamStewardKind, Detail: detail}, logger); err != nil {
-			StorageLog(logger).Warn(ConstStreamStewardEnqueueFailed).
-				String("cycle_id", cycleID).Kind(kind).WithError(err).Log()
-		}
+		enqueueStreamStewardPhase(projectRoot, cycleID, kind, streamStewardPhaseSegments, ConstStreamStewardEnqueueFailed, logger)
 	}
-
 	if totalFilesRemoved > 0 {
 		StorageLog(logger).Info(LogEventStorageStreamStewardshipSegmentGCSummaryInfo).
 			String("cycle_id", cycleID).
@@ -120,18 +119,9 @@ func PostRetentionStreamStewardshipFiltered(projectRoot string, cycleID string, 
 			Int(ConstStreamTotalBytesFreed, int(totalBytesFreed)).
 			Log()
 	}
+}
 
-	rtKinds := RuntimeDeltaEnabledKindsList(projectRoot)
-	if kindFilter != nil {
-		filtered := make([]string, 0, len(kindFilter))
-		for _, kind := range rtKinds {
-			if kindFilter[kind] {
-				filtered = append(filtered, kind)
-			}
-		}
-		rtKinds = filtered
-	}
-	sort.Strings(rtKinds)
+func stewardRuntimeDeltaKinds(projectRoot, cycleID string, rtKinds []string, logger logging.Logger) {
 	for _, kind := range rtKinds {
 		backfill := BackfillRuntimeDeltaCurrentForKind(projectRoot, kind)
 		if backfill.Created > 0 || backfill.Failures > 0 {
@@ -153,11 +143,15 @@ func PostRetentionStreamStewardshipFiltered(projectRoot string, cycleID string, 
 				Int("errors", gc.Errors).
 				Log()
 		}
-		detail := streamStewardEnqueueDetail(cycleID, kind, streamStewardPhaseRuntimeDelta)
-		if err := datacell.EnqueueStewardMaintenance(context.Background(), projectRoot, datacell.ProfileStream, // Background: request-or-shutdown derived
-			datacell.MaintenanceOp{Name: datacell.MaintenanceOpStreamStewardKind, Detail: detail}, logger); err != nil {
-			StorageLog(logger).Warn(ConstStreamStewardEnqueueFailedRuntimeDeltaPhase).
-				String("cycle_id", cycleID).Kind(kind).WithError(err).Log()
-		}
+		enqueueStreamStewardPhase(projectRoot, cycleID, kind, streamStewardPhaseRuntimeDelta, ConstStreamStewardEnqueueFailedRuntimeDeltaPhase, logger)
+	}
+}
+
+func enqueueStreamStewardPhase(projectRoot, cycleID, kind, phase, failEvent string, logger logging.Logger) {
+	detail := streamStewardEnqueueDetail(cycleID, kind, phase)
+	if err := datacell.EnqueueStewardMaintenance(context.Background(), projectRoot, datacell.ProfileStream, // Background: request-or-shutdown derived
+		datacell.MaintenanceOp{Name: datacell.MaintenanceOpStreamStewardKind, Detail: detail}, logger); err != nil {
+		StorageLog(logger).Warn(failEvent).
+			String("cycle_id", cycleID).Kind(kind).WithError(err).Log()
 	}
 }

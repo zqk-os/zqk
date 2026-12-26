@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 )
 
@@ -24,7 +25,7 @@ func MaybeStripRedundantTopLevelTraits(obj map[string]any, specLoader *SpecLoade
 	if !ok {
 		return
 	}
-	kind, _ := obj[FieldKeyKind].(string)
+	kind := GetString(obj, FieldKeyKind)
 	if kind == emptyValue {
 		return
 	}
@@ -36,8 +37,16 @@ func MaybeStripRedundantTopLevelTraits(obj map[string]any, specLoader *SpecLoade
 	if err != nil || spec == nil || len(spec.ResolvedTraits) == 0 {
 		return
 	}
-	expInst, _ := tr.ExpandTraits(instTraits)
-	expSpec, _ := tr.ExpandTraits(spec.ResolvedTraits)
+	expInst, err := tr.ExpandTraits(instTraits)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	expSpec, err := tr.ExpandTraits(spec.ResolvedTraits)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
 	sort.Strings(expInst)
 	sort.Strings(expSpec)
 	if slices.Equal(expInst, expSpec) {
@@ -46,7 +55,7 @@ func MaybeStripRedundantTopLevelTraits(obj map[string]any, specLoader *SpecLoade
 }
 
 func loadSpecForInstancePersistence(sl *SpecLoader, kind string, obj map[string]any) (*Spec, error) {
-	if sv, ok := obj[FieldKeySchemaVersion].(string); ok && sv != emptyValue {
+	if sv := GetString(obj, FieldKeySchemaVersion); sv != emptyValue {
 		return sl.LoadSpecByVersion(kind, sv)
 	}
 	return sl.LoadSpecWithInheritance(kind + ".yaml")

@@ -192,10 +192,8 @@ func TestAdapter_InitializeNoElicitationAndToolsList(t *testing.T) {
 	waitTick := time.NewTicker(20 * time.Millisecond)
 	defer waitTick.Stop()
 waitLoop:
-	for {
-		if sawSub.Load() {
-			break
-		}
+	for !sawSub.Load() {
+
 		select {
 		case <-deadline:
 			break waitLoop
@@ -493,13 +491,13 @@ func startSlowToolsCallDaemon(t *testing.T, delay time.Duration) (addr string, c
 				}
 				conn := c
 				goroutinelabels.NewGoroutine("mcp_ide_adapter_test", "slow fake daemon conn").
-					StartSimple(func() { serveSlowToolsCallDaemonConn(conn, delay, seen) })
+					StartSimple(func() { serveSlowToolsCallDaemonConn(conn, delay, seen, done) })
 			}
 		})
 	return ln.Addr().String(), func() { close(done); _ = ln.Close() }, seen
 }
 
-func serveSlowToolsCallDaemonConn(c net.Conn, delay time.Duration, toolsCallSeen chan<- struct{}) {
+func serveSlowToolsCallDaemonConn(c net.Conn, delay time.Duration, toolsCallSeen chan<- struct{}, done <-chan struct{}) {
 	defer c.Close()
 	br := bufio.NewReader(c)
 	bw := bufio.NewWriter(c)
@@ -540,9 +538,13 @@ func serveSlowToolsCallDaemonConn(c net.Conn, delay time.Duration, toolsCallSeen
 			case toolsCallSeen <- struct{}{}:
 			default:
 			}
-			// Simulated handler latency (goroutine policy: no time.Sleep for waits).
+			// Cancellable simulated handler latency so teardown exits immediately on done.
+			delayTimer := time.NewTimer(delay)
 			select {
-			case <-time.After(delay):
+			case <-delayTimer.C:
+			case <-done:
+				delayTimer.Stop()
+				return
 			}
 			writeJSON(bw, map[string]any{
 				rpcKeyJSONRPC:      mcp.JSONRPCVersion,

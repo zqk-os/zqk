@@ -460,13 +460,18 @@ func TestIOQueue_ShutdownCoordination(t *testing.T) {
 	}
 
 	// Wait deterministically for workers to finish
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if manager.IsDrained() || manager.GetPendingCount() == 0 {
-			break
+	drainTimer := time.NewTimer(5 * time.Second)
+	defer drainTimer.Stop()
+	drainTicker := time.NewTicker(10 * time.Millisecond)
+	defer drainTicker.Stop()
+	for !manager.IsDrained() && manager.GetPendingCount() != 0 {
+		select {
+		case <-drainTimer.C:
+			goto drainWaitDone
+		case <-drainTicker.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+drainWaitDone:
 
 	// Check pending count
 	pending := manager.GetPendingCount()

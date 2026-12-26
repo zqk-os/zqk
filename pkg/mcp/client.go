@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/telemetry"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -202,32 +203,57 @@ func (c *Client) waitResponse(ctx context.Context, id int, ch <-chan JSONRPCResp
 	}
 }
 
-// Initialize performs the MCP protocol handshake.
-func (c *Client) Initialize(ctx context.Context, params InitializeParams) (*InitializeResult, error) {
+func (c *Client) callRPC(ctx context.Context, method, label, desc string, params any, timeout time.Duration) (*JSONRPCResponse, error) {
 	id, ch := c.registerPendingRequest()
 
-	paramsBytes, _ := json.Marshal(params)
 	req := JSONRPCRequest{
 		JSONRPC: "2.0",
 		ID:      id,
-		Method:  "initialize",
-		Params:  json.RawMessage(paramsBytes),
+		Method:  method,
+	}
+	if params != nil {
+		paramsBytes, err := json.Marshal(params)
+		if err != nil {
+			c.removePendingRequest(id)
+			return nil, errfmt.Newf("marshal params").Wrap(err)
+		}
+		req.Params = json.RawMessage(paramsBytes)
 	}
 
-	reqBytes, _ := json.Marshal(req)
-	if err := c.sendRequest(ctx, "mcp_client_initialize", "sending initialize request to MCP server", id, reqBytes); err != nil {
+	reqBytes, err := json.Marshal(req)
+	if err != nil {
+		c.removePendingRequest(id)
+		return nil, errfmt.Newf("marshal request").Wrap(err)
+	}
+
+	if err := c.sendRequest(ctx, label, desc, id, reqBytes); err != nil {
 		return nil, err
 	}
 
-	resp, err := c.waitResponse(ctx, id, ch, 0)
+	return c.waitResponse(ctx, id, ch, timeout)
+}
+
+func decodeRPCResult(raw, dst any, kind string) error {
+	resultBytes, err := json.Marshal(raw)
+	if err != nil {
+		return errfmt.Newf("marshal raw result").Wrap(err)
+	}
+	if err := json.Unmarshal(resultBytes, dst); err != nil {
+		return errfmt.Newf("unmarshal %s", kind).Wrap(err)
+	}
+	return nil
+}
+
+// Initialize performs the MCP protocol handshake.
+func (c *Client) Initialize(ctx context.Context, params InitializeParams) (*InitializeResult, error) {
+	resp, err := c.callRPC(ctx, "initialize", "mcp_client_initialize", "sending initialize request to MCP server", params, 0)
 	if err != nil {
 		return nil, err
 	}
 
 	var result InitializeResult
-	resultBytes, _ := json.Marshal(resp.Result)
-	if err := json.Unmarshal(resultBytes, &result); err != nil {
-		return nil, errfmt.Newf("unmarshal init result").Wrap(err)
+	if err := decodeRPCResult(resp.Result, &result, "init result"); err != nil {
+		return nil, err
 	}
 	return &result, nil
 }
@@ -252,8 +278,6 @@ func (c *Client) Initialized(ctx context.Context) error {
 func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (json.RawMessage, error) {
 	start := time.Now()
 
-	id, ch := c.registerPendingRequest()
-
 	params := struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -261,26 +285,8 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 		Name:      name,
 		Arguments: args,
 	}
-	paramsBytes, _ := json.Marshal(params)
 
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      id,
-		Method:  "tools/call",
-		Params:  json.RawMessage(paramsBytes),
-	}
-
-	reqBytes, err := json.Marshal(req)
-	if err != nil {
-		c.removePendingRequest(id)
-		return nil, errfmt.Newf("marshal request").Wrap(err)
-	}
-
-	if err := c.sendRequest(ctx, "mcp_client_call_tool", "sending call_tool request to MCP server", id, reqBytes); err != nil {
-		return nil, err
-	}
-
-	resp, err := c.waitResponse(ctx, id, ch, mcpResponseTimeout())
+	resp, err := c.callRPC(ctx, "tools/call", "mcp_client_call_tool", "sending call_tool request to MCP server", params, mcpResponseTimeout())
 	if err != nil {
 		return nil, err
 	}
@@ -290,15 +296,11 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 		c.tracker.RecordIPCLatency(ctx, "mcp_call_tool", duration)
 	}
 
-	// The MCP protocol returns tool execution results wrapped in a standard schema
+	// The MCP protocol returns tool execution results wrapped in a standard schema.
 	// Unpack it for the caller.
 	var toolResult ToolCallResult
-	resultBytes, err := json.Marshal(resp.Result)
-	if err != nil {
-		return nil, errfmt.Newf("marshal raw result").Wrap(err)
-	}
-	if err := json.Unmarshal(resultBytes, &toolResult); err != nil {
-		return nil, errfmt.Newf("unmarshal tool result").Wrap(err)
+	if err := decodeRPCResult(resp.Result, &toolResult, "tool result"); err != nil {
+		return nil, err
 	}
 
 	if toolResult.IsError {
@@ -324,36 +326,14 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 
 // ListTools retrieves the list of tools available from the MCP server.
 func (c *Client) ListTools(ctx context.Context) (*ToolsListResult, error) {
-	id, ch := c.registerPendingRequest()
-
-	req := JSONRPCRequest{
-		JSONRPC: "2.0",
-		ID:      id,
-		Method:  "tools/list",
-	}
-
-	reqBytes, err := json.Marshal(req)
-	if err != nil {
-		c.removePendingRequest(id)
-		return nil, errfmt.Newf("marshal request").Wrap(err)
-	}
-
-	if err := c.sendRequest(ctx, "mcp_client_list_tools", "sending list_tools request to MCP server", id, reqBytes); err != nil {
-		return nil, err
-	}
-
-	resp, err := c.waitResponse(ctx, id, ch, mcpResponseTimeout())
+	resp, err := c.callRPC(ctx, "tools/list", "mcp_client_list_tools", "sending list_tools request to MCP server", nil, mcpResponseTimeout())
 	if err != nil {
 		return nil, err
 	}
 
 	var result ToolsListResult
-	resultBytes, err := json.Marshal(resp.Result)
-	if err != nil {
-		return nil, errfmt.Newf("marshal raw result").Wrap(err)
-	}
-	if err := json.Unmarshal(resultBytes, &result); err != nil {
-		return nil, errfmt.Newf("unmarshal tools list result").Wrap(err)
+	if err := decodeRPCResult(resp.Result, &result, "tools list result"); err != nil {
+		return nil, err
 	}
 
 	return &result, nil
@@ -361,7 +341,11 @@ func (c *Client) ListTools(ctx context.Context) (*ToolsListResult, error) {
 
 func (c *Client) logToSandbox(format string, args ...any) {
 	if f, err := fileutil.OpenFile(".sandbox/mcp-client.log", fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644); err == nil {
-		_, _ = f.WriteString(fmt.Sprintf(format, args...))
-		_ = f.Close()
+		if _, writeErr := fmt.Fprintf(f, format, args...); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
 }

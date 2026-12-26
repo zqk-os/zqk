@@ -111,9 +111,10 @@ func FromMap(m map[string]any) (*ApprovalRequest, error) {
 		}
 	}
 	// Normalize mapped lifecycle statuses back to gate domain statuses
-	if req.Status == "proposed" {
+	switch req.Status {
+	case "proposed":
 		req.Status = StatusStaged
-	} else if req.Status == "archived" {
+	case "archived":
 		req.Status = StatusRejected
 	}
 

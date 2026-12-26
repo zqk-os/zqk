@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -90,7 +90,9 @@ func TestServiceCmd_HelpersAndTransitions(t *testing.T) {
 	t.Setenv(zqkenv.TestBypassAuth().Name(), "1")
 	testCmd := &cobra.Command{}
 	testCmd.Flags().String("root", "", "root")
-	testCmd.Flags().Set("root", proj.Root)
+	if err := testCmd.Flags().Set("root", proj.Root); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	parsedRoot, err := parseServiceRoot(testCmd)
 	require.NoError(t, err)
 	assert.Equal(t, proj.Root, parsedRoot)
@@ -1679,8 +1681,10 @@ func TestSchedulerCore_UtilityFunctions(t *testing.T) {
 	})
 	assert.ErrorContains(t, err, "underlying failure")
 
+	blockOp := make(chan struct{})
+	defer close(blockOp)
 	err = runSchedulerControlWithTimeoutDur("op-timeout", 20*time.Millisecond, func() error {
-		time.Sleep(200 * time.Millisecond)
+		<-blockOp
 		return nil
 	})
 	assert.ErrorContains(t, err, "timed out after")
@@ -4611,8 +4615,10 @@ func TestSchedulerCore_ConfigFlagsAndControlTimeout(t *testing.T) {
 	assert.NoError(t, runSchedulerControlWithTimeout("test-op", func() error { return nil }))
 
 	// runSchedulerControlWithTimeoutDur timeout
+	blockTimeoutOp := make(chan struct{})
+	defer close(blockTimeoutOp)
 	err := runSchedulerControlWithTimeoutDur("test-timeout", 20*time.Millisecond, func() error {
-		time.Sleep(100 * time.Millisecond)
+		<-blockTimeoutOp
 		return nil
 	})
 	assert.Error(t, err)
@@ -4693,14 +4699,14 @@ func TestCoerceFloat64_AllTypes(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, 42.5, v)
 
-	v, ok = coerceFloat64(json.Number("invalid"))
+	_, ok = coerceFloat64(json.Number("invalid"))
 	assert.False(t, ok)
 
 	v, ok = coerceFloat64("  99.9  ")
 	assert.True(t, ok)
 	assert.Equal(t, 99.9, v)
 
-	v, ok = coerceFloat64("not-a-number")
+	_, ok = coerceFloat64("not-a-number")
 	assert.False(t, ok)
 
 	v, ok = coerceFloat64([]string{"unsupported"})
@@ -4915,7 +4921,7 @@ func TestResolveSchedulerRootAndLimit_Cases(t *testing.T) {
 
 	// Limit > 0
 	_ = cmd.Flags().Set("limit", "25")
-	root, limit, err = resolveSchedulerRootAndLimit(cmd, 50)
+	_, limit, err = resolveSchedulerRootAndLimit(cmd, 50)
 	assert.NoError(t, err)
 	assert.Equal(t, 25, limit)
 }
@@ -5690,6 +5696,9 @@ func TestRequireSchedulerServiceControl(t *testing.T) {
 }
 
 func TestServiceRootOrCwd(t *testing.T) {
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+
 	res1 := serviceRootOrCwd("")
 	assert.NotEmpty(t, res1)
 

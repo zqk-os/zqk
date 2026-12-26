@@ -28,7 +28,7 @@ func TestPreflight_NaNInfRejectionNilGuardsAndDeterministicOrder(t *testing.T) {
 
 	// Deterministic system-managed field violation ordering + nil ctx safety
 	v := NewDefaultPreflightValidator()
-	receipt, err := v.Validate(nil, &Mutation{
+	receipt, err := v.Validate(nilContext, &Mutation{
 		Action:     ActionCreateNode,
 		TargetKind: "goal",
 		TargetID:   "GOAL-1001",

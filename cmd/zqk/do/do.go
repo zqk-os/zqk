@@ -8,7 +8,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -51,16 +52,7 @@ func parseDoOptions(cmd *cobra.Command, args []string, accountID string) (clipkg
 	if len(args) > 0 {
 		targetID = strings.TrimSpace(args[0])
 	}
-	who := strings.TrimSpace(claimant)
-	if who == "" {
-		if v := strings.TrimSpace(zqkenv.AgentID().Get()); v != "" {
-			who = v
-		} else if accountID != "" {
-			who = accountID
-		} else {
-			who = "agent:auto-exec"
-		}
-	}
+	who := resolveDoClaimant(claimant, accountID)
 
 	return clipkg.AutoExecOptions{
 		TargetID:   targetID,
@@ -69,6 +61,19 @@ func parseDoOptions(cmd *cobra.Command, args []string, accountID string) (clipkg
 		DryRun:     dryRun,
 		RunVerify:  runVerify,
 	}, nil
+}
+
+func resolveDoClaimant(claimant, accountID string) string {
+	if who := strings.TrimSpace(claimant); who != "" {
+		return who
+	}
+	if v := strings.TrimSpace(zqkenv.AgentID().Get()); v != "" {
+		return v
+	}
+	if accountID != "" {
+		return accountID
+	}
+	return "agent:auto-exec"
 }
 
 func runDo(cmd *cobra.Command, args []string, proc *cli.Processor) error {
@@ -86,7 +91,9 @@ func runDo(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	pipeline := clipkg.NewAutoExecPipeline(proc.Storage())
 	res, err := pipeline.Execute(proc.OperationContext(), sec, opts)
 	if err != nil {
-		_ = cli.FormatOutput(cmd, res)
+		if fmtErr := cli.FormatOutput(cmd, res); fmtErr != nil {
+			logging.LogSwallowedError(fmtErr)
+		}
 		return err
 	}
 
@@ -108,9 +115,9 @@ func renderDoSummary(cmd *cobra.Command, res *clipkg.AutoExecResult) {
 	if target == "" {
 		target = res.TargetTaskID
 	}
-	buf.WriteString(fmt.Sprintf("🎯 ZQK Autonomous Execution: %s\n", target))
+	fmt.Fprintf(&buf, "🎯 ZQK Autonomous Execution: %s\n", target)
 	buf.WriteString("=====================================================\n")
-	buf.WriteString(fmt.Sprintf("Status: %s (Claimant: %s)\n\n", res.Status, res.Claimant))
+	fmt.Fprintf(&buf, "Status: %s (Claimant: %s)\n\n", res.Status, res.Claimant)
 
 	buf.WriteString("Execution Steps:\n")
 	for _, s := range res.Steps {
@@ -118,25 +125,25 @@ func renderDoSummary(cmd *cobra.Command, res *clipkg.AutoExecResult) {
 		if s.StepStatus != "ok" && s.StepStatus != "dry_run" {
 			icon = "❌"
 		}
-		buf.WriteString(fmt.Sprintf("  %s [%-12s] %s\n", icon, s.Step, s.Detail))
+		fmt.Fprintf(&buf, "  %s [%-12s] %s\n", icon, s.Step, s.Detail)
 	}
 
 	if len(res.VerifiedTestIDs) > 0 {
-		buf.WriteString(fmt.Sprintf("\n✓ Verified Tests: %s\n", strings.Join(res.VerifiedTestIDs, ", ")))
+		fmt.Fprintf(&buf, "\n✓ Verified Tests: %s\n", strings.Join(res.VerifiedTestIDs, ", "))
 	}
 	if len(res.LatchedCritIDs) > 0 {
-		buf.WriteString(fmt.Sprintf("✓ Latched Criteria: %s\n", strings.Join(res.LatchedCritIDs, ", ")))
+		fmt.Fprintf(&buf, "✓ Latched Criteria: %s\n", strings.Join(res.LatchedCritIDs, ", "))
 	}
 
 	exe := brand.ExecutableName()
 	buf.WriteString("\n👉 Next Steps for You & Your AI Agent:\n")
 	buf.WriteString("  1. Hand off to your agent (Cursor, Claude, Windsurf, Gemini, Cline, Hermes, etc.):\n")
-	buf.WriteString(fmt.Sprintf("     Prompt: \"I've claimed %s. Implement the code and satisfy its criteria.\"\n", target))
+	fmt.Fprintf(&buf, "     Prompt: \"I've claimed %s. Implement the code and satisfy its criteria.\"\n", target)
 	buf.WriteString("  2. Verify implementation & latch criteria:\n")
-	buf.WriteString(fmt.Sprintf("     $ %s do %s --verify\n", exe, target))
+	fmt.Fprintf(&buf, "     $ %s do %s --verify\n", exe, target)
 	buf.WriteString("  3. Discover next tasks:\n")
-	buf.WriteString(fmt.Sprintf("     $ %s workflow whats-next\n\n", exe))
-	buf.WriteString(fmt.Sprintf("💡 Need to connect your agent? Run '%s' or check ZQK_GETTING_STARTED.md\n", paths.CLIUsage("system", "agent-onboard")))
+	fmt.Fprintf(&buf, "     $ %s workflow whats-next\n\n", exe)
+	fmt.Fprintf(&buf, "💡 Need to connect your agent? Run '%s' or check ZQK_GETTING_STARTED.md\n", paths.CLIUsage("system", "agent-onboard"))
 
 	fmt.Fprint(cmd.OutOrStdout(), buf.String())
 }

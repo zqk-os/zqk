@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net"
 	"sync"
@@ -21,12 +22,14 @@ func TestProxyForwarder_Basic(t *testing.T) {
 	}
 	defer l.Close()
 
+	accepted := make(chan struct{}, 1)
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_server", "mock echo server for TestProxyForwarder_Basic").StartSimple(func() {
 		conn, err := l.Accept()
 		if err != nil {
 			return
 		}
 		defer conn.Close()
+		accepted <- struct{}{}
 
 		transport := NewDefaultTransport()
 		reader := bufio.NewReader(conn)
@@ -51,7 +54,7 @@ func TestProxyForwarder_Basic(t *testing.T) {
 		return net.Dial("tcp", l.Addr().String())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -61,7 +64,11 @@ func TestProxyForwarder_Basic(t *testing.T) {
 		proxyDone <- proxy.Start(ctx)
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for proxy to connect to backend")
+	}
 
 	transport := NewDefaultTransport()
 	outBuf := bufio.NewWriter(clientWriter)
@@ -98,7 +105,9 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 	}
 	addr := l.Addr().String()
 
+	l1Closed := make(chan struct{})
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_reconnect_l1", "first listener accept in reconnect test").StartSimple(func() {
+		defer close(l1Closed)
 		conn, err := l.Accept()
 		if err != nil {
 			return
@@ -118,7 +127,7 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 		return net.Dial("tcp", getAddr())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	proxy.SetReconnectDelay(10 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -126,7 +135,11 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_reconnect_start", "start proxy forwarder in reconnect test").StartSimple(func() {
 		_ = proxy.Start(ctx)
 	})
-	time.Sleep(40 * time.Millisecond)
+	select {
+	case <-l1Closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first backend connection to close")
+	}
 
 	l2, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -135,6 +148,7 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 	defer l2.Close()
 	setAddr(l2.Addr().String())
 
+	l2Accepted := make(chan struct{}, 1)
 	got := make(chan []byte, 1)
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_reconnect_l2", "second listener accept in reconnect test").StartSimple(func() {
 		conn, err := l2.Accept()
@@ -142,6 +156,7 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 			return
 		}
 		defer conn.Close()
+		l2Accepted <- struct{}{}
 		transport := NewDefaultTransport()
 		reader := bufio.NewReader(conn)
 		writer := bufio.NewWriter(conn)
@@ -153,7 +168,11 @@ func TestProxyForwarder_ReconnectForwardsToolsCall(t *testing.T) {
 		_ = transport.WriteMessage(writer, []byte(`{"jsonrpc":"2.0","id":9,"result":{"ok":true}}`), format)
 	})
 
-	time.Sleep(40 * time.Millisecond)
+	select {
+	case <-l2Accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for proxy to reconnect to second listener")
+	}
 
 	transport := NewDefaultTransport()
 	outBuf := bufio.NewWriter(clientWriter)
@@ -183,7 +202,9 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 	}
 	addr := l.Addr().String()
 
+	l1Closed := make(chan struct{})
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_reconnect_l1_b", "first listener accept in TestProxyForwarder_Reconnect").StartSimple(func() {
+		defer close(l1Closed)
 		conn, err := l.Accept()
 		if err != nil {
 			return
@@ -203,7 +224,7 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 		return net.Dial("tcp", getAddr())
 	}
 
-	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	proxy := NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	proxy.SetReconnectDelay(10 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,7 +235,11 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 		proxyDone <- proxy.Start(ctx)
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-l1Closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first backend connection to close")
+	}
 
 	l2, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -224,12 +249,14 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 
 	setAddr(l2.Addr().String())
 
+	l2Accepted := make(chan struct{}, 1)
 	goroutinelabels.NewGoroutine("test.mcp.forwarder_reconnect_l2_b", "second listener accept in TestProxyForwarder_Reconnect").StartSimple(func() {
 		conn, err := l2.Accept()
 		if err != nil {
 			return
 		}
 		defer conn.Close()
+		l2Accepted <- struct{}{}
 		transport := NewDefaultTransport()
 		reader := bufio.NewReader(conn)
 		writer := bufio.NewWriter(conn)
@@ -243,7 +270,11 @@ func TestProxyForwarder_Reconnect(t *testing.T) {
 		}
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-l2Accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for proxy to reconnect to second listener")
+	}
 
 	transport := NewDefaultTransport()
 	outBuf := bufio.NewWriter(clientWriter)
@@ -284,7 +315,7 @@ func TestProxyForwarder_LifetimeCounters(t *testing.T) {
 		return c1, nil
 	}
 
-	pf = NewProxyForwarder(clientIn, clientOut, dialer, logging.GetLogger())
+	pf = NewProxyForwarder(clientIn, clientOut, dialer, logging.NewEventLogger(pkgctx.NewSystemContext()))
 	f, r, e = pf.GetProxyForwarderStats()
 	if f != 0 || r != 0 || e != 0 {
 		t.Errorf("new ProxyForwarder should return 0 stats, got f=%d r=%d e=%d", f, r, e)

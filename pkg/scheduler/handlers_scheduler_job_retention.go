@@ -103,7 +103,7 @@ func isSchedulerJobRetentionCandidate(id string, obj map[string]any, runningIDs 
 
 // buildSchedulerJobIDSet returns an O(1) lookup set of existing scheduler_job IDs from the CAS
 // index (or storage.List fallback), avoiding N storage.Read calls during orphan log cleanup.
-func (h *SchedulerJobRetentionHandler) buildSchedulerJobIDSet(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext) (map[string]bool, bool) {
+func (h *SchedulerJobRetentionHandler) buildSchedulerJobIDSet(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx pkgctx.ChainableContext) (map[string]bool, bool) {
 	if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
 		if cas, casErr := fileStorage.GetContentAddressableStorage(objects.KindSchedulerJob); casErr == nil && cas != nil {
 			if ids, listErr := cas.ListIDs(); listErr == nil {
@@ -117,13 +117,13 @@ func (h *SchedulerJobRetentionHandler) buildSchedulerJobIDSet(ctx context.Contex
 			}
 		}
 	}
-	res, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0})
+	res, err := h.storage.List(ctx, secCtx, asStorageContext(storageCtx), storagepkg.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0})
 	if err != nil {
 		return nil, false
 	}
 	idSet := make(map[string]bool, len(res.Objects))
 	for _, obj := range res.Objects {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
 			idSet[id] = true
 		}
 	}
@@ -197,6 +197,147 @@ func (h *SchedulerJobRetentionHandler) Execute(ctx context.Context, job *Schedul
 	return RunSchedulerJobRetentionViaPipeline(ctx, h, job)
 }
 
+func parseSchedulerJobTimestamp(obj map[string]any) time.Time {
+	if lastRun := objects.GetString(obj, objects.FieldKeyLastRunAt); lastRun != emptyValue {
+		if parsed, err := time.Parse(time.RFC3339, lastRun); err == nil {
+			return parsed
+		}
+	}
+	if created := objects.GetString(obj, objects.FieldKeyCreatedAt); created != emptyValue {
+		if parsed, err := time.Parse(time.RFC3339, created); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
+func (h *SchedulerJobRetentionHandler) collectSchedulerJobDeletionBatch(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID string,
+	batchSize, retentionDays int,
+	cutoff time.Time,
+	runningIDs map[string]bool,
+) []string {
+	objectsByID := make(map[string]map[string]any)
+	sc := asStorageContext(storageCtx)
+	for _, listFilter := range schedulerJobRetentionCandidateListFilters(batchSize) {
+		result, err := h.storage.List(ctx, secCtx, sc, listFilter)
+		if err != nil {
+			SLog(h.logger).Warn(LogEventSchedulerJobRetentionListFailed).
+				WithFields(jobLogFieldsByIDAndErr(jobID, err)...).
+				Log()
+			continue
+		}
+		for _, obj := range result.Objects {
+			if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue && id != jobID {
+				objectsByID[id] = obj
+			}
+		}
+	}
+	if len(objectsByID) == 0 {
+		return nil
+	}
+	var toDelete []string
+	for id, obj := range objectsByID {
+		if !isSchedulerJobRetentionCandidate(id, obj, runningIDs) {
+			continue
+		}
+		if retentionDays <= 0 {
+			toDelete = append(toDelete, id)
+			continue
+		}
+		if t := parseSchedulerJobTimestamp(obj); !t.IsZero() && t.Before(cutoff) {
+			toDelete = append(toDelete, id)
+		}
+	}
+	return toDelete
+}
+
+func (h *SchedulerJobRetentionHandler) deleteSchedulerJobRetentionBatch(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	jobID string,
+	toDelete []string,
+) (int, bool) {
+	if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
+		optRes, delErr := fileStorage.BulkDeleteOptimized(ctx, secCtx, toDelete, false, 20)
+		if delErr != nil {
+			SLog(h.logger).Warn(LogEventSchedulerJobRetentionBulkDeleteFailed).
+				WithFields(jobLogFieldsByIDAndErr(jobID, delErr)...).
+				Log()
+			return 0, false
+		}
+		return optRes.SuccessCount, true
+	}
+	bulkRes, delErr := h.storage.BulkDelete(ctx, secCtx, toDelete, false)
+	if delErr != nil {
+		SLog(h.logger).Warn(LogEventSchedulerJobRetentionBulkDeleteFailed).
+			WithFields(jobLogFieldsByIDAndErr(jobID, delErr)...).
+			Log()
+		return 0, false
+	}
+	return bulkRes.SuccessCount, true
+}
+
+func (h *SchedulerJobRetentionHandler) removeDeletedJobLogDirs(jobID string, toDelete []string) {
+	for _, id := range toDelete {
+		logDir := filepath.Join(h.projectRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler", id)
+		if err := fileutil.RemoveAll(logDir); err != nil && !fileutil.IsNotExist(err) {
+			SLog(h.logger).Warn(LogEventSchedulerJobRetentionRemoveLogDirFailed).
+				JobID(jobID).
+				String("deleted_job_id", id).
+				WithError(err).
+				Log()
+		}
+	}
+}
+
+func (h *SchedulerJobRetentionHandler) cleanupOrphanedJobLogDirs(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageCtx pkgctx.ChainableContext,
+	jobID string,
+) {
+	if h.projectRoot == emptyValue {
+		return
+	}
+	logRoot := filepath.Join(h.projectRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler")
+	entries, err := fileutil.ReadDir(logRoot)
+	if err != nil {
+		return
+	}
+	idSet, hasIDSet := h.buildSchedulerJobIDSet(ctx, secCtx, storageCtx)
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		entryJobID := e.Name()
+		if entryJobID == emptyValue || entryJobID == jobID {
+			continue
+		}
+		isOrphan := false
+		if hasIDSet {
+			isOrphan = !idSet[entryJobID]
+		} else {
+			_, getErr := h.storage.Read(ctx, secCtx, entryJobID)
+			isOrphan = getErr != nil && (errors.Is(getErr, storagepkg.ErrObjectNotFound) || strings.Contains(getErr.Error(), "not found"))
+		}
+		if !isOrphan {
+			continue
+		}
+		orphanDir := filepath.Join(logRoot, entryJobID)
+		if rmErr := fileutil.RemoveAll(orphanDir); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			SLog(h.logger).Warn(LogEventSchedulerJobRetentionRemoveOrphanLogDirFailed).
+				JobID(jobID).
+				String("orphan_dir", entryJobID).
+				WithError(rmErr).
+				Log()
+		}
+	}
+}
+
 // executeSchedulerJobRetentionCore lists one_time, enabled=false scheduler_job objects older than retention, then deletes them. Called from RunSchedulerJobRetentionViaPipeline NORMALIZE stage. Caller must set storagepkg.WithCLIOperation on ctx.
 func (h *SchedulerJobRetentionHandler) executeSchedulerJobRetentionCore(ctx context.Context, job *ScheduledJob) error {
 	h.emitProgress("Starting scheduler job retention (cleanup old one_time jobs)...")
@@ -204,13 +345,12 @@ func (h *SchedulerJobRetentionHandler) executeSchedulerJobRetentionCore(ctx cont
 		JobID(job.ID).
 		Log()
 
-	// Run CAS recovery for scheduler_job so stale index entries are removed before retention runs.
 	runCASRecoveryForKind(ctx, h.projectRoot, objects.KindSchedulerJob, h.logger, h.storage)
 
 	retentionDays, batchSize, maxBatches := getSchedulerJobRetentionConfig(job)
 	var cutoff time.Time
 	when.When(func() bool { return retentionDays <= 0 }).Then(func() {
-		cutoff = time.Time{} // zero: delete all matching regardless of age (one-off cleanup)
+		cutoff = time.Time{}
 	}).OrElse(func() {
 		cutoff = time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
 	}).Run()
@@ -228,145 +368,42 @@ func (h *SchedulerJobRetentionHandler) executeSchedulerJobRetentionCore(ctx cont
 		Log()
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := &pkgctx.StorageContext{}
+	storageCtx := pkgctx.GetStorageContext()
 	runningIDs := activeRunningJobIDs(h.projectRoot)
 
-	// List one_time jobs that are done (enabled=false, status=disabled), archived,
-	// or stale SCH-AUTOFIX-* manual one_time jobs. Predicate still refuses reusable jobs.
 	var totalDeleted int
 	for batchNum := 0; batchNum < maxBatches; batchNum++ {
 		h.emitProgress("Listing and cleaning scheduler_job batch...")
-		objectsByID := make(map[string]map[string]any)
-		for _, listFilter := range schedulerJobRetentionCandidateListFilters(batchSize) {
-			result, err := h.storage.List(ctx, secCtx, storageCtx, listFilter)
-			if err != nil {
-				SLog(h.logger).Warn(LogEventSchedulerJobRetentionListFailed).
-					WithFields(jobLogFieldsByIDAndErr(job.ID, err)...).
-					Log()
-				continue
-			}
-			for _, obj := range result.Objects {
-				if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue && id != job.ID {
-					objectsByID[id] = obj
-				}
-			}
-		}
-		if len(objectsByID) == 0 {
-			break
-		}
-		var toDelete []string
-		for id, obj := range objectsByID {
-			if !isSchedulerJobRetentionCandidate(id, obj, runningIDs) {
-				continue
-			}
-			var t time.Time
-			if lastRun, ok := obj[objects.FieldKeyLastRunAt].(string); ok && lastRun != emptyValue {
-				if parsed, err := time.Parse(time.RFC3339, lastRun); err == nil {
-					t = parsed
-				}
-			}
-			if t.IsZero() {
-				if created, ok := obj[objects.FieldKeyCreatedAt].(string); ok && created != emptyValue {
-					if parsed, err := time.Parse(time.RFC3339, created); err == nil {
-						t = parsed
-					}
-				}
-			}
-			if retentionDays <= 0 {
-				toDelete = append(toDelete, id)
-			} else if !t.IsZero() && t.Before(cutoff) {
-				toDelete = append(toDelete, id)
-			}
-		}
+		toDelete := h.collectSchedulerJobDeletionBatch(ctx, secCtx, storageCtx, job.ID, batchSize, retentionDays, cutoff, runningIDs)
 		if len(toDelete) == 0 {
 			break
 		}
-		var n int
-		if fileStorage, ok := h.storage.(*storagepkg.FileObjectStorage); ok {
-			optRes, delErr := fileStorage.BulkDeleteOptimized(ctx, secCtx, toDelete, false, 20)
-			if delErr != nil {
-				SLog(h.logger).Warn(LogEventSchedulerJobRetentionBulkDeleteFailed).
-					WithFields(jobLogFieldsByIDAndErr(job.ID, delErr)...).
-					Log()
-				break
-			}
-			n = optRes.SuccessCount
-		} else {
-			bulkRes, delErr := h.storage.BulkDelete(ctx, secCtx, toDelete, false)
-			if delErr != nil {
-				SLog(h.logger).Warn(LogEventSchedulerJobRetentionBulkDeleteFailed).
-					WithFields(jobLogFieldsByIDAndErr(job.ID, delErr)...).
-					Log()
-				break
-			}
-			n = bulkRes.SuccessCount
+		n, ok := h.deleteSchedulerJobRetentionBatch(ctx, secCtx, job.ID, toDelete)
+		if !ok {
+			break
 		}
 		totalDeleted += n
 		storagepkg.InvalidateListCacheForKind(objects.KindSchedulerJob)
 
 		if h.projectRoot != emptyValue {
 			if queue := caspkg.GetGlobalListingIndexWriteQueue(); queue != nil {
-				_ = queue.FlushKind(objects.KindSchedulerJob, 5*time.Second)
+				logging.LogSwallowedError(queue.FlushKind(objects.KindSchedulerJob, 5*time.Second))
 			}
 		}
 
-		// Remove log directories for deleted job IDs so logs don't accumulate.
-		for _, id := range toDelete {
-			logDir := filepath.Join(h.projectRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler", id)
-			if err := fileutil.RemoveAll(logDir); err != nil && !fileutil.IsNotExist(err) {
-				SLog(h.logger).Warn(LogEventSchedulerJobRetentionRemoveLogDirFailed).
-					JobID(job.ID).
-					String("deleted_job_id", id).
-					WithError(err).
-					Log()
-			}
-		}
+		h.removeDeletedJobLogDirs(job.ID, toDelete)
 		if n < len(toDelete) {
 			break
 		}
 	}
 
-	// Remove orphaned log dirs (job no longer exists) using O(1) CAS/index lookup.
-	if h.projectRoot != emptyValue {
-		logRoot := filepath.Join(h.projectRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler")
-		entries, err := fileutil.ReadDir(logRoot)
-		if err == nil {
-			idSet, hasIDSet := h.buildSchedulerJobIDSet(ctx, secCtx, storageCtx)
-			for _, e := range entries {
-				if !e.IsDir() {
-					continue
-				}
-				jobID := e.Name()
-				if jobID == emptyValue || jobID == job.ID {
-					continue
-				}
-				isOrphan := false
-				if hasIDSet {
-					isOrphan = !idSet[jobID]
-				} else {
-					_, getErr := h.storage.Read(ctx, secCtx, jobID)
-					isOrphan = getErr != nil && (errors.Is(getErr, storagepkg.ErrObjectNotFound) || strings.Contains(getErr.Error(), "not found"))
-				}
-				if isOrphan {
-					orphanDir := filepath.Join(logRoot, jobID)
-					if rmErr := fileutil.RemoveAll(orphanDir); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-						SLog(h.logger).Warn(LogEventSchedulerJobRetentionRemoveOrphanLogDirFailed).
-							JobID(job.ID).
-							String("orphan_dir", jobID).
-							WithError(rmErr).
-							Log()
-					}
-				}
-			}
-		}
-	}
+	h.cleanupOrphanedJobLogDirs(ctx, secCtx, storageCtx, job.ID)
 
 	if totalDeleted > 0 {
 		SLog(h.logger).Info(LogEventSchedulerJobRetentionJobCompleted).
 			JobID(job.ID).
 			Deleted(totalDeleted).
 			Log()
-		// Flush CAS index so deletes are persisted (same pattern as retention_tolerance).
 		if queue := caspkg.GetGlobalListingIndexWriteQueue(); queue != nil {
 			if flushErr := queue.FlushKind(objects.KindSchedulerJob, 20*time.Second); flushErr != nil {
 				SLog(h.logger).Warn(LogEventSchedulerJobRetentionCASFlushFailed).

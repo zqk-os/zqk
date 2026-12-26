@@ -132,7 +132,7 @@ func (b *SlidingWindowBuffer) getOrInitBucket(t time.Time) *windowBucket {
 }
 
 func durationToLatencyBucketIndex(d time.Duration) int {
-	ns := uint64(d.Nanoseconds())
+	ns := uint64(d.Nanoseconds()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	idx := bits.Len64(ns)
 	if idx >= LatencyBucketCount {
 		return LatencyBucketCount - 1

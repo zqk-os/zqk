@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -56,13 +57,21 @@ func hasInitializedProcessDir(projectRoot string) bool {
 
 func shutdownSeedingStorage(sp storage.ObjectStorageProvider, flushCaches bool) {
 	if sp != nil {
-		_ = sp.Shutdown(context.Background())
+		logging.LogSwallowedError(sp.Shutdown(context.Background()))
 	}
 	if flushCaches {
 		FlushPendingObjectIDCachePersist()
 		storage.FlushPendingReverseReferenceIndexPersist()
 		storage.FlushPendingHighVolumeEventCachePersist()
 	}
+}
+
+func storageObjectExistsBestEffort(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id string) bool {
+	exists, err := sp.Exists(ctx, secCtx, id)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return exists
 }
 
 // SyncSeededSchedulerJobs compares existing built-in seeded scheduler_job objects in projectRoot
@@ -101,7 +110,7 @@ func syncSeededSchedulerJobsWithProvider(
 
 	listCtx, cancel := context.WithTimeout(ctx, ensureJobsListTimeout)
 	defer cancel()
-	qr, err := sp.List(listCtx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0})
+	qr, err := sp.List(listCtx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindSchedulerJob, Limit: 0})
 	if err != nil {
 		return nil, errfmt.Newf("list scheduler_job").Wrap(err)
 	}
@@ -278,7 +287,7 @@ func SyncSeededPoliciesAndPrompts(projectRoot string, dryRun bool) (*SyncSeededO
 	if !dryRun && storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
 			if cacheCtx.Operation == pkgctx.CacheOperationUpdate || cacheCtx.Operation == pkgctx.CacheOperationInvalidateAndUpdate {
-				_ = UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath)
+				logging.LogSwallowedError(UpdateObjectIDCache(cacheCtx.NewID, cacheCtx.Kind, cacheCtx.FilePath))
 			}
 			return nil
 		})
@@ -331,7 +340,7 @@ func syncMissingPolicies(
 		if existingTitles[strings.ToLower(title)] || storage.DraftPlaneHasTitle(projectRoot, objects.KindPolicy, title) {
 			continue
 		}
-		if exists, _ := sp.Exists(ctx, secCtx, id); exists {
+		if storageObjectExistsBestEffort(ctx, sp, secCtx, id) {
 			continue
 		}
 		if dryRun {
@@ -374,7 +383,7 @@ func syncMissingPrompts(
 		if id == emptyValue {
 			continue
 		}
-		if exists, _ := sp.Exists(ctx, secCtx, id); exists {
+		if storageObjectExistsBestEffort(ctx, sp, secCtx, id) {
 			continue
 		}
 		if dryRun {

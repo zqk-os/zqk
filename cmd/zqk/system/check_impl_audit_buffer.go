@@ -1,7 +1,6 @@
 package system
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -14,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -63,48 +62,66 @@ var (
 	bufferMu sync.Mutex
 )
 
-// GetAuditEventBuffer returns the global audit event buffer instance
-func GetAuditEventBuffer(ctx *cli.Context) *AuditEventBuffer {
-	var buffer *AuditEventBuffer
+func runWithAuditLock(mu sync.Locker, lockName string, fn func() error) {
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&bufferMu,
+	if err := concurrency.WithLockTimeout(
+		mu,
 		pkgctx.NewSystemContext(),
 		nil,
 		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferGet,
-		func() error {
-			if globalAuditBuffer == nil {
-				projectRoot := ctx.ProjectRoot
-				projectRoot = ProjectRootOrResolve(projectRoot)
-				globalAuditBuffer = &AuditEventBuffer{
-					buffer:      make(map[string]*BufferedEvent),
-					projectRoot: projectRoot,
-					ctx:         ctx,
-					isBulk:      true, // Assume bulk operation when buffer is created
-				}
+		lockName,
+		fn,
+	); err != nil {
+		logging.Fluent(logger).Debug("Audit event buffer lock operation failed").
+			String("lock_name", lockName).
+			WithError(err).
+			Log()
+	}
+}
+
+func runWithAuditRLock(mu *sync.RWMutex, lockName string, fn func() error) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := concurrency.WithRLockTimeout(
+		mu,
+		pkgctx.NewSystemContext(),
+		nil,
+		logging.NewLockLoggerAdapter(logger),
+		lockName,
+		fn,
+	); err != nil {
+		logging.Fluent(logger).Debug("Audit event buffer rlock operation failed").
+			String("lock_name", lockName).
+			WithError(err).
+			Log()
+	}
+}
+
+// GetAuditEventBuffer returns the global audit event buffer instance
+func GetAuditEventBuffer(ctx *cli.Context) *AuditEventBuffer {
+	var buffer *AuditEventBuffer
+	runWithAuditLock(&bufferMu, LockNameAuditEventBufferGet, func() error {
+		if globalAuditBuffer == nil {
+			projectRoot := ctx.ProjectRoot
+			projectRoot = ProjectRootOrResolve(projectRoot)
+			globalAuditBuffer = &AuditEventBuffer{
+				buffer:      make(map[string]*BufferedEvent),
+				projectRoot: projectRoot,
+				ctx:         ctx,
+				isBulk:      true, // Assume bulk operation when buffer is created
 			}
-			buffer = globalAuditBuffer
-			return nil
-		},
-	)
+		}
+		buffer = globalAuditBuffer
+		return nil
+	})
 	return buffer
 }
 
 // ResetAuditEventBuffer resets the global buffer (call at start of new bulk operation)
 func ResetAuditEventBuffer() {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&bufferMu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferReset,
-		func() error {
-			globalAuditBuffer = nil
-			return nil
-		},
-	)
+	runWithAuditLock(&bufferMu, LockNameAuditEventBufferReset, func() error {
+		globalAuditBuffer = nil
+		return nil
+	})
 }
 
 // generateKey generates a unique key for an event based on target_id and event_type
@@ -133,100 +150,84 @@ func mergeMetadata(dst map[string]any, src map[string]any) map[string]any {
 func (b *AuditEventBuffer) Add(eventType, targetID, targetKind, targetPath, operation, severity string, metadata map[string]any) {
 	key := b.generateKey(targetID, eventType)
 
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&b.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferAdd,
-		func() error {
-			now := time.Now().UTC()
-			if existing, ok := b.buffer[key]; ok {
-				// Update existing: increment count, append timestamp
-				existing.Occurrences = append(existing.Occurrences, now)
-				existing.LastOccurrence = now
-				// Merge metadata (latest wins for conflicting keys)
-				if metadata != nil {
-					existing.Metadata = mergeMetadata(existing.Metadata, metadata)
-				}
-			} else {
-				// Create new buffered event
-				b.buffer[key] = &BufferedEvent{
-					Key:             key,
-					EventType:       eventType,
-					TargetID:        targetID,
-					TargetKind:      targetKind,
-					TargetPath:      targetPath,
-					Operation:       operation,
-					Severity:        severity,
-					Metadata:        metadata,
-					Occurrences:     []time.Time{now},
-					FirstOccurrence: now,
-					LastOccurrence:  now,
-				}
+	runWithAuditLock(&b.mu, LockNameAuditEventBufferAdd, func() error {
+		now := time.Now().UTC()
+		if existing, ok := b.buffer[key]; ok {
+			// Update existing: increment count, append timestamp
+			existing.Occurrences = append(existing.Occurrences, now)
+			existing.LastOccurrence = now
+			// Merge metadata (latest wins for conflicting keys)
+			if metadata != nil {
+				existing.Metadata = mergeMetadata(existing.Metadata, metadata)
 			}
-			return nil
-		},
-	)
+		} else {
+			// Create new buffered event
+			b.buffer[key] = &BufferedEvent{
+				Key:             key,
+				EventType:       eventType,
+				TargetID:        targetID,
+				TargetKind:      targetKind,
+				TargetPath:      targetPath,
+				Operation:       operation,
+				Severity:        severity,
+				Metadata:        metadata,
+				Occurrences:     []time.Time{now},
+				FirstOccurrence: now,
+				LastOccurrence:  now,
+			}
+		}
+		return nil
+	})
 }
 
 // AddHashMismatchFix adds a hash mismatch fix event with additional fields
 func (b *AuditEventBuffer) AddHashMismatchFix(obj *parser.ParsedObject, filePath, kind, originalHash, newHash string) {
 	key := b.generateKey(obj.ID, "hash_mismatch_fix")
 
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&b.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferAddHashFix,
-		func() error {
-			now := time.Now().UTC()
-			relPath := filePath
-			if b.projectRoot != emptyValue {
-				if rel, err := filepath.Rel(b.projectRoot, filePath); err == nil {
-					relPath = rel
-				}
+	runWithAuditLock(&b.mu, LockNameAuditEventBufferAddHashFix, func() error {
+		now := time.Now().UTC()
+		relPath := filePath
+		if b.projectRoot != emptyValue {
+			if rel, err := filepath.Rel(b.projectRoot, filePath); err == nil {
+				relPath = rel
 			}
+		}
 
-			operation := fmt.Sprintf("Regenerated integrity hash for %s (hash mismatch resolved)", obj.ID)
-			metadata := map[string]any{
-				objects.FieldKeyCommand: fmt.Sprintf("%s check --force", paths.CLICommandName),
-				objects.FieldKeyContext: b.ctx.Profile,
-				"project_root":          b.projectRoot,
-			}
+		operation := fmt.Sprintf("Regenerated integrity hash for %s (hash mismatch resolved)", obj.ID)
+		metadata := map[string]any{
+			objects.FieldKeyCommand: fmt.Sprintf("%s check --force", paths.CLICommandName),
+			objects.FieldKeyContext: b.ctx.Profile,
+			"project_root":          b.projectRoot,
+		}
 
-			if existing, ok := b.buffer[key]; ok {
-				// Update existing
-				existing.Occurrences = append(existing.Occurrences, now)
-				existing.LastOccurrence = now
-				// Update with latest values
-				existing.NewValue = newHash
-				existing.Metadata = metadata
-			} else {
-				// Create new
-				b.buffer[key] = &BufferedEvent{
-					Key:             key,
-					EventType:       "hash_mismatch_fix",
-					TargetID:        obj.ID,
-					TargetKind:      kind,
-					TargetPath:      relPath,
-					Operation:       operation,
-					Severity:        "high",
-					Metadata:        metadata,
-					Occurrences:     []time.Time{now},
-					FirstOccurrence: now,
-					LastOccurrence:  now,
-					OriginalValue:   originalHash,
-					NewValue:        newHash,
-					RecoveryMethod:  "force",
-				}
+		if existing, ok := b.buffer[key]; ok {
+			// Update existing
+			existing.Occurrences = append(existing.Occurrences, now)
+			existing.LastOccurrence = now
+			// Update with latest values
+			existing.NewValue = newHash
+			existing.Metadata = metadata
+		} else {
+			// Create new
+			b.buffer[key] = &BufferedEvent{
+				Key:             key,
+				EventType:       "hash_mismatch_fix",
+				TargetID:        obj.ID,
+				TargetKind:      kind,
+				TargetPath:      relPath,
+				Operation:       operation,
+				Severity:        "high",
+				Metadata:        metadata,
+				Occurrences:     []time.Time{now},
+				FirstOccurrence: now,
+				LastOccurrence:  now,
+				OriginalValue:   originalHash,
+				NewValue:        newHash,
+				RecoveryMethod:  "force",
 			}
-			return nil
-		},
-	)
+		}
+		return nil
+	})
 }
 
 // findExistingAuditEvent finds an existing audit event by target_id and event_type
@@ -361,76 +362,51 @@ func (b *AuditEventBuffer) updateAuditEvent(existing map[string]any, auditPath s
 	return nil
 }
 
+func withAuditStorage(projectRoot, eventDesc string, fn func(fileStorage storage.ObjectStorageProvider)) {
+	fileStorage, cleanup, err := acquireAuditStorage(projectRoot, eventDesc)
+	defer cleanup()
+	if err != nil {
+		return
+	}
+	fn(fileStorage)
+}
+
 // createAuditEvent creates a new audit event from a buffered event using instance builder
 func (b *AuditEventBuffer) createAuditEvent(buffered *BufferedEvent) error {
-	// Get storage provider - create via StorageFactory
-	factory, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), b.projectRoot)
-	var fileStorage storage.ObjectStorageProvider
-	if factory != nil {
-		fileStorage = factory.GetStorage()
-		defer func() { _ = fileStorage.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
-	}
-	if err != nil {
-		logger := logging.GetLoggerFromProfile(b.ctx.Profile)
-		logging.Fluent(logger).Warn("Failed to create FileObjectStorage for buffered audit event, skipping creation (requires CAS routing)").
-			WithError(err).
-			Log()
-		return nil // Best effort - skip rather than create non-CAS audit event
-	}
-
-	// Emit via coordinator (async, non-blocking)
-	stdctx := pkgctx.NewSystemContext()
-	profile := b.ctx.Profile
-	if profile == emptyValue {
-		profile = systemProfileSystem
-	}
-	emitBufferedAuditEventViaCoordinator(
-		stdctx,
-		b.projectRoot,
-		fileStorage,
-		buffered,
-		profile,
-	)
-
+	withAuditStorage(b.projectRoot, "buffered audit event", func(fileStorage storage.ObjectStorageProvider) {
+		stdctx := pkgctx.NewSystemContext()
+		profile := profileOrDefault(b.ctx.Profile, systemProfileSystem)
+		emitBufferedAuditEventViaCoordinator(
+			stdctx,
+			b.projectRoot,
+			fileStorage,
+			buffered,
+			profile,
+		)
+	})
 	return nil
 }
 
 // GetBufferCount returns the number of buffered events (thread-safe)
 func (b *AuditEventBuffer) GetBufferCount() int {
 	var count int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&b.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferGetCount,
-		func() error {
-			count = len(b.buffer)
-			return nil
-		},
-	)
+	runWithAuditRLock(&b.mu, LockNameAuditEventBufferGetCount, func() error {
+		count = len(b.buffer)
+		return nil
+	})
 	return count
 }
 
 // GetBufferSummary returns a summary of buffered events (thread-safe)
 func (b *AuditEventBuffer) GetBufferSummary() map[string]int {
 	var summary map[string]int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&b.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferGetSummary,
-		func() error {
-			summary = make(map[string]int)
-			for _, buffered := range b.buffer {
-				summary[buffered.EventType] += len(buffered.Occurrences)
-			}
-			return nil
-		},
-	)
+	runWithAuditRLock(&b.mu, LockNameAuditEventBufferGetSummary, func() error {
+		summary = make(map[string]int)
+		for _, buffered := range b.buffer {
+			summary[buffered.EventType] += len(buffered.Occurrences)
+		}
+		return nil
+	})
 	return summary
 }
 
@@ -438,24 +414,16 @@ func (b *AuditEventBuffer) GetBufferSummary() map[string]int {
 // Returns the number of events flushed and any errors
 func (b *AuditEventBuffer) Flush() (int, error) {
 	var eventsToFlush []*BufferedEvent
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&b.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameAuditEventBufferFlushCopy,
-		func() error {
-			// Copy events to flush (release lock before I/O)
-			eventsToFlush = make([]*BufferedEvent, 0, len(b.buffer))
-			for _, buffered := range b.buffer {
-				eventsToFlush = append(eventsToFlush, buffered)
-			}
-			// Clear buffer after copying
-			b.buffer = make(map[string]*BufferedEvent)
-			return nil
-		},
-	)
+	runWithAuditLock(&b.mu, LockNameAuditEventBufferFlushCopy, func() error {
+		// Copy events to flush (release lock before I/O)
+		eventsToFlush = make([]*BufferedEvent, 0, len(b.buffer))
+		for _, buffered := range b.buffer {
+			eventsToFlush = append(eventsToFlush, buffered)
+		}
+		// Clear buffer after copying
+		b.buffer = make(map[string]*BufferedEvent)
+		return nil
+	})
 
 	// Process events (NO LOCK HELD during I/O)
 	var errors []error
@@ -537,42 +505,36 @@ func createHashMismatchFixAuditEvent(ctx *cli.Context, obj *parser.ParsedObject,
 		relPath = filePath
 	}
 
-	// Get storage provider - create via StorageFactory
-	fileStorage, cleanup, err := acquireAuditStorage(projectRoot, "hash mismatch fix audit event")
-	defer cleanup()
-	if err != nil {
-		return nil // Best effort - skip rather than create non-CAS audit event
-	}
-
-	// Emit via coordinator (async, non-blocking)
-	stdctx := pkgctx.NewSystemContext()
-	profile := profileOrDefault(ctx.Profile, systemProfileSystem)
-	_ = emitHashMismatchFixEventViaCoordinator(
-		stdctx,
-		projectRoot,
-		fileStorage,
-		obj.ID,
-		kind,
-		relPath,
-		originalHash,
-		newHash,
-		profile,
-	) //nolint:errcheck // Best-effort audit fan-out
+	withAuditStorage(projectRoot, "hash mismatch fix audit event", func(fileStorage storage.ObjectStorageProvider) {
+		stdctx := pkgctx.NewSystemContext()
+		profile := profileOrDefault(ctx.Profile, systemProfileSystem)
+		if emitErr := emitHashMismatchFixEventViaCoordinator(
+			stdctx,
+			projectRoot,
+			fileStorage,
+			obj.ID,
+			kind,
+			relPath,
+			originalHash,
+			newHash,
+			profile,
+		); emitErr != nil {
+			logging.LogSwallowedError(emitErr)
+		}
+	})
 
 	return nil
 }
 
 // acquireAuditStorage acquires storage.ObjectStorageProvider via StorageFactory with safe cleanup.
 func acquireAuditStorage(projectRoot, eventDesc string) (storage.ObjectStorageProvider, func(), error) {
-	factory, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+	factory, err := systemStorageFactoryProvider(pkgctx.NewSystemContext(), projectRoot)
 	var fileStorage storage.ObjectStorageProvider
 	if factory != nil {
 		fileStorage = factory.GetStorage()
 	}
 	cleanup := func() {
-		if fileStorage != nil {
-			_ = fileStorage.Shutdown(context.Background())
-		}
+		shutdownStorageProvider(fileStorage)
 	}
 	if err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -649,21 +611,6 @@ func createCacheAuditEvent(eventType, targetID, targetKind, targetPath, operatio
 			WithError(err).
 			Log()
 	}
-}
-
-// createCacheAuditEventWithBuilder creates a cache audit event using the coordination system
-// This routes cache audit events through the central event coordinator
-func createCacheAuditEventWithBuilder(projectRoot string, secCtx *pkgctx.SecurityContext, options *storage.AuditEventOptions, profile string) {
-	fileStorage, cleanup, err := acquireAuditStorage(projectRoot, "cache audit event")
-	defer cleanup()
-	if err != nil {
-		return // Best effort - skip rather than create non-CAS audit event
-	}
-
-	// Emit via coordinator (async, non-blocking)
-	stdctx := pkgctx.NewSystemContext()
-	emitCacheAuditEventViaCoordinator(stdctx, projectRoot, fileStorage, secCtx, options, profile)
-	// Coordinator emits asynchronously, always succeeds
 }
 
 // writeAuditEventWithCAS writes an audit event. When stream storage is enabled for audit_event,

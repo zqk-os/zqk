@@ -3,11 +3,13 @@ package contextevents
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -132,14 +134,14 @@ func TestMergePayloadJSON_EdgeCases(t *testing.T) {
 	for i := range oversized {
 		oversized[i] = ' '
 	}
-	out, err = MergePayloadJSON(dst, oversized)
+	_, err = MergePayloadJSON(dst, oversized)
 	if err != ErrPayloadTooLarge {
 		t.Fatalf("expected ErrPayloadTooLarge, got err=%v", err)
 	}
 
 	// 4. Malformed JSON
 	malformed := []byte(`{not valid json}`)
-	out, err = MergePayloadJSON(dst, malformed)
+	_, err = MergePayloadJSON(dst, malformed)
 	if err == nil {
 		t.Fatalf("expected error for malformed JSON, got nil")
 	}
@@ -347,7 +349,7 @@ func TestAppend_ConcurrentSafety(t *testing.T) {
 
 	for w := 0; w < numWorkers; w++ {
 		workerID := w
-		go func() {
+		goroutinelabels.NewGoroutine("contextevents_append_record_test", "append context event records concurrently").StartSimple(func() {
 			defer wg.Done()
 			for i := 0; i < iterationsPerWorker; i++ {
 				rec := &Record{
@@ -366,14 +368,14 @@ func TestAppend_ConcurrentSafety(t *testing.T) {
 					t.Errorf("worker %d iteration %d Append failed: %v", workerID, i, err)
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
 
 	// Verify all records were written as valid JSON lines
 	path := ContextEventsJSONLPath(root)
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		t.Fatalf("failed reading written file: %v", err)
 	}

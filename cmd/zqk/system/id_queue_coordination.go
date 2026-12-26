@@ -5,6 +5,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/id_generation"
 )
@@ -53,7 +54,9 @@ func emitIDQueueEventViaCoordinator(
 	}
 
 	// Emit via coordinator
-	_ = coordinator.Emit(ctx, eventCtx)
+	if err := coordinator.Emit(ctx, eventCtx); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // init wires up the ID queue manager with coordinator and shutdown coordinator

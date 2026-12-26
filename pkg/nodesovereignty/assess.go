@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -140,71 +141,69 @@ func AssessForHost(seatedRoot, explicitHost string) Report {
 		rep.CWD = filepath.Clean(cwd)
 	}
 
-	add := func(code, detail, sev string) {
-		rep.Conflicts = append(rep.Conflicts, Conflict{Code: code, Detail: detail, Severity: sev})
-		if sev == SeverityHijacked || (sev == SeverityDegraded && rep.Severity != SeverityHijacked) {
-			rep.Severity = sev
-		}
-	}
-
-	if rep.EnvRoot != "" {
-		envAbs, err := filepath.Abs(rep.EnvRoot)
-		if err == nil {
-			envAbs = filepath.Clean(envAbs)
-			rep.EnvRoot = envAbs
-			if envAbs != abs {
-				add("env_project_root_mismatch", "ZQK_PROJECT_ROOT="+envAbs+" seated="+abs, SeverityHijacked)
-			}
-		}
-	}
-
+	assessEnvRootMismatch(&rep, abs)
 	probeGlobal := shouldProbeGlobalMCP(abs)
+	assessHostMCPPins(&rep, abs, activeHost, probeGlobal)
+	assessCWDOutsideRoot(&rep, abs, probeGlobal)
+	formatReportATTN(&rep, abs)
+	return rep
+}
+
+func addReportConflict(rep *Report, code, detail, sev string) {
+	rep.Conflicts = append(rep.Conflicts, Conflict{Code: code, Detail: detail, Severity: sev})
+	if sev == SeverityHijacked || (sev == SeverityDegraded && rep.Severity != SeverityHijacked) {
+		rep.Severity = sev
+	}
+}
+
+func assessEnvRootMismatch(rep *Report, abs string) {
+	if rep.EnvRoot == "" {
+		return
+	}
+	envAbs, err := filepath.Abs(rep.EnvRoot)
+	if err != nil {
+		return
+	}
+	envAbs = filepath.Clean(envAbs)
+	rep.EnvRoot = envAbs
+	if envAbs != abs {
+		addReportConflict(rep, "env_project_root_mismatch", "ZQK_PROJECT_ROOT="+envAbs+" seated="+abs, SeverityHijacked)
+	}
+}
+
+func assessProjectMCPPin(rep *Report, abs, cfgPath, code, label string) {
+	if !fileutil.IsRegularFile(cfgPath) {
+		return
+	}
+	pin := normalizePinAbs(ReadGlobalMCPPin(cfgPath))
+	if pin == "" {
+		return
+	}
+	rep.MCPPin = pin
+	if pin != abs {
+		addReportConflict(rep, code, label+" pins "+pin+" but seated root is "+abs, SeverityHijacked)
+	}
+}
+
+func assessHostMCPPins(rep *Report, abs, activeHost string, probeGlobal bool) {
 	switch activeHost {
 	case HostClaudeCode, HostAntigravity:
 		// Active host uses project-local .mcp.json as authoritative MCP config;
 		// unrelated host global MCP pins (e.g. ~/.cursor/mcp.json) are advisory only.
-		projectMCP := filepath.Join(abs, ".mcp.json")
-		if fileutil.IsRegularFile(projectMCP) {
-			if pin := normalizePinAbs(ReadGlobalMCPPin(projectMCP)); pin != "" {
-				rep.MCPPin = pin
-				if pin != abs {
-					add("project_mcp_pin_mismatch", "project .mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
-				}
-			}
-		}
+		assessProjectMCPPin(rep, abs, filepath.Join(abs, ".mcp.json"), "project_mcp_pin_mismatch", "project .mcp.json")
 		if probeGlobal {
 			for _, gp := range detectAllGlobalMCPPins() {
 				if gp.pin != "" && gp.pin != abs {
-					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+activeHost+")", SeverityInfo)
+					addReportConflict(rep, "other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+activeHost+")", SeverityInfo)
 				}
 			}
 		}
 
 	case HostCursor:
 		// Active host is Cursor: check project .cursor/mcp.json and global ~/.cursor/mcp.json.
-		cursorWorkspace := filepath.Join(abs, ".cursor", "mcp.json")
-		if fileutil.IsRegularFile(cursorWorkspace) {
-			if pin := normalizePinAbs(ReadGlobalMCPPin(cursorWorkspace)); pin != "" {
-				rep.MCPPin = pin
-				if pin != abs {
-					add("workspace_mcp_pin_mismatch", "project .cursor/mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
-				}
-			}
-		}
+		assessProjectMCPPin(rep, abs, filepath.Join(abs, ".cursor", "mcp.json"), "workspace_mcp_pin_mismatch", "project .cursor/mcp.json")
 		if probeGlobal {
-			for _, gp := range detectAllGlobalMCPPins() {
-				if gp.pin == "" {
-					continue
-				}
-				if strings.EqualFold(gp.vendor, HostCursor) {
-					rep.MCPPin = gp.pin
-					if gp.pin != abs {
-						add("global_mcp_pin_mismatch", "global mcp.json pins "+gp.pin+" but seated root is "+abs, SeverityHijacked)
-					}
-				} else if gp.pin != abs {
-					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+HostCursor+")", SeverityInfo)
-				}
-			}
+			assessCursorGlobalPins(rep, abs)
 		}
 
 	default:
@@ -212,34 +211,55 @@ func AssessForHost(seatedRoot, explicitHost string) Report {
 			if pin := normalizePinAbs(detectGlobalMCPPin()); pin != "" {
 				rep.MCPPin = pin
 				if pin != abs {
-					add("global_mcp_pin_mismatch", "global mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
+					addReportConflict(rep, "global_mcp_pin_mismatch", "global mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
 				}
 			}
 		}
 	}
+}
 
-	if rep.CWD != "" && rep.CWD != abs && probeGlobal {
-		// cwd often is a worktree or subdir — degraded, not hijacked, unless env also diverges.
-		// Skip under Go test TempDir seated roots (cwd is the package under test).
-		if !strings.HasPrefix(rep.CWD, abs+string(os.PathSeparator)) && rep.CWD != abs {
-			sev := SeverityDegraded
-			if rep.Severity == SeverityHijacked {
-				sev = SeverityHijacked
+func assessCursorGlobalPins(rep *Report, abs string) {
+	for _, gp := range detectAllGlobalMCPPins() {
+		if gp.pin == "" {
+			continue
+		}
+		if strings.EqualFold(gp.vendor, HostCursor) {
+			rep.MCPPin = gp.pin
+			if gp.pin != abs {
+				addReportConflict(rep, "global_mcp_pin_mismatch", "global mcp.json pins "+gp.pin+" but seated root is "+abs, SeverityHijacked)
 			}
-			add("cwd_outside_seated_root", "cwd="+rep.CWD+" seated="+abs, sev)
+		} else if gp.pin != abs {
+			addReportConflict(rep, "other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+HostCursor+")", SeverityInfo)
 		}
 	}
+}
 
-	if rep.Severity != SeverityOK {
-		rep.ATTN = "ATTN NODE " + strings.ToUpper(rep.Severity) + ": seated_root=" + abs + " root_id=" + rep.RootID
-		if rep.MCPPin != "" && rep.MCPPin != abs {
-			rep.ATTN += " mcp_pin=" + rep.MCPPin
-		}
-		if rep.EnvRoot != "" && rep.EnvRoot != abs {
-			rep.ATTN += " env_root=" + rep.EnvRoot
-		}
+func assessCWDOutsideRoot(rep *Report, abs string, probeGlobal bool) {
+	if rep.CWD == "" || rep.CWD == abs || !probeGlobal {
+		return
 	}
-	return rep
+	// cwd often is a worktree or subdir — degraded, not hijacked, unless env also diverges.
+	// Skip under Go test TempDir seated roots (cwd is the package under test).
+	if !strings.HasPrefix(rep.CWD, abs+string(os.PathSeparator)) {
+		sev := SeverityDegraded
+		if rep.Severity == SeverityHijacked {
+			sev = SeverityHijacked
+		}
+		addReportConflict(rep, "cwd_outside_seated_root", "cwd="+rep.CWD+" seated="+abs, sev)
+	}
+}
+
+func formatReportATTN(rep *Report, abs string) {
+	if rep.Severity == SeverityOK {
+		return
+	}
+	rep.ATTN = "ATTN NODE " + strings.ToUpper(rep.Severity) + ": seated_root=" + abs + " root_id=" + rep.RootID
+	if rep.MCPPin != "" && rep.MCPPin != abs {
+		rep.ATTN += " mcp_pin=" + rep.MCPPin
+	}
+	if rep.EnvRoot != "" && rep.EnvRoot != abs {
+		rep.ATTN += " env_root=" + rep.EnvRoot
+	}
 }
 
 type globalHostPin struct {
@@ -261,10 +281,7 @@ func normalizePinAbs(pin string) string {
 }
 
 func detectAllGlobalMCPPins() []globalHostPin {
-	idePinAdaptersMu.RLock()
-	adapters := make([]IDEPinAdapter, len(idePinAdapters))
-	copy(adapters, idePinAdapters)
-	idePinAdaptersMu.RUnlock()
+	adapters := snapshotIDEPinAdapters()
 
 	var out []globalHostPin
 	seen := make(map[string]struct{})
@@ -411,6 +428,7 @@ func RefuseCrossRootMutate(sessionProjectRoot string) error {
 	}
 	envAbs, err := filepath.Abs(env)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	sess, err := filepath.Abs(sessionProjectRoot)

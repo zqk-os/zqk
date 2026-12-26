@@ -540,7 +540,9 @@ func TestExtended_CallbacksAndIndexWrappers(t *testing.T) {
 	// 1. In bucket
 	bkDir := filepath.Join(kindDir, "2026-09")
 	_ = fileutil.MkdirAll(bkDir, 0755)
-	cas.index.SetMapping("FILE-BK", "hash123", "2026-09")
+	if err := cas.index.SetMapping("FILE-BK", "hash123", "2026-09"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	bFile := filepath.Join(bkDir, "hash123.yaml")
 	_ = fileutil.WriteStandardFile(bFile, []byte("data"))
 	fp, err := cas.GetFilePathForID("FILE-BK")
@@ -550,7 +552,9 @@ func TestExtended_CallbacksAndIndexWrappers(t *testing.T) {
 
 	// 2. In base kindDir
 	hex64 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	cas.index.SetMapping("FILE-BASE", hex64)
+	if err := cas.index.SetMapping("FILE-BASE", hex64); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	baseF := filepath.Join(kindDir, hex64+".yaml")
 	_ = fileutil.WriteStandardFile(baseF, []byte("id: FILE-BASE\n"))
 	fp, err = cas.GetFilePathForID("FILE-BASE")
@@ -559,7 +563,9 @@ func TestExtended_CallbacksAndIndexWrappers(t *testing.T) {
 	}
 
 	// 3. Fallback date bucket in subdir without bucket key in index
-	cas.index.SetMapping("FILE-SUB", "hash789")
+	if err := cas.index.SetMapping("FILE-SUB", "hash789"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	dateDir := filepath.Join(kindDir, "2026-11-01")
 	_ = fileutil.MkdirAll(dateDir, 0755)
 	subF := filepath.Join(dateDir, "hash789.yaml")
@@ -570,7 +576,9 @@ func TestExtended_CallbacksAndIndexWrappers(t *testing.T) {
 	}
 
 	// 4. Ghost mapping (hash file does not exist)
-	cas.index.SetMapping("FILE-GHOST", "hashGhost")
+	if err := cas.index.SetMapping("FILE-GHOST", "hashGhost"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	_, err = cas.GetFilePathForID("FILE-GHOST")
 	if err == nil {
 		t.Errorf("expected error for ghost mapping")

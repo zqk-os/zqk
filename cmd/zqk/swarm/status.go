@@ -65,7 +65,7 @@ func BuildSwarmStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec
 		objects.FieldKeyStatus: objects.ObjectStatusActive,
 	})
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Debug("swarm status: priority_plan count").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Debug("swarm status: priority_plan count").WithError(err).Log()
 		activePlans = -1
 	}
 
@@ -141,7 +141,7 @@ func summarizeSwarmUsage(sp storage.ObjectStorageProvider) pkgswarm.UsageSummary
 	}
 	records, err := pkgswarm.ReadUsageLedger(fs.GetProjectRoot(), pkgswarm.UsageFilter{})
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Debug("swarm status: read LLM usage ledger").WithError(err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Debug("swarm status: read LLM usage ledger").WithError(err).Log()
 		return pkgswarm.SummarizeUsageWithLimit(nil, 0)
 	}
 	return pkgswarm.SummarizeUsageWithLimit(records, 0)
@@ -151,13 +151,13 @@ func countByStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec *p
 	if sp == nil {
 		return nil, 0, errfmt.Errorf("storage provider is nil")
 	}
-	res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+	res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    kind,
 		GroupBy: objects.FieldKeyStatus,
 		Limit:   0,
 	})
 	if err != nil {
-		res, err = sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: kind, Limit: 0})
+		res, err = sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{Kind: kind, Limit: 0})
 		if err != nil {
 			return nil, 0, err
 		}
@@ -207,7 +207,7 @@ func summarizePersonaSkillBound(ctx context.Context, sp storage.ObjectStoragePro
 		out["error"] = "storage_nil"
 		return out
 	}
-	res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPersona, Limit: 0})
+	res, err := sp.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindPersona, Limit: 0})
 	if err != nil || res == nil {
 		out["error"] = "list_failed"
 		return out

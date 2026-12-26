@@ -9,9 +9,9 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -31,7 +31,7 @@ func NewRemindersCmd() *cobra.Command {
 		AddExample("Show only CLI reminders", "%s system reminders --type cli").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRemindersCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("reminders").WithShort("Show active reminders and notifications").Build(), &cobra.Command{
 		Use: "reminders",
 	})
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
@@ -57,7 +57,11 @@ func showReminders(ctx *cli.Context, cmd *cobra.Command) error {
 		return errfmt.Errorf("project root not found")
 	}
 
-	reminderType, _ := cmd.Flags().GetString("type")
+	var flags clipkg.FlagBag
+	reminderType := flags.String(cmd, "type")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	hasReminders := false
 	var b strings.Builder
 
@@ -69,13 +73,13 @@ func showReminders(ctx *cli.Context, cmd *cobra.Command) error {
 			b.WriteString("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 
 			if content, err := fileutil.ReadFile(flagFile); err == nil {
-				_, _ = b.Write(content)
+				wave7WriteReminderBytes(&b, content)
 				b.WriteByte('\n')
 			}
 
 			modTime := info.ModTime()
 			age := time.Since(modTime)
-			_, _ = fmt.Fprintf(&b, "\n⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatReminderDuration(age))
+			wave7WriteReminderStringf(&b, "\n⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatReminderDuration(age))
 			b.WriteString("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 			b.WriteString("\n")
 		}
@@ -115,17 +119,29 @@ func checkCLIReminder(cmd *cobra.Command, projectRoot string) bool {
 		b.WriteString("🚨 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 
 		if content, err := fileutil.ReadFile(flagFile); err == nil {
-			_, _ = b.Write(content)
+			wave7WriteReminderBytes(&b, content)
 			b.WriteByte('\n')
 		}
 
 		modTime := info.ModTime()
 		age := time.Since(modTime)
-		_, _ = fmt.Fprintf(&b, "⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatDuration(age))
+		wave7WriteReminderStringf(&b, "⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatDuration(age))
 		b.WriteString("🚨 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 		b.WriteString("\n")
-		_ = cli.WriteOutput(cmd, []byte(b.String()))
+		logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(b.String())))
 		return true
 	}
 	return false
+}
+
+func wave7WriteReminderBytes(b *strings.Builder, content []byte) {
+	if _, err := b.Write(content); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func wave7WriteReminderStringf(b *strings.Builder, format string, args ...any) {
+	if _, err := fmt.Fprintf(b, format, args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

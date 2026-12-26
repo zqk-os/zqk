@@ -3,6 +3,7 @@ package scheduler
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 
 	"gopkg.in/yaml.v3"
 
@@ -386,7 +388,9 @@ func (r *JobStateRegistry) RegisterExecutionWithLease(jobID, executionID string,
 		if err := fileutil.MkdirAll(r.stateDir, paths.DirPerm755); err != nil {
 			return errfmt.Newf("create state dir").Wrap(err)
 		}
-		_ = r.writeStateHintsFile() // best-effort
+		if hintsErr := r.writeStateHintsFile(); hintsErr != nil {
+			logging.LogSwallowedError(hintsErr)
+		}
 		if err := r.writeStateAtomically(state); err != nil {
 			return err
 		}
@@ -410,7 +414,7 @@ func (r *JobStateRegistry) Summarize(staleAfter time.Duration) (*JobStateSummary
 		StaleThresholdSec: int(staleAfter.Seconds()),
 	}
 	now := time.Now().UTC()
-	_ = r.forEachStateYAML(func(path string) error {
+	if err := r.forEachStateYAML(func(path string) error {
 		st, ok := r.readCachedJobExecutionStateFile(path)
 		if !ok {
 			return nil
@@ -421,7 +425,9 @@ func (r *JobStateRegistry) Summarize(staleAfter time.Duration) (*JobStateSummary
 			out.StaleInProgress++
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return out, nil
 }
@@ -590,7 +596,7 @@ func (r *JobStateRegistry) MigrateLegacyFlatStateFilesBestEffort() (moved int, e
 			continue
 		}
 		if st2, ok2 := r.readCachedJobExecutionStateFile(dest); ok2 && st2.JobID == st.JobID && st2.ExecutionID == st.ExecutionID {
-			_ = fileutil.Remove(flatPath)
+			removeBestEffort(flatPath)
 			r.evictCachedFileState(flatPath)
 			moved++
 			continue
@@ -599,7 +605,7 @@ func (r *JobStateRegistry) MigrateLegacyFlatStateFilesBestEffort() (moved int, e
 			// Cross-volume or other rename failure: copy then remove source.
 			if b, readErr := fileutil.ReadFile(flatPath); readErr == nil {
 				if err2 := fileutil.WriteFile(dest, b, paths.FilePerm600); err2 == nil {
-					_ = fileutil.Remove(flatPath)
+					removeBestEffort(flatPath)
 					r.evictCachedFileState(flatPath)
 					moved++
 				}
@@ -656,7 +662,7 @@ func (r *JobStateRegistry) MigrateUnbucketedJobStateDirsBestEffort() (moved int,
 				from := filepath.Join(src, se.Name())
 				to := filepath.Join(dst, se.Name())
 				if _, eerr := fileutil.Stat(to); eerr == nil {
-					_ = fileutil.Remove(from)
+					removeBestEffort(from)
 					moved++
 					continue
 				}
@@ -666,14 +672,14 @@ func (r *JobStateRegistry) MigrateUnbucketedJobStateDirsBestEffort() (moved int,
 						continue
 					}
 					if werr := fileutil.WriteFile(to, bb, paths.FilePerm600); werr == nil {
-						_ = fileutil.Remove(from)
+						removeBestEffort(from)
 						moved++
 					}
 					continue
 				}
 				moved++
 			}
-			_ = fileutil.Remove(src)
+			removeBestEffort(src)
 			continue
 		}
 		if err := fileutil.Rename(src, dst); err != nil {
@@ -698,10 +704,10 @@ func (r *JobStateRegistry) MigrateUnbucketedJobStateDirsBestEffort() (moved int,
 				if werr := fileutil.WriteFile(to, bb, paths.FilePerm600); werr != nil {
 					continue
 				}
-				_ = fileutil.Remove(from)
+				removeBestEffort(from)
 				moved++
 			}
-			_ = fileutil.Remove(src)
+			removeBestEffort(src)
 			continue
 		}
 		moved++
@@ -885,7 +891,7 @@ func (r *JobStateRegistry) ListInProgress() ([]*JobExecutionState, error) {
 	defer r.mu.RUnlock()
 
 	var out []*JobExecutionState
-	_ = r.forEachStateYAML(func(path string) error {
+	if err := r.forEachStateYAML(func(path string) error {
 		st, ok := r.readCachedJobExecutionStateFile(path)
 		if !ok {
 			return nil
@@ -894,7 +900,9 @@ func (r *JobStateRegistry) ListInProgress() ([]*JobExecutionState, error) {
 			out = append(out, st)
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return out, nil
 }
 
@@ -962,7 +970,9 @@ func (r *JobStateRegistry) CompleteExecution(jobID, executionID, result string) 
 		}
 
 		// Hot path: only scan this job's directory (O(executions for this job)), never the whole tree.
-		_ = r.cleanupCompletedInDirBestEffort(filepath.Dir(targetPath))
+		if err := r.cleanupCompletedInDirBestEffort(filepath.Dir(targetPath)); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		// Cold path: occasional full-tree retention, async + single-flight + rate-limited.
 		r.scheduleFullRetentionCleanup()
 		return nil
@@ -1069,12 +1079,23 @@ func (r *JobStateRegistry) writeStateToPathAtomically(targetPath string, state *
 	if err != nil {
 		return errfmt.Newf("encode job state").Wrap(err)
 	}
-	tmp := filepath.Join(filepath.Dir(targetPath), fmt.Sprintf(".tmp-%d-%s", time.Now().UnixNano(), filepath.Base(targetPath)))
+	targetDir := filepath.Dir(targetPath)
+	tmp := filepath.Join(targetDir, fmt.Sprintf(".tmp-%d-%s", time.Now().UnixNano(), filepath.Base(targetPath)))
 	if err := fileutil.WriteFile(tmp, b, paths.FilePerm600); err != nil {
-		return errfmt.Newf("write temp job state").Wrap(err)
+		if !errors.Is(err, fileutil.ErrNotExist) && !fileutil.IsNotExist(err) {
+			return errfmt.Newf("write temp job state").Wrap(err)
+		}
+		if mkErr := fileutil.MkdirAll(targetDir, paths.DirPerm755); mkErr != nil {
+			return errfmt.Newf("recreate job state dir").Wrap(mkErr)
+		}
+		if retryErr := fileutil.WriteFile(tmp, b, paths.FilePerm600); retryErr != nil {
+			return errfmt.Newf("write temp job state").Wrap(retryErr)
+		}
 	}
 	if err := fileutil.Rename(tmp, targetPath); err != nil {
-		_ = fileutil.Remove(tmp)
+		if rmErr := fileutil.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fileutil.ErrNotExist) && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 		return errfmt.Newf("rename job state").Wrap(err)
 	}
 	if fi, err := fileutil.Stat(targetPath); err == nil {
@@ -1123,7 +1144,9 @@ func (r *JobStateRegistry) scheduleFullRetentionCleanup() {
 				r.lastFullCleanupAt = time.Now()
 				r.cleanupMu.Unlock()
 			}()
-			_ = r.cleanupCompletedBestEffort()
+			if err := r.cleanupCompletedBestEffort(); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}()
 	})
 }
@@ -1144,6 +1167,7 @@ func (r *JobStateRegistry) cleanupCompletedInDirBestEffort(jobDir string) error 
 	}
 	entries, err := fileutil.ReadDir(jobDir)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	cutoff := time.Now().UTC().Add(-r.retention)
@@ -1215,7 +1239,9 @@ func (r *JobStateRegistry) recordStateRetentionCleanup(stats stateRetentionClean
 		WithField("removed_empty_dirs", stats.RemovedEmptyDirs).
 		WithField("remove_errors", stats.RemoveErrors).
 		WithTags("scheduler", "infrastructure", "state_retention")
-	_ = rec.Record("scheduler_job_state_retention_cleanup", builder)
+	if err := rec.Record("scheduler_job_state_retention_cleanup", builder); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (r *JobStateRegistry) stateFilePathForJobExecution(jobID, executionID string) string {
@@ -1328,6 +1354,35 @@ func (r *JobStateRegistry) lockPathForExecutionID(executionID string) string {
 	return filepath.Join(r.locksDir, name)
 }
 
+type fileLocker interface {
+	Unlock() error
+	Close() error
+}
+
+func removeBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil && !errors.Is(err, fileutil.ErrNotExist) && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func closeLockBestEffort(fl fileLocker) {
+	if fl == nil {
+		return
+	}
+	if err := fl.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func unlockLockBestEffort(fl fileLocker) {
+	if fl == nil {
+		return
+	}
+	if err := fl.Unlock(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // withFileLock is a small internal helper for atomic state updates.
 func withFileLock(lockPath string, timeout time.Duration, fn func() error) error {
 	if err := fileutil.MkdirAll(filepath.Dir(lockPath), paths.DirPerm755); err != nil {
@@ -1338,17 +1393,17 @@ func withFileLock(lockPath string, timeout time.Duration, fn func() error) error
 	if err != nil {
 		return errfmt.Newf("new file lock").Wrap(err)
 	}
-	defer func() { _ = fl.Close() }()
+	defer closeLockBestEffort(fl)
 
 	if err := fl.LockWithTimeout(timeout); err != nil {
-		_ = fl.Close()
+		closeLockBestEffort(fl)
 		return errfmt.Newf("lock with timeout").Wrap(err)
 	}
 	defer func() {
 		// Remove lock file while still holding the exclusive flock so completed
 		// state updates do not leave stale lock files behind (#1316).
-		_ = fileutil.Remove(lockPath)
-		_ = fl.Unlock()
+		removeBestEffort(lockPath)
+		unlockLockBestEffort(fl)
 	}()
 
 	return fn()
@@ -1392,12 +1447,12 @@ func (r *JobStateRegistry) CleanStaleLocks(staleAge time.Duration) (int, error) 
 			acquired, err := fl.TryLock()
 			if err == nil && acquired {
 				// We hold the lock exclusively. Safe to delete.
-				_ = fileutil.Remove(path)
-				_ = fl.Unlock()
-				_ = fl.Close()
+				removeBestEffort(path)
+				unlockLockBestEffort(fl)
+				closeLockBestEffort(fl)
 				cleaned++
 			} else if fl != nil {
-				_ = fl.Close()
+				closeLockBestEffort(fl)
 			}
 		}
 	}

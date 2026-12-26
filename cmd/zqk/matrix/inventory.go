@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -50,13 +49,19 @@ func runMatrixInventory(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	duplicatesOnly, _ := cmd.Flags().GetBool("duplicates-only")
-	showAll, _ := cmd.Flags().GetBool("all")
+	var flags clipkg.FlagBag
+	duplicatesOnly := flags.Bool(cmd, "duplicates-only")
+	showAll := flags.Bool(cmd, "all")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if showAll {
 		duplicatesOnly = false
 	}
-	isJSON, _ := cmd.Flags().GetBool("json")
-	formatVal, _ := cmd.Flags().GetString("format")
+	formatNorm, err := resolveMatrixOutputFormat(cmd)
+	if err != nil {
+		return err
+	}
 
 	invPath := filepath.Join(projectRoot, paths.ProjectDataDir, "literal_inventory.json")
 	inv, err := matrix.NewLiteralInventory(invPath)
@@ -71,10 +76,6 @@ func runMatrixInventory(cmd *cobra.Command, _ []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
-	if isJSON {
-		formatNorm = "json"
-	}
 
 	if formatNorm == "json" || formatNorm == "yaml" || formatNorm == "yml" {
 		payload := matrixInventoryOutput{

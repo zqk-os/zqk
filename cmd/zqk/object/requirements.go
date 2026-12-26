@@ -12,10 +12,12 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/brand"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/kernelcas/compose"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/shovelready"
@@ -84,7 +86,11 @@ func runRequirements(cmd *cobra.Command, args []string) error {
 			return cli.Guard(cmd).Err(err).Return()
 		}
 
-		toFlag, _ := cmd.Flags().GetString("to")
+		var flags clipkg.FlagBag
+		toFlag := flags.String(cmd, "to")
+		if err := flags.Err(); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 		report, err := evaluateObjectRequirements(ctx, secCtx, proc, env, target, toFlag)
 		if err != nil {
 			return cli.Guard(cmd).Err(err).Return()
@@ -208,7 +214,7 @@ func buildForwardProbeOrder(target *loadedLifecycleTarget) []string {
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) {
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) {
 				continue
 			}
 			probeOrder = append(probeOrder, swp.value)
@@ -289,7 +295,10 @@ func evaluateLifecycleTargetRequirements(
 		return acc.items()
 	}
 
-	directValid, _ := env.lifecycleLoader.IsValidTransition(target.kind, target.currentStatus, destStatus)
+	directValid, validErr := env.lifecycleLoader.IsValidTransition(target.kind, target.currentStatus, destStatus)
+	if validErr != nil {
+		logging.LogSwallowedError(validErr)
+	}
 	if directValid {
 		directMissing := validateCandidateForTransition(ctx, secCtx, proc, env, target, spec, target.currentStatus, destStatus)
 		for _, item := range directMissing {
@@ -623,7 +632,8 @@ func validateCandidatePreconditionsOnly(
 ) []MissingRequirement {
 	candidateObj := buildCandidateForRequirements(secCtx, target, fromStatus, destStatus)
 	valOptions := buildValidationOptionsForRequirements(ctx, secCtx, proc, fromStatus)
-	errs, _ := env.validator.ValidateLifecycleState(ctx, target.kind, destStatus, fromStatus, candidateObj, valOptions)
+	errs, warnings := env.validator.ValidateLifecycleState(ctx, target.kind, destStatus, fromStatus, candidateObj, valOptions)
+	_ = warnings
 
 	// Also evaluate composed integrity guards for intermediate hops (e.g. originated -> planned
 	// on the path to complete) so gates like goal_refs/requirement_refs, priority_plan_ref,

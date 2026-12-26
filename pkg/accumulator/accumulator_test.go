@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -155,33 +156,44 @@ func TestAccumulator_BuilderAndEngineConfig(t *testing.T) {
 	}
 }
 
-// TestAccumulator_AtomicPersistenceAndHotPathSLA satisfies CRIT-1789551839272714000-27a0ccc0.
-func TestAccumulator_AtomicPersistenceAndHotPathSLA(t *testing.T) {
+func newSampleTestEngine(t *testing.T, name string, setup func(*MockAccumulator, *AccumulatorBuilder[SamplePayload])) *Engine[SamplePayload] {
+	t.Helper()
 	tmpDir := t.TempDir()
-	acc := NewMockAccumulator("latency_test")
-	acc.itemStatuses["ITEM-1"] = objects.ObjectStatusActive
-	acc.itemStatuses["ITEM-2"] = objects.ObjectStatusActive
-
-	engine, err := NewBuilder[SamplePayload](acc).
-		WithProjectRoot(tmpDir).
-		Build()
+	acc := NewMockAccumulator(name)
+	builder := NewBuilder[SamplePayload](acc).WithProjectRoot(tmpDir)
+	if setup != nil {
+		setup(acc, builder)
+	}
+	engine, err := builder.Build()
 	if err != nil {
 		t.Fatalf("build engine: %v", err)
 	}
+	return engine
+}
 
-	// 1. Atomic Save
+func mustSaveSampleLiteFile(t *testing.T, engine *Engine[SamplePayload]) {
+	t.Helper()
 	if err := engine.SaveToLiteFile(); err != nil {
 		t.Fatalf("SaveToLiteFile failed: %v", err)
 	}
+}
+
+// TestAccumulator_AtomicPersistenceAndHotPathSLA satisfies CRIT-1789551839272714000-27a0ccc0.
+func TestAccumulator_AtomicPersistenceAndHotPathSLA(t *testing.T) {
+	engine := newSampleTestEngine(t, "latency_test", func(acc *MockAccumulator, _ *AccumulatorBuilder[SamplePayload]) {
+		acc.itemStatuses["ITEM-1"] = objects.ObjectStatusActive
+		acc.itemStatuses["ITEM-2"] = objects.ObjectStatusActive
+	})
+
+	// 1. Atomic Save
+	mustSaveSampleLiteFile(t, engine)
 
 	// 2. Hot-path read SLA verification (< 5ms)
-	ctx := context.Background()
 	sp := &MockStorageProvider{}
-
 	start := time.Now()
 	iterations := 100
 	for i := 0; i < iterations; i++ {
-		envelope, err := engine.GetOrRecoverPayload(ctx, sp)
+		envelope, err := engine.GetOrRecoverPayload(context.Background(), sp)
 		if err != nil {
 			t.Fatalf("GetOrRecoverPayload error: %v", err)
 		}
@@ -203,15 +215,7 @@ func TestAccumulator_AtomicPersistenceAndHotPathSLA(t *testing.T) {
 
 // TestAccumulator_ColdBootAsyncRecovery satisfies CRIT-1789551842110690000-ee7b440f.
 func TestAccumulator_ColdBootAsyncRecovery(t *testing.T) {
-	tmpDir := t.TempDir()
-	acc := NewMockAccumulator("cold_boot_test")
-
-	engine, err := NewBuilder[SamplePayload](acc).
-		WithProjectRoot(tmpDir).
-		Build()
-	if err != nil {
-		t.Fatalf("build engine: %v", err)
-	}
+	engine := newSampleTestEngine(t, "cold_boot_test", nil)
 
 	ctx := context.Background()
 	sp := &MockStorageProvider{}
@@ -233,16 +237,15 @@ func TestAccumulator_ColdBootAsyncRecovery(t *testing.T) {
 	}
 
 	// Wait for async background rebuild to finish
-	deadline := time.Now().Add(3 * time.Second)
 	var recovered *Envelope[SamplePayload]
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 3*time.Second, 20*time.Millisecond, func() bool {
 		env, err := engine.GetOrRecoverPayload(ctx, sp)
 		if err == nil && !env.Stale && !env.Recovering {
 			recovered = env
-			break
+			return true
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 
 	if recovered == nil {
 		t.Fatal("timed out waiting for asynchronous recovery to populate fresh projection")
@@ -254,25 +257,23 @@ func TestAccumulator_ColdBootAsyncRecovery(t *testing.T) {
 
 // TestAccumulator_StalenessCircuitBreaker verifies non-blocking async recovery when stale.
 func TestAccumulator_StalenessCircuitBreaker(t *testing.T) {
-	tmpDir := t.TempDir()
-	acc := NewMockAccumulator("staleness_test")
-	acc.itemStatuses["INIT-1"] = objects.ObjectStatusActive
-
-	engine, err := NewBuilder[SamplePayload](acc).
-		WithProjectRoot(tmpDir).
-		WithStalenessTolerance(100 * time.Millisecond).
-		Build()
-	if err != nil {
-		t.Fatalf("build engine: %v", err)
-	}
+	engine := newSampleTestEngine(t, "staleness_test", func(acc *MockAccumulator, b *AccumulatorBuilder[SamplePayload]) {
+		acc.itemStatuses["INIT-1"] = objects.ObjectStatusActive
+		b.WithStalenessTolerance(100 * time.Millisecond)
+	})
 
 	// Persist initial state
-	if err := engine.SaveToLiteFile(); err != nil {
-		t.Fatalf("save initial lite file: %v", err)
-	}
+	mustSaveSampleLiteFile(t, engine)
 
-	// Sleep past staleness tolerance
-	time.Sleep(150 * time.Millisecond)
+	// Backdate persisted envelope watermark past staleness tolerance deterministically.
+	savedEnv, err := engine.LoadFromLiteFile()
+	if err != nil {
+		t.Fatalf("load initial lite file: %v", err)
+	}
+	savedEnv.MaterializedAt = time.Now().UTC().Add(-time.Second)
+	if err := engine.writeEnvelope(savedEnv); err != nil {
+		t.Fatalf("backdate lite file: %v", err)
+	}
 
 	ctx := context.Background()
 	sp := &MockStorageProvider{}
@@ -295,16 +296,15 @@ func TestAccumulator_StalenessCircuitBreaker(t *testing.T) {
 	}
 
 	// Wait for background recovery to complete
-	deadline := time.Now().Add(3 * time.Second)
 	var freshEnv *Envelope[SamplePayload]
-	for time.Now().Before(deadline) {
+	testkit.Eventually(t, 3*time.Second, 20*time.Millisecond, func() bool {
 		env, err := engine.GetOrRecoverPayload(ctx, sp)
 		if err == nil && !env.Stale {
 			freshEnv = env
-			break
+			return true
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 
 	if freshEnv == nil {
 		t.Fatal("async reconciler failed to refresh stale projection")
@@ -313,19 +313,13 @@ func TestAccumulator_StalenessCircuitBreaker(t *testing.T) {
 
 // TestAccumulator_DebounceConcurrency verifies that only one background rebuild runs.
 func TestAccumulator_DebounceConcurrency(t *testing.T) {
-	tmpDir := t.TempDir()
-	acc := NewMockAccumulator("debounce_test")
 	blockCh := make(chan struct{})
 	var closeOnce sync.Once
-	acc.scanBlockCh = blockCh
 	defer closeOnce.Do(func() { close(blockCh) })
 
-	engine, err := NewBuilder[SamplePayload](acc).
-		WithProjectRoot(tmpDir).
-		Build()
-	if err != nil {
-		t.Fatalf("build engine: %v", err)
-	}
+	engine := newSampleTestEngine(t, "debounce_test", func(acc *MockAccumulator, _ *AccumulatorBuilder[SamplePayload]) {
+		acc.scanBlockCh = blockCh
+	})
 
 	sp := &MockStorageProvider{}
 	first := engine.TriggerAsyncRebuild(sp)
@@ -374,7 +368,13 @@ func TestAccumulator_WALSubscription(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(func() {
+		cancel()
+		engine.WaitBackgroundWALSubscribers()
+		if closeErr := lifecycle.CloseLifecycleWAL(tmpDir); closeErr != nil {
+			t.Errorf("CloseLifecycleWAL(%s): %v", tmpDir, closeErr)
+		}
+	})
 
 	updateCh := make(chan struct{}, 10)
 	engine.StartBackgroundWALSubscriber(ctx, updateCh)

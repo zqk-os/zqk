@@ -8,16 +8,19 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -368,7 +371,7 @@ func seedMultiCommandMetrics(t *testing.T, testRoot string) {
 		if i == 8 {
 			sep = ""
 		}
-		b.WriteString(fmt.Sprintf(`"cmd%d":{"command":"zqk state cmd%d","normalized_cmd":"zqk state cmd%d","invocation_count":%d,"success_count":%d,"failure_count":1,"avg_duration":50000000,"last_seen":"2026-10-20T12:00:00Z"}%s`, i, i, i, i*10, i*10-1, sep))
+		fmt.Fprintf(&b, `"cmd%d":{"command":"zqk state cmd%d","normalized_cmd":"zqk state cmd%d","invocation_count":%d,"success_count":%d,"failure_count":1,"avg_duration":50000000,"last_seen":"2026-10-20T12:00:00Z"}%s`, i, i, i, i*10, i*10-1, sep)
 	}
 	b.WriteString(`}}`)
 	if err := fileutil.WriteFile(filepath.Join(metricsDir, "command_metrics.json"), []byte(b.String()), paths.FilePerm644); err != nil {
@@ -424,6 +427,23 @@ func TestFormatTSDBTelemetryText_StatusAndTruncation(t *testing.T) {
 	assert.Contains(t, outCrit, "--:--:--")
 }
 
+type syncStateBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncStateBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncStateBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 	testRoot := setupStateIsolatedProject(t)
 	sDir := filepath.Join(testRoot, paths.ProjectDataDir, paths.StreamsDir, "change_journal_entry")
@@ -431,7 +451,7 @@ func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 		t.Fatalf("mkdir stream failed: %v", err)
 	}
 
-	buf := new(bytes.Buffer)
+	buf := &syncStateBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := newStreamCmd()
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(ctx, buf))
@@ -441,14 +461,18 @@ func TestStreamJournalMutations_LiveEventDebounce(t *testing.T) {
 		doneCh <- StreamJournalMutations(cmd, testRoot, true, 10, "text", false)
 	})
 
-	time.Sleep(80 * time.Millisecond)
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, func() bool {
+		return strings.Contains(buf.String(), "Streaming Kernel State Seismograph")
+	})
 	newFile := filepath.Join(sDir, "dynamic_entry.json")
 	entry := `{"id":"MUT-DYN-01","change_type":"create","object_ref":"BLI-DYN","created_at":1700000010}` + "\n"
 	if err := fileutil.WriteFile(newFile, []byte(entry), paths.FilePerm644); err != nil {
 		t.Fatalf("write dynamic stream file failed: %v", err)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	testkit.Eventually(t, 3*time.Second, 10*time.Millisecond, func() bool {
+		return strings.Contains(buf.String(), "MUT-DYN-01")
+	})
 	cancel()
 
 	select {
@@ -499,4 +523,29 @@ func TestReadCommandMetricsStats_InvalidJSON(t *testing.T) {
 	telem := &TSDBTelemetry{}
 	readCommandMetricsStats(testRoot, telem)
 	assert.Empty(t, telem.TopCommands)
+}
+
+func TestReadCommandMetricsStats_DeltaLogOnly(t *testing.T) {
+	testRoot := setupStateIsolatedProject(t)
+	metricsPath := filepath.Join(testRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	store, err := clipkg.NewFileMetricsStore(metricsPath)
+	require.NoError(t, err)
+	require.NoError(t, store.RecordCommandExecution(&clipkg.CommandMetric{
+		Command:       "zqk state journal",
+		NormalizedCmd: "zqk state journal",
+		Duration:      25 * time.Millisecond,
+		Timestamp:     time.Now().UTC(),
+		Success:       true,
+	}))
+	store.WaitForFlushes()
+
+	require.False(t, fileutil.Exists(metricsPath), "expected delta-only store before compaction threshold")
+	require.True(t, fileutil.Exists(clipkg.MetricsDeltaLogPath(metricsPath)), "expected delta log file to exist")
+
+	telem := &TSDBTelemetry{}
+	readCommandMetricsStats(testRoot, telem)
+	require.Len(t, telem.TopCommands, 1)
+	assert.Equal(t, "zqk state journal", telem.TopCommands[0].Command)
+	assert.Equal(t, 1, telem.TopCommands[0].Invocations)
+	assert.Equal(t, 1, telem.TopCommands[0].Successes)
 }

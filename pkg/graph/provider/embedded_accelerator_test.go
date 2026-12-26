@@ -22,11 +22,12 @@ func TestCRIT_1789333118970585000_a2d88dd2(t *testing.T) {
 	const totalNodes = 500
 	for i := 0; i < totalNodes; i++ {
 		label := "UnrelatedKind"
-		if i%5 == 0 {
+		switch i % 5 {
+		case 0:
 			label = "BacklogItem"
-		} else if i%5 == 1 {
+		case 1:
 			label = "Requirement"
-		} else if i%5 == 2 {
+		case 2:
 			label = "Criteria"
 		}
 		node := &provider.Node{

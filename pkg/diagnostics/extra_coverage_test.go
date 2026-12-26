@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -31,8 +32,14 @@ func TestCaptureDiagnostics_Success(t *testing.T) {
 	}
 
 	// Capture again with threshold set to 1 to exercise the skip threshold path
-	zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Set("1")
-	defer zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Unset()
+	if err := zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Set("1"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	defer func() {
+		if err := zqkenv.DiagnosticsThreadStackSkipMinGoroutines().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := CaptureDiagnostics(dir, "test_prefix"); err != nil {
 		t.Fatalf("CaptureDiagnostics with skip threshold failed: %v", err)
@@ -40,7 +47,7 @@ func TestCaptureDiagnostics_Success(t *testing.T) {
 
 	// Capture with an invalid directory path (e.g. using a file as dir)
 	filePathAsDir := filepath.Join(dir, "file_blocking_dir")
-	_ = fileutil.WriteFile(filePathAsDir, []byte("blocker"), paths.FilePerm644)
+	require.NoError(t, fileutil.WriteFile(filePathAsDir, []byte("blocker"), paths.FilePerm644))
 	if err := CaptureDiagnostics(filePathAsDir, "test_prefix"); err == nil {
 		t.Fatal("expected error when outputDir is a file")
 	}
@@ -161,12 +168,17 @@ func TestStartPprofServerIfEnabled(t *testing.T) {
 
 	StartPprofServerIfEnabled()
 
-	// Verify server endpoint is reachable
-	time.Sleep(100 * time.Millisecond)
-	resp, err := http.Get("http://localhost:39281/debug/pprof/")
-	if err == nil {
-		resp.Body.Close()
-	}
+	// Verify server endpoint becomes reachable deterministically
+	require.Eventually(t, func() bool {
+		resp, err := http.Get("http://localhost:39281/debug/pprof/")
+		if err != nil {
+			return false
+		}
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close pprof response body: %v", closeErr)
+		}
+		return resp.StatusCode == http.StatusOK
+	}, 2*time.Second, 10*time.Millisecond, "pprof endpoint did not become reachable")
 }
 
 func TestStartCPUProfileOnSIGUSR2(t *testing.T) {
@@ -192,7 +204,7 @@ func TestStartCPUProfileOnSIGUSR2(t *testing.T) {
 	// Test error paths in runCPUProfileDump
 	// 1. mkdir failure (dir is an existing file)
 	blockerFile := filepath.Join(dir, "mkdir_blocker")
-	_ = fileutil.WriteFile(blockerFile, []byte("x"), paths.FilePerm644)
+	require.NoError(t, fileutil.WriteFile(blockerFile, []byte("x"), paths.FilePerm644))
 	cpuProfileDirMu.Lock()
 	cpuProfileDir = filepath.Join(blockerFile, "sub")
 	cpuProfileDirMu.Unlock()
@@ -200,7 +212,7 @@ func TestStartCPUProfileOnSIGUSR2(t *testing.T) {
 
 	// 2. create failure (directory is not writable or is a file)
 	blockerFile2 := filepath.Join(dir, "create_blocker")
-	_ = fileutil.WriteFile(blockerFile2, []byte("x"), paths.FilePerm644)
+	require.NoError(t, fileutil.WriteFile(blockerFile2, []byte("x"), paths.FilePerm644))
 	cpuProfileDirMu.Lock()
 	cpuProfileDir = blockerFile2
 	cpuProfileDirMu.Unlock()
@@ -223,16 +235,14 @@ func TestSetupSignalHandler(t *testing.T) {
 	SetupSignalHandler(ctx, dir, "test_prefix")
 
 	// Trigger SIGUSR1 to test handler
-	_ = syscall.Kill(os.Getpid(), syscall.SIGUSR1)
+	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGUSR1))
 
 	// Wait up to 3 seconds for the capture goroutine to write files
 	targetDir := filepath.Join(dir, paths.ProjectDataDir, diagnosticsSubdir, "test_prefix")
-	for i := 0; i < 30; i++ {
-		if entries, err := fileutil.ReadDir(targetDir); err == nil && len(entries) >= 4 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		entries, err := fileutil.ReadDir(targetDir)
+		return err == nil && len(entries) >= 4
+	}, 3*time.Second, 10*time.Millisecond, "expected diagnostics files to be written on SIGUSR1")
 }
 
 func TestPruneDiagnosticsCaptures_Edges(t *testing.T) {
@@ -246,11 +256,12 @@ func TestPruneDiagnosticsCaptures_Edges(t *testing.T) {
 	for i := 1; i <= 15; i++ {
 		ts := fmt.Sprintf("20260901-1200%02d", i)
 		name := fmt.Sprintf("%s_%s_goroutines.txt", prefix, ts)
-		_ = fileutil.WriteFile(filepath.Join(dir, name), []byte("test"), paths.FilePerm644)
+		require.NoError(t, fileutil.WriteFile(filepath.Join(dir, name), []byte("test"), paths.FilePerm644))
 	}
 
 	pruneDiagnosticsCaptures(dir, prefix)
-	remaining, _ := fileutil.ReadDir(dir)
+	remaining, err := fileutil.ReadDir(dir)
+	require.NoError(t, err)
 	if len(remaining) > diagnosticsRetentionMaxCaptureSets {
 		t.Fatalf("expected at most %d sets, got %d", diagnosticsRetentionMaxCaptureSets, len(remaining))
 	}

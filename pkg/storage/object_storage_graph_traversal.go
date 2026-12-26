@@ -38,7 +38,7 @@ func (g *GraphObjectStorage) Exists(ctx context.Context, secCtx *pkgctx.Security
 	node, err := g.conn.GetNode(ctx, id, []string{label, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Exists GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Exists GetNode", err).Log()
 		}
 		// If error is "not found", return false
 		gerr := &provider.GraphError{}
@@ -113,7 +113,7 @@ func (g *GraphObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityC
 	queryResult, err := g.conn.ExecuteQuery(ctx, cypherQuery)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Count ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Count ExecuteQuery", err).Log()
 		}
 		return 0, errfmt.Newf(ConstStreamFailedToExecuteCountQuery).Wrap(err)
 	}
@@ -180,7 +180,7 @@ func (g *GraphObjectStorage) GetRelated(ctx context.Context, secCtx *pkgctx.Secu
 	result, err := g.conn.ExecuteTraversal(ctx, traversal)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetRelated ExecuteTraversal", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetRelated ExecuteTraversal", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamTraversalFailed).Wrap(err)
 	}
@@ -288,13 +288,31 @@ func (g *GraphObjectStorage) findPathBFS(ctx context.Context, secCtx *pkgctx.Sec
 func (g *GraphObjectStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, direction string) ([]map[string]any, error) {
 	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
 	defer cancel()
-	// Read the object to verify it exists
-	_, err := g.Read(ctx, secCtx, id)
-	if err != nil {
+	if _, err := g.Read(ctx, secCtx, id); err != nil {
 		return nil, errfmt.Errorf(ConstStreamFailedToReadObjectStrErr, id, err)
 	}
 
-	// Attempt single bulk traversal query first to eliminate N+1 roundtrips (BLI-CEF-PERF-001)
+	if neighbors, ok := g.getNeighborsBulkTraversal(ctx, secCtx, id, direction); ok {
+		return neighbors, nil
+	}
+
+	targetIDs := g.collectNeighborTargetIDsFromEdges(ctx, id, direction)
+	neighbors := make([]map[string]any, 0, len(targetIDs))
+	for _, nodeID := range targetIDs {
+		node, readErr := g.conn.GetNode(ctx, nodeID, nil)
+		if readErr != nil && isGraphRetryable(readErr) {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetNeighbors GetNode", readErr).Log()
+		}
+		if readErr == nil && node != nil {
+			if obj := g.readableNeighborObject(secCtx, node); obj != nil {
+				neighbors = append(neighbors, obj)
+			}
+		}
+	}
+	return neighbors, nil
+}
+
+func (g *GraphObjectStorage) getNeighborsBulkTraversal(ctx context.Context, secCtx *pkgctx.SecurityContext, id, direction string) ([]map[string]any, bool) {
 	var travDir provider.Direction
 	switch direction {
 	case "outgoing":
@@ -303,96 +321,86 @@ func (g *GraphObjectStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx.Se
 		travDir = provider.DirectionIncoming
 	case "both":
 		travDir = provider.DirectionBoth
+	default:
+		return nil, false
 	}
 
-	neighbors := make([]map[string]any, 0)
-	if travDir != "" {
-		traversal := provider.TraversalQuery{
-			StartNodeID: id,
-			Direction:   travDir,
-			MaxDepth:    1,
-			Filter:      provider.NodeFilter{},
-		}
-		if res, travErr := g.conn.ExecuteTraversal(ctx, traversal); travErr == nil && res != nil && len(res.Nodes) > 0 {
-			seen := make(map[string]bool)
-			for _, node := range res.Nodes {
-				if node == nil || node.ID == id || seen[node.ID] {
-					continue
-				}
-				seen[node.ID] = true
-				obj := g.nodeToObject(node)
-				if obj != nil {
-					objKind, _ := obj[objects.FieldKeyKind].(string)
-					if err := g.checkPermission(secCtx, "read", objKind); err == nil {
-						neighbors = append(neighbors, obj)
-					}
-				}
-			}
-			return neighbors, nil
-		}
+	traversal := provider.TraversalQuery{
+		StartNodeID: id,
+		Direction:   travDir,
+		MaxDepth:    1,
+		Filter:      provider.NodeFilter{},
+	}
+	res, travErr := g.conn.ExecuteTraversal(ctx, traversal)
+	if travErr != nil || res == nil || len(res.Nodes) == 0 {
+		return nil, false
 	}
 
-	// Fallback to edge listing with deduplicated node lookups
+	neighbors := make([]map[string]any, 0, len(res.Nodes))
+	seen := make(map[string]bool)
+	for _, node := range res.Nodes {
+		if node == nil || node.ID == id || seen[node.ID] {
+			continue
+		}
+		seen[node.ID] = true
+		if obj := g.readableNeighborObject(secCtx, node); obj != nil {
+			neighbors = append(neighbors, obj)
+		}
+	}
+	return neighbors, true
+}
+
+func (g *GraphObjectStorage) collectNeighborTargetIDsFromEdges(ctx context.Context, id, direction string) []string {
 	seenNodes := make(map[string]bool)
 	var targetIDs []string
-
-	// Handle outgoing (objects this references)
 	if direction == "outgoing" || direction == "both" {
-		edgeFilter := provider.EdgeFilter{
-			FromID: id,
-			Limit:  1000,
-		}
-
-		edges, err := g.conn.ListEdges(ctx, edgeFilter)
-		if err != nil && isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
-		}
-		if err == nil {
-			for _, edge := range edges {
-				if edge != nil && edge.ToID != "" && edge.ToID != id && !seenNodes[edge.ToID] {
-					seenNodes[edge.ToID] = true
-					targetIDs = append(targetIDs, edge.ToID)
-				}
-			}
-		}
+		targetIDs = g.appendEdgeNeighbors(ctx, id, provider.EdgeFilter{FromID: id, Limit: 1000}, true, seenNodes, targetIDs)
 	}
-
-	// Handle incoming (objects that reference this)
 	if direction == "incoming" || direction == "both" {
-		edgeFilter := provider.EdgeFilter{
-			ToID:  id,
-			Limit: 1000,
-		}
+		targetIDs = g.appendEdgeNeighbors(ctx, id, provider.EdgeFilter{ToID: id, Limit: 1000}, false, seenNodes, targetIDs)
+	}
+	return targetIDs
+}
 
-		edges, err := g.conn.ListEdges(ctx, edgeFilter)
-		if err != nil && isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
+func (g *GraphObjectStorage) appendEdgeNeighbors(
+	ctx context.Context,
+	id string,
+	filter provider.EdgeFilter,
+	outgoing bool,
+	seenNodes map[string]bool,
+	targetIDs []string,
+) []string {
+	edges, err := g.conn.ListEdges(ctx, filter)
+	if err != nil {
+		if isGraphRetryable(err) {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.GetNeighbors ListEdges", err).Log()
 		}
-		if err == nil {
-			for _, edge := range edges {
-				if edge != nil && edge.FromID != "" && edge.FromID != id && !seenNodes[edge.FromID] {
-					seenNodes[edge.FromID] = true
-					targetIDs = append(targetIDs, edge.FromID)
-				}
-			}
+		return targetIDs
+	}
+	for _, edge := range edges {
+		if edge == nil {
+			continue
+		}
+		targetID := edge.FromID
+		if outgoing {
+			targetID = edge.ToID
+		}
+		if targetID != "" && targetID != id && !seenNodes[targetID] {
+			seenNodes[targetID] = true
+			targetIDs = append(targetIDs, targetID)
 		}
 	}
+	return targetIDs
+}
 
-	for _, nodeID := range targetIDs {
-		node, readErr := g.conn.GetNode(ctx, nodeID, nil)
-		if readErr != nil && isGraphRetryable(readErr) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.GetNeighbors GetNode", readErr).Log()
-		}
-		if readErr == nil && node != nil {
-			obj := g.nodeToObject(node)
-			if obj != nil {
-				objKind, _ := obj[objects.FieldKeyKind].(string)
-				if err := g.checkPermission(secCtx, "read", objKind); err == nil {
-					neighbors = append(neighbors, obj)
-				}
-			}
-		}
+func (g *GraphObjectStorage) readableNeighborObject(secCtx *pkgctx.SecurityContext, node *provider.Node) map[string]any {
+	obj := g.nodeToObject(node)
+	if obj == nil {
+		return nil
 	}
-
-	return neighbors, nil
+	objKind, _ := obj[objects.FieldKeyKind].(string)
+	if err := g.checkPermission(secCtx, "read", objKind); err != nil {
+		return nil
+	}
+	return obj
 }

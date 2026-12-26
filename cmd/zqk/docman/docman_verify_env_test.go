@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -20,6 +20,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 type interceptStorageProvider struct {
 	storage.ObjectStorageProvider
@@ -169,7 +172,7 @@ func TestDocman_Elevation_ResolveDocmanContext_Matrix(t *testing.T) {
 	// Test with nil cmd context and custom context flag
 	cmd := NewRegisterCmd()
 	cmd.Flags().String("context", "", "context flag")
-	cmd.SetContext(nil)
+	cmd.SetContext(nilContext)
 	err := cmd.Flags().Set("context", "ai-agent")
 	require.NoError(t, err)
 

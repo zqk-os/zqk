@@ -3,7 +3,6 @@ package scheduler
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -48,10 +47,16 @@ func runSkipWindowSet(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	forStr, _ := cmd.Flags().GetString("for")
-	forStr = strings.TrimSpace(forStr)
-	untilStr, _ := cmd.Flags().GetString("until")
-	untilStr = strings.TrimSpace(untilStr)
+	var flags optionalFlagBag
+	forStr := flags.StringTrimmed(cmd, "for")
+	untilStr := flags.StringTrimmed(cmd, "until")
+	matchAll := flags.Bool(cmd, "match-all")
+	jobTypes := flags.StringSlice(cmd, "job-type")
+	triggerTypes := flags.StringSlice(cmd, "trigger-type")
+	titleContains := flags.StringTrimmed(cmd, "title-contains")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if forStr != emptyValue && untilStr != emptyValue {
 		return errfmt.Errorf("use either --for or --until, not both")
 	}
@@ -76,11 +81,6 @@ func runSkipWindowSet(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("--until/--for must end in the future")
 	}
 
-	matchAll, _ := cmd.Flags().GetBool("match-all")
-	jobTypes, _ := cmd.Flags().GetStringSlice("job-type")
-	triggerTypes, _ := cmd.Flags().GetStringSlice("trigger-type")
-	titleContains, _ := cmd.Flags().GetString("title-contains")
-	titleContains = strings.TrimSpace(titleContains)
 	if !matchAll && len(jobTypes) == 0 && len(triggerTypes) == 0 && titleContains == emptyValue {
 		return errfmt.Errorf("specify --match-all and/or --job-type / --trigger-type / --title-contains filters")
 	}
@@ -130,7 +130,10 @@ func runSkipWindowStatus(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	sw, _ := schedulerpkg.LoadSchedulerSkipWindow(schedDir, time.Now().UTC())
+	sw, err := schedulerpkg.LoadSchedulerSkipWindow(schedDir, time.Now().UTC())
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if sw == nil {
 		if err := cli.WriteOutput(cmd, []byte("no active skip_window (missing, expired, or no filters)\n")); err != nil {
 			return err

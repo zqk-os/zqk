@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -30,7 +32,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected first acquire to succeed, got: %v", err)
 	}
-	defer lock1.Release()
+	defer func() {
+		if err := lock1.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Verify IsDaemonRunning reports true
 	running, pid, err := IsDaemonRunning(tmpDir, "ambient")
@@ -48,7 +54,9 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	lock2, err := AcquireDaemonLock(tmpDir, "ambient")
 	if err == nil {
 		if lock2 != nil {
-			lock2.Release()
+			if err := lock2.Release(); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
 		}
 		t.Fatalf("expected duplicate daemon acquire to fail, but succeeded")
 	}
@@ -69,7 +77,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected distinct daemon to acquire lock, got: %v", err)
 	}
-	defer lockOther.Release()
+	defer func() {
+		if err := lockOther.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Release first lock, then acquire again succeeds
 	if err := lock1.Release(); err != nil {
@@ -80,7 +92,11 @@ func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected reacquire after release to succeed, got: %v", err)
 	}
-	defer lock1Reacquired.Release()
+	defer func() {
+		if err := lock1Reacquired.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 }
 
 func TestAcquireDaemonLock_RejectsNestedProjectRoot(t *testing.T) {
@@ -332,7 +348,7 @@ func TestDaemonLock_ConcurrentAcquireRelease_NoSplitInodeTwoOwners(t *testing.T)
 				if err != nil {
 					var already *ErrDaemonAlreadyRunning
 					if errors.As(err, &already) {
-						time.Sleep(50 * time.Microsecond)
+						runtime.Gosched()
 						continue
 					}
 					errCh <- fmt.Errorf("worker %d iter %d unexpected error: %w", workerID, i, err)
@@ -354,7 +370,7 @@ func TestDaemonLock_ConcurrentAcquireRelease_NoSplitInodeTwoOwners(t *testing.T)
 					return
 				}
 
-				time.Sleep(150 * time.Microsecond)
+				runtime.Gosched()
 
 				if cur := activeHolders.Add(-1); cur != 0 {
 					_ = lock.Release()
@@ -456,13 +472,9 @@ func TestDaemonLock_ConcurrentForeignReplace_NoSplitInode(t *testing.T) {
 	}
 
 	close(start)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	require.Eventually(t, func() bool {
+		return winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders
+	}, 2*time.Second, 5*time.Millisecond, "expected all foreign lock contenders to settle")
 	close(releaseWinners)
 	wg.Wait()
 	close(errCh)

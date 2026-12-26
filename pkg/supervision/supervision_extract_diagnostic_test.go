@@ -6,10 +6,10 @@ package supervision
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
@@ -465,10 +465,12 @@ func TestExemplarRegistry_ConcurrentRegistrationAndResolution(t *testing.T) {
 				for j := 0; j < iterations; j++ {
 					cat := fmt.Sprintf("category_%d", j%5)
 					res := reg.Resolve(cat, "category_unknown")
-					if len(res) < 0 {
-						t.Errorf("unexpected negative length for resolved exemplars")
+					for _, exemplar := range res {
+						if exemplar.Title == "" {
+							t.Errorf("resolved exemplar has an empty title")
+						}
 					}
-					time.Sleep(100 * time.Microsecond)
+					runtime.Gosched()
 				}
 			})
 	}

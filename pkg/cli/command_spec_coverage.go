@@ -78,7 +78,7 @@ func AnalyzeCommandSpecCoverage(root *cobra.Command, specsDir string) (CommandSp
 		}
 	}
 	for id, relativePath := range specs {
-		if DynamicCommandGroup(id) {
+		if DynamicCommandGroup(id) || AdminCommandGroup(id) {
 			continue
 		}
 		hasLoaded := false
@@ -191,7 +191,7 @@ func walkStaticCommands(command *cobra.Command, parentPath string, commands map[
 	path := command.Name()
 	if parentPath != "" {
 		path = parentPath + " " + command.Name()
-	} else if command.HasParent() == false {
+	} else if !command.HasParent() {
 		path = ""
 	}
 	if path != "" {
@@ -260,114 +260,81 @@ func CanonicalCommandID(value string) string {
 	return replacer.Replace(value)
 }
 
+var exactEquivalentCommandIDs = map[string]string{
+	"do":                    "workflow_do",
+	"workflow_do":           "do",
+	"inspect":               "object_inspect",
+	"object_inspect":        "inspect",
+	"get":                   "object_get",
+	"object_get":            "get",
+	"mutate":                "object_mutate",
+	"object_mutate":         "mutate",
+	"query":                 "graph_query",
+	"graph_query":           "query",
+	"rollback":              "object_rollback",
+	"object_rollback":       "rollback",
+	"completion":            "system_completion",
+	"system_completion":     "completion",
+	"learn":                 "agent_learn",
+	"agent_learn":           "learn",
+	"new":                   "object_new",
+	"object_new":            "new",
+	"join":                  "graph_join",
+	"graph_join":            "join",
+	"mcp_cursor_adapter":    "vendor_cursor_adapter",
+	"vendor_cursor_adapter": "mcp_cursor_adapter",
+	"onboard":               "system_agent_onboard",
+	"system_agent_onboard":  "onboard",
+}
+
+var prefixedCommandIDGroups = []struct {
+	short  string
+	prefix string
+}{
+	{short: "pplan", prefix: "object_"},
+	{short: "spec", prefix: "object_"},
+	{short: "sync", prefix: "mesh_"},
+	{short: "pre_commit", prefix: "system_"},
+	{short: "reports", prefix: "system_"},
+	{short: "tray", prefix: "service_"},
+	{short: "validate", prefix: "system_"},
+	{short: "feed", prefix: "agent_"},
+}
+
 // EquivalentCommandIDs returns all equivalent IDs for aliases and root shortcuts.
 func EquivalentCommandIDs(id string) []string {
 	cands := []string{id}
-
-	switch id {
-	case "do":
-		cands = append(cands, "workflow_do")
-	case "workflow_do":
-		cands = append(cands, "do")
-	case "inspect":
-		cands = append(cands, "object_inspect")
-	case "object_inspect":
-		cands = append(cands, "inspect")
-	case "get":
-		cands = append(cands, "object_get")
-	case "object_get":
-		cands = append(cands, "get")
-	case "mutate":
-		cands = append(cands, "object_mutate")
-	case "object_mutate":
-		cands = append(cands, "mutate")
-	case "query":
-		cands = append(cands, "graph_query")
-	case "graph_query":
-		cands = append(cands, "query")
-	case "rollback":
-		cands = append(cands, "object_rollback")
-	case "object_rollback":
-		cands = append(cands, "rollback")
-	case "completion":
-		cands = append(cands, "system_completion")
-	case "system_completion":
-		cands = append(cands, "completion")
-	case "learn":
-		cands = append(cands, "agent_learn")
-	case "agent_learn":
-		cands = append(cands, "learn")
-	case "new":
-		cands = append(cands, "object_new")
-	case "object_new":
-		cands = append(cands, "new")
-	case "join":
-		cands = append(cands, "graph_join")
-	case "graph_join":
-		cands = append(cands, "join")
-	case "mcp_cursor_adapter":
-		cands = append(cands, "vendor_cursor_adapter")
-	case "vendor_cursor_adapter":
-		cands = append(cands, "mcp_cursor_adapter")
-	case "onboard":
-		cands = append(cands, "system_agent_onboard")
-	case "system_agent_onboard":
-		cands = append(cands, "onboard")
+	if mapped, ok := exactEquivalentCommandIDs[id]; ok {
+		cands = append(cands, mapped)
 	}
-
-	if id == "pplan" || strings.HasPrefix(id, "pplan_") {
-		cands = append(cands, "object_"+id)
-	} else if id == "object_pplan" || strings.HasPrefix(id, "object_pplan_") {
-		cands = append(cands, strings.TrimPrefix(id, "object_"))
+	for _, entry := range prefixedCommandIDGroups {
+		prefixed := entry.prefix + entry.short
+		if id == entry.short || strings.HasPrefix(id, entry.short+"_") {
+			cands = append(cands, entry.prefix+id)
+		} else if id == prefixed || strings.HasPrefix(id, prefixed+"_") {
+			cands = append(cands, strings.TrimPrefix(id, entry.prefix))
+		}
 	}
-
-	if id == "spec" || strings.HasPrefix(id, "spec_") {
-		cands = append(cands, "object_"+id)
-	} else if id == "object_spec" || strings.HasPrefix(id, "object_spec_") {
-		cands = append(cands, strings.TrimPrefix(id, "object_"))
-	}
-
-	if id == "sync" || strings.HasPrefix(id, "sync_") {
-		cands = append(cands, "mesh_"+id)
-	} else if id == "mesh_sync" || strings.HasPrefix(id, "mesh_sync_") {
-		cands = append(cands, strings.TrimPrefix(id, "mesh_"))
-	}
-
-	if id == "pre_commit" || strings.HasPrefix(id, "pre_commit_") {
-		cands = append(cands, "system_"+id)
-	} else if id == "system_pre_commit" || strings.HasPrefix(id, "system_pre_commit_") {
-		cands = append(cands, strings.TrimPrefix(id, "system_"))
-	}
-
-	if id == "reports" || strings.HasPrefix(id, "reports_") {
-		cands = append(cands, "system_"+id)
-	} else if id == "system_reports" || strings.HasPrefix(id, "system_reports_") {
-		cands = append(cands, strings.TrimPrefix(id, "system_"))
-	}
-
-	if id == "tray" || strings.HasPrefix(id, "tray_") {
-		cands = append(cands, "service_"+id)
-	} else if id == "service_tray" || strings.HasPrefix(id, "service_tray_") {
-		cands = append(cands, strings.TrimPrefix(id, "service_"))
-	}
-
-	if id == "validate" || strings.HasPrefix(id, "validate_") {
-		cands = append(cands, "system_"+id)
-	} else if id == "system_validate" || strings.HasPrefix(id, "system_validate_") {
-		cands = append(cands, strings.TrimPrefix(id, "system_"))
-	}
-
-	if id == "feed" || strings.HasPrefix(id, "feed_") {
-		cands = append(cands, "agent_"+id)
-	} else if id == "agent_feed" || strings.HasPrefix(id, "agent_feed_") {
-		cands = append(cands, strings.TrimPrefix(id, "agent_"))
-	}
-
 	return cands
+}
+
+func commandIDGroup(id string) string {
+	if idx := strings.IndexByte(id, '_'); idx >= 0 {
+		return id[:idx]
+	}
+	return id
 }
 
 // DynamicCommandGroup checks if a command group is dynamic (e.g. object, internal, new).
 func DynamicCommandGroup(id string) bool {
-	group, _, _ := strings.Cut(id, "_")
+	group := commandIDGroup(id)
 	return group == "object" || group == "internal" || group == "new"
+}
+
+// AdminCommandGroup reports whether id belongs to a zqk-admin-only command group
+// (healthchk, utility) that is stripped from the standard non-admin zqk binary
+// while remaining spec-backed for zqk-admin and test binaries.
+func AdminCommandGroup(id string) bool {
+	group := commandIDGroup(id)
+	return group == "healthchk" || group == "utility"
 }

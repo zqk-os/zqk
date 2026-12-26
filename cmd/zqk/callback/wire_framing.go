@@ -154,11 +154,14 @@ func DecodeHeader(src []byte) (FrameHeader, error) {
 // Returns the number of bytes written.
 func EncodeFrame(h FrameHeader, payload []byte, dst []byte) (int, error) {
 	payloadLen := len(payload)
+	if uint64(payloadLen) > uint64(MaxFramePayloadSize) {
+		return 0, ErrFrameTooLarge
+	}
 	totalSize := HeaderSize + payloadLen
 	if len(dst) < totalSize {
 		return 0, ErrBufferTooSmall
 	}
-	h.Length = uint32(payloadLen)
+	h.Length = uint32(payloadLen) //nolint:gosec // G115: payloadLen is checked against MaxFramePayloadSize above
 	err := EncodeHeader(&h, dst[:HeaderSize])
 	if err != nil {
 		return 0, err
@@ -206,7 +209,10 @@ func PackBatch(frames []Frame, dst []byte) ([]byte, error) {
 	for i := 0; i < len(frames); i++ {
 		f := frames[i]
 		f.Header.Flags |= FlagBatch
-		f.Header.Length = uint32(len(f.Payload))
+		if uint64(len(f.Payload)) > uint64(MaxFramePayloadSize) {
+			return nil, ErrFrameTooLarge
+		}
+		f.Header.Length = uint32(len(f.Payload)) //nolint:gosec // G115: payload length is checked against MaxFramePayloadSize above
 		n, err := EncodeFrame(f.Header, f.Payload, out[offset:])
 		if err != nil {
 			return nil, err
@@ -223,8 +229,11 @@ func PackBatchPayloads(startSeq uint64, flags uint16, payloads [][]byte, dst []b
 	}
 	frames := make([]Frame, len(payloads))
 	for i := 0; i < len(payloads); i++ {
+		if uint64(len(payloads[i])) > uint64(MaxFramePayloadSize) {
+			return nil, ErrFrameTooLarge
+		}
 		frames[i] = Frame{
-			Header:  NewFrameHeader(startSeq+uint64(i), flags|FlagBatch, uint32(len(payloads[i]))),
+			Header:  NewFrameHeader(startSeq+uint64(i), flags|FlagBatch, uint32(len(payloads[i]))), //nolint:gosec // G115: payload length is checked against MaxFramePayloadSize above
 			Payload: payloads[i],
 		}
 	}

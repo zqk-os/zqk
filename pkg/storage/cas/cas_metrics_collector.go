@@ -53,131 +53,123 @@ func (c *CASMetricsCollector) CollectMetrics(
 	if !metricsrecording.Enabled() {
 		return "", nil
 	}
-	metrics := GetObjectStorageMetrics()
-	snapshot := metrics.GetSnapshot()
-
-	// Generate a descriptive title (required by base_object)
-	title := fmt.Sprintf(ConstStreamCasMetricsIntOperationsFromStrToStr,
-		snapshot.Creates+snapshot.Reads+snapshot.Updates+snapshot.Deletes,
-		zqktime.FormatLayoutUTC(windowStart, zqktime.LayoutDateTimeSpace),
-		zqktime.FormatLayoutUTC(windowEnd, zqktime.LayoutDateTimeSpace))
-
+	snapshot := GetObjectStorageMetrics().GetSnapshot()
 	now, windowStartStr, windowEndStr := zqktime.WindowStrings(windowStart, windowEnd)
 
 	// TODO: Create cas_metric builder when schema is defined.
 	// For now, use command_metric as a temporary solution (similar to audit_metrics).
-	// Get instance builder from registry (factory pattern)
 	schemaVersion, err := instance_builders.SchemaVersionForKind(objects.KindCommandMetric)
 	if err != nil {
 		return "", errfmt.Newf(ConstStreamFailedToGetLatestSchemaVersionForCommandMetric).Wrap(err)
 	}
 
-	// command_metric stands in until a cas_metric spec exists.
 	builder := instance_builders.NewForKind(objects.KindCommandMetric, schemaVersion)
+	metricID := c.resolveMetricID(ctx, now)
+	title := fmt.Sprintf(ConstStreamCasMetricsIntOperationsFromStrToStr,
+		snapshot.Creates+snapshot.Reads+snapshot.Updates+snapshot.Deletes,
+		zqktime.FormatLayoutUTC(windowStart, zqktime.LayoutDateTimeSpace),
+		zqktime.FormatLayoutUTC(windowEnd, zqktime.LayoutDateTimeSpace))
 
-	// Generate ID for the metric (required by builder.Build())
-	// Uses thread-safe batch generator (via generateID) for consistency with other ID generation
-	// Note: If CAS is enabled for command_metric, timestamp-based IDs would be used instead
-	var metricID string
-	if fileStorage, ok := c.storage.(idGenerator); ok {
-		// Check if CAS is enabled (CAS uses hash-based filenames, so sequence-based IDs don't work)
-		if fileStorage.CASUsesContentAddressableStorage("command_metric") {
-			// Use timestamp-based ID for CAS-enabled kinds (ensures uniqueness)
-			metricID = fmt.Sprintf("CMD-%d", now.UnixNano())
-		} else {
-			// Use thread-safe batch generator for non-CAS kinds (consistent with audit IDs)
-			generatedID, err := fileStorage.CASGenerateID(ctx, "command_metric")
-			if err != nil {
-				// Fallback to timestamp-based ID if generation fails
-				metricID = fmt.Sprintf("CMD-%d", now.UnixNano())
-			} else {
-				metricID = generatedID
-			}
-		}
-	} else {
-		// For graph storage or other backends, use timestamp-based ID
-		metricID = fmt.Sprintf("CMD-%d", now.UnixNano())
+	populateCASMetricBuilder(builder, metricID, title, windowStartStr, windowEndStr, snapshot)
+
+	instance, err := builder.Build()
+	if err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageMetricsCASBuildFailed).
+			WithError(err).
+			Log()
+		return "", errfmt.Newf(ConstStreamFailedToBuildCasMetricInstance).Wrap(err)
 	}
 
-	// Build CAS metric using command_metric builder (temporary until cas_metric schema exists)
-	// Builder automatically handles: created_at, updated_at, created_by, updated_by, namespace_id, origin_project, origin_system, status
+	if err := c.storage.Create(ctx, secCtx, instance); err != nil {
+		return "", errfmt.Newf(ConstStreamFailedToCreateCasMetric).Wrap(err)
+	}
+
+	id, ok := instance[objects.FieldKeyID].(string)
+	if !ok {
+		return "", errfmt.Errorf(ConstStreamMetricIdNotSetAfterCreation)
+	}
+
+	c.metricsCollectedTotal.Add(1)
+	return id, nil
+}
+
+func (c *CASMetricsCollector) resolveMetricID(ctx context.Context, now time.Time) string {
+	fileStorage, ok := c.storage.(idGenerator)
+	if !ok || fileStorage.CASUsesContentAddressableStorage("command_metric") {
+		return fmt.Sprintf("CMD-%d", now.UnixNano())
+	}
+	generatedID, err := fileStorage.CASGenerateID(ctx, "command_metric")
+	if err != nil {
+		return fmt.Sprintf("CMD-%d", now.UnixNano())
+	}
+	return generatedID
+}
+
+func populateCASMetricBuilder(
+	builder instance_builders.InstanceBuilder,
+	metricID, title, windowStartStr, windowEndStr string,
+	snapshot CASMetricsSnapshot,
+) {
+	totalOps := snapshot.Creates + snapshot.Reads + snapshot.Updates + snapshot.Deletes
+	totalFailures := snapshot.CreateFailures + snapshot.ReadFailures + snapshot.UpdateFailures + snapshot.DeleteFailures
+	avgTime, maxTime, minTime := computeCASMetricDurations(snapshot)
+
+	var errorRate float64
+	if totalOps > 0 {
+		errorRate = float64(totalFailures) / float64(totalOps) * 100
+	}
+
 	builder.SetID(metricID).
 		SetField(MetricFieldTitle, title).
 		SetField(MetricFieldMetricType, StorageMetricTypePerformance).
 		SetField(MetricFieldSource, CASSystemMetricSource).
 		SetField(MetricFieldTags, []string{StorageMetricTagCAS, StorageMetricTagStorage, StorageMetricTypePerformance, StorageMetricTagContentAddressable}).
-		SetField(MetricFieldCollectionCount, snapshot.Creates+snapshot.Reads+snapshot.Updates+snapshot.Deletes).
+		SetField(MetricFieldCollectionCount, totalOps).
 		SetField(MetricFieldFirstSeen, windowStartStr).
-		SetField(MetricFieldLastSeen, windowEndStr)
-	// Note: Audit fields (created_at, updated_at, created_by, updated_by) and metric defaults
-	// (namespace_id, origin_project, origin_system, status) are automatically set by builder.Build()
-
-	// Set command_metric fields (using CAS metrics as approximations)
-	// NOTE: command_metric fields don't perfectly match CAS metrics, but we're using it
-	// as a temporary solution. Ideally, this should use a dedicated cas_metric type.
-	builder.SetField(objects.FieldKeyCommand, ConstStreamCasOperations).
-		SetField(objects.FieldKeyNormalizedCmd, ConstStreamCasOperations)
-	totalOps := snapshot.Creates + snapshot.Reads + snapshot.Updates + snapshot.Deletes
-	totalFailures := snapshot.CreateFailures + snapshot.ReadFailures + snapshot.UpdateFailures + snapshot.DeleteFailures
-	builder.SetField(objects.FieldKeyInvocationCount, int(totalOps)).
+		SetField(MetricFieldLastSeen, windowEndStr).
+		SetField(objects.FieldKeyCommand, ConstStreamCasOperations).
+		SetField(objects.FieldKeyNormalizedCmd, ConstStreamCasOperations).
+		SetField(objects.FieldKeyInvocationCount, int(totalOps)).
 		SetField(objects.FieldKeySuccessCount, int(totalOps-totalFailures)).
-		SetField(objects.FieldKeyFailureCount, int(totalFailures))
+		SetField(objects.FieldKeyFailureCount, int(totalFailures)).
+		SetField(objects.FieldKeyAvgDurationSeconds, avgTime.Seconds()).
+		SetField(objects.FieldKeySlowestDurationSeconds, maxTime.Seconds()).
+		SetField(objects.FieldKeyFastestDurationSeconds, minTime.Seconds()).
+		SetField(objects.FieldKeyBaselineDurationSeconds, avgTime.Seconds()).
+		SetField(objects.FieldKeyErrorRate, errorRate).
+		SetField(objects.FieldKeyTimeoutRate, 0.0).
+		SetField(objects.FieldKeyTimeoutCount, 0)
 
-	// Calculate durations
-	var avgTime time.Duration
-	var maxTime time.Duration
-	var minTime time.Duration
+	for k, v := range buildCASMetricMetadata(snapshot, windowStartStr, windowEndStr) {
+		builder.SetField(k, v)
+	}
+}
 
+func computeCASMetricDurations(snapshot CASMetricsSnapshot) (avgTime, maxTime, minTime time.Duration) {
 	if snapshot.AvgIndexTime > 0 {
 		avgTime = snapshot.AvgIndexTime
 	} else {
-		// Fallback to average of all operations
 		avgTime = (snapshot.AvgCreateTime + snapshot.AvgReadTime + snapshot.AvgUpdateTime + snapshot.AvgDeleteTime) / 4
 	}
 
 	if snapshot.MaxIndexTime > 0 {
 		maxTime = snapshot.MaxIndexTime
 	} else {
-		maxTime = snapshot.MaxCreateTime
-		if snapshot.MaxReadTime > maxTime {
-			maxTime = snapshot.MaxReadTime
-		}
-		if snapshot.MaxUpdateTime > maxTime {
-			maxTime = snapshot.MaxUpdateTime
-		}
-		if snapshot.MaxDeleteTime > maxTime {
-			maxTime = snapshot.MaxDeleteTime
-		}
+		maxTime = max(snapshot.MaxCreateTime, snapshot.MaxReadTime, snapshot.MaxUpdateTime, snapshot.MaxDeleteTime)
 	}
 
-	// Find minimum time
 	minTime = snapshot.MaxCreateTime
-	if snapshot.MaxReadTime > 0 && (minTime == 0 || snapshot.MaxReadTime < minTime) {
-		minTime = snapshot.MaxReadTime
+	for _, candidate := range []time.Duration{snapshot.MaxReadTime, snapshot.MaxUpdateTime, snapshot.MaxDeleteTime} {
+		if candidate > 0 && (minTime == 0 || candidate < minTime) {
+			minTime = candidate
+		}
 	}
-	if snapshot.MaxUpdateTime > 0 && (minTime == 0 || snapshot.MaxUpdateTime < minTime) {
-		minTime = snapshot.MaxUpdateTime
-	}
-	if snapshot.MaxDeleteTime > 0 && (minTime == 0 || snapshot.MaxDeleteTime < minTime) {
-		minTime = snapshot.MaxDeleteTime
-	}
+	return avgTime, maxTime, minTime
+}
 
-	builder.SetField(objects.FieldKeyAvgDurationSeconds, avgTime.Seconds()).
-		SetField(objects.FieldKeySlowestDurationSeconds, maxTime.Seconds()).
-		SetField(objects.FieldKeyFastestDurationSeconds, minTime.Seconds()).
-		SetField(objects.FieldKeyBaselineDurationSeconds, avgTime.Seconds())
-
-	// Calculate rates
-	var errorRate float64
-	if totalOps > 0 {
-		errorRate = float64(totalFailures) / float64(totalOps) * 100
-	}
-	builder.SetField(objects.FieldKeyErrorRate, errorRate).
-		SetField(objects.FieldKeyTimeoutRate, 0.0).
-		SetField(objects.FieldKeyTimeoutCount, 0)
-
-	// Content-addressed + listing-index fields as metadata (command_metric preserves extras).
-	casMetadata := map[string]any{
+func buildCASMetricMetadata(snapshot CASMetricsSnapshot, windowStartStr, windowEndStr string) map[string]any {
+	return map[string]any{
 		ConstStreamContentAddressedPuts:                   snapshot.Creates,
 		ConstStreamContentAddressedReads:                  snapshot.Reads,
 		ConstStreamContentAddressedUpdates:                snapshot.Updates,
@@ -210,34 +202,6 @@ func (c *CASMetricsCollector) CollectMetrics(
 		ConstStreamContentAddressedMeasurementWindowStart: windowStartStr,
 		ConstStreamContentAddressedMeasurementWindowEnd:   windowEndStr,
 	}
-
-	for k, v := range casMetadata {
-		builder.SetField(k, v)
-	}
-
-	// Build the instance
-	instance, err := builder.Build()
-	if err != nil {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Warn(LogEventStorageMetricsCASBuildFailed).
-			WithError(err).
-			Log()
-		return "", errfmt.Newf(ConstStreamFailedToBuildCasMetricInstance).Wrap(err)
-	}
-
-	// Create the metric object via storage (routes through CAS automatically)
-	if err := c.storage.Create(ctx, secCtx, instance); err != nil {
-		return "", errfmt.Newf(ConstStreamFailedToCreateCasMetric).Wrap(err)
-	}
-
-	// Return the generated ID
-	id, ok := instance[objects.FieldKeyID].(string)
-	if !ok {
-		return "", errfmt.Errorf(ConstStreamMetricIdNotSetAfterCreation)
-	}
-
-	c.metricsCollectedTotal.Add(1)
-	return id, nil
 }
 
 // CollectAndReset collects metrics and resets the metrics counter

@@ -16,14 +16,22 @@ func (echoNode) Deliver(_ context.Context, payload interface{}, _ TierMask) (int
 	return payload, nil
 }
 
+func startConcurrencyTestDispatcher(t *testing.T, workers int) (*GatewayDispatcher, context.Context) {
+	t.Helper()
+	g := NewGatewayDispatcher(nil, workers)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.Start(ctx)
+	t.Cleanup(func() {
+		g.Stop()
+		cancel()
+	})
+	return g, ctx
+}
+
 func TestGatewayDispatcher_MissingNodeReturnsImmediatelyWithoutTimeoutHang(t *testing.T) {
 	t.Parallel()
 
-	g := NewGatewayDispatcher(nil, 2)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	g.Start(ctx)
-	defer g.Stop()
+	g, ctx := startConcurrencyTestDispatcher(t, 2)
 
 	// Registering a nil node must remove it rather than panic on delivery.
 	g.RegisterNode("missing-node", echoNode{})
@@ -54,11 +62,7 @@ func TestGatewayDispatcher_MissingNodeReturnsImmediatelyWithoutTimeoutHang(t *te
 }
 
 func TestGatewayDispatcher_ConcurrentRegisterDispatchAndGlobalAccess(t *testing.T) {
-	g := NewGatewayDispatcher(nil, 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	g.Start(ctx)
-	defer g.Stop()
+	g, ctx := startConcurrencyTestDispatcher(t, 4)
 
 	g.RegisterNode("n1", echoNode{})
 
@@ -83,14 +87,18 @@ func TestGatewayDispatcher_ConcurrentRegisterDispatchAndGlobalAccess(t *testing.
 	goroutinelabels.NewGoroutine("shockwave.test", "concurrent dispatch").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 10; i++ {
-			_, _ = g.Dispatch(ctx, routerObj, "payload")
+			if _, err := g.Dispatch(ctx, routerObj, "payload"); err != nil {
+				t.Errorf("concurrent dispatch failed: %v", err)
+			}
 		}
 	})
 	goroutinelabels.NewGoroutine("shockwave.test", "concurrent global").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 20; i++ {
 			SetGlobalDispatcher(g)
-			_ = GetGlobalDispatcher()
+			if got := GetGlobalDispatcher(); got == nil {
+				t.Errorf("expected non-nil global dispatcher")
+			}
 		}
 	})
 	wg.Wait()

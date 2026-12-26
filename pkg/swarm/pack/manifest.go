@@ -289,7 +289,26 @@ func DraftSwarmManifestYAML(opts SwarmDraftOptions) ([]byte, error) {
 		},
 	}
 
-	if strings.TrimSpace(opts.CellType) != "" {
+	applyDraftTeamAndAgents(pkg, name, desc, opts)
+
+	if strings.TrimSpace(opts.GoalMetric) != "" || strings.TrimSpace(opts.GoalTarget) != "" || strings.TrimSpace(opts.GoalDescription) != "" {
+		pkg.Goal = &GoalConfig{
+			Metric:      strings.TrimSpace(opts.GoalMetric),
+			Target:      strings.TrimSpace(opts.GoalTarget),
+			Description: strings.TrimSpace(opts.GoalDescription),
+		}
+	}
+
+	if err := ValidateManifest(pkg); err != nil {
+		return nil, fmt.Errorf("generated swarm manifest is invalid: %w", err)
+	}
+
+	return encodeAndValidateDraftManifest(pkg)
+}
+
+func applyDraftTeamAndAgents(pkg *SwarmPackage, name, desc string, opts SwarmDraftOptions) {
+	switch {
+	case strings.TrimSpace(opts.CellType) != "":
 		ct := strings.ToLower(strings.TrimSpace(opts.CellType))
 		pkg.TeamConfiguration = &TeamConfiguration{
 			ID:        name + "-team",
@@ -304,9 +323,9 @@ func DraftSwarmManifestYAML(opts SwarmDraftOptions) ([]byte, error) {
 			},
 		}
 		pkg.Tasks[0].Role = "cell_lead"
-	} else if strings.TrimSpace(opts.TeamRef) != "" {
+	case strings.TrimSpace(opts.TeamRef) != "":
 		pkg.TeamConfigurationRef = strings.TrimSpace(opts.TeamRef)
-	} else {
+	default:
 		pkg.Agents = []AgentConfig{
 			{
 				Name:         "Lead Integrator",
@@ -322,19 +341,9 @@ func DraftSwarmManifestYAML(opts SwarmDraftOptions) ([]byte, error) {
 			},
 		}
 	}
+}
 
-	if strings.TrimSpace(opts.GoalMetric) != "" || strings.TrimSpace(opts.GoalTarget) != "" || strings.TrimSpace(opts.GoalDescription) != "" {
-		pkg.Goal = &GoalConfig{
-			Metric:      strings.TrimSpace(opts.GoalMetric),
-			Target:      strings.TrimSpace(opts.GoalTarget),
-			Description: strings.TrimSpace(opts.GoalDescription),
-		}
-	}
-
-	if err := ValidateManifest(pkg); err != nil {
-		return nil, fmt.Errorf("generated swarm manifest is invalid: %w", err)
-	}
-
+func encodeAndValidateDraftManifest(pkg *SwarmPackage) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString(paths.RewriteCanonicalCLIInvocations("# Canonical ZQK Portable Swarm Manifest (zqk new swarm)\n" +
 		"# Next steps:\n" +

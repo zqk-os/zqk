@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestProgressHelper_EmitProgress_ZeroTotal(t *testing.T) {
@@ -105,15 +106,13 @@ func TestProgressHelper_EmitStatusChange_NoOpSuppressionAndDebugDowngrade(t *tes
 		t.Fatalf("EmitStatusChange transition failed: %v", err)
 	}
 
-	// Wait for async emitters to flush through coordinator.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(recorder.snapshot()) >= 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Wait deterministically for async emitters to deliver both events, then drain.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		return len(recorder.snapshot()) >= 2
+	})
+	if err := helper.Drain(2 * time.Second); err != nil {
+		t.Fatalf("helper.Drain failed: %v", err)
 	}
-	_ = helper.Drain(2 * time.Second)
 
 	events := recorder.snapshot()
 	if len(events) != 2 {
@@ -122,9 +121,10 @@ func TestProgressHelper_EmitStatusChange_NoOpSuppressionAndDebugDowngrade(t *tes
 
 	var noOpEvent, realEvent *EventContext
 	for _, ev := range events {
-		if ev.Status == "in_progress" {
+		switch ev.Status {
+		case "in_progress":
 			noOpEvent = ev
-		} else if ev.Status == OperationStatusComplete {
+		case OperationStatusComplete:
 			realEvent = ev
 		}
 	}

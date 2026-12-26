@@ -28,7 +28,7 @@ func emitHashMismatchFixEventViaCoordinator(
 	ctx = createContextWithLoggingProfile(ctx, profile)
 
 	// Create routers for coordinator
-	auditRouter := coordination.NewStorageAuditRouter(projectRoot, storageProvider)
+	auditRouter := wave10CreateAuditRouter(projectRoot, storageProvider)
 	// Coordinator runs StorageAuditRouter synchronously only when a callback is set
 	// (see pkg/coordination/coordinator_emit_pipeline.go). Without this, audit creation is
 	// async and callers may list storage before CreateAuditEventWithBuilder completes.

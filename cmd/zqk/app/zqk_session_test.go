@@ -122,11 +122,17 @@ func TestSessionLifecycle_Wrappers(t *testing.T) {
 	}
 
 	// TouchSession and TouchSessionIfNotThrottled
-	app.TouchSession(ctx, testRoot, createdID, "updated-title", pkgctx.SystemAccountID, sp)
-	app.TouchSessionIfNotThrottled(ctx, testRoot, createdID, "throttled-title", pkgctx.SystemAccountID, sp)
+	if err := app.TouchSession(ctx, testRoot, createdID, "updated-title", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("TouchSession: %v", err)
+	}
+	if err := app.TouchSessionIfNotThrottled(ctx, testRoot, createdID, "throttled-title", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("TouchSessionIfNotThrottled: %v", err)
+	}
 
 	// EndZqkSession
-	app.EndZqkSession(ctx, testRoot, createdID, "completed", pkgctx.SystemAccountID, sp)
+	if err := app.EndZqkSession(ctx, testRoot, createdID, "completed", pkgctx.SystemAccountID, sp); err != nil {
+		t.Fatalf("EndZqkSession: %v", err)
+	}
 
 	// ClearPersistedSession
 	app.ClearPersistedSession(testRoot)

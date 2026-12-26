@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -252,14 +253,23 @@ func TestReplayWALChunk_IdleSkipOpen(t *testing.T) {
 	if err != nil || n != 1 || last == 0 {
 		t.Fatalf("warm replay n=%d last=%d err=%v", n, last, err)
 	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 enforcement requires non-root POSIX environment")
+	}
 	path := GetWALPath(tmpDir)
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(path, paths.FilePerm600) })
-	if f, err := os.Open(path); err == nil {
-		_ = f.Close()
-		t.Skip("process can still open chmod-0 file (e.g. root); cannot prove Open was skipped")
+	t.Cleanup(func() {
+		if chmodErr := os.Chmod(path, paths.FilePerm600); chmodErr != nil {
+			t.Logf("cleanup chmod: %v", chmodErr)
+		}
+	})
+	if f, err := fileutil.Open(path); err == nil {
+		if closeErr := f.Close(); closeErr != nil {
+			t.Logf("close chmod-0 file: %v", closeErr)
+		}
+		t.Fatalf("unexpectedly opened chmod-0 file %s as non-root user", path)
 	}
 	n2, _, err := ReplayWALChunk(tmpDir, last, 0, func(rec *WALRecord) error {
 		t.Fatal("fn should not run on idle skip")

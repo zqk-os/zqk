@@ -32,6 +32,11 @@ func NewExtensibleObjectBuilder() *ExtensibleObjectBuilder {
 
 // addExtensibleObjectFields adds the extensible_object fields
 func (b *ExtensibleObjectBuilder) addExtensibleObjectFields() {
+	b.addExtensibleObjectFieldsPart1()
+	b.addExtensibleObjectFieldsPart2()
+}
+
+func (b *ExtensibleObjectBuilder) addExtensibleObjectFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("domain", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -97,6 +102,9 @@ func (b *ExtensibleObjectBuilder) addExtensibleObjectFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("EXT-004"))
+}
+
+func (b *ExtensibleObjectBuilder) addExtensibleObjectFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("spec_context_broker", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").

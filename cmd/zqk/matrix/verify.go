@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
@@ -34,15 +35,21 @@ func runMatrixVerify(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	targetFile, _ := cmd.Flags().GetString("file")
-	force, _ := cmd.Flags().GetBool("force")
+	var flags clipkg.FlagBag
+	targetFile := flags.String(cmd, "file")
+	force := flags.Bool(cmd, "force")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	if targetFile != "" {
 		entry, cacheHit, err := engine.EvaluateFile(ctx, targetFile, force)
 		if err != nil {
 			return errfmt.Errorf("verification failed for %s: %w", targetFile, err)
 		}
-		_ = persistLedger(cmd, engine)
+		if persistErr := persistLedger(cmd, engine); persistErr != nil {
+			logging.LogSwallowedError(persistErr)
+		}
 
 		statusStr := "PASSED"
 		hitStr := "evaluated"
@@ -79,7 +86,9 @@ func runMatrixVerify(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("matrix evaluation failed: %w", err)
 	}
 
-	_ = persistLedger(cmd, engine)
+	if persistErr := persistLedger(cmd, engine); persistErr != nil {
+		logging.LogSwallowedError(persistErr)
+	}
 
 	cmd.Println("==================================================")
 	cmd.Println("  Content-Addressed File Verification Matrix")

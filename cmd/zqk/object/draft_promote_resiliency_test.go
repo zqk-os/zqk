@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -15,28 +15,6 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
-
-func setupTestProjectForDraftPromote(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-
-	// Setup required process dirs
-	for _, sub := range []string{
-		paths.ProcessInternalObjectSpecsDir,
-		paths.ProcessInternalLifecyclesDir,
-		paths.ProcessDir,
-		filepath.Join(paths.ProcessDir, "requirements"),
-		filepath.Join(paths.ProcessDir, "criteria"),
-		filepath.Join(paths.ProcessDir, "backlog_items"),
-		storage.ObjectDraftPlaneRoot(root),
-	} {
-		if err := fileutil.MkdirAll(filepath.Join(root, sub), paths.DirPerm755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	return root
-}
 
 func TestPromoteObjectIDs_ContextCancellationGracefulStop(t *testing.T) {
 	// Not t.Parallel(): SetupTestEnvironment uses process-global ZQK_TEST_ROOT.

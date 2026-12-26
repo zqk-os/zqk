@@ -30,9 +30,13 @@ var productCLIs stampmemo.Table[string] // keyed by projectRoot + BIN/STABLE env
 func ResolveProductCLI(projectRoot string) string {
 	root := strings.TrimSpace(projectRoot)
 	key := root + "\x00" + strings.TrimSpace(zqkenv.Bin().Get()) + "\x00" + strings.TrimSpace(zqkenv.StableBinaryPath().Get())
-	path, _ := productCLIs.Load(key, stampmemo.OfAll(ProductCLICandidates(root)...), func() (string, error) {
+	path, err := productCLIs.Load(key, stampmemo.OfAll(ProductCLICandidates(root)...), func() (string, error) {
 		return resolveProductCLI(root), nil
 	})
+	if err != nil {
+		fileutil.ObserveSwallowedError(err)
+		return resolveProductCLI(root)
+	}
 	return path
 }
 

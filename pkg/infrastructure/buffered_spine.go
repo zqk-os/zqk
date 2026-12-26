@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // BufferedSpine wraps a SpinalSpine with an internal ring buffer to prevent blocking.
@@ -24,7 +25,7 @@ func NewBufferedSpine(inner SpinalSpine, bufferSize int) *BufferedSpine {
 	if bufferSize < 0 {
 		bufferSize = 0
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	s := &BufferedSpine{
 		inner:  inner,
 		queue:  make(chan Event, bufferSize),
@@ -54,7 +55,9 @@ func (s *BufferedSpine) start() {
 					}
 					// Attempt to publish to the inner spine with a timeout
 					publishCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-					_ = s.inner.Publish(publishCtx, event)
+					if err := s.inner.Publish(publishCtx, event); err != nil {
+						logging.LogSwallowedError(err)
+					}
 					cancel()
 				}
 			}

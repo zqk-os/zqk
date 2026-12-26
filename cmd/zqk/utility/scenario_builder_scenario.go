@@ -66,13 +66,13 @@ func (sb *ScenarioBuilder) LoadFromScenarioObject(ctx context.Context, scenarioI
 func (sb *ScenarioBuilder) findScenarioByName(ctx context.Context, scenarioName string) (string, error) {
 	// Check by ID directly first
 	if existing, err := sb.storage.Read(ctx, sb.secCtx, scenarioName); err == nil && existing != nil {
-		if id, ok := existing[objects.FieldKeyID].(string); ok && id != emptyValue {
+		if id := objects.GetString(existing, objects.FieldKeyID); id != emptyValue {
 			return id, nil
 		}
 	}
 
 	// Try to list scenarios and find by title
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind:  objects.KindScenario,
 		Limit: 50,
@@ -85,9 +85,9 @@ func (sb *ScenarioBuilder) findScenarioByName(ctx context.Context, scenarioName 
 
 	// Find exact match
 	for _, obj := range result.Objects {
-		if title, ok := obj[objects.FieldKeyTitle].(string); ok {
+		if title := objects.GetString(obj, objects.FieldKeyTitle); title != emptyValue {
 			if strings.Contains(strings.ToLower(title), strings.ToLower(scenarioName)) {
-				if id, ok := obj[objects.FieldKeyID].(string); ok {
+				if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
 					return id, nil
 				}
 			}

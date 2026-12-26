@@ -12,7 +12,7 @@ import (
 func TestTimeoutHookExecution_NilAndLoggerGuards(t *testing.T) {
 	var nilHook *TimeoutHook
 	called := false
-	if err := nilHook.WrapCommandWithContext(nil, "object list", nil, nil, func(execCtx context.Context) error {
+	if err := nilHook.WrapCommandWithContext(nilContext, "object list", nil, nil, func(execCtx context.Context) error {
 		called = true
 		if execCtx == nil {
 			t.Error("expected non-nil execCtx even when caller passed nil ctx")
@@ -26,10 +26,10 @@ func TestTimeoutHookExecution_NilAndLoggerGuards(t *testing.T) {
 	}
 
 	h := &TimeoutHook{enabled: true, maxTimeout: time.Minute, logger: nil}
-	if err := h.WrapCommandWithContext(nil, "object list", nil, nil, nil); err != nil {
+	if err := h.WrapCommandWithContext(nilContext, "object list", nil, nil, nil); err != nil {
 		t.Fatalf("nil fn returned error: %v", err)
 	}
-	if err := h.WrapCommandWithContext(nil, "object list", []string{"--timeout", "5s"}, nil, func(execCtx context.Context) error {
+	if err := h.WrapCommandWithContext(nilContext, "object list", []string{"--timeout", "5s"}, nil, func(execCtx context.Context) error {
 		if execCtx == nil {
 			t.Error("expected non-nil execCtx")
 		}

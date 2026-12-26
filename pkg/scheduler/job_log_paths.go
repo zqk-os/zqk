@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -152,7 +153,7 @@ func maybeMigrateLegacySchedulerTestBundlesDir(base, newCVSRoot string) {
 	if _, err := fileutil.Stat(oldTB); err != nil {
 		return
 	}
-	_ = fileutil.MkdirAll(newCVSRoot, paths.DirPerm755)
+	logging.LogSwallowedError(fileutil.MkdirAll(newCVSRoot, paths.DirPerm755))
 	if err := fileutil.Rename(oldTB, newTB); err != nil {
 		return
 	}
@@ -173,7 +174,7 @@ func mergeLegacyFlatTestBundleFilesIntoCanonical(legacyFlatDir, canonicalDir str
 	if err != nil {
 		return
 	}
-	_ = fileutil.MkdirAll(canonicalDir, paths.DirPerm755)
+	logging.LogSwallowedError(fileutil.MkdirAll(canonicalDir, paths.DirPerm755))
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -183,13 +184,13 @@ func mergeLegacyFlatTestBundleFilesIntoCanonical(legacyFlatDir, canonicalDir str
 		if _, err := fileutil.Stat(newPath); err == nil {
 			continue
 		}
-		_ = fileutil.Rename(oldPath, newPath)
+		logging.LogSwallowedError(fileutil.Rename(oldPath, newPath))
 	}
 	entries2, err := fileutil.ReadDir(legacyFlatDir)
 	if err != nil || len(entries2) > 0 {
 		return
 	}
-	_ = fileutil.Remove(legacyFlatDir)
+	logging.LogSwallowedError(fileutil.Remove(legacyFlatDir))
 }
 
 // NormalizeTestBundleRedirectLogPath maps a persisted run_wrapper redirect path that still points at
@@ -220,7 +221,7 @@ func maybeMigrateCVSMeasurementFileFromTestBundles(cvsRoot, testBundlesDir strin
 	if _, err := fileutil.Stat(oldFile); err != nil {
 		return
 	}
-	_ = fileutil.Rename(oldFile, newFile)
+	logging.LogSwallowedError(fileutil.Rename(oldFile, newFile))
 }
 
 // JobLogsBaseDir returns the base directory for all scheduler job logs: .zqk/logs/scheduler/
@@ -245,11 +246,11 @@ func JobEventsFilePath(projectRoot, jobID string) string {
 	stem := JobLogFileStem(jobID)
 	newPath := filepath.Join(logDir, stem+".events.jsonl")
 	legacyPath := filepath.Join(logDir, stem+".events.json")
-	_ = migrateLegacyPath(legacyPath, newPath)
+	logging.LogSwallowedError(migrateLegacyPath(legacyPath, newPath))
 	// Older layouts used the raw job ID as the filename stem inside the per-job directory.
 	if stem != jobID {
 		legacyStemPath := filepath.Join(logDir, jobID+".events.jsonl")
-		_ = migrateLegacyPath(legacyStemPath, newPath)
+		logging.LogSwallowedError(migrateLegacyPath(legacyStemPath, newPath))
 	}
 	return newPath
 }
@@ -260,7 +261,7 @@ func TestBundlesEventsFilePath(projectRoot string) string {
 	dir := JobLogsTestBundlesDir(projectRoot)
 	newPath := filepath.Join(dir, "events.jsonl")
 	legacyPath := filepath.Join(dir, "events.json")
-	_ = migrateLegacyPath(legacyPath, newPath)
+	logging.LogSwallowedError(migrateLegacyPath(legacyPath, newPath))
 	return newPath
 }
 
@@ -286,6 +287,7 @@ func migrateLegacyPath(legacyPath, newPath string) error {
 		return nil
 	}
 	if _, err := fileutil.Stat(legacyPath); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if _, err := fileutil.Stat(newPath); err == nil {

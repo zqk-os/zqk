@@ -2,8 +2,10 @@ package validation
 
 import (
 	"runtime"
+	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 func TestValidationSemaphoreCapacity_FailFastCap(t *testing.T) {
@@ -24,28 +26,44 @@ func TestValidationSemaphoreCapacity_FailFastCap(t *testing.T) {
 	}
 }
 
+func newNestedValidationWaitChans() (done, timeout chan struct{}) {
+	return make(chan struct{}), make(chan struct{})
+}
+
 func TestAwaitNestedValidation_TimeoutStillWaitsForDone(t *testing.T) {
 	t.Parallel()
-	done := make(chan struct{})
-	timeout := make(chan struct{})
-	close(timeout)
-	go func() {
-		time.Sleep(25 * time.Millisecond)
-		close(done)
-	}()
-	start := time.Now()
-	if !awaitNestedValidation(done, timeout) {
+	done, timeout := newNestedValidationWaitChans()
+	resCh := make(chan bool, 1)
+	var completed atomic.Bool
+
+	goroutinelabels.NewGoroutine("validation_test", "await nested validation timeout wait").StartSimple(func() {
+		resCh <- awaitNestedValidation(done, timeout)
+	})
+
+	// Unbuffered send unblocks only once awaitNestedValidation selects <-timeout while done is still open.
+	timeout <- struct{}{}
+
+	select {
+	case timedOut := <-resCh:
+		t.Fatalf("returned early (timedOut=%v) before done closed", timedOut)
+	default:
+	}
+
+	completed.Store(true)
+	close(done)
+
+	timedOut := <-resCh
+	if !timedOut {
 		t.Fatal("expected timedOut=true")
 	}
-	if elapsed := time.Since(start); elapsed < 20*time.Millisecond {
-		t.Fatalf("returned in %v; must wait for nested goroutine after timeout", elapsed)
+	if !completed.Load() {
+		t.Fatal("expected nested validation completion before awaitNestedValidation returned")
 	}
 }
 
 func TestAwaitNestedValidation_CompletesBeforeTimeout(t *testing.T) {
 	t.Parallel()
-	done := make(chan struct{})
-	timeout := make(chan struct{})
+	done, timeout := newNestedValidationWaitChans()
 	close(done)
 	if awaitNestedValidation(done, timeout) {
 		t.Fatal("expected timedOut=false when done is already closed")

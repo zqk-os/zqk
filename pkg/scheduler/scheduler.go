@@ -160,7 +160,8 @@ func (s *Scheduler) EmitTriggerQueueEvent(event map[string]any) {
 		return
 	}
 	line = append(line, '\n')
-	_, _ = w.Write(line)
+	_, writeErr := w.Write(line)
+	logging.LogSwallowedError(writeErr)
 }
 
 // RecordTriggerQueueDequeued records trigger-queue metrics when the daemon dequeues requests.
@@ -270,7 +271,8 @@ func (s *Scheduler) submitTriggeredJob(work triggeredJobWork) error {
 	if work.job != nil {
 		work.job = work.job.cloneSnapshot()
 	}
-	pool, _ := s.getTriggeredPoolForJob(work.job)
+	pool, route := s.getTriggeredPoolForJob(work.job)
+	_ = route
 	if pool == nil {
 		return errfmt.Errorf("scheduler triggered pool not started")
 	}
@@ -522,55 +524,8 @@ func NewSchedulerWithProjectRoot(storage storagepkg.ObjectStorageProvider, specL
 		}
 	}
 
-	// Initialize metrics pipeline for sampler-based event batching (BLI-912).
-	// Uses process-wide singleton per project root so coordinator emit paths reuse the same
-	// sampler registry instead of leaking flushTickerLoop goroutines per emit.
-	metricsPipeline := metrics.MetricPipelineForProject(storage, projectRoot)
-	if projectRoot != emptyValue {
-		if reg := metricsPipeline.GetSamplerRegistry(); reg != nil {
-			stats := reg.GetStats()
-			dc, _ := stats["distinct_sampler_count"].(int)
-			rc, _ := stats["sampler_count"].(int)
-			pending, _ := stats["total_pending_events"].(int)
-			SchedulerDaemonLog(logger).Info(LogEventSchedulerDaemonMetricsSamplerRegistryStats).
-				Int("distinct_sampler_count", dc).
-				Int("registry_key_count", rc).
-				Int("total_pending_events", pending).
-				Log()
-		}
-	}
-
-	// Create event emitter function that uses MetricPipeline.Sample()
-	// This allows scheduler metrics events to be batched/sampled for high-frequency events
-	eventEmitter := func(event map[string]any) error {
-		_, err := metricsPipeline.Sample(event)
-		return err
-	}
-
-	// Initialize metrics collector
-	metricsConfig := DefaultSchedulerMetricsConfig()
-	metricsCollector := NewSchedulerMetricsCollectorWithConfig(metricsConfig)
-	if provider := GetGlobalTSDBProvider(); provider != nil {
-		metricsCollector.SetTSDBProvider(provider)
-	}
-
-	// Wire audit metrics collector to MetricPipeline (BLI-912 Phase 2)
-	// This enables audit event metrics to be batched/sampled for high-frequency events
-	// Disabled by default (opt-in) - can be enabled when needed for agent observability
-	auditMetricsCollector := storagepkg.GetGlobalAuditMetricsCollector()
-	auditMetricsCollector.SetEventEmitter(eventEmitter, false) // Default: disabled
-
-	// Initialize transceiver router (best effort; do not fail scheduler construction)
-	router := transceiver.NewRouterWithDefaults(logger)
-	// Note: Scheduler may be created before command context exists, use system context
-	// This is acceptable for long-lived components initialized at startup
-	asyncRouter, err := transceiver.NewAsyncRouterFromProfile(pkgctx.NewSystemContext(), router, transceiver.GetDefaultProfileName(), logger)
-	if err != nil {
-		SchedulerDaemonLog(logger).Warn(LogEventSchedulerDaemonAsyncRouterFromProfileFailed).
-			WithError(err).
-			Log()
-	}
-
+	metricsPipeline, metricsCollector := initSchedulerMetricsAndPipeline(storage, projectRoot, logger)
+	router, asyncRouter := initSchedulerTransceiverRouters(logger)
 	secCtx := pkgctx.NewSystemSecurityContext() // Default to system context
 
 	// Initialize handler factory and job loader
@@ -638,6 +593,66 @@ func NewSchedulerWithProjectRoot(storage storagepkg.ObjectStorageProvider, specL
 	RegisterGlobalScheduler(sched)
 
 	return sched
+}
+
+func initSchedulerMetricsAndPipeline(
+	storage storagepkg.ObjectStorageProvider,
+	projectRoot string,
+	logger logging.Logger,
+) (*metrics.MetricPipeline, SchedulerMetricsCollector) {
+	// Initialize metrics pipeline for sampler-based event batching (BLI-912).
+	// Uses process-wide singleton per project root so coordinator emit paths reuse the same
+	// sampler registry instead of leaking flushTickerLoop goroutines per emit.
+	metricsPipeline := metrics.MetricPipelineForProject(storage, projectRoot)
+	if projectRoot != emptyValue {
+		if reg := metricsPipeline.GetSamplerRegistry(); reg != nil {
+			stats := reg.GetStats()
+			dc, _ := stats["distinct_sampler_count"].(int)
+			rc, _ := stats["sampler_count"].(int)
+			pending, _ := stats["total_pending_events"].(int)
+			SchedulerDaemonLog(logger).Info(LogEventSchedulerDaemonMetricsSamplerRegistryStats).
+				Int("distinct_sampler_count", dc).
+				Int("registry_key_count", rc).
+				Int("total_pending_events", pending).
+				Log()
+		}
+	}
+
+	// Create event emitter function that uses MetricPipeline.Sample()
+	// This allows scheduler metrics events to be batched/sampled for high-frequency events
+	eventEmitter := func(event map[string]any) error {
+		_, err := metricsPipeline.Sample(event)
+		return err
+	}
+
+	// Initialize metrics collector
+	metricsConfig := DefaultSchedulerMetricsConfig()
+	metricsCollector := NewSchedulerMetricsCollectorWithConfig(metricsConfig)
+	if provider := GetGlobalTSDBProvider(); provider != nil {
+		metricsCollector.SetTSDBProvider(provider)
+	}
+
+	// Wire audit metrics collector to MetricPipeline (BLI-912 Phase 2)
+	// This enables audit event metrics to be batched/sampled for high-frequency events
+	// Disabled by default (opt-in) - can be enabled when needed for agent observability
+	auditMetricsCollector := storagepkg.GetGlobalAuditMetricsCollector()
+	auditMetricsCollector.SetEventEmitter(eventEmitter, false) // Default: disabled
+
+	return metricsPipeline, metricsCollector
+}
+
+func initSchedulerTransceiverRouters(logger logging.Logger) (*transceiver.Router, *transceiver.AsyncRouter) {
+	// Initialize transceiver router (best effort; do not fail scheduler construction)
+	router := transceiver.NewRouterWithDefaults(logger)
+	// Note: Scheduler may be created before command context exists, use system context
+	// This is acceptable for long-lived components initialized at startup
+	asyncRouter, err := transceiver.NewAsyncRouterFromProfile(pkgctx.NewSystemContext(), router, transceiver.GetDefaultProfileName(), logger)
+	if err != nil {
+		SchedulerDaemonLog(logger).Warn(LogEventSchedulerDaemonAsyncRouterFromProfileFailed).
+			WithError(err).
+			Log()
+	}
+	return router, asyncRouter
 }
 
 // SetSecurityContext sets the security context for scheduler operations
@@ -712,60 +727,15 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		return errfmt.Newf("permission denied").Wrap(err)
 	}
 
-	var alreadyRunning bool
-	var existingPID int
-	var pidCheckRunning bool
-	err := concurrency.RunInLockWithLogger(
-		&s.runningMu,
-
-		LockNameSchedulerStartCheck,
-		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if s.running {
-				alreadyRunning = true
-				return nil
-			}
-
-			// Check if scheduler is already running in another process (via PID file)
-			if s.projectRoot != emptyValue {
-				running, pid, err := IsSchedulerRunning(s.projectRoot)
-				if err == nil && running {
-					if pid == os.Getpid() {
-						// This is our own process (CLI wrote the PID file before calling Start)
-						// Set running to true so keep-alive and other loops know we are active.
-						s.running = true
-						return nil
-					}
-					existingPID = pid
-					pidCheckRunning = true
-					return nil
-				}
-			}
-
-			s.running = true
-			return nil
-		},
-	)
+	existingPID, pidCheckRunning, err := s.acquireStartLock()
 	if err != nil {
-		return errfmt.Newf("failed to check scheduler state").Wrap(err)
-	}
-
-	if alreadyRunning {
-		return errfmt.Errorf("scheduler is already running")
+		return err
 	}
 
 	started := false
 	defer func() {
 		if !started {
-			_ = concurrency.RunInLockWithLogger(
-				&s.runningMu,
-				LockNameSchedulerStartFailedReset,
-				logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					s.running = false
-					return nil
-				},
-			)
+			s.resetRunningStateOnStartFailure()
 		}
 	}()
 
@@ -801,6 +771,99 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		}
 	}
 
+	if !s.initTriggeredPools(ctx) {
+		return nil
+	}
+
+	if err := s.runStartupMaintenanceAndLoad(ctx); err != nil {
+		return err
+	}
+
+	// Cron is started from loadAndScheduleJobs (startCronOnce) after timer jobs are scheduled and
+	// startup bootstrap runs, but before immediate jobs are submitted — so cache_prewarm cannot be
+	// delayed by a full queue of bundle submits during initial load.
+	bud := goroutinelabels.DefaultBudget()
+	s.startBackgroundWatchers(ctx, bud)
+
+	// Start keep-alive heartbeat
+	keepAliveCtx, keepAliveCancel := context.WithCancel(ctx)
+	defer keepAliveCancel()
+	startBudgetedGoroutine(keepAliveCtx, bud, "scheduler_keepalive", "sending keep-alive heartbeats", func(ctx context.Context) error {
+		s.keepAliveHeartbeat(ctx)
+		return nil
+	})
+
+	// Record metrics
+	if s.metrics != nil {
+		s.metrics.RecordSchedulerStart(time.Since(startTime))
+	}
+
+	s.startAsyncRouterWithRules(ctx)
+
+	// Wait for context cancellation
+	started = true
+	<-ctx.Done()
+
+	// Cancel keep-alive heartbeat to ensure cleanup
+	keepAliveCancel()
+
+	s.Stop()
+	s.Stop()
+	return nil
+}
+
+func (s *Scheduler) acquireStartLock() (existingPID int, pidCheckRunning bool, err error) {
+	var alreadyRunning bool
+	lockErr := concurrency.RunInLockWithLogger(
+		&s.runningMu,
+		LockNameSchedulerStartCheck,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if s.running {
+				alreadyRunning = true
+				return nil
+			}
+			// Check if scheduler is already running in another process (via PID file)
+			if s.projectRoot != emptyValue {
+				running, pid, pidErr := IsSchedulerRunning(s.projectRoot)
+				if pidErr == nil && running {
+					if pid == os.Getpid() {
+						// This is our own process (CLI wrote the PID file before calling Start)
+						// Set running to true so keep-alive and other loops know we are active.
+						s.running = true
+						return nil
+					}
+					existingPID = pid
+					pidCheckRunning = true
+					return nil
+				}
+			}
+			s.running = true
+			return nil
+		},
+	)
+	if lockErr != nil {
+		return 0, false, errfmt.Newf("failed to check scheduler state").Wrap(lockErr)
+	}
+	if alreadyRunning {
+		return 0, false, errfmt.Errorf("scheduler is already running")
+	}
+	return existingPID, pidCheckRunning, nil
+}
+
+func (s *Scheduler) resetRunningStateOnStartFailure() {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&s.runningMu,
+		LockNameSchedulerStartFailedReset,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			s.running = false
+			return nil
+		},
+	))
+}
+
+func (s *Scheduler) initTriggeredPools(ctx context.Context) bool {
 	// Set process-wide goroutine budget and create bounded pool for triggered jobs (factory pattern).
 	const triggeredQueueSize = 10000
 	globalGoroutineCap := getSchedulerGoroutineCap()
@@ -829,9 +892,12 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	if !s.setTriggeredPools(pool, priorityPool) {
 		priorityPool.Stop()
 		pool.Stop()
-		return nil
+		return false
 	}
+	return true
+}
 
+func (s *Scheduler) runStartupMaintenanceAndLoad(ctx context.Context) error {
 	// Clean up stale scheduler lock files on startup (older than 5 minutes)
 	if s.projectRoot != emptyValue {
 		if cleaned, err := s.CleanStaleLocks(5 * time.Minute); err == nil && cleaned > 0 {
@@ -885,62 +951,30 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	if runErr != nil {
 		return runErr
 	}
-	if st.returnErr != nil {
-		return st.returnErr
+	return st.returnErr
+}
+
+func startBudgetedGoroutine(ctx context.Context, bud *goroutinelabels.Budget, name, purpose string, fn func(context.Context) error) {
+	b := goroutinelabels.NewGoroutine(name, purpose)
+	if bud != nil {
+		b = b.WithBudget(bud)
 	}
+	b.StartWithContext(ctx, fn)
+}
 
-	// Cron is started from loadAndScheduleJobs (startCronOnce) after timer jobs are scheduled and
-	// startup bootstrap runs, but before immediate jobs are submitted — so cache_prewarm cannot be
-	// delayed by a full queue of bundle submits during initial load.
-
-	// Watch for job changes in background (counts against process goroutine budget)
-	bud := goroutinelabels.DefaultBudget()
-
+func (s *Scheduler) startBackgroundWatchers(ctx context.Context, bud *goroutinelabels.Budget) {
 	// One-time cleanup: move legacy flat state/*.yaml files into per-job subdirectories so the
 	// state/ top level stays scannable (see FILESYSTEM_DATA_LAYOUT.md, JobStateRegistry).
 	if s.stateRegistry != nil && s.projectRoot != emptyValue {
 		reg := s.stateRegistry
 		rootLog := s.projectRoot
-		migrationBuilder := goroutinelabels.NewGoroutine("scheduler_legacy_state_migration", "migrating legacy flat scheduler state YAML into per-job directories")
-		if bud != nil {
-			migrationBuilder = migrationBuilder.WithBudget(bud)
-		}
-		migrationBuilder.StartWithContext(ctx, func(ctx context.Context) error {
-			nFlat, migErr := reg.MigrateLegacyFlatStateFilesBestEffort()
-			if migErr != nil {
-				SchedulerDaemonLog(s.logger).Debug(LogEventSchedulerDaemonLegacyStateMigrationFinishedWithError).
-					WithError(migErr).
-					Log()
-				return nil
-			}
-			nBucket, migErr2 := reg.MigrateUnbucketedJobStateDirsBestEffort()
-			if migErr2 != nil {
-				SchedulerDaemonLog(s.logger).Debug(LogEventSchedulerDaemonLegacyStateMigrationFinishedWithError).
-					WithError(migErr2).
-					Log()
-				return nil
-			}
-			if nFlat > 0 {
-				SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonLegacyStateFilesMigrated).
-					Int("files", nFlat).
-					ProjectRoot(rootLog).
-					Log()
-			}
-			if nBucket > 0 {
-				SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonStateBucketDirsMigrated).
-					Int("dirs", nBucket).
-					ProjectRoot(rootLog).
-					Log()
-			}
+		startBudgetedGoroutine(ctx, bud, "scheduler_legacy_state_migration", "migrating legacy flat scheduler state YAML into per-job directories", func(ctx context.Context) error {
+			s.runLegacyStateMigration(reg, rootLog)
 			return nil
 		})
 	}
 
-	watchBuilder := goroutinelabels.NewGoroutine("scheduler_watch_jobs", "watching for job configuration changes")
-	if bud != nil {
-		watchBuilder = watchBuilder.WithBudget(bud)
-	}
-	watchBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+	startBudgetedGoroutine(ctx, bud, "scheduler_watch_jobs", "watching for job configuration changes", func(ctx context.Context) error {
 		s.watchJobChanges(ctx)
 		return nil
 	})
@@ -948,22 +982,14 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	// Recover/reset any orphaned agent tasks left in 'in_progress' or 'pending_verification' status from prior crashed runs.
 	s.recoverOrphanedTasks(ctx)
 
-	swarmWatchBuilder := goroutinelabels.NewGoroutine("scheduler_watch_swarm", "watching for queued agent tasks for swarm")
-	if bud != nil {
-		swarmWatchBuilder = swarmWatchBuilder.WithBudget(bud)
-	}
-	swarmWatchBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+	startBudgetedGoroutine(ctx, bud, "scheduler_watch_swarm", "watching for queued agent tasks for swarm", func(ctx context.Context) error {
 		s.watchSwarmTasks(ctx)
 		return nil
 	})
 
 	// Watch scheduler config so jobs_paused changes (e.g. config --no-jobs-paused) take effect without restart
 	if s.projectRoot != emptyValue {
-		configWatchBuilder := goroutinelabels.NewGoroutine("scheduler_watch_config", "watching scheduler config for jobs_paused changes")
-		if bud != nil {
-			configWatchBuilder = configWatchBuilder.WithBudget(bud)
-		}
-		configWatchBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+		startBudgetedGoroutine(ctx, bud, "scheduler_watch_config", "watching scheduler config for jobs_paused changes", func(ctx context.Context) error {
 			s.watchSchedulerConfig(ctx)
 			return nil
 		})
@@ -971,48 +997,30 @@ func (s *Scheduler) Start(ctx context.Context) error {
 
 	// Watch for coordination channel events (including drift detection)
 	if s.projectRoot != emptyValue && s.coordinationChannel != nil {
-		coordWatchBuilder := goroutinelabels.NewGoroutine("scheduler_coordination_watch", "watching coordination channel events")
-		if bud != nil {
-			coordWatchBuilder = coordWatchBuilder.WithBudget(bud)
-		}
-		coordWatchBuilder.StartWithContext(ctx, func(ctx context.Context) error {
-			_ = s.coordinationChannel.WatchEvents(ctx)
+		startBudgetedGoroutine(ctx, bud, "scheduler_coordination_watch", "watching coordination channel events", func(ctx context.Context) error {
+			logging.LogSwallowedError(s.coordinationChannel.WatchEvents(ctx))
 			return nil
 		})
-
-		coordHandlerBuilder := goroutinelabels.NewGoroutine("scheduler_coordination_handler", "handling coordination channel events")
-		if bud != nil {
-			coordHandlerBuilder = coordHandlerBuilder.WithBudget(bud)
-		}
-		coordHandlerBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+		startBudgetedGoroutine(ctx, bud, "scheduler_coordination_handler", "handling coordination channel events", func(ctx context.Context) error {
 			s.handleCoordinationEvents(ctx)
 			return nil
 		})
-
 		s.startHourglassWatcher(ctx, bud)
 	}
 
 	// Watch for cross-process job trigger requests
 	if s.projectRoot != emptyValue {
 		triggerQueue := NewJobTriggerQueue(s.projectRoot)
-		triggerBuilder := goroutinelabels.NewGoroutine("scheduler_trigger_queue", "watching cross-process job trigger queue")
-		if bud != nil {
-			triggerBuilder = triggerBuilder.WithBudget(bud)
-		}
 		// SCH-cache-prewarm is submitted once at startup via bootstrapCriticalTimerJobsOnDaemonStart (priority pool);
 		// do not enqueue here—file queue can lag behind bulk SCH-run-* drains and ReloadJobs.
-		triggerBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+		startBudgetedGoroutine(ctx, bud, "scheduler_trigger_queue", "watching cross-process job trigger queue", func(ctx context.Context) error {
 			triggerQueue.WatchTriggerQueue(ctx, s)
 			return nil
 		})
 	}
 
 	// Start health monitor to detect and recover from missed jobs
-	healthBuilder := goroutinelabels.NewGoroutine("scheduler_health_monitor", "monitoring scheduler health and recovering from missed jobs")
-	if bud != nil {
-		healthBuilder = healthBuilder.WithBudget(bud)
-	}
-	healthBuilder.StartWithContext(ctx, func(ctx context.Context) error {
+	startBudgetedGoroutine(ctx, bud, "scheduler_health_monitor", "monitoring scheduler health and recovering from missed jobs", func(ctx context.Context) error {
 		s.healthMonitor(ctx)
 		return nil
 	})
@@ -1026,86 +1034,89 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			SchedulerDaemonLog(s.logger).Info("Anticipatory engine started successfully").Log()
 		}
 	}
+}
 
-	// Start keep-alive heartbeat
-	keepAliveCtx, keepAliveCancel := context.WithCancel(ctx)
-	defer keepAliveCancel()
-	keepAliveBuilder := goroutinelabels.NewGoroutine("scheduler_keepalive", "sending keep-alive heartbeats")
-	if bud != nil {
-		keepAliveBuilder = keepAliveBuilder.WithBudget(bud)
+func (s *Scheduler) runLegacyStateMigration(reg JobStateRegistryInterface, rootLog string) {
+	nFlat, migErr := reg.MigrateLegacyFlatStateFilesBestEffort()
+	if migErr != nil {
+		SchedulerDaemonLog(s.logger).Debug(LogEventSchedulerDaemonLegacyStateMigrationFinishedWithError).
+			WithError(migErr).
+			Log()
+		return
 	}
-	keepAliveBuilder.StartWithContext(keepAliveCtx, func(ctx context.Context) error {
-		s.keepAliveHeartbeat(ctx)
-		return nil
-	})
-
-	// Record metrics
-	if s.metrics != nil {
-		s.metrics.RecordSchedulerStart(time.Since(startTime))
+	nBucket, migErr2 := reg.MigrateUnbucketedJobStateDirsBestEffort()
+	if migErr2 != nil {
+		SchedulerDaemonLog(s.logger).Debug(LogEventSchedulerDaemonLegacyStateMigrationFinishedWithError).
+			WithError(migErr2).
+			Log()
+		return
 	}
+	if nFlat > 0 {
+		SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonLegacyStateFilesMigrated).
+			Int("files", nFlat).
+			ProjectRoot(rootLog).
+			Log()
+	}
+	if nBucket > 0 {
+		SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonStateBucketDirsMigrated).
+			Int("dirs", nBucket).
+			ProjectRoot(rootLog).
+			Log()
+	}
+}
 
-	// Start async router if available
-	if s.asyncRouter != nil {
-		// Load routing rules before starting
-		if s.router != nil {
-			ruleLoader := transceiver.NewRoutingRuleLoader("", s.logger)
-			rules, err := ruleLoader.LoadAllRules()
-			if err != nil {
-				SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRulesLoadFailed).
-					WithError(err).
-					Log()
-			} else {
-				// Validate rules before loading
-				validationErrors := transceiver.ValidateRoutingRules(rules, s.router, s.logger)
-				if len(validationErrors) > 0 {
-					SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRulesValidationErrorsFound).
-						ErrorCount(len(validationErrors)).
-						Log()
-					for _, validationErr := range validationErrors {
-						SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRuleValidationRow).
-							ValidationRowField(validationErr.Field).
-							ValidationRowMessage(validationErr.Message).
-							Log()
-					}
-					// Continue loading rules despite validation errors (best-effort)
-				}
-
-				s.router.LoadRules(rules)
-				SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonRoutingRulesLoaded).
-					RuleCount(len(rules)).
-					ValidationErrorCount(len(validationErrors)).
-					Log()
-			}
-		}
-
-		// Set project root and storage provider for coordinator events
-		if s.projectRoot != emptyValue {
-			s.asyncRouter.SetProjectRoot(s.projectRoot)
-			s.asyncRouter.SetStorageProvider(s.storage)
-		}
-
-		// Register async router with shutdown coordinator for graceful shutdown
-		// Note: Using storagepkg alias to avoid import cycle
-		shutdownCoordinator := storagepkg.GetGlobalShutdownCoordinator()
-		shutdownCoordinator.RegisterQueue(s.asyncRouter)
-
-		if err := s.asyncRouter.Start(ctx); err != nil {
-			SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonAsyncRouterStartFailed).
+func (s *Scheduler) startAsyncRouterWithRules(ctx context.Context) {
+	if s.asyncRouter == nil {
+		return
+	}
+	// Load routing rules before starting
+	if s.router != nil {
+		ruleLoader := transceiver.NewRoutingRuleLoader("", s.logger)
+		rules, err := ruleLoader.LoadAllRules()
+		if err != nil {
+			SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRulesLoadFailed).
 				WithError(err).
+				Log()
+		} else {
+			// Validate rules before loading
+			validationErrors := transceiver.ValidateRoutingRules(rules, s.router, s.logger)
+			if len(validationErrors) > 0 {
+				SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRulesValidationErrorsFound).
+					ErrorCount(len(validationErrors)).
+					Log()
+				for _, validationErr := range validationErrors {
+					SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonRoutingRuleValidationRow).
+						ValidationRowField(validationErr.Field).
+						ValidationRowMessage(validationErr.Message).
+						Log()
+				}
+				// Continue loading rules despite validation errors (best-effort)
+			}
+
+			s.router.LoadRules(rules)
+			SchedulerDaemonLog(s.logger).Info(LogEventSchedulerDaemonRoutingRulesLoaded).
+				RuleCount(len(rules)).
+				ValidationErrorCount(len(validationErrors)).
 				Log()
 		}
 	}
 
-	// Wait for context cancellation
-	started = true
-	<-ctx.Done()
+	// Set project root and storage provider for coordinator events
+	if s.projectRoot != emptyValue {
+		s.asyncRouter.SetProjectRoot(s.projectRoot)
+		s.asyncRouter.SetStorageProvider(s.storage)
+	}
 
-	// Cancel keep-alive heartbeat to ensure cleanup
-	keepAliveCancel()
+	// Register async router with shutdown coordinator for graceful shutdown
+	// Note: Using storagepkg alias to avoid import cycle
+	shutdownCoordinator := storagepkg.GetGlobalShutdownCoordinator()
+	shutdownCoordinator.RegisterQueue(s.asyncRouter)
 
-	s.Stop()
-	s.Stop()
-	return nil
+	if err := s.asyncRouter.Start(ctx); err != nil {
+		SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonAsyncRouterStartFailed).
+			WithError(err).
+			Log()
+	}
 }
 
 // CleanStaleLocks removes orphaned, unheld lock files in the job locks directory (.zqk/scheduler/locks),

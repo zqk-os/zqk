@@ -87,7 +87,10 @@ func verificationAttemptsOf(step map[string]any) int {
 	case float64:
 		return int(v)
 	case string:
-		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return 0
+		}
 		return n
 	default:
 		return 0

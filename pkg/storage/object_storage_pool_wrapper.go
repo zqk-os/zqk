@@ -25,6 +25,11 @@ func NewPoolAwareGraphStorage(pool provider.ConnectionPool, projectRoot string) 
 	}
 }
 
+// GetPoolAwareGraphStorage returns a pool-aware graph storage wrapper for the given connection pool and project root.
+func GetPoolAwareGraphStorage(pool provider.ConnectionPool, projectRoot string) *PoolAwareGraphStorage {
+	return NewPoolAwareGraphStorage(pool, projectRoot)
+}
+
 func (p *PoolAwareGraphStorage) GetPool() provider.ConnectionPool {
 	return p.pool
 }
@@ -135,7 +140,7 @@ func (p *PoolAwareGraphStorage) Delete(ctx context.Context, secCtx *pkgctx.Secur
 // List lists objects using a connection from the pool
 //
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (p *PoolAwareGraphStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (p *PoolAwareGraphStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	var result *QueryResult
 	var resultErr error
 	err := p.pool.Execute(ctx, func(conn provider.GraphConnection) error {
@@ -153,7 +158,7 @@ func (p *PoolAwareGraphStorage) List(ctx context.Context, secCtx *pkgctx.Securit
 }
 
 // Query executes a custom query using a connection from the pool
-func (p *PoolAwareGraphStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (p *PoolAwareGraphStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	var result *QueryResult
 	var resultErr error
 	err := p.pool.Execute(ctx, func(conn provider.GraphConnection) error {
@@ -425,7 +430,7 @@ func (p *PoolAwareGraphStorage) GetNeighbors(ctx context.Context, secCtx *pkgctx
 // Aggregate performs aggregations on objects using a connection from the pool
 //
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (p *PoolAwareGraphStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (p *PoolAwareGraphStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	var result *AggregateResult
 	var resultErr error
 	err := p.pool.Execute(ctx, func(conn provider.GraphConnection) error {
@@ -445,7 +450,7 @@ func (p *PoolAwareGraphStorage) Aggregate(ctx context.Context, secCtx *pkgctx.Se
 // Search performs full-text search using a connection from the pool
 //
 //nolint:gocritic // Interface requires value semantics for SearchQuery
-func (p *PoolAwareGraphStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (p *PoolAwareGraphStorage) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	var result *SearchResult
 	var resultErr error
 	err := p.pool.Execute(ctx, func(conn provider.GraphConnection) error {

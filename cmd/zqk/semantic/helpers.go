@@ -1,6 +1,9 @@
 package semantic
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -45,4 +48,30 @@ func assessSemanticMaturity(cmd *cobra.Command, errPrefix string) (*semantic.Mat
 		return nil, errfmt.Newf("%s", errPrefix).Wrap(err)
 	}
 	return assessment, nil
+}
+
+type textBuffer struct {
+	sb  strings.Builder
+	err error
+}
+
+func (b *textBuffer) println(s string) {
+	if b.err != nil {
+		return
+	}
+	_, b.err = fmt.Fprintln(&b.sb, s)
+}
+
+func (b *textBuffer) printf(format string, args ...any) {
+	if b.err != nil {
+		return
+	}
+	_, b.err = fmt.Fprintf(&b.sb, format, args...)
+}
+
+func (b *textBuffer) writeTo(cmd *cobra.Command) error {
+	if b.err != nil {
+		return b.err
+	}
+	return cli.WriteOutput(cmd, []byte(b.sb.String()))
 }

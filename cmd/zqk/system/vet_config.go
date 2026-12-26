@@ -7,20 +7,15 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// vetConfigCmd represents the vet-config command
-var vetConfigCmd *cobra.Command
-
 // NewVetConfigCmd creates the vet-config command using the generated builder
 func NewVetConfigCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemVetConfigCommandBuilder(), &cobra.Command{Use: "vet-config"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("vet-config").WithShort("Validate workspace and brand configuration files").Build(), &cobra.Command{Use: "vet-config"})
 	cli.BindAsyncProgress(cmd, runVetConfig)
-	vetConfigCmd = cmd
 	return cmd
 }
 
@@ -32,19 +27,27 @@ func runVetConfig(cmd *cobra.Command, args []string) error {
 	}
 
 	issues := 0
-	_ = cli.WriteOutput(cmd, []byte(color.New(color.FgCyan, color.Bold).Sprint("Vetting Configuration State...\n")))
+	if err := cli.WriteOutput(cmd, []byte(color.New(color.FgCyan, color.Bold).Sprint("Vetting Configuration State...\n"))); err != nil {
+		return err
+	}
 
 	// 1. Check brand settings
 	settingsPath := clicontext.BrandSettingsPath(projectRoot)
 	if _, err := fileutil.Stat(settingsPath); err != nil {
-		_ = cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Missing critical brand settings file: %s\n", settingsPath)))
+		if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Missing critical brand settings file: %s\n", settingsPath))); writeErr != nil {
+			return writeErr
+		}
 		issues++
 	} else {
 		if _, _, err := clicontext.LoadBrandSettingsFromFile(settingsPath); err != nil {
-			_ = cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Invalid brand settings file: %s (%v)\n", settingsPath, err)))
+			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Invalid brand settings file: %s (%v)\n", settingsPath, err))); writeErr != nil {
+				return writeErr
+			}
 			issues++
 		} else {
-			_ = cli.WriteOutput(cmd, []byte(color.New(color.FgGreen).Sprintf("✓ Brand settings valid: %s\n", settingsPath)))
+			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgGreen).Sprintf("✓ Brand settings valid: %s\n", settingsPath))); writeErr != nil {
+				return writeErr
+			}
 		}
 	}
 
@@ -54,6 +57,5 @@ func runVetConfig(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("found %d configuration issues", issues)
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(color.New(color.FgGreen, color.Bold).Sprint("\nConfiguration state is clean.\n")))
-	return nil
+	return cli.WriteOutput(cmd, []byte(color.New(color.FgGreen, color.Bold).Sprint("\nConfiguration state is clean.\n")))
 }

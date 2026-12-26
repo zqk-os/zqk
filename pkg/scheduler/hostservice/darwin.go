@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -16,11 +17,13 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+var isTestingProcess = testing.Testing
+
 // isHostServiceLiveDisabled returns true if live host launchctl operations
 // should be suppressed (e.g. during automated test execution or explicit env disable)
 // to prevent tearing down the operator's active desktop/GUI session.
 func isHostServiceLiveDisabled() bool {
-	if testing.Testing() {
+	if isTestingProcess() {
 		return true
 	}
 	if os.Getenv("ZQK_DISABLE_HOSTSERVICE_MUTATION") != "" {
@@ -65,14 +68,23 @@ func keepAlivePlistXML() string {
   </dict>`
 }
 
+func runLaunchctlBestEffort(args ...string) {
+	if err := launchctlCmd(args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func escapePlistText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+		return s
+	}
 	return b.String()
 }
 
 func schedulerEnvironmentPlistXML(e Entry) string {
-	home, _ := fileutil.UserHomeDir()
+	home := resolveUserHomeDir()
 	path := zqkenv.OSPath().Get()
 	return fmt.Sprintf(`  <key>EnvironmentVariables</key>
   <dict>
@@ -88,7 +100,7 @@ func schedulerEnvironmentPlistXML(e Entry) string {
 }
 
 func (DarwinAdapter) plistPath(e Entry) string {
-	home, _ := fileutil.UserHomeDir()
+	home := resolveUserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", e.UnitLabel+".plist")
 }
 
@@ -136,7 +148,7 @@ func (a DarwinAdapter) Install(e Entry) error {
 	if isHostServiceLiveDisabled() && launchctlRunner == nil {
 		return nil
 	}
-	_ = launchctlCmd("bootout", "gui/"+uid(), plist)
+	runLaunchctlBestEffort("bootout", "gui/"+uid(), plist)
 	if err := launchctlCmd("bootstrap", "gui/"+uid(), plist); err != nil {
 		// Older macOS: load
 		if err2 := launchctlCmd("load", "-w", plist); err2 != nil {
@@ -152,14 +164,14 @@ func (a DarwinAdapter) Uninstall(e Entry) error {
 	}
 	plist := a.plistPath(e)
 	if isHostServiceLiveDisabled() && launchctlRunner == nil {
-		_ = fileutil.Remove(plist)
+		removeFileBestEffort(plist)
 		return nil
 	}
 	if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
-		_ = launchctlCmd("bootout", "gui/"+uid(), plist)
-		_ = launchctlCmd("unload", "-w", plist)
+		runLaunchctlBestEffort("bootout", "gui/"+uid(), plist)
+		runLaunchctlBestEffort("unload", "-w", plist)
 	}
-	_ = fileutil.Remove(plist)
+	removeFileBestEffort(plist)
 	return nil
 }
 
@@ -189,7 +201,7 @@ func (a DarwinAdapter) Start(e Entry) error {
 		// Stop boots the job out of the domain; Start must bootstrap again.
 		if err := launchctlCmd("bootstrap", domain, plist); err != nil {
 			// Already loaded, or older macOS load path.
-			_ = launchctlCmd("load", "-w", plist)
+			runLaunchctlBestEffort("load", "-w", plist)
 		}
 		if err := launchctlCmd("kickstart", "-k", target); err != nil {
 			if err2 := launchctlCmd("start", e.UnitLabel); err2 != nil {
@@ -203,19 +215,22 @@ func (a DarwinAdapter) Start(e Entry) error {
 func (a DarwinAdapter) Stop(e Entry) error {
 	return a.withUnitControl(e, func(plist, domain, target string) error {
 		// Graceful signal first when the job is still in the domain.
-		_ = launchctlCmd("kill", "SIGTERM", target)
+		runLaunchctlBestEffort("kill", "SIGTERM", target)
 		// bootout (not launchctl stop): KeepAlive SuccessfulExit=false respawns after
 		// non-zero signal exits, so plain stop looks successful then immediately runs again.
 		// intentional disable vs crash-only KeepAlive.
 		if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
 			if err := launchctlCmd("bootout", domain, plist); err != nil {
-				_ = launchctlCmd("bootout", target)
-				_ = launchctlCmd("unload", "-w", plist)
+				runLaunchctlBestEffort("bootout", target)
+				runLaunchctlBestEffort("unload", "-w", plist)
 			}
 		} else {
-			_ = launchctlCmd("bootout", target)
+			runLaunchctlBestEffort("bootout", target)
 		}
-		st, _ := a.Status(e)
+		st, statusErr := a.Status(e)
+		if statusErr != nil {
+			logging.LogSwallowedError(statusErr)
+		}
 		if st == "running" {
 			return errfmt.Errorf("scheduler host unit still running after stop: %s", e.UnitLabel)
 		}
@@ -229,6 +244,7 @@ func (a DarwinAdapter) Status(e Entry) (string, error) {
 	}
 	out, err := launchctlOutput("print", "gui/"+uid()+"/"+e.UnitLabel)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return "stopped", nil
 	}
 	s := string(out)

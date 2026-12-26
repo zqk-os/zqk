@@ -46,7 +46,7 @@ func TestCommunityCleanRepoCandidate(t *testing.T) {
 
 // TestPoliceAndPayloadGates verifies candidate satisfies police-community-tree.sh and check-public-release-payload.sh.
 func TestPoliceAndPayloadGates(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	candidateDir := publicCandidateFixture(t)
 
 	policeScript := filepath.Join(root, "scripts", "open-core", "police-community-tree.sh")

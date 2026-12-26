@@ -4,15 +4,15 @@
 package bucketing_strategy
 
 import (
-	shared_bucketing_strategiesenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_bucketing_strategies"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
-type Status = shared_bucketing_strategiesenum.Status
+type Status = domain_infraenum.BucketingStrategyStatus
 
 const (
-	StatusActive     Status = shared_bucketing_strategiesenum.StatusActive
-	StatusArchived   Status = shared_bucketing_strategiesenum.StatusArchived
-	StatusConceptual Status = shared_bucketing_strategiesenum.StatusConceptual
-	StatusError      Status = shared_bucketing_strategiesenum.StatusError
-	StatusOriginated Status = shared_bucketing_strategiesenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.BucketingStrategyStatusActive
+	StatusArchived   Status = domain_infraenum.BucketingStrategyStatusArchived
+	StatusConceptual Status = domain_infraenum.BucketingStrategyStatusConceptual
+	StatusError      Status = domain_infraenum.BucketingStrategyStatusError
+	StatusOriginated Status = domain_infraenum.BucketingStrategyStatusOriginated
 )

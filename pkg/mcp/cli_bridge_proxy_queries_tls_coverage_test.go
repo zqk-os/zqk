@@ -19,6 +19,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // 1. CLI bridge command execution comprehensive tests
@@ -209,7 +210,9 @@ func TestDeep6_ProxyDaemon_Queries(t *testing.T) {
 					}
 
 					b, _ := json.Marshal(resp)
-					writer.Write(append(b, '\n'))
+					if _, err := writer.Write(append(b, '\n')); err != nil {
+						t.Errorf("unexpected error: %v", err)
+					}
 					writer.Flush()
 				}
 			})
@@ -387,6 +390,7 @@ func TestDeep6_MessageProcessor_QueuesAndErrors(t *testing.T) {
 	if !ok || clientConn.Queue == nil {
 		t.Fatal("expected client-test-1 registered with queue")
 	}
+	defer clientConn.Queue.Stop()
 
 	// ensureClientQueue when active
 	mp.ensureClientQueue(clientConn, writer, format)
@@ -410,10 +414,7 @@ func TestDeep6_MessageProcessor_QueuesAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sendResponse failed: %v", err)
 	}
-	time.Sleep(20 * time.Millisecond)
-	if !writeCompleted.Load() {
-		t.Log("note: async queue writer completed or pending")
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, writeCompleted.Load)
 }
 
 // 8. Server Error Handling & Critical Error Persistence tests

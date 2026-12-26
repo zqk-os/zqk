@@ -41,7 +41,7 @@ func GetProcessFDUsage() (int, int, error) {
 	}
 
 	var rLimit syscall.Rlimit
-	var maxLimit int = -1
+	var maxLimit = -1
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rLimit); err == nil {
 		maxLimit = clampRlimitToInt(rLimit.Cur)
 	}

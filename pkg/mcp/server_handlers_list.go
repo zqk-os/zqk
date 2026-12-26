@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -63,25 +64,44 @@ func singleUserPrompt(content string) PromptGetResult {
 	}
 }
 
+func decodeListHandlerParams[T any](params json.RawMessage) (T, error) {
+	var out T
+	if err := json.Unmarshal(params, &out); err != nil {
+		return out, &JSONRPCError{
+			Code:    InvalidParams,
+			Message: fmt.Sprintf(errInvalidParamsFmt, err),
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) withListRLock(mu *sync.RWMutex, lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // handleToolsList handles the tools/list method
 func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 	// Debug logging: log state before processing
 	toolCount := s.getToolCount()
 	if s.getTraceWriter() != nil {
 		s.traceLogf("[MCP_DEBUG] tools/list called: initialized=%v, tools_count=%d, rootCommand=%v",
-			s.initialized.Load(), toolCount, s.rootCommand != nil)
+			s.initialized.Load(), toolCount, s.GetRootCommand() != nil)
 		// Log actual tool names for debugging
 		var toolNames []string
-		_ = concurrency.RunInRLockWithLogger(
-			&s.toolsMu, LockNameMcpServerListToolsDebug, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				toolNames = make([]string, 0, len(s.tools))
-				for name := range s.tools {
-					toolNames = append(toolNames, name)
-				}
-				return nil
-			},
-		)
+		s.withListRLock(&s.toolsMu, LockNameMcpServerListToolsDebug, func() {
+			toolNames = make([]string, 0, len(s.tools))
+			for name := range s.tools {
+				toolNames = append(toolNames, name)
+			}
+		})
 		s.traceLogf("[MCP_DEBUG] tools/list: registered tools: %v (count=%d)", toolNames, len(toolNames))
 
 		// Also check cache
@@ -97,17 +117,12 @@ func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage)
 	// Log warning but still return empty list (client should call initialize first)
 	if !s.initialized.Load() && toolCount == 0 {
 		s.traceLogf("[MCP_DEBUG] WARNING: tools/list called before initialize - returning empty list")
-		// CRITICAL: Do NOT call SendLogDebug here - it queues a log notification
-		// that can interleave with the response write, causing JSON parsing errors
-		// Use traceLogf instead (doesn't go through message queue)
-		// _ = s.SendLogDebug("tools/list called before initialization...") // DISABLED - causes interleaving
 	}
 
 	// CRITICAL: If initialized but tools are empty, this is a serious bug
 	// Log error but still return empty list (better than crashing)
 	if s.initialized.Load() && toolCount == 0 {
 		s.traceLogf("[MCP_ERROR] CRITICAL: tools/list called after initialize but no tools found! initialized=%v", s.initialized.Load())
-		// Log to system logger as well (doesn't require trace)
 		logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
 		logging.Fluent(logger).Error("CRITICAL: No tools found after initialization",
 			errfmt.Errorf("tool count is 0 but server is initialized")).
@@ -117,16 +132,12 @@ func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage)
 	}
 
 	var tools []Tool
-	_ = concurrency.RunInRLockWithLogger(
-		&s.toolsMu, LockNameMcpServerListTools, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tools = make([]Tool, 0, len(s.tools))
-			for _, tool := range s.tools {
-				tools = append(tools, tool)
-			}
-			return nil
-		},
-	)
+	s.withListRLock(&s.toolsMu, LockNameMcpServerListTools, func() {
+		tools = make([]Tool, 0, len(s.tools))
+		for _, tool := range s.tools {
+			tools = append(tools, tool)
+		}
+	})
 
 	// Sort tools alphabetically by name for consistent ordering and token caching
 	sort.Slice(tools, func(i, j int) bool {
@@ -135,18 +146,22 @@ func (s *Server) handleToolsList(_ context.Context, _ string, _ json.RawMessage)
 
 	// Log to trace file if available (won't pollute stdout/stderr)
 	s.traceLogf("[MCP_DEBUG] tools/list: returning %d tools (initialized=%v, rootCommand=%v)",
-		len(tools), s.initialized.Load(), s.rootCommand != nil)
+		len(tools), s.initialized.Load(), s.GetRootCommand() != nil)
 
 	// Record tools/list event
 	var currentClientID, currentSequenceID string
-	_ = concurrency.RunInRLock(&s.clientIDMu, func() error {
+	if err := concurrency.RunInRLock(&s.clientIDMu, func() error {
 		currentClientID = s.clientID
 		return nil
-	})
-	_ = concurrency.RunInRLock(&s.sequenceIDMu, func() error {
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := concurrency.RunInRLock(&s.sequenceIDMu, func() error {
 		currentSequenceID = s.currentSequenceID
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if currentClientID != emptyValue && currentSequenceID != emptyValue {
 		s.recordClientEvent(currentSequenceID, currentClientID, "tools_list", map[string]any{
 			"tools_count": len(tools),
@@ -169,13 +184,9 @@ func (s *Server) handleResourcesList(_ context.Context, _ string, _ json.RawMess
 		resources = cached.([]Resource)
 	} else {
 		// Fallback: cache not initialized yet
-		_ = concurrency.RunInRLockWithLogger(
-			&s.resourcesMu, LockNameMcpServerListResourcesFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				resources = mapValues(s.resources)
-				return nil
-			},
-		)
+		s.withListRLock(&s.resourcesMu, LockNameMcpServerListResourcesFallback, func() {
+			resources = mapValues(s.resources)
+		})
 		s.resourcesCache.Store(resources)
 	}
 
@@ -192,12 +203,9 @@ func (s *Server) handleResourcesList(_ context.Context, _ string, _ json.RawMess
 
 // handleResourcesGet handles the resources/get method
 func (s *Server) handleResourcesGet(_ context.Context, _ string, params json.RawMessage) (any, error) {
-	var getParams ResourceGetParams
-	if err := json.Unmarshal(params, &getParams); err != nil {
-		return nil, &JSONRPCError{
-			Code:    InvalidParams,
-			Message: fmt.Sprintf(errInvalidParamsFmt, err),
-		}
+	getParams, err := decodeListHandlerParams[ResourceGetParams](params)
+	if err != nil {
+		return nil, err
 	}
 
 	// Record event using context object
@@ -209,13 +217,9 @@ func (s *Server) handleResourcesGet(_ context.Context, _ string, params json.Raw
 	// Get the resource (still need lock for map access)
 	var resource Resource
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&s.resourcesMu, LockNameMcpServerGetResource, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			resource, exists = s.resources[getParams.URI]
-			return nil
-		},
-	)
+	s.withListRLock(&s.resourcesMu, LockNameMcpServerGetResource, func() {
+		resource, exists = s.resources[getParams.URI]
+	})
 	if !exists {
 		return nil, &JSONRPCError{
 			Code:    MethodNotFound,
@@ -275,14 +279,93 @@ func (s *Server) handlePromptsList(ctx context.Context, _ string, _ json.RawMess
 	}, nil
 }
 
+func (s *Server) resolvePromptAgentRoles(ctx context.Context) []string {
+	var agentRoles []string
+	if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
+		agentRoles = secCtx.GetRoles()
+	}
+	if len(agentRoles) == 0 {
+		return []string{defaultViewerRole}
+	}
+	return agentRoles
+}
+
+func (s *Server) buildRoleAwarePromptGenerator(ctx context.Context, agentRoles []string, arguments map[string]any) *RoleAwarePromptGenerator {
+	if s.initCtx == nil {
+		return nil
+	}
+	projectRoot := s.initCtx.GetProjectRoot()
+	if projectRoot == emptyValue {
+		return nil
+	}
+	assembler := NewProjectContextAssembler(projectRoot)
+	projectCtx, err := assembler.AssembleContext()
+	if err != nil || projectCtx == nil {
+		return nil
+	}
+
+	generator := NewRoleAwarePromptGenerator(projectCtx, agentRoles)
+	if s.storageProvider == nil {
+		return generator
+	}
+	generator = generator.WithStorageProvider(s.storageProvider)
+
+	taskID := objects.GetString(arguments, "agent_task_id")
+	if taskID == emptyValue {
+		return generator
+	}
+	filter := map[string]any{
+		objects.FieldKeyKind: "agent_task",
+		"filters": map[string]any{
+			objects.FieldKeyID: taskID,
+		},
+		"limit": 1,
+	}
+	secCtx := s.effectiveSecurityContext(ctx)
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	resultAny, listErr := s.storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
+	if listErr != nil {
+		return generator
+	}
+	adapter := AdaptStorageResult(resultAny)
+	if len(adapter.Objects) > 0 {
+		if personaRef := objects.GetString(adapter.Objects[0], objects.FieldKeyAssigneePersonaRef); personaRef != "" {
+			generator = generator.WithAssigneePersona(personaRef)
+		}
+	}
+	return generator
+}
+
+func (s *Server) buildRolePromptRenderer(ctx context.Context, generator *RoleAwarePromptGenerator) *RolePromptRenderer {
+	if generator == nil {
+		return nil
+	}
+	secCtx := s.effectiveSecurityContext(ctx)
+	if secCtx == nil {
+		return nil
+	}
+	roles := secCtx.GetRoles()
+	if len(roles) == 0 {
+		roles = []string{defaultViewerRole}
+	}
+	secCtxForRender := &pkgctx.SecurityContext{Roles: roles}
+
+	var guidanceGen *RoleGuidanceGenerator
+	if s.storageProvider != nil {
+		guidanceGen = NewRoleGuidanceGenerator(s.storageProvider)
+	} else if generator.guidanceGenerator != nil {
+		guidanceGen = generator.guidanceGenerator
+	}
+	return NewRolePromptRenderer(guidanceGen, generator, secCtxForRender)
+}
+
 // handlePromptsGet handles the prompts/get method
 func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.RawMessage) (any, error) {
-	var getParams PromptGetParams
-	if err := json.Unmarshal(params, &getParams); err != nil {
-		return nil, &JSONRPCError{
-			Code:    InvalidParams,
-			Message: fmt.Sprintf(errInvalidParamsFmt, err),
-		}
+	getParams, err := decodeListHandlerParams[PromptGetParams](params)
+	if err != nil {
+		return nil, err
 	}
 
 	// Record event using context object
@@ -294,13 +377,9 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 	// Get the prompt template
 	var prompt Prompt
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&s.promptsMu, LockNameMcpServerGetPrompt, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			prompt, exists = s.prompts[getParams.Name]
-			return nil
-		},
-	)
+	s.withListRLock(&s.promptsMu, LockNameMcpServerGetPrompt, func() {
+		prompt, exists = s.prompts[getParams.Name]
+	})
 	if !exists {
 		if body, ok := s.resolveCASPromptTemplate(ctx, getParams.Name); ok {
 			return singleUserPrompt(renderPromptTemplateBody(body, getParams.Arguments)), nil
@@ -311,201 +390,38 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 		}
 	}
 
-	// Note: Resources are referenced dynamically via resources/list
-	// Prompts instruct users to use resources/list to find resource URIs
-
-	// Get agent roles from security context for role-aware prompts
-	var agentRoles []string
-	if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
-		agentRoles = secCtx.GetRoles()
-	}
-	if len(agentRoles) == 0 {
-		agentRoles = []string{defaultViewerRole} // default
-	}
-
-	// Assemble project context for dynamic prompts
-	var projectCtx *ProjectContext
-	if s.initCtx != nil {
-		projectRoot := s.initCtx.GetProjectRoot()
-		if projectRoot != emptyValue {
-			assembler := NewProjectContextAssembler(projectRoot)
-			if ctx, err := assembler.AssembleContext(); err == nil {
-				projectCtx = ctx
-			}
-		}
-	}
-
-	// Create role-aware prompt generator
-	var generator *RoleAwarePromptGenerator
-	if projectCtx != nil {
-		generator = NewRoleAwarePromptGenerator(projectCtx, agentRoles)
-		if s.storageProvider != nil {
-			generator = generator.WithStorageProvider(s.storageProvider)
-		}
-
-		// Query assignee_persona_ref if agent_task_id is provided
-		if getParams.Arguments != nil {
-			if taskID, ok := getParams.Arguments["agent_task_id"].(string); ok && taskID != emptyValue {
-				if s.storageProvider != nil {
-					filter := map[string]any{
-						objects.FieldKeyKind: "agent_task",
-						"filters": map[string]any{
-							objects.FieldKeyID: taskID,
-						},
-						"limit": 1,
-					}
-					secCtx := s.effectiveSecurityContext(ctx)
-					if secCtx == nil {
-						secCtx = pkgctx.NewSystemSecurityContext()
-					}
-					resultAny, err := s.storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
-					if err == nil {
-						adapter := AdaptStorageResult(resultAny)
-						if len(adapter.Objects) > 0 {
-							if personaRef, ok := adapter.Objects[0][objects.FieldKeyAssigneePersonaRef].(string); ok {
-								generator = generator.WithAssigneePersona(personaRef)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Create role prompt renderer for loading prompts from role objects
-	var promptRenderer *RolePromptRenderer
-	if generator != nil {
-		if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
-			roles := secCtx.GetRoles()
-			if len(roles) == 0 {
-				roles = []string{defaultViewerRole}
-			}
-			secCtxForRender := &pkgctx.SecurityContext{Roles: roles}
-
-			// Create guidance generator: prefer server storage for role object loading
-			var guidanceGen *RoleGuidanceGenerator
-			if s.storageProvider != nil {
-				guidanceGen = NewRoleGuidanceGenerator(s.storageProvider)
-			} else if generator.guidanceGenerator != nil {
-				guidanceGen = generator.guidanceGenerator
-			}
-
-			promptRenderer = NewRolePromptRenderer(guidanceGen, generator, secCtxForRender)
-		}
-	}
-
-	// Try to render prompt from role objects first
-	if promptRenderer != nil {
-		rendered, found := promptRenderer.RenderPrompt(pkgctx.NewSystemContext(), getParams.Name)
-		if found {
+	agentRoles := s.resolvePromptAgentRoles(ctx)
+	generator := s.buildRoleAwarePromptGenerator(ctx, agentRoles, getParams.Arguments)
+	if promptRenderer := s.buildRolePromptRenderer(ctx, generator); promptRenderer != nil {
+		if rendered, found := promptRenderer.RenderPrompt(pkgctx.NewSystemContext(), getParams.Name); found {
 			return singleUserPrompt(rendered), nil
 		}
 	}
 
-	// Fallback to hardcoded prompts (existing logic)
-	// Render the prompt based on name
-	switch getParams.Name {
-	case "welcome":
-		// Generate role-aware welcome with project context
-		var welcomeContent string
-		if generator != nil {
-			// Use dynamic big picture prompt with panic recovery
-			var bigPicture string
-			var welcomeBase, welcomeQuickStart string
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						// Log panic but don't crash - fall back to static content
-						logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
-						logging.Fluent(logger).Error("Panic generating welcome message", errfmt.Errorf("panic: %v", r)).
-							EmitComponent(logComponentMcp).
-							String(logFieldOperation, "prompts/get welcome").
-							Log()
-					}
-				}()
-				bigPicture = generator.GenerateBigPicturePrompt()
-				welcomeBase, welcomeQuickStart = generator.GenerateWelcomeMessage()
-			}()
+	return s.renderBuiltInPrompt(ctx, getParams, prompt, agentRoles, generator), nil
+}
 
-			// If panic occurred, use fallback
-			if bigPicture == emptyValue || welcomeBase == emptyValue || welcomeQuickStart == emptyValue {
-				// Fallback to static welcome
-				systemHealthMsg := fmt.Sprintf(WelcomeMessageSystemHealth, GetToolName("system_status"))
-				welcomeContent = fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
-					WelcomeMessageBase,
-					systemHealthMsg,
-					WelcomeMessageRoleCheck,
-					WelcomeMessageQuickStartFallback)
-			} else {
-				systemHealthMsg := fmt.Sprintf(WelcomeMessageSystemHealth, GetToolName("system_status"))
-				welcomeContent = fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
-					welcomeBase,
-					systemHealthMsg,
-					bigPicture,
-					welcomeQuickStart)
-			}
-		} else {
-			// Fallback to static welcome
-			systemHealthMsg := fmt.Sprintf(WelcomeMessageSystemHealth, GetToolName("system_status"))
-			welcomeContent = fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
-				WelcomeMessageBase,
-				systemHealthMsg,
-				WelcomeMessageRoleCheck,
-				WelcomeMessageQuickStartFallback)
-		}
-		return singleUserPrompt(welcomeContent), nil
-	case "execution_context":
-		// Dynamic execution context prompt
-		var content string
-		if generator != nil {
-			content = generator.GenerateExecutionContextPrompt()
-		} else {
-			content = "# Execution Context\n\nProject context is not available. Please check system status and use resources/list to access documentation."
-		}
-		return singleUserPrompt(content), nil
-	case "big_picture":
-		// Dynamic big picture prompt with panic recovery
-		var content string
-		if generator != nil {
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						// Log panic but don't crash - fall back to static content
-						logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
-						logging.Fluent(logger).Error("Panic generating big picture prompt", errfmt.Errorf("panic: %v", r)).
-							EmitComponent(logComponentMcp).
-							String(logFieldOperation, "prompts/get big_picture").
-							Log()
-					}
-				}()
-				content = generator.GenerateBigPicturePrompt()
-			}()
-			if content == emptyValue {
-				content = fallbackBigPicture
-			}
-		} else {
-			content = fallbackBigPicture
-		}
-		return singleUserPrompt(content), nil
-	case "my_role", "current_role": // Support both names for backward compatibility
-		// Show current role and permissions
-		var content string
-		if generator != nil {
-			content = generator.GenerateMyRolePrompt()
-		} else {
-			// Fallback if generator not available
-			content = "# Your Current Role\n\n"
-			if len(agentRoles) > 0 {
-				content += fmt.Sprintf("**Your Roles**: %s\n\n", strings.Join(agentRoles, ", "))
-			} else {
-				content += "**Your Role**: viewer (default)\n\n"
-			}
-			content += "Use tools/list to see what operations are available to you.\n"
-			content += "Use prompts/get with name=\"role_based_access\" to understand permissions.\n"
-		}
-		return singleUserPrompt(content), nil
-	case "getting_started":
-		content := `# Getting Started with MCP Server
+// handleRootsList handles the roots/list method
+func (s *Server) handleRootsList(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+	// Record event using context object
+	eventCtx := s.getClientEventContext()
+	eventCtx.RecordEvent("roots_list", map[string]any{})
+
+	roots := make([]map[string]any, 0, len(s.roots))
+	for _, root := range s.roots {
+		roots = append(roots, map[string]any{
+			paramKeyURI: root,
+		})
+	}
+	return map[string]any{
+		"roots": roots,
+	}, nil
+}
+
+const (
+	fallbackExecutionContextPrompt = "# Execution Context\n\nProject context is not available. Please check system status and use resources/list to access documentation."
+
+	promptGettingStartedHeader = `# Getting Started with MCP Server
 
 I'm the MCP server, your interface to the knowledge kernel. Here's how to get started:
 
@@ -553,13 +469,13 @@ I'm the MCP server, your interface to the knowledge kernel. Here's how to get st
 ## Quick Start
 
 1. **Check your available tools**: Use tools/list to see what you can do
-2. **Check system health FIRST**: Use ` + GetToolName("system_status") + ` to verify system is healthy
+2. **Check system health FIRST**: Use %s to verify system is healthy
    - **CRITICAL**: Always check system health before performing operations
-   - Use ` + GetToolName("system_check") + ` to validate specific objects
+   - Use %s to validate specific objects
    - Use system validation tools to ensure data integrity
-3. **List objects**: Use ` + GetToolName("object_list") + ` to see what's in the system
-4. **Get an object**: Use ` + GetToolName("object_get") + ` with an object ID (e.g., "BLI-626")
-5. **Query objects**: Use ` + GetToolName("object_list") + ` with filters to find specific objects
+3. **List objects**: Use %s to see what's in the system
+4. **Get an object**: Use %s with an object ID (e.g., "BLI-626")
+5. **Query objects**: Use %s with filters to find specific objects
 6. **Review critical resources**: Use resources/list to see available documentation
    - Read lifecycle guides to understand state transitions
    - Review system health monitoring documentation
@@ -567,9 +483,9 @@ I'm the MCP server, your interface to the knowledge kernel. Here's how to get st
 
 ## Example Queries
 
-- List all backlog items: ` + GetToolName("object_list") + ` with kind="backlog_item"
-- Find items by status: ` + GetToolName("object_list") + ` with kind="backlog_item" and filter=["status=exploring"]
-- Count objects: ` + GetToolName("object_count") + ` with kind="backlog_item"
+- List all backlog items: %s with kind="backlog_item"
+- Find items by status: %s with kind="backlog_item" and filter=["status=exploring"]
+- Count objects: %s with kind="backlog_item"
 
 ## Understanding Permissions
 
@@ -578,8 +494,8 @@ If you need write access (create, update, delete), your role and permissions mus
 ## System Health - Critical Priority
 
 **ALWAYS monitor system health**:
-- Run ` + GetToolName("system_status") + ` regularly to check overall system health
-- Use ` + GetToolName("system_check") + ` on objects before making changes
+- Run %s regularly to check overall system health
+- Use %s on objects before making changes
 - Review system health monitoring resource: use resources/list to find "health_monitoring" resource
 - Address any violations or health issues before proceeding with operations
 
@@ -601,55 +517,8 @@ If you need write access (create, update, delete), your role and permissions mus
 - Use resources/get to read specific documentation files
 
 Let me know what you'd like to explore!`
-		return singleUserPrompt(content), nil
-	case "query_help":
-		content := "# Query Help\n\n" +
-			"## Querying Objects\n\n" +
-			"Use " + GetToolName("object_list") + " to query objects with filtering, sorting, and pagination.\n\n" +
-			"### Basic Query\n" +
-			mdFenceOpen +
-			GetToolName("object_list") + " with:\n" +
-			snippetKindBacklog +
-			mdFenceCloseBlank +
-			"### Filtering\n" +
-			"Filters use the format: field=value or field:value\n\n" +
-			"Examples:\n" +
-			"- `filter: [\"status=exploring\"]` - Items in \"exploring\" status\n" +
-			"- `filter: [\"priority=high\"]` - High priority items\n" +
-			"- `filter: [\"status=exploring\", \"priority=high\"]` - Multiple filters (AND)\n" +
-			"- `filter: ['status!=\"complete|archived\"']` - Negation filter\n\n" +
-			"### Sorting\n" +
-			mdFenceOpen +
-			"sort-by: \"title\"\n" +
-			"sort-asc: true\n" +
-			mdFenceCloseBlank +
-			"### Pagination\n" +
-			mdFenceOpen +
-			"offset: 0\n" +
-			"limit: 10\n" +
-			mdFenceCloseBlank +
-			"### Grouping\n" +
-			mdFenceOpen +
-			"group-by: \"status\"\n" +
-			"group-limit: 5\n" +
-			mdFenceCloseBlank +
-			"### Counting\n" +
-			"Use " + GetToolName("object_count") + " for just counts:\n" +
-			mdFenceOpen +
-			GetToolName("object_count") + " with:\n" +
-			snippetKindBacklog +
-			snippetFilterExploring +
-			mdFenceCloseBlank +
-			"For more details, use prompts/get with name=\"filter_syntax\""
-		return singleUserPrompt(content), nil
-	case "create_object_template":
-		kind := objects.KindBacklogItem
-		if getParams.Arguments != nil {
-			if k, ok := getParams.Arguments[objects.FieldKeyKind].(string); ok && k != emptyValue {
-				kind = k
-			}
-		}
-		content := fmt.Sprintf(`# Creating a %s Object
+
+	promptCreateObjectTemplateFmt = `# Creating a %s Object
 
 **Note**: Write operations (create, update, delete) may not be available to you depending on:
 - Your role and permissions
@@ -684,7 +553,7 @@ If object creation tools are available in your tools list:
 To see what fields are required for a %s:
 - Check if fields command is available via MCP (may require permissions)
 - Or check the object schema documentation
-- Use `+GetToolName("object_get")+` on an existing object of the same kind to see the structure
+- Use %s on an existing object of the same kind to see the structure
 
 ## If Write Access is Not Available
 
@@ -700,229 +569,272 @@ If you don't see create/update/delete tools in your tools/list:
 - Add optional fields as needed
 - Link objects using reference fields (*_ref, *_refs)
 - Use lifecycle states appropriately
-- Validate objects after creation using system validation tools`, kind, kind, kind, kind, kind)
-		return singleUserPrompt(content), nil
-	case "common_tasks":
-		content := "# Common Tasks\n\n" +
-			"Here are examples of common tasks you can perform:\n\n" +
-			"## CRITICAL: Always Check System Health First\n\n" +
-			"**Before performing any operations, check system health**:\n" +
-			mdFenceOpen +
-			"# 1. Check overall system status\n" +
-			GetToolName("system_status") + "\n\n" +
-			"# 2. Validate system integrity\n" +
-			"# Use system validation tools\n\n" +
-			"# 3. Check specific object health\n" +
-			GetToolName("system_check") + " with id=\"BLI-626\"\n" +
-			mdFenceCloseBlank +
-			"**Review system health documentation**:\n" +
-			mdFenceOpen +
-			"# First, list resources to find the system health monitoring guide\n" +
-			"resources/list\n" +
-			"# Then get the resource by name (look for 'health_monitoring')\n" +
-			snippetResourceGet +
-			mdFenceCloseBlank +
-			"## 1. List All Backlog Items\n" +
-			mdFenceOpen +
-			GetToolName("object_list") + " with kind=\"backlog_item\"\n" +
-			mdFenceCloseBlank +
-			"## 2. Find Items by Status\n" +
-			mdFenceOpen +
-			GetToolName("object_list") + " with:\n" +
-			snippetKindBacklog +
-			snippetFilterExploring +
-			mdFenceCloseBlank +
-			"## 3. Get a Specific Object\n" +
-			mdFenceOpen +
-			GetToolName("object_get") + " with id=\"BLI-626\"\n" +
-			mdFenceCloseBlank +
-			"## 4. Count Objects\n" +
-			mdFenceOpen +
-			GetToolName("object_count") + " with:\n" +
-			"  kind: \"backlog_item\"\n" +
-			"  filter: [\"status=complete\"]\n" +
-			mdFenceCloseBlank +
-			"## 5. Find Related Objects\n" +
-			mdFenceOpen +
-			"# Use graph traversal tools to find related objects\n" +
-			"  id: \"BLI-626\"\n" +
-			"  depth: 2\n" +
-			mdFenceCloseBlank +
-			"## 6. Get Project Metrics\n" +
-			mdFenceOpen +
-			GetToolName("reports_pcs") + "  # Project Confidence Score\n" +
-			GetToolName("reports_edd") + "  # Effort Distribution Discrepancy\n" +
-			GetToolName("reports_blockers") + "  # Dependencies & Blockers\n" +
-			mdFenceCloseBlank +
-			"## 7. Graph Traversal\n" +
-			mdFenceOpen +
-			"graph_traversal with:\n" +
-			"  start_node_id: \"BLI-626\"\n" +
-			"  max_depth: 3\n" +
-			"  direction: \"outgoing\"\n" +
-			mdFenceCloseBlank +
-			"## 8. Resolve References\n" +
-			mdFenceOpen +
-			"resolve_references with:\n" +
-			"  references: [\"goal:GOAL-123\", \"milestone:MIL-456\"]\n" +
-			mdFenceCloseBlank +
-			"## 9. Access Critical Documentation\n" +
-			mdFenceOpen +
-			"# List all available resources\n" +
-			"resources/list\n\n" +
-			"# Read lifecycle guide (look for 'lifecycles_guide' in resources/list)\n" +
-			snippetResourceGet + "\n" +
-			"# Read workstream guide (look for 'workstreams_guide' in resources/list)\n" +
-			snippetResourceGet + "\n" +
-			"# Read system health monitoring guide (look for 'health_monitoring' in resources/list)\n" +
-			snippetResourceGet +
-			mdFenceCloseBlank +
-			"## 10. Understand Lifecycles Before State Changes\n" +
-			mdFenceOpen +
-			"# Get lifecycle information via prompt\n" +
-			"prompts/get with name=\"object_lifecycle\"\n\n" +
-			"# Or read the full lifecycle guide (use resources/list to find 'lifecycles_guide')\n" +
-			"resources/list  # Find 'lifecycles_guide' resource\n" +
-			"resources/get with uri=<uri_from_resources_list>\n" +
-			"```"
-		return singleUserPrompt(content), nil
-	case "object_lifecycle":
-		content := "# Object Lifecycle Guide\n\n" +
-			"Objects follow defined lifecycles with states and transitions.\n\n" +
-			"## Understanding Lifecycles\n\n" +
-			"- Each object kind has a lifecycle definition\n" +
-			"- Objects move through states (e.g., exploring → planning → executing → complete)\n" +
-			"- State transitions may have conditions or requirements\n\n" +
-			"## Common States\n\n" +
-			"- exploring - Initial exploration phase\n" +
-			"- planning - Planning and design\n" +
-			"- executing - Active work\n" +
-			"- complete - Work completed\n" +
-			"- archived - Archived/historical\n\n" +
-			"## Querying by State\n\n" +
-			"Use filters to find objects in specific states:\n" +
-			mdFenceOpen +
-			GetToolName("object_list") + " with:\n" +
-			snippetKindBacklog +
-			snippetFilterExploring +
-			mdFenceCloseBlank +
-			"## State-Aware Queries\n\n" +
-			"Use state_aware_query for lifecycle-aware operations:\n" +
-			mdFenceOpen +
-			"state_aware_query with:\n" +
-			"  query_type: \"active_items\"\n" +
-			"  filters: {\"status\": \"exploring|planning|executing\"}\n" +
-			mdFenceClose
-		return singleUserPrompt(content), nil
-	case "filter_syntax":
-		content := "# Filter Syntax Guide\n\n" +
-			"Filters use a simple but powerful syntax.\n\n" +
-			"## Basic Format\n\n" +
-			"`field=value` or `field:value`\n\n" +
-			"## Examples\n\n" +
-			"### Equality\n" +
-			"- `status=exploring` - Exact match\n" +
-			"- `priority=high` - Exact match\n\n" +
-			"### Negation\n" +
-			"- `status!=\"complete\"` - Not equal\n" +
-			"- `status!=\"complete|archived\"` - Not in set (pipe-separated)\n\n" +
-			"### Multiple Filters\n" +
-			"When you provide multiple filters, they are combined with AND:\n" +
-			mdFenceOpen +
-			"filter: [\"status=exploring\", \"priority=high\"]\n" +
-			mdFenceOpen +
-			"This finds items that are BOTH exploring AND high priority.\n\n" +
-			"### Common Fields\n" +
-			"- status - Object lifecycle state\n" +
-			"- priority - Priority level\n" +
-			"- kind - Object kind\n" +
-			"- title - Object title (partial match may work)\n\n" +
-			"## Tips\n\n" +
-			"- Use quotes for values with special characters\n" +
-			"- Pipe (|) for OR within a filter\n" +
-			"- Multiple filters = AND logic\n" +
-			"- Check object schema for available filter fields"
-		return singleUserPrompt(content), nil
-	case "role_based_access":
-		content := "# Role-Based Access in ZQK MCP\n\n" +
-			"The tools available to you are determined by your role, permissions, and server configuration.\n\n" +
-			"## How Access Works\n\n" +
-			"1. **Security Context**: Your access is determined by:\n" +
-			"   - Your account ID and roles (e.g., \"admin\", \"developer\", \"viewer\")\n" +
-			"   - Your permissions (e.g., \"read:*\", \"write:backlog_item\", \"delete:*\")\n" +
-			"   - Server configuration (exposed_commands and write_operations)\n\n" +
-			"2. **Command Filtering**: Commands are filtered at multiple levels:\n" +
-			"   - **Config Level**: Server config defines which commands are exposed\n" +
-			"   - **Permission Level**: Your roles/permissions determine if you can execute them\n" +
-			"   - **Runtime Check**: Each command execution is validated against your permissions\n\n" +
-			"## Checking Your Access\n\n" +
-			"**Always check your available tools first**:\n" +
-			"- Use tools/list to see exactly which tools you have access to\n" +
-			"- The list is automatically filtered based on your role and permissions\n" +
-			"- If a tool isn't in the list, you don't have access to it\n\n" +
-			"## Common Permission Patterns\n\n" +
-			"### Read-Only Access (Most Common)\n" +
-			"- **Roles**: viewer, developer, or no specific role\n" +
-			"- **Permissions**: read:* or read:backlog_item, read:goal, etc.\n" +
-			"- **Available Tools**: list, get, count, neighbors, related, status, check, validate, reports\n\n" +
-			"### Write Access\n" +
-			"- **Roles**: developer, admin, or specific write roles\n" +
-			"- **Permissions**: write:* or write:backlog_item, write:goal, etc.\n" +
-			"- **Additional Requirement**: write_operations must be enabled in server config\n" +
-			"- **Available Tools**: create, update, delete, transition (if configured and permitted)\n\n" +
-			"### Admin Access\n" +
-			"- **Roles**: admin\n" +
-			"- **Permissions**: * (all permissions)\n" +
-			"- **Available Tools**: All tools, including system operations\n\n" +
-			s.generatePermissionFormatExamples() +
-			"## If You Need More Access\n\n" +
-			"If you need write access but don't have it:\n\n" +
-			"1. **Check your tools**: Use tools/list to confirm what's available\n" +
-			"2. **Understand the restriction**: The tool may not be exposed in server config, or you may lack permissions\n" +
-			"3. **Contact administrator**: They can:\n" +
-			"   - Add your role/permissions to the security context\n" +
-			"   - Enable write_operations in the server config\n" +
-			"   - Add specific commands to exposed_commands or write_operations\n\n" +
-			"## Server Configuration\n\n" +
-			"The server configuration (in .zqk/mcp/config.yaml) controls:\n" +
-			"- exposed_commands: Which commands are available via MCP (whitelist)\n" +
-			"- write_operations: Which write commands are enabled (requires permissions)\n" +
-			"- blocked_commands: Which commands are explicitly blocked (blacklist)\n\n" +
-			"## Best Practices\n\n" +
-			"1. **Always check tools/list first** - Don't assume a tool is available\n" +
-			"2. **Use elicitation** - If a tool requires parameters you don't have, the server will ask\n" +
-			"3. **Understand your role** - Know what operations your role typically allows\n" +
-			"4. **Request access appropriately** - If you need write access, work with your administrator\n\n" +
-			"## Example: Checking Access\n\n" +
-			mdFenceOpen +
-			"1. Call tools/list to see available tools\n" +
-			"2. If object creation tools are in the list, you can create objects\n" +
-			"3. If it's not, you need additional permissions or config changes\n" +
-			mdFenceCloseBlank +
-			"For more details on specific operations, use other prompts like \"query_help\" or \"create_object_template\"."
-		return singleUserPrompt(content), nil
-	default:
-		if body, ok := s.resolveCASPromptTemplate(ctx, getParams.Name); ok {
-			return singleUserPrompt(renderPromptTemplateBody(body, getParams.Arguments)), nil
+- Validate objects after creation using system validation tools`
+
+	promptRoleBasedAccessPrefix = "# Role-Based Access in ZQK MCP\n\n" +
+		"The tools available to you are determined by your role, permissions, and server configuration.\n\n" +
+		"## How Access Works\n\n" +
+		"1. **Security Context**: Your access is determined by:\n" +
+		"   - Your account ID and roles (e.g., \"admin\", \"developer\", \"viewer\")\n" +
+		"   - Your permissions (e.g., \"read:*\", \"write:backlog_item\", \"delete:*\")\n" +
+		"   - Server configuration (exposed_commands and write_operations)\n\n" +
+		"2. **Command Filtering**: Commands are filtered at multiple levels:\n" +
+		"   - **Config Level**: Server config defines which commands are exposed\n" +
+		"   - **Permission Level**: Your roles/permissions determine if you can execute them\n" +
+		"   - **Runtime Check**: Each command execution is validated against your permissions\n\n" +
+		"## Checking Your Access\n\n" +
+		"**Always check your available tools first**:\n" +
+		"- Use tools/list to see exactly which tools you have access to\n" +
+		"- The list is automatically filtered based on your role and permissions\n" +
+		"- If a tool isn't in the list, you don't have access to it\n\n" +
+		"## Common Permission Patterns\n\n" +
+		"### Read-Only Access (Most Common)\n" +
+		"- **Roles**: viewer, developer, or no specific role\n" +
+		"- **Permissions**: read:* or read:backlog_item, read:goal, etc.\n" +
+		"- **Available Tools**: list, get, count, neighbors, related, status, check, validate, reports\n\n" +
+		"### Write Access\n" +
+		"- **Roles**: developer, admin, or specific write roles\n" +
+		"- **Permissions**: write:* or write:backlog_item, write:goal, etc.\n" +
+		"- **Additional Requirement**: write_operations must be enabled in server config\n" +
+		"- **Available Tools**: create, update, delete, transition (if configured and permitted)\n\n" +
+		"### Admin Access\n" +
+		"- **Roles**: admin\n" +
+		"- **Permissions**: * (all permissions)\n" +
+		"- **Available Tools**: All tools, including system operations\n\n"
+
+	promptRoleBasedAccessSuffix = "## If You Need More Access\n\n" +
+		"If you need write access but don't have it:\n\n" +
+		"1. **Check your tools**: Use tools/list to confirm what's available\n" +
+		"2. **Understand the restriction**: The tool may not be exposed in server config, or you may lack permissions\n" +
+		"3. **Contact administrator**: They can:\n" +
+		"   - Add your role/permissions to the security context\n" +
+		"   - Enable write_operations in the server config\n" +
+		"   - Add specific commands to exposed_commands or write_operations\n\n" +
+		"## Server Configuration\n\n" +
+		"The server configuration (in .zqk/mcp/config.yaml) controls:\n" +
+		"- exposed_commands: Which commands are available via MCP (whitelist)\n" +
+		"- write_operations: Which write commands are enabled (requires permissions)\n" +
+		"- blocked_commands: Which commands are explicitly blocked (blacklist)\n\n" +
+		"## Best Practices\n\n" +
+		"1. **Always check tools/list first** - Don't assume a tool is available\n" +
+		"2. **Use elicitation** - If a tool requires parameters you don't have, the server will ask\n" +
+		"3. **Understand your role** - Know what operations your role typically allows\n" +
+		"4. **Request access appropriately** - If you need write access, work with your administrator\n\n" +
+		"## Example: Checking Access\n\n" +
+		mdFenceOpen +
+		"1. Call tools/list to see available tools\n" +
+		"2. If object creation tools are in the list, you can create objects\n" +
+		"3. If it's not, you need additional permissions or config changes\n" +
+		mdFenceCloseBlank +
+		"For more details on specific operations, use other prompts like \"query_help\" or \"create_object_template\"."
+)
+
+func runWithPromptPanicRecovery(logMsg, operation string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+			logging.Fluent(logger).Error(logMsg, errfmt.Errorf("panic: %v", r)).
+				EmitComponent(logComponentMcp).
+				String(logFieldOperation, operation).
+				Log()
 		}
-		// Generic prompt rendering (can be extended)
-		return singleUserPrompt(prompt.Description), nil
-	}
+	}()
+	fn()
 }
 
-// handleRootsList handles the roots/list method
-func (s *Server) handleRootsList(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-	// Record event using context object
-	eventCtx := s.getClientEventContext()
-	eventCtx.RecordEvent("roots_list", map[string]any{})
-
-	roots := make([]map[string]any, 0, len(s.roots))
-	for _, root := range s.roots {
-		roots = append(roots, map[string]any{
-			paramKeyURI: root,
+func renderWelcomePrompt(generator *RoleAwarePromptGenerator) string {
+	systemHealthMsg := fmt.Sprintf(WelcomeMessageSystemHealth, GetToolName("system_status"))
+	if generator != nil {
+		var bigPicture, welcomeBase, welcomeQuickStart string
+		runWithPromptPanicRecovery("Panic generating welcome message", "prompts/get welcome", func() {
+			bigPicture = generator.GenerateBigPicturePrompt()
+			welcomeBase, welcomeQuickStart = generator.GenerateWelcomeMessage()
 		})
+		if bigPicture != emptyValue && welcomeBase != emptyValue && welcomeQuickStart != emptyValue {
+			return fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
+				welcomeBase,
+				systemHealthMsg,
+				bigPicture,
+				welcomeQuickStart)
+		}
 	}
-	return map[string]any{
-		"roots": roots,
-	}, nil
+	return fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
+		WelcomeMessageBase,
+		systemHealthMsg,
+		WelcomeMessageRoleCheck,
+		WelcomeMessageQuickStartFallback)
+}
+
+func renderBigPicturePrompt(generator *RoleAwarePromptGenerator) string {
+	if generator == nil {
+		return fallbackBigPicture
+	}
+	var content string
+	runWithPromptPanicRecovery("Panic generating big picture prompt", "prompts/get big_picture", func() {
+		content = generator.GenerateBigPicturePrompt()
+	})
+	if content == emptyValue {
+		return fallbackBigPicture
+	}
+	return content
+}
+
+func renderMyRolePrompt(generator *RoleAwarePromptGenerator, agentRoles []string) string {
+	if generator != nil {
+		return generator.GenerateMyRolePrompt()
+	}
+	content := "# Your Current Role\n\n"
+	if len(agentRoles) > 0 {
+		content += fmt.Sprintf("**Your Roles**: %s\n\n", strings.Join(agentRoles, ", "))
+	} else {
+		content += "**Your Role**: viewer (default)\n\n"
+	}
+	content += "Use tools/list to see what operations are available to you.\n"
+	content += "Use prompts/get with name=\"role_based_access\" to understand permissions.\n"
+	return content
+}
+
+func renderGettingStartedPrompt() string {
+	sysStatus := GetToolName("system_status")
+	sysCheck := GetToolName("system_check")
+	objList := GetToolName("object_list")
+	objGet := GetToolName("object_get")
+	objCount := GetToolName("object_count")
+	return fmt.Sprintf(
+		promptGettingStartedHeader,
+		sysStatus, sysCheck, objList, objGet, objList,
+		objList, objList, objCount,
+		sysStatus, sysCheck,
+	)
+}
+
+func renderQueryHelpPrompt() string {
+	objList := GetToolName("object_list")
+	objCount := GetToolName("object_count")
+	return "# Query Help\n\n" +
+		"## Querying Objects\n\n" +
+		"Use " + objList + " to query objects with filtering, sorting, and pagination.\n\n" +
+		"### Basic Query\n" +
+		mdFenceOpen + objList + " with:\n" + snippetKindBacklog + mdFenceCloseBlank +
+		"### Filtering\n" +
+		"Filters use the format: field=value or field:value\n\n" +
+		"Examples:\n" +
+		"- `filter: [\"status=exploring\"]` - Items in \"exploring\" status\n" +
+		"- `filter: [\"priority=high\"]` - High priority items\n" +
+		"- `filter: [\"status=exploring\", \"priority=high\"]` - Multiple filters (AND)\n" +
+		"- `filter: ['status!=\"complete|archived\"']` - Negation filter\n\n" +
+		"### Sorting\n" + mdFenceOpen + "sort-by: \"title\"\nsort-asc: true\n" + mdFenceCloseBlank +
+		"### Pagination\n" + mdFenceOpen + "offset: 0\nlimit: 10\n" + mdFenceCloseBlank +
+		"### Grouping\n" + mdFenceOpen + "group-by: \"status\"\ngroup-limit: 5\n" + mdFenceCloseBlank +
+		"### Counting\nUse " + objCount + " for just counts:\n" +
+		mdFenceOpen + objCount + " with:\n" + snippetKindBacklog + snippetFilterExploring + mdFenceCloseBlank +
+		"For more details, use prompts/get with name=\"filter_syntax\""
+}
+
+func renderCreateObjectTemplatePrompt(arguments map[string]any) string {
+	kind := objects.GetString(arguments, objects.FieldKeyKind)
+	if kind == emptyValue {
+		kind = objects.KindBacklogItem
+	}
+	return fmt.Sprintf(promptCreateObjectTemplateFmt, kind, kind, kind, kind, GetToolName("object_get"))
+}
+
+func renderCommonTasksPrompt() string {
+	return "# Common Tasks\n\n" +
+		"Here are examples of common tasks you can perform:\n\n" +
+		"## CRITICAL: Always Check System Health First\n\n" +
+		"**Before performing any operations, check system health**:\n" +
+		mdFenceOpen +
+		"# 1. Check overall system status\n" + GetToolName("system_status") + "\n\n" +
+		"# 2. Validate system integrity\n# Use system validation tools\n\n" +
+		"# 3. Check specific object health\n" + GetToolName("system_check") + " with id=\"BLI-626\"\n" +
+		mdFenceCloseBlank +
+		"**Review system health documentation**:\n" +
+		mdFenceOpen + "# First, list resources to find the system health monitoring guide\nresources/list\n# Then get the resource by name (look for 'health_monitoring')\n" + snippetResourceGet + mdFenceCloseBlank +
+		"## 1. List All Backlog Items\n" + mdFenceOpen + GetToolName("object_list") + " with kind=\"backlog_item\"\n" + mdFenceCloseBlank +
+		"## 2. Find Items by Status\n" + mdFenceOpen + GetToolName("object_list") + " with:\n" + snippetKindBacklog + snippetFilterExploring + mdFenceCloseBlank +
+		"## 3. Get a Specific Object\n" + mdFenceOpen + GetToolName("object_get") + " with id=\"BLI-626\"\n" + mdFenceCloseBlank +
+		"## 4. Count Objects\n" + mdFenceOpen + GetToolName("object_count") + " with:\n  kind: \"backlog_item\"\n  filter: [\"status=complete\"]\n" + mdFenceCloseBlank +
+		"## 5. Find Related Objects\n" + mdFenceOpen + "# Use graph traversal tools to find related objects\n  id: \"BLI-626\"\n  depth: 2\n" + mdFenceCloseBlank +
+		"## 6. Get Project Metrics\n" + mdFenceOpen + GetToolName("reports_pcs") + "  # Project Confidence Score\n" + GetToolName("reports_edd") + "  # Effort Distribution Discrepancy\n" + GetToolName("reports_blockers") + "  # Dependencies & Blockers\n" + mdFenceCloseBlank +
+		"## 7. Graph Traversal\n" + mdFenceOpen + "graph_traversal with:\n  start_node_id: \"BLI-626\"\n  max_depth: 3\n  direction: \"outgoing\"\n" + mdFenceCloseBlank +
+		"## 8. Resolve References\n" + mdFenceOpen + "resolve_references with:\n  references: [\"goal:GOAL-123\", \"milestone:MIL-456\"]\n" + mdFenceCloseBlank +
+		"## 9. Access Critical Documentation\n" + mdFenceOpen + "# List all available resources\nresources/list\n\n# Read lifecycle guide (look for 'lifecycles_guide' in resources/list)\n" + snippetResourceGet + "\n# Read workstream guide (look for 'workstreams_guide' in resources/list)\n" + snippetResourceGet + "\n# Read system health monitoring guide (look for 'health_monitoring' in resources/list)\n" + snippetResourceGet + mdFenceCloseBlank +
+		"## 10. Understand Lifecycles Before State Changes\n" + mdFenceOpen + "# Get lifecycle information via prompt\nprompts/get with name=\"object_lifecycle\"\n\n# Or read the full lifecycle guide (use resources/list to find 'lifecycles_guide')\nresources/list  # Find 'lifecycles_guide' resource\nresources/get with uri=<uri_from_resources_list>\n```"
+}
+
+func renderObjectLifecyclePrompt() string {
+	return "# Object Lifecycle Guide\n\n" +
+		"Objects follow defined lifecycles with states and transitions.\n\n" +
+		"## Understanding Lifecycles\n\n" +
+		"- Each object kind has a lifecycle definition\n" +
+		"- Objects move through states (e.g., exploring → planning → executing → complete)\n" +
+		"- State transitions may have conditions or requirements\n\n" +
+		"## Common States\n\n" +
+		"- exploring - Initial exploration phase\n" +
+		"- planning - Planning and design\n" +
+		"- executing - Active work\n" +
+		"- complete - Work completed\n" +
+		"- archived - Archived/historical\n\n" +
+		"## Querying by State\n\n" +
+		"Use filters to find objects in specific states:\n" +
+		mdFenceOpen + GetToolName("object_list") + " with:\n" + snippetKindBacklog + snippetFilterExploring + mdFenceCloseBlank +
+		"## State-Aware Queries\n\n" +
+		"Use state_aware_query for lifecycle-aware operations:\n" +
+		mdFenceOpen + "state_aware_query with:\n  query_type: \"active_items\"\n  filters: {\"status\": \"exploring|planning|executing\"}\n" + mdFenceClose
+}
+
+func renderFilterSyntaxPrompt() string {
+	return "# Filter Syntax Guide\n\n" +
+		"Filters use a simple but powerful syntax.\n\n" +
+		"## Basic Format\n\n`field=value` or `field:value`\n\n" +
+		"## Examples\n\n" +
+		"### Equality\n- `status=exploring` - Exact match\n- `priority=high` - Exact match\n\n" +
+		"### Negation\n- `status!=\"complete\"` - Not equal\n- `status!=\"complete|archived\"` - Not in set (pipe-separated)\n\n" +
+		"### Multiple Filters\nWhen you provide multiple filters, they are combined with AND:\n" +
+		mdFenceOpen + "filter: [\"status=exploring\", \"priority=high\"]\n" + mdFenceOpen +
+		"This finds items that are BOTH exploring AND high priority.\n\n" +
+		"### Common Fields\n- status - Object lifecycle state\n- priority - Priority level\n- kind - Object kind\n- title - Object title (partial match may work)\n\n" +
+		"## Tips\n\n- Use quotes for values with special characters\n- Pipe (|) for OR within a filter\n- Multiple filters = AND logic\n- Check object schema for available filter fields"
+}
+
+func (s *Server) renderBuiltInPrompt(
+	ctx context.Context,
+	getParams PromptGetParams,
+	prompt Prompt,
+	agentRoles []string,
+	generator *RoleAwarePromptGenerator,
+) PromptGetResult {
+	switch getParams.Name {
+	case "welcome":
+		return singleUserPrompt(renderWelcomePrompt(generator))
+	case "execution_context":
+		if generator != nil {
+			return singleUserPrompt(generator.GenerateExecutionContextPrompt())
+		}
+		return singleUserPrompt(fallbackExecutionContextPrompt)
+	case "big_picture":
+		return singleUserPrompt(renderBigPicturePrompt(generator))
+	case "my_role", "current_role":
+		return singleUserPrompt(renderMyRolePrompt(generator, agentRoles))
+	case "getting_started":
+		return singleUserPrompt(renderGettingStartedPrompt())
+	case "query_help":
+		return singleUserPrompt(renderQueryHelpPrompt())
+	case "create_object_template":
+		return singleUserPrompt(renderCreateObjectTemplatePrompt(getParams.Arguments))
+	case "common_tasks":
+		return singleUserPrompt(renderCommonTasksPrompt())
+	case "object_lifecycle":
+		return singleUserPrompt(renderObjectLifecyclePrompt())
+	case "filter_syntax":
+		return singleUserPrompt(renderFilterSyntaxPrompt())
+	case "role_based_access":
+		return singleUserPrompt(promptRoleBasedAccessPrefix + s.generatePermissionFormatExamples() + promptRoleBasedAccessSuffix)
+	default:
+		if body, ok := s.resolveCASPromptTemplate(ctx, getParams.Name); ok {
+			return singleUserPrompt(renderPromptTemplateBody(body, getParams.Arguments))
+		}
+		return singleUserPrompt(prompt.Description)
+	}
 }

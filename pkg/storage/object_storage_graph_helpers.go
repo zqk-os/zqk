@@ -141,7 +141,7 @@ func (g *GraphObjectStorage) objectToNode(obj map[string]any) (provider.Node, er
 		if k == objects.FieldKeyID || k == objects.FieldKeyKind {
 			continue
 		}
-		var val any = v
+		var val = v
 		if t, ok := v.(time.Time); ok {
 			val = zqktime.FormatRFC3339UTC(t)
 		} else if tp, ok := v.(*time.Time); ok {
@@ -194,7 +194,7 @@ func (g *GraphObjectStorage) nodeToObject(node *provider.Node) map[string]any {
 
 	// Copy all properties, converting temporal values (e.g. from zoned_date_time) to RFC3339 string
 	for k, v := range node.Properties {
-		var val any = v
+		var val = v
 		if t, ok := v.(time.Time); ok {
 			val = zqktime.FormatRFC3339UTC(t)
 		} else if tp, ok := v.(*time.Time); ok {

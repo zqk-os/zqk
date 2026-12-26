@@ -143,57 +143,7 @@ func (hfb *HierarchicalFixBatch) processLayerBatch(
 		goroutinelabels.NewGoroutine(fmt.Sprintf("hierarchical_fix_%s", t.ObjectID), fmt.Sprintf("applying hierarchical fix for object %s", t.ObjectID)).
 			WithWaitGroup(&wg).
 			StartSimple(func() {
-
-				// Create fix context for this task
-				// Note: We need to read the object first to create a proper fix context
-				stdctx := pkgctx.NewSystemContext()
-				secCtx := pkgctx.NewSystemSecurityContext()
-				obj, readErr := hfb.storageProvider.Read(stdctx, secCtx, t.ObjectID)
-				if readErr != nil {
-					mu.Lock()
-					result.Failed++
-					result.Errors = append(result.Errors, fmt.Sprintf("Failed to read object %s: %v", t.ObjectID, readErr))
-					mu.Unlock()
-					return
-				}
-
-				// Create a minimal ParsedObject for fix context
-				parsedObj := &parser.ParsedObject{
-					ID:         t.ObjectID,
-					Kind:       getKindFromObject(obj),
-					Properties: obj,
-				}
-
-				// Get file path for object (optional, may not be needed for fix command execution)
-				filePath, _ := findObjectByID(hfb.projectRoot, t.ObjectID)
-
-				// Create AutoFixContext
-				fixCtx := &AutoFixContext{
-					Ctx:               ctx,
-					Obj:               parsedObj,
-					FilePath:          filePath,
-					Kind:              parsedObj.Kind,
-					Logger:            hfb.logger,
-					HashRegistryCache: nil, // Not needed for fix command execution
-					ObjectIDCache:     nil, // Not needed for fix command execution
-				}
-
-				// Execute fix command
-				success, msg := executeFixCommand(ctx, fixCtx, t.Issue, hfb.storageProvider, hfb.specLoader)
-
-				mu.Lock()
-				result.Processed++
-				if success {
-					result.Fixed++
-					logging.Fluent(hfb.logger).Debug("Fix applied").
-						String("object_id", t.ObjectID).
-						String("message", msg).
-						Log()
-				} else {
-					result.Failed++
-					result.Errors = append(result.Errors, fmt.Sprintf("Failed to fix %s: %s", t.ObjectID, t.Issue.Message))
-				}
-				mu.Unlock()
+				hfb.processSingleLayerTask(ctx, t, result, &mu)
 			})
 	}
 
@@ -221,6 +171,54 @@ func (hfb *HierarchicalFixBatch) processLayerBatch(
 	}
 
 	return result
+}
+
+func (hfb *HierarchicalFixBatch) processSingleLayerTask(ctx *cli.Context, t FixTask, result *FixBatchResult, mu *sync.Mutex) {
+	stdctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	obj, readErr := hfb.storageProvider.Read(stdctx, secCtx, t.ObjectID)
+	if readErr != nil {
+		mu.Lock()
+		result.Failed++
+		result.Errors = append(result.Errors, fmt.Sprintf("Failed to read object %s: %v", t.ObjectID, readErr))
+		mu.Unlock()
+		return
+	}
+
+	parsedObj := &parser.ParsedObject{
+		ID:         t.ObjectID,
+		Kind:       getKindFromObject(obj),
+		Properties: obj,
+	}
+
+	filePath, foundKind := findObjectByID(hfb.projectRoot, t.ObjectID)
+	_ = foundKind
+
+	fixCtx := &AutoFixContext{
+		Ctx:               ctx,
+		Obj:               parsedObj,
+		FilePath:          filePath,
+		Kind:              parsedObj.Kind,
+		Logger:            hfb.logger,
+		HashRegistryCache: nil,
+		ObjectIDCache:     nil,
+	}
+
+	success, msg := executeFixCommand(ctx, fixCtx, t.Issue, hfb.storageProvider, hfb.specLoader)
+
+	mu.Lock()
+	result.Processed++
+	if success {
+		result.Fixed++
+		logging.Fluent(hfb.logger).Debug("Fix applied").
+			String("object_id", t.ObjectID).
+			String("message", msg).
+			Log()
+	} else {
+		result.Failed++
+		result.Errors = append(result.Errors, fmt.Sprintf("Failed to fix %s: %s", t.ObjectID, t.Issue.Message))
+	}
+	mu.Unlock()
 }
 
 // getKindFromObject extracts the kind from an object map

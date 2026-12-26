@@ -83,11 +83,7 @@ func (r *VersionedProfileBuilderRegistry) GetLatestVersion(name string) (string,
 		return "", errfmt.Errorf("no builders found for profile: %s", name)
 	}
 
-	versions := make([]string, 0, len(byVersion))
-	for version := range byVersion {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
+	versions := sortedMapKeys(byVersion)
 
 	// Find highest semantic version
 	latestVersion := ""
@@ -117,35 +113,37 @@ func (r *VersionedProfileBuilderRegistry) GetLatestVersion(name string) (string,
 	return latestVersion, nil
 }
 
-// GetAllNames returns all profile names with builders in deterministic sorted order
-func (r *VersionedProfileBuilderRegistry) GetAllNames() []string {
+func (r *VersionedProfileBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.builders))
-	for name := range r.builders {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return fn()
+}
+
+// GetAllNames returns all profile names with builders in deterministic sorted order
+func (r *VersionedProfileBuilderRegistry) GetAllNames() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for a profile name in deterministic sorted order
 func (r *VersionedProfileBuilderRegistry) GetVersions(name string) []string {
-	if r == nil {
-		return nil
+	return r.readStrings(func() []string {
+		if r.builders[name] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[name])
+	})
+}
+
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.builders[name] == nil {
-		return nil
-	}
-	versions := make([]string, 0, len(r.builders[name]))
-	for version := range r.builders[name] {
-		versions = append(versions, version)
-	}
-	slices.Sort(versions)
-	return versions
+	slices.Sort(keys)
+	return keys
 }

@@ -2,6 +2,7 @@
 package id_generation
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -33,38 +34,8 @@ func (g *BatchIDGenerator) scanDirectory() error {
 	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
 
 	// Check cache first (fast path, no I/O)
-	var cached *dirScanResult
-	var exists bool
-	var scanTime time.Time
-	var cachedMaxSeq int
-	_ = concurrency.RunInRLockOrLog(
-		&dirScanCacheLock, locknames.LockNameBatchGeneratorScanCacheCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			cached, ok = dirScanCache[cacheKey]
-			exists = ok
-			if exists {
-				_ = concurrency.RunInRLockOrLog(
-					&cached.mu, locknames.LockNameBatchGeneratorScanCacheRead, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						scanTime = cached.scanTime
-						cachedMaxSeq = cached.maxSequence
-						return nil
-					},
-				)
-			}
-			return nil
-		},
-	)
-
-	if exists {
-
-		if time.Since(scanTime) < dirScanConfig.CacheTTL {
-			if cachedMaxSeq > g.lastSequence {
-				g.lastSequence = cachedMaxSeq
-			}
-			return nil
-		}
+	if g.applyCachedSequence(cacheKey, locknames.LockNameBatchGeneratorScanCacheCheck, locknames.LockNameBatchGeneratorScanCacheRead) {
+		return nil
 	}
 
 	dirLock := getDirScanLock(ctx, cacheKey)
@@ -72,180 +43,23 @@ func (g *BatchIDGenerator) scanDirectory() error {
 		dirLock, locknames.LockNameBatchGeneratorDirScan, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			// Double-check cache after acquiring directory lock (another goroutine may have scanned)
-			var scanTime2 time.Time
-			var cachedMaxSeq2 int
-			var exists2 bool
-			_ = concurrency.RunInRLockOrLog(
-				&dirScanCacheLock, locknames.LockNameBatchGeneratorScanCacheDoubleCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					var ok bool
-					cached, ok = dirScanCache[cacheKey]
-					exists2 = ok
-					if exists2 {
-						_ = concurrency.RunInRLockOrLog(
-							&cached.mu, locknames.LockNameBatchGeneratorScanCacheRead2, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-							func() error {
-								scanTime2 = cached.scanTime
-								cachedMaxSeq2 = cached.maxSequence
-								return nil
-							},
-						)
-					}
-					return nil
-				},
-			)
-
-			if exists2 {
-
-				if time.Since(scanTime2) < dirScanConfig.CacheTTL {
-					if cachedMaxSeq2 > g.lastSequence {
-						g.lastSequence = cachedMaxSeq2
-					}
-					return nil
-				}
+			if g.applyCachedSequence(cacheKey, locknames.LockNameBatchGeneratorScanCacheDoubleCheck, locknames.LockNameBatchGeneratorScanCacheRead2) {
+				return nil
 			}
 
-			config := dirScanConfig
-
-			var entries []fileutil.DirEntry
-			var lastErr error
-			delay := config.RetryInitialDelay
-
-			for attempt := 0; attempt < config.RetryMaxAttempts; attempt++ {
-
-				if ctx.Err() != nil {
-					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
-				}
-
-				// Non-blocking ReadDir with timeout (per IO + Async On-Demand pattern)
-				type readDirResult struct {
-					entries []fileutil.DirEntry
-					err     error
-				}
-				resultChan := make(chan readDirResult, 1)
-
-				goroutinelabels.NewGoroutine(ConstBatchGeneratorReaddirTimeout, fmt.Sprintf("reading directory %s with timeout (attempt %d/%d)", g.kindDir, attempt+1, config.RetryMaxAttempts)).
-					WithContext(ctx).
-					StartSimple(func() {
-						readEntries, readErr := fileutil.ReadDir(g.kindDir)
-						resultChan <- readDirResult{entries: readEntries, err: readErr}
-					})
-
-				readDirTimer := time.NewTimer(config.ReadDirTimeout)
-				select {
-				case result := <-resultChan:
-					if !readDirTimer.Stop() {
-						select {
-						case <-readDirTimer.C:
-						default:
-						}
-					}
-					entries = result.entries
-					if result.err == nil || fileutil.IsNotExist(result.err) {
-
-						lastErr = nil
-						break
-					}
-					lastErr = result.err
-
-					if !isRetryableReadDirError(result.err) {
-						return result.err
-					}
-				case <-readDirTimer.C:
-
-					lastErr = errfmt.Errorf(ConstDirectoryReadTimeoutForSAfterVDirectoryMayHaveTooManyFiles, g.kindDir, config.ReadDirTimeout)
-				case <-ctx.Done():
-					if !readDirTimer.Stop() {
-						select {
-						case <-readDirTimer.C:
-						default:
-						}
-					}
-					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
-				}
-
-				if lastErr == nil {
-					break
-				}
-
-				if attempt == config.RetryMaxAttempts-1 {
-					break
-				}
-
-				retryTimer := time.NewTimer(delay)
-				select {
-				case <-ctx.Done():
-					if !retryTimer.Stop() {
-						select {
-						case <-retryTimer.C:
-						default:
-						}
-					}
-					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
-				case <-retryTimer.C:
-
-				}
-
-				delay = time.Duration(float64(delay) * config.RetryBackoffFactor)
-				if delay > config.RetryMaxDelay {
-					delay = config.RetryMaxDelay
-				}
+			entries, err := g.readDirEntriesWithRetry(ctx)
+			if err != nil {
+				return err
 			}
 
-			if lastErr != nil {
-				return errfmt.Errorf(ConstDirectoryReadFailedAfterDAttemptsW, config.RetryMaxAttempts, lastErr)
-			}
+			maxSeq := g.computeMaxSequence(ctx, entries)
 
-			maxSeq := g.startAt - 1
-
-			for _, entry := range entries {
-				if entry.IsDir() {
-					continue
+			runInLockLogged(&dirScanCacheLock, locknames.LockNameBatchGeneratorUpdateCache, func() {
+				dirScanCache[cacheKey] = &dirScanResult{
+					maxSequence: maxSeq,
+					scanTime:    time.Now(),
 				}
-				ext := filepath.Ext(entry.Name())
-				if ext != ".yaml" && ext != ".yml" {
-					continue
-				}
-
-				filenameID := strings.TrimSuffix(entry.Name(), ".yaml")
-				filenameID = strings.TrimSuffix(filenameID, ".yml")
-
-				matches := g.seqPattern.FindStringSubmatch(filenameID)
-				if len(matches) > 1 {
-					seq, err := strconv.Atoi(matches[1])
-					if err == nil && seq > maxSeq {
-						maxSeq = seq
-					}
-				}
-			}
-
-			if g.casProvider != nil {
-				casIDs, err := g.casProvider(ctx, g.kind, g.kindDir, g.prefix)
-				if err == nil {
-
-					for _, casID := range casIDs {
-						matches := g.seqPattern.FindStringSubmatch(casID)
-						if len(matches) > 1 {
-							seq, err := strconv.Atoi(matches[1])
-							if err == nil && seq > maxSeq {
-								maxSeq = seq
-							}
-						}
-					}
-				}
-
-			}
-
-			_ = concurrency.RunInLockOrLog(
-				&dirScanCacheLock, locknames.LockNameBatchGeneratorUpdateCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					dirScanCache[cacheKey] = &dirScanResult{
-						maxSequence: maxSeq,
-						scanTime:    time.Now(),
-					}
-					return nil
-				},
-			)
+			})
 
 			if maxSeq > g.lastSequence {
 				g.lastSequence = maxSeq
@@ -254,6 +68,151 @@ func (g *BatchIDGenerator) scanDirectory() error {
 			return nil
 		},
 	)
+}
+
+func (g *BatchIDGenerator) applyCachedSequence(cacheKey, mapLockName, entryLockName string) bool {
+	exists, scanTime, cachedMaxSeq := lookupDirScanCache(cacheKey, mapLockName, entryLockName)
+	if !exists || time.Since(scanTime) >= dirScanConfig.CacheTTL {
+		return false
+	}
+	if cachedMaxSeq > g.lastSequence {
+		g.lastSequence = cachedMaxSeq
+	}
+	return true
+}
+
+var (
+	readDirFn          = fileutil.ReadDir
+	waitRetryBackoffFn = waitRetryBackoff
+)
+
+func (g *BatchIDGenerator) readDirEntriesWithRetry(ctx context.Context) ([]fileutil.DirEntry, error) {
+	config := dirScanConfig
+	var lastErr error
+	delay := config.RetryInitialDelay
+
+	for attempt := 0; attempt < config.RetryMaxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return nil, errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
+		}
+
+		readEntries, readErr, retryable := readDirWithTimeout(ctx, g.kindDir, attempt, config)
+		if readErr == nil {
+			return readEntries, nil
+		}
+		if !retryable {
+			return nil, readErr
+		}
+		lastErr = readErr
+
+		if attempt == config.RetryMaxAttempts-1 {
+			break
+		}
+		if err := waitRetryBackoffFn(ctx, delay); err != nil {
+			return nil, err
+		}
+		delay = time.Duration(float64(delay) * config.RetryBackoffFactor)
+		if delay > config.RetryMaxDelay {
+			delay = config.RetryMaxDelay
+		}
+	}
+
+	return nil, errfmt.Errorf(ConstDirectoryReadFailedAfterDAttemptsW, config.RetryMaxAttempts, lastErr)
+}
+
+func readDirWithTimeout(ctx context.Context, kindDir string, attempt int, config *DirectoryScanConfig) ([]fileutil.DirEntry, error, bool) {
+	type readDirResult struct {
+		entries []fileutil.DirEntry
+		err     error
+	}
+	resultChan := make(chan readDirResult, 1)
+
+	readDir := readDirFn
+	goroutinelabels.NewGoroutine(ConstBatchGeneratorReaddirTimeout, fmt.Sprintf("reading directory %s with timeout (attempt %d/%d)", kindDir, attempt+1, config.RetryMaxAttempts)).
+		WithContext(ctx).
+		StartSimple(func() {
+			readEntries, readErr := readDir(kindDir)
+			resultChan <- readDirResult{entries: readEntries, err: readErr}
+		})
+
+	readDirTimer := time.NewTimer(config.ReadDirTimeout)
+	defer func() {
+		if !readDirTimer.Stop() {
+			select {
+			case <-readDirTimer.C:
+			default:
+			}
+		}
+	}()
+
+	select {
+	case result := <-resultChan:
+		if result.err == nil || fileutil.IsNotExist(result.err) {
+			return result.entries, nil, false
+		}
+		return nil, result.err, isRetryableReadDirError(result.err)
+	case <-readDirTimer.C:
+		return nil, errfmt.Errorf(ConstDirectoryReadTimeoutForSAfterVDirectoryMayHaveTooManyFiles, kindDir, config.ReadDirTimeout), true
+	case <-ctx.Done():
+		return nil, errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err()), false
+	}
+}
+
+func waitRetryBackoff(ctx context.Context, delay time.Duration) error {
+	retryTimer := time.NewTimer(delay)
+	defer func() {
+		if !retryTimer.Stop() {
+			select {
+			case <-retryTimer.C:
+			default:
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
+	case <-retryTimer.C:
+		return nil
+	}
+}
+
+func (g *BatchIDGenerator) computeMaxSequence(ctx context.Context, entries []fileutil.DirEntry) int {
+	maxSeq := g.startAt - 1
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(entry.Name())
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		filenameID := strings.TrimSuffix(entry.Name(), ".yaml")
+		filenameID = strings.TrimSuffix(filenameID, ".yml")
+		maxSeq = g.maxSeqFromID(filenameID, maxSeq)
+	}
+
+	if g.casProvider != nil {
+		casIDs, err := g.casProvider(ctx, g.kind, g.kindDir, g.prefix)
+		if err == nil {
+			for _, casID := range casIDs {
+				maxSeq = g.maxSeqFromID(casID, maxSeq)
+			}
+		}
+	}
+	return maxSeq
+}
+
+func (g *BatchIDGenerator) maxSeqFromID(id string, currentMax int) int {
+	matches := g.seqPattern.FindStringSubmatch(id)
+	if len(matches) <= 1 {
+		return currentMax
+	}
+	seq, err := strconv.Atoi(matches[1])
+	if err == nil && seq > currentMax {
+		return seq
+	}
+	return currentMax
 }
 
 // isRetryableReadDirError determines if a ReadDir error is retryable

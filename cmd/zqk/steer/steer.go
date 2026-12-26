@@ -13,6 +13,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/events"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -21,7 +22,7 @@ import (
 
 // NewSteerCmd creates the 'zqk steer' command group.
 func NewSteerCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewKernelSteerCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSteerCommandBuilder(), &cobra.Command{
 		RunE: runSteer,
 	})
 
@@ -97,6 +98,7 @@ func renderActiveSteeringState(cmd *cobra.Command, metabolizer *steerpkg.Metabol
 	if err != nil || st == nil || len(st.ActiveOffsets) == 0 {
 		fmt.Fprintln(out, "No active steering offsets currently applied.")
 		fmt.Fprintf(out, "Usage: %s\n", paths.CLIUsage("steer", "<natural language intent>"))
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

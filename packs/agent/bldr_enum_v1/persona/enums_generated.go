@@ -5,7 +5,7 @@ package persona
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_personasenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_personas"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_personasenum.Status
+type Status = domain_agentenum.PersonaStatus
 
 const (
-	StatusApproved    Status = shared_personasenum.StatusApproved
-	StatusArchived    Status = shared_personasenum.StatusArchived
-	StatusConceptual  Status = shared_personasenum.StatusConceptual
-	StatusError       Status = shared_personasenum.StatusError
-	StatusImplemented Status = shared_personasenum.StatusImplemented
-	StatusInProgress  Status = shared_personasenum.StatusInProgress
-	StatusOriginated  Status = shared_personasenum.StatusOriginated
-	StatusProposed    Status = shared_personasenum.StatusProposed
+	StatusApproved    Status = domain_agentenum.PersonaStatusApproved
+	StatusArchived    Status = domain_agentenum.PersonaStatusArchived
+	StatusConceptual  Status = domain_agentenum.PersonaStatusConceptual
+	StatusError       Status = domain_agentenum.PersonaStatusError
+	StatusImplemented Status = domain_agentenum.PersonaStatusImplemented
+	StatusInProgress  Status = domain_agentenum.PersonaStatusInProgress
+	StatusOriginated  Status = domain_agentenum.PersonaStatusOriginated
+	StatusProposed    Status = domain_agentenum.PersonaStatusProposed
 )

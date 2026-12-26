@@ -26,6 +26,7 @@ func (f *FileObjectStorage) updateNonCASPathIDChange(ctx context.Context, secCtx
 	newHashRegistry := f.newHashRegistry(ctx, kind, filepath.Dir(newFilePath))
 	if err := newHashRegistry.Load(); err != nil {
 		// Log warning but don't fail update
+		logging.LogSwallowedError(err)
 	}
 	// CRITICAL: Read file back from disk to get the exact bytes that are stored
 	// This ensures the hash matches what system check will read

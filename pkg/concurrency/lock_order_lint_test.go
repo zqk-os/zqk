@@ -3,8 +3,6 @@ package concurrency_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -13,6 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestLockOrderLint_CatchesKnownInvertedPair(t *testing.T) {
@@ -62,13 +64,14 @@ func runLint(t *testing.T, dirs []string) error {
 	var errOut strings.Builder
 
 	for _, dir := range dirs {
-		filepath.Walk(dir, func(path string, info os.FileInfo, err error) error { //nolint:gosec
+		if err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error { //nolint:gosec
 			if err != nil {
 				return err
 			}
 			if !info.IsDir() && filepath.Ext(path) == ".go" {
 				f, err := parser.ParseFile(fset, path, nil, 0)
 				if err != nil {
+					observeSwallowedError(err)
 					return nil
 				}
 
@@ -126,11 +129,18 @@ func runLint(t *testing.T, dirs []string) error {
 				})
 			}
 			return nil
-		})
+		}); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
 	}
 
 	if inversionsFound {
 		return fmt.Errorf("%s", errOut.String())
 	}
 	return nil
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	fileutil.ObserveSwallowedError(err)
 }

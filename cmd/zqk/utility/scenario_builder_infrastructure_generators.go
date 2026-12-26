@@ -13,6 +13,51 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func (sb *ScenarioBuilder) generateSpecsFromOntologies(specGenerator *specbuilders.SpecGenerator, ontologies []string) (int, int) {
+	specGeneratedCount := 0
+	errorCount := 0
+	for i, ontology := range ontologies {
+		if err := specGenerator.GenerateLatestSpec(ontology); err != nil {
+			errorCount++
+			if errorCount <= 3 {
+				sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
+					fmt.Sprintf("Failed to generate spec %s: %v", ontology, err),
+					map[string]any{objects.FieldKeyOntology: ontology, "error": err.Error()})
+			}
+			if sb.logger != nil {
+				logging.FluentEvent(sb.logger).Warn("Failed to generate spec").
+					String("ontology", ontology).
+					WithError(err).
+					Log()
+			}
+			continue
+		}
+		specGeneratedCount++
+		if (i+1)%20 == 0 {
+			sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
+				fmt.Sprintf("Progress: %d/%d specs generated", i+1, len(ontologies)),
+				map[string]any{"generated": i + 1, "total": len(ontologies)})
+		}
+	}
+	return specGeneratedCount, errorCount
+}
+
+func (sb *ScenarioBuilder) reportGeneratedSpecFiles(specsDir string) {
+	specEntries, err := fileutil.ReadDir(specsDir)
+	if err != nil {
+		return
+	}
+	count := 0
+	for _, entry := range specEntries {
+		if !entry.IsDir() && (strings.HasSuffix(entry.Name(), ".yaml") || strings.HasSuffix(entry.Name(), ".yml")) {
+			count++
+		}
+	}
+	sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
+		fmt.Sprintf("Generated %d spec files", count),
+		map[string]any{"spec_count": count})
+}
+
 // generateSpecs generates spec YAML files from built-in builders
 // Returns the number of specs generated and any error
 func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
@@ -33,7 +78,6 @@ func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
 		return 0, errfmt.Newf("failed to ensure specs output directory").Wrap(err)
 	}
 
-	// Verify directory was created
 	if _, err := fileutil.Stat(specsDir); err != nil {
 		sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusError,
 			fmt.Sprintf("Specs directory does not exist after creation: %v", err),
@@ -41,7 +85,6 @@ func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
 		return 0, errfmt.Newf("specs directory does not exist after creation").Wrap(err)
 	}
 
-	// Check if any spec builders are registered
 	specRegistry := specbuilders.GetGlobalRegistry()
 	ontologies := specRegistry.GetAllOntologies()
 	if len(ontologies) == 0 {
@@ -53,7 +96,7 @@ func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
 				String("hint", "bldr_v2 package may need to be imported").
 				Log()
 		}
-		return 0, nil // Early return if no builders
+		return 0, nil
 	}
 
 	sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
@@ -65,37 +108,8 @@ func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
 			Log()
 	}
 
-	// Generate all specs from registered builders
-	// Generate each spec individually to catch errors
-	specGeneratedCount := 0
-	errorCount := 0
-	for i, ontology := range ontologies {
-		if err := specGenerator.GenerateLatestSpec(ontology); err != nil {
-			errorCount++
-			// Emit warning for first few errors
-			if errorCount <= 3 {
-				sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-					fmt.Sprintf("Failed to generate spec %s: %v", ontology, err),
-					map[string]any{objects.FieldKeyOntology: ontology, "error": err.Error()})
-			}
-			if sb.logger != nil {
-				logging.FluentEvent(sb.logger).Warn("Failed to generate spec").
-					String("ontology", ontology).
-					WithError(err).
-					Log()
-			}
-			continue
-		}
-		specGeneratedCount++
-		// Progress update every 20 specs
-		if (i+1)%20 == 0 {
-			sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
-				fmt.Sprintf("Progress: %d/%d specs generated", i+1, len(ontologies)),
-				map[string]any{"generated": i + 1, "total": len(ontologies)})
-		}
-	}
+	specGeneratedCount, errorCount := sb.generateSpecsFromOntologies(specGenerator, ontologies)
 
-	// Report results
 	resultMsg := fmt.Sprintf("Generated %d spec files", specGeneratedCount)
 	if errorCount > 0 {
 		resultMsg = fmt.Sprintf("Generated %d spec files (%d failed)", specGeneratedCount, errorCount)
@@ -104,19 +118,7 @@ func (sb *ScenarioBuilder) generateSpecs(specsDir string) (int, error) {
 		resultMsg,
 		map[string]any{"generated": specGeneratedCount, objects.FieldKeyFailed: errorCount, "total": len(ontologies)})
 
-	// Count generated spec files
-	specEntries, err := fileutil.ReadDir(specsDir)
-	if err == nil {
-		count := 0
-		for _, entry := range specEntries {
-			if !entry.IsDir() && (strings.HasSuffix(entry.Name(), ".yaml") || strings.HasSuffix(entry.Name(), ".yml")) {
-				count++
-			}
-		}
-		sb.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
-			fmt.Sprintf("Generated %d spec files", count),
-			map[string]any{"spec_count": count})
-	}
+	sb.reportGeneratedSpecFiles(specsDir)
 
 	return specGeneratedCount, nil
 }

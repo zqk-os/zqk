@@ -44,7 +44,7 @@ type OpenVEXProd struct {
 // a valid CISA OpenVEX v0.2.0 document with required statements and attestation metadata
 // (CRIT-1789709849855043000-bcecc9a7).
 func TestOpenVEX_FunctionalAcceptance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "generate-openvex.sh")
 	if !fileutil.Exists(scriptPath) {
 		t.Fatalf("expected generate-openvex.sh script at %s", scriptPath)
@@ -106,7 +106,7 @@ func TestOpenVEX_FunctionalAcceptance(t *testing.T) {
 // on nonexistent files, malformed JSON, and invalid OpenVEX statements
 // (CRIT-1789709849855044000-44a4eb5e).
 func TestOpenVEX_BoundaryAndErrorHandling(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "generate-openvex.sh")
 
 	// 1. Missing verify argument
@@ -148,7 +148,7 @@ func TestOpenVEX_BoundaryAndErrorHandling(t *testing.T) {
 // and manifest checksum integration for OpenVEX security attestations
 // (CRIT-1789709849855045000-c3474b7c).
 func TestOpenVEX_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	packageScript := filepath.Join(root, "scripts", "package-community.sh")
 	if !fileutil.Exists(packageScript) {
 		t.Fatalf("expected package-community.sh at %s", packageScript)

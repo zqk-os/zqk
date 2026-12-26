@@ -648,7 +648,7 @@ func TestMCPAuthentication_GitClean_GH966(t *testing.T) {
 	initCmd := testkit.ManagedCommand(t, ctx, "git", "init")
 	initCmd.Dir = tmpRoot
 	if out, err := initCmd.CombinedOutput(); err != nil {
-		t.Skipf("git not available or init failed: %v, %s", err, string(out))
+		t.Fatalf("git init failed: %v, %s", err, string(out))
 	}
 
 	// Configure git author
@@ -658,7 +658,9 @@ func TestMCPAuthentication_GitClean_GH966(t *testing.T) {
 	} {
 		c := testkit.ManagedCommand(t, ctx, "git", args...)
 		c.Dir = tmpRoot
-		_ = c.Run()
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v, %s", args, err, string(out))
+		}
 	}
 
 	// Create required directories and files
@@ -759,14 +761,28 @@ func TestMCPObserver_RequestGuidance(t *testing.T) {
 	server.SetProjectRoot(t.TempDir())
 	ctx := context.Background()
 
+	// Unauthenticated context must fail closed
+	_, err := server.handleObserverRequestGuidanceTool(ctx, map[string]any{
+		"query": "how to resolve dependency cycle",
+	})
+	if err == nil {
+		t.Error("expected authentication error when context is unauthenticated")
+	} else if !strings.Contains(err.Error(), "Authentication required") {
+		t.Errorf("expected authentication required error, got: %v", err)
+	}
+
+	authCtx := pkgctx.WithSecurityContext(ctx, pkgctx.NewSecurityContext("ACC-AGENT-SWARM-1", []string{"developer"}, []string{"read:*", "write:agent_task"}))
+
 	// Missing query should error
-	_, err := server.handleObserverRequestGuidanceTool(ctx, map[string]any{})
+	_, err = server.handleObserverRequestGuidanceTool(authCtx, map[string]any{})
 	if err == nil {
 		t.Error("expected error when query is empty")
+	} else if !strings.Contains(err.Error(), "query is required") {
+		t.Errorf("expected missing query error, got: %v", err)
 	}
 
 	// Query provided
-	_, err = server.handleObserverRequestGuidanceTool(ctx, map[string]any{
+	_, err = server.handleObserverRequestGuidanceTool(authCtx, map[string]any{
 		"query": "how to resolve dependency cycle",
 	})
 	if err != nil {

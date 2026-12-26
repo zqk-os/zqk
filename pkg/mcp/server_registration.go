@@ -1,29 +1,59 @@
 package mcp
 
 import (
+	"sync"
+
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+func wrapVoidLockFn(fn func()) func() error {
+	return func() error {
+		fn()
+		return nil
+	}
+}
+
+func logUnexpectedLockError(operation string, err error) {
+	if err == nil {
+		return
+	}
+	logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+		Warn("mcp lock critical section returned unexpected error").
+		String("operation", operation).
+		WithError(err).
+		Log()
+}
+
+// runInSystemLock runs fn while holding mu with system-profile lock hold-time telemetry.
+// Use for infallible critical sections that read or mutate in-memory state.
+func runInSystemLock(mu sync.Locker, operation string, fn func()) {
+	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	logUnexpectedLockError(operation, concurrency.RunInLockWithLogger(mu, operation, logger, wrapVoidLockFn(fn)))
+}
+
+// runInSystemRLock runs fn while holding a read lock on mu with system-profile lock hold-time telemetry.
+// Use for infallible read-only critical sections.
+func runInSystemRLock(mu *sync.RWMutex, operation string, fn func()) {
+	logger := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	logUnexpectedLockError(operation, concurrency.RunInRLockWithLogger(mu, operation, logger, wrapVoidLockFn(fn)))
+}
+
 // RegisterTool registers a tool with the server
 // Thread-safe for concurrent registration
 // Updates the immutable cache atomically for lock-free reads
 func (s *Server) RegisterTool(name, description string, inputSchema any, handler ToolHandler) {
-	_ = concurrency.RunInLockWithLogger(
-		&s.toolsMu, LockNameMcpServerRegisterTool, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.tools[name] = Tool{
-				Name:        name,
-				Description: description,
-				InputSchema: inputSchema,
-				Handler:     handler, // Store handler for direct invocation
-			}
-			// Update immutable cache atomically (lock-free reads)
-			s.toolsCache.Store(mapValues(s.tools))
-			return nil
-		},
-	)
+	runInSystemLock(&s.toolsMu, LockNameMcpServerRegisterTool, func() {
+		s.tools[name] = Tool{
+			Name:        name,
+			Description: description,
+			InputSchema: inputSchema,
+			Handler:     handler, // Store handler for direct invocation
+		}
+		// Update immutable cache atomically (lock-free reads)
+		s.toolsCache.Store(mapValues(s.tools))
+	})
 
 	if s.mcpMetrics != nil {
 		s.mcpMetrics.RegisterUncalledToolMetrics(name)
@@ -34,67 +64,51 @@ func (s *Server) RegisterTool(name, description string, inputSchema any, handler
 // Thread-safe for concurrent registration
 // Updates the immutable cache atomically for lock-free reads
 func (s *Server) RegisterPrompt(name, description string, arguments []PromptArgument) {
-	_ = concurrency.RunInLockWithLogger(
-		&s.promptsMu, LockNameMcpServerRegisterPrompt, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.prompts[name] = Prompt{
-				Name:        name,
-				Description: description,
-				Arguments:   arguments,
-			}
-			// Update immutable cache atomically (lock-free reads)
-			s.promptsCache.Store(mapValues(s.prompts))
-			return nil
-		},
-	)
+	runInSystemLock(&s.promptsMu, LockNameMcpServerRegisterPrompt, func() {
+		s.prompts[name] = Prompt{
+			Name:        name,
+			Description: description,
+			Arguments:   arguments,
+		}
+		// Update immutable cache atomically (lock-free reads)
+		s.promptsCache.Store(mapValues(s.prompts))
+	})
+}
+
+func (s *Server) registerResourceEntry(lockName string, res Resource) {
+	runInSystemLock(&s.resourcesMu, lockName, func() {
+		s.resources[res.URI] = res
+		// Update immutable cache atomically (lock-free reads)
+		s.resourcesCache.Store(mapValues(s.resources))
+	})
 }
 
 // RegisterResource registers a resource with the server
 // Thread-safe for concurrent registration
 // Updates the immutable cache atomically for lock-free reads
 func (s *Server) RegisterResource(uri, name, description, mimeType string) {
-	_ = concurrency.RunInLockWithLogger(
-		&s.resourcesMu, LockNameMcpServerRegisterResource, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.resources[uri] = Resource{
-				URI:         uri,
-				Name:        name,
-				Description: description,
-				MimeType:    mimeType,
-				Category:    "", // Can be set via RegisterResourceWithMetadata
-				Priority:    "", // Can be set via RegisterResourceWithMetadata
-				Tags:        nil,
-				Metadata:    nil,
-			}
-			// Update immutable cache atomically (lock-free reads)
-			s.resourcesCache.Store(mapValues(s.resources))
-			return nil
-		},
-	)
+	s.registerResourceEntry(LockNameMcpServerRegisterResource, Resource{
+		URI:         uri,
+		Name:        name,
+		Description: description,
+		MimeType:    mimeType,
+	})
 }
 
 // RegisterResourceWithMetadata registers a resource with additional metadata
 // Thread-safe for concurrent registration
 // Updates the immutable cache atomically for lock-free reads
 func (s *Server) RegisterResourceWithMetadata(uri, name, description, mimeType, category, priority string, tags []string, metadata map[string]string) {
-	_ = concurrency.RunInLockWithLogger(
-		&s.resourcesMu, LockNameMcpServerRegisterResourceMetadata, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.resources[uri] = Resource{
-				URI:         uri,
-				Name:        name,
-				Description: description,
-				MimeType:    mimeType,
-				Category:    category,
-				Priority:    priority,
-				Tags:        tags,
-				Metadata:    metadata,
-			}
-			// Update immutable cache atomically (lock-free reads)
-			s.resourcesCache.Store(mapValues(s.resources))
-			return nil
-		},
-	)
+	s.registerResourceEntry(LockNameMcpServerRegisterResourceMetadata, Resource{
+		URI:         uri,
+		Name:        name,
+		Description: description,
+		MimeType:    mimeType,
+		Category:    category,
+		Priority:    priority,
+		Tags:        tags,
+		Metadata:    metadata,
+	})
 }
 
 // ListTools returns all registered tools (for testing and inspection)
@@ -105,13 +119,9 @@ func (s *Server) ListTools() []Tool {
 	}
 	// Fallback: cache not initialized yet, build it (shouldn't happen in normal operation)
 	var tools []Tool
-	_ = concurrency.RunInRLockWithLogger(
-		&s.toolsMu, LockNameMcpServerListToolsFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tools = mapValues(s.tools)
-			return nil
-		},
-	)
+	runInSystemRLock(&s.toolsMu, LockNameMcpServerListToolsFallback, func() {
+		tools = mapValues(s.tools)
+	})
 	s.toolsCache.Store(tools)
 	return tools
 }
@@ -128,18 +138,14 @@ func (s *Server) ApplyToolsAllowlist(allowlist []string) {
 	for _, name := range allowlist {
 		allowedSet[name] = true
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.toolsMu, LockNameMcpServerApplyToolsAllowlist, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for name := range s.tools {
-				if !allowedSet[name] {
-					delete(s.tools, name)
-				}
+	runInSystemLock(&s.toolsMu, LockNameMcpServerApplyToolsAllowlist, func() {
+		for name := range s.tools {
+			if !allowedSet[name] {
+				delete(s.tools, name)
 			}
-			s.toolsCache.Store(mapValues(s.tools))
-			return nil
-		},
-	)
+		}
+		s.toolsCache.Store(mapValues(s.tools))
+	})
 }
 
 // getToolCount returns the number of registered tools (lock-free)
@@ -149,13 +155,9 @@ func (s *Server) getToolCount() int {
 	}
 	// Fallback: cache not initialized yet
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&s.toolsMu, LockNameMcpServerGetToolCountFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = len(s.tools)
-			return nil
-		},
-	)
+	runInSystemRLock(&s.toolsMu, LockNameMcpServerGetToolCountFallback, func() {
+		count = len(s.tools)
+	})
 	return count
 }
 
@@ -165,13 +167,9 @@ func (s *Server) getResourceCount() int {
 		return len(cached.([]Resource))
 	}
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&s.resourcesMu, LockNameMcpServerGetResourceCountFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = len(s.resources)
-			return nil
-		},
-	)
+	runInSystemRLock(&s.resourcesMu, LockNameMcpServerGetResourceCountFallback, func() {
+		count = len(s.resources)
+	})
 	return count
 }
 
@@ -183,13 +181,9 @@ func (s *Server) ListPrompts() []Prompt {
 	}
 	// Fallback: cache not initialized yet, build it (shouldn't happen in normal operation)
 	var prompts []Prompt
-	_ = concurrency.RunInRLockWithLogger(
-		&s.promptsMu, LockNameMcpServerListPromptsFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			prompts = mapValues(s.prompts)
-			return nil
-		},
-	)
+	runInSystemRLock(&s.promptsMu, LockNameMcpServerListPromptsFallback, func() {
+		prompts = mapValues(s.prompts)
+	})
 	s.promptsCache.Store(prompts)
 	return prompts
 }
@@ -201,13 +195,9 @@ func (s *Server) getPromptCount() int {
 	}
 	// Fallback: cache not initialized yet
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&s.promptsMu, LockNameMcpServerGetPromptCountFallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = len(s.prompts)
-			return nil
-		},
-	)
+	runInSystemRLock(&s.promptsMu, LockNameMcpServerGetPromptCountFallback, func() {
+		count = len(s.prompts)
+	})
 	return count
 }
 
@@ -215,15 +205,9 @@ func (s *Server) getPromptCount() int {
 // handler (native built-in tool), so CLI-derived registrations must not overwrite it.
 func (s *Server) hasNativeToolHandler(name string) bool {
 	var native bool
-	if err := concurrency.RunInRLockWithLogger(
-		&s.toolsMu, LockNameMcpServerHasNativeToolHandler, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tool, exists := s.tools[name]
-			native = exists && tool.Handler != nil
-			return nil
-		},
-	); err != nil {
-		return false
-	}
+	runInSystemRLock(&s.toolsMu, LockNameMcpServerHasNativeToolHandler, func() {
+		tool, exists := s.tools[name]
+		native = exists && tool.Handler != nil
+	})
 	return native
 }

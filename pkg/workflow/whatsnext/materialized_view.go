@@ -124,6 +124,7 @@ var (
 // WhatsNextMaterializedView maintains the reactive in-memory execution graph.
 type WhatsNextMaterializedView struct {
 	mu                     sync.RWMutex
+	walWG                  sync.WaitGroup
 	projectRoot            string
 	plans                  map[string]*PlanNode
 	backlogs               map[string]*BacklogNode
@@ -217,22 +218,37 @@ func EvaluatePhiLead(plans []*PlanNode, targetPersonaIDs []string) (*PlanNode, [
 		return nil, nil
 	}
 
-	hasPersonaMatch := func(p *PlanNode) bool {
-		if len(targetPersonaIDs) == 0 || len(p.PersonaRefs) == 0 {
-			return true
-		}
-		for _, target := range targetPersonaIDs {
-			for _, ref := range p.PersonaRefs {
-				if ref == target {
-					return true
-				}
-			}
-		}
-		return false
+	filtered := excludeStarterPlanIfRealExists(plans)
+	matched := collectMatchedPlans(filtered, targetPersonaIDs)
+	if len(matched) == 0 {
+		return nil, nil
 	}
 
-	// Exclude the starter onboarding plan before eligibility/status filtering whenever any non-starter plan exists,
-	// so an active starter plan never hijacks whats-next ahead of a user's planned/originated plan.
+	sort.SliceStable(matched, func(i, j int) bool {
+		return comparePlanNodes(matched[i], matched[j])
+	})
+
+	return matched[0], matched
+}
+
+func hasMatchingPersonaRef(refs, targetPersonaIDs []string) bool {
+	if len(targetPersonaIDs) == 0 || len(refs) == 0 {
+		return true
+	}
+	for _, target := range targetPersonaIDs {
+		for _, ref := range refs {
+			if ref == target {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// excludeStarterPlanIfRealExists excludes the starter onboarding plan before eligibility/status
+// filtering whenever any non-starter plan exists, so an active starter plan never hijacks
+// whats-next ahead of a user's planned/originated plan.
+func excludeStarterPlanIfRealExists(plans []*PlanNode) []*PlanNode {
 	hasNonStarter := false
 	for _, p := range plans {
 		if strings.TrimSpace(p.ID) == "" || p.ID == defaultAlphaPriorityPlanID || strings.TrimSpace(p.Title) == "" {
@@ -245,74 +261,77 @@ func EvaluatePhiLead(plans []*PlanNode, targetPersonaIDs []string) (*PlanNode, [
 		hasNonStarter = true
 		break
 	}
-	if hasNonStarter {
-		realOnly := make([]*PlanNode, 0, len(plans))
-		for _, p := range plans {
-			if p.ID != defaultAlphaPriorityPlanID {
-				realOnly = append(realOnly, p)
-			}
-		}
-		plans = realOnly
+	if !hasNonStarter {
+		return plans
 	}
+	realOnly := make([]*PlanNode, 0, len(plans))
+	for _, p := range plans {
+		if p.ID != defaultAlphaPriorityPlanID {
+			realOnly = append(realOnly, p)
+		}
+	}
+	return realOnly
+}
 
+func isEarlyStagePlanStatus(st string) bool {
+	switch st {
+	case objects.ObjectStatusPlanned, objects.ObjectStatusOriginated, "draft", "proposed":
+		return true
+	default:
+		return false
+	}
+}
+
+func collectMatchedPlans(plans []*PlanNode, targetPersonaIDs []string) []*PlanNode {
 	var matched []*PlanNode
 	for _, p := range plans {
 		if strings.TrimSpace(p.Title) == "" {
 			continue
 		}
 		st := strings.ToLower(strings.TrimSpace(p.Status))
-		if st == objects.ObjectStatusPlanned || st == objects.ObjectStatusOriginated || st == "draft" || st == "proposed" {
+		if isEarlyStagePlanStatus(st) || !objects.PlanStatusEligibleForWhatsNext(objects.KindPriorityPlan, p.Status) {
 			continue
 		}
-		if !objects.PlanStatusEligibleForWhatsNext(objects.KindPriorityPlan, p.Status) {
-			continue
-		}
-		if hasPersonaMatch(p) {
+		if hasMatchingPersonaRef(p.PersonaRefs, targetPersonaIDs) {
 			matched = append(matched, p)
 		}
 	}
-
-	if len(matched) == 0 {
-		for _, p := range plans {
-			if strings.TrimSpace(p.Title) == "" {
-				continue
-			}
-			st := strings.ToLower(strings.TrimSpace(p.Status))
-			if (st == objects.ObjectStatusPlanned || st == objects.ObjectStatusOriginated || st == "draft" || st == "proposed") && hasPersonaMatch(p) {
-				matched = append(matched, p)
-			}
+	if len(matched) > 0 {
+		return matched
+	}
+	for _, p := range plans {
+		if strings.TrimSpace(p.Title) == "" {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(p.Status))
+		if isEarlyStagePlanStatus(st) && hasMatchingPersonaRef(p.PersonaRefs, targetPersonaIDs) {
+			matched = append(matched, p)
 		}
 	}
+	return matched
+}
 
-	if len(matched) == 0 {
-		return nil, nil
+func comparePlanNodes(pi, pj *PlanNode) bool {
+	ri := rankPlanStatus(pi.Status)
+	rj := rankPlanStatus(pj.Status)
+	if ri != rj {
+		return ri < rj
 	}
-
-	sort.SliceStable(matched, func(i, j int) bool {
-		pi, pj := matched[i], matched[j]
-		ri := rankPlanStatus(pi.Status)
-		rj := rankPlanStatus(pj.Status)
-		if ri != rj {
-			return ri < rj
-		}
-		if pi.ActiveOrder != pj.ActiveOrder {
-			// For in_progress plans, active_order is unset (0) by invariant rule,
-			// which represents top-of-stack execution priority (0 wins).
-			if pi.Status == objects.ObjectStatusInProgress && pj.Status == objects.ObjectStatusInProgress {
-				return pi.ActiveOrder < pj.ActiveOrder
-			}
-			if pi.ActiveOrder == 0 {
-				return false
-			}
-			if pj.ActiveOrder == 0 {
-				return true
-			}
+	if pi.ActiveOrder != pj.ActiveOrder {
+		// For in_progress plans, active_order is unset (0) by invariant rule,
+		// which represents top-of-stack execution priority (0 wins).
+		if pi.Status == objects.ObjectStatusInProgress && pj.Status == objects.ObjectStatusInProgress {
 			return pi.ActiveOrder < pj.ActiveOrder
 		}
-		return pi.ID < pj.ID
-	})
-
-	return matched[0], matched
+		if pi.ActiveOrder == 0 {
+			return false
+		}
+		if pj.ActiveOrder == 0 {
+			return true
+		}
+		return pi.ActiveOrder < pj.ActiveOrder
+	}
+	return pi.ID < pj.ID
 }
 
 func rankPlanStatus(status string) int {
@@ -343,17 +362,7 @@ func EvaluatePhiCounts(backlogs []*BacklogNode, targetPlanIDs []string, targetPe
 	}
 
 	hasPersonaMatch := func(b *BacklogNode) bool {
-		if len(targetPersonaIDs) == 0 || len(b.PersonaRefs) == 0 {
-			return true
-		}
-		for _, target := range targetPersonaIDs {
-			for _, ref := range b.PersonaRefs {
-				if ref == target {
-					return true
-				}
-			}
-		}
-		return false
+		return hasMatchingPersonaRef(b.PersonaRefs, targetPersonaIDs)
 	}
 
 	for _, b := range backlogs {
@@ -1130,6 +1139,7 @@ func GetOrRecoverPayload(ctx context.Context, sp storage.ObjectStorageProvider, 
 				if data, errM := json.MarshalIndent(payload, "", "  "); errM == nil {
 					if wErr := fileutil.WriteFileAtomic(targetPath, data, paths.FilePerm600); wErr != nil {
 						// write attempted
+						logging.LogSwallowedError(wErr)
 					}
 				}
 			}
@@ -1202,7 +1212,9 @@ func WaitForReconcile(timeout time.Duration) bool {
 func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) {
 	// Hydrate in-memory graph from any existing projection on disk so WAL events
 	// or heartbeats never clobber a populated whats_next_lite.json with an empty view.
-	_, _ = v.LoadFromLiteFile()
+	if _, loadErr := v.LoadFromLiteFile(); loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+		logging.LogSwallowedError(loadErr)
+	}
 	if v.engine != nil {
 		v.engine.SubscribeWAL(ctx, updateCh)
 		return
@@ -1211,6 +1223,7 @@ func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh c
 	lifecycle.PollLifecycleWAL(ctx, v.projectRoot, 200*time.Millisecond, v.ApplyLifecycleEvent, func() {
 		if saveErr := v.SaveToLiteFile(); saveErr != nil {
 			// save attempted
+			logging.LogSwallowedError(saveErr)
 		}
 		if updateCh != nil {
 			select {
@@ -1223,16 +1236,37 @@ func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh c
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with proper goroutine tracking.
 func (v *WhatsNextMaterializedView) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
+	if v == nil {
+		return
+	}
 	if v.engine != nil {
 		v.engine.StartBackgroundWALSubscriber(ctx, updateCh)
 		return
 	}
-
-	goroutinelabels.NewGoroutine("whatsnext-wal-subscriber", "subscribing to whats-next lifecycle events").
-		StartSimple(func() {
+	accumulator.StartTrackedWALSubscriber(
+		ctx,
+		&v.walWG,
+		"whatsnext-wal-subscriber",
+		"subscribing to whats-next lifecycle events",
+		func() {
 			v.SubscribeWAL(ctx, updateCh)
-		})
+		},
+	)
 }
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// started on this whats-next materialized view have exited.
+func (v *WhatsNextMaterializedView) WaitBackgroundWALSubscribers() {
+	if v == nil {
+		return
+	}
+	if v.engine != nil {
+		v.engine.WaitBackgroundWALSubscribers()
+	}
+	v.walWG.Wait()
+}
+
+var _ accumulator.WaitableWALSubscriber = (*WhatsNextMaterializedView)(nil)
 
 func init() {
 	accumulator.RegisterSubscriber("whats_next", func(projectRoot string) accumulator.WALSubscriber {

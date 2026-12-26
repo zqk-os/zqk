@@ -104,7 +104,7 @@ LIMIT 25 OFFSET 0
    - Supports structural existential subqueries: `EXISTS ((a)-[:rel]->(b))`.
 
 4. **Projection & Aggregation (RETURN):**
-   - Supports raw variables `RETURN a`, field dereferences `RETURN a.title`, aliases `RETURN a.title AS name`, `CASE WHEN ... THEN ... ELSE ... END`, and `coalesce` of the first non-null argument.
+   - Supports raw variables `RETURN a`, field dereferences `RETURN a.title`, aliases `RETURN a.title AS name`, `CASE WHEN ... THEN ... ELSE ... END`, `coalesce` of the first non-null argument, and string, number, boolean, and null literal projections such as `RETURN "literal"`. Malformed literal projections fail closed. List and map literal projections are out of scope.
    - Supports `RETURN DISTINCT` for deduplicating result rows.
    - Aggregate functions: `COUNT(*)`, `COUNT(var.field)`, `COLLECT(var.field)`, `MIN(var.field)`, `MAX(var.field)`.
 

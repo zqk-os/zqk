@@ -15,8 +15,16 @@ import (
 func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	var callbackCalls atomic.Int32
@@ -42,8 +50,10 @@ func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 	if err := buffer.Flush(); err != nil {
 		t.Fatalf("Flush() failed: %v", err)
 	}
-
-	time.Sleep(50 * time.Millisecond)
+	// Shutdown synchronously drains any in-flight flush before asserting zero callbacks.
+	if err := buffer.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() failed: %v", err)
+	}
 
 	if callbackCalls.Load() != 0 {
 		t.Error("Expected no callbacks for empty buffer flush")
@@ -54,8 +64,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_EmptyBuffer(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_MultipleGroups(t *testing.T) {
 	testRoot, fileStorage, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	buffer.SetFileStorage(fileStorage)
 
 	var flushCount atomic.Int32
@@ -114,8 +132,16 @@ func TestAuditEventBuffer_CoordinatorIntegration_MultipleGroups(t *testing.T) {
 func TestAuditEventBuffer_CoordinatorIntegration_NilStorage(t *testing.T) {
 	testRoot, _, secCtx := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	buffer := storage.NewAuditEventBuffer(testRoot, secCtx, storage.DefaultAggregationRules())
-	defer buffer.Shutdown()
-	defer buffer.Shutdown()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := buffer.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	var callbackCalls atomic.Int32
 	storage.SetAuditBufferFlushEventCallback(func(
@@ -147,8 +173,10 @@ func TestAuditEventBuffer_CoordinatorIntegration_NilStorage(t *testing.T) {
 	if err := buffer.Flush(); err != nil {
 		t.Fatalf("Flush() failed: %v", err)
 	}
-
-	time.Sleep(50 * time.Millisecond)
+	// Shutdown synchronously drains any in-flight flush before asserting zero callbacks.
+	if err := buffer.Shutdown(); err != nil {
+		t.Fatalf("Shutdown() failed: %v", err)
+	}
 
 	if callbackCalls.Load() != 0 {
 		t.Error("Expected callback not to be called without storage")

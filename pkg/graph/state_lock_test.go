@@ -2,9 +2,12 @@ package graph
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
 func TestStateLocking(t *testing.T) {
@@ -35,24 +38,38 @@ func TestStateLocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to acquire lock after release: %v", err)
 	}
-	_ = release2()
+	if err := release2(); err != nil {
+		t.Fatalf("Failed to release lock: %v", err)
+	}
 
 	// Test 2: Orphan Lock Cleanup (Timeout gracefully)
-	release3, err := locker.Lock(ctx, resourceID, 500*time.Millisecond, 1*time.Second)
+	release3, err := locker.Lock(ctx, resourceID, 100*time.Millisecond, 1*time.Second)
 	if err != nil {
 		t.Fatalf("Failed to acquire lock: %v", err)
 	}
 	_ = release3 // intentionally do not release to simulate orphan
 
-	// Wait for expiration
-	time.Sleep(600 * time.Millisecond)
-
-	// Should be able to acquire lock now as previous one expired
-	release4, err := locker.Lock(ctx, resourceID, 2*time.Second, 1*time.Second)
-	if err != nil {
-		t.Fatalf("Failed to acquire lock after previous orphan expired: %v", err)
+	// Wait deterministically for orphan lock expiration and re-acquisition
+	var release4 func() error
+	orphanDeadline := time.NewTimer(2 * time.Second)
+	defer orphanDeadline.Stop()
+	orphanPoll := time.NewTicker(10 * time.Millisecond)
+	defer orphanPoll.Stop()
+	for {
+		var lerr error
+		release4, lerr = locker.Lock(ctx, resourceID, 2*time.Second, 5*time.Millisecond)
+		if lerr == nil {
+			break
+		}
+		select {
+		case <-orphanDeadline.C:
+			t.Fatalf("Failed to acquire lock after previous orphan expired: %v", lerr)
+		case <-orphanPoll.C:
+		}
 	}
-	_ = release4()
+	if err := release4(); err != nil {
+		t.Fatalf("Failed to release lock: %v", err)
+	}
 
 	// Test 3: Concurrent Access
 	var wg sync.WaitGroup
@@ -60,7 +77,7 @@ func TestStateLocking(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		wg.Add(1)
-		go func() {
+		goroutinelabels.NewGoroutine("state_lock_test", "exercise concurrent state lock access").StartSimple(func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
 				// Retry loop for the lock
@@ -71,17 +88,19 @@ func TestStateLocking(t *testing.T) {
 					if acqErr == nil {
 						break
 					}
-					time.Sleep(10 * time.Millisecond)
+					runtime.Gosched()
 				}
 
 				// Critical section
 				curr := counter
-				time.Sleep(2 * time.Millisecond) // Yield/simulate work
+				runtime.Gosched()
 				counter = curr + 1
 
-				_ = release()
+				if relErr := release(); relErr != nil {
+					t.Errorf("Failed to release lock: %v", relErr)
+				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -110,21 +129,37 @@ func TestFencedStateLocking(t *testing.T) {
 		t.Fatalf("expected token %d to be valid", token1)
 	}
 
-	// 2. Wait for lease to expire
-	time.Sleep(250 * time.Millisecond)
+	// 2. Wait deterministically for lease to expire
+	fenceDeadline := time.NewTimer(2 * time.Second)
+	defer fenceDeadline.Stop()
+	fencePoll := time.NewTicker(10 * time.Millisecond)
+	defer fencePoll.Stop()
+	for locker.ValidateFence(resourceID, token1) {
+		select {
+		case <-fenceDeadline.C:
+			t.Fatalf("expected token %d to be invalid after expiration", token1)
+		case <-fencePoll.C:
+		}
+	}
 
 	// Token must NOT be valid after expiration
 	if locker.ValidateFence(resourceID, token1) {
 		t.Fatalf("expected token %d to be invalid after expiration", token1)
 	}
-	_ = release()
+	if err := release(); err != nil {
+		t.Fatalf("Failed to release expired lock: %v", err)
+	}
 
 	// 3. Acquire new lease - must receive strictly greater monotonic token
 	release2, token2, err := locker.LockWithFence(ctx, resourceID, 200*time.Millisecond, 500*time.Millisecond)
 	if err != nil {
 		t.Fatalf("LockWithFence second: %v", err)
 	}
-	defer release2()
+	defer func() {
+		if err := release2(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if token2 <= token1 {
 		t.Fatalf("expected monotonic token token2 (%d) > token1 (%d)", token2, token1)

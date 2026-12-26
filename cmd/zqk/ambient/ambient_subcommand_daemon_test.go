@@ -1,6 +1,7 @@
 package ambient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,14 +11,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/ambient"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -161,21 +161,27 @@ func TestCycle131_DaemonPID_SingletonAndProcessTable(t *testing.T) {
 	assert.Greater(t, pid, 0)
 	releaseLock()
 
-	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "sleep 3 & wait # ambient daemon "+tmpRoot)
+	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "echo READY; sleep 3 & wait # ambient daemon "+tmpRoot)
+	stdout, err := shCmd.StdoutPipe()
+	require.NoError(t, err)
 	err = shCmd.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if shCmd.Process != nil {
 			if killErr := shCmd.Process.Kill(); killErr != nil {
 				// already terminated
+				logging.LogSwallowedError(killErr)
 			}
 			if waitErr := shCmd.Wait(); waitErr != nil {
 				// already waited
+				logging.LogSwallowedError(waitErr)
 			}
 		}
 	})
 
-	time.Sleep(100 * time.Millisecond)
+	readyLine, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "READY\n", readyLine)
 
 	pids := findAmbientPIDsFromProcessTable(tmpRoot)
 	if len(pids) > 0 {
@@ -207,21 +213,27 @@ func TestCycle131_StopDaemon_GracefulAndForced(t *testing.T) {
 	err := StopDaemon(tmpRoot)
 	require.NoError(t, err)
 
-	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "trap '' TERM; sleep 2 & wait # ambient daemon "+tmpRoot)
+	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "trap '' TERM; echo READY; sleep 2 & wait # ambient daemon "+tmpRoot)
+	stdout, err := shCmd.StdoutPipe()
+	require.NoError(t, err)
 	err = shCmd.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if shCmd.Process != nil {
 			if killErr := shCmd.Process.Kill(); killErr != nil {
 				// already terminated
+				logging.LogSwallowedError(killErr)
 			}
 			if waitErr := shCmd.Wait(); waitErr != nil {
 				// already waited
+				logging.LogSwallowedError(waitErr)
 			}
 		}
 	})
 
-	time.Sleep(100 * time.Millisecond)
+	readyLine, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "READY\n", readyLine)
 
 	pidPath := ambientPIDFilePath(tmpRoot)
 	err = fileutil.EnsureDir(filepath.Dir(pidPath))
@@ -255,17 +267,25 @@ func TestStopCmd_FeedbackConfirmation(t *testing.T) {
 	assert.Equal(t, "Ambient daemon is not running.\n", buf.String())
 
 	// Case 2: Daemon running -> "Stopped ambient daemon (PID: ...).\n"
-	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "sleep 3 & wait # ambient daemon "+tmpRoot)
+	shCmd := testkit.ManagedCommand(t, t.Context(), "bash", "-c", "echo READY; sleep 3 & wait # ambient daemon "+tmpRoot)
+	stdout, err := shCmd.StdoutPipe()
+	require.NoError(t, err)
 	err = shCmd.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if shCmd.Process != nil {
-			_ = shCmd.Process.Kill()
-			_ = shCmd.Wait()
+			if killErr := shCmd.Process.Kill(); killErr != nil {
+				logging.LogSwallowedError(killErr)
+			}
+			if waitErr := shCmd.Wait(); waitErr != nil {
+				logging.LogSwallowedError(waitErr)
+			}
 		}
 	})
 
-	time.Sleep(100 * time.Millisecond)
+	readyLine, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "READY\n", readyLine)
 
 	pidPath := ambientPIDFilePath(tmpRoot)
 	err = fileutil.EnsureDir(filepath.Dir(pidPath))

@@ -33,9 +33,7 @@ Examples:
 		Args: cobra.MaximumNArgs(1),
 		RunE: runExport,
 	})
-	cli.AddCommonFlags(cmd)
 	clipkg.AddQueryFlags(cmd)
-	cmd.Flags().String("out", "", "Output file path (default stdout, use - for stdout)")
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidatePositional0Opt
@@ -54,7 +52,7 @@ func runExport(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return cli.Guard(cmd).Err(err).Return()
 		}
-		storageCtx := pkgctx.NewStorageContext()
+		storageCtx := pkgctx.GetStorageContext()
 		listFilter := buildListFilter(kind, flags, storageCtx)
 
 		// Use context format (yaml/json from --format or profile); default yaml for export
@@ -77,9 +75,13 @@ func runExport(cmd *cobra.Command, args []string) error {
 			return cli.Guard(cmd).Err(err).Wrapf("export failed: %w").Return()
 		}
 
-		outputPath, _ := cmd.Flags().GetString("out")
+		var flagBag clipkg.FlagBag
+		outputPath := flagBag.String(cmd, "out")
 		if outputPath == emptyValue {
-			outputPath, _ = cmd.Flags().GetString("output")
+			outputPath = flagBag.String(cmd, "output")
+		}
+		if err := flagBag.Err(); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
 		}
 		if outputPath == emptyValue || outputPath == "-" {
 			return cli.WriteOutput(cmd, data)

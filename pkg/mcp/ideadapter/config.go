@@ -5,6 +5,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -61,9 +62,12 @@ func DefaultConfig() Config {
 // Missing file or section yields defaults.
 func LoadConfig(projectRoot string) Config {
 	path := paths.MCPConfigPath(projectRoot)
-	cfg, _ := ideAdapterConfigs.Load(projectRoot, stampmemo.Of(path), func() (Config, error) {
+	cfg, err := ideAdapterConfigs.Load(projectRoot, stampmemo.Of(path), func() (Config, error) {
 		return readIDEAdapterConfig(path), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	cfg.ProjectRoot = projectRoot
 	return cfg
 }
@@ -128,5 +132,14 @@ func mergeConfig(dst *Config, src Config) {
 	}
 	if src.ServerVersion != "" {
 		dst.ServerVersion = src.ServerVersion
+	}
+	// Runtime fields are excluded from YAML, but callers such as LoadConfig set
+	// them before New merges the supplied configuration. Dropping ProjectRoot
+	// prevents the daemon session from reading the project loopback token.
+	if src.ProjectRoot != "" {
+		dst.ProjectRoot = src.ProjectRoot
+	}
+	if src.DaemonToken != "" {
+		dst.DaemonToken = src.DaemonToken
 	}
 }

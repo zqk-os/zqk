@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net/http"
 	"sync/atomic"
@@ -52,7 +53,7 @@ func NewBuilder() APIBuilder {
 		method:  http.MethodGet,
 		headers: make(map[string]string),
 		client:  &http.Client{Timeout: 30 * time.Second},
-		logger:  logging.GetLogger(), // Fallback to default logger
+		logger:  logging.NewEventLogger(pkgctx.NewSystemContext()), // Fallback to default logger
 	}
 }
 
@@ -170,7 +171,7 @@ func (b *DefaultBuilder) Build(ctx context.Context) (*http.Response, error) {
 		RecordAPIMetrics(duration, false)
 		const maxAPIErrorBodyBytes = 64 * 1024
 		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIErrorBodyBytes))
-		_ = resp.Body.Close()
+		logging.LogSwallowedError(resp.Body.Close())
 		if readErr == nil {
 			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}

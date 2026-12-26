@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -35,7 +36,7 @@ func lifecyclesDirFromObjects(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join("..", "..", paths.ProcessInternalLifecyclesDir)
 	if _, err := fileutil.Stat(dir); err != nil {
-		t.Skipf("lifecycles dir unavailable from this working directory: %v", err)
+		t.Fatalf("lifecycles dir unavailable from this working directory: %v", err)
 	}
 	return dir
 }
@@ -60,6 +61,7 @@ func lifecycleFiles(t *testing.T, dir string) []string {
 	var out []string
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d == nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if !d.IsDir() && strings.HasSuffix(d.Name(), ".yaml") {

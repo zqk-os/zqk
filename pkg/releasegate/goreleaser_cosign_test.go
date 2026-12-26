@@ -2,11 +2,18 @@ package releasegate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,17 +42,23 @@ type goreleaserMinimalConfig struct {
 	Signs    []goreleaserSignConfig    `yaml:"signs"`
 }
 
+func loadGoreleaserMinimalConfig(t *testing.T, root string) goreleaserMinimalConfig {
+	t.Helper()
+	data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
+	require.NoError(t, err)
+
+	var cfg goreleaserMinimalConfig
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	return cfg
+}
+
 func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 	t.Parallel()
 	root := findModuleRoot(t)
 
 	t.Run("goreleaser_declares_certificate_and_signature_artifacts", func(t *testing.T) {
 		t.Parallel()
-		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
-		require.NoError(t, err)
-
-		var cfg goreleaserMinimalConfig
-		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		cfg := loadGoreleaserMinimalConfig(t, root)
 		require.NotEmpty(t, cfg.Signs, ".goreleaser.yaml must declare at least one signs entry")
 
 		var cosignCfg *goreleaserSignConfig
@@ -67,11 +80,7 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 
 	t.Run("goreleaser_uses_non_deprecated_archive_formats", func(t *testing.T) {
 		t.Parallel()
-		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
-		require.NoError(t, err)
-
-		var cfg goreleaserMinimalConfig
-		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		cfg := loadGoreleaserMinimalConfig(t, root)
 		require.NotEmpty(t, cfg.Archives, ".goreleaser.yaml must declare at least one archives entry")
 
 		for i, archive := range cfg.Archives {
@@ -125,65 +134,467 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Contains(t, content, `--certificate-oidc-issuer "https://token.actions.githubusercontent.com"`)
 	})
 
-	t.Run("verify_checksums_signature_invokes_cosign_with_certificate_and_fails_closed_without_pem", func(t *testing.T) {
+	t.Run("verify_checksums_signature_fail_closed_and_oidc_contract", func(t *testing.T) {
 		t.Parallel()
-		scriptsInstall, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))
-		require.NoError(t, err)
-		content := string(scriptsInstall)
+		verifyChecksumsSignatureFailClosedSubtests(t, root)
+	})
 
-		startIdx := strings.Index(content, "_verify_checksums_signature() {")
-		require.Greater(t, startIdx, 0)
-		endIdx := strings.Index(content[startIdx:], "\n}\n")
-		require.Greater(t, endIdx, 0)
-		funcDef := content[startIdx : startIdx+endIdx+3]
+	t.Run("release_workflow_trigger_refs_align_with_installer_identity_regexp", func(t *testing.T) {
+		t.Parallel()
+		verifyReleaseWorkflowInstallerIdentityAlignment(t, root)
+	})
+}
 
+const (
+	cosignOIDCIdentityRegexp = `^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)`
+	cosignTagIdentity        = "https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.3"
+	cosignMainIdentity       = "https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main"
+)
+
+func verifyChecksumsSignatureFailClosedSubtests(t *testing.T, root string) {
+	t.Helper()
+	funcDef := extractVerifyChecksumsFunc(t, root)
+	validChecksums := []byte("abc  zqk_0.15.3_linux_amd64.tar.gz\n")
+
+	// Materialize one immutable fake cosign executable before spawning parallel subtests so no
+	// goroutine holds a write FD to an executable while sibling subtests fork (prevents Linux ETXTBSY).
+	sharedBinDir := filepath.Join(t.TempDir(), "cosign-bin")
+	sharedFakeCosign := writeFailClosedFakeCosign(t, sharedBinDir)
+
+	t.Run("missing_pem_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, false, false, cosignTagIdentity, "certificate file")
+	})
+
+	t.Run("missing_sig_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, false, true, false, cosignTagIdentity, "signature file")
+	})
+
+	t.Run("tampered_checksums_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, true, true, cosignTagIdentity, "cosign signature verification failed")
+	})
+
+	t.Run("mismatched_oidc_certificate_identity_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		badIdentities := []string{
+			"https://github.com/zqk-os/zqk/.github/workflows/ci.yml@refs/heads/main",
+			"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/feature",
+			"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main-evil",
+			"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/latest",
+		}
+		for _, badIdentity := range badIdentities {
+			assertVerifyChecksumsFailure(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums, true, true, false, badIdentity, "cosign signature verification failed")
+		}
+	})
+
+	t.Run("missing_cosign_binary_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		tmpDir := t.TempDir()
-		binDir := filepath.Join(tmpDir, "bin")
-		require.NoError(t, fileutil.EnsureDir(binDir))
-		argsLog := filepath.Join(tmpDir, "cosign-args.log")
-
-		fakeCosign := filepath.Join(binDir, "cosign")
-		require.NoError(t, fileutil.WriteFile(fakeCosign, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+argsLog+"\"\nexit 0\n"), 0o755))
-
+		emptyBinDir := filepath.Join(tmpDir, "empty-bin")
+		require.NoError(t, fileutil.EnsureDir(emptyBinDir))
 		checksumsFile := filepath.Join(tmpDir, "checksums.txt")
-		require.NoError(t, fileutil.WriteStandardFile(checksumsFile, []byte("abc  zqk_0.8.1_linux_amd64.tar.gz\n")))
-		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".sig", []byte("sig")))
+		writeSignedChecksumsFixture(t, checksumsFile, validChecksums, true, true)
 
-		// 1. Missing .pem with ZQK_REQUIRE_COSIGN=1 must fail closed.
-		failScript := "set -e\n" + funcDef + "\nexport ZQK_REQUIRE_COSIGN=1\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
-		failCmd := testkit.ManagedCommand(t, context.Background(), "sh", "-c", failScript)
-		failCmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
-		failOut, failErr := failCmd.CombinedOutput()
-		require.Error(t, failErr, "missing .pem with ZQK_REQUIRE_COSIGN=1 must fail closed")
-		assert.Contains(t, string(failOut), "certificate file")
+		out, err := runVerifyChecksumsScript(t, funcDef, checksumsFile, []string{
+			"PATH=" + emptyBinDir,
+			"ZQK_REQUIRE_COSIGN=1",
+		})
+		require.Error(t, err, "missing cosign binary with ZQK_REQUIRE_COSIGN=1 must fail closed")
+		assert.Contains(t, string(out), "cosign command not found")
+	})
 
-		// 2. Present .sig + .pem invokes cosign verify-blob with OIDC identity + issuer flags.
-		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".pem", []byte("pem")))
-		passScript := "set -e\n" + funcDef + "\nexport ZQK_REQUIRE_COSIGN=1\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
-		passCmd := testkit.ManagedCommand(t, context.Background(), "sh", "-c", passScript)
-		passCmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
-		passOut, passErr := passCmd.CombinedOutput()
-		require.NoError(t, passErr, "expected verification pass, got: %s", string(passOut))
+	t.Run("valid_signed_checksums_pass_for_tag_and_main_identities", func(t *testing.T) {
+		t.Parallel()
+		verifyValidChecksumsIdentities(t, sharedBinDir, sharedFakeCosign, funcDef, validChecksums)
+	})
 
-		loggedBytes, err := fileutil.ReadFile(argsLog)
-		require.NoError(t, err)
+	t.Run("fake_cosign_rejects_invalid_subcommand_and_flags", func(t *testing.T) {
+		t.Parallel()
+		verifyFakeCosignRejectsInvalidInvocations(t, sharedBinDir, sharedFakeCosign, validChecksums)
+	})
+
+	t.Run("shared_fake_cosign_passes_without_args_log_env", func(t *testing.T) {
+		t.Parallel()
+		fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
+		out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+			"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
+			"ZQK_REQUIRE_COSIGN=1",
+			"TEST_COSIGN_CERT_IDENTITY=" + cosignTagIdentity,
+		})
+		require.NoError(t, err, "expected verification pass without TEST_COSIGN_ARGS_LOG, got: %s", string(out))
+		_, statErr := fileutil.Stat(fix.argsLog)
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "args log should not be created when TEST_COSIGN_ARGS_LOG is unset")
+	})
+}
+
+type fakeCosignFixture struct {
+	binDir        string
+	argsLog       string
+	fakeCosign    string
+	checksumsFile string
+}
+
+func setupFakeCosignFixture(t *testing.T, sharedBinDir, sharedFakeCosign string, content []byte, writeSig, writePem bool) fakeCosignFixture {
+	t.Helper()
+	tmpDir := t.TempDir()
+	argsLog := filepath.Join(tmpDir, "cosign-args.log")
+	checksumsFile := filepath.Join(tmpDir, "checksums.txt")
+	writeSignedChecksumsFixture(t, checksumsFile, content, writeSig, writePem)
+	return fakeCosignFixture{
+		binDir:        sharedBinDir,
+		argsLog:       argsLog,
+		fakeCosign:    sharedFakeCosign,
+		checksumsFile: checksumsFile,
+	}
+}
+
+func assertVerifyChecksumsFailure(t *testing.T, sharedBinDir, sharedFakeCosign, funcDef string, content []byte, writeSig, writePem, tamper bool, identity, wantErr string) {
+	t.Helper()
+	fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, content, writeSig, writePem)
+	if tamper {
+		require.NoError(t, fileutil.WriteStandardFile(fix.checksumsFile, []byte("deadbeef  zqk_0.15.3_linux_amd64.tar.gz\n")))
+	}
+
+	out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+		"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
+		"ZQK_REQUIRE_COSIGN=1",
+		"TEST_COSIGN_CERT_IDENTITY=" + identity,
+		"TEST_COSIGN_ARGS_LOG=" + fix.argsLog,
+	})
+	require.Error(t, err, "expected failure containing %q for identity %q", wantErr, identity)
+	assert.Contains(t, string(out), wantErr)
+}
+
+func verifyValidChecksumsIdentities(t *testing.T, sharedBinDir, sharedFakeCosign, funcDef string, validChecksums []byte) {
+	t.Helper()
+	for _, identity := range []string{cosignTagIdentity, cosignMainIdentity} {
+		fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
+
+		out, err := runVerifyChecksumsScript(t, funcDef, fix.checksumsFile, []string{
+			"PATH=" + fix.binDir + ":" + os.Getenv("PATH"),
+			"ZQK_REQUIRE_COSIGN=1",
+			"TEST_COSIGN_CERT_IDENTITY=" + identity,
+			"TEST_COSIGN_ARGS_LOG=" + fix.argsLog,
+		})
+		require.NoError(t, err, "expected verification pass for %q, got: %s", identity, string(out))
+
+		loggedBytes, readErr := fileutil.ReadFile(fix.argsLog)
+		require.NoError(t, readErr)
 		logged := string(loggedBytes)
 		assert.Contains(t, logged, "verify-blob")
-		assert.Contains(t, logged, "--certificate\n"+checksumsFile+".pem")
-		assert.Contains(t, logged, "--signature\n"+checksumsFile+".sig")
-		wantIdentityRegexp := `^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|heads/main$)`
-		assert.Contains(t, logged, "--certificate-identity-regexp\n"+wantIdentityRegexp)
+		assert.Contains(t, logged, "--certificate\n"+fix.checksumsFile+".pem")
+		assert.Contains(t, logged, "--signature\n"+fix.checksumsFile+".sig")
+		assert.Contains(t, logged, "--certificate-identity-regexp\n"+cosignOIDCIdentityRegexp)
 		assert.Contains(t, logged, "--certificate-oidc-issuer\nhttps://token.actions.githubusercontent.com")
+	}
+}
 
-		re := regexp.MustCompile(wantIdentityRegexp)
-		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.0"))
-		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.0-rc.1"))
-		assert.True(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main"))
-		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main-evil"))
-		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/feature"))
-		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/latest"))
-		assert.False(t, re.MatchString("https://github.com/zqk-os/zqk/.github/workflows/ci.yml@refs/heads/main"))
-	})
+func verifyFakeCosignRejectsInvalidInvocations(t *testing.T, sharedBinDir, sharedFakeCosign string, validChecksums []byte) {
+	t.Helper()
+	fix := setupFakeCosignFixture(t, sharedBinDir, sharedFakeCosign, validChecksums, true, true)
+
+	cases := []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{name: "unknown_subcommand", args: []string{"sign-blob", fix.checksumsFile}, wantCode: 2},
+		{name: "unknown_flag", args: []string{"verify-blob", "--bogus-flag", "x", fix.checksumsFile}, wantCode: 2},
+		{name: "missing_required_flags", args: []string{"verify-blob", fix.checksumsFile}, wantCode: 2},
+		{
+			name: "wrong_oidc_issuer",
+			args: []string{
+				"verify-blob",
+				"--certificate", fix.checksumsFile + ".pem",
+				"--signature", fix.checksumsFile + ".sig",
+				"--certificate-identity-regexp", cosignOIDCIdentityRegexp,
+				"--certificate-oidc-issuer", "https://evil.example.com",
+				fix.checksumsFile,
+			},
+			wantCode: 1,
+		},
+	}
+
+	env := append(os.Environ(),
+		"TEST_COSIGN_CERT_IDENTITY="+cosignTagIdentity,
+		"TEST_COSIGN_ARGS_LOG="+fix.argsLog,
+	)
+	for _, tc := range cases {
+		out, err := runManagedCommandETXTBSYSafe(t, env, fix.fakeCosign, tc.args...)
+		require.Error(t, err, "case %s must fail closed (output: %s)", tc.name, string(out))
+		var exitErr *exec.ExitError
+		require.True(t, errors.As(err, &exitErr), "case %s must return ExitError, got %T: %v (output: %s)", tc.name, err, err, string(out))
+		assert.Equal(t, tc.wantCode, exitErr.ExitCode(), "case %s exit code mismatch (output: %s)", tc.name, string(out))
+	}
+}
+
+func extractVerifyChecksumsFunc(t *testing.T, root string) string {
+	t.Helper()
+	scriptsInstall, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))
+	require.NoError(t, err)
+	content := string(scriptsInstall)
+
+	startIdx := strings.Index(content, "_verify_checksums_signature() {")
+	require.Greater(t, startIdx, 0)
+	endIdx := strings.Index(content[startIdx:], "\n}\n")
+	require.Greater(t, endIdx, 0)
+	return content[startIdx : startIdx+endIdx+3]
+}
+
+func writeSignedChecksumsFixture(t *testing.T, checksumsFile string, content []byte, writeSig, writePem bool) {
+	t.Helper()
+	require.NoError(t, fileutil.WriteStandardFile(checksumsFile, content))
+	if writeSig {
+		sum := sha256.Sum256(content)
+		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".sig", []byte(hex.EncodeToString(sum[:])+"\n")))
+	}
+	if writePem {
+		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".pem", []byte("-----BEGIN CERTIFICATE-----\nTEST-CERT\n-----END CERTIFICATE-----\n")))
+	}
+}
+
+const failClosedFakeCosignBody = `
+if [ -n "${TEST_COSIGN_ARGS_LOG:-}" ]; then
+  printf '%s\n' "$@" > "$TEST_COSIGN_ARGS_LOG"
+fi
+
+if [ "$#" -lt 1 ] || [ "$1" != "verify-blob" ]; then
+  echo "cosign: unsupported subcommand: ${1:-<missing>}" >&2
+  exit 2
+fi
+shift
+
+cert=""
+sig=""
+identity_re=""
+oidc_issuer=""
+key=""
+target=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --certificate)
+      [ "$#" -ge 2 ] || { echo "cosign: --certificate requires value" >&2; exit 2; }
+      cert="$2"
+      shift 2
+      ;;
+    --signature)
+      [ "$#" -ge 2 ] || { echo "cosign: --signature requires value" >&2; exit 2; }
+      sig="$2"
+      shift 2
+      ;;
+    --certificate-identity-regexp)
+      [ "$#" -ge 2 ] || { echo "cosign: --certificate-identity-regexp requires value" >&2; exit 2; }
+      identity_re="$2"
+      shift 2
+      ;;
+    --certificate-oidc-issuer)
+      [ "$#" -ge 2 ] || { echo "cosign: --certificate-oidc-issuer requires value" >&2; exit 2; }
+      oidc_issuer="$2"
+      shift 2
+      ;;
+    --key)
+      [ "$#" -ge 2 ] || { echo "cosign: --key requires value" >&2; exit 2; }
+      key="$2"
+      shift 2
+      ;;
+    -*)
+      echo "cosign: unknown flag: $1" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$target" ]; then
+        echo "cosign: unexpected extra positional argument: $1" >&2
+        exit 2
+      fi
+      target="$1"
+      shift
+      ;;
+  esac
+done
+
+if [ -z "$target" ] || [ ! -s "$target" ]; then
+  echo "cosign: target file missing or empty: $target" >&2
+  exit 2
+fi
+if [ -z "$sig" ] || [ ! -s "$sig" ]; then
+  echo "cosign: signature file missing or empty: $sig" >&2
+  exit 2
+fi
+
+if [ -n "$key" ] && [ -n "$cert" ]; then
+  echo "cosign: --key and --certificate are mutually exclusive" >&2
+  exit 2
+elif [ -n "$key" ]; then
+  if [ ! -s "$key" ]; then
+    echo "cosign: key file missing or empty: $key" >&2
+    exit 2
+  fi
+elif [ -n "$cert" ]; then
+  if [ ! -s "$cert" ]; then
+    echo "cosign: certificate file missing or empty: $cert" >&2
+    exit 2
+  fi
+  if [ -z "$identity_re" ] || [ -z "$oidc_issuer" ]; then
+    echo "cosign: keyless verify-blob requires --certificate-identity-regexp and --certificate-oidc-issuer" >&2
+    exit 2
+  fi
+  if [ "$oidc_issuer" != "https://token.actions.githubusercontent.com" ]; then
+    echo "cosign: unexpected oidc issuer: $oidc_issuer" >&2
+    exit 1
+  fi
+  cert_identity="${TEST_COSIGN_CERT_IDENTITY:-}"
+  if [ -z "$cert_identity" ]; then
+    echo "cosign: missing TEST_COSIGN_CERT_IDENTITY for certificate SAN verification" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$cert_identity" | grep -Eq -- "$identity_re"; then
+    echo "cosign: certificate identity mismatch: $cert_identity" >&2
+    exit 1
+  fi
+else
+  echo "cosign: verify-blob requires --certificate or --key" >&2
+  exit 2
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  actual_sha256=$(sha256sum "$target" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+  actual_sha256=$(shasum -a 256 "$target" | awk '{print $1}')
+else
+  echo "cosign: neither sha256sum nor shasum available" >&2
+  exit 2
+fi
+expected_sha256=$(tr -d ' \t\r\n' < "$sig")
+if [ "$actual_sha256" != "$expected_sha256" ]; then
+  echo "cosign: signature digest mismatch" >&2
+  exit 1
+fi
+exit 0
+`
+
+// cosignExecMu synchronizes executable script creation (WLock) against subprocess forks (RLock)
+// so no goroutine can hold an open write FD to an executable while another goroutine forks on Linux.
+var cosignExecMu sync.RWMutex
+
+func writeFailClosedFakeCosign(t *testing.T, binDir string) string {
+	t.Helper()
+	cosignExecMu.Lock()
+	defer cosignExecMu.Unlock()
+
+	require.NoError(t, fileutil.EnsureDir(binDir))
+	fakeCosign := filepath.Join(binDir, "cosign")
+	script := "#!/bin/sh\nset -eu\n" + failClosedFakeCosignBody
+	// Atomic temp-file write + fsync + close + rename avoids partially written executables.
+	require.NoError(t, fileutil.WriteDurableExecutableFile(fakeCosign, []byte(script)))
+	return fakeCosign
+}
+
+func isETXTBSYFailure(out []byte, err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, syscall.ETXTBSY) || strings.Contains(string(out), "Text file busy")
+}
+
+// runManagedCommandETXTBSYSafe holds cosignExecMu.RLock across fork/exec (preventing concurrent
+// write-FD inheritance) and retains bounded retry fallback for transient Linux ETXTBSY races.
+func runManagedCommandETXTBSYSafe(t *testing.T, env []string, name string, args ...string) ([]byte, error) {
+	t.Helper()
+	const maxAttempts = 6
+	var (
+		out []byte
+		err error
+	)
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		cosignExecMu.RLock()
+		cmd := testkit.ManagedCommand(t, context.Background(), name, args...)
+		cmd.Env = env
+		out, err = cmd.CombinedOutput()
+		cosignExecMu.RUnlock()
+		if !isETXTBSYFailure(out, err) {
+			return out, err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 15 * time.Millisecond)
+		<-timer.C
+	}
+	return out, err
+}
+
+func runVerifyChecksumsScript(t *testing.T, funcDef, checksumsFile string, envOverrides []string) ([]byte, error) {
+	t.Helper()
+	script := "set -e\n" + funcDef + "\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
+	env := append([]string{}, os.Environ()...)
+	env = append(env, envOverrides...)
+	return runManagedCommandETXTBSYSafe(t, env, "sh", "-c", script)
+}
+
+func TestETXTBSYRetryPredicate(t *testing.T) {
+	t.Parallel()
+	pathErr := &os.PathError{Op: "fork/exec", Path: "/tmp/cosign", Err: syscall.ETXTBSY}
+	assert.True(t, isETXTBSYFailure(nil, pathErr))
+	assert.True(t, isETXTBSYFailure([]byte("sh: 1: cosign: Text file busy\n"), errors.New("exit status 126")))
+	assert.False(t, isETXTBSYFailure([]byte("cosign: unsupported subcommand"), errors.New("exit status 2")))
+	assert.False(t, isETXTBSYFailure([]byte("Text file busy"), nil))
+}
+
+type releaseWorkflowTriggerDoc struct {
+	On struct {
+		WorkflowDispatch map[string]any `yaml:"workflow_dispatch"`
+		Push             struct {
+			Tags []string `yaml:"tags"`
+		} `yaml:"push"`
+	} `yaml:"on"`
+}
+
+func loadReleaseWorkflowYAML(t *testing.T, root string, out any) string {
+	t.Helper()
+	wfBytes, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
+	require.NoError(t, err)
+	require.NoError(t, yaml.Unmarshal(wfBytes, out), "release.yml must parse as valid YAML")
+	return string(wfBytes)
+}
+
+func verifyReleaseWorkflowInstallerIdentityAlignment(t *testing.T, root string) {
+	t.Helper()
+	var wf releaseWorkflowTriggerDoc
+	wfContent := loadReleaseWorkflowYAML(t, root, &wf)
+	assert.Contains(t, wf.On.Push.Tags, "v*", "release.yml push trigger must match v* tags")
+	assert.NotNil(t, wf.On.WorkflowDispatch, "release.yml must declare workflow_dispatch trigger")
+	assert.Contains(t, wfContent, `if [ "${REF}" != "refs/heads/main" ]; then`, "release.yml must restrict workflow_dispatch to refs/heads/main")
+	assert.Contains(t, wfContent, `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`, "release.yml must enforce SemVer tag format")
+
+	installBytes, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))
+	require.NoError(t, err)
+	reLine := regexp.MustCompile(`--certificate-identity-regexp\s+"([^"]+)"`)
+	match := reLine.FindStringSubmatch(string(installBytes))
+	require.Len(t, match, 2, "scripts/install.sh must declare --certificate-identity-regexp")
+
+	rawPattern := strings.ReplaceAll(match[1], "${repo}", "zqk-os/zqk")
+	unescapedPattern := strings.ReplaceAll(rawPattern, `\\`, `\`)
+	identityRe, err := regexp.Compile(unescapedPattern)
+	require.NoError(t, err, "installer --certificate-identity-regexp must compile")
+
+	allowedIdentities := []string{
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.15.3",
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v1.2.3-rc.1",
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main",
+	}
+	for _, id := range allowedIdentities {
+		assert.True(t, identityRe.MatchString(id), "expected release trigger identity %q to match installer regexp %q", id, unescapedPattern)
+	}
+
+	rejectedIdentities := []string{
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/main-evil",
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/heads/feature",
+		"https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/latest",
+		"https://github.com/zqk-os/zqk/.github/workflows/ci.yml@refs/heads/main",
+	}
+	for _, id := range rejectedIdentities {
+		assert.False(t, identityRe.MatchString(id), "expected non-release identity %q to be rejected by installer regexp %q", id, unescapedPattern)
+	}
 }
 
 type actionsLockDependency struct {
@@ -297,9 +708,7 @@ func TestActionsLockAndWorkflowSHAPinning(t *testing.T) {
 			assert.Positive(t, dep.OwnerID, "%s: action %q owner_id must be positive", wfKey, action)
 			assert.Positive(t, dep.RepoID, "%s: action %q repo_id must be positive", wfKey, action)
 
-			for _, transitive := range dep.Uses {
-				pending = append(pending, transitive)
-			}
+			pending = append(pending, dep.Uses...)
 		}
 	}
 
@@ -314,4 +723,135 @@ func TestActionsLockAndWorkflowSHAPinning(t *testing.T) {
 	assert.Contains(t, verifyContent, "actions.lock")
 	assert.Contains(t, verifyContent, `sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})`)
 	assert.Contains(t, verifyContent, `".github/workflows/**"`)
+}
+
+type releaseWorkflowStepDoc struct {
+	Name            string            `yaml:"name"`
+	Env             map[string]string `yaml:"env"`
+	Run             string            `yaml:"run"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+}
+
+type releaseWorkflowJobsDoc struct {
+	Jobs map[string]struct {
+		Steps []releaseWorkflowStepDoc `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func loadDocsPortalDeployStep(t *testing.T, root string) releaseWorkflowStepDoc {
+	t.Helper()
+	var wf releaseWorkflowJobsDoc
+	_ = loadReleaseWorkflowYAML(t, root, &wf)
+
+	job, ok := wf.Jobs["docs-portal"]
+	require.True(t, ok, "release.yml must declare docs-portal job")
+
+	for _, step := range job.Steps {
+		if step.Name == "Deploy Canonical Documentation Portal to docs.zqk.dev" {
+			return step
+		}
+	}
+	t.Fatal("release.yml docs-portal job missing 'Deploy Canonical Documentation Portal to docs.zqk.dev' step")
+	return releaseWorkflowStepDoc{}
+}
+
+func setupDocsDeployStepFixture(t *testing.T, scriptBody string) (string, string) {
+	t.Helper()
+	workDir := t.TempDir()
+	scriptDir := filepath.Join(workDir, "scripts", "open-core", "docs-portal")
+	require.NoError(t, fileutil.EnsureDir(scriptDir))
+	markerPath := filepath.Join(workDir, "deploy-invoked.marker")
+	scriptPath := filepath.Join(scriptDir, "deploy-docs-portal.sh")
+	require.NoError(t, fileutil.WriteDurableExecutableFile(scriptPath, []byte(scriptBody)))
+	return workDir, markerPath
+}
+
+func runDocsDeployStepScript(t *testing.T, workDir, runScript string, envOverrides []string) ([]byte, error) {
+	t.Helper()
+	cmd := testkit.ManagedCommand(t, context.Background(), "bash", "-c", runScript)
+	cmd.Dir = workDir
+	baseEnv := make([]string, 0, len(os.Environ())+len(envOverrides))
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DOCS_PAT=") {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	cmd.Env = append(baseEnv, envOverrides...)
+	return cmd.CombinedOutput()
+}
+
+func TestReleaseWorkflow_DocsPortalDeployTokenFailClosedContract(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+	step := loadDocsPortalDeployStep(t, root)
+
+	t.Run("static_floor_env_and_runbook_alignment", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, step.ContinueOnError, "docs-portal deploy step must never set continue-on-error (F-SUP-005)")
+		assert.Equal(t, "${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}", strings.TrimSpace(step.Env["DOCS_PAT"]),
+			"DOCS_PAT must resolve cross-repo secrets directly without GITHUB_TOKEN fallback")
+		assert.NotContains(t, step.Env["DOCS_PAT"], "GITHUB_TOKEN",
+			"DOCS_PAT must not fall back to GITHUB_TOKEN for cross-repo zqk-docs push")
+		assert.Contains(t, step.Run, "./scripts/open-core/docs-portal/deploy-docs-portal.sh")
+
+		runbookBytes, err := fileutil.ReadFile(filepath.Join(root, "docs", "guides", "RELEASE_OPERATIONS.md"))
+		require.NoError(t, err, "docs/guides/RELEASE_OPERATIONS.md must exist")
+		runbook := string(runbookBytes)
+		assert.Contains(t, runbook, "RELEASE_PUBLISH_TOKEN")
+		assert.Contains(t, runbook, "zqk-os/zqk-docs")
+		assert.Contains(t, runbook, "zqk-os/homebrew-tap")
+	})
+
+	t.Run("operational_proof_missing_token_fails_closed_with_actionable_diagnostic", func(t *testing.T) {
+		t.Parallel()
+		workDir, markerPath := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\ntouch \""+filepath.Join(".", "deploy-invoked.marker")+"\"\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT="})
+		require.Error(t, err, "missing DOCS_PAT must fail closed (exit 1)")
+		var exitErr *exec.ExitError
+		require.True(t, errors.As(err, &exitErr), "expected exec.ExitError, got %T: %v", err, err)
+		assert.Equal(t, 1, exitErr.ExitCode(), "missing DOCS_PAT must exit 1")
+
+		output := string(out)
+		for _, want := range []string{
+			"::error::",
+			"RELEASE_PUBLISH_TOKEN",
+			"DOCS_DEPLOY_TOKEN",
+			"contents: write",
+			"zqk-os/zqk-docs",
+			"zqk-os/homebrew-tap",
+			"docs/guides/RELEASE_OPERATIONS.md",
+		} {
+			assert.Contains(t, output, want)
+		}
+		_, statErr := fileutil.Stat(markerPath)
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "deploy script must not run when DOCS_PAT is unset")
+	})
+
+	t.Run("operational_proof_valid_token_invokes_deploy_without_secret_leak", func(t *testing.T) {
+		t.Parallel()
+		const sentinelSecret = "plan230-sentinel-token-do-not-leak-987654321"
+		workDir, markerPath := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\nif [ -z \"${DOCS_PAT:-}\" ]; then exit 2; fi\necho \"deploy-ok\" > deploy-invoked.marker\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT=" + sentinelSecret})
+		require.NoError(t, err, "valid DOCS_PAT must invoke deploy script cleanly; output: %s", string(out))
+		assert.NotContains(t, string(out), sentinelSecret, "deploy step must never print raw secret values")
+		_, statErr := fileutil.Stat(markerPath)
+		assert.NoError(t, statErr, "deploy script must execute when DOCS_PAT is set")
+	})
+
+	t.Run("negative_adversarial_boundary_never_swallows_error_or_leaks_secret", func(t *testing.T) {
+		t.Parallel()
+		for _, forbidden := range []string{"exit 0", "|| true", "|| echo", "echo \"${DOCS_PAT}", "echo \"$DOCS_PAT", "printf '%s' \"${DOCS_PAT}"} {
+			assert.NotContains(t, step.Run, forbidden, "release.yml docs deploy step must not contain %q (F-SUP-005 / secret hygiene)", forbidden)
+		}
+
+		const sentinelSecret = "plan230-negative-sentinel-token-123456789"
+		workDir, _ := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\necho \"simulated remote push failure\" >&2\nexit 1\n")
+
+		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT=" + sentinelSecret})
+		require.Error(t, err, "deploy script failure must propagate fail-closed (F-SUP-005)")
+		assert.NotContains(t, string(out), sentinelSecret, "failed deploy step must never leak raw secret values")
+	})
 }

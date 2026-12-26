@@ -54,14 +54,21 @@ func TestSaveCheckSnapshot_CopiesResultsSliceBeforeBackground(t *testing.T) {
 	// Mutating caller's slice immediately after SaveCheckSnapshot returns must not race.
 	results[0].ObjectID = "MUTATED"
 
-	// Wait for background goroutine to finish writing latest compressed snapshot before TempDir cleanup.
+	// Wait deterministically for background goroutine to finish writing latest compressed snapshot before TempDir cleanup.
 	latestCsnap := filepath.Join(dir, "check-snapshot-latest.csnap")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
 		if _, err := fileutil.Stat(latestCsnap); err == nil {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s", latestCsnap)
+		}
 	}
 	snap, err := LoadCheckSnapshot(filepath.Join(dir, "check-snapshot-latest.json"))
 	if err != nil {

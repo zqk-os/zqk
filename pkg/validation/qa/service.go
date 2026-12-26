@@ -63,7 +63,11 @@ func (s *AuditorService) projectRoot() string {
 }
 
 func (s *AuditorService) getIDEPath() string {
-	return filepath.Join(paths.ProjectDataDir, paths.IdesSubdir, "qa_auditor.ide")
+	rel := filepath.Join(paths.ProjectDataDir, paths.IdesSubdir, "qa_auditor.ide")
+	if root := s.projectRoot(); root != "" {
+		return filepath.Join(root, rel)
+	}
+	return rel
 }
 
 func (s *AuditorService) loadIDE() walutil.ReplayCursor {
@@ -142,7 +146,9 @@ func (s *AuditorService) Run(ctx context.Context) error {
 			logging.FluentEvent(logger).Error(ErrMsgServiceReplayFailed, err).Log()
 		} else {
 			cursor = next
-			_ = s.saveIDE(cursor)
+			if saveErr := s.saveIDE(cursor); saveErr != nil {
+				logging.LogSwallowedError(saveErr)
+			}
 		}
 
 		if delivered > 0 {
@@ -170,13 +176,278 @@ func (s *AuditorService) performAudit(ctx context.Context, id string, kind strin
 	s.performAuditWithMode(ctx, id, kind, false)
 }
 
+func (s *AuditorService) emitDisparity(ctx context.Context, logger *logging.EventLogger, logFmt, id, reason string) {
+	logging.FluentEvent(logger).Warn(fmt.Sprintf(logFmt, id, reason)).Log()
+	if s.emitter == nil {
+		return
+	}
+	if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
+		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
+	}
+}
+
+func (s *AuditorService) verifyRequirementCriteria(ctx context.Context, logger *logging.EventLogger, secCtx *pkgctx.SecurityContext, id string, obj map[string]any) bool {
+	critRefs := extractArtifactPaths(obj[objects.FieldKeyCriteriaRefs])
+	if len(critRefs) == 0 {
+		s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, ReasonMissingCriteria)
+		return false
+	}
+	for _, cID := range critRefs {
+		criterion, err := s.storage.Read(ctx, secCtx, cID)
+		if err != nil {
+			s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, fmt.Sprintf("Referenced criterion %s not found: %v", cID, err))
+			return false
+		}
+		cStatus, _ := criterion[objects.FieldKeyStatus].(string)
+		if !IsCompleteStatus(cStatus) {
+			s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, fmt.Sprintf("Referenced criterion %s is not complete (status=%s)", cID, cStatus))
+			return false
+		}
+	}
+	logging.FluentEvent(logger).Info(fmt.Sprintf("🔍 [QA-AUDITOR] Verified all %d referenced criteria for requirement %s", len(critRefs), id)).Log()
+	return true
+}
+
+func (s *AuditorService) verifyCriteriaTestProof(ctx context.Context, logger *logging.EventLogger, secCtx *pkgctx.SecurityContext, id string, obj map[string]any) bool {
+	hasTestProof := false
+	for _, tID := range extractArtifactPaths(obj[objects.FieldKeyTestCaseRefs]) {
+		if tc, err := s.storage.Read(ctx, secCtx, tID); err == nil && IsTestCaseProven(tc) {
+			hasTestProof = true
+			break
+		}
+	}
+	if !hasTestProof {
+		if listRes, err := s.storage.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindTestCase}); err == nil && listRes != nil {
+			for _, tc := range listRes.Objects {
+				if !IsTestCaseProven(tc) {
+					continue
+				}
+				for _, r := range extractArtifactPaths(tc[objects.FieldKeyCriteriaRefs]) {
+					if r == id {
+						hasTestProof = true
+						break
+					}
+				}
+				if hasTestProof {
+					break
+				}
+			}
+		}
+	}
+	if !hasTestProof {
+		s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, ReasonMissingTestProof)
+		return false
+	}
+	logging.FluentEvent(logger).Info(fmt.Sprintf("🔍 [QA-AUDITOR] Verified passing test case proof for criterion %s", id)).Log()
+	return true
+}
+
+func (s *AuditorService) verifyBacklogTraceability(ctx context.Context, logger *logging.EventLogger, secCtx *pkgctx.SecurityContext, id string, obj map[string]any, artifactPaths []string) bool {
+	hasTraceability := HasStringEvidence(obj[objects.FieldKeyCommitHashes])
+	hasTestAsset := false
+	for _, path := range artifactPaths {
+		if strings.HasSuffix(path, "_test.go") {
+			hasTestAsset = true
+			break
+		}
+	}
+	if !hasTestAsset {
+		hasTestAsset = s.hasCompletedCriterion(ctx, secCtx, obj[objects.FieldKeyCriteriaRefs])
+	}
+	if !hasTraceability && !hasTestAsset {
+		s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, "Missing verified test assets or traceability linkage")
+		return false
+	}
+	return true
+}
+
+func (s *AuditorService) runStructuralASTAudit(ctx context.Context, logger *logging.EventLogger, id, kind string, obj map[string]any, artifactPaths []string) bool {
+	root := s.projectRoot()
+	var scoper *changeScoper
+	if IsDeliverableBearingKind(kind) {
+		scoper = newChangeScoper(ctx, s.astAuditor, gitChangeBaselineReader{root: root}, root, ExtractArtifactList(obj[objects.FieldKeyCommitHashes]))
+	}
+	var astViolations []Violation
+	for _, path := range artifactPaths {
+		if !strings.HasSuffix(path, ".go") {
+			continue
+		}
+		logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorScanAST, path)).Log()
+		violations, err := s.astAuditor.AuditFile(path)
+		if err != nil {
+			logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorScanFailed, path, err), err).Log()
+			s.emitDisparity(ctx, logger, LogFmtAuditorASTDisparity, id, fmt.Sprintf("AST scan failed for %s: %v", path, err))
+			return false
+		}
+		var blocking []Violation
+		for _, v := range violations {
+			if isBlockingASTSeverity(v.Severity) {
+				blocking = append(blocking, v)
+			}
+		}
+		astViolations = append(astViolations, scoper.Scope(ctx, path, blocking)...)
+	}
+	if len(astViolations) == 0 {
+		return true
+	}
+	reason := formatASTViolationDisparityReason(root, astViolations)
+	if s.engine != nil {
+		v := astViolations[0]
+		g := s.engine.Recommend(v.Type, fmt.Sprintf("%s:%d:%d - %s", v.Pos.Filename, v.Pos.Line, v.Pos.Column, v.Message))
+		logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorGuidance, g.Summary)).Log()
+		for _, step := range g.Steps {
+			logging.FluentEvent(logger).Info(fmt.Sprintf("   - %s\n", step)).Log()
+		}
+	}
+	s.emitDisparity(ctx, logger, LogFmtAuditorASTDisparity, id, reason)
+	return false
+}
+
+func isBlockingASTSeverity(severity string) bool {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "high", "medium", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatASTViolationDisparityReason(projectRoot string, violations []Violation) string {
+	if len(violations) == 0 {
+		return fmt.Sprintf(LogFmtAuditorASTViolation, 0)
+	}
+	base := strings.TrimSuffix(fmt.Sprintf(LogFmtAuditorASTViolation, len(violations)), ".")
+	detail := formatASTViolationDetail(projectRoot, violations[0])
+	reason := fmt.Sprintf(LogFmtAuditorASTViolation, len(violations))
+	if detail != "" {
+		reason = base + astDisparitySeparator + detail
+	}
+	if len(violations) > 1 {
+		reason += fmt.Sprintf(astDisparityMoreFmt, len(violations)-1)
+	}
+	return reason
+}
+
+func formatASTViolationDetail(projectRoot string, v Violation) string {
+	loc := formatASTViolationLocation(projectRoot, v.Pos.Filename, v.Pos.Line)
+	vType := strings.TrimSpace(v.Type)
+	var headerParts []string
+	if loc != "" {
+		headerParts = append(headerParts, loc)
+	}
+	if vType != "" {
+		headerParts = append(headerParts, "["+vType+"]")
+	}
+	header := strings.Join(headerParts, " ")
+	msg := sanitizeASTDisparityMessage(v.Message, maxASTDisparityMessageRunes)
+	switch {
+	case header != "" && msg != "":
+		return header + ": " + msg
+	case header != "":
+		return header
+	default:
+		return msg
+	}
+}
+
+func formatASTViolationLocation(projectRoot, filePath string, line int) string {
+	rel := formatASTViolationPath(projectRoot, filePath)
+	switch {
+	case rel != "" && line > 0:
+		return fmt.Sprintf("%s:%d", rel, line)
+	case rel != "":
+		return rel
+	case line > 0:
+		return fmt.Sprintf("L%d", line)
+	default:
+		return ""
+	}
+}
+
+func formatASTViolationPath(projectRoot, filePath string) string {
+	trimmed := strings.TrimSpace(filePath)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(trimmed)
+	root := strings.TrimSpace(projectRoot)
+	if root == "" || !filepath.IsAbs(cleaned) {
+		return filepath.ToSlash(cleaned)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return filepath.ToSlash(cleaned)
+	}
+	rel, err := filepath.Rel(absRoot, cleaned)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(cleaned)
+	}
+	return filepath.ToSlash(rel)
+}
+
+func sanitizeASTDisparityMessage(message string, maxRunes int) string {
+	singleLine := strings.Join(strings.Fields(message), " ")
+	if maxRunes <= 0 {
+		return singleLine
+	}
+	runes := []rune(singleLine)
+	if len(runes) <= maxRunes {
+		return singleLine
+	}
+	ellipsisLen := len([]rune(astDisparityEllipsis))
+	if maxRunes <= ellipsisLen {
+		return string(runes[:maxRunes])
+	}
+	prefix := strings.TrimRight(string(runes[:maxRunes-ellipsisLen]), " ")
+	return prefix + astDisparityEllipsis
+}
+
+func (s *AuditorService) verifyContentSignals(ctx context.Context, logger *logging.EventLogger, id string, obj map[string]any) bool {
+	title, ok := obj[objects.FieldKeyTitle].(string)
+	if !ok {
+		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorMissingTitle, id)).Log()
+	}
+	description, ok := obj[objects.FieldKeyDescription].(string)
+	if !ok {
+		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorMissingDesc, id)).Log()
+	}
+	hasSmoke := title != "" && (contains(title, "smoke") || contains(title, "mirrors"))
+	hasTODO := description != "" && contains(description, "TODO")
+	if hasSmoke || hasTODO {
+		s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, LogFmtAuditorSmokeAndMirrors)
+		return false
+	}
+	return true
+}
+
+func (s *AuditorService) issueQASuccess(ctx context.Context, logger *logging.EventLogger, secCtx *pkgctx.SecurityContext, id string) {
+	sig, err := s.signer.Sign([]byte(id + "success"))
+	if err != nil {
+		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorSignFailed, id, err), err).Log()
+		return
+	}
+	qaSuccess, err := buildQASuccessObject(id, sig, s.signer.PublicKey())
+	if err != nil {
+		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorBuildSuccessFailed, id, err), err).Log()
+		return
+	}
+	if err := s.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, qaSuccess); err != nil {
+		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorCreateSuccessFailed, id, err), err).Log()
+		return
+	}
+	if root := s.projectRoot(); root != "" {
+		if ackErr := ResolveDisparityInterrupt(root, id, disparityDefaultResolveReason); ackErr != nil {
+			logging.LogSwallowedError(ackErr)
+		}
+	}
+	logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorSuccess, id)).Log()
+}
+
 func (s *AuditorService) performAuditWithMode(ctx context.Context, id string, kind string, isTerminalAudit bool) {
 	logger := logging.NewEventLogger(ctx)
 	logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorStart, kind, id)).Log()
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// 1. Read the object
 	obj, err := s.storage.Read(ctx, secCtx, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "no such file") {
@@ -191,130 +462,19 @@ func (s *AuditorService) performAuditWithMode(ctx context.Context, id string, ki
 	isComplete := IsCompleteStatus(status)
 	artifactPaths := ExtractObjectArtifacts(obj)
 
-	// 1.3 Requirement Criteria Verification
-	if kind == objects.KindRequirement && (isComplete || isTerminalAudit) {
-		critRefs := extractArtifactPaths(obj[objects.FieldKeyCriteriaRefs])
-		if len(critRefs) == 0 {
-			reason := ReasonMissingCriteria
-			logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-			if s.emitter != nil {
-				if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
-					logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
-				}
-			}
-			return
-		}
-		for _, cID := range critRefs {
-			criterion, err := s.storage.Read(ctx, secCtx, cID)
-			if err != nil {
-				reason := fmt.Sprintf("Referenced criterion %s not found: %v", cID, err)
-				logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-				if s.emitter != nil {
-					if emitErr := s.emitter.EmitDisparityInterrupt(ctx, id, reason); emitErr != nil {
-						logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, emitErr), emitErr).Log()
-					}
-				}
-				return
-			}
-			cStatus, _ := criterion[objects.FieldKeyStatus].(string)
-			if !IsCompleteStatus(cStatus) {
-				reason := fmt.Sprintf("Referenced criterion %s is not complete (status=%s)", cID, cStatus)
-				logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-				if s.emitter != nil {
-					if emitErr := s.emitter.EmitDisparityInterrupt(ctx, id, reason); emitErr != nil {
-						logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, emitErr), emitErr).Log()
-					}
-				}
-				return
-			}
-		}
-		logging.FluentEvent(logger).Info(fmt.Sprintf("🔍 [QA-AUDITOR] Verified all %d referenced criteria for requirement %s", len(critRefs), id)).Log()
+	if kind == objects.KindRequirement && (isComplete || isTerminalAudit) && !s.verifyRequirementCriteria(ctx, logger, secCtx, id, obj) {
+		return
 	}
-
-	// 1.4 Criteria Test Proof Verification
-	if kind == objects.KindCriteria && (isComplete || isTerminalAudit) {
-		hasTestProof := false
-		testRefs := extractArtifactPaths(obj[objects.FieldKeyTestCaseRefs])
-		for _, tID := range testRefs {
-			tc, err := s.storage.Read(ctx, secCtx, tID)
-			if err == nil && IsTestCaseProven(tc) {
-				hasTestProof = true
-				break
-			}
-		}
-		if !hasTestProof {
-			// Also inspect test_cases referencing this criteria in storage
-			filter := storage.ListFilter{
-				Kind: objects.KindTestCase,
-			}
-			if listRes, err := s.storage.List(ctx, secCtx, nil, filter); err == nil && listRes != nil {
-				for _, tc := range listRes.Objects {
-					tcCritRefs := extractArtifactPaths(tc[objects.FieldKeyCriteriaRefs])
-					match := false
-					for _, r := range tcCritRefs {
-						if r == id {
-							match = true
-							break
-						}
-					}
-					if match && IsTestCaseProven(tc) {
-						hasTestProof = true
-						break
-					}
-				}
-			}
-		}
-		if !hasTestProof {
-			reason := ReasonMissingTestProof
-			logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-			if s.emitter != nil {
-				if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
-					logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
-				}
-			}
-			return
-		}
-		logging.FluentEvent(logger).Info(fmt.Sprintf("🔍 [QA-AUDITOR] Verified passing test case proof for criterion %s", id)).Log()
+	if kind == objects.KindCriteria && (isComplete || isTerminalAudit) && !s.verifyCriteriaTestProof(ctx, logger, secCtx, id, obj) {
+		return
 	}
-
-	// 1.5 Traceability Check
-	if kind == objects.KindBacklogItem && (isComplete || isTerminalAudit) {
-		hasTraceability := HasStringEvidence(obj[objects.FieldKeyCommitHashes])
-		hasTestAsset := false
-		for _, path := range artifactPaths {
-			if strings.HasSuffix(path, "_test.go") {
-				hasTestAsset = true
-				break
-			}
-		}
-		if !hasTestAsset {
-			hasTestAsset = s.hasCompletedCriterion(ctx, secCtx, obj[objects.FieldKeyCriteriaRefs])
-		}
-
-		if !hasTraceability && !hasTestAsset {
-			reason := "Missing verified test assets or traceability linkage"
-			logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-			if s.emitter != nil {
-				if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
-					logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
-				}
-			}
-			return
-		}
+	if kind == objects.KindBacklogItem && (isComplete || isTerminalAudit) && !s.verifyBacklogTraceability(ctx, logger, secCtx, id, obj, artifactPaths) {
+		return
 	}
-
-	// 1.6 Deliverable Artifacts Validation
-	// Fail-closed: completed objects must pass unified deliverable artifact validation.
 	if isComplete || (isTerminalAudit && (kind == objects.KindBacklogItem || kind == objects.KindAgentTask)) {
-		verified, err := ValidateDeliverableArtifacts(obj, s.projectRoot())
-		if err != nil {
-			reason := err.Error()
-			logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-			if s.emitter != nil {
-				if emitErr := s.emitter.EmitDisparityInterrupt(ctx, id, reason); emitErr != nil {
-					logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, emitErr), emitErr).Log()
-				}
-			}
+		verified, valErr := ValidateDeliverableArtifacts(obj, s.projectRoot())
+		if valErr != nil {
+			s.emitDisparity(ctx, logger, LogFmtAuditorContentDisparity, id, valErr.Error())
 			return
 		}
 		if len(verified) > 0 {
@@ -322,129 +482,26 @@ func (s *AuditorService) performAuditWithMode(ctx context.Context, id string, ki
 		}
 	}
 
-	// 2. STRUCTURAL AST AUDIT
 	isOntologicalSpec := (kind == objects.KindRequirement || kind == objects.KindCriteria) && (isComplete || isTerminalAudit)
 	if len(artifactPaths) == 0 && !isOntologicalSpec {
-		// Fail-closed invariant: NO DATA != NO FAILURES.
-		// If an object has no artifacts to AST-audit, and is not a requirement or criteria verified by ontology,
-		// the auditor cannot attest to its conformance and MUST NOT issue a vacuous QASuccess token.
 		logging.FluentEvent(logger).Info(fmt.Sprintf("Skipping QASuccess issuance: no verifiable artifacts or ontological criteria defined for %s (%s)", id, kind)).Log()
 		return
 	}
-	var scoper *changeScoper
-	if IsDeliverableBearingKind(kind) {
-		root := s.projectRoot()
-		scoper = newChangeScoper(ctx, s.astAuditor, gitChangeBaselineReader{root: root}, root, ExtractArtifactList(obj[objects.FieldKeyCommitHashes]))
-	}
-	var astViolations []Violation
-	for _, path := range artifactPaths {
-		if !strings.HasSuffix(path, ".go") {
-			continue
-		}
-
-		logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorScanAST, path)).Log()
-		violations, err := s.astAuditor.AuditFile(path)
-		if err != nil {
-			logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorScanFailed, path, err), err).Log()
-			reason := fmt.Sprintf("AST scan failed for %s: %v", path, err)
-			logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorASTDisparity, id, reason)).Log()
-			if s.emitter != nil {
-				if emitErr := s.emitter.EmitDisparityInterrupt(ctx, id, reason); emitErr != nil {
-					logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, emitErr), emitErr).Log()
-				}
-			}
-			return
-		}
-		var blocking []Violation
-		for _, v := range violations {
-			if v.Severity == "high" || v.Severity == "medium" {
-				blocking = append(blocking, v)
-			}
-		}
-		astViolations = append(astViolations, scoper.Scope(ctx, path, blocking)...)
-	}
-
-	if len(astViolations) > 0 {
-		reason := fmt.Sprintf(LogFmtAuditorASTViolation, len(astViolations))
-		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorASTDisparity, id, reason)).Log()
-
-		// Provide guidance for the first violation
-		v := astViolations[0]
-		g := s.engine.Recommend(v.Type, fmt.Sprintf("%s:%d:%d - %s", v.Pos.Filename, v.Pos.Line, v.Pos.Column, v.Message))
-		logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorGuidance, g.Summary)).Log()
-		for _, step := range g.Steps {
-			logging.FluentEvent(logger).Info(fmt.Sprintf("   - %s\n", step)).Log()
-		}
-
-		if s.emitter != nil {
-			if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
-				logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
-			}
-		}
+	if !s.runStructuralASTAudit(ctx, logger, id, kind, obj, artifactPaths) {
 		return
 	}
-
-	// 3. SMOKE-AND-MIRRORS DETECTION (Existing logic)
-	title, ok := obj[objects.FieldKeyTitle].(string)
-	if !ok {
-		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorMissingTitle, id)).Log()
-	}
-	description, ok := obj[objects.FieldKeyDescription].(string)
-	if !ok {
-		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorMissingDesc, id)).Log()
-	}
-
-	hasSmoke := (title != "" && (contains(title, "smoke") || contains(title, "mirrors")))
-	hasTODO := (description != "" && contains(description, "TODO"))
-
-	if hasSmoke || hasTODO {
-		reason := LogFmtAuditorSmokeAndMirrors
-		logging.FluentEvent(logger).Warn(fmt.Sprintf(LogFmtAuditorContentDisparity, id, reason)).Log()
-		if s.emitter != nil {
-			if err := s.emitter.EmitDisparityInterrupt(ctx, id, reason); err != nil {
-				logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorEmitHITLFailed, err), err).Log()
-			}
-		}
+	if !s.verifyContentSignals(ctx, logger, id, obj) {
 		return
 	}
-
-	// Invariant: QASuccess is never minted during in_progress lifecycle status transitions.
 	if !isTerminalAudit && (status == objects.ObjectStatusInProgress || status == "in_progress") {
 		logging.FluentEvent(logger).Info(fmt.Sprintf("Skipping QASuccess issuance: status is in_progress for %s", id)).Log()
 		return
 	}
-
-	// Fail-closed: requirements and criteria must be complete to issue QASuccess
 	if (kind == objects.KindRequirement || kind == objects.KindCriteria) && !isComplete && !isTerminalAudit {
 		logging.FluentEvent(logger).Info(fmt.Sprintf("Skipping QASuccess issuance: %s is not complete for %s", kind, id)).Log()
 		return
 	}
-
-	// 4. If PASS: Generate QAReport and emit QASuccess object
-	reportData := []byte(id + "success")
-	sig, err := s.signer.Sign(reportData)
-	if err != nil {
-		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorSignFailed, id, err), err).Log()
-		return
-	}
-
-	qaSuccess, err := buildQASuccessObject(id, sig, s.signer.PublicKey())
-	if err != nil {
-		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorBuildSuccessFailed, id, err), err).Log()
-		return
-	}
-
-	if err := s.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, qaSuccess); err != nil {
-		logging.FluentEvent(logger).Error(fmt.Sprintf(LogFmtAuditorCreateSuccessFailed, id, err), err).Log()
-		return
-	}
-
-	// Replay-friendly: a clean audit clears the HITL gate for this item without a manual ack loop.
-	if s.emitter != nil {
-		s.emitter.AckDisparityOnPass(id)
-	}
-
-	logging.FluentEvent(logger).Info(fmt.Sprintf(LogFmtAuditorSuccess, id)).Log()
+	s.issueQASuccess(ctx, logger, secCtx, id)
 }
 
 func (s *AuditorService) hasCompletedCriterion(

@@ -169,8 +169,6 @@ func AuditSpec(doc map[string]any) *RedundancyReport {
 	return report
 }
 
-var specEntryRe = regexp.MustCompile(`^( *)([A-Za-z0-9_\-]+):\s*(.*)$`)
-
 // AuditSpecFile loads a YAML object-spec file and audits it for redundant or
 // duplicated field declarations.
 func AuditSpecFile(path string) (*RedundancyReport, error) {

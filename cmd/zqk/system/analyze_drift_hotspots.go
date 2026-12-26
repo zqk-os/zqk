@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/drifthotspots"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -19,7 +18,7 @@ import (
 // NewAnalyzeDriftHotspotsCmd scans Go sources for drift-prone literals (kind strings, system field keys, schema version).
 // Command structure and flags: .zqk/cli/specs/system/analyze_drift_hotspots_command.yaml (builder: bldr_cli_cmd_v1.NewSystemAnalyzeDriftHotspotsCommandBuilder).
 func NewAnalyzeDriftHotspotsCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAnalyzeDriftHotspotsCommandBuilder(), &cobra.Command{Use: "analyze-drift-hotspots"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("analyze-drift-hotspots").WithShort("Scan Go sources for drift-prone literals").Build(), &cobra.Command{Use: "analyze-drift-hotspots"})
 	cli.BindAsyncProgress(cmd, runAnalyzeDriftHotspots)
 	return cmd
 }
@@ -30,7 +29,18 @@ func runAnalyzeDriftHotspots(cmd *cobra.Command, _ []string) error {
 		return cli.Guard(cmd).Err(err).Return()
 	}
 
-	root, _ := cmd.Flags().GetString("root")
+	var flags clipkg.FlagBag
+	root := flags.String(cmd, "root")
+	specsDir := flags.String(cmd, "specs-dir")
+	includeTests := flags.Bool(cmd, "include-tests")
+	minRisk := flags.String(cmd, "min-risk")
+	extraKinds := flags.String(cmd, "extra-kinds")
+	includeBarrels := flags.Bool(cmd, "include-constant-barrels")
+	if err := flags.Err(); err != nil {
+		logging.Fluent(logger).Error("analyze-drift-hotspots failed", err).Log()
+		return cli.Guard(cmd).Err(err).Return()
+	}
+
 	if when.IsEmpty(root) {
 		root = ProjectRootOrResolve(ctx.ProjectRoot)
 	}
@@ -40,14 +50,9 @@ func runAnalyzeDriftHotspots(cmd *cobra.Command, _ []string) error {
 		return cli.Guard(cmd).Err(err).Return()
 	}
 
-	specsDir, _ := cmd.Flags().GetString("specs-dir")
 	if when.IsEmpty(specsDir) {
 		specsDir = filepath.Join(root, paths.ProcessInternalObjectSpecsDir)
 	}
-
-	includeTests, _ := cmd.Flags().GetBool("include-tests")
-	minRisk, _ := cmd.Flags().GetString("min-risk")
-	extraKinds, _ := cmd.Flags().GetString("extra-kinds")
 
 	extraSet := map[string]struct{}{}
 	for p := range strings.SplitSeq(extraKinds, ",") {
@@ -56,8 +61,6 @@ func runAnalyzeDriftHotspots(cmd *cobra.Command, _ []string) error {
 			extraSet[p] = struct{}{}
 		}
 	}
-
-	includeBarrels, _ := cmd.Flags().GetBool("include-constant-barrels")
 
 	opts := drifthotspots.Options{
 		RootDir:                root,
@@ -85,11 +88,12 @@ func runAnalyzeDriftHotspots(cmd *cobra.Command, _ []string) error {
 }
 
 func writeDriftHotspotsText(cmd *cobra.Command, report drifthotspots.Report) error {
-	summaryOnly, _ := cmd.Flags().GetBool("summary-only")
-	details, _ := cmd.Flags().GetBool("details")
-	topN, _ := cmd.Flags().GetInt("top")
-	if topN <= 0 {
-		topN = 25
+	var flags clipkg.FlagBag
+	summaryOnly := flags.Bool(cmd, "summary-only")
+	details := flags.Bool(cmd, "details")
+	topN := flags.IntOrDefault(cmd, "top", 25)
+	if err := flags.Err(); err != nil {
+		return cli.Guard(cmd).Err(err).Return()
 	}
 
 	var b strings.Builder

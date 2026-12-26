@@ -1,17 +1,21 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -190,9 +194,55 @@ func (c *DiagnosticMetricsCollector) AsyncExport(ctx context.Context, callback f
 		return
 	}
 
+	c.mu.RLock()
+	targetURL := strings.TrimSpace(c.targetURL)
+	client := c.httpClient
+	c.mu.RUnlock()
+
 	goroutinelabels.NewGoroutine("telemetry", "export").StartSimple(func() {
+		var exportErr error
+		if targetURL != "" {
+			exportErr = postDiagnosticEvents(ctx, client, targetURL, events)
+		}
 		if callback != nil {
-			callback(events, nil)
+			callback(events, exportErr)
 		}
 	})
+}
+
+func postDiagnosticEvents(ctx context.Context, client *http.Client, targetURL string, events []MetricEvent) error {
+	if !IsOptedIn() {
+		return ErrTelemetryOptedOut
+	}
+	parsed, err := url.Parse(targetURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return fmt.Errorf("telemetry: invalid export endpoint")
+	}
+	body, err := ExportJSON(events)
+	if err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("telemetry: export request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); copyErr != nil {
+		logging.LogSwallowedError(copyErr)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("telemetry: export endpoint returned status %d", resp.StatusCode)
+	}
+	return nil
 }

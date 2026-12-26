@@ -7,6 +7,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -67,7 +68,9 @@ func WriteLastDraftPointer(projectRoot, scope, canonicalKind, draftAbsPath strin
 		return errfmt.Newf("last-draft pointer: write tmp").Wrap(err)
 	}
 	if err := fileutil.Rename(tmp, LastDraftPointerPath(projectRoot)); err != nil {
-		_ = fileutil.Remove(tmp)
+		if removeErr := fileutil.Remove(tmp); removeErr != nil && !fileutil.IsNotExist(removeErr) {
+			logging.LogSwallowedError(removeErr)
+		}
 		return errfmt.Newf("last-draft pointer: rename").Wrap(err)
 	}
 	return nil
@@ -165,6 +168,8 @@ func ClearLastDraftPointerIfPath(projectRoot, usedFilePath string) error {
 	if usedAbs != ptrAbs {
 		return nil
 	}
-	_ = fileutil.Remove(LastDraftPointerPath(projectRoot))
+	if removeErr := fileutil.Remove(LastDraftPointerPath(projectRoot)); removeErr != nil && !fileutil.IsNotExist(removeErr) {
+		logging.LogSwallowedError(removeErr)
+	}
 	return nil
 }

@@ -181,8 +181,11 @@ func TestCanonicalKeyAndMapOperations(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	t.Parallel()
+	t.Run("HeaderNames", testValidateHeaderNames)
+	t.Run("HeaderValuesAndCombined", testValidateHeaderValuesAndCombined)
+}
 
-	// ValidateHeaderName
+func testValidateHeaderNames(t *testing.T) {
 	validNames := []string{
 		"Content-Type",
 		"X-Request-Id",
@@ -197,12 +200,10 @@ func TestValidation(t *testing.T) {
 		}
 	}
 
-	// Empty header name
 	if err := ValidateHeaderName(""); !errors.Is(err, ErrEmptyHeaderName) {
 		t.Errorf("ValidateHeaderName(\"\") got error %v; want ErrEmptyHeaderName", err)
 	}
 
-	// Invalid characters in header name
 	invalidNames := []string{
 		"Content Type",   // space
 		"Content\tType",  // tab
@@ -229,8 +230,9 @@ func TestValidation(t *testing.T) {
 			t.Errorf("ValidateHeaderName(%q) got error %v; want ErrInvalidHeaderNameChar", name, err)
 		}
 	}
+}
 
-	// ValidateHeaderValue
+func testValidateHeaderValuesAndCombined(t *testing.T) {
 	validValues := []string{
 		"",
 		"application/json",
@@ -245,7 +247,6 @@ func TestValidation(t *testing.T) {
 		}
 	}
 
-	// CRLF injection values
 	crlfValues := []string{
 		"malicious\r\nInjected-Header: evil",
 		"value\rtest",
@@ -257,12 +258,10 @@ func TestValidation(t *testing.T) {
 		}
 	}
 
-	// Null byte injection values
 	if err := ValidateHeaderValue("evil\x00value"); !errors.Is(err, ErrNullByteInjection) {
 		t.Errorf("ValidateHeaderValue with null byte got %v; want ErrNullByteInjection", err)
 	}
 
-	// Control characters in value
 	controlCharValues := []string{
 		"evil\x01value",
 		"evil\x1Fvalue",
@@ -274,7 +273,6 @@ func TestValidation(t *testing.T) {
 		}
 	}
 
-	// ValidateHeader combined
 	if err := ValidateHeader("Content-Type", "application/json"); err != nil {
 		t.Errorf("ValidateHeader unexpected error: %v", err)
 	}
@@ -288,126 +286,108 @@ func TestValidation(t *testing.T) {
 
 func TestAuthParsers(t *testing.T) {
 	t.Parallel()
+	t.Run("ExtractBearerToken", testExtractBearerToken)
+	t.Run("ExtractBasicAuth", testExtractBasicAuth)
+	t.Run("ExtractAPIKey", testExtractAPIKey)
+}
 
-	// ExtractBearerToken tests
-	t.Run("ExtractBearerToken", func(t *testing.T) {
-		// Valid cases
-		validCases := []struct {
-			input string
-			want  string
-		}{
-			{"Bearer test-token-123", "test-token-123"},
-			{"bearer test-token-123", "test-token-123"},
-			{"BEARER   test-token-123  ", "test-token-123"},
+func testExtractBearerToken(t *testing.T) {
+	validCases := []struct {
+		input string
+		want  string
+	}{
+		{"Bearer test-token-123", "test-token-123"},
+		{"bearer test-token-123", "test-token-123"},
+		{"BEARER   test-token-123  ", "test-token-123"},
+	}
+	for _, tc := range validCases {
+		got, err := ExtractBearerToken(tc.input)
+		if err != nil {
+			t.Errorf("ExtractBearerToken(%q) unexpected error: %v", tc.input, err)
 		}
-		for _, tc := range validCases {
-			got, err := ExtractBearerToken(tc.input)
-			if err != nil {
-				t.Errorf("ExtractBearerToken(%q) unexpected error: %v", tc.input, err)
-			}
-			if got != tc.want {
-				t.Errorf("ExtractBearerToken(%q) = %q; want %q", tc.input, got, tc.want)
-			}
+		if got != tc.want {
+			t.Errorf("ExtractBearerToken(%q) = %q; want %q", tc.input, got, tc.want)
 		}
+	}
 
-		// Empty auth header
-		if _, err := ExtractBearerToken(""); !errors.Is(err, ErrMissingAuthHeader) {
-			t.Errorf("ExtractBearerToken(\"\") got error %v; want ErrMissingAuthHeader", err)
-		}
-		if _, err := ExtractBearerToken("   "); !errors.Is(err, ErrMissingAuthHeader) {
-			t.Errorf("ExtractBearerToken(\"   \") got error %v; want ErrMissingAuthHeader", err)
-		}
+	if _, err := ExtractBearerToken(""); !errors.Is(err, ErrMissingAuthHeader) {
+		t.Errorf("ExtractBearerToken(\"\") got error %v; want ErrMissingAuthHeader", err)
+	}
+	if _, err := ExtractBearerToken("   "); !errors.Is(err, ErrMissingAuthHeader) {
+		t.Errorf("ExtractBearerToken(\"   \") got error %v; want ErrMissingAuthHeader", err)
+	}
+	if _, err := ExtractBearerToken("Bearer"); !errors.Is(err, ErrEmptyBearerToken) {
+		t.Errorf("ExtractBearerToken(\"Bearer\") got error %v; want ErrEmptyBearerToken", err)
+	}
+	if _, err := ExtractBearerToken("Bearer   "); !errors.Is(err, ErrEmptyBearerToken) {
+		t.Errorf("ExtractBearerToken(\"Bearer   \") got error %v; want ErrEmptyBearerToken", err)
+	}
+	if _, err := ExtractBearerToken("Basic dXNlcjpwYXNz"); !errors.Is(err, ErrInvalidBearerPrefix) {
+		t.Errorf("ExtractBearerToken with Basic prefix got error %v; want ErrInvalidBearerPrefix", err)
+	}
+	if _, err := ExtractBearerToken("Token 12345"); !errors.Is(err, ErrInvalidBearerPrefix) {
+		t.Errorf("ExtractBearerToken with Token prefix got error %v; want ErrInvalidBearerPrefix", err)
+	}
+	if _, err := ExtractBearerToken("short"); !errors.Is(err, ErrInvalidBearerPrefix) {
+		t.Errorf("ExtractBearerToken(\"short\") got error %v; want ErrInvalidBearerPrefix", err)
+	}
+}
 
-		// Empty bearer payload
-		if _, err := ExtractBearerToken("Bearer"); !errors.Is(err, ErrEmptyBearerToken) {
-			t.Errorf("ExtractBearerToken(\"Bearer\") got error %v; want ErrEmptyBearerToken", err)
-		}
-		if _, err := ExtractBearerToken("Bearer   "); !errors.Is(err, ErrEmptyBearerToken) {
-			t.Errorf("ExtractBearerToken(\"Bearer   \") got error %v; want ErrEmptyBearerToken", err)
-		}
+func testExtractBasicAuth(t *testing.T) {
+	validCreds := base64.StdEncoding.EncodeToString([]byte("alice:secret123"))
+	user, pass, ok := ExtractBasicAuth("Basic " + validCreds)
+	if !ok || user != "alice" || pass != "secret123" {
+		t.Errorf("ExtractBasicAuth failed: got %q, %q, %v", user, pass, ok)
+	}
 
-		// Invalid prefix
-		if _, err := ExtractBearerToken("Basic dXNlcjpwYXNz"); !errors.Is(err, ErrInvalidBearerPrefix) {
-			t.Errorf("ExtractBearerToken with Basic prefix got error %v; want ErrInvalidBearerPrefix", err)
-		}
-		if _, err := ExtractBearerToken("Token 12345"); !errors.Is(err, ErrInvalidBearerPrefix) {
-			t.Errorf("ExtractBearerToken with Token prefix got error %v; want ErrInvalidBearerPrefix", err)
-		}
-		if _, err := ExtractBearerToken("short"); !errors.Is(err, ErrInvalidBearerPrefix) {
-			t.Errorf("ExtractBearerToken(\"short\") got error %v; want ErrInvalidBearerPrefix", err)
-		}
-	})
+	complexCreds := base64.StdEncoding.EncodeToString([]byte("bob:p@ss:w0rd"))
+	user, pass, ok = ExtractBasicAuth("basic " + complexCreds)
+	if !ok || user != "bob" || pass != "p@ss:w0rd" {
+		t.Errorf("ExtractBasicAuth with complex pass failed: got %q, %q, %v", user, pass, ok)
+	}
 
-	// ExtractBasicAuth tests
-	t.Run("ExtractBasicAuth", func(t *testing.T) {
-		// Valid case
-		validCreds := base64.StdEncoding.EncodeToString([]byte("alice:secret123"))
-		user, pass, ok := ExtractBasicAuth("Basic " + validCreds)
-		if !ok || user != "alice" || pass != "secret123" {
-			t.Errorf("ExtractBasicAuth failed: got %q, %q, %v", user, pass, ok)
-		}
+	if _, _, ok := ExtractBasicAuth("Bearer token"); ok {
+		t.Error("ExtractBasicAuth with Bearer returned ok = true")
+	}
+	if _, _, ok := ExtractBasicAuth("short"); ok {
+		t.Error("ExtractBasicAuth with short input returned ok = true")
+	}
+	if _, _, ok := ExtractBasicAuth("Basic "); ok {
+		t.Error("ExtractBasicAuth with empty payload returned ok = true")
+	}
+	if _, _, ok := ExtractBasicAuth("Basic !!!notbase64!!!"); ok {
+		t.Error("ExtractBasicAuth with corrupt base64 returned ok = true")
+	}
+	noColonCreds := base64.StdEncoding.EncodeToString([]byte("alicepassword"))
+	if _, _, ok := ExtractBasicAuth("Basic " + noColonCreds); ok {
+		t.Error("ExtractBasicAuth with missing colon returned ok = true")
+	}
+}
 
-		// Case-insensitive scheme and colon in password
-		complexCreds := base64.StdEncoding.EncodeToString([]byte("bob:p@ss:w0rd"))
-		user, pass, ok = ExtractBasicAuth("basic " + complexCreds)
-		if !ok || user != "bob" || pass != "p@ss:w0rd" {
-			t.Errorf("ExtractBasicAuth with complex pass failed: got %q, %q, %v", user, pass, ok)
-		}
+func testExtractAPIKey(t *testing.T) {
+	got := ExtractAPIKey("Bearer auth-key", "explicit-api-key")
+	if got != "explicit-api-key" {
+		t.Errorf("ExtractAPIKey precedence failed: got %q; want explicit-api-key", got)
+	}
 
-		// Invalid scheme
-		if _, _, ok := ExtractBasicAuth("Bearer token"); ok {
-			t.Error("ExtractBasicAuth with Bearer returned ok = true")
+	cases := []struct {
+		authHeader string
+		want       string
+	}{
+		{"ApiKey key-abc-123", "key-abc-123"},
+		{"apikey key-abc-123", "key-abc-123"},
+		{"Bearer key-abc-123", "key-abc-123"},
+		{"Key key-abc-123", "key-abc-123"},
+		{"raw-custom-key-value", "raw-custom-key-value"},
+		{"Basic dXNlcjpwYXNz", ""},
+		{"", ""},
+		{"   ", ""},
+	}
+	for _, tc := range cases {
+		if got := ExtractAPIKey(tc.authHeader, ""); got != tc.want {
+			t.Errorf("ExtractAPIKey(%q, \"\") = %q; want %q", tc.authHeader, got, tc.want)
 		}
-		if _, _, ok := ExtractBasicAuth("short"); ok {
-			t.Error("ExtractBasicAuth with short input returned ok = true")
-		}
-
-		// Empty payload
-		if _, _, ok := ExtractBasicAuth("Basic "); ok {
-			t.Error("ExtractBasicAuth with empty payload returned ok = true")
-		}
-
-		// Invalid base64
-		if _, _, ok := ExtractBasicAuth("Basic !!!notbase64!!!"); ok {
-			t.Error("ExtractBasicAuth with corrupt base64 returned ok = true")
-		}
-
-		// Missing colon in decoded string
-		noColonCreds := base64.StdEncoding.EncodeToString([]byte("alicepassword"))
-		if _, _, ok := ExtractBasicAuth("Basic " + noColonCreds); ok {
-			t.Error("ExtractBasicAuth with missing colon returned ok = true")
-		}
-	})
-
-	// ExtractAPIKey tests
-	t.Run("ExtractAPIKey", func(t *testing.T) {
-		// Precedence: explicit xApiKeyHeader wins
-		got := ExtractAPIKey("Bearer auth-key", "explicit-api-key")
-		if got != "explicit-api-key" {
-			t.Errorf("ExtractAPIKey precedence failed: got %q; want explicit-api-key", got)
-		}
-
-		// Fallbacks from Authorization header
-		cases := []struct {
-			authHeader string
-			want       string
-		}{
-			{"ApiKey key-abc-123", "key-abc-123"},
-			{"apikey key-abc-123", "key-abc-123"},
-			{"Bearer key-abc-123", "key-abc-123"},
-			{"Key key-abc-123", "key-abc-123"},
-			{"raw-custom-key-value", "raw-custom-key-value"},
-			{"Basic dXNlcjpwYXNz", ""}, // Basic auth excluded
-			{"", ""},
-			{"   ", ""},
-		}
-
-		for _, tc := range cases {
-			if got := ExtractAPIKey(tc.authHeader, ""); got != tc.want {
-				t.Errorf("ExtractAPIKey(%q, \"\") = %q; want %q", tc.authHeader, got, tc.want)
-			}
-		}
-	})
+	}
 }
 
 func TestTraceContext(t *testing.T) {
@@ -474,9 +454,9 @@ func TestConcurrentOperations(t *testing.T) {
 			if err != nil || token != "secret-token-xyz" {
 				t.Errorf("worker %d: token extraction failed: %v", workerID, err)
 			}
-			tp, _ := ExtractTraceContext(cloned)
-			if tp == "" {
-				t.Errorf("worker %d: missing traceparent", workerID)
+			tp, ts := ExtractTraceContext(cloned)
+			if tp == "" || ts != "tenant=zqk" {
+				t.Errorf("worker %d: unexpected trace context (%q, %q)", workerID, tp, ts)
 			}
 
 			// Validate headers

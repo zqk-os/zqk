@@ -197,7 +197,7 @@ func drainValidationOutputQueue(q *validation.OutputQueue) string {
 		case []byte:
 			b.Write(d)
 		default:
-			b.WriteString(fmt.Sprint(d))
+			fmt.Fprint(&b, d)
 		}
 	}
 	return b.String()
@@ -242,7 +242,7 @@ func TestEmitValidationFinishTrailer_Order(t *testing.T) {
 	if progressIdx < 0 || metricsIdx < 0 || doneIdx < 0 {
 		t.Fatalf("missing trailer pieces in %q", out)
 	}
-	if !(progressIdx < metricsIdx && metricsIdx < doneIdx) {
+	if progressIdx >= metricsIdx || metricsIdx >= doneIdx {
 		t.Fatalf("want Progress then Metrics then completed, got indexes %d %d %d in %q",
 			progressIdx, metricsIdx, doneIdx, out)
 	}

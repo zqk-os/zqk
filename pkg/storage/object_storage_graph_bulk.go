@@ -81,7 +81,7 @@ func (g *GraphObjectStorage) BulkCreate(ctx context.Context, secCtx *pkgctx.Secu
 		batchRes, batchErr := g.conn.ExecuteBatch(ctx, ops)
 		if batchErr != nil {
 			if isGraphRetryable(batchErr) {
-				logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.BulkCreate ExecuteBatch", batchErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.BulkCreate ExecuteBatch", batchErr).Log()
 			}
 			for _, p := range chunk {
 				result.FailureCount++
@@ -150,7 +150,7 @@ func (g *GraphObjectStorage) prepareBulkCreateNode(ctx context.Context, secCtx *
 	existingNode, err := g.conn.GetNode(ctx, id, []string{label, "Entity"})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.BulkCreate GetNode", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.BulkCreate GetNode", err).Log()
 		}
 		gerr := &provider.GraphError{}
 		if errors.As(err, &gerr) {
@@ -227,7 +227,7 @@ func (g *GraphObjectStorage) BulkUpdate(ctx context.Context, secCtx *pkgctx.Secu
 		batchRes, batchErr := g.conn.ExecuteBatch(ctx, ops)
 		if batchErr != nil {
 			if isGraphRetryable(batchErr) {
-				logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.BulkUpdate ExecuteBatch", batchErr).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.BulkUpdate ExecuteBatch", batchErr).Log()
 			}
 			for _, p := range chunk {
 				result.FailureCount++

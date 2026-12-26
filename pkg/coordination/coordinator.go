@@ -144,7 +144,9 @@ func (c *Coordinator) Reset() {
 
 // Wait blocks until all in-flight router and subscriber goroutines complete.
 func (c *Coordinator) Wait() {
-	_ = c.Drain(0)
+	if err := c.Drain(0); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Drain waits up to timeout for all in-flight router and subscriber goroutines to complete.
@@ -292,7 +294,9 @@ func (c *Coordinator) emitOperationalEventSync(_ context.Context, eventCtx *Even
 	// Call subscribers synchronously (no goroutines, no router)
 	// This ensures immediate delivery for CLI feedback
 	for _, subscriber := range subscribers {
-		_ = subscriber.HandleEvent(operationalEvent) //nolint:errcheck // Synchronous, best-effort
+		if err := subscriber.HandleEvent(operationalEvent); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 }
 
@@ -302,7 +306,9 @@ func (c *Coordinator) emitOperationalEvent(ctx context.Context, eventCtx *EventC
 	subscribers := c.findRelevantSubscribers(operationalEvent.Type)
 
 	// Route to operational router
-	_ = c.operationalRouter.Emit(ctx, operationalEvent, subscribers) //nolint:errcheck // Async, best-effort
+	if err := c.operationalRouter.Emit(ctx, operationalEvent, subscribers); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (c *Coordinator) mutateState(fn func(old *coordinatorState) *coordinatorState) {
@@ -521,9 +527,10 @@ func resolveLogLevel(eventCtx *EventContext, message string, fields []logging.Fi
 	}
 	var oldSt, newSt string
 	for _, field := range fields {
-		if field.Key == keyOldStatus {
+		switch field.Key {
+		case keyOldStatus:
 			oldSt, _ = field.Value.(string)
-		} else if field.Key == keyNewStatus {
+		case keyNewStatus:
 			newSt, _ = field.Value.(string)
 		}
 	}
@@ -581,14 +588,16 @@ func (r *DefaultOperationalRouter) Emit(ctx context.Context, event *OperationalE
 	for _, subscriber := range subscribers {
 		subRef := subscriber
 		sid := subRef.ID()
+		desc := fmt.Sprintf("coordination.emit/TRIGGER_subscriber/%s", sid)
+		handle := func(ctx context.Context) {
+			if err := subRef.HandleEvent(event); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
 		if r != nil && r.coordinator != nil {
-			r.coordinator.runRouterAsync(ctx, "coordination_event_subscriber", fmt.Sprintf("coordination.emit/TRIGGER_subscriber/%s", sid), func(ctx context.Context) {
-				_ = subRef.HandleEvent(event) //nolint:errcheck // Async, best-effort
-			})
+			r.coordinator.runRouterAsync(ctx, "coordination_event_subscriber", desc, handle)
 		} else {
-			runCoordinatorRouterAsync(ctx, "coordination_event_subscriber", fmt.Sprintf("coordination.emit/TRIGGER_subscriber/%s", sid), func(ctx context.Context) {
-				_ = subRef.HandleEvent(event) //nolint:errcheck // Async, best-effort
-			})
+			runCoordinatorRouterAsync(ctx, "coordination_event_subscriber", desc, handle)
 		}
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 )
 
 func TestSystemHelpDeclutter_VisibilityAndBackwardsCompatibility(t *testing.T) {
@@ -26,8 +27,6 @@ func TestSystemHelpDeclutter_VisibilityAndBackwardsCompatibility(t *testing.T) {
 		"check",
 		"align",
 		"status",
-		"init",
-		"agent-onboard",
 		"sync-specs",
 		"sync-git-hooks",
 		"dashboard",
@@ -44,6 +43,19 @@ func TestSystemHelpDeclutter_VisibilityAndBackwardsCompatibility(t *testing.T) {
 		require.NotNil(t, found, "everyday subcommand %q must be registered", name)
 		assert.Equal(t, name, found.Name())
 		assert.False(t, found.Hidden, "everyday subcommand %q must remain visible in --help", name)
+	}
+
+	hiddenAliases := map[string]string{
+		"init":          "init",
+		"agent-onboard": "onboard",
+	}
+	for name, canonical := range hiddenAliases {
+		found, _, err := sysCmd.Find([]string{name})
+		require.NoError(t, err, "hidden alias subcommand %q must remain callable via Find()", name)
+		require.NotNil(t, found, "hidden alias subcommand %q must remain registered", name)
+		assert.Equal(t, name, found.Name())
+		assert.True(t, found.Hidden, "declared alias subcommand %q must be hidden from default --help", name)
+		assert.Equal(t, canonical, clipkg.DeclaredAliasTarget(found), "declared alias %q must point to %q", name, canonical)
 	}
 
 	hiddenInternal := []string{

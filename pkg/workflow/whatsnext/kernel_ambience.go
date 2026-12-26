@@ -55,7 +55,7 @@ const SystemCheckCacheTTL = 30 * time.Minute
 // whats-next must not project CAP/MMORCH/align-cache ontology into agent_instruction.
 // TRACK: OPEN_CORE_PUBLIC_RELEASE_HYGIENE — stranger whats-next residual
 func studioPackStewardEnabled() bool {
-	return zqkenv.IsCommunityEdition == false &&
+	return !zqkenv.IsCommunityEdition &&
 		(zqkenv.EnableStudioPackTools().Get() == "1" || zqkenv.StudioDogfood().Get() == "1")
 }
 
@@ -212,6 +212,30 @@ func loadKernelAmbienceAt(projectRoot string, now time.Time) KernelAmbience {
 		Note:             paths.RewriteCanonicalCLIInvocations("No compact system-check JSON found; run zqk system check --format json -o .zqk/logs/system-check.json"),
 	}
 
+	if src, file, fi := findLatestCheckSummary(projectRoot); src != "" {
+		applyCheckSummaryToAmbience(&amb, src, file, fi, now)
+	}
+
+	EnrichStrategicAlignment(&amb, projectRoot)
+	EnrichMetricsRollup(&amb, projectRoot)
+	EnrichAutoRemedy(&amb, projectRoot)
+	enrichExternalIssuesAt(&amb, projectRoot, now, ExternalIssuesCacheTTL)
+	EnrichStaleDaemons(&amb, projectRoot)
+	EnrichStaleSpecs(&amb, projectRoot)
+	facade := git.NewFacade(projectRoot)
+	if n := facade.CountAheadUpstream(); n > 0 {
+		amb.BranchAhead = n
+	}
+	if n := facade.CountBehindOriginMain(); n > 0 {
+		amb.BranchBehind = n
+	}
+	amb.StewardFocus = ProjectStewardFocus(amb, "")
+	sov := nodesovereignty.Assess(projectRoot)
+	amb.NodeSovereignty = &sov
+	return amb
+}
+
+func findLatestCheckSummary(projectRoot string) (string, checkSummaryFile, fileutil.FileInfo) {
 	var (
 		src  string
 		file checkSummaryFile
@@ -239,84 +263,70 @@ func loadKernelAmbienceAt(projectRoot string, now time.Time) KernelAmbience {
 			fi = st
 		}
 	}
-	if src != "" {
-		measuredAt := ""
-		stale := false
-		var age time.Duration
-		if fi != nil {
-			modTime := fi.ModTime().UTC()
-			measuredAt = modTime.Format(time.RFC3339)
-			age = now.Sub(modTime)
-			if age > SystemCheckCacheTTL {
-				stale = true
-			}
-		}
-		if stale {
-			amb.Available = false
-			amb.CacheStale = true
-			amb.MeasuredAt = measuredAt
-			amb.SourcePath = src
-			amb.Note = paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
-				"System-check cache is stale (age=%s > %s); run zqk system check --format json -o .zqk/logs/system-check.json to refresh",
-				age.Round(time.Minute), SystemCheckCacheTTL,
-			))
-		} else {
-			s := file.Summary
-			ok := s.BlockingIssues == 0 && s.PendingAutofixBatches == 0
-			amb.Available = true
-			amb.BlockingIssues = s.BlockingIssues
-			amb.Warnings = s.Warnings
-			amb.TotalIssues = s.TotalIssues
-			amb.TotalObjects = s.TotalObjects
-			amb.ObjectComplianceOK = ok
-			amb.GhostRefCount = s.GhostRefCount
-			amb.MeasuredAt = measuredAt
-			amb.SourcePath = src
-			amb.Note = "Instance validation from last system-check cache + live draft-plane walk — not a fresh full check"
+	return src, file, fi
+}
 
-			// Calculate top issue clusters
-			clusterMap := make(map[string]int)
-			for _, items := range file.ResultsByKind {
-				for _, item := range items {
-					for _, issue := range item.Issues {
-						msg := strings.TrimSpace(issue.Message)
-						if msg != "" {
-							clusterMap[msg]++
-						}
-					}
+func applyCheckSummaryToAmbience(amb *KernelAmbience, src string, file checkSummaryFile, fi fileutil.FileInfo, now time.Time) {
+	measuredAt := ""
+	stale := false
+	var age time.Duration
+	if fi != nil {
+		modTime := fi.ModTime().UTC()
+		measuredAt = modTime.Format(time.RFC3339)
+		age = now.Sub(modTime)
+		if age > SystemCheckCacheTTL {
+			stale = true
+		}
+	}
+	if stale {
+		amb.Available = false
+		amb.CacheStale = true
+		amb.MeasuredAt = measuredAt
+		amb.SourcePath = src
+		amb.Note = paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"System-check cache is stale (age=%s > %s); run zqk system check --format json -o .zqk/logs/system-check.json to refresh",
+			age.Round(time.Minute), SystemCheckCacheTTL,
+		))
+		return
+	}
+
+	s := file.Summary
+	amb.Available = true
+	amb.BlockingIssues = s.BlockingIssues
+	amb.Warnings = s.Warnings
+	amb.TotalIssues = s.TotalIssues
+	amb.TotalObjects = s.TotalObjects
+	amb.ObjectComplianceOK = s.BlockingIssues == 0 && s.PendingAutofixBatches == 0
+	amb.GhostRefCount = s.GhostRefCount
+	amb.MeasuredAt = measuredAt
+	amb.SourcePath = src
+	amb.Note = "Instance validation from last system-check cache + live draft-plane walk — not a fresh full check"
+	amb.TopIssueClusters = extractTopIssueClusters(file, 3)
+}
+
+func extractTopIssueClusters(file checkSummaryFile, limit int) []IssueCluster {
+	clusterMap := make(map[string]int)
+	for _, items := range file.ResultsByKind {
+		for _, item := range items {
+			for _, issue := range item.Issues {
+				msg := strings.TrimSpace(issue.Message)
+				if msg != "" {
+					clusterMap[msg]++
 				}
 			}
-			var clusters []IssueCluster
-			for msg, count := range clusterMap {
-				clusters = append(clusters, IssueCluster{Message: msg, Count: count})
-			}
-			sort.Slice(clusters, func(i, j int) bool {
-				return clusters[i].Count > clusters[j].Count
-			})
-			if len(clusters) > 3 {
-				clusters = clusters[:3]
-			}
-			amb.TopIssueClusters = clusters
 		}
 	}
-
-	EnrichStrategicAlignment(&amb, projectRoot)
-	EnrichMetricsRollup(&amb, projectRoot)
-	EnrichAutoRemedy(&amb, projectRoot)
-	enrichExternalIssuesAt(&amb, projectRoot, now, ExternalIssuesCacheTTL)
-	EnrichStaleDaemons(&amb, projectRoot)
-	EnrichStaleSpecs(&amb, projectRoot)
-	facade := git.NewFacade(projectRoot)
-	if n := facade.CountAheadUpstream(); n > 0 {
-		amb.BranchAhead = n
+	var clusters []IssueCluster
+	for msg, count := range clusterMap {
+		clusters = append(clusters, IssueCluster{Message: msg, Count: count})
 	}
-	if n := facade.CountBehindOriginMain(); n > 0 {
-		amb.BranchBehind = n
+	sort.Slice(clusters, func(i, j int) bool {
+		return clusters[i].Count > clusters[j].Count
+	})
+	if len(clusters) > limit {
+		clusters = clusters[:limit]
 	}
-	amb.StewardFocus = ProjectStewardFocus(amb, "")
-	sov := nodesovereignty.Assess(projectRoot)
-	amb.NodeSovereignty = &sov
-	return amb
+	return clusters
 }
 
 // EnrichAutoRemedy checks for active remedy recipes (stale locks, orphaned tmp files)
@@ -637,7 +647,7 @@ func EnrichKernelAmbienceWithStaleTasks(ctx context.Context, sp storage.ObjectSt
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
 		ByStatus(objects.KindAgentTask, objects.ObjectStatusInProgress).
@@ -710,7 +720,10 @@ func firstFloat(m map[string]any, keys ...string) float64 {
 		case int64:
 			return float64(v)
 		case json.Number:
-			f, _ := v.Float64()
+			f, err := v.Float64()
+			if err != nil {
+				return 0
+			}
 			return f
 		}
 	}
@@ -727,7 +740,10 @@ func firstInt(m map[string]any, keys ...string) int {
 		case int64:
 			return int(v)
 		case json.Number:
-			i, _ := v.Int64()
+			i, err := v.Int64()
+			if err != nil {
+				return 0
+			}
 			return int(i)
 		}
 	}
@@ -752,7 +768,7 @@ func LoadEmployedWorkflowHints(ctx context.Context, sp storage.ObjectStorageProv
 		return nil
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	preferred := map[string]string{} // id -> source
 	collectPlanWorkflowRefs := func(planID string) {
@@ -918,23 +934,8 @@ func truncateRunes(s string, max int) string {
 // correspondenceHint is optional (ack_then_continue / await_peer_ack_keep_working).
 func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	var parts []string
-	switch amb.SeatMode {
-	case SeatModeTPMProcessAdmin:
-		if studioPackStewardEnabled() {
-			parts = append(parts, "TPM seat: process administration only (POL-AGENT-TPM-INTAKE-FIREWALL-001) — objectify chat reports to TD/BLI; delegate P0s to worker swarms; maintain active_order, shovel-ready columns, align cache; do NOT write code, run tests, or claim peer BLIs")
-		} else if amb.NoActivePlan {
-			parts = append(parts, "operator seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent")
-		} else {
-			parts = append(parts, "operator seat: keep the active priority_plan healthy; claim and complete open BLIs with evidence; do not invent pack orchestration theater")
-		}
-	case SeatModePeerExecution:
-		if amb.NoActivePlan {
-			parts = append(parts, "peer seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent")
-		} else if studioPackStewardEnabled() {
-			parts = append(parts, "peer seat: execute the whats-next priority_plan the system proposes; claim BLIs; prepare-context + orchestrate/subagent scale-up (WFL-SUBAGENT-DISPATCH); hourglass on handoffs")
-		} else {
-			parts = append(parts, "peer seat: execute the whats-next priority_plan; claim BLIs; prepare-context before helpers; land evidence on handoffs")
-		}
+	if seatPart := seatFocusPrompt(amb); seatPart != "" {
+		parts = append(parts, seatPart)
 	}
 	if amb.BranchAhead > 0 {
 		parts = append(parts, fmt.Sprintf(
@@ -942,27 +943,111 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 			amb.BranchAhead,
 		))
 	}
-	if amb.StrategicAlignment != nil {
-		if amb.StrategicAlignment.Available {
-			sa := interactionpolicy.StratplanAmbient{
-				AlignOK:         true,
-				AlignMeasuredAt: amb.StrategicAlignment.MeasuredAt,
-				AlignScore:      amb.StrategicAlignment.AlignmentScore,
-				GoalGaps:        amb.StrategicAlignment.ItemsWithoutGoals,
+	if alignPart := strategicAlignmentFocusPart(amb.StrategicAlignment); alignPart != "" {
+		parts = append(parts, alignPart)
+	}
+	parts = appendKernelHealthFocusParts(parts, amb, correspondenceHint)
+	parts = appendOperationalFocusParts(parts, amb)
+
+	if len(parts) == 0 {
+		if amb.Available && amb.ObjectComplianceOK && amb.DraftPlaneTotal == 0 {
+			if amb.NoActivePlan {
+				return "kernel compliance cache clean + draft plane empty — no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent"
 			}
-			interactionpolicy.FinalizeAlignFreshness(&sa, time.Now().UTC())
-			if sa.AlignFresh {
-				parts = append(parts, fmt.Sprintf(
-					"align score %.1f %s age=%s goal_gaps=%d — do not remint align; if the next grooming priority_plan is already shaped, hourglass the lead in_progress PRI (do not re-get it)",
-					sa.AlignScore, "fresh", sa.AlignAge, sa.GoalGaps,
-				))
-			} else {
-				parts = append(parts, paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("align score %.1f STALE age=%s gaps=%d — persist zqk system align --format json -o .zqk/state/ambient/align-latest.json; trust active_order only after refresh against mission/vision/strat", sa.AlignScore, sa.AlignAge, sa.GoalGaps)))
-			}
-		} else if note := strings.TrimSpace(amb.StrategicAlignment.Note); note != "" {
-			parts = append(parts, note)
+			return "kernel compliance cache clean + draft plane empty — advance active PRI BLIs to terminal with evidence"
+		}
+		return ""
+	}
+	return strings.Join(parts, "; ")
+}
+
+func seatFocusPrompt(amb KernelAmbience) string {
+	switch amb.SeatMode {
+	case SeatModeTPMProcessAdmin:
+		return tpmSeatFocusPrompt(amb)
+	case SeatModePeerExecution:
+		return peerSeatFocusPrompt(amb)
+	default:
+		return ""
+	}
+}
+
+func tpmSeatFocusPrompt(amb KernelAmbience) string {
+	if studioPackStewardEnabled() {
+		return "TPM seat: process administration only (POL-AGENT-TPM-INTAKE-FIREWALL-001) — objectify chat reports to TD/BLI; delegate P0s to worker swarms; maintain active_order, shovel-ready columns, align cache; do NOT write code, run tests, or claim peer BLIs"
+	}
+	if amb.NoActivePlan {
+		return "operator seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent"
+	}
+	return "operator seat: keep the active priority_plan healthy; claim and complete open BLIs with evidence; do not invent pack orchestration theater"
+}
+
+func peerSeatFocusPrompt(amb KernelAmbience) string {
+	if amb.NoActivePlan {
+		return "peer seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent"
+	}
+	if studioPackStewardEnabled() {
+		return "peer seat: execute the whats-next priority_plan the system proposes; claim BLIs; prepare-context + orchestrate/subagent scale-up (WFL-SUBAGENT-DISPATCH); hourglass on handoffs"
+	}
+	return "peer seat: execute the whats-next priority_plan; claim BLIs; prepare-context before helpers; land evidence on handoffs"
+}
+
+func strategicAlignmentFocusPart(align *StrategicAlignmentSnapshot) string {
+	if align == nil {
+		return ""
+	}
+	if align.Available {
+		sa := interactionpolicy.StratplanAmbient{
+			AlignOK:         true,
+			AlignMeasuredAt: align.MeasuredAt,
+			AlignScore:      align.AlignmentScore,
+			GoalGaps:        align.ItemsWithoutGoals,
+		}
+		interactionpolicy.FinalizeAlignFreshness(&sa, time.Now().UTC())
+		if sa.AlignFresh {
+			return fmt.Sprintf(
+				"align score %.1f %s age=%s goal_gaps=%d — do not remint align; if the next grooming priority_plan is already shaped, hourglass the lead in_progress PRI (do not re-get it)",
+				sa.AlignScore, "fresh", sa.AlignAge, sa.GoalGaps,
+			)
+		}
+		return paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("align score %.1f STALE age=%s gaps=%d — persist zqk system align --format json -o .zqk/state/ambient/align-latest.json; trust active_order only after refresh against mission/vision/strat", sa.AlignScore, sa.AlignAge, sa.GoalGaps))
+	}
+	return strings.TrimSpace(align.Note)
+}
+
+func draftPlaneFocusPart(amb KernelAmbience) string {
+	if amb.DraftPlaneTotal >= DraftPlaneStewardWarn {
+		switch amb.SeatMode {
+		case SeatModePeerExecution:
+			return fmt.Sprintf(
+				"draft plane %d (≥%d) — promote/fix sticks; NEVER draft sweep apply (need RBAC %s)",
+				amb.DraftPlaneTotal, DraftPlaneStewardWarn, pkgctx.PermissionDeleteObjectDraftPlane,
+			)
+		default:
+			return fmt.Sprintf(
+				"draft plane %d (≥%d) — classify; promote intentional; sweep apply only with RBAC %s (POL-AGENT-DRAFT-SWEEP-TPM-001)",
+				amb.DraftPlaneTotal, DraftPlaneStewardWarn, pkgctx.PermissionDeleteObjectDraftPlane,
+			)
 		}
 	}
+	if amb.DraftPlaneTotal > 0 {
+		switch amb.SeatMode {
+		case SeatModePeerExecution:
+			return fmt.Sprintf(
+				"draft plane %d — promote intentional drafts; sweep apply forbidden without RBAC %s",
+				amb.DraftPlaneTotal, pkgctx.PermissionDeleteObjectDraftPlane,
+			)
+		default:
+			return fmt.Sprintf(
+				"draft plane %d — classify; promote intentional; sweep apply via RBAC %s (not seat-name strings)",
+				amb.DraftPlaneTotal, pkgctx.PermissionDeleteObjectDraftPlane,
+			)
+		}
+	}
+	return ""
+}
+
+func appendKernelHealthFocusParts(parts []string, amb KernelAmbience, correspondenceHint string) []string {
 	if amb.Available && amb.BlockingIssues > 0 {
 		parts = append(parts, fmt.Sprintf(
 			"%d blocking system-check issues — triage those (false-complete PRIs, dangling refs) before wake/CAP theater",
@@ -972,32 +1057,8 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	if amb.GhostRefCount > 0 {
 		parts = append(parts, paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("heal-dangling required: %d GhostRefs detected — run `zqk system check autofix dangling`", amb.GhostRefCount)))
 	}
-	if amb.DraftPlaneTotal >= DraftPlaneStewardWarn {
-		switch amb.SeatMode {
-		case SeatModePeerExecution:
-			parts = append(parts, fmt.Sprintf(
-				"draft plane %d (≥%d) — promote/fix sticks; NEVER draft sweep apply (need RBAC %s)",
-				amb.DraftPlaneTotal, DraftPlaneStewardWarn, pkgctx.PermissionDeleteObjectDraftPlane,
-			))
-		default:
-			parts = append(parts, fmt.Sprintf(
-				"draft plane %d (≥%d) — classify; promote intentional; sweep apply only with RBAC %s (POL-AGENT-DRAFT-SWEEP-TPM-001)",
-				amb.DraftPlaneTotal, DraftPlaneStewardWarn, pkgctx.PermissionDeleteObjectDraftPlane,
-			))
-		}
-	} else if amb.DraftPlaneTotal > 0 {
-		switch amb.SeatMode {
-		case SeatModePeerExecution:
-			parts = append(parts, fmt.Sprintf(
-				"draft plane %d — promote intentional drafts; sweep apply forbidden without RBAC %s",
-				amb.DraftPlaneTotal, pkgctx.PermissionDeleteObjectDraftPlane,
-			))
-		default:
-			parts = append(parts, fmt.Sprintf(
-				"draft plane %d — classify; promote intentional; sweep apply via RBAC %s (not seat-name strings)",
-				amb.DraftPlaneTotal, pkgctx.PermissionDeleteObjectDraftPlane,
-			))
-		}
+	if draftPart := draftPlaneFocusPart(amb); draftPart != "" {
+		parts = append(parts, draftPart)
 	}
 	if !amb.Available {
 		if amb.CacheStale {
@@ -1025,6 +1086,10 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 		}
 		parts = append(parts, fmt.Sprintf("top issues to triage: %s", strings.Join(clusterStrs, " | ")))
 	}
+	return parts
+}
+
+func appendOperationalFocusParts(parts []string, amb KernelAmbience) []string {
 	if n := len(amb.EmployedWorkflows); n > 0 {
 		ids := make([]string, 0, n)
 		for _, w := range amb.EmployedWorkflows {
@@ -1077,16 +1142,7 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 			"sync_specs_needed: true — run zqk system sync-specs",
 		))
 	}
-	if len(parts) == 0 {
-		if amb.Available && amb.ObjectComplianceOK && amb.DraftPlaneTotal == 0 {
-			if amb.NoActivePlan {
-				return "kernel compliance cache clean + draft plane empty — no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent"
-			}
-			return "kernel compliance cache clean + draft plane empty — advance active PRI BLIs to terminal with evidence"
-		}
-		return ""
-	}
-	return strings.Join(parts, "; ")
+	return parts
 }
 
 // PrependStewardProjection puts the thought projector ahead of ATK/onboarding prompts

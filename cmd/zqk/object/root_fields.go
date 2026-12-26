@@ -8,7 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -96,7 +96,7 @@ func runObjectRootFields(cmd *cobra.Command, args []string) error {
 
 func outputKindsTable(cmd *cobra.Command, kinds []string, lane authcred.DiscoveryLane, allKinds bool) error {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("Kinds (discovery_lane=%s all_kinds=%v):\n", lane, allKinds))
+	fmt.Fprintf(&b, "Kinds (discovery_lane=%s all_kinds=%v):\n", lane, allKinds)
 	b.WriteString(strings.Repeat("-", 40) + "\n")
 	for _, k := range kinds {
 		b.WriteString("  " + k + "\n")

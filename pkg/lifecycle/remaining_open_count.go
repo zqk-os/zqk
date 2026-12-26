@@ -186,7 +186,9 @@ func noteOpenCountableReentered(ctx context.Context, provider storage.ObjectStor
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	_, _ = casIncrementRemainingOpenCount(ctx, provider, secCtx, targetID)
+	if _, err := casIncrementRemainingOpenCount(ctx, provider, secCtx, targetID); err != nil && !errors.Is(err, errRemainingOpenCountUnset) {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // isBacklogItemTerminalStatus resolves the status's lifecycle role rather than a
@@ -233,36 +235,7 @@ func SeedRemainingOpenCountFromMembers(ctx context.Context, provider storage.Obj
 		return ensureRemainingOpenCount(ctx, provider, containerID, n)
 	}
 	if kind == objects.KindMilestone {
-		storageCtx := pkgctx.NewStorageContext()
-		seen := make(map[string]map[string]any)
-		filter1 := storage.ListFilter{
-			Kind: objects.KindBacklogItem,
-			Filters: map[string]any{
-				objects.FieldKeyMilestoneRef: containerID,
-			},
-		}
-		if res1, err := provider.List(ctx, secCtx, storageCtx, filter1); err == nil && res1 != nil {
-			for _, obj := range res1.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				if id != "" {
-					seen[id] = obj
-				}
-			}
-		}
-		filter2 := storage.ListFilter{
-			Kind: objects.KindBacklogItem,
-			Filters: map[string]any{
-				objects.FieldKeyMilestoneRefs: map[string]any{"$has": containerID},
-			},
-		}
-		if res2, err := provider.List(ctx, secCtx, storageCtx, filter2); err == nil && res2 != nil {
-			for _, obj := range res2.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				if id != "" {
-					seen[id] = obj
-				}
-			}
-		}
+		seen := collectBacklogItemsForMilestone(ctx, provider, containerID)
 		n := 0
 		for _, bli := range seen {
 			id, _ := bli[objects.FieldKeyID].(string)
@@ -274,7 +247,7 @@ func SeedRemainingOpenCountFromMembers(ctx context.Context, provider storage.Obj
 		}
 		return ensureRemainingOpenCount(ctx, provider, containerID, n)
 	}
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	result, err := provider.List(ctx, secCtx, storageCtx, storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: containerID},
@@ -313,7 +286,9 @@ func NoteOpenCountableMemberEntered(ctx context.Context, provider storage.Object
 	if _, err := casIncrementRemainingOpenCount(ctx, provider, secCtx, containerID); err == nil {
 		return
 	}
-	_ = SeedRemainingOpenCountFromMembers(ctx, provider, containerID, false)
+	if seedErr := SeedRemainingOpenCountFromMembers(ctx, provider, containerID, false); seedErr != nil {
+		logging.LogSwallowedError(seedErr)
+	}
 }
 
 // EmitTrustedRemainingOpenDrained appends criterion_satisfied without listing members.
@@ -322,18 +297,11 @@ func EmitTrustedRemainingOpenDrained(projectRoot, containerID string) {
 	if projectRoot == emptyValue || containerID == emptyValue {
 		return
 	}
-	wal, err := GetOrCreateLifecycleWAL(projectRoot)
-	if err != nil {
-		return
-	}
 	scope := map[string]string{scopePlanID: containerID}
 	crit := criterionAllBacklogComplete
 	if strings.HasPrefix(containerID, "MIL-") || strings.HasPrefix(containerID, "milestone-") {
 		scope = map[string]string{scopeMilestoneID: containerID}
 		crit = criterionAllBacklogCompleteForMilestone
 	}
-	_ = AppendCriterionSatisfied(wal, crit, scope)
-	if syncErr := wal.Sync(); syncErr != nil {
-		logging.LogSwallowedError(syncErr)
-	}
+	appendAndSyncCriterionSatisfied(projectRoot, crit, scope)
 }

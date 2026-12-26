@@ -137,11 +137,7 @@ func newSealCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			version, err := cmd.Flags().GetString("version")
-			if err != nil {
-				return err
-			}
-			issuer, err := cmd.Flags().GetString("issuer")
+			version, issuer, err := cliapp.SkillSealVersionAndIssuer(cmd)
 			if err != nil {
 				return err
 			}

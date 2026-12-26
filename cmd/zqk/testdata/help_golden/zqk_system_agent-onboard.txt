@@ -2,11 +2,17 @@ Fail-closed first-contact sequence for Vector A (existing IDE/agent hosts) and a
 thin Vector B path (no public agent markers): detect → auth warn → seat →
 prime regenerable vendor directives (+ .zqk/agent_packs) → write
 .zqk/agent-runtime/agent_workspace_sync.json → smoke. Does not expand studio
-ontology into the community seed.
+ontology into the community seed. With --apply, built-in spec synchronization
+can change tracked files under .zqk/cli/specs/, .zqk/specs/, and
+.zqk/process/prompt_templates/. A dry run reports how many built-in spec files
+apply would update. Use --skip-specs-sync to leave those built-in files
+unchanged.
 
 Examples:
-  # Full sync for the current workspace
+  # Preview the onboarding plan for the current workspace
   zqk system agent-onboard
+  # Apply the onboarding plan for the current workspace
+  zqk system agent-onboard --apply
   # Headless / appliance (Vector B)
   zqk system agent-onboard --headless --format json
   # Detect only (JSON)
@@ -18,20 +24,22 @@ Usage:
   zqk system agent-onboard [flags]
 
 Flags:
-      --all-vendors[=true|false]   Write directive files for every known vendor (not only detected)
-      --detect-only[=true|false]   Only scan workspace markers; skip seat/prime/smoke writes
-      --dry-run[=true|false]       Plan stages without seating or writing files
-      --force[=true|false]         Overwrite existing vendor directive files (default skips to avoid clobbering)
-  -f, --format string              Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
-      --headless[=true|false]      Force Vector B path: prime AGENTS.md only (skip IDE rule forests unless --all-vendors)
-  -o, --output string              Write output to file
-  -q, --quiet[=true|false]         Suppress non-essential output
-      --seats string               Comma-separated agent seat names to provision as non-admin per-seat accounts
-      --skip-prime[=true|false]    Skip writing vendor directive files
-      --skip-seat[=true|false]     Skip default seating seed
-      --timeout duration           Timeout for command execution (0 = auto-calculate)
-      --vendors string             Comma-separated vendor ids to prime (cursor,claude_code,cline,…)
-  -v, --verbose[=true|false]       Verbose output
+      --all-vendors[=true|false]       Write directive files for every known vendor (not only detected)
+      --apply[=true|false]             Write onboarding changes. Without --apply, the command only previews the plan
+      --detect-only[=true|false]       Only scan workspace markers; skip seat/prime/smoke writes
+      --dry-run[=true|false]           Plan stages without seating or writing files
+      --force[=true|false]             Overwrite existing vendor directive files (default skips to avoid clobbering)
+  -f, --format string                  Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --headless[=true|false]          Force Vector B path: prime AGENTS.md only (skip IDE rule forests unless --all-vendors)
+  -o, --output string                  Write output to file
+  -q, --quiet[=true|false]             Suppress non-essential output
+      --seats string                   Comma-separated agent seat names to provision as non-admin per-seat accounts
+      --skip-prime[=true|false]        Skip writing vendor directive files
+      --skip-seat[=true|false]         Skip default seating seed. Per-seat accounts from --seats are still provisioned
+      --skip-specs-sync[=true|false]   Skip built-in spec synchronization and built-in policy, prompt template, and scheduler job backfill, so apply leaves tracked built-in files unchanged
+      --timeout duration               Timeout for command execution (0 = auto-calculate)
+      --vendors string                 Comma-separated vendor ids to prime (cursor,claude_code,cline,…)
+  -v, --verbose[=true|false]           Verbose output
 
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

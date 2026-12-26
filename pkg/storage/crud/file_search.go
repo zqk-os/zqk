@@ -15,7 +15,7 @@ import (
 )
 
 // Search performs full-text search across objects (file backend)
-func SearchObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery, listFn func(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, ListFilter) (*QueryResult, error), permFn func(*pkgctx.SecurityContext, string, string) error) (*SearchResult, error) {
+func SearchObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery, listFn func(context.Context, *pkgctx.SecurityContext, *StorageContext, ListFilter) (*QueryResult, error), permFn func(*pkgctx.SecurityContext, string, string) error) (*SearchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func SearchObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, storageC
 // searchKind searches within a specific object kind
 //
 //nolint:gocritic // Internal helper; query passed by value for consistency with interface
-func searchKind(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kind string, query SearchQuery, listFn func(context.Context, *pkgctx.SecurityContext, *pkgctx.StorageContext, ListFilter) (*QueryResult, error)) ([]SearchMatch, error) {
+func searchKind(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, kind string, query SearchQuery, listFn func(context.Context, *pkgctx.SecurityContext, *StorageContext, ListFilter) (*QueryResult, error)) ([]SearchMatch, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -109,6 +109,75 @@ func ParseSearchQueryWrapper(query string) []string {
 	return terms
 }
 
+func resolveSearchFields(obj map[string]any, requested []string) []string {
+	if len(requested) > 0 {
+		return requested
+	}
+	// Search string fields plus kernel object refs (often stored as *_refs lists).
+	fieldsToSearch := make([]string, 0, len(obj))
+	seen := make(map[string]struct{}, len(obj))
+	for key, value := range obj {
+		if str, ok := value.(string); ok && str != "" {
+			fieldsToSearch = append(fieldsToSearch, key)
+			seen[key] = struct{}{}
+			continue
+		}
+		if objects.IsKernelObjectRefField(key) {
+			if _, ok := seen[key]; !ok {
+				fieldsToSearch = append(fieldsToSearch, key)
+				seen[key] = struct{}{}
+			}
+		}
+	}
+	return fieldsToSearch
+}
+
+func extractSearchFieldValue(obj map[string]any, field string) (string, bool) {
+	if objects.IsKernelObjectRefField(field) {
+		val := objects.KernelObjectRefGroupKey(obj, field)
+		return val, val != ""
+	}
+	value, exists := obj[field]
+	if !exists {
+		return "", false
+	}
+	if fieldValue, ok := value.(string); ok {
+		return fieldValue, true
+	}
+	return fmt.Sprintf("%v", value), true
+}
+
+func scoreSearchField(fieldValue string, searchTerms []string, query SearchQuery) (float64, bool, []string) {
+	fieldValueLower := strings.ToLower(fieldValue)
+	fieldScore := 0.0
+	fieldMatched := false
+	var fieldHighlights []string
+
+	for _, term := range searchTerms {
+		matched := false
+		if query.Fuzzy {
+			for _, word := range strings.Fields(fieldValueLower) {
+				if fuzzyMatch(word, term) {
+					matched = true
+					fieldScore += 0.8 // Slightly lower score for fuzzy matches
+					break
+				}
+			}
+		} else if strings.Contains(fieldValueLower, term) {
+			matched = true
+			fieldScore += 1.0
+		}
+
+		if matched {
+			fieldMatched = true
+			if query.Highlight {
+				fieldHighlights = append(fieldHighlights, HighlightMatchWrapper(fieldValue, term))
+			}
+		}
+	}
+	return fieldScore, fieldMatched, fieldHighlights
+}
+
 // searchObject searches within a single object
 func searchObject(obj map[string]any, searchTerms []string, query SearchQuery) *SearchMatch {
 	matchedFields := []string{}
@@ -116,90 +185,21 @@ func searchObject(obj map[string]any, searchTerms []string, query SearchQuery) *
 	totalScore := 0.0
 	fieldCount := 0
 
-	// Determine which fields to search
-	fieldsToSearch := query.Fields
-	if len(fieldsToSearch) == 0 {
-		// Search string fields plus kernel object refs (often stored as *_refs lists).
-		seen := make(map[string]struct{})
-		for key, value := range obj {
-			if str, ok := value.(string); ok && str != "" {
-				fieldsToSearch = append(fieldsToSearch, key)
-				seen[key] = struct{}{}
-			}
-			if objects.IsKernelObjectRefField(key) {
-				if _, ok := seen[key]; ok {
-					continue
-				}
-				fieldsToSearch = append(fieldsToSearch, key)
-				seen[key] = struct{}{}
-			}
+	for _, field := range resolveSearchFields(obj, query.Fields) {
+		fieldValue, ok := extractSearchFieldValue(obj, field)
+		if !ok {
+			continue
 		}
-	}
-
-	// Search each field
-	for _, field := range fieldsToSearch {
-		var fieldValue string
-		if objects.IsKernelObjectRefField(field) {
-			fieldValue = objects.KernelObjectRefGroupKey(obj, field)
-			if fieldValue == "" {
-				continue
-			}
-		} else {
-			value, exists := obj[field]
-			if !exists {
-				continue
-			}
-
-			var ok bool
-			fieldValue, ok = value.(string)
-			if !ok {
-				// Convert to string for searching
-				fieldValue = fmt.Sprintf("%v", value)
-			}
+		fieldScore, fieldMatched, fieldHighlights := scoreSearchField(fieldValue, searchTerms, query)
+		if !fieldMatched {
+			continue
 		}
-
-		fieldValueLower := strings.ToLower(fieldValue)
-		fieldScore := 0.0
-		fieldMatched := false
-		var fieldHighlights []string
-
-		// Check each search term
-		for _, term := range searchTerms {
-			matched := false
-			if query.Fuzzy {
-				// Fuzzy matching: check if term is similar to any word in field
-				words := strings.Fields(fieldValueLower)
-				for _, word := range words {
-					if fuzzyMatch(word, term) {
-						matched = true
-						fieldScore += 0.8 // Slightly lower score for fuzzy matches
-						break
-					}
-				}
-			} else if strings.Contains(fieldValueLower, term) {
-				// Exact match
-				matched = true
-				fieldScore += 1.0
-			}
-
-			if matched {
-				fieldMatched = true
-				// Generate highlight if requested
-				if query.Highlight {
-					highlight := HighlightMatchWrapper(fieldValue, term)
-					fieldHighlights = append(fieldHighlights, highlight)
-				}
-			}
+		matchedFields = append(matchedFields, field)
+		if query.Highlight && len(fieldHighlights) > 0 {
+			highlights[field] = fieldHighlights
 		}
-
-		if fieldMatched {
-			matchedFields = append(matchedFields, field)
-			if query.Highlight && len(fieldHighlights) > 0 {
-				highlights[field] = fieldHighlights
-			}
-			totalScore += fieldScore
-			fieldCount++
-		}
+		totalScore += fieldScore
+		fieldCount++
 	}
 
 	if len(matchedFields) == 0 {

@@ -5,7 +5,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"regexp"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -81,6 +83,7 @@ func (e *GoASTExtractor) Extract(filePath string, data []byte, opts SearchOption
 	fileNode, err := parser.ParseFile(fset, filePath, data, parser.ParseComments)
 	if err != nil {
 		// Non-fatal parse errors (e.g. template go files or partial syntax)
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 
@@ -90,152 +93,144 @@ func (e *GoASTExtractor) Extract(filePath string, data []byte, opts SearchOption
 	}
 
 	lines := bytes.Split(data, []byte("\n"))
-	numLines := len(lines)
-
 	var matches []Match
-
-	matchName := func(name string) bool {
-		return matchASTName(opts.Query, name, queryRegex, opts.CaseInsensitive)
-	}
-
-	matchKind := func(kind string) bool {
-		return matchASTKind(opts.ASTKind, kind)
-	}
-
-	matchReceiver := func(recv string) bool {
-		return matchASTReceiver(opts.ASTReceiver, recv, opts.CaseInsensitive)
-	}
 
 	for _, decl := range fileNode.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			recv := receiverTypeName(d.Recv)
-			kind := "func"
-			if recv != "" {
-				kind = "method"
+			if m, ok := extractGoFuncDecl(fset, filePath, lines, d, opts, queryRegex); ok {
+				matches = append(matches, m)
 			}
-
-			if !matchKind(kind) {
-				continue
-			}
-			if opts.ASTReceiver != "" && (recv == "" || !matchReceiver(recv)) {
-				continue
-			}
-			if !matchName(d.Name.Name) {
-				continue
-			}
-
-			startPos := fset.Position(d.Pos())
-			endPos := fset.Position(d.End())
-
-			lineIdx := startPos.Line - 1
-			lineContent := ""
-			if lineIdx >= 0 && lineIdx < numLines {
-				lineContent = string(lines[lineIdx])
-			}
-
-			before, after := collectASTContext(lines, lineIdx, opts.ContextLines)
-
-			matches = append(matches, Match{
-				File:          filePath,
-				Line:          startPos.Line,
-				Column:        startPos.Column,
-				EndLine:       endPos.Line,
-				LineContent:   lineContent,
-				ContextBefore: before,
-				ContextAfter:  after,
-				SymbolKind:    kind,
-				SymbolName:    d.Name.Name,
-				Receiver:      recv,
-			})
-
 		case *ast.GenDecl:
 			if opts.ASTReceiver != "" {
 				continue
 			}
-			switch d.Tok {
-			case token.TYPE:
-				for _, spec := range d.Specs {
-					ts, ok := spec.(*ast.TypeSpec)
-					if !ok {
-						continue
-					}
-					kind := "type"
-					switch ts.Type.(type) {
-					case *ast.StructType:
-						kind = "struct"
-					case *ast.InterfaceType:
-						kind = "interface"
-					}
-
-					if !matchKind(kind) {
-						continue
-					}
-					if !matchName(ts.Name.Name) {
-						continue
-					}
-
-					startPos := fset.Position(ts.Pos())
-					endPos := fset.Position(ts.End())
-					lineIdx := startPos.Line - 1
-					lineContent := ""
-					if lineIdx >= 0 && lineIdx < numLines {
-						lineContent = string(lines[lineIdx])
-					}
-
-					matches = append(matches, Match{
-						File:        filePath,
-						Line:        startPos.Line,
-						Column:      startPos.Column,
-						EndLine:     endPos.Line,
-						LineContent: lineContent,
-						SymbolKind:  kind,
-						SymbolName:  ts.Name.Name,
-					})
-				}
-
-			case token.VAR, token.CONST:
-				kind := "var"
-				if d.Tok == token.CONST {
-					kind = "const"
-				}
-				if !matchKind(kind) {
-					continue
-				}
-
-				for _, spec := range d.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					for _, nameIdent := range vs.Names {
-						if !matchName(nameIdent.Name) {
-							continue
-						}
-
-						startPos := fset.Position(nameIdent.Pos())
-						endPos := fset.Position(vs.End())
-						lineIdx := startPos.Line - 1
-						lineContent := ""
-						if lineIdx >= 0 && lineIdx < numLines {
-							lineContent = string(lines[lineIdx])
-						}
-
-						matches = append(matches, Match{
-							File:        filePath,
-							Line:        startPos.Line,
-							Column:      startPos.Column,
-							EndLine:     endPos.Line,
-							LineContent: lineContent,
-							SymbolKind:  kind,
-							SymbolName:  nameIdent.Name,
-						})
-					}
-				}
-			}
+			matches = append(matches, extractGoGenDecl(fset, filePath, lines, d, opts, queryRegex)...)
 		}
 	}
 
 	sortMatchesDeterministically(matches)
 	return matches, nil
+}
+
+func astLineAt(lines [][]byte, line int) string {
+	lineIdx := line - 1
+	if lineIdx >= 0 && lineIdx < len(lines) {
+		return string(lines[lineIdx])
+	}
+	return ""
+}
+
+func extractGoFuncDecl(fset *token.FileSet, filePath string, lines [][]byte, d *ast.FuncDecl, opts SearchOptions, queryRegex *regexp.Regexp) (Match, bool) {
+	recv := receiverTypeName(d.Recv)
+	kind := "func"
+	if recv != "" {
+		kind = "method"
+	}
+
+	if !matchASTKind(opts.ASTKind, kind) {
+		return Match{}, false
+	}
+	if opts.ASTReceiver != "" && (recv == "" || !matchASTReceiver(opts.ASTReceiver, recv, opts.CaseInsensitive)) {
+		return Match{}, false
+	}
+	if !matchASTName(opts.Query, d.Name.Name, queryRegex, opts.CaseInsensitive) {
+		return Match{}, false
+	}
+
+	startPos := fset.Position(d.Pos())
+	endPos := fset.Position(d.End())
+	lineIdx := startPos.Line - 1
+	before, after := collectASTContext(lines, lineIdx, opts.ContextLines)
+
+	return Match{
+		File:          filePath,
+		Line:          startPos.Line,
+		Column:        startPos.Column,
+		EndLine:       endPos.Line,
+		LineContent:   astLineAt(lines, startPos.Line),
+		ContextBefore: before,
+		ContextAfter:  after,
+		SymbolKind:    kind,
+		SymbolName:    d.Name.Name,
+		Receiver:      recv,
+	}, true
+}
+
+func extractGoGenDecl(fset *token.FileSet, filePath string, lines [][]byte, d *ast.GenDecl, opts SearchOptions, queryRegex *regexp.Regexp) []Match {
+	switch d.Tok {
+	case token.TYPE:
+		return extractGoTypeDecls(fset, filePath, lines, d, opts, queryRegex)
+	case token.VAR, token.CONST:
+		return extractGoValueDecls(fset, filePath, lines, d, opts, queryRegex)
+	default:
+		return nil
+	}
+}
+
+func extractGoTypeDecls(fset *token.FileSet, filePath string, lines [][]byte, d *ast.GenDecl, opts SearchOptions, queryRegex *regexp.Regexp) []Match {
+	var matches []Match
+	for _, spec := range d.Specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		kind := "type"
+		switch ts.Type.(type) {
+		case *ast.StructType:
+			kind = "struct"
+		case *ast.InterfaceType:
+			kind = "interface"
+		}
+		if !matchASTKind(opts.ASTKind, kind) || !matchASTName(opts.Query, ts.Name.Name, queryRegex, opts.CaseInsensitive) {
+			continue
+		}
+		startPos := fset.Position(ts.Pos())
+		endPos := fset.Position(ts.End())
+		matches = append(matches, Match{
+			File:        filePath,
+			Line:        startPos.Line,
+			Column:      startPos.Column,
+			EndLine:     endPos.Line,
+			LineContent: astLineAt(lines, startPos.Line),
+			SymbolKind:  kind,
+			SymbolName:  ts.Name.Name,
+		})
+	}
+	return matches
+}
+
+func extractGoValueDecls(fset *token.FileSet, filePath string, lines [][]byte, d *ast.GenDecl, opts SearchOptions, queryRegex *regexp.Regexp) []Match {
+	kind := "var"
+	if d.Tok == token.CONST {
+		kind = "const"
+	}
+	if !matchASTKind(opts.ASTKind, kind) {
+		return nil
+	}
+
+	var matches []Match
+	for _, spec := range d.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for _, nameIdent := range vs.Names {
+			if !matchASTName(opts.Query, nameIdent.Name, queryRegex, opts.CaseInsensitive) {
+				continue
+			}
+			startPos := fset.Position(nameIdent.Pos())
+			endPos := fset.Position(vs.End())
+			matches = append(matches, Match{
+				File:        filePath,
+				Line:        startPos.Line,
+				Column:      startPos.Column,
+				EndLine:     endPos.Line,
+				LineContent: astLineAt(lines, startPos.Line),
+				SymbolKind:  kind,
+				SymbolName:  nameIdent.Name,
+			})
+		}
+	}
+	return matches
 }

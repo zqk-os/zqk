@@ -3,7 +3,7 @@ package semantic
 
 import (
 	"context"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"testing"
 
@@ -21,10 +21,10 @@ func TestExtraScannersAssessorImportInfer(t *testing.T) {
 
 	mustWrite := func(rel, body string) {
 		p := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(p), paths.DirPerm755); err != nil {
+		if err := fileutil.MkdirAll(filepath.Dir(p), paths.DirPerm755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), paths.FilePerm644); err != nil {
+		if err := fileutil.WriteFile(p, []byte(body), paths.FilePerm644); err != nil {
 			t.Fatal(err)
 		}
 	}

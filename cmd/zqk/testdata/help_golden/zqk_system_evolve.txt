@@ -5,5 +5,14 @@ ontology evolution cycles.
 Usage:
   zqk system evolve [flags]
 
+Flags:
+      --autonomous[=true|false]     Trigger autonomous skill recombination after healing cycle
+      --brand-only[=true|false]     Scan only legacy branding drift candidates
+      --dry-run[=true|false]        Preview evolution candidates without dispatching agents
+      --limit int                   Maximum number of evolution candidates to process (default 3)
+      --max-complexity int          Cyclomatic complexity threshold for AST candidates (default 15)
+      --output-path string          Custom directory for evolution handoff prompts
+      --systems-only[=true|false]   Scan only system and ontology drift candidates
+
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

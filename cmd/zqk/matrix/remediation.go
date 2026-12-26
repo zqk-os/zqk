@@ -11,9 +11,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // ZQKRemediationHook implements matrix.RemediationHook by minting ZQK Knowledge Kernel objects
@@ -44,12 +46,12 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	// Resolve zqk executable
+	// Resolve zqk executable; never re-exec a Go *.test binary as zqk.
 	exe := filepath.Join(h.repoRoot, "bin", "zqk")
 	if _, err := fileutil.Stat(exe); err != nil {
 		var execErr error
 		exe, execErr = fileutil.Executable()
-		if execErr != nil || exe == "" {
+		if execErr != nil || exe == "" || zqkenv.IsTestBinaryPath(exe) {
 			exe = "zqk"
 		}
 	}
@@ -57,10 +59,10 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 	// 1. Build Technical Debt Payload
 	findingsMd := strings.Builder{}
 	for _, fail := range failures {
-		findingsMd.WriteString(fmt.Sprintf("- %s\n", fail))
+		fmt.Fprintf(&findingsMd, "- %s\n", fail)
 	}
 	for _, f := range sc.Findings {
-		findingsMd.WriteString(fmt.Sprintf("- Line %d: [%s] %s (%s)\n", f.Line, f.Severity, f.Message, f.RuleID))
+		fmt.Fprintf(&findingsMd, "- Line %d: [%s] %s (%s)\n", f.Line, f.Severity, f.Message, f.RuleID)
 	}
 
 	tdeTitle := fmt.Sprintf("Remediate %s policy violations in %s", dimCode, sc.FilePath)
@@ -91,28 +93,11 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 	if err := fileutil.MkdirAll(tmpDir, paths.DirPerm755); err != nil {
 		return nil, fmt.Errorf("failed to ensure temp yaml directory: %w", err)
 	}
-	tmpTdeFile, err := fileutil.CreateTemp(tmpDir, "tmp-tde-*.yaml")
+
+	tdeID, err := h.createRemediationObject(execCtx, exe, tmpDir, "technical_debt", "tde", tdeYamlBytes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create temp tde yaml: %w", err)
+		return nil, err
 	}
-	tmpTdePath := tmpTdeFile.Name()
-	_ = tmpTdeFile.Close()
-	if err := fileutil.WriteSecureFile(tmpTdePath, tdeYamlBytes); err != nil {
-		_ = fileutil.Remove(tmpTdePath)
-		return nil, fmt.Errorf("failed to write temp tde yaml: %w", err)
-	}
-	defer func() { _ = fileutil.Remove(tmpTdePath) }()
-
-	tdeCmd := exec.CommandContext(execCtx, exe, "object", "create", "technical_debt", "--file", tmpTdePath, "--promote")
-	tdeCmd.Dir = h.repoRoot
-	var tdeOut, tdeErr bytes.Buffer
-	tdeCmd.Stdout = &tdeOut
-	tdeCmd.Stderr = &tdeErr
-	if err := tdeCmd.Run(); err != nil {
-		return nil, fmt.Errorf("failed to create technical_debt: %w, out: %s, err: %s", err, tdeOut.String(), tdeErr.String())
-	}
-
-	tdeID := extractObjectIDFromOutput(tdeOut.String())
 
 	// 2. Build Backlog Item Payload
 	bliTitle := fmt.Sprintf("[Fixer] Remediate %s violations in %s", dimCode, sc.FilePath)
@@ -123,28 +108,10 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 		return nil, fmt.Errorf("failed to marshal backlog_item yaml: %w", err)
 	}
 
-	tmpBliFile, err := fileutil.CreateTemp(tmpDir, "tmp-bli-*.yaml")
+	bliID, err := h.createRemediationObject(execCtx, exe, tmpDir, "backlog_item", "bli", bliYamlBytes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create temp bli yaml: %w", err)
+		return nil, err
 	}
-	tmpBliPath := tmpBliFile.Name()
-	_ = tmpBliFile.Close()
-	if err := fileutil.WriteSecureFile(tmpBliPath, bliYamlBytes); err != nil {
-		_ = fileutil.Remove(tmpBliPath)
-		return nil, fmt.Errorf("failed to write temp bli yaml: %w", err)
-	}
-	defer func() { _ = fileutil.Remove(tmpBliPath) }()
-
-	bliCmd := exec.CommandContext(execCtx, exe, "object", "create", "backlog_item", "--file", tmpBliPath, "--promote")
-	bliCmd.Dir = h.repoRoot
-	var bliOut, bliErr bytes.Buffer
-	bliCmd.Stdout = &bliOut
-	bliCmd.Stderr = &bliErr
-	if err := bliCmd.Run(); err != nil {
-		return nil, fmt.Errorf("failed to create backlog_item: %w, out: %s, err: %s", err, bliOut.String(), bliErr.String())
-	}
-
-	bliID := extractObjectIDFromOutput(bliOut.String())
 
 	return &matrix.RemediationBlock{
 		TechnicalDebtID: tdeID,
@@ -153,6 +120,36 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
 		MintedAt:        time.Now().UTC(),
 		Status:          "pending",
 	}, nil
+}
+
+func (h *ZQKRemediationHook) createRemediationObject(execCtx context.Context, exe, tmpDir, kind, shortLabel string, payload []byte) (string, error) {
+	tmpFile, err := fileutil.CreateTemp(tmpDir, "tmp-"+shortLabel+"-*.yaml")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp %s yaml: %w", shortLabel, err)
+	}
+	tmpPath := tmpFile.Name()
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		logging.LogSwallowedError(closeErr)
+	}
+	defer func() {
+		if rmErr := fileutil.Remove(tmpPath); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
+	}()
+	if err := fileutil.WriteSecureFile(tmpPath, payload); err != nil {
+		return "", fmt.Errorf("failed to write temp %s yaml: %w", shortLabel, err)
+	}
+
+	objCmd := exec.CommandContext(execCtx, exe, "object", "create", kind, "--file", tmpPath, "--promote")
+	objCmd.Dir = h.repoRoot
+	var outBuf, errBuf bytes.Buffer
+	objCmd.Stdout = &outBuf
+	objCmd.Stderr = &errBuf
+	if err := objCmd.Run(); err != nil {
+		return "", fmt.Errorf("failed to create %s: %w, out: %s, err: %s", kind, err, outBuf.String(), errBuf.String())
+	}
+
+	return extractObjectIDFromOutput(outBuf.String()), nil
 }
 
 func marshalRemediationTDE(title, desc, targetDate, filePath, dimCode string) ([]byte, error) {

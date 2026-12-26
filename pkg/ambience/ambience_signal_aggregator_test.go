@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -80,8 +81,10 @@ func TestSignalAggregator_EmptyTickerFlush(t *testing.T) {
 		t.Fatalf("failed to start aggregator: %v", err)
 	}
 
-	// Let ticker tick at least twice while s.events is empty
-	time.Sleep(35 * time.Millisecond)
+	// Wait deterministically for the ticker to tick at least twice while s.events is empty
+	require.Eventually(t, func() bool {
+		return agg.emptyTicks.Load() >= 2
+	}, 2*time.Second, 5*time.Millisecond, "expected aggregator ticker to fire at least twice while empty")
 
 	if err := agg.Stop(); err != nil {
 		t.Fatalf("failed to stop aggregator: %v", err)

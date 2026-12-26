@@ -15,9 +15,11 @@ var traySchemaJSON []byte
 const traySchemaURL = "https://zqk.dev/schemas/tray_config.schema.json"
 
 var (
-	traySchemaOnce sync.Once
-	traySchema     *jsonschema.Schema
-	traySchemaErr  error
+	traySchemaOnce    sync.Once
+	traySchema        *jsonschema.Schema
+	traySchemaErr     error
+	trayMarshalJSON   = json.Marshal
+	trayUnmarshalJSON = json.Unmarshal
 )
 
 func compiledTraySchema() (*jsonschema.Schema, error) {
@@ -38,12 +40,12 @@ func validateTrayConfig(cfg *Config) error {
 		return errfmt.Newf("compile tray JSON Schema").Wrap(err)
 	}
 	// Round-trip through JSON so numeric and field names match schema expectations.
-	b, err := json.Marshal(cfg)
+	b, err := trayMarshalJSON(cfg)
 	if err != nil {
 		return errfmt.Newf("tray config json encode").Wrap(err)
 	}
 	var doc any
-	if err := json.Unmarshal(b, &doc); err != nil {
+	if err := trayUnmarshalJSON(b, &doc); err != nil {
 		return errfmt.Newf("tray config json decode").Wrap(err)
 	}
 	if err := schema.Validate(doc); err != nil {

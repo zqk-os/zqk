@@ -2,6 +2,7 @@ package testrunner_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,13 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/policyinterrupt"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/testrunner"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 // GH-1003 / BLI-1793942683855970000-dbc844d5: Test Case Runner De-Duplication & Batch Criteria Execution
@@ -281,5 +285,141 @@ func assertCriteriaState(t *testing.T, sp storage.ObjectStorageProvider, critIDs
 		if cObj[objects.FieldKeyStatus] != expectedStatus {
 			t.Errorf("expected %s to have status %s, got %v", cid, expectedStatus, cObj[objects.FieldKeyStatus])
 		}
+	}
+}
+
+func readTestRunnerAckRecords(t *testing.T, projectRoot string) []policyinterrupt.AckRecord {
+	t.Helper()
+	ackPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir, "policy_interrupt_acks.wal")
+	var records []policyinterrupt.AckRecord
+	if _, err := fileutil.Stat(ackPath); fileutil.IsNotExist(err) {
+		return records
+	}
+	err := policyinterrupt.ReplayFrom[policyinterrupt.AckRecord](ackPath, 0, func(line []byte) (*policyinterrupt.AckRecord, error) {
+		var rec policyinterrupt.AckRecord
+		if uErr := json.Unmarshal(line, &rec); uErr != nil {
+			return nil, uErr
+		}
+		return &rec, nil
+	}, func(rec *policyinterrupt.AckRecord) error {
+		records = append(records, *rec)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("replay ack WAL: %v", err)
+	}
+	return records
+}
+
+func seedAutoAckCriterionAndTestCase(
+	t *testing.T,
+	sp storage.ObjectStorageProvider,
+	goalID, reqID, tcID, critID, cmdStr string,
+) {
+	t.Helper()
+	ctx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	for _, obj := range []map[string]any{
+		{
+			objects.FieldKeyID:          critID,
+			objects.FieldKeyKind:        objects.KindCriteria,
+			objects.FieldKeyTitle:       critID + " Title",
+			objects.FieldKeyDescription: critID + " Description",
+			objects.FieldKeyCategory:    "functional",
+			objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
+		},
+		{
+			objects.FieldKeyID:           reqID,
+			objects.FieldKeyKind:         objects.KindRequirement,
+			objects.FieldKeyTitle:        reqID + " Title",
+			objects.FieldKeyDescription:  reqID + " Description",
+			objects.FieldKeyStatus:       objects.ObjectStatusActive,
+			objects.FieldKeyGoalRefs:     []string{goalID},
+			objects.FieldKeyCriteriaRefs: []string{critID},
+		},
+		{
+			objects.FieldKeyID:                 tcID,
+			objects.FieldKeyKind:               objects.KindTestCase,
+			objects.FieldKeyTitle:              tcID + " Title",
+			objects.FieldKeyDescription:        tcID + " Description",
+			objects.FieldKeyStatus:             objects.ObjectStatusActive,
+			objects.FieldKeyRequirementRefs:    []string{reqID},
+			objects.FieldKeyCriteriaRefs:       []string{critID},
+			objects.FieldKeyVerificationSuites: []string{critID + ": " + cmdStr},
+		},
+	} {
+		if err := sp.Create(ctx, secCtx, obj); err != nil {
+			t.Fatalf("create %v: %v", obj[objects.FieldKeyID], err)
+		}
+	}
+}
+
+func TestQADisparityAutoAck_CriteriaTestRunner(t *testing.T) {
+	const policyProfile = "policy"
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		SeedSchemaPlane: true,
+	})
+	ctx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	const goalID = "GOAL-AA-1"
+	if err := proj.FileStorage.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:          goalID,
+		objects.FieldKeyKind:        objects.KindGoal,
+		objects.FieldKeyTitle:       goalID + " Title",
+		objects.FieldKeyDescription: goalID + " Description",
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+	}); err != nil {
+		t.Fatalf("create goal: %v", err)
+	}
+
+	const (
+		critNoInt = "CRIT-AUTOACK-NOINT-001"
+		critFail  = "CRIT-AUTOACK-FAIL-001"
+		critPass  = "CRIT-AUTOACK-PASS-001"
+	)
+	seedAutoAckCriterionAndTestCase(t, proj.FileStorage, goalID, "REQ-AA-NOINT", "TST-AA-NOINT", critNoInt, "true")
+	seedAutoAckCriterionAndTestCase(t, proj.FileStorage, goalID, "REQ-AA-FAIL", "TST-AA-FAIL", critFail, "false")
+	seedAutoAckCriterionAndTestCase(t, proj.FileStorage, goalID, "REQ-AA-PASS", "TST-AA-PASS", critPass, "true")
+
+	// 1. Idempotency: passing criteria with no pending interrupt writes zero spurious acks.
+	resNoInt, err := testrunner.RunTestCase(context.Background(), proj.FileStorage, proj.Root, "TST-AA-NOINT", testrunner.RunOptions{})
+	if err != nil || resNoInt.Status != "passed" {
+		t.Fatalf("no-interrupt RunTestCase: res=%+v err=%v", resNoInt, err)
+	}
+	if acks := readTestRunnerAckRecords(t, proj.Root); len(acks) != 0 {
+		t.Fatalf("expected 0 spurious acks when no interrupt existed, got %d", len(acks))
+	}
+
+	// 2. Negative boundary: failing criteria test never auto-acks pending qa-disparity interrupt.
+	emitter := qa.NewInterruptEmitter(proj.Root)
+	if err := emitter.EmitDisparityInterrupt(context.Background(), critFail, "missing test proof"); err != nil {
+		t.Fatalf("emit fail disparity: %v", err)
+	}
+	resFail, err := testrunner.RunTestCase(context.Background(), proj.FileStorage, proj.Root, "TST-AA-FAIL", testrunner.RunOptions{})
+	if err != nil || resFail.Status != "failed" || resFail.FailedCriteria != 1 {
+		t.Fatalf("failing RunTestCase: res=%+v err=%v", resFail, err)
+	}
+	if pending, pErr := policyinterrupt.HasPendingCriticalInterrupt(proj.Root, policyProfile, qa.DisparityDedupeKey(critFail)); pErr != nil || !pending {
+		t.Fatalf("failing test must preserve pending qa-disparity-%s, pending=%v err=%v", critFail, pending, pErr)
+	}
+
+	// 3. Operational proof: passing criteria test auto-acks ONLY its pending qa-disparity interrupt.
+	if err := emitter.EmitDisparityInterrupt(context.Background(), critPass, "missing test proof"); err != nil {
+		t.Fatalf("emit pass disparity: %v", err)
+	}
+	resPass, err := testrunner.RunTestCase(context.Background(), proj.FileStorage, proj.Root, "TST-AA-PASS", testrunner.RunOptions{})
+	if err != nil || resPass.Status != "passed" || resPass.PassedCriteria != 1 {
+		t.Fatalf("passing RunTestCase: res=%+v err=%v", resPass, err)
+	}
+	assertCriteriaState(t, proj.FileStorage, []string{critPass}, objects.ObjectStatusComplete)
+	if pending, pErr := policyinterrupt.HasPendingCriticalInterrupt(proj.Root, policyProfile, qa.DisparityDedupeKey(critPass)); pErr != nil || pending {
+		t.Fatalf("passing test must clear pending qa-disparity-%s, pending=%v err=%v", critPass, pending, pErr)
+	}
+	if pending, pErr := policyinterrupt.HasPendingCriticalInterrupt(proj.Root, policyProfile, qa.DisparityDedupeKey(critFail)); pErr != nil || !pending {
+		t.Fatalf("passing test for %s must not clear unrelated pending %s", critPass, critFail)
+	}
+	acks := readTestRunnerAckRecords(t, proj.Root)
+	if len(acks) != 1 || acks[0].SteeringAction != "auto-resolved on verified proof" {
+		t.Fatalf("expected 1 verified auto-ack record, got: %+v", acks)
 	}
 }

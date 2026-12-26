@@ -72,7 +72,7 @@ func emitSchedulerHealthMetricViaCoordinator(
 	ctx = createContextWithLoggingProfile(ctx, profile)
 
 	// Create routers directly (we call them synchronously, not via coordinator.Emit which spawns goroutines)
-	auditRouter := coordination.NewStorageAuditRouter(projectRoot, storageProvider)
+	auditRouter := coordination.StorageAuditRouterForProject(projectRoot, storageProvider)
 	loggingRouter := &coordination.DefaultLoggingRouter{}
 	// Operational events are for CLI subscribers; scheduler background operations don't need them
 
@@ -237,7 +237,7 @@ func emitPoolCreationDeclinedViaCoordinator(
 		SLog(logger).Debug("Failed to emit pool creation declined event to logging router").WithError(err).Log()
 	}
 	if projectRoot != emptyValue && projectRoot != "." && storageProvider != nil {
-		auditRouter := coordination.NewStorageAuditRouter(projectRoot, storageProvider)
+		auditRouter := coordination.StorageAuditRouterForProject(projectRoot, storageProvider)
 		if err := auditRouter.Emit(ctx, eventCtx); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			SLog(logger).Debug("Failed to emit pool creation declined event to audit router").WithError(err).Log()

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -103,168 +105,139 @@ type TSDBChunkStats struct {
 	SeriesNames []string `json:"series_names"`
 }
 
-// ReadTSDBTelemetry reads and computes full time-series telemetry from disk.
-func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int) *TSDBTelemetry {
-	telem := &TSDBTelemetry{
-		Measurements: []string{},
-		JobSummaries: []TSDBJobSummary{},
-		RecentPoints: []TSDBPointView{},
+type tsdbJobAgg struct {
+	jobID        string
+	jobType      string
+	executions   int
+	successes    int
+	failures     int
+	durations    []float64
+	lastRunAt    time.Time
+	lastDuration float64
+}
+
+func readTSDBAuxStats(projectRoot string, telem *TSDBTelemetry) {
+	readChunkMetrics(projectRoot, telem)
+	readHygieneStats(projectRoot, telem)
+	readCommandMetricsStats(projectRoot, telem)
+	readObjectVolumeStats(projectRoot, telem)
+	readStreamVolumeStats(projectRoot, telem)
+}
+
+func processTSDBLine(
+	line string,
+	cutoff time.Time,
+	telem *TSDBTelemetry,
+	measurementSet map[string]bool,
+	jobs map[string]*tsdbJobAgg,
+	allRecentPoints *[]TSDBPointView,
+) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
 	}
 
-	if projectRoot == "" {
-		return telem
+	decoded, dErr := base64.StdEncoding.DecodeString(line)
+	if dErr != nil {
+		return
 	}
 
-	tsdbDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, "tsdb")
-	files, err := fileutil.ReadDir(tsdbDir)
-	if err != nil || len(files) == 0 {
-		readChunkMetrics(projectRoot, telem)
-		readHygieneStats(projectRoot, telem)
-		readCommandMetricsStats(projectRoot, telem)
-		readObjectVolumeStats(projectRoot, telem)
-		readStreamVolumeStats(projectRoot, telem)
-		return telem
+	// Format: Measurement|Tags(JSON)|Timestamp(nano)|Fields(JSON)
+	parts := strings.SplitN(string(decoded), "|", 4)
+	if len(parts) < 4 {
+		return
 	}
 
-	var now = time.Now().UTC()
-	var cutoff time.Time
-	if since > 0 {
-		cutoff = now.Add(-since)
+	telem.TotalPoints++
+	meas := parts[0]
+	measurementSet[meas] = true
+
+	tsNano, parseErr := strconv.ParseInt(parts[2], 10, 64)
+	if parseErr != nil {
+		logging.LogSwallowedError(parseErr)
+	}
+	ptTime := time.Unix(0, tsNano).UTC()
+
+	if !cutoff.IsZero() && ptTime.Before(cutoff) {
+		return
 	}
 
-	measurementSet := make(map[string]bool)
-
-	type jobAgg struct {
-		jobID        string
-		jobType      string
-		executions   int
-		successes    int
-		failures     int
-		durations    []float64
-		lastRunAt    time.Time
-		lastDuration float64
+	var tags map[string]string
+	if tagErr := json.Unmarshal([]byte(parts[1]), &tags); tagErr != nil {
+		logging.LogSwallowedError(tagErr)
 	}
-	jobs := make(map[string]*jobAgg)
-	var allRecentPoints []TSDBPointView
 
-	for _, f := range files {
-		if f.IsDir() || !strings.HasPrefix(f.Name(), "metrics-") || !strings.HasSuffix(f.Name(), ".tsdb") {
-			continue
+	var fields map[string]any
+	if fieldErr := json.Unmarshal([]byte(parts[3]), &fields); fieldErr != nil {
+		logging.LogSwallowedError(fieldErr)
+	}
+
+	if meas == "scheduler_job_execution" {
+		recordTSDBJobExecution(ptTime, tags, fields, jobs)
+	}
+
+	sum := meas
+	if jID, ok := tags["job_id"]; ok {
+		durStr := ""
+		if d, ok := fields["duration_seconds"].(float64); ok {
+			durStr = fmt.Sprintf(" duration=%.2fs", d)
 		}
-		telem.TotalFiles++
-		p := filepath.Join(tsdbDir, f.Name())
-		content, rErr := fileutil.ReadFile(p)
-		if rErr != nil {
-			continue
+		sum = fmt.Sprintf("%s | %s%s", meas, jID, durStr)
+	}
+	*allRecentPoints = append(*allRecentPoints, TSDBPointView{
+		Timestamp:   ptTime,
+		Measurement: meas,
+		Tags:        tags,
+		Fields:      fields,
+		Summary:     sum,
+	})
+}
+
+func recordTSDBJobExecution(ptTime time.Time, tags map[string]string, fields map[string]any, jobs map[string]*tsdbJobAgg) {
+	jID := tags["job_id"]
+	if jID == "" {
+		jID = "unknown_job"
+	}
+	jType := tags["job_type"]
+
+	durSec := 0.0
+	if v, ok := fields["duration_seconds"]; ok {
+		if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 {
+			durSec = n
 		}
-		telem.DiskSizeBytes += int64(len(content))
+	}
+	durMs := durSec * 1000.0
 
-		lines := strings.Split(string(content), "\n")
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-
-			decoded, dErr := base64.StdEncoding.DecodeString(line)
-			if dErr != nil {
-				continue
-			}
-
-			// Format: Measurement|Tags(JSON)|Timestamp(nano)|Fields(JSON)
-			str := string(decoded)
-			parts := strings.SplitN(str, "|", 4)
-			if len(parts) < 4 {
-				continue
-			}
-
-			telem.TotalPoints++
-			meas := parts[0]
-			measurementSet[meas] = true
-
-			tsNano, _ := strconv.ParseInt(parts[2], 10, 64)
-			ptTime := time.Unix(0, tsNano).UTC()
-
-			if !cutoff.IsZero() && ptTime.Before(cutoff) {
-				continue
-			}
-
-			var tags map[string]string
-			_ = json.Unmarshal([]byte(parts[1]), &tags)
-
-			var fields map[string]any
-			_ = json.Unmarshal([]byte(parts[3]), &fields)
-
-			if meas == "scheduler_job_execution" {
-				jID := tags["job_id"]
-				if jID == "" {
-					jID = "unknown_job"
-				}
-				jType := tags["job_type"]
-
-				durSec := 0.0
-				if v, ok := fields["duration_seconds"]; ok {
-					if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 {
-						durSec = n
-					}
-				}
-				durMs := durSec * 1000.0
-
-				success := true
-				if v, ok := fields["success"]; ok {
-					if b, ok := v.(bool); ok {
-						success = b
-					}
-				}
-
-				agg, exists := jobs[jID]
-				if !exists {
-					agg = &jobAgg{
-						jobID:     jID,
-						jobType:   jType,
-						durations: make([]float64, 0, 16),
-					}
-					jobs[jID] = agg
-				}
-				agg.executions++
-				if success {
-					agg.successes++
-				} else {
-					agg.failures++
-				}
-				agg.durations = append(agg.durations, durMs)
-				if ptTime.After(agg.lastRunAt) {
-					agg.lastRunAt = ptTime
-					agg.lastDuration = durMs
-				}
-			}
-
-			// Accumulate recent points
-			sum := fmt.Sprintf("%s", meas)
-			if jID, ok := tags["job_id"]; ok {
-				durStr := ""
-				if d, ok := fields["duration_seconds"].(float64); ok {
-					durStr = fmt.Sprintf(" duration=%.2fs", d)
-				}
-				sum = fmt.Sprintf("%s | %s%s", meas, jID, durStr)
-			}
-			allRecentPoints = append(allRecentPoints, TSDBPointView{
-				Timestamp:   ptTime,
-				Measurement: meas,
-				Tags:        tags,
-				Fields:      fields,
-				Summary:     sum,
-			})
+	success := true
+	if v, ok := fields["success"]; ok {
+		if b, ok := v.(bool); ok {
+			success = b
 		}
 	}
 
-	telem.DiskSizeStr = formatByteSize(telem.DiskSizeBytes)
-	for m := range measurementSet {
-		telem.Measurements = append(telem.Measurements, m)
+	agg, exists := jobs[jID]
+	if !exists {
+		agg = &tsdbJobAgg{
+			jobID:     jID,
+			jobType:   jType,
+			durations: make([]float64, 0, 16),
+		}
+		jobs[jID] = agg
 	}
-	sort.Strings(telem.Measurements)
+	agg.executions++
+	if success {
+		agg.successes++
+	} else {
+		agg.failures++
+	}
+	agg.durations = append(agg.durations, durMs)
+	if ptTime.After(agg.lastRunAt) {
+		agg.lastRunAt = ptTime
+		agg.lastDuration = durMs
+	}
+}
 
-	// Format job summaries
+func buildTSDBJobSummaries(jobs map[string]*tsdbJobAgg) []TSDBJobSummary {
 	summaries := make([]TSDBJobSummary, 0, len(jobs))
 	for _, j := range jobs {
 		total := j.executions
@@ -293,7 +266,6 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 			minD = 0.0
 		}
 
-		// Generate sparkline from up to last 8 durations
 		sparkSlice := j.durations
 		if len(sparkSlice) > 8 {
 			sparkSlice = sparkSlice[len(sparkSlice)-8:]
@@ -319,7 +291,61 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 	sort.Slice(summaries, func(i, j int) bool {
 		return summaries[i].JobID < summaries[j].JobID
 	})
-	telem.JobSummaries = summaries
+	return summaries
+}
+
+// ReadTSDBTelemetry reads and computes full time-series telemetry from disk.
+func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int) *TSDBTelemetry {
+	telem := &TSDBTelemetry{
+		Measurements: []string{},
+		JobSummaries: []TSDBJobSummary{},
+		RecentPoints: []TSDBPointView{},
+	}
+
+	if projectRoot == "" {
+		return telem
+	}
+
+	tsdbDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, "tsdb")
+	files, err := fileutil.ReadDir(tsdbDir)
+	if err != nil || len(files) == 0 {
+		readTSDBAuxStats(projectRoot, telem)
+		return telem
+	}
+
+	var cutoff time.Time
+	if since > 0 {
+		cutoff = time.Now().UTC().Add(-since)
+	}
+
+	measurementSet := make(map[string]bool)
+	jobs := make(map[string]*tsdbJobAgg)
+	var allRecentPoints []TSDBPointView
+
+	for _, f := range files {
+		if f.IsDir() || !strings.HasPrefix(f.Name(), "metrics-") || !strings.HasSuffix(f.Name(), ".tsdb") {
+			continue
+		}
+		telem.TotalFiles++
+		p := filepath.Join(tsdbDir, f.Name())
+		content, rErr := fileutil.ReadFile(p)
+		if rErr != nil {
+			continue
+		}
+		telem.DiskSizeBytes += int64(len(content))
+
+		for _, line := range strings.Split(string(content), "\n") {
+			processTSDBLine(line, cutoff, telem, measurementSet, jobs, &allRecentPoints)
+		}
+	}
+
+	telem.DiskSizeStr = formatByteSize(telem.DiskSizeBytes)
+	for m := range measurementSet {
+		telem.Measurements = append(telem.Measurements, m)
+	}
+	sort.Strings(telem.Measurements)
+
+	telem.JobSummaries = buildTSDBJobSummaries(jobs)
 
 	// Sort recent points descending
 	sort.Slice(allRecentPoints, func(i, j int) bool {
@@ -330,13 +356,7 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 	}
 	telem.RecentPoints = allRecentPoints
 
-	// Inspect chunk metrics, hygiene vitals, commands, object volumes, and streams
-	readChunkMetrics(projectRoot, telem)
-	readHygieneStats(projectRoot, telem)
-	readCommandMetricsStats(projectRoot, telem)
-	readObjectVolumeStats(projectRoot, telem)
-	readStreamVolumeStats(projectRoot, telem)
-
+	readTSDBAuxStats(projectRoot, telem)
 	return telem
 }
 
@@ -486,39 +506,36 @@ func readHygieneStats(projectRoot string, telem *TSDBTelemetry) {
 	hygieneCacheMu.Unlock()
 }
 
-type commandMetricsPayload struct {
-	Metrics map[string]struct {
-		Command         string `json:"command"`
-		NormalizedCmd   string `json:"normalized_cmd"`
-		InvocationCount int    `json:"invocation_count"`
-		SuccessCount    int    `json:"success_count"`
-		FailureCount    int    `json:"failure_count"`
-		AvgDuration     int64  `json:"avg_duration"` // nanoseconds
-		LastSeen        string `json:"last_seen"`
-	} `json:"metrics"`
-}
-
 func readCommandMetricsStats(projectRoot string, telem *TSDBTelemetry) {
-	cmdMetricsFile := filepath.Join(projectRoot, paths.ProjectDataDir, "metrics", "command_metrics.json")
-	data, err := fileutil.ReadFile(cmdMetricsFile)
+	cmdMetricsFile := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	if !clipkg.MetricsStoreHasPersistedData(cmdMetricsFile) {
+		return
+	}
+	store, err := clipkg.NewFileMetricsStore(cmdMetricsFile)
 	if err != nil {
 		return
 	}
-
-	var parsed commandMetricsPayload
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	allMetrics, err := store.GetAllMetrics()
+	if err != nil || len(allMetrics) == 0 {
 		return
 	}
 
-	cmds := make([]TSDBCommandMetric, 0, len(parsed.Metrics))
-	for _, m := range parsed.Metrics {
+	cmds := make([]TSDBCommandMetric, 0, len(allMetrics))
+	for _, m := range allMetrics {
+		if m == nil {
+			continue
+		}
+		lastSeen := ""
+		if !m.LastSeen.IsZero() {
+			lastSeen = m.LastSeen.UTC().Format(time.RFC3339)
+		}
 		cmds = append(cmds, TSDBCommandMetric{
 			Command:      m.NormalizedCmd,
 			Invocations:  m.InvocationCount,
 			Successes:    m.SuccessCount,
 			Failures:     m.FailureCount,
 			AvgLatencyMs: float64(m.AvgDuration) / 1e6,
-			LastSeen:     m.LastSeen,
+			LastSeen:     lastSeen,
 		})
 	}
 

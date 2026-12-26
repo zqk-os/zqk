@@ -31,7 +31,7 @@ func mustEnsureProcessSpecsLayout(t *testing.T, dest string) {
 func ResetReverseReferenceIndexForTest(t *testing.T) {
 	t.Helper()
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		_ = old.Stop()
+		old.Stop()
 	}
 	revRefBoundRoot.Store(emptyValue)
 }

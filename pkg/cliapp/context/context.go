@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp/flagutil"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -115,6 +116,31 @@ func (c *Context) GetLayers() map[ContextLayer]map[string]any {
 	return c.layers
 }
 
+func assignNonEmptyString(m map[string]any, key string, dst *string) {
+	if val := objects.GetString(m, key); val != emptyValue {
+		*dst = val
+	}
+}
+
+func applyStorageConfigMap(ctx *Context, config map[string]any) {
+	storageCtx, ok := config[contextKeyStorage].(map[string]any)
+	if !ok {
+		return
+	}
+	if maxPageSize := getPositiveInt(storageCtx, contextKeyMaxPageSize); maxPageSize > 0 {
+		ctx.StorageMaxPageSize = maxPageSize
+	}
+	if defaultPageSize := getPositiveInt(storageCtx, contextKeyDefaultPageSize); defaultPageSize > 0 {
+		ctx.StorageDefaultPageSize = defaultPageSize
+	}
+	if enableGrouping, ok := storageCtx[contextKeyEnableGrouping].(bool); ok {
+		ctx.StorageEnableGrouping = enableGrouping
+	}
+	if maxGroupSize := getPositiveInt(storageCtx, contextKeyMaxGroupSize); maxGroupSize > 0 {
+		ctx.StorageMaxGroupSize = maxGroupSize
+	}
+}
+
 // Derive creates a new context derived from this context with optional overrides
 // This allows functions to work with a single starting context and derive variations
 // without needing multiple context objects passed in
@@ -130,56 +156,18 @@ func (c *Context) Derive(overrides map[string]any) *Context {
 		}
 		overrideCtx.layers[LayerCommand] = overrides
 
-		// Apply format
-		if format, ok := overrides[contextKeyFormat].(string); ok && format != emptyValue {
-			overrideCtx.Format = format
-		}
-		// Apply verbose
+		assignNonEmptyString(overrides, contextKeyFormat, &overrideCtx.Format)
 		if verbose, ok := overrides[contextKeyVerbose].(bool); ok {
 			overrideCtx.Verbose = verbose
 		}
-		// Apply quiet
 		if quiet, ok := overrides[contextKeyQuiet].(bool); ok {
 			overrideCtx.Quiet = quiet
 		}
-		// Apply profile
-		if profile, ok := overrides[contextKeyProfile].(string); ok && profile != emptyValue {
-			overrideCtx.Profile = profile
-		}
-		// Apply project context
-		if priorityPlan, ok := overrides[contextKeyPriorityPlan].(string); ok && priorityPlan != emptyValue {
-			overrideCtx.PriorityPlan = priorityPlan
-		}
-		if workstream, ok := overrides[contextKeyWorkstream].(string); ok && workstream != emptyValue {
-			overrideCtx.Workstream = workstream
-		}
-		if milestone, ok := overrides[contextKeyMilestone].(string); ok && milestone != emptyValue {
-			overrideCtx.Milestone = milestone
-		}
-		// Apply storage context
-		if storageCtx, ok := overrides[contextKeyStorage].(map[string]any); ok {
-			switch maxPageSize := storageCtx[contextKeyMaxPageSize].(type) {
-			case int:
-				overrideCtx.StorageMaxPageSize = maxPageSize
-			case float64:
-				overrideCtx.StorageMaxPageSize = int(maxPageSize)
-			}
-			switch defaultPageSize := storageCtx[contextKeyDefaultPageSize].(type) {
-			case int:
-				overrideCtx.StorageDefaultPageSize = defaultPageSize
-			case float64:
-				overrideCtx.StorageDefaultPageSize = int(defaultPageSize)
-			}
-			if enableGrouping, ok := storageCtx[contextKeyEnableGrouping].(bool); ok {
-				overrideCtx.StorageEnableGrouping = enableGrouping
-			}
-			switch maxGroupSize := storageCtx[contextKeyMaxGroupSize].(type) {
-			case int:
-				overrideCtx.StorageMaxGroupSize = maxGroupSize
-			case float64:
-				overrideCtx.StorageMaxGroupSize = int(maxGroupSize)
-			}
-		}
+		assignNonEmptyString(overrides, contextKeyProfile, &overrideCtx.Profile)
+		assignNonEmptyString(overrides, contextKeyPriorityPlan, &overrideCtx.PriorityPlan)
+		assignNonEmptyString(overrides, contextKeyWorkstream, &overrideCtx.Workstream)
+		assignNonEmptyString(overrides, contextKeyMilestone, &overrideCtx.Milestone)
+		applyStorageConfigMap(overrideCtx, overrides)
 
 		// Merge the override context into derived
 		processor.mergeContext(derived, overrideCtx)
@@ -297,124 +285,118 @@ func NewContextManager() *ContextManager {
 // LoadContext loads context from all layers and applies precedence using the builder/processor
 // initCtx provides CLI initialization context (project root, etc.) - always pass context objects, never extract values
 func (cm *ContextManager) LoadContext(initCtx *pkgctx.CliInitializationContext) (*Context, error) {
-	// Get project root from context (always valid, no conditional check needed)
 	projectRoot := initCtx.GetProjectRoot()
+	cm.loadLayerConfigs(projectRoot)
 
-	// Load all context layers
-	cm.loadSystemDefaults()
-
-	// Load user config (~/.zqk/config/config.yaml)
-	if err := cm.loadUserConfig(); err != nil {
-		// User config is optional, continue if missing
-	}
-
-	// Load project config (config/zqk.yaml)
-	if projectRoot != emptyValue {
-		if err := cm.loadProjectConfig(projectRoot); err != nil {
-			// Project config is optional, continue if missing
-		}
-	}
-
-	// Use chain-based context system for DRY precedence handling
-	// Build chain of contexts in order of precedence (breadth-first processing)
-	chainBuilder := pkgctx.NewChainBuilder()
-
-	// Create context objects from each layer and add to chain
-	systemCtx, err := cm.createContextFromMap(cm.systemDefaults, LayerSystem)
+	result, err := cm.buildPrecedenceChain(projectRoot)
 	if err != nil {
 		return nil, err
 	}
-	if systemCtx != nil {
-		chainable := ToChainableContext(systemCtx, LayerSystem)
-		chainBuilder.AddContext(chainable)
-	}
 
-	userCtx, err := cm.createContextFromMap(cm.userConfig, LayerUser)
-	if err != nil {
-		return nil, err
-	}
-	if userCtx != nil {
-		chainable := ToChainableContext(userCtx, LayerUser)
-		chainBuilder.AddContext(chainable)
-	}
-
-	if projectRoot != emptyValue {
-		projectCtx, err := cm.createContextFromMap(cm.projectConfig, LayerProject)
-		if err != nil {
-			return nil, err
-		}
-		when.When(func() bool { return projectCtx != nil }).Then(func() {
-			projectCtx.ProjectRoot = projectRoot
-		}).OrElse(func() {
-			projectCtx = &Context{
-				layers:      make(map[ContextLayer]map[string]any),
-				ProjectRoot: projectRoot,
-			}
-			projectCtx.layers[LayerProject] = make(map[string]any)
-		}).Run()
-		chainable := ToChainableContext(projectCtx, LayerProject)
-		chainBuilder.AddContext(chainable)
-	}
-
-	commandCtx, err := cm.createContextFromMap(cm.commandFlags, LayerCommand)
-	if err != nil {
-		return nil, err
-	}
-	if commandCtx != nil {
-		chainable := ToChainableContext(commandCtx, LayerCommand)
-		chainBuilder.AddContext(chainable)
-	}
-
-	// Build the final context using chain-based breadth-first processing
-	chainResult, validationErrors := chainBuilder.Build()
-	if len(validationErrors) > 0 {
-		// Validation errors are non-fatal - context loading continues with best-effort merge
-		// Errors are returned in the validationErrors slice for caller inspection if needed
-		// In most cases, partial context is better than no context
-	}
-
-	// Extract the underlying Context from the adapter
-	adapter, ok := chainResult.(*ContextChainAdapter)
-	if !ok {
-		return nil, errfmt.Errorf("chain builder returned unexpected context type: %T", chainResult)
-	}
-
-	result := adapter.GetContext()
-
-	// Ensure project root is set in the final context
 	if projectRoot != emptyValue && result.ProjectRoot == emptyValue {
 		result.ProjectRoot = projectRoot
 	}
 
-	// Apply profile if set (profiles may override format and other settings)
-	// This must happen after chain merging to ensure profile settings take precedence
-	// Check command flags directly in case Profile wasn't preserved during merge
-	var profileValue string
-	profileFromFlags, profileFromFlagsOK := cm.commandFlags[contextKeyProfile].(string)
-	when.When(func() bool { return result.Profile != emptyValue }).Then(func() {
-		profileValue = result.Profile
-	}).OrElseWhen(func() bool { return profileFromFlagsOK && profileFromFlags != emptyValue }).Then(func() {
-		profileValue = profileFromFlags
-		result.Profile = profileValue
-	}).Run()
-	if profileValue != emptyValue {
-		if err := cm.applyProfile(result, profileValue); err != nil {
+	if err := cm.applyProfileAndFlagOverrides(result); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+func (cm *ContextManager) loadLayerConfigs(projectRoot string) {
+	cm.loadSystemDefaults()
+	if err := cm.loadUserConfig(); err != nil {
+		// User config is optional, continue if missing
+		logging.LogSwallowedError(err)
+	}
+	if projectRoot != emptyValue {
+		if err := cm.loadProjectConfig(projectRoot); err != nil {
+			// Project config is optional, continue if missing
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func (cm *ContextManager) buildPrecedenceChain(projectRoot string) (*Context, error) {
+	chainBuilder := pkgctx.NewChainBuilder()
+
+	if err := cm.addLayerToChain(chainBuilder, cm.systemDefaults, LayerSystem); err != nil {
+		return nil, err
+	}
+	if err := cm.addLayerToChain(chainBuilder, cm.userConfig, LayerUser); err != nil {
+		return nil, err
+	}
+	if projectRoot != emptyValue {
+		if err := cm.addProjectLayerToChain(chainBuilder, projectRoot); err != nil {
 			return nil, err
+		}
+	}
+	if err := cm.addLayerToChain(chainBuilder, cm.commandFlags, LayerCommand); err != nil {
+		return nil, err
+	}
+
+	chainResult, validationErrors := chainBuilder.Build()
+	for _, validationErr := range validationErrors {
+		logging.LogSwallowedError(errfmt.Errorf("context validation %s: %s", validationErr.Field, validationErr.Message))
+	}
+
+	adapter, ok := chainResult.(*ContextChainAdapter)
+	if !ok {
+		return nil, errfmt.Errorf("chain builder returned unexpected context type: %T", chainResult)
+	}
+	return adapter.GetContext(), nil
+}
+
+func (cm *ContextManager) addLayerToChain(chainBuilder *pkgctx.ChainBuilder, config map[string]any, layer ContextLayer) error {
+	layerCtx, err := cm.createContextFromMap(config, layer)
+	if err != nil {
+		return err
+	}
+	if layerCtx != nil {
+		chainBuilder.AddContext(ToChainableContext(layerCtx, layer))
+	}
+	return nil
+}
+
+func (cm *ContextManager) addProjectLayerToChain(chainBuilder *pkgctx.ChainBuilder, projectRoot string) error {
+	projectCtx, err := cm.createContextFromMap(cm.projectConfig, LayerProject)
+	if err != nil {
+		return err
+	}
+	when.When(func() bool { return projectCtx != nil }).Then(func() {
+		projectCtx.ProjectRoot = projectRoot
+	}).OrElse(func() {
+		projectCtx = &Context{
+			layers:      make(map[ContextLayer]map[string]any),
+			ProjectRoot: projectRoot,
+		}
+		projectCtx.layers[LayerProject] = make(map[string]any)
+	}).Run()
+	chainBuilder.AddContext(ToChainableContext(projectCtx, LayerProject))
+	return nil
+}
+
+func (cm *ContextManager) applyProfileAndFlagOverrides(result *Context) error {
+	profileFromFlags := objects.GetString(cm.commandFlags, contextKeyProfile)
+	if result.Profile == emptyValue && profileFromFlags != emptyValue {
+		result.Profile = profileFromFlags
+	}
+	if result.Profile != emptyValue {
+		if err := cm.applyProfile(result, result.Profile); err != nil {
+			return err
 		}
 	}
 
 	// Explicit command-line flags ALWAYS take precedence over profile defaults.
-	if explicitFormat, ok := cm.commandFlags[contextKeyFormat].(string); ok && explicitFormat != emptyValue {
-		result.Format = explicitFormat
-	}
+	assignNonEmptyString(cm.commandFlags, contextKeyFormat, &result.Format)
 	if explicitVerbose, ok := cm.commandFlags[contextKeyVerbose].(bool); ok && explicitVerbose {
 		result.Verbose = true
 	}
 	if explicitQuiet, ok := cm.commandFlags[contextKeyQuiet].(bool); ok && explicitQuiet {
 		result.Quiet = true
 	}
-
-	return result, nil
+	return nil
 }
 
 // SetCommandFlag sets a command-line flag value (highest precedence)
@@ -551,7 +533,7 @@ func (cm *ContextManager) createContextFromMap(config map[string]any, layer Cont
 	}
 	ctx.layers[layer] = config
 
-	if profile, ok := config[contextKeyProfile].(string); ok && profile != emptyValue {
+	if profile := objects.GetString(config, contextKeyProfile); profile != emptyValue {
 		if err := cm.applyProfile(ctx, profile); err != nil {
 			return nil, err
 		}
@@ -673,70 +655,26 @@ func GetContextFromCommand(cmd *cobra.Command, initCtx *pkgctx.CliInitialization
 }
 
 func applyConfigMapToContext(ctx *Context, config map[string]any) {
-	if format, ok := config[contextKeyFormat].(string); ok && format != emptyValue {
-		ctx.Format = format
-	}
+	assignNonEmptyString(config, contextKeyFormat, &ctx.Format)
 	if verbose, ok := config[contextKeyVerbose].(bool); ok {
 		ctx.Verbose = verbose
 	}
 	if quiet, ok := config[contextKeyQuiet].(bool); ok {
 		ctx.Quiet = quiet
 	}
-	if profile, ok := config[contextKeyProfile].(string); ok && profile != emptyValue {
-		ctx.Profile = profile
-	}
-	if priorityPlan, ok := config[contextKeyPriorityPlan].(string); ok && priorityPlan != emptyValue {
-		ctx.PriorityPlan = priorityPlan
-	}
-	if workstream, ok := config[contextKeyWorkstream].(string); ok && workstream != emptyValue {
-		ctx.Workstream = workstream
-	}
-	if milestone, ok := config[contextKeyMilestone].(string); ok && milestone != emptyValue {
-		ctx.Milestone = milestone
-	}
-	if productName, ok := config[contextKeyProductName].(string); ok && productName != emptyValue {
-		ctx.ProductName = productName
-	}
-	if executableName, ok := config[contextKeyExecutableName].(string); ok && executableName != emptyValue {
-		ctx.ExecutableName = executableName
-	}
-	if namespacePrefix, ok := config[contextKeyNamespacePrefix].(string); ok && namespacePrefix != emptyValue {
-		ctx.NamespacePrefix = namespacePrefix
-	}
+	assignNonEmptyString(config, contextKeyProfile, &ctx.Profile)
+	assignNonEmptyString(config, contextKeyPriorityPlan, &ctx.PriorityPlan)
+	assignNonEmptyString(config, contextKeyWorkstream, &ctx.Workstream)
+	assignNonEmptyString(config, contextKeyMilestone, &ctx.Milestone)
+	assignNonEmptyString(config, contextKeyProductName, &ctx.ProductName)
+	assignNonEmptyString(config, contextKeyExecutableName, &ctx.ExecutableName)
+	assignNonEmptyString(config, contextKeyNamespacePrefix, &ctx.NamespacePrefix)
 	if brandCfg, ok := config[contextKeyBrand].(map[string]any); ok {
-		if productName, ok := brandCfg[contextKeyProductName].(string); ok && productName != emptyValue {
-			ctx.ProductName = productName
-		}
-		if executableName, ok := brandCfg[contextKeyExecutableName].(string); ok && executableName != emptyValue {
-			ctx.ExecutableName = executableName
-		}
-		if namespacePrefix, ok := brandCfg[contextKeyNamespacePrefix].(string); ok && namespacePrefix != emptyValue {
-			ctx.NamespacePrefix = namespacePrefix
-		}
+		assignNonEmptyString(brandCfg, contextKeyProductName, &ctx.ProductName)
+		assignNonEmptyString(brandCfg, contextKeyExecutableName, &ctx.ExecutableName)
+		assignNonEmptyString(brandCfg, contextKeyNamespacePrefix, &ctx.NamespacePrefix)
 	}
-	if storageCtx, ok := config[contextKeyStorage].(map[string]any); ok {
-		switch maxPageSize := storageCtx[contextKeyMaxPageSize].(type) {
-		case int:
-			ctx.StorageMaxPageSize = maxPageSize
-		case float64:
-			ctx.StorageMaxPageSize = int(maxPageSize)
-		}
-		switch defaultPageSize := storageCtx[contextKeyDefaultPageSize].(type) {
-		case int:
-			ctx.StorageDefaultPageSize = defaultPageSize
-		case float64:
-			ctx.StorageDefaultPageSize = int(defaultPageSize)
-		}
-		if enableGrouping, ok := storageCtx[contextKeyEnableGrouping].(bool); ok {
-			ctx.StorageEnableGrouping = enableGrouping
-		}
-		switch maxGroupSize := storageCtx[contextKeyMaxGroupSize].(type) {
-		case int:
-			ctx.StorageMaxGroupSize = maxGroupSize
-		case float64:
-			ctx.StorageMaxGroupSize = int(maxGroupSize)
-		}
-	}
+	applyStorageConfigMap(ctx, config)
 }
 
 // ResolveProjectRoot returns the project root using a single, explicit precedence so callers

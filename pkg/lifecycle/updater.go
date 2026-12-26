@@ -5,6 +5,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -99,9 +100,11 @@ func (u *Updater) apply(ctx context.Context, req TransitionRequest) error {
 				String("scope_id", scopeID).
 				WithError(capErr).
 				Log()
-		} else {
-			goroutinelabels.NewGoroutine("rollback_retain", "retaining rollback point").
-				StartSimple(func() { _ = rollback.Retain(u.projectRoot) })
+		} else if retErr := rollback.Retain(u.projectRoot); retErr != nil {
+			logging.FluentEvent(u.logger).Debug("Lifecycle updater: rollback retain failed (continuing)").
+				String("scope_id", scopeID).
+				WithError(retErr).
+				Log()
 		}
 	}
 
@@ -183,11 +186,19 @@ func RunListenerAndUpdater(ctx context.Context, projectRoot string, wal *Lifecyc
 	// WithWaitGroup calls Add(1) internally; do not pre-call Add(1) or Wait hangs until timeout.
 	goroutinelabels.NewGoroutine("lifecycle_listener", "running lifecycle listener").
 		WithWaitGroup(&listenerWg).
-		StartSimple(func() { _ = listener.Run(listenerCtx) })
+		StartSimple(func() {
+			if err := listener.Run(listenerCtx); err != nil && !errors.Is(err, context.Canceled) {
+				logging.LogSwallowedError(err)
+			}
+		})
 
 	goroutinelabels.NewGoroutine("lifecycle_updater", "running lifecycle updater").
 		WithWaitGroup(&updaterWg).
-		StartSimple(func() { _ = updater.Run(listenerCtx) })
+		StartSimple(func() {
+			if err := updater.Run(listenerCtx); err != nil && !errors.Is(err, context.Canceled) {
+				logging.LogSwallowedError(err)
+			}
+		})
 
 	var stopOnce sync.Once
 	stop = func() {

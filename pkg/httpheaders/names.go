@@ -11,7 +11,7 @@ const (
 	Authorization = "Authorization"
 	ContentType   = "Content-Type"
 	UserAgent     = "User-Agent"
-	XAPIKey       = "X-API-Key" //nolint:gosec
+	XAPIKey       = "X-API-Key" //nolint:gosec // G101: HTTP header name constant, not a credential value
 	XEventType    = "X-Event-Type"
 	XSource       = "X-Source"
 	XTimestamp    = "X-Timestamp"

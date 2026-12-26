@@ -117,48 +117,44 @@ func (r *VersionedBuilderRegistry) GetLatestVersion(ontology string) (string, er
 
 	if latestVersion == emptyValue {
 		// Deterministic fallback: return lexicographically highest version if semantic parsing failed.
-		fallback := make([]string, 0, len(r.builders[ontology]))
-		for version := range r.builders[ontology] {
-			fallback = append(fallback, version)
-		}
-		sort.Strings(fallback)
+		fallback := sortedMapKeys(r.builders[ontology])
 		return fallback[len(fallback)-1], nil
 	}
 
 	return latestVersion, nil
 }
 
-// GetAllOntologies returns all ontologies with builders
-func (r *VersionedBuilderRegistry) GetAllOntologies() []string {
+func (r *VersionedBuilderRegistry) readStrings(fn func() []string) []string {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return fn()
+}
 
-	ontologies := make([]string, 0, len(r.builders))
-	for ontology := range r.builders {
-		ontologies = append(ontologies, ontology)
-	}
-	sort.Strings(ontologies)
-	return ontologies
+// GetAllOntologies returns all ontologies with builders
+func (r *VersionedBuilderRegistry) GetAllOntologies() []string {
+	return r.readStrings(func() []string {
+		return sortedMapKeys(r.builders)
+	})
 }
 
 // GetVersions returns all versions for an ontology
 func (r *VersionedBuilderRegistry) GetVersions(ontology string) []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	return r.readStrings(func() []string {
+		if r.builders[ontology] == nil {
+			return nil
+		}
+		return sortedMapKeys(r.builders[ontology])
+	})
+}
 
-	if r.builders[ontology] == nil {
-		return nil
+func sortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	versions := make([]string, 0, len(r.builders[ontology]))
-	for version := range r.builders[ontology] {
-		versions = append(versions, version)
-	}
-	sort.Strings(versions)
-	return versions
+	sort.Strings(keys)
+	return keys
 }

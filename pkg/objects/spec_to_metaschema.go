@@ -13,125 +13,18 @@ func (s *Spec) ToMetaSchema() *dna.MetaSchema {
 		return nil
 	}
 
-	fieldSpecs := make(map[string]dna.FieldMetaSpec)
-	requiredFields := make([]string, 0)
-
-	// Populate field rules from resolved fields or direct fields
 	fields := s.ResolvedFields
 	if fields == nil {
 		fields = s.Fields
 	}
 
+	fieldSpecs := make(map[string]dna.FieldMetaSpec, len(fields))
+	requiredFields := make([]string, 0)
 	for fieldName, rawDef := range fields {
-		rule := dna.FieldMetaSpec{
-			Name: fieldName,
-			Type: dna.TypeString,
+		rule, required := buildMetaSchemaFieldSpec(fieldName, rawDef)
+		if required {
+			requiredFields = append(requiredFields, fieldName)
 		}
-
-		if defMap, ok := rawDef.(map[string]any); ok {
-			if t, ok := defMap["type"].(string); ok {
-				switch strings.ToLower(t) {
-				case "string", "text":
-					rule.Type = dna.TypeString
-				case "int", "integer":
-					rule.Type = dna.TypeInt
-				case "bool", "boolean":
-					rule.Type = dna.TypeBool
-				case "list", "array":
-					rule.Type = dna.TypeList
-				case "map":
-					rule.Type = dna.TypeMap
-				case "urn":
-					rule.Type = dna.TypeURN
-				case "object":
-					rule.Type = dna.TypeObject
-				case "enum":
-					rule.Type = dna.TypeEnum
-				}
-			}
-
-			if valMap, ok := defMap["validation"].(map[string]any); ok {
-				if req, ok := valMap["required"].(bool); ok && req {
-					rule.Required = true
-					rule.Validation.Required = true
-					requiredFields = append(requiredFields, fieldName)
-				}
-				if minL, ok := valMap["min_length"].(int); ok {
-					rule.MinLength = minL
-					rule.Validation.MinLength = minL
-				}
-				if maxL, ok := valMap["max_length"].(int); ok {
-					rule.MaxLength = maxL
-					rule.Validation.MaxLength = maxL
-				}
-				if pat, ok := valMap["pattern"].(string); ok {
-					rule.Pattern = pat
-					rule.Validation.Pattern = pat
-				}
-				if enumVals, ok := valMap["enum"].([]any); ok {
-					for _, ev := range enumVals {
-						if sVal, ok := ev.(string); ok {
-							rule.Enum = append(rule.Enum, sVal)
-							rule.Validation.Enum = append(rule.Validation.Enum, sVal)
-						}
-					}
-				}
-			}
-
-			// Default value extraction from checklist if present
-			if chkMap, ok := defMap["checklist"].(map[string]any); ok {
-				if defVal, ok := chkMap["default"]; ok {
-					rule.Default = defVal
-				}
-			}
-
-			// Relation parsing
-			if relMap, ok := defMap["relation"].(map[string]any); ok {
-				var rel dna.RelationSpec
-				if tk, ok := relMap["target_kind"].(string); ok {
-					rel.TargetKind = tk
-				}
-				if et, ok := relMap["edge_type"].(string); ok {
-					rel.EdgeType = et
-				}
-				if cas, ok := relMap["cascade"].(string); ok {
-					rel.Cascade = cas
-				}
-				if bidi, ok := relMap["bidirectional"].(bool); ok {
-					rel.Bidirectional = bidi
-				}
-				if inv, ok := relMap["inverse_field"].(string); ok {
-					rel.InverseField = inv
-				}
-				rule.Relation = &rel
-			}
-
-			if code, ok := defMap["field_profile_code"].(string); ok {
-				rule.FieldProfileCode = code
-			}
-			if semType, ok := defMap["semantic_type"].(string); ok {
-				rule.SemanticType = semType
-			}
-			if trList, ok := defMap["traits"].([]any); ok {
-				for _, tr := range trList {
-					if trStr, ok := tr.(string); ok {
-						rule.Traits = append(rule.Traits, trStr)
-					}
-				}
-			}
-
-			if len(rule.Validation.Enum) > 0 {
-				rule.EnumSpec = &dna.Enum{
-					Name:   fieldName,
-					Values: rule.Validation.Enum,
-				}
-			}
-
-			if desc, ok := defMap["description"].(string); ok {
-				rule.Description = desc
-			}
-		}
-
 		fieldSpecs[fieldName] = rule
 	}
 
@@ -157,4 +50,124 @@ func (s *Spec) ToMetaSchema() *dna.MetaSchema {
 	meta.Fields = fieldSpecs
 
 	return meta
+}
+
+func buildMetaSchemaFieldSpec(fieldName string, rawDef any) (dna.FieldMetaSpec, bool) {
+	rule := dna.FieldMetaSpec{
+		Name: fieldName,
+		Type: dna.TypeString,
+	}
+	defMap, ok := rawDef.(map[string]any)
+	if !ok {
+		return rule, false
+	}
+	if t, ok := defMap["type"].(string); ok {
+		rule.Type = mapSpecFieldTypeToDNA(t)
+	}
+	required := false
+	if valMap, ok := defMap["validation"].(map[string]any); ok {
+		required = applyMetaSchemaValidation(&rule, valMap)
+	}
+	if chkMap, ok := defMap["checklist"].(map[string]any); ok {
+		if defVal, ok := chkMap["default"]; ok {
+			rule.Default = defVal
+		}
+	}
+	if relMap, ok := defMap["relation"].(map[string]any); ok {
+		applyMetaSchemaRelation(&rule, relMap)
+	}
+	if code, ok := defMap["field_profile_code"].(string); ok {
+		rule.FieldProfileCode = code
+	}
+	if semType, ok := defMap["semantic_type"].(string); ok {
+		rule.SemanticType = semType
+	}
+	if trList, ok := defMap["traits"].([]any); ok {
+		for _, tr := range trList {
+			if trStr, ok := tr.(string); ok {
+				rule.Traits = append(rule.Traits, trStr)
+			}
+		}
+	}
+	if len(rule.Validation.Enum) > 0 {
+		rule.EnumSpec = &dna.Enum{
+			Name:   fieldName,
+			Values: rule.Validation.Enum,
+		}
+	}
+	if desc, ok := defMap["description"].(string); ok {
+		rule.Description = desc
+	}
+	return rule, required
+}
+
+func mapSpecFieldTypeToDNA(t string) dna.FieldType {
+	switch strings.ToLower(t) {
+	case "int", "integer":
+		return dna.TypeInt
+	case "bool", "boolean":
+		return dna.TypeBool
+	case "list", "array":
+		return dna.TypeList
+	case "map":
+		return dna.TypeMap
+	case "urn":
+		return dna.TypeURN
+	case "object":
+		return dna.TypeObject
+	case "enum":
+		return dna.TypeEnum
+	default:
+		return dna.TypeString
+	}
+}
+
+func applyMetaSchemaValidation(rule *dna.FieldMetaSpec, valMap map[string]any) bool {
+	required := false
+	if req, ok := valMap["required"].(bool); ok && req {
+		rule.Required = true
+		rule.Validation.Required = true
+		required = true
+	}
+	if minL, ok := valMap["min_length"].(int); ok {
+		rule.MinLength = minL
+		rule.Validation.MinLength = minL
+	}
+	if maxL, ok := valMap["max_length"].(int); ok {
+		rule.MaxLength = maxL
+		rule.Validation.MaxLength = maxL
+	}
+	if pat, ok := valMap["pattern"].(string); ok {
+		rule.Pattern = pat
+		rule.Validation.Pattern = pat
+	}
+	if enumVals, ok := valMap["enum"].([]any); ok {
+		for _, ev := range enumVals {
+			if sVal, ok := ev.(string); ok {
+				rule.Enum = append(rule.Enum, sVal)
+				rule.Validation.Enum = append(rule.Validation.Enum, sVal)
+			}
+		}
+	}
+	return required
+}
+
+func applyMetaSchemaRelation(rule *dna.FieldMetaSpec, relMap map[string]any) {
+	var rel dna.RelationSpec
+	if tk, ok := relMap["target_kind"].(string); ok {
+		rel.TargetKind = tk
+	}
+	if et, ok := relMap["edge_type"].(string); ok {
+		rel.EdgeType = et
+	}
+	if cas, ok := relMap["cascade"].(string); ok {
+		rel.Cascade = cas
+	}
+	if bidi, ok := relMap["bidirectional"].(bool); ok {
+		rel.Bidirectional = bidi
+	}
+	if inv, ok := relMap["inverse_field"].(string); ok {
+		rel.InverseField = inv
+	}
+	rule.Relation = &rel
 }

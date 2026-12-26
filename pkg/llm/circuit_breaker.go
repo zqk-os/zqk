@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // CircuitState represents the state of an LLM provider endpoint circuit breaker.
@@ -142,37 +144,37 @@ func (cb *CircuitBreaker) Allow() error {
 	if cb == nil {
 		return nil
 	}
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
+	return concurrency.WithLocked(&cb.mu, func() error {
 
-	now := cb.now()
-	switch cb.state {
-	case CircuitClosed:
-		return nil
-	case CircuitOpen:
-		elapsed := now.Sub(cb.openedAt)
-		if elapsed >= cb.resetTimeout {
-			cb.state = CircuitHalfOpen
-			cb.halfOpenInFlight = 1
+		now := cb.now()
+		switch cb.state {
+		case CircuitClosed:
+			return nil
+		case CircuitOpen:
+			elapsed := now.Sub(cb.openedAt)
+			if elapsed >= cb.resetTimeout {
+				cb.state = CircuitHalfOpen
+				cb.halfOpenInFlight = 1
+				return nil
+			}
+			return &CircuitOpenError{
+				Endpoint:   cb.endpoint,
+				State:      CircuitOpen,
+				RetryAfter: cb.resetTimeout - elapsed,
+			}
+		case CircuitHalfOpen:
+			if cb.halfOpenInFlight < cb.halfOpenMaxProbe {
+				cb.halfOpenInFlight++
+				return nil
+			}
+			return &CircuitOpenError{
+				Endpoint: cb.endpoint,
+				State:    CircuitHalfOpen,
+			}
+		default:
 			return nil
 		}
-		return &CircuitOpenError{
-			Endpoint:   cb.endpoint,
-			State:      CircuitOpen,
-			RetryAfter: cb.resetTimeout - elapsed,
-		}
-	case CircuitHalfOpen:
-		if cb.halfOpenInFlight < cb.halfOpenMaxProbe {
-			cb.halfOpenInFlight++
-			return nil
-		}
-		return &CircuitOpenError{
-			Endpoint: cb.endpoint,
-			State:    CircuitHalfOpen,
-		}
-	default:
-		return nil
-	}
+	})
 }
 
 // RecordSuccess transitions half-open breakers back to closed and clears consecutive failures.
@@ -180,16 +182,16 @@ func (cb *CircuitBreaker) RecordSuccess() {
 	if cb == nil {
 		return
 	}
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
+	concurrency.DoLocked(&cb.mu, func() {
 
-	cb.totalSuccesses++
-	cb.consecutiveFailures = 0
-	if cb.state == CircuitHalfOpen {
-		cb.halfOpenInFlight = 0
-		cb.state = CircuitClosed
-		cb.openedAt = time.Time{}
-	}
+		cb.totalSuccesses++
+		cb.consecutiveFailures = 0
+		if cb.state == CircuitHalfOpen {
+			cb.halfOpenInFlight = 0
+			cb.state = CircuitClosed
+			cb.openedAt = time.Time{}
+		}
+	})
 }
 
 // RecordFailure increments failure counters and opens the breaker when the threshold is reached
@@ -198,25 +200,25 @@ func (cb *CircuitBreaker) RecordFailure() {
 	if cb == nil {
 		return
 	}
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
+	concurrency.DoLocked(&cb.mu, func() {
 
-	now := cb.now()
-	cb.totalFailures++
-	cb.consecutiveFailures++
-	cb.lastFailureAt = now
+		now := cb.now()
+		cb.totalFailures++
+		cb.consecutiveFailures++
+		cb.lastFailureAt = now
 
-	if cb.state == CircuitHalfOpen {
-		cb.halfOpenInFlight = 0
-		cb.state = CircuitOpen
-		cb.openedAt = now
-		return
-	}
+		if cb.state == CircuitHalfOpen {
+			cb.halfOpenInFlight = 0
+			cb.state = CircuitOpen
+			cb.openedAt = now
+			return
+		}
 
-	if cb.consecutiveFailures >= cb.failureThreshold {
-		cb.state = CircuitOpen
-		cb.openedAt = now
-	}
+		if cb.consecutiveFailures >= cb.failureThreshold {
+			cb.state = CircuitOpen
+			cb.openedAt = now
+		}
+	})
 }
 
 // State returns the effective current state (accounting for cool-down expiry).
@@ -237,12 +239,12 @@ func (cb *CircuitBreaker) Reset() {
 	if cb == nil {
 		return
 	}
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
-	cb.state = CircuitClosed
-	cb.consecutiveFailures = 0
-	cb.halfOpenInFlight = 0
-	cb.openedAt = time.Time{}
+	concurrency.DoLocked(&cb.mu, func() {
+		cb.state = CircuitClosed
+		cb.consecutiveFailures = 0
+		cb.halfOpenInFlight = 0
+		cb.openedAt = time.Time{}
+	})
 }
 
 // Snapshot returns an immutable point-in-time view of this circuit breaker.

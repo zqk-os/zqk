@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/accumulator"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -36,7 +37,7 @@ type cycle231MockStorageProvider struct {
 func (m *cycle231MockStorageProvider) List(
 	ctx context.Context,
 	secCtx *storage.SecurityContext,
-	storageCtx *storage.StorageContext,
+	storageCtx *testStorageContext,
 	filter storage.ListFilter,
 ) (*storage.QueryResult, error) {
 	if m.failKind != "" && m.failKind == filter.Kind {
@@ -629,8 +630,17 @@ func TestSubscribeWAL_EngineAndFullChannel_Cycle231(t *testing.T) {
 	defer cancel2()
 
 	viewFallback.StartBackgroundWALSubscriber(ctx2, fullCh)
+	t.Cleanup(func() {
+		cancel2()
+		viewFallback.WaitBackgroundWALSubscribers()
+		require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir2))
+	})
 	lifecycle.AppendStatusTransition(tempDir2, objects.KindRequirement, "REQ-CHAN-001", "open", "active")
-	time.Sleep(250 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return len(viewFallback.GetSnapshot().RecentEvents) > 0
+	}, 3*time.Second, 10*time.Millisecond, "expected fallback WAL subscriber to ingest REQ-CHAN-001 despite full updateCh")
+	cancel2()
+	viewFallback.WaitBackgroundWALSubscribers()
 }
 
 func TestCheckReadinessCacheStaleness_Cycle231(t *testing.T) {
@@ -750,13 +760,23 @@ func TestSubscribeWAL_FallbackNilEngine_Cycle231(t *testing.T) {
 
 	updateCh := make(chan struct{}, 2)
 	view.StartBackgroundWALSubscriber(ctx, updateCh)
+	t.Cleanup(func() {
+		cancel()
+		view.WaitBackgroundWALSubscribers()
+		require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir))
+	})
 
 	// Append a lifecycle transition to WAL
 	lifecycle.AppendStatusTransition(tempDir, objects.KindRequirement, "REQ-WAL-001", "open", "active")
 
-	// Allow subscriber goroutine brief moment to poll
-	time.Sleep(300 * time.Millisecond)
+	// Wait deterministically for the fallback subscriber to process the event and signal updateCh
+	select {
+	case <-updateCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for fallback WAL subscriber notification")
+	}
 	cancel()
+	view.WaitBackgroundWALSubscribers()
 }
 
 func TestAccumulatorRegistry_Cycle231(t *testing.T) {
@@ -773,15 +793,17 @@ func TestAccumulatorRegistry_Cycle231(t *testing.T) {
 		t.Fatal("expected 'strategic_readiness' to be registered in accumulator registry")
 	}
 
+	tempDir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	subscribers := accumulator.StartAllSubscribers(ctx, "/test/project")
+	subscribers := accumulator.StartAllSubscribers(ctx, tempDir)
 	if len(subscribers) == 0 {
 		t.Fatal("expected at least one subscriber started from registry")
 	}
 	cancel()
-	time.Sleep(50 * time.Millisecond)
+	accumulator.WaitAllSubscribers(subscribers)
+	require.NoError(t, lifecycle.CloseLifecycleWAL(tempDir))
 }
 
 func TestStrategicReadinessConcurrencySafety_Cycle231(t *testing.T) {
@@ -861,8 +883,9 @@ func TestStrategicReadinessConcurrencySafety_Cycle231(t *testing.T) {
 							if err != nil {
 								t.Errorf("concurrent LoadFromLiteFile failed: %v", err)
 							}
+							// ok if file not yet written on initial iterations
 							if !loaded {
-								// ok if file not yet written on initial iterations
+								t.Log("lite file not yet written on initial iterations")
 							}
 						}
 					}

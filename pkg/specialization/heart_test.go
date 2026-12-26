@@ -37,17 +37,23 @@ func TestHeartHandler_PCSCalculation(t *testing.T) {
 		Kind: objects.KindAuditEvent,
 		Op:   "convergence_success",
 	}
-	_ = bufferedSpine.Publish(ctx, successEvent)
+	if err := bufferedSpine.Publish(ctx, successEvent); err != nil {
+		t.Fatalf("publish success event: %v", err)
+	}
 
 	// 3. Simulate Drift
 	driftEvent := infrastructure.Event{
 		Kind: objects.KindAuditEvent,
 		Op:   "drift_detected",
 	}
-	_ = bufferedSpine.Publish(ctx, driftEvent)
+	if err := bufferedSpine.Publish(ctx, driftEvent); err != nil {
+		t.Fatalf("publish drift event: %v", err)
+	}
 
-	// Allow some time for async processing
-	time.Sleep(100 * time.Millisecond)
+	// Flush/close buffered spine deterministically to ensure all queued events drain.
+	if err := bufferedSpine.Close(); err != nil {
+		t.Fatalf("close buffered spine: %v", err)
+	}
 
 	// In a real test, we would inspect the mockStorage for the vitality_report
 	// For this prototype test, we just ensure no crashes and the logic paths are covered.

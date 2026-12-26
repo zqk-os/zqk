@@ -11,6 +11,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestConcurrentGenerate_NilGuardsAndDeterministicErrors(t *testing.T) {
 	t.Parallel()
 
@@ -20,7 +23,7 @@ func TestConcurrentGenerate_NilGuardsAndDeterministicErrors(t *testing.T) {
 		{YAMLPath: "m.yaml", BaseName: "m"},
 	}
 
-	res := ConcurrentGenerate(nil, items, nil)
+	res := ConcurrentGenerate(nilContext, items, nil)
 	if res.Errors != 3 || len(res.ErrorDetails) != 3 {
 		t.Fatalf("expected 3 errors for nil fn, got %+v", res)
 	}
@@ -28,7 +31,7 @@ func TestConcurrentGenerate_NilGuardsAndDeterministicErrors(t *testing.T) {
 		t.Fatalf("expected sorted error details, got %+v", res.ErrorDetails)
 	}
 
-	res = ConcurrentGenerate(nil, items, func(ctx context.Context, item GenerateItem) error {
+	res = ConcurrentGenerate(nilContext, items, func(ctx context.Context, item GenerateItem) error {
 		return errors.New("boom")
 	})
 	if res.Errors != 3 || res.ErrorDetails[0].Path != "a.yaml" || res.ErrorDetails[2].Path != "z.yaml" {
@@ -60,7 +63,7 @@ func TestCollectGenerateItems_GuardsAndSkipsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(dir, "link.yaml")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("create symlink: %v", err)
 	}
 
 	items, _, err := CollectGenerateItems(dir, nil, true, func(base string, _ os.DirEntry) (string, string) {

@@ -33,6 +33,12 @@ func NewWatchdogRegistrationBuilder() *WatchdogRegistrationBuilder {
 
 // addWatchdogRegistrationFields adds the watchdog_registration fields
 func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFields() {
+	b.addWatchdogRegistrationFieldsPart1()
+	b.addWatchdogRegistrationFieldsPart2()
+	b.addWatchdogRegistrationFieldsPart3()
+}
+
+func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("condition_query", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("operator.").
@@ -87,6 +93,9 @@ func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("WDR-003"))
+}
+
+func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("heartbeat_enabled", "bool").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("operator.").
@@ -140,6 +149,9 @@ func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("WDR-006"))
+}
+
+func (b *WatchdogRegistrationBuilder) addWatchdogRegistrationFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("notify_target_ref", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system.").

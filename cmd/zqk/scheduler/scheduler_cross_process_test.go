@@ -89,7 +89,11 @@ func TestSchedulerStatus_CrossProcessDetection_StatusCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Change to test root so ResolveProjectRoot finds it
 	if err := fileutil.Chdir(testRoot); err != nil {

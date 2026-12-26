@@ -2,6 +2,7 @@ package observer
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,8 +47,6 @@ const (
 	PatternRepeatedCommandFailure  = "repeated_command_failure"
 
 	defaultStreamConsumerID    = "zqk-stream-interpreter"
-	streamObserverSubdir       = "observer"
-	streamObserverEventsFile   = "events.jsonl"
 	streamInterpreterCursorFN  = "stream_interpreter_cursor.json"
 	streamRecommendationsFN    = "stream_recommendations.json"
 	maxEvidenceSeqsPerPattern  = 20
@@ -59,24 +58,17 @@ var kernelObjectIDTokenRegex = regexp.MustCompile(`\b(?:BLI|REQ|PRI|TST|CRIT|GOA
 
 // StreamEventRecord represents one JSONL event emitted by the opt-in stream observer tee.
 type StreamEventRecord struct {
-	Seq         int64          `json:"seq"`
-	Timestamp   string         `json:"timestamp,omitempty"`
-	Vendor      string         `json:"vendor,omitempty"`
-	HookPhase   string         `json:"hook_phase,omitempty"`
-	Hook        string         `json:"hook,omitempty"`
-	Command     string         `json:"command,omitempty"`
-	CommandLine string         `json:"command_line,omitempty"`
-	ToolName    string         `json:"tool_name,omitempty"`
-	Args        string         `json:"args,omitempty"`
-	TargetPath  string         `json:"target_path,omitempty"`
-	Error       string         `json:"error,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	Decision    string         `json:"decision,omitempty"`
-	Status      string         `json:"status,omitempty"`
-	ExitCode    int            `json:"exit_code,omitempty"`
-	ObjectID    string         `json:"object_id,omitempty"`
-	TargetID    string         `json:"target_id,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	Seq       int64  `json:"seq"`
+	Timestamp string `json:"timestamp,omitempty"`
+	StreamEventCommon
+	HookPhase string `json:"hook_phase,omitempty"`
+	Command   string `json:"command,omitempty"`
+	Args      string `json:"args,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Status    string `json:"status,omitempty"`
+	ExitCode  int    `json:"exit_code,omitempty"`
+	ObjectID  string `json:"object_id,omitempty"`
+	TargetID  string `json:"target_id,omitempty"`
 }
 
 func normalizeStreamEventRecord(ev StreamEventRecord) StreamEventRecord {
@@ -89,11 +81,13 @@ func normalizeStreamEventRecord(ev StreamEventRecord) StreamEventRecord {
 	if strings.TrimSpace(ev.Args) == "" && strings.TrimSpace(ev.TargetPath) != "" {
 		ev.Args = ev.TargetPath
 	}
-	if strings.TrimSpace(ev.Error) == "" && strings.TrimSpace(ev.Reason) != "" {
-		dec := strings.ToLower(strings.TrimSpace(ev.Decision))
-		if dec != "" && dec != "allow" && dec != "ok" && dec != "success" {
-			ev.Error = ev.Reason
-		}
+	hook := normalizedStreamHook(ev)
+	if strings.TrimSpace(ev.Error) == "" &&
+		strings.TrimSpace(ev.Reason) != "" &&
+		!isLifecycleHook(hook) &&
+		!isPreCommandHook(hook) &&
+		isFailureOrRejectionDecision(ev.Decision) {
+		ev.Error = ev.Reason
 	}
 	return ev
 }
@@ -195,7 +189,7 @@ type StreamInterpretResult struct {
 
 // StreamObserverEventsPath returns the opt-in JSONL stream path (.zqk/streams/observer/events.jsonl).
 func StreamObserverEventsPath(projectRoot string) string {
-	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsSubdir, streamObserverSubdir, streamObserverEventsFile)
+	return paths.ObserverStreamEventsPath(projectRoot)
 }
 
 // StreamInterpreterCursorPath returns the cursor state file path (.zqk/state/stream_interpreter_cursor.json).
@@ -222,6 +216,19 @@ func DefaultStreamDetectors() []StreamDetector {
 // evaluates active (non-policy-covered) detectors within max_events_per_run, and persists
 // advisory-only recommendations with 0600 permissions.
 func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpreterOptions) (*StreamInterpretResult, error) {
+	eventsPath := strings.TrimSpace(opts.EventsPath)
+	if eventsPath == "" {
+		eventsPath = StreamObserverEventsPath(projectRoot)
+	}
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot), eventsPath)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+	return interpretStreamLocked(ctx, projectRoot, opts)
+}
+
+func interpretStreamLocked(ctx context.Context, projectRoot string, opts StreamInterpreterOptions) (*StreamInterpretResult, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -243,49 +250,17 @@ func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpr
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
-	nowUTC := nowFn().UTC()
-	nowRFC3339 := nowUTC.Format(time.RFC3339)
+	nowRFC3339 := nowFn().UTC().Format(time.RFC3339)
 
+	cursor, recState, err := loadStreamInterpreterState(projectRoot, consumerID)
+	if err != nil {
+		return nil, err
+	}
 	detectors := opts.Detectors
 	if len(detectors) == 0 {
 		detectors = DefaultStreamDetectors()
 	}
-
-	cursor, err := LoadStreamInterpreterCursor(projectRoot, consumerID)
-	if err != nil {
-		return nil, err
-	}
-	recState, err := LoadStreamRecommendationsState(projectRoot)
-	if err != nil {
-		return nil, err
-	}
-	if recState == nil {
-		recState = &StreamRecommendationsState{
-			Schema:           StreamRecommendationsSchema,
-			PromotedPolicies: map[string]PromotedPolicy{},
-		}
-	}
-	if recState.PromotedPolicies == nil {
-		recState.PromotedPolicies = map[string]PromotedPolicy{}
-	}
-	for pid, pol := range recState.PromotedPolicies {
-		if _, exists := cursor.PromotedPolicies[pid]; !exists {
-			cursor.PromotedPolicies[pid] = pol
-		}
-	}
-
-	activeDetectors := make([]StreamDetector, 0, len(detectors))
-	suppressedCount := 0
-	for _, d := range detectors {
-		if d == nil {
-			continue
-		}
-		if _, covered := cursor.PromotedPolicies[d.PatternID()]; covered {
-			suppressedCount++
-			continue
-		}
-		activeDetectors = append(activeDetectors, d)
-	}
+	activeDetectors, suppressedCount := resolveActiveStreamDetectors(detectors, cursor.PromotedPolicies)
 
 	result := &StreamInterpretResult{
 		Cursor:              *cursor,
@@ -317,73 +292,7 @@ func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpr
 	}
 
 	recByPattern := indexRecommendationsByPattern(recState.Recommendations)
-	for _, ev := range readRes.Events {
-		if ev.Seq > cursor.LastSeq {
-			cursor.LastSeq = ev.Seq
-		}
-		cursor.TotalProcessed++
-		for _, d := range activeDetectors {
-			result.DetectorChecksExecuted++
-			pid := d.PatternID()
-			counter := cursor.PatternStats[pid]
-			if counter == nil {
-				counter = &PatternCounter{}
-			}
-			// Pass a snapshot view + increment inside match so counters reflect only matches.
-			candidate := clonePatternCounter(counter)
-			candidate.Occurrences++
-			candidate.LastSeq = ev.Seq
-			if strings.TrimSpace(ev.Timestamp) != "" {
-				candidate.LastSeenAt = ev.Timestamp
-			} else {
-				candidate.LastSeenAt = nowRFC3339
-			}
-			candidate.EvidenceSeqs = appendCappedSeq(candidate.EvidenceSeqs, ev.Seq, maxEvidenceSeqsPerPattern)
-
-			match := d.Detect(ev, candidate)
-			if match == nil {
-				continue
-			}
-
-			if match.TargetID != "" {
-				candidate.LastTarget = sanitizeRecommendationText(match.TargetID)
-			}
-			cursor.PatternStats[pid] = candidate
-
-			threshold := match.Threshold
-			if threshold <= 0 {
-				threshold = DefaultStruggleDetectionThreshold
-			}
-			if candidate.Occurrences < threshold {
-				continue
-			}
-
-			existing, hasExisting := recByPattern[pid]
-			if !hasExisting {
-				existing = StreamRecommendation{
-					PatternID: pid,
-					Detector:  pid,
-				}
-			}
-			existing.RecommendedCommand = sanitizeRecommendationText(match.RecommendedCommand)
-			existing.Why = sanitizeRecommendationText(match.Why)
-			existing.Occurrences = candidate.Occurrences
-			existing.EvidenceSeqs = append([]int64(nil), candidate.EvidenceSeqs...)
-			existing.TargetID = candidate.LastTarget
-			existing.UpdatedAt = nowRFC3339
-			if candidate.AcceptedCount > existing.AcceptedCount {
-				existing.AcceptedCount = candidate.AcceptedCount
-			}
-			if existing.AcceptedCount > 0 {
-				existing.Accepted = true
-			}
-			if pol, covered := cursor.PromotedPolicies[pid]; covered {
-				existing.PolicyCovered = true
-				existing.PolicyID = pol.PolicyID
-			}
-			recByPattern[pid] = existing
-		}
-	}
+	result.DetectorChecksExecuted = applyStreamDetectorsToEvents(readRes.Events, activeDetectors, cursor, recByPattern, nowRFC3339)
 
 	cursor.LastOffset = readRes.NextOffset
 	cursor.TotalRuns++
@@ -413,9 +322,147 @@ func InterpretStream(ctx context.Context, projectRoot string, opts StreamInterpr
 	return result, nil
 }
 
+func loadStreamInterpreterState(projectRoot, consumerID string) (*StreamInterpreterCursor, *StreamRecommendationsState, error) {
+	cursor, err := LoadStreamInterpreterCursor(projectRoot, consumerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	recState, err := LoadStreamRecommendationsState(projectRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if recState == nil {
+		recState = &StreamRecommendationsState{
+			Schema:           StreamRecommendationsSchema,
+			PromotedPolicies: map[string]PromotedPolicy{},
+		}
+	}
+	if recState.PromotedPolicies == nil {
+		recState.PromotedPolicies = map[string]PromotedPolicy{}
+	}
+	for pid, pol := range recState.PromotedPolicies {
+		if _, exists := cursor.PromotedPolicies[pid]; !exists {
+			cursor.PromotedPolicies[pid] = pol
+		}
+	}
+	return cursor, recState, nil
+}
+
+func resolveActiveStreamDetectors(detectors []StreamDetector, promoted map[string]PromotedPolicy) ([]StreamDetector, int) {
+	active := make([]StreamDetector, 0, len(detectors))
+	suppressed := 0
+	for _, d := range detectors {
+		if d == nil {
+			continue
+		}
+		if _, covered := promoted[d.PatternID()]; covered {
+			suppressed++
+			continue
+		}
+		active = append(active, d)
+	}
+	return active, suppressed
+}
+
+func applyStreamDetectorsToEvents(
+	events []StreamEventRecord,
+	activeDetectors []StreamDetector,
+	cursor *StreamInterpreterCursor,
+	recByPattern map[string]StreamRecommendation,
+	nowRFC3339 string,
+) int {
+	checks := 0
+	for _, ev := range events {
+		if ev.Seq > cursor.LastSeq {
+			cursor.LastSeq = ev.Seq
+		}
+		cursor.TotalProcessed++
+		for _, d := range activeDetectors {
+			checks++
+			pid := d.PatternID()
+			candidate := nextPatternCandidate(cursor.PatternStats[pid], ev, nowRFC3339)
+			match := d.Detect(ev, candidate)
+			if match == nil {
+				continue
+			}
+			recordStreamDetectorMatch(pid, match, candidate, cursor, recByPattern, nowRFC3339)
+		}
+	}
+	return checks
+}
+
+func nextPatternCandidate(existing *PatternCounter, ev StreamEventRecord, nowRFC3339 string) *PatternCounter {
+	candidate := clonePatternCounter(existing)
+	candidate.Occurrences++
+	candidate.LastSeq = ev.Seq
+	if strings.TrimSpace(ev.Timestamp) != "" {
+		candidate.LastSeenAt = ev.Timestamp
+	} else {
+		candidate.LastSeenAt = nowRFC3339
+	}
+	candidate.EvidenceSeqs = appendCappedSeq(candidate.EvidenceSeqs, ev.Seq, maxEvidenceSeqsPerPattern)
+	return candidate
+}
+
+func recordStreamDetectorMatch(
+	pid string,
+	match *DetectorMatch,
+	candidate *PatternCounter,
+	cursor *StreamInterpreterCursor,
+	recByPattern map[string]StreamRecommendation,
+	nowRFC3339 string,
+) {
+	if match.TargetID != "" {
+		candidate.LastTarget = sanitizeRecommendationText(match.TargetID)
+	}
+	cursor.PatternStats[pid] = candidate
+
+	threshold := match.Threshold
+	if threshold <= 0 {
+		threshold = DefaultStruggleDetectionThreshold
+	}
+	if candidate.Occurrences < threshold {
+		return
+	}
+
+	existing, hasExisting := recByPattern[pid]
+	if !hasExisting {
+		existing = StreamRecommendation{
+			PatternID: pid,
+			Detector:  pid,
+		}
+	}
+	existing.RecommendedCommand = sanitizeRecommendationText(match.RecommendedCommand)
+	existing.Why = sanitizeRecommendationText(match.Why)
+	existing.Occurrences = candidate.Occurrences
+	existing.EvidenceSeqs = append([]int64(nil), candidate.EvidenceSeqs...)
+	existing.TargetID = candidate.LastTarget
+	existing.UpdatedAt = nowRFC3339
+	if candidate.AcceptedCount > existing.AcceptedCount {
+		existing.AcceptedCount = candidate.AcceptedCount
+	}
+	if existing.AcceptedCount > 0 {
+		existing.Accepted = true
+	}
+	if pol, covered := cursor.PromotedPolicies[pid]; covered {
+		existing.PolicyCovered = true
+		existing.PolicyID = pol.PolicyID
+	}
+	recByPattern[pid] = existing
+}
+
 // MarkRecommendationAccepted increments acceptance telemetry for patternID and promotes it to
 // policy coverage once accepted_count reaches promoteThreshold (defaults to DefaultPolicyPromotionThreshold).
 func MarkRecommendationAccepted(projectRoot, patternID string, promoteThreshold int) (*StreamRecommendation, bool, error) {
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot))
+	if lockErr != nil {
+		return nil, false, lockErr
+	}
+	defer unlock()
+	return markRecommendationAcceptedLocked(projectRoot, patternID, promoteThreshold)
+}
+
+func markRecommendationAcceptedLocked(projectRoot, patternID string, promoteThreshold int) (*StreamRecommendation, bool, error) {
 	if err := strutil.ErrorOnBlank(projectRoot, "stream interpreter: projectRoot cannot be blank"); err != nil {
 		return nil, false, err
 	}
@@ -504,6 +551,15 @@ func MarkRecommendationAccepted(projectRoot, patternID string, promoteThreshold 
 // PromotePatternToPolicy marks patternID as covered by a durable policy/guard so future
 // interpreter runs suppress scanning for that pattern and reduce advisor workload.
 func PromotePatternToPolicy(projectRoot, patternID, policyID, rationale string) (*PromotedPolicy, error) {
+	unlock, lockErr := lockObserverStreamFiles(observerProjectStreamPath(projectRoot))
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+	return promotePatternToPolicyLocked(projectRoot, patternID, policyID, rationale)
+}
+
+func promotePatternToPolicyLocked(projectRoot, patternID, policyID, rationale string) (*PromotedPolicy, error) {
 	if err := strutil.ErrorOnBlank(projectRoot, "stream interpreter: projectRoot cannot be blank"); err != nil {
 		return nil, err
 	}
@@ -697,6 +753,28 @@ type incrementalReadResult struct {
 	BudgetCapped bool
 }
 
+// streamOffsetMatchesCursor checks that lastOffset is on a line boundary and that
+// the line ending there is the record identified by lastSeq. Compaction rewrites
+// the stream and can leave a stale offset inside a different record.
+func streamOffsetMatchesCursor(f *fileutil.File, lastOffset, lastSeq int64) bool {
+	var prev [1]byte
+	if _, err := f.ReadAt(prev[:], lastOffset-1); err != nil || prev[0] != '\n' {
+		return false
+	}
+	if lastSeq <= 0 {
+		return true
+	}
+	buf, ok := fileutil.ReadPrecedingLine(f, lastOffset)
+	if !ok {
+		return false
+	}
+	var ev StreamEventRecord
+	if err := json.Unmarshal(bytes.TrimSpace(buf), &ev); err != nil || ev.Seq <= 0 {
+		return true
+	}
+	return ev.Seq == lastSeq
+}
+
 func readIncrementalStreamEvents(
 	ctx context.Context,
 	eventsPath string,
@@ -704,36 +782,30 @@ func readIncrementalStreamEvents(
 	lastSeq int64,
 	lastOffset int64,
 	maxEvents int,
-) (*incrementalReadResult, error) {
+) (res *incrementalReadResult, err error) {
 	f, err := fileutil.OpenFile(eventsPath, fileutil.O_RDONLY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("stream interpreter: open events stream: %w", err)
 	}
 	defer func() {
-		_ = f.Close()
+		if cerr := f.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("stream interpreter: close events stream: %w", cerr)
+		}
 	}()
 
-	startOffset := int64(0)
-	if lastOffset > 0 && fileSize >= lastOffset {
-		startOffset = lastOffset
-	}
-	if startOffset > 0 {
-		if _, serr := f.Seek(startOffset, io.SeekStart); serr != nil {
-			startOffset = 0
-			if _, rerr := f.Seek(0, io.SeekStart); rerr != nil {
-				return nil, fmt.Errorf("stream interpreter: rewind events stream: %w", rerr)
-			}
-		}
+	startOffset, err := seekIncrementalStreamStart(f, fileSize, lastOffset, lastSeq)
+	if err != nil {
+		return nil, err
 	}
 
-	res := &incrementalReadResult{NextOffset: startOffset}
+	res = &incrementalReadResult{NextOffset: startOffset}
 	reader := bufio.NewReaderSize(f, maxStreamEventLineBytes)
 	curOffset := startOffset
 
 	for {
 		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+			if cerr := ctx.Err(); cerr != nil {
+				return nil, cerr
 			}
 		}
 		if len(res.Events) >= maxEvents {
@@ -744,62 +816,9 @@ func readIncrementalStreamEvents(
 		}
 
 		lineBytes, readErr := reader.ReadBytes('\n')
-		if len(lineBytes) > 0 {
-			if len(lineBytes) > maxStreamEventLineBytes {
-				// Bounded line protection: skip oversized line safely and advance offset.
-				curOffset += int64(len(lineBytes))
-				res.NextOffset = curOffset
-				if errors.Is(readErr, io.EOF) {
-					break
-				}
-				continue
-			}
-
-			trimmed := strings.TrimSpace(string(lineBytes))
-			hasNewline := lineBytes[len(lineBytes)-1] == '\n'
-			if trimmed == "" {
-				curOffset += int64(len(lineBytes))
-				res.NextOffset = curOffset
-				if errors.Is(readErr, io.EOF) {
-					break
-				}
-				continue
-			}
-
-			var ev StreamEventRecord
-			unmarshalErr := json.Unmarshal([]byte(trimmed), &ev)
-			if unmarshalErr != nil {
-				// Do not advance past a trailing partial line without newline.
-				if errors.Is(readErr, io.EOF) && !hasNewline {
-					break
-				}
-				curOffset += int64(len(lineBytes))
-				res.NextOffset = curOffset
-				if errors.Is(readErr, io.EOF) {
-					break
-				}
-				continue
-			}
-
-			curOffset += int64(len(lineBytes))
-			res.NextOffset = curOffset
-
-			if ev.Seq <= 0 {
-				if errors.Is(readErr, io.EOF) {
-					break
-				}
-				continue
-			}
-			if ev.Seq <= lastSeq {
-				res.SkippedBySeq++
-				if errors.Is(readErr, io.EOF) {
-					break
-				}
-				continue
-			}
-			res.Events = append(res.Events, normalizeStreamEventRecord(ev))
+		if len(lineBytes) > 0 && processIncrementalStreamLine(lineBytes, readErr, lastSeq, &curOffset, res) {
+			break
 		}
-
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
 				break
@@ -809,6 +828,66 @@ func readIncrementalStreamEvents(
 	}
 
 	return res, nil
+}
+
+func seekIncrementalStreamStart(f *os.File, fileSize, lastOffset, lastSeq int64) (int64, error) {
+	if lastOffset <= 0 || fileSize < lastOffset || !streamOffsetMatchesCursor(f, lastOffset, lastSeq) {
+		return 0, nil
+	}
+	if _, serr := f.Seek(lastOffset, io.SeekStart); serr == nil {
+		return lastOffset, nil
+	}
+	if _, rerr := f.Seek(0, io.SeekStart); rerr != nil {
+		return 0, fmt.Errorf("stream interpreter: rewind events stream: %w", rerr)
+	}
+	return 0, nil
+}
+
+func processIncrementalStreamLine(
+	lineBytes []byte,
+	readErr error,
+	lastSeq int64,
+	curOffset *int64,
+	res *incrementalReadResult,
+) bool {
+	isEOF := errors.Is(readErr, io.EOF)
+	if len(lineBytes) > maxStreamEventLineBytes {
+		*curOffset += int64(len(lineBytes))
+		res.NextOffset = *curOffset
+		return isEOF
+	}
+
+	trimmed := strings.TrimSpace(string(lineBytes))
+	hasNewline := lineBytes[len(lineBytes)-1] == '\n'
+	if trimmed == "" {
+		*curOffset += int64(len(lineBytes))
+		res.NextOffset = *curOffset
+		return isEOF
+	}
+
+	var ev StreamEventRecord
+	if unmarshalErr := json.Unmarshal([]byte(trimmed), &ev); unmarshalErr != nil {
+		// Do not advance past a trailing partial line without newline.
+		if isEOF && !hasNewline {
+			return true
+		}
+		*curOffset += int64(len(lineBytes))
+		res.NextOffset = *curOffset
+		return isEOF
+	}
+
+	*curOffset += int64(len(lineBytes))
+	res.NextOffset = *curOffset
+
+	if ev.Seq <= 0 {
+		return isEOF
+	}
+	if ev.Seq <= lastSeq {
+		res.SkippedBySeq++
+		return isEOF
+	}
+	res.Events = append(res.Events, normalizeStreamEventRecord(ev))
+	return false
 }
 
 func saveStreamInterpreterCursor(projectRoot string, cursor *StreamInterpreterCursor) error {
@@ -931,16 +1010,83 @@ func (repeatedCommandFailureDetector) Detect(ev StreamEventRecord, counter *Patt
 		return nil
 	}
 	checkCmd := paths.CLIInvocation("system check")
-	return &DetectorMatch{
-		RecommendedCommand: paths.RewriteCanonicalCLIInvocations("Re-run with --dry-run or --format json diagnostics before retrying mutations"),
-		Why: fmt.Sprintf(
-			"Detected %d repeated command failures (seqs %s); prefer --dry-run or %s before issuing another retry.",
+	hook := normalizedStreamHook(ev)
+	why := fmt.Sprintf(
+		"Detected %d repeated command failures (seqs %s); prefer --dry-run or %s before issuing another retry.",
+		counter.Occurrences,
+		formatEvidenceSeqPreview(counter.EvidenceSeqs),
+		checkCmd,
+	)
+	if hook != "" {
+		why = fmt.Sprintf(
+			"Detected %d repeated command failures on hook %q (seqs %s); prefer --dry-run or %s before issuing another retry.",
 			counter.Occurrences,
+			hook,
 			formatEvidenceSeqPreview(counter.EvidenceSeqs),
 			checkCmd,
-		),
-		TargetID:  extractTargetObjectID(ev),
-		Threshold: DefaultStruggleDetectionThreshold,
+		)
+	}
+	return &DetectorMatch{
+		RecommendedCommand: paths.RewriteCanonicalCLIInvocations("Re-run with --dry-run or --format json diagnostics before retrying mutations"),
+		Why:                why,
+		TargetID:           extractTargetObjectID(ev),
+		Threshold:          DefaultStruggleDetectionThreshold,
+	}
+}
+
+func normalizedStreamHook(ev StreamEventRecord) string {
+	hook := strings.TrimSpace(ev.HookPhase)
+	if hook == "" {
+		hook = strings.TrimSpace(ev.Hook)
+	}
+	return strings.ToLower(hook)
+}
+
+func isLifecycleHook(hook string) bool {
+	switch strings.ToLower(strings.TrimSpace(hook)) {
+	case StreamHookContinuation,
+		StreamHookSessionStart,
+		StreamHookPreEdit,
+		"session_end",
+		"stop",
+		"pre_subagent",
+		"pre_compact",
+		"context_refresh":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPreCommandHook(hook string) bool {
+	return strings.ToLower(strings.TrimSpace(hook)) == StreamHookPreCommand
+}
+
+func isFailureStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "error", "failed", "errored", "failure":
+		return true
+	default:
+		return false
+	}
+}
+
+func isFailureOrRejectionDecision(decision string) bool {
+	switch strings.ToLower(strings.TrimSpace(decision)) {
+	case "error", "failed", "failure", "deny", "block", "blocked", "reject", "rejected":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPolicyDecisionOnly(ev StreamEventRecord) bool {
+	switch strings.ToLower(strings.TrimSpace(ev.Decision)) {
+	case "deny", "block", "blocked", "reject", "rejected":
+		errTrim := strings.TrimSpace(ev.Error)
+		return errTrim == "" || errTrim == strings.TrimSpace(ev.Reason)
+	default:
+		return false
 	}
 }
 
@@ -951,6 +1097,9 @@ func hasExplicitToFlag(lowerCmd string) bool {
 }
 
 func isTimeoutEvent(ev StreamEventRecord) bool {
+	if isLifecycleHook(normalizedStreamHook(ev)) {
+		return false
+	}
 	if ev.ExitCode == 124 {
 		return true
 	}
@@ -958,14 +1107,25 @@ func isTimeoutEvent(ev StreamEventRecord) bool {
 	if status == "timeout" || status == "timed_out" {
 		return true
 	}
-	errLower := strings.ToLower(ev.Error + " " + ev.Decision)
+	errText := ev.Error + " " + ev.Decision
+	if isFailureOrRejectionDecision(ev.Decision) {
+		errText += " " + ev.Reason
+	}
+	errLower := strings.ToLower(errText)
 	return strings.Contains(errLower, "timeout") ||
 		strings.Contains(errLower, "timed out") ||
 		strings.Contains(errLower, "deadline exceeded")
 }
 
 func isLifecycleGuardRejection(ev StreamEventRecord) bool {
-	errLower := strings.ToLower(ev.Error + " " + ev.Decision + " " + ev.Status)
+	if isLifecycleHook(normalizedStreamHook(ev)) {
+		return false
+	}
+	errText := ev.Error + " " + ev.Decision + " " + ev.Status
+	if isFailureOrRejectionDecision(ev.Decision) {
+		errText += " " + ev.Reason
+	}
+	errLower := strings.ToLower(errText)
 	if strings.TrimSpace(errLower) == "" {
 		return false
 	}
@@ -987,16 +1147,15 @@ func isLifecycleGuardRejection(ev StreamEventRecord) bool {
 }
 
 func isGeneralCommandFailure(ev StreamEventRecord) bool {
-	if ev.ExitCode != 0 {
+	hook := normalizedStreamHook(ev)
+	if isLifecycleHook(hook) {
+		return false
+	}
+	if ev.ExitCode != 0 || isFailureStatus(ev.Status) {
 		return true
 	}
-	switch strings.ToLower(strings.TrimSpace(ev.Status)) {
-	case "error", "failed", "errored", "failure":
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(ev.Decision)) {
-	case "deny", "block", "blocked", "reject", "rejected":
-		return true
+	if isPreCommandHook(hook) || isPolicyDecisionOnly(ev) {
+		return false
 	}
 	return strings.TrimSpace(ev.Error) != ""
 }

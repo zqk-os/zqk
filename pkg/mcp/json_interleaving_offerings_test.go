@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestJSONInterleavingOfferings reproduces the exact error scenario:
@@ -106,11 +108,13 @@ func TestJSONInterleavingOfferings(t *testing.T) {
 	// Simulate the exact sequence: "Connected to stdio server, fetching offerings"
 	// This triggers concurrent tools/list, prompts/list, resources/list calls
 	var wg sync.WaitGroup
+	startBarrier := make(chan struct{})
 
 	// Goroutine 1: tools/list (large response ~64KB)
 	goroutinelabels.NewGoroutine("test_tools_list_offerings", "handling tools/list in offerings test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
+			<-startBarrier
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`21`),
@@ -125,7 +129,8 @@ func TestJSONInterleavingOfferings(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_prompts_list_offerings", "handling prompts/list in offerings test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			time.Sleep(1 * time.Millisecond) // Small delay to increase interleaving chance
+			<-startBarrier
+			runtime.Gosched()
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`22`),
@@ -139,7 +144,8 @@ func TestJSONInterleavingOfferings(t *testing.T) {
 	goroutinelabels.NewGoroutine("test_resources_list_offerings", "handling resources/list in offerings test").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
-			time.Sleep(2 * time.Millisecond) // Small delay
+			<-startBarrier
+			runtime.Gosched()
 			req := &JSONRPCRequest{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage(`23`),
@@ -156,7 +162,8 @@ func TestJSONInterleavingOfferings(t *testing.T) {
 		goroutinelabels.NewGoroutine("mcp_test", "concurrent log during offerings").StartSimple(func() {
 			func(id int) {
 				defer wg.Done()
-				time.Sleep(time.Duration(id) * time.Millisecond)
+				<-startBarrier
+				runtime.Gosched()
 				_ = server.SendLogDebug("Test log during offerings", map[string]any{
 					objects.FieldKeyID: id,
 				})
@@ -164,11 +171,16 @@ func TestJSONInterleavingOfferings(t *testing.T) {
 		})
 	}
 
+	close(startBarrier)
+
 	// Wait for all operations
 	wg.Wait()
 
-	// Give queue time to process all messages
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for the queue to drain all 3 offering responses.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		stats := queue.Stats()
+		return stats.Sent >= 3 && stats.QueueDepth == 0
+	})
 
 	queue.Stop()
 

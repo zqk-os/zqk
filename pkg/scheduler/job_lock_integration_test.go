@@ -2,505 +2,402 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
-
-	"github.com/zqk-os/zqk/pkg/paths"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/zqktime"
-
-	"sync/atomic"
 )
 
-// TestJobLock_DuplicateExecutionPrevention tests that only one scheduler instance
-// can execute a job at a time, even when multiple schedulers try simultaneously
-func TestJobLock_DuplicateExecutionPrevention(t *testing.T) {
+const (
+	jobLockStartTimeout  = 30 * time.Second
+	jobLockLoadTimeout   = 15 * time.Second
+	jobLockRunTimeout    = 10 * time.Second
+	jobLockStopTimeout   = 5 * time.Second
+	jobLockFlushTimeout  = 2 * time.Second
+	jobLockPollInterval  = 10 * time.Millisecond
+	jobLockContendWindow = 150 * time.Millisecond
+)
+
+type jobLockTestEnv struct {
+	testRoot        string
+	storageProvider *storagepkg.FileObjectStorage
+	specLoader      *objects.SpecLoader
+	lifecycleLoader *objects.LifecycleLoader
+	secCtx          *pkgctx.SecurityContext
+	ctx             context.Context
+}
+
+func newJobLockTestEnv(t *testing.T) *jobLockTestEnv {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
 	restoreGlobal := WithGlobalSchedulerRollback()
 	t.Cleanup(restoreGlobal)
 
-	testRoot := t.TempDir()
-
-	// Process dir plus the object_specs dir IDValidator reads during storage validation.
-	if err := paths.EnsureProcessAndObjectSpecsLayout(testRoot); err != nil {
-		t.Fatalf("Failed to create test project layout: %v", err)
-	}
-
-	// Create storage provider
-	storageProvider, err := storagepkg.NewFileObjectStorageForTest(testRoot)
-	if err != nil {
-		t.Fatalf("Failed to create storage: %v", err)
-	}
-	testkit.RegisterStorageTestCleanup(t, testRoot, storageProvider)
+	testRoot, storageProvider := newSchedulerTestStorage(t)
 	storagepkg.BuildPathAliasCacheForProject(testRoot)
 	testkit.RegisterTempProjectTeardown(t, testRoot, storageProvider)
 
-	// Create spec and lifecycle loaders
-	specLoader := objects.NewSpecLoader("")
-	lifecycleLoader := objects.NewLifecycleLoader("")
-
-	// Create a test job (must match pattern ^[A-Z]+-\d{3,}$)
-	jobID := "SCH-901"
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Track execution count using a file-based counter
-	// This works across processes/goroutines
-	counterFile := filepath.Join(testRoot, "execution_counter.txt")
-
-	// Create a simple test script that increments the counter
-	// Add a small sleep to ensure lock is held during execution
-	testScript := filepath.Join(testRoot, "increment_counter.sh")
-	scriptContent := `#!/bin/sh
-sleep 0.2
-echo "$(($(cat ` + counterFile + ` 2>/dev/null || echo 0) + 1))" > ` + counterFile + `
-`
-	if err := fileutil.WriteFile(testScript, []byte(scriptContent), paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create test script: %v", err)
+	return &jobLockTestEnv{
+		testRoot:        testRoot,
+		storageProvider: storageProvider,
+		specLoader:      objects.NewSpecLoader(""),
+		lifecycleLoader: objects.NewLifecycleLoader(""),
+		secCtx:          pkgctx.NewSystemSecurityContext(),
+		ctx:             pkgctx.NewSystemContext(),
 	}
+}
 
-	// Create the job with our test script
+func writeJobLockScript(t *testing.T, scriptPath, content string) {
+	t.Helper()
+	err := fileutil.WriteFile(scriptPath, []byte(content), paths.FilePerm755)
+	require.NoError(t, err, "failed to write test script %s", scriptPath)
+}
+
+func (e *jobLockTestEnv) createTestJob(t *testing.T, jobID, title, jobType, scriptPath string, maxRuntimeSeconds int) {
+	t.Helper()
+	now := zqktime.NowRFC3339UTC()
 	jobData := map[string]any{
 		objects.FieldKeyID:                jobID,
 		objects.FieldKeyKind:              "scheduler_job",
-		objects.FieldKeyTitle:             "Test Duplicate Prevention Job",
+		objects.FieldKeyTitle:             title,
 		objects.FieldKeyStatus:            "active",
-		objects.FieldKeyJobType:           JobTypeRunWrapper,
+		objects.FieldKeyJobType:           jobType,
 		objects.FieldKeyTriggerType:       "manual",
-		objects.FieldKeyCommand:           "/bin/sh",
-		objects.FieldKeyCommandArgs:       []string{testScript},
 		objects.FieldKeyCategory:          "test",
 		objects.FieldKeyExecutionMode:     "reusable",
-		objects.FieldKeyMaxRuntimeSeconds: 5,
+		objects.FieldKeyMaxRuntimeSeconds: maxRuntimeSeconds,
 		objects.FieldKeyEnabled:           true,
-		objects.FieldKeyCreatedAt:         zqktime.NowRFC3339UTC(),
+		objects.FieldKeyCreatedAt:         now,
 		objects.FieldKeyCreatedBy:         "ACC-TEST",
-		objects.FieldKeyUpdatedAt:         zqktime.NowRFC3339UTC(),
+		objects.FieldKeyUpdatedAt:         now,
 		objects.FieldKeyUpdatedBy:         "ACC-TEST",
 		objects.FieldKeyOriginProject:     validation.DefaultOriginProject,
 		objects.FieldKeyOriginSystem:      validation.DefaultOriginSystem,
 		objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
 	}
-
-	ctx := pkgctx.NewSystemContext()
-	if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, jobData); err != nil {
-		t.Fatalf("Failed to create test job: %v", err)
+	if scriptPath != "" {
+		jobData[objects.FieldKeyCommand] = "/bin/sh"
+		jobData[objects.FieldKeyCommandArgs] = []string{scriptPath}
 	}
 
-	// Create multiple scheduler instances (simulating multiple processes)
-	numSchedulers := 5
-	schedulers := make([]SchedulerInterface, numSchedulers)
-	for i := 0; i < numSchedulers; i++ {
-		sched := NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, testRoot, nil)
-		sched.SetSecurityContext(secCtx)
+	err := e.storageProvider.Create(pkgctx.WithPromoteOnCreate(e.ctx), e.secCtx, jobData)
+	require.NoError(t, err, "failed to create test job %s", jobID)
+}
+
+func (e *jobLockTestEnv) newLoadedScheduler(t *testing.T) SchedulerInterface {
+	t.Helper()
+	sched := NewSchedulerWithProjectRoot(e.storageProvider, e.specLoader, e.lifecycleLoader, e.testRoot, nil)
+	sched.SetSecurityContext(e.secCtx)
+	require.NoError(t, sched.LoadAndScheduleJobs(e.ctx, false), "failed to load scheduler jobs")
+	return sched
+}
+
+func startTestSchedulers(t *testing.T, env *jobLockTestEnv, count int) []SchedulerInterface {
+	t.Helper()
+	schedulers := make([]SchedulerInterface, count)
+	cancels := make([]context.CancelFunc, count)
+	startDones := make([]chan error, count)
+
+	for i := 0; i < count; i++ {
+		sched := NewSchedulerWithProjectRoot(env.storageProvider, env.specLoader, env.lifecycleLoader, env.testRoot, nil)
+		sched.SetSecurityContext(env.secCtx)
 		schedulers[i] = sched
-	}
 
-	// Start all schedulers (this loads jobs)
-	cancels := make([]context.CancelFunc, 0, len(schedulers))
-	startDones := make([]chan error, 0, len(schedulers))
-	for _, sched := range schedulers {
-		startCtx, cancel := context.WithTimeout(ctx, 5*time.Second) //nolint:gosec // G118: cancel collected; deferred cleanup calls all cancels
-		cancels = append(cancels, cancel)
-		startDone := make(chan error, 1)
-		startDones = append(startDones, startDone)
-		goroutinelabels.NewGoroutine("scheduler_test", "start scheduler").StartSimple(func() {
-			func(scheduler SchedulerInterface, done chan error) {
-				done <- scheduler.Start(startCtx)
-			}(sched, startDone)
+		startCtx, cancel := context.WithTimeout(env.ctx, jobLockStartTimeout)
+		cancels[i] = cancel
+		done := make(chan error, 1)
+		startDones[i] = done
+
+		label := fmt.Sprintf("start scheduler %d", i)
+		goroutinelabels.NewGoroutine("scheduler_test", label).StartSimple(func() {
+			done <- sched.Start(startCtx)
 		})
 	}
 
-	// Note: Schedulers start asynchronously - tests proceed immediately
-	// The defer cleanup will ensure they're stopped when tests complete
+	t.Cleanup(func() {
+		for _, cancel := range cancels {
+			cancel()
+		}
+		deadline := time.NewTimer(jobLockStopTimeout)
+		defer deadline.Stop()
+		for i, done := range startDones {
+			select {
+			case startErr := <-done:
+				if startErr != nil && !errors.Is(startErr, context.Canceled) {
+					t.Logf("scheduler %d start exited with error: %v", i, startErr)
+				}
+			case <-deadline.C:
+				t.Logf("scheduler %d start did not exit within %v", i, jobLockStopTimeout)
+			}
+		}
+		for _, sched := range schedulers {
+			sched.Stop()
+		}
+	})
 
-	// Clean up all context cancellations and stop schedulers at end of test
+	return schedulers
+}
+
+func lookupLoadedSchedulerJob(sched SchedulerInterface, jobID string) *ScheduledJob {
+	s := sched.(*Scheduler)
+	s.jobsMu.RLock()
+	job := s.jobs[jobID]
+	s.jobsMu.RUnlock()
+	return job
+}
+
+// waitForSchedulerJobLoaded waits deterministically until Start() has installed the
+// triggered worker pool and loaded jobID into the scheduler's in-memory job map.
+func waitForSchedulerJobLoaded(t *testing.T, sched SchedulerInterface, jobID string, timeout time.Duration) {
+	t.Helper()
+	s := sched.(*Scheduler)
+	require.Eventually(t, func() bool {
+		return s.hasTriggeredPool() && lookupLoadedSchedulerJob(sched, jobID) != nil
+	}, timeout, jobLockPollInterval, "job %s not loaded on scheduler within %v", jobID, timeout)
+}
+
+func waitForAllSchedulersJobLoaded(t *testing.T, schedulers []SchedulerInterface, jobID string, timeout time.Duration) {
+	t.Helper()
+	for _, sched := range schedulers {
+		waitForSchedulerJobLoaded(t, sched, jobID, timeout)
+	}
+}
+
+func isSchedulerJobRunning(sched SchedulerInterface, jobID string) bool {
+	job := lookupLoadedSchedulerJob(sched, jobID)
+	if job == nil {
+		return false
+	}
+	job.RunningMu.RLock()
+	running := job.Running
+	job.RunningMu.RUnlock()
+	return running
+}
+
+func waitForSchedulerJobRunning(t *testing.T, sched SchedulerInterface, jobID string, timeout time.Duration) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return isSchedulerJobRunning(sched, jobID)
+	}, timeout, jobLockPollInterval, "expected scheduler to start running %s within %v", jobID, timeout)
+}
+
+func waitForJobFinalized(t *testing.T, sched *Scheduler, jobID string, timeout time.Duration) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return !isSchedulerJobRunning(sched, jobID)
+	}, timeout, jobLockPollInterval, "timeout waiting for job to finalize: %s", jobID)
+}
+
+func waitForCallbackCompletion(t *testing.T, cb *schedulerTestOpCallback, timeout time.Duration, label string) {
+	t.Helper()
+	select {
+	case err := <-cb.done:
+		require.NoError(t, err, "%s job execution failed", label)
+	case <-time.After(timeout):
+		t.Fatalf("timeout waiting for %s job completion after %v", label, timeout)
+	}
+}
+
+func flushJobLockListingQueues(t *testing.T) {
+	t.Helper()
+	queue := caspkg.GetGlobalListingIndexWriteQueue()
+	if err := queue.FlushKind("scheduler_job", jobLockFlushTimeout); err != nil {
+		t.Logf("flush scheduler_job listing queue: %v", err)
+	}
+	if err := queue.FlushKind("audit_event", jobLockFlushTimeout); err != nil {
+		t.Logf("flush audit_event listing queue: %v", err)
+	}
+}
+
+func triggerAndWaitForCompletion(t *testing.T, ctx context.Context, sched SchedulerInterface, jobID, label string) {
+	t.Helper()
+	cb := &schedulerTestOpCallback{done: make(chan error, 1)}
+	require.NoError(t, sched.TriggerJobWithCallback(ctx, jobID, cb), "failed to trigger job on %s", label)
+	waitForCallbackCompletion(t, cb, jobLockRunTimeout, label)
+	waitForJobFinalized(t, sched.(*Scheduler), jobID, jobLockRunTimeout)
+	flushJobLockListingQueues(t)
+}
+
+func assertJobLockContentionAndTimeout(t *testing.T, testRoot, jobID string) {
+	t.Helper()
+	cfg := DefaultJobLockConfig(testRoot)
+	cfg.LockTimeout = jobLockContendWindow
+
+	contendingLock, err := NewJobLockWithConfig(jobID, cfg)
+	require.NoError(t, err, "failed to create contending job lock for %s", jobID)
 	defer func() {
-		_ = testkit.RunNamedTestSteps(context.Background(), "scheduler.job_lock_cleanup",
-			testkit.NamedTestStep{Name: "CANCEL_START_CONTEXTS", Fn: func() error {
-				for _, cancel := range cancels {
-					cancel()
-				}
-				return nil
-			}},
-			testkit.NamedTestStep{Name: "WAIT_START_RETURNS", Fn: func() error {
-				for _, done := range startDones {
-					select {
-					case <-done:
-					case <-time.After(5 * time.Second):
-					}
-				}
-				return nil
-			}},
-			testkit.NamedTestStep{Name: "STOP_SCHEDULERS", Fn: func() error {
-				for _, sched := range schedulers {
-					sched.Stop()
-				}
-				return nil
-			}},
-		)
+		if closeErr := contendingLock.Close(); closeErr != nil {
+			t.Logf("close contending lock %s: %v", jobID, closeErr)
+		}
 	}()
 
-	// Wait for at least one scheduler to have loaded the job before firing triggers.
-	// Start() loads jobs asynchronously; triggering before load yields "job not found" and 0 executions.
-	waitForJobLoadedOnAny(t, schedulers, jobID, 10*time.Second)
+	acquired, tryErr := contendingLock.TryAcquire()
+	require.NoError(t, tryErr, "TryAcquire should not error on contended lock for %s", jobID)
+	require.False(t, acquired, "contending lock must not acquire while active scheduler holds lock for %s", jobID)
 
-	// Launch all schedulers to trigger the job simultaneously
+	acquireStart := time.Now()
+	acquireErr := contendingLock.Acquire()
+	elapsed := time.Since(acquireStart)
+	require.Error(t, acquireErr, "contending Acquire must fail with timeout while lock is held for %s", jobID)
+	require.GreaterOrEqual(t, elapsed, 100*time.Millisecond, "timeout should wait near configured LockTimeout")
+	require.Less(t, elapsed, 5*time.Second, "contending Acquire should time out quickly rather than blocking indefinitely")
+}
+
+func assertJobLockReleased(t *testing.T, testRoot, jobID string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		probeLock, err := NewJobLock(jobID, testRoot)
+		if err != nil {
+			return false
+		}
+		defer func() {
+			if closeErr := probeLock.Close(); closeErr != nil {
+				t.Logf("close probe lock %s: %v", jobID, closeErr)
+			}
+		}()
+		acquired, tryErr := probeLock.TryAcquire()
+		if tryErr != nil || !acquired {
+			return false
+		}
+		if relErr := probeLock.Release(); relErr != nil {
+			t.Logf("release probe lock %s: %v", jobID, relErr)
+		}
+		return true
+	}, jobLockRunTimeout, jobLockPollInterval, "expected job lock for %s to be released after completion", jobID)
+}
+
+// TestJobLock_DuplicateExecutionPrevention tests that only one scheduler instance
+// can execute a job at a time, even when multiple schedulers try simultaneously.
+func TestJobLock_DuplicateExecutionPrevention(t *testing.T) {
+	env := newJobLockTestEnv(t)
+
+	jobID := "SCH-901"
+	counterFile := filepath.Join(env.testRoot, "execution_counter.txt")
+	testScript := filepath.Join(env.testRoot, "increment_counter.sh")
+	scriptContent := fmt.Sprintf("#!/bin/sh\nsleep 0.15\necho \"$(($(cat %s 2>/dev/null || echo 0) + 1))\" > %s\n", counterFile, counterFile)
+	writeJobLockScript(t, testScript, scriptContent)
+	env.createTestJob(t, jobID, "Test Duplicate Prevention Job", JobTypeRunWrapper, testScript, 10)
+
+	const numSchedulers = 5
+	schedulers := startTestSchedulers(t, env, numSchedulers)
+	waitForAllSchedulersJobLoaded(t, schedulers, jobID, jobLockLoadTimeout)
+
 	var wg sync.WaitGroup
-	startTime := time.Now()
-
-	// Use a barrier to ensure all triggers start as close together as possible
 	var barrier sync.WaitGroup
 	barrier.Add(numSchedulers)
 	ready := make(chan struct{})
+	triggerErrs := make([]error, numSchedulers)
+	startTime := time.Now()
 
 	for i, sched := range schedulers {
 		wg.Add(1)
+		idx := i
+		scheduler := sched
 		goroutinelabels.NewGoroutine("scheduler_test", "trigger job").StartSimple(func() {
-			func(scheduler SchedulerInterface, _ int) {
-				defer wg.Done()
-				barrier.Done()
-				<-ready                              // Wait for all to be ready
-				_ = scheduler.TriggerJob(ctx, jobID) //nolint:errcheck // Test helper - error handling not critical
-			}(sched, i)
+			defer wg.Done()
+			barrier.Done()
+			<-ready
+			triggerErrs[idx] = scheduler.TriggerJob(env.ctx, jobID)
 		})
 	}
 
-	// Wait for all goroutines to be ready
 	barrier.Wait()
-	// Release all at once
 	close(ready)
-
-	// Wait for all trigger requests to be submitted
 	wg.Wait()
 	duration := time.Since(startTime)
 
-	// Read the execution count from the file
+	for i, err := range triggerErrs {
+		require.NoError(t, err, "scheduler %d TriggerJob returned unexpected error", i)
+	}
+
 	var finalCountVal int64
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		data, err := fileutil.ReadFile(counterFile)
-		if err == nil && len(data) > 0 {
-			if _, err := fmt.Sscanf(string(data), "%d", &finalCountVal); err == nil && finalCountVal > 0 {
-				break
-			}
+		if err != nil || len(data) == 0 {
+			return false
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		_, err = fmt.Sscanf(string(data), "%d", &finalCountVal)
+		return err == nil && finalCountVal > 0
+	}, jobLockRunTimeout, 20*time.Millisecond, "expected counter file to record execution count")
 
-	finalCount := atomic.Int64{}
+	var finalCount atomic.Int64
 	finalCount.Store(finalCountVal)
-
-	// The lock should prevent simultaneous execution
-	// We expect at least 1 execution, but the key is that executions should be sequential
-	// (not overlapping). With 5 schedulers trying simultaneously, we should see
-	// that the lock serializes execution, so we should see fewer than 5 executions
-	// if the lock is working correctly.
-	// In practice, with a 0.2s job execution time and simultaneous triggers,
-	// we might see 1-2 executions total (others timeout or are skipped).
-	if finalCount.Load() > int64(numSchedulers) {
-		t.Errorf("Got more executions (%d) than schedulers (%d) - lock not working", finalCount.Load(), numSchedulers)
-	}
-
-	// The important thing is that we got at least 1 execution, proving the lock
-	// allows execution, but serializes it
-	if finalCount.Load() < 1 {
-		t.Errorf("Expected at least 1 execution, got %d", finalCount.Load())
-	}
+	require.GreaterOrEqual(t, finalCount.Load(), int64(1), "expected at least 1 execution")
+	require.LessOrEqual(t, finalCount.Load(), int64(numSchedulers), "got more executions than schedulers")
 
 	t.Logf("Test completed in %v with %d execution(s) (lock serialized %d simultaneous triggers)", duration, finalCount.Load(), numSchedulers)
 }
 
 // TestJobLock_SequentialExecution tests that after one execution completes,
-// another scheduler can acquire the lock and execute
+// another scheduler can acquire the lock and execute.
 func TestJobLock_SequentialExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	restoreGlobal := WithGlobalSchedulerRollback()
-	t.Cleanup(restoreGlobal)
+	env := newJobLockTestEnv(t)
 
-	testRoot := t.TempDir()
-	ensureSchedulerObjectSpecsForJobLockTest(t, testRoot)
-
-	// Create storage provider
-	storageProvider, err := storagepkg.NewFileObjectStorageForTest(testRoot)
-	if err != nil {
-		t.Fatalf("Failed to create storage: %v", err)
-	}
-	testkit.RegisterStorageTestCleanup(t, testRoot, storageProvider)
-	storagepkg.BuildPathAliasCacheForProject(testRoot)
-	testkit.RegisterTempProjectTeardown(t, testRoot, storageProvider)
-
-	// Create spec and lifecycle loaders
-	specLoader := objects.NewSpecLoader("")
-	lifecycleLoader := objects.NewLifecycleLoader("")
-
-	// Create a test job (must match pattern ^[A-Z]+-\d{3,}$)
 	jobID := "SCH-902"
-	secCtx := pkgctx.NewSystemSecurityContext()
+	env.createTestJob(t, jobID, "Test Sequential Execution Job", JobTypeLifecycleCheck, "", 10)
 
-	// Use a built-in handler (no external shell dependency) and validate sequential execution
-	// via deterministic completion callbacks.
-	jobData := map[string]any{
-		objects.FieldKeyID:                jobID,
-		objects.FieldKeyKind:              "scheduler_job",
-		objects.FieldKeyTitle:             "Test Sequential Execution Job",
-		objects.FieldKeyStatus:            "active",
-		objects.FieldKeyJobType:           JobTypeLifecycleCheck,
-		objects.FieldKeyTriggerType:       "manual",
-		objects.FieldKeyCategory:          "test",
-		objects.FieldKeyExecutionMode:     "reusable",
-		objects.FieldKeyMaxRuntimeSeconds: 5,
-		objects.FieldKeyEnabled:           true,
-		objects.FieldKeyCreatedAt:         zqktime.NowRFC3339UTC(),
-		objects.FieldKeyCreatedBy:         "ACC-TEST",
-		objects.FieldKeyUpdatedAt:         zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy:         "ACC-TEST",
-		objects.FieldKeyOriginProject:     validation.DefaultOriginProject,
-		objects.FieldKeyOriginSystem:      validation.DefaultOriginSystem,
-		objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
-	}
+	sched1 := env.newLoadedScheduler(t)
+	sched2 := env.newLoadedScheduler(t)
 
-	ctx := pkgctx.NewSystemContext()
-	if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, jobData); err != nil {
-		t.Fatalf("Failed to create test job: %v", err)
-	}
-
-	// Create two scheduler instances
-	sched1 := NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, testRoot, nil)
-	sched1.SetSecurityContext(secCtx)
-	if err := sched1.LoadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("Failed to load jobs (sched1): %v", err)
-	}
-
-	sched2 := NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, testRoot, nil)
-	sched2.SetSecurityContext(secCtx)
-	if err := sched2.LoadAndScheduleJobs(ctx, false); err != nil {
-		t.Fatalf("Failed to load jobs (sched2): %v", err)
-	}
-
-	// Trigger job in first scheduler
-	cb1 := &schedulerTestOpCallback{done: make(chan error, 1)}
-	if err := sched1.TriggerJobWithCallback(ctx, jobID, cb1); err != nil {
-		t.Fatalf("Failed to trigger job on sched1: %v", err)
-	}
-	select {
-	case err := <-cb1.done:
-		if err != nil {
-			t.Fatalf("sched1 job execution failed: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timeout waiting for sched1 job completion")
-	}
-	// OperationCallback is emitted before final storage/audit writes complete.
-	// Ensure the job is fully finalized (not running) and flush async index updates
-	// to avoid tempdir cleanup races.
-	waitForJobFinalized(t, sched1.(*Scheduler), jobID, 5*time.Second)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck // best-effort test cleanup
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck // best-effort test cleanup
-
-	// Trigger job in second scheduler (should succeed now)
-	cb2 := &schedulerTestOpCallback{done: make(chan error, 1)}
-	if err := sched2.TriggerJobWithCallback(ctx, jobID, cb2); err != nil {
-		t.Fatalf("Failed to trigger job on sched2: %v", err)
-	}
-	select {
-	case err := <-cb2.done:
-		if err != nil {
-			t.Fatalf("sched2 job execution failed: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timeout waiting for sched2 job completion")
-	}
-	waitForJobFinalized(t, sched2.(*Scheduler), jobID, 5*time.Second)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("scheduler_job", 2*time.Second) //nolint:errcheck // best-effort test cleanup
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 2*time.Second)   //nolint:errcheck // best-effort test cleanup
+	triggerAndWaitForCompletion(t, env.ctx, sched1, jobID, "sched1")
+	triggerAndWaitForCompletion(t, env.ctx, sched2, jobID, "sched2")
 }
 
-func waitForJobFinalized(t *testing.T, sched *Scheduler, jobID string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		sched.jobsMu.RLock()
-		job := sched.jobs[jobID]
-		sched.jobsMu.RUnlock()
-		if job == nil {
-			return
-		}
-		job.RunningMu.RLock()
-		running := job.Running
-		job.RunningMu.RUnlock()
-		if !running {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timeout waiting for job to finalize: %s", jobID)
-}
-
-// waitForJobLoadedOnAny waits until at least one scheduler has the job in its map (loaded from storage).
-func waitForJobLoadedOnAny(t *testing.T, schedulers []SchedulerInterface, jobID string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		for _, s := range schedulers {
-			sched := s.(*Scheduler)
-			sched.jobsMu.RLock()
-			_, ok := sched.jobs[jobID]
-			sched.jobsMu.RUnlock()
-			if ok {
-				return
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("job %s not loaded on any scheduler within %v", jobID, timeout)
-}
-
-// TestJobLock_TimeoutBehavior tests that when a lock is held, other schedulers
-// timeout appropriately instead of blocking indefinitely
+// TestJobLock_TimeoutBehavior tests that when a lock is held, contending lock
+// acquisitions fail with timeout and a second scheduler does not execute concurrently.
 func TestJobLock_TimeoutBehavior(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-	restoreGlobal := WithGlobalSchedulerRollback()
-	t.Cleanup(restoreGlobal)
+	env := newJobLockTestEnv(t)
 
-	testRoot := t.TempDir()
-
-	// Process dir plus the object_specs dir IDValidator reads during storage validation.
-	if err := paths.EnsureProcessAndObjectSpecsLayout(testRoot); err != nil {
-		t.Fatalf("Failed to create test project layout: %v", err)
-	}
-
-	// Create storage provider
-	storageProvider, err := storagepkg.NewFileObjectStorageForTest(testRoot)
-	if err != nil {
-		t.Fatalf("Failed to create storage: %v", err)
-	}
-	testkit.RegisterStorageTestCleanup(t, testRoot, storageProvider)
-	storagepkg.BuildPathAliasCacheForProject(testRoot)
-	testkit.RegisterTempProjectTeardown(t, testRoot, storageProvider)
-
-	// Create spec and lifecycle loaders
-	specLoader := objects.NewSpecLoader("")
-	lifecycleLoader := objects.NewLifecycleLoader("")
-
-	// Create a test job (must match pattern ^[A-Z]+-\d{3,}$)
 	jobID := "SCH-903"
-	secCtx := pkgctx.NewSystemSecurityContext()
+	releaseFile := filepath.Join(env.testRoot, "release_gate")
+	testScript := filepath.Join(env.testRoot, "long_running.sh")
+	scriptContent := fmt.Sprintf("#!/bin/sh\ni=0\nwhile [ ! -f '%s' ] && [ \"$i\" -lt 200 ]; do\n  sleep 0.05\n  i=$((i + 1))\ndone\n", releaseFile)
+	writeJobLockScript(t, testScript, scriptContent)
+	env.createTestJob(t, jobID, "Test Timeout Behavior Job", JobTypeRunWrapper, testScript, 15)
 
-	// Create a long-running test script
-	testScript := filepath.Join(testRoot, "long_running.sh")
-	scriptContent := `#!/bin/sh
-sleep 2
-`
-	if err := fileutil.WriteFile(testScript, []byte(scriptContent), paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create test script: %v", err)
-	}
-
-	// Update the job to use our long-running script
-	jobData := map[string]any{
-		objects.FieldKeyID:                jobID,
-		objects.FieldKeyKind:              "scheduler_job",
-		objects.FieldKeyTitle:             "Test Timeout Behavior Job",
-		objects.FieldKeyStatus:            "active",
-		objects.FieldKeyJobType:           JobTypeRunWrapper,
-		objects.FieldKeyTriggerType:       "manual",
-		objects.FieldKeyCommand:           "/bin/sh",
-		objects.FieldKeyCommandArgs:       []string{testScript},
-		objects.FieldKeyCategory:          "test",
-		objects.FieldKeyExecutionMode:     "reusable",
-		objects.FieldKeyMaxRuntimeSeconds: 5,
-		objects.FieldKeyEnabled:           true,
-		objects.FieldKeyCreatedAt:         zqktime.NowRFC3339UTC(),
-		objects.FieldKeyCreatedBy:         "ACC-TEST",
-		objects.FieldKeyUpdatedAt:         zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy:         "ACC-TEST",
-		objects.FieldKeyOriginProject:     validation.DefaultOriginProject,
-		objects.FieldKeyOriginSystem:      validation.DefaultOriginSystem,
-		objects.FieldKeySchemaVersion:     objects.DefaultSchemaVersion,
-	}
-
-	ctx := pkgctx.NewSystemContext()
-	if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, jobData); err != nil {
-		t.Fatalf("Failed to create test job: %v", err)
-	}
-
-	// Create two scheduler instances
-	sched1 := NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, testRoot, nil)
-	sched1.SetSecurityContext(secCtx)
-	startCtx1, cancel1 := context.WithTimeout(ctx, 10*time.Second)
-	startDone1 := make(chan error, 1)
-	goroutinelabels.NewGoroutine("scheduler_test", "start scheduler 1").StartSimple(func() {
-		startDone1 <- sched1.Start(startCtx1)
-	})
-	defer func() {
-		cancel1()
-		// Wait for Start() to return (it will call Stop() internally)
-		select {
-		case <-startDone1:
-		case <-time.After(5 * time.Second):
+	schedulers := startTestSchedulers(t, env, 2)
+	sched1, sched2 := schedulers[0], schedulers[1]
+	t.Cleanup(func() {
+		if err := fileutil.WriteFile(releaseFile, []byte("cleanup\n"), paths.FilePerm600); err != nil {
+			t.Logf("cleanup release gate write: %v", err)
 		}
-		// Start() calls Stop() internally when ctx is cancelled, but ensure it's stopped
-		sched1.Stop()
-	}()
-
-	sched2 := NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, testRoot, nil)
-	sched2.SetSecurityContext(secCtx)
-	startCtx2, cancel2 := context.WithTimeout(ctx, 10*time.Second)
-	startDone2 := make(chan error, 1)
-	goroutinelabels.StartTestGoroutine("test_scheduler2_start", "starting scheduler 2 in integration test", func() {
-		startDone2 <- sched2.Start(startCtx2)
-	})
-	defer func() {
-		cancel2()
-		// Wait for Start() to return (it will call Stop() internally)
-		select {
-		case <-startDone2:
-		case <-time.After(5 * time.Second):
-		}
-		// Start() calls Stop() internally when ctx is cancelled, but ensure it's stopped
-		sched2.Stop()
-	}()
-
-	// Start first execution (will hold lock)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	goroutinelabels.NewGoroutine("scheduler_test", "trigger job").StartSimple(func() {
-		defer wg.Done()
-		_ = sched1.TriggerJob(ctx, jobID) //nolint:errcheck // Test helper - error handling not critical
 	})
 
-	// Wait a bit to ensure first scheduler has acquired lock
-	time.Sleep(100 * time.Millisecond)
+	waitForAllSchedulersJobLoaded(t, schedulers, jobID, jobLockLoadTimeout)
 
-	// Second scheduler should timeout trying to acquire lock
-	startTime := time.Now()
-	_ = sched2.TriggerJob(ctx, jobID) //nolint:errcheck // Test helper - error handling not critical
-	duration := time.Since(startTime)
+	cb1 := &schedulerTestOpCallback{done: make(chan error, 1)}
+	require.NoError(t, sched1.TriggerJobWithCallback(env.ctx, jobID, cb1), "sched1 TriggerJob must succeed once loaded")
+	waitForSchedulerJobRunning(t, sched1, jobID, jobLockRunTimeout)
 
-	// Should have timed out quickly (within lock timeout, not waiting for job completion)
-	// Default lock timeout is 30s, but we should see it fail much sooner
-	// The actual timeout behavior depends on the lock implementation
-	if duration > 35*time.Second {
-		t.Errorf("Expected timeout to occur quickly, but took %v", duration)
-	}
+	assertJobLockContentionAndTimeout(t, env.testRoot, jobID)
 
-	// Wait for first execution to complete
-	wg.Wait()
+	require.NoError(t, sched2.TriggerJob(env.ctx, jobID), "sched2 TriggerJob must succeed once loaded")
+	require.Never(t, func() bool {
+		return isSchedulerJobRunning(sched2, jobID)
+	}, jobLockContendWindow, 15*time.Millisecond, "sched2 must not run %s concurrently while sched1 holds lock", jobID)
+
+	require.NoError(t, fileutil.WriteFile(releaseFile, []byte("go\n"), paths.FilePerm600), "failed to write release gate")
+	waitForCallbackCompletion(t, cb1, jobLockRunTimeout, "sched1")
+	waitForJobFinalized(t, sched1.(*Scheduler), jobID, jobLockRunTimeout)
+	waitForJobFinalized(t, sched2.(*Scheduler), jobID, jobLockRunTimeout)
+	assertJobLockReleased(t, env.testRoot, jobID)
+	flushJobLockListingQueues(t)
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/git"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // isGeneratedCode checks if the file has typical code generator headers.
@@ -35,26 +36,56 @@ func collectGitFiles(root string) ([]string, error) {
 	}
 
 	// Fallback to WalkDir if not a git repository
+	return walkRepoFiles(root, nil)
+}
+
+func walkRepoFiles(root string, accept func(rel string) bool) ([]string, error) {
 	var files []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == ".zqk" || name == "vendor" || name == "node_modules" || name == "bin" {
+			if isSkippedRepoDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
-		files = append(files, filepath.ToSlash(rel))
+		rel = filepath.ToSlash(rel)
+		if accept == nil || accept(rel) {
+			files = append(files, rel)
+		}
 		return nil
 	})
 	return files, err
+}
+
+func isSkippedRepoDir(name string) bool {
+	return name == ".git" || name == ".zqk" || name == "vendor" || name == "node_modules" || name == "bin"
+}
+
+func relPathOrFallback(base, path string) string {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return path
+	}
+	return rel
+}
+
+func matchPathPattern(pattern, name string) bool {
+	matched, err := filepath.Match(pattern, name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return false
+	}
+	return matched
 }
 
 // isPathExempt checks if path matches any entry in exemptions.
@@ -78,10 +109,7 @@ func isPathExempt(path string, exemptions []string) bool {
 				return true
 			}
 		}
-		if matched, _ := filepath.Match(ex, path); matched {
-			return true
-		}
-		if matched, _ := filepath.Match(ex, filepath.Base(path)); matched {
+		if matchPathPattern(ex, path) || matchPathPattern(ex, filepath.Base(path)) {
 			return true
 		}
 	}
@@ -108,28 +136,9 @@ func collectGoFiles(root string, scanDirs []string) ([]string, error) {
 	}
 
 	// Fallback
-	var files []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == ".zqk" || name == "vendor" || name == "node_modules" || name == "bin" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(path, ".go") {
-			rel, _ := filepath.Rel(root, path)
-			rel = filepath.ToSlash(rel)
-			if matchesScanDirs(rel, scanDirs) {
-				files = append(files, rel)
-			}
-		}
-		return nil
+	return walkRepoFiles(root, func(rel string) bool {
+		return strings.HasSuffix(rel, ".go") && matchesScanDirs(rel, scanDirs)
 	})
-	return files, err
 }
 
 func matchesScanDirs(rel string, scanDirs []string) bool {

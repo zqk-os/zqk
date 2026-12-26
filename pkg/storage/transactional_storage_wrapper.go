@@ -84,13 +84,13 @@ func (w *TransactionalStorageWrapper) Delete(ctx context.Context, secCtx *pkgctx
 	return w.tx.Delete(ctx, secCtx, id, cascade)
 }
 
-func (w *TransactionalStorageWrapper) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (w *TransactionalStorageWrapper) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
 	// List operations typically don't need transactions, but we'll use underlying for read-only ops
 	// Transaction is mainly for write operations (Create, Update, Delete)
 	return w.underlying.List(ctx, secCtx, storageCtx, filter)
 }
 
-func (w *TransactionalStorageWrapper) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (w *TransactionalStorageWrapper) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	// Query operations are read-only, use underlying
 	return w.underlying.Query(ctx, secCtx, storageCtx, query)
 }
@@ -128,7 +128,7 @@ func (w *TransactionalStorageWrapper) GetNeighbors(ctx context.Context, secCtx *
 	return w.underlying.GetNeighbors(ctx, secCtx, id, direction)
 }
 
-func (w *TransactionalStorageWrapper) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query SearchQuery) (*SearchResult, error) {
+func (w *TransactionalStorageWrapper) Search(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query SearchQuery) (*SearchResult, error) {
 	// Search operations are read-only, use underlying
 	return w.underlying.Search(ctx, secCtx, storageCtx, query)
 }
@@ -160,7 +160,7 @@ func (w *TransactionalStorageWrapper) Exists(ctx context.Context, secCtx *pkgctx
 	return w.underlying.Exists(ctx, secCtx, id)
 }
 
-func (w *TransactionalStorageWrapper) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (w *TransactionalStorageWrapper) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	// Aggregate operations are read-only, use underlying
 	return w.underlying.Aggregate(ctx, secCtx, storageCtx, filter, aggregations)
 }

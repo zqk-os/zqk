@@ -58,8 +58,11 @@ func TestRunner_LifecycleAndConcurrency(t *testing.T) {
 
 	cb := &testStateCallback{}
 	count := 0
+	loadStarted := make(chan struct{})
+	releaseLoad := make(chan struct{})
 	loadFn := func(ctx context.Context) error {
-		time.Sleep(50 * time.Millisecond)
+		close(loadStarted)
+		<-releaseLoad
 		count++
 		return nil
 	}
@@ -84,6 +87,9 @@ func TestRunner_LifecycleAndConcurrency(t *testing.T) {
 			}
 		})
 	}
+	<-loadStarted
+	waitForRunnerWaiters(t, r, 4)
+	close(releaseLoad)
 	wg.Wait()
 
 	if !r.Loaded() {

@@ -84,7 +84,7 @@ paren_boolean_expr
     = "(" , boolean_expr , ")" ;
 
 comparison_expr
-    = property_ref , comparison_op , literal ;
+    = property_ref , comparison_op , ( literal | property_ref | variable_name ) ;
 
 is_null_expr
     = property_ref , "IS" , [ "NOT" ] , "NULL" ;
@@ -108,7 +108,7 @@ return_clause
     = "RETURN" , [ "DISTINCT" ] , projection_item , { "," , projection_item } ;
 
 projection_item
-    = ( property_ref | aggregate_expr | variable_name | case_expr | coalesce_expr ) , [ "AS" , identifier ] ;
+    = ( property_ref | aggregate_expr | variable_name | case_expr | coalesce_expr | literal ) , [ "AS" , identifier ] ;
 
 case_expr
     = "CASE" , "WHEN" , boolean_expr , "THEN" , literal , [ "ELSE" , literal ] , "END" ;
@@ -268,7 +268,9 @@ escape_sequence
       "properties": {
         "expression": { "type": "string" },
         "alias": { "type": "string" },
-        "distinct": { "type": "boolean", "default": false }
+        "distinct": { "type": "boolean", "default": false },
+        "literal": { "type": ["string", "number", "boolean", "null"] },
+        "is_literal": { "type": "boolean", "default": false }
       }
     },
     "OrderByItem": {

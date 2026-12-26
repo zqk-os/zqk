@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/robfig/cron/v3"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -21,325 +18,17 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/quality"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
-	"github.com/zqk-os/zqk/pkg/stampmemo"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
-// schedulerJobCASReconcileMinInterval bounds how often we run a full CAS scan for scheduler_job during
-// watchJobChanges. Cross-process object creates can lag the list index until reconciled; see CAS_LIST_GET_CONSISTENCY.md.
-const schedulerJobCASReconcileMinInterval = 45 * time.Second
-
-// maybeReconcileSchedulerJobCASIndexBeforeReload runs EnsureCASIndexPopulatedFromScan(scheduler_job) when the
-// throttle allows, so timer/manual reload sees jobs created by another process (e.g. zqk object create).
-func (s *Scheduler) maybeReconcileSchedulerJobCASIndexBeforeReload(ctx context.Context) {
-	if s == nil {
-		return
-	}
-	now := time.Now()
-	shouldRun := false
-	_ = concurrency.RunInLockWithLogger(
-		&s.schedulerJobCASReconcileMu,
-		LockNameSchedulerCASReconcileThrottle,
-		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if !s.lastSchedulerJobCASReconcileAt.IsZero() &&
-				now.Sub(s.lastSchedulerJobCASReconcileAt) < schedulerJobCASReconcileMinInterval {
-				return nil
-			}
-			shouldRun = true
-			return nil
-		},
-	)
-	if !shouldRun {
-		return
-	}
-
-	if err := s.ReconcileSchedulerJobCASIndex(ctx); err != nil {
-		SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleSchedulerJobCASReconcileReloadFailed).
-			WithError(err).
-			Log()
-		return
-	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.schedulerJobCASReconcileMu,
-		LockNameSchedulerCASReconcileThrottle,
-		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.lastSchedulerJobCASReconcileAt = time.Now()
-			return nil
-		},
-	)
-}
-
-// schedulerJobsTreeFingerprint returns a lightweight stat-only fingerprint (entry count and max mtime)
-// of the .zqk/process/scheduler_jobs directory tree without reading or parsing YAML files.
-func schedulerJobsTreeFingerprint(projectRoot string) (string, bool) {
-	if projectRoot == emptyValue {
-		return emptyValue, false
-	}
-	dir := filepath.Join(projectRoot, paths.ProcessDir, "scheduler_jobs")
-	var entryCount int
-	var maxModNano int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		entryCount++
-		if info, infoErr := d.Info(); infoErr == nil {
-			if ns := info.ModTime().UnixNano(); ns > maxModNano {
-				maxModNano = ns
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return emptyValue, false
-	}
-	return fmt.Sprintf("%d:%d", entryCount, maxModNano), true
-}
-
-// maybeReloadJobsOnWatchTick reconciles the CAS index and reloads jobs only when the
-// scheduler_jobs directory tree fingerprint changed since the last observed state.
-func (s *Scheduler) maybeReloadJobsOnWatchTick(ctx context.Context, lastFingerprint *string) bool {
-	if s == nil || !s.IsRunning() {
-		return false
-	}
-	fp, ok := schedulerJobsTreeFingerprint(s.projectRoot)
-	if ok && lastFingerprint != nil && fp == *lastFingerprint {
-		return false
-	}
-	s.maybeReconcileSchedulerJobCASIndexBeforeReload(ctx)
-	if err := s.loadAndScheduleJobs(ctx, true); err != nil {
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleReloadJobsFailed).
-			WithError(err).
-			Log()
-		return false
-	}
-	if ok && lastFingerprint != nil {
-		*lastFingerprint = fp
-	}
-	return true
-}
-
-// watchJobChanges watches for changes to scheduler_job objects and reloads schedule
-// only when the .zqk/process/scheduler_jobs tree fingerprint changes.
-func (s *Scheduler) watchJobChanges(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second) // Check every 30 seconds
-	defer ticker.Stop()
-
-	lastFingerprint, _ := schedulerJobsTreeFingerprint(s.projectRoot)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.maybeReloadJobsOnWatchTick(ctx, &lastFingerprint)
-		}
-	}
-}
-
-// configWatchDeadmanInterval is miss-recovery only. Happy-path reloads are fsnotify-driven.
-// Do not Stat reload_config_request on a 2s poll.
-const configWatchDeadmanInterval = 30 * time.Second
-
 // Pipeline kinds are used to keep stage metrics/logging grouped by orchestration flow.
 const pipelineKindCheckAndRecoverMissedJobsCompletionMap = "scheduler.check_and_recover_missed_jobs_completion_map"
-
-// configWatchApplyResult reports what applySchedulerConfigWatchTick did (tests drive this).
-type configWatchApplyResult struct {
-	ReloadRequested bool
-	PeekHit         bool
-	Loaded          bool
-	Applied         bool
-}
-
-func isSchedulerConfigWatchEvent(ev fsnotify.Event) bool {
-	if ev.Name == emptyValue {
-		return false
-	}
-	base := filepath.Base(ev.Name)
-	if base != ReloadConfigRequestFile && base != paths.SchedulerConfigFile {
-		return false
-	}
-	return ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Rename)
-}
-
-func signalConfigWatchReady(s *Scheduler) {
-	if s != nil && s.TestHookConfigWatchReady != nil {
-		s.TestHookConfigWatchReady()
-	}
-}
-
-// applySchedulerConfigWatchTick consumes a CLI reload request (if present), Peek/loads
-// config.yaml via stampmemo, and applies jobs_paused. Extracted so tests can drive it
-// without waiting on the deadman ticker.
-func (s *Scheduler) applySchedulerConfigWatchTick(ctx context.Context) configWatchApplyResult {
-	var result configWatchApplyResult
-	if s == nil || s.projectRoot == emptyValue {
-		return result
-	}
-	if !s.IsRunning() {
-		return result
-	}
-	reloadRequested := ReloadConfigRequestExists(s.projectRoot)
-	if reloadRequested {
-		ConsumeReloadConfigRequest(s.projectRoot)
-		SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleConfigReloadCLIRequested).Log()
-	}
-	result.ReloadRequested = reloadRequested
-	configPath := schedulerConfigFilePath(s.projectRoot)
-	stamp := stampmemo.Of(configPath)
-	var config *SchedulerConfig
-	if reloadRequested {
-		schedulerConfigs.Delete(s.projectRoot)
-	} else if cached, ok := schedulerConfigs.Peek(s.projectRoot, stamp); ok {
-		config = cached
-		result.PeekHit = true
-	}
-	if config == nil {
-		var err error
-		config, err = LoadSchedulerConfig(s.projectRoot)
-		if err != nil {
-			SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleLoadConfigWatchFailed).
-				WithError(err).
-				Log()
-			return result
-		}
-		result.Loaded = true
-	}
-	if config.JobsPaused != s.onlyManualJobs {
-		s.SetOnlyManualJobs(config.JobsPaused)
-		result.Applied = true
-		SchedulerLifecycleLog(s.logger).Info(LogEventSchedulerLifecycleConfigUpdated).
-			Bool("jobs_paused", config.JobsPaused).
-			Log()
-		if !config.JobsPaused {
-			if err := s.loadAndScheduleJobs(ctx, true); err != nil {
-				SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleRescheduleAfterUnpauseFailed).
-					WithError(err).
-					Log()
-			} else {
-				SchedulerLifecycleLog(s.logger).Info(LogEventSchedulerLifecycleTimerJobsRescheduledFlowing).Log()
-			}
-		}
-	}
-	s.scanAdmissionTimeouts(ctx)
-	// Drain INV started-without-complete audits so activity/history stop showing silent forever-started work.
-	_ = s.DrainStuckStartedJobs(ctx, DefaultStuckJobDrainAfter)
-	return result
-}
-
-// watchSchedulerConfig watches the scheduler config directory with fsnotify. CREATE/WRITE/RENAME
-// of reload_config_request or config.yaml applies immediately. stampmemo Peek skips Load when
-// config.yaml mtime is unchanged. A ≥30s ticker is miss-recovery only; if fsnotify cannot start,
-// the loop falls back to that deadman and logs once.
-func (s *Scheduler) watchSchedulerConfig(ctx context.Context) {
-	if s.projectRoot == emptyValue {
-		return
-	}
-	dir := schedulerConfigDir(s.projectRoot)
-	if err := fileutil.EnsureDir(dir); err != nil {
-		SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
-			WithError(err).
-			Log()
-	}
-
-	var events <-chan fsnotify.Event
-	var errs <-chan error
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
-			WithError(err).
-			Log()
-	} else if addErr := watcher.Add(dir); addErr != nil {
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleConfigWatchFsnotifyFailed).
-			WithError(addErr).
-			Log()
-		_ = watcher.Close()
-		watcher = nil
-	} else {
-		defer watcher.Close()
-		events = watcher.Events
-		errs = watcher.Errors
-	}
-
-	signalConfigWatchReady(s)
-
-	ticker := time.NewTicker(configWatchDeadmanInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, ok := <-events:
-			if !ok {
-				events = nil
-				continue
-			}
-			if !isSchedulerConfigWatchEvent(ev) {
-				continue
-			}
-			s.applySchedulerConfigWatchTick(ctx)
-		case watchErr, ok := <-errs:
-			if !ok {
-				errs = nil
-				continue
-			}
-			if watchErr != nil {
-				SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleConfigWatchFsnotifyError).
-					WithError(watchErr).
-					Log()
-			}
-		case <-ticker.C:
-			s.applySchedulerConfigWatchTick(ctx)
-		}
-	}
-}
-
-// keepAliveHeartbeat periodically writes a keep-alive timestamp
-// This allows external health checks to detect if the daemon is alive
-func (s *Scheduler) keepAliveHeartbeat(ctx context.Context) {
-	if s.projectRoot == emptyValue {
-		return // Can't write keep-alive without project root
-	}
-
-	interval := DefaultKeepAliveInterval
-	if s.keepAliveTickerInterval > 0 {
-		interval = s.keepAliveTickerInterval
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	// Write initial keep-alive
-	_ = writeKeepAlive(s.projectRoot) //nolint:errcheck // Keep-alive write errors are non-critical
-
-	for {
-		select {
-		case <-ctx.Done():
-			// Remove keep-alive file on shutdown
-			_ = removeKeepAlive(s.projectRoot) //nolint:errcheck // Cleanup errors are non-critical
-			return
-		case <-ticker.C:
-			if s.IsRunning() {
-				// Only write keep-alive if scheduler is actually running
-				if err := writeKeepAlive(s.projectRoot); err != nil {
-					SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleKeepAliveWriteFailed).
-						WithError(err).
-						Log()
-				}
-			}
-		}
-	}
-}
 
 // healthMonitor monitors job execution health and recovers from missed triggers
 func (s *Scheduler) healthMonitor(ctx context.Context) {
@@ -362,8 +51,8 @@ func (s *Scheduler) healthMonitor(ctx context.Context) {
 			runtimeThreadCount := GetRuntimeThreadCount()
 			var memStats runtime.MemStats
 			runtime.ReadMemStats(&memStats)
-			heapAllocBytes := int(memStats.Alloc) //nolint:gosec
-			sysMemoryBytes := int(memStats.Sys)   //nolint:gosec
+			heapAllocBytes := int(memStats.Alloc) //nolint:gosec // G115: diagnostic heap byte count fits signed int on 64-bit platforms
+			sysMemoryBytes := int(memStats.Sys)   //nolint:gosec // G115: diagnostic sys memory byte count fits signed int on 64-bit platforms
 
 			// Warn when high so operators see "things slowing down" before ceiling blocks new work
 			if goroutineCount > concurrency.GoroutineCountWarningThreshold {
@@ -410,7 +99,9 @@ func (s *Scheduler) healthMonitor(ctx context.Context) {
 
 			// Periodic stale lock sweep (clean unheld lock files older than 5 minutes)
 			if s.projectRoot != emptyValue {
-				_, _ = s.CleanStaleLocks(5 * time.Minute)
+				if _, cleanErr := s.CleanStaleLocks(5 * time.Minute); cleanErr != nil {
+					logging.LogSwallowedError(cleanErr)
+				}
 			}
 
 			healthDuration := time.Since(healthStart)
@@ -419,49 +110,13 @@ func (s *Scheduler) healthMonitor(ctx context.Context) {
 	}
 }
 
-// checkAndRecoverMissedJobs checks for missed job triggers and recovers them
-// Returns: (missedCount, recoveredCount)
-// checkAndRecoverMissedJobs checks for missed job triggers and attempts recovery
-//
-//nolint:gocyclo // Function orchestrates job detection and recovery; complexity reduced via helper methods
-func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount, recoveredCount int) {
-	now := time.Now().UTC()
-	maxLookback := 1 * time.Hour
+type completionMapBuildState struct {
+	auditResult     *storagepkg.QueryResult
+	lastCompletions map[string]time.Time
+	abort           bool
+}
 
-	// Collect enabled timer jobs
-	timerJobs, hasEnabledTimerJobs := s.collectTimerJobs()
-
-	// Check if daemon should be running but isn't
-	if hasEnabledTimerJobs && !s.IsRunning() {
-		SchedulerLifecycleLog(s.logger).Error(LogEventSchedulerLifecycleCriticalDaemonNotRunningTimerJobs,
-			errfmt.Errorf("daemon should be running to execute scheduled jobs")).
-			Int("enabled_timer_jobs", len(timerJobs)).
-			Log()
-		s.recordHealthMetric(ctx, now, 1, len(timerJobs), 0, 0, 0, runtime.NumGoroutine(), GetRuntimeThreadCount(), 0, 0)
-		return len(timerJobs), 0
-	}
-
-	// If scheduler isn't running and no timer jobs, nothing to check
-	if !s.IsRunning() {
-		return 0, 0
-	}
-
-	// When jobs_paused (onlyManualJobs), do not recover missed timer jobs; they would bypass the pause.
-	if s.onlyManualJobs {
-		return 0, 0
-	}
-
-	// Self-healing pass: detect enabled timer jobs whose cron entry dropped, whose next_run_at
-	// is stuck in the past, or whose Running flag is a zombie with no live runner, and re-arm them.
-	rearmedIDs := s.reconcileStaleTimerJobsWithIDs(ctx, now)
-
-	// Prefer activity cache for completion times to avoid slow audit_event List (e.g. 904s with many events).
-	type completionMapBuildState struct {
-		auditResult     *storagepkg.QueryResult
-		lastCompletions map[string]time.Time
-		abort           bool
-	}
-
+func (s *Scheduler) buildMissedJobCompletionMap(ctx context.Context) (map[string]time.Time, *storagepkg.QueryResult, bool) {
 	logger := s.logger
 	if logger == nil {
 		logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -508,17 +163,54 @@ func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount
 	st := &completionMapBuildState{}
 	out, runErr := pl.Run(&pipeline.Context{Ctx: ctx, Outcome: make(map[string]any)}, st)
 	if runErr != nil {
-		return 0, 0
+		return nil, nil, false
 	}
 	ds, ok := nildecode.DecodeNonNilPayload[*completionMapBuildState](out)
 	if !ok || ds.abort {
-		return 0, 0
+		return nil, nil, false
 	}
-
-	auditResult := ds.auditResult
 	lastCompletions := ds.lastCompletions
 	if lastCompletions == nil {
 		lastCompletions = map[string]time.Time{}
+	}
+	return lastCompletions, ds.auditResult, true
+}
+
+// checkAndRecoverMissedJobs checks for missed job triggers and attempts recovery
+func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount, recoveredCount int) {
+	now := time.Now().UTC()
+	maxLookback := 1 * time.Hour
+
+	// Collect enabled timer jobs
+	timerJobs, hasEnabledTimerJobs := s.collectTimerJobs()
+
+	// Check if daemon should be running but isn't
+	if hasEnabledTimerJobs && !s.IsRunning() {
+		SchedulerLifecycleLog(s.logger).Error(LogEventSchedulerLifecycleCriticalDaemonNotRunningTimerJobs,
+			errfmt.Errorf("daemon should be running to execute scheduled jobs")).
+			Int("enabled_timer_jobs", len(timerJobs)).
+			Log()
+		s.recordHealthMetric(ctx, now, 1, len(timerJobs), 0, 0, 0, runtime.NumGoroutine(), GetRuntimeThreadCount(), 0, 0)
+		return len(timerJobs), 0
+	}
+
+	// If scheduler isn't running and no timer jobs, nothing to check
+	if !s.IsRunning() {
+		return 0, 0
+	}
+
+	// When jobs_paused (onlyManualJobs), do not recover missed timer jobs; they would bypass the pause.
+	if s.onlyManualJobs {
+		return 0, 0
+	}
+
+	// Self-healing pass: detect enabled timer jobs whose cron entry dropped, whose next_run_at
+	// is stuck in the past, or whose Running flag is a zombie with no live runner, and re-arm them.
+	rearmedIDs := s.reconcileStaleTimerJobsWithIDs(ctx, now)
+
+	lastCompletions, auditResult, ok := s.buildMissedJobCompletionMap(ctx)
+	if !ok {
+		return 0, 0
 	}
 
 	// Check each job for missed triggers and recover
@@ -568,6 +260,128 @@ func (s *Scheduler) reconcileStaleTimerJobs(ctx context.Context, now time.Time) 
 	return len(s.reconcileStaleTimerJobsWithIDs(ctx, now))
 }
 
+func (s *Scheduler) detectStaleTimerReasons(job *ScheduledJob, now time.Time) (reasons []string, staleNextRun, zombieRunning bool) {
+	missingCron := s.cron != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid())
+	staleNextRun = job.NextRunAt != nil && !job.NextRunAt.IsZero() && job.NextRunAt.Before(now.Add(-staleTimerNextRunGrace))
+	zombieRunning = job.IsRunning()
+	if missingCron {
+		reasons = append(reasons, "missing_cron_entry")
+	}
+	if staleNextRun {
+		reasons = append(reasons, "stale_next_run_at")
+	}
+	if zombieRunning {
+		reasons = append(reasons, "zombie_running_flag")
+	}
+	return reasons, staleNextRun, zombieRunning
+}
+
+func (s *Scheduler) rearmStaleTimerJob(job *ScheduledJob, now time.Time, zombieRunning bool) error {
+	lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if zombieRunning {
+		logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+			&job.RunningMu, LockNameSchedulerJobClearContext, lockLog,
+			func() error {
+				job.Running = false
+				job.executionCtx = nil
+				job.executionCancel = nil
+				return nil
+			},
+		))
+	}
+
+	if s.stateRegistry != nil {
+		if st, err := s.stateRegistry.GetExecutionState(job.ID); err == nil && st != nil && st.State == jobExecutionStateInProgress {
+			logging.LogSwallowedError(s.stateRegistry.CompleteExecution(job.ID, st.ExecutionID, "failed_stale_reconcile"))
+		}
+	}
+
+	var rearmErr error
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, lockLog,
+		func() error {
+			if s.cron != nil && s.handlerFactory != nil {
+				if job.CronEntryID != 0 {
+					s.cron.Remove(job.CronEntryID)
+					job.CronEntryID = 0
+				}
+				rearmErr = s.scheduleTimerJob(job)
+				return nil
+			}
+			if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
+				nextRun := schedule.Next(now)
+				job.NextRunAt = &nextRun
+			} else {
+				rearmErr = err
+			}
+			return nil
+		},
+	))
+	return rearmErr
+}
+
+func (s *Scheduler) reconcileOneStaleTimerJob(ctx context.Context, now time.Time, job *ScheduledJob) bool {
+	if job == nil || !job.Enabled || job.TriggerType != TriggerTypeTimer || job.ScheduleExpr == emptyValue {
+		return false
+	}
+	if s.onlyManualJobs && !s.isJobsPausedScheduleExempt(job.ID) {
+		return false
+	}
+	if s.hasLiveInFlightRunner(job, now) {
+		return false
+	}
+
+	reasons, staleNextRun, zombieRunning := s.detectStaleTimerReasons(job, now)
+	if len(reasons) == 0 {
+		return false
+	}
+	reason := strings.Join(reasons, ",")
+
+	prevNextRunStr := ""
+	if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
+		prevNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
+	}
+
+	if rearmErr := s.rearmStaleTimerJob(job, now, zombieRunning); rearmErr != nil {
+		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleMissedJobTriggerRecovery).
+			JobID(job.ID).
+			SchedulerJobType(job.JobType).
+			String("reason", reason).
+			WithError(rearmErr).
+			Log()
+		return false
+	}
+
+	if s.storage != nil {
+		s.updateJobInStorage(ctx, job)
+	}
+
+	newNextRunStr := ""
+	if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
+		newNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
+	}
+
+	SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleStaleTimerJobRearmed).
+		JobID(job.ID).
+		SchedulerJobType(job.JobType).
+		String("reason", reason).
+		String("previous_next_run_at", prevNextRunStr).
+		String("new_next_run_at", newNextRunStr).
+		Log()
+	s.EmitTriggerQueueEvent(map[string]any{
+		objects.FieldKeyEventType: "stale_timer_job_rearmed",
+		triggerQueueKeyJobID:      job.ID,
+		objects.FieldKeyReason:    reason,
+		"previous_next_run_at":    prevNextRunStr,
+		"new_next_run_at":         newNextRunStr,
+	})
+
+	if staleNextRun && s.hasTriggeredPool() {
+		s.recoverMissedJob(job)
+	}
+	return true
+}
+
 func (s *Scheduler) reconcileStaleTimerJobsWithIDs(ctx context.Context, now time.Time) map[string]bool {
 	rearmed := make(map[string]bool)
 	if s == nil {
@@ -576,124 +390,14 @@ func (s *Scheduler) reconcileStaleTimerJobsWithIDs(ctx context.Context, now time
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	timerJobs, _ := s.collectTimerJobs()
-	lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-
+	timerJobs, hasEnabled := s.collectTimerJobs()
+	if !hasEnabled {
+		return rearmed
+	}
 	for _, job := range timerJobs {
-		if job == nil || !job.Enabled || job.TriggerType != TriggerTypeTimer || job.ScheduleExpr == emptyValue {
-			continue
+		if s.reconcileOneStaleTimerJob(ctx, now, job) {
+			rearmed[job.ID] = true
 		}
-		if s.onlyManualJobs && !s.isJobsPausedScheduleExempt(job.ID) {
-			continue
-		}
-		if s.hasLiveInFlightRunner(job, now) {
-			continue
-		}
-
-		missingCron := s.cron != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid())
-		staleNextRun := job.NextRunAt != nil && !job.NextRunAt.IsZero() && job.NextRunAt.Before(now.Add(-staleTimerNextRunGrace))
-		zombieRunning := job.IsRunning()
-		if !missingCron && !staleNextRun && !zombieRunning {
-			continue
-		}
-
-		reasons := make([]string, 0, 3)
-		if missingCron {
-			reasons = append(reasons, "missing_cron_entry")
-		}
-		if staleNextRun {
-			reasons = append(reasons, "stale_next_run_at")
-		}
-		if zombieRunning {
-			reasons = append(reasons, "zombie_running_flag")
-		}
-		reason := strings.Join(reasons, ",")
-
-		prevNextRunStr := ""
-		if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
-			prevNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
-		}
-
-		// Clear zombie in-memory running flag since no live runner exists.
-		if zombieRunning {
-			_ = concurrency.RunInLockWithLogger(
-				&job.RunningMu, LockNameSchedulerJobClearContext, lockLog,
-				func() error {
-					job.Running = false
-					job.executionCtx = nil
-					job.executionCancel = nil
-					return nil
-				},
-			)
-		}
-
-		// Reconcile any orphaned non-live in_progress state in the state registry so PolicyEngine does not skip.
-		if s.stateRegistry != nil {
-			if st, err := s.stateRegistry.GetExecutionState(job.ID); err == nil && st != nil && st.State == jobExecutionStateInProgress {
-				_ = s.stateRegistry.CompleteExecution(job.ID, st.ExecutionID, "failed_stale_reconcile")
-			}
-		}
-
-		// Re-arm the cron entry and compute a fresh future next_run_at.
-		var rearmErr error
-		_ = concurrency.RunInLockWithLogger(
-			&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, lockLog,
-			func() error {
-				if s.cron != nil && s.handlerFactory != nil {
-					if job.CronEntryID != 0 {
-						s.cron.Remove(job.CronEntryID)
-						job.CronEntryID = 0
-					}
-					rearmErr = s.scheduleTimerJob(job)
-					return nil
-				}
-				if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
-					nextRun := schedule.Next(now)
-					job.NextRunAt = &nextRun
-				} else {
-					rearmErr = err
-				}
-				return nil
-			},
-		)
-		if rearmErr != nil {
-			SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleMissedJobTriggerRecovery).
-				JobID(job.ID).
-				SchedulerJobType(job.JobType).
-				String("reason", reason).
-				WithError(rearmErr).
-				Log()
-			continue
-		}
-
-		if s.storage != nil {
-			s.updateJobInStorage(ctx, job)
-		}
-
-		newNextRunStr := ""
-		if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
-			newNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
-		}
-
-		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleStaleTimerJobRearmed).
-			JobID(job.ID).
-			SchedulerJobType(job.JobType).
-			String("reason", reason).
-			String("previous_next_run_at", prevNextRunStr).
-			String("new_next_run_at", newNextRunStr).
-			Log()
-		s.EmitTriggerQueueEvent(map[string]any{
-			objects.FieldKeyEventType: "stale_timer_job_rearmed",
-			triggerQueueKeyJobID:      job.ID,
-			objects.FieldKeyReason:    reason,
-			"previous_next_run_at":    prevNextRunStr,
-			"new_next_run_at":         newNextRunStr,
-		})
-
-		if staleNextRun && s.hasTriggeredPool() {
-			s.recoverMissedJob(job)
-		}
-		rearmed[job.ID] = true
 	}
 	return rearmed
 }
@@ -702,7 +406,7 @@ func (s *Scheduler) reconcileStaleTimerJobsWithIDs(ctx context.Context, now time
 func (s *Scheduler) collectTimerJobs() ([]*ScheduledJob, bool) {
 	var timerJobs []*ScheduledJob
 	var hasEnabledTimerJobs bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&s.jobsMu, LockNameSchedulerCollectTimerJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			timerJobs = make([]*ScheduledJob, 0)
@@ -715,7 +419,7 @@ func (s *Scheduler) collectTimerJobs() ([]*ScheduledJob, bool) {
 			}
 			return nil
 		},
-	)
+	))
 	return timerJobs, hasEnabledTimerJobs
 }
 
@@ -727,7 +431,7 @@ func (s *Scheduler) queryJobCompletionEvents(ctx context.Context) (*storagepkg.Q
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filters := map[string]any{
 		objects.FieldKeyTargetKind: objects.KindSchedulerJob,
 	}
@@ -892,15 +596,15 @@ func (s *Scheduler) recoverMissedJob(job *ScheduledJob) {
 
 	if s.cron != nil && job != nil && job.Enabled && job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue {
 		if s.handlerFactory != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid()) {
-			_ = concurrency.RunInLockWithLogger(
+			logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 				&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 				func() error {
 					if s.handlerFactory != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid()) {
-						_ = s.scheduleTimerJob(job)
+						logging.LogSwallowedError(s.scheduleTimerJob(job))
 					}
 					return nil
 				},
-			)
+			))
 		}
 	}
 
@@ -938,24 +642,8 @@ func getStringFromMap(m map[string]any, key string) string {
 	return ""
 }
 
-// recordHealthMetric records scheduler health metrics as a metric object.
-// Includes runtime goroutine and OS thread count every cycle for thread explosion diagnosis.
-func (s *Scheduler) recordHealthMetric(ctx context.Context, timestamp time.Time, healthChecks, missedTriggers, recoveredJobs, cronRestarts int, healthCheckDuration time.Duration, goroutineCount, runtimeThreadCount, heapAllocBytes, sysMemoryBytes int) {
-	// Record every cycle so we get a time series of goroutine/thread counts; skip only if no runtime data at all
-	if goroutineCount == 0 && runtimeThreadCount == 0 && healthChecks == 0 && missedTriggers == 0 && recoveredJobs == 0 && cronRestarts == 0 {
-		return
-	}
-
-	secCtx := s.secCtx
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
-
-	// Build metric using instance builder (created_by/updated_by set by BaseInstanceBuilder defaults) (same pattern as audit_aggregation, file_lock_metrics_collector).
-	metricID := fmt.Sprintf("SHM-%d", timestamp.Unix())
-	timestampStr := zqktime.FormatLayoutUTC(timestamp, zqktime.LayoutObjectDateTimeZ)
-
-	titleParts := []string{}
+func buildHealthMetricTitle(healthChecks, missedTriggers, recoveredJobs, cronRestarts int) string {
+	var titleParts []string
 	if healthChecks > 0 {
 		titleParts = append(titleParts, fmt.Sprintf("%d health check(s)", healthChecks))
 	}
@@ -968,10 +656,15 @@ func (s *Scheduler) recordHealthMetric(ctx context.Context, timestamp time.Time,
 	if cronRestarts > 0 {
 		titleParts = append(titleParts, fmt.Sprintf("%d cron restart(s)", cronRestarts))
 	}
-	title := "Scheduler Health Metric"
-	if len(titleParts) > 0 {
-		title = fmt.Sprintf("Scheduler Health: %s", strings.Join(titleParts, ", "))
+	if len(titleParts) == 0 {
+		return "Scheduler Health Metric"
 	}
+	return fmt.Sprintf("Scheduler Health: %s", strings.Join(titleParts, ", "))
+}
+
+func buildHealthMetricData(metricID string, timestamp time.Time, healthChecks, missedTriggers, recoveredJobs, cronRestarts int, healthCheckDuration time.Duration, goroutineCount, runtimeThreadCount, heapAllocBytes, sysMemoryBytes int) (map[string]any, error) {
+	timestampStr := zqktime.FormatLayoutUTC(timestamp, zqktime.LayoutObjectDateTimeZ)
+	title := buildHealthMetricTitle(healthChecks, missedTriggers, recoveredJobs, cronRestarts)
 
 	builder := instance_builders.NewForKind(objects.KindSchedulerHealthMetric, objects.DefaultSchemaVersion)
 	builder.SetID(metricID)
@@ -994,8 +687,24 @@ func (s *Scheduler) recordHealthMetric(ctx context.Context, timestamp time.Time,
 	builder.SetField(objects.FieldKeySysMemoryBytes, sysMemoryBytes)
 	builder.SetField(objects.FieldKeyMeasurementWindowStart, timestampStr)
 	builder.SetField(objects.FieldKeyMeasurementWindowEnd, timestampStr)
+	return builder.Build()
+}
 
-	metricData, buildErr := builder.Build()
+// recordHealthMetric records scheduler health metrics as a metric object.
+// Includes runtime goroutine and OS thread count every cycle for thread explosion diagnosis.
+func (s *Scheduler) recordHealthMetric(ctx context.Context, timestamp time.Time, healthChecks, missedTriggers, recoveredJobs, cronRestarts int, healthCheckDuration time.Duration, goroutineCount, runtimeThreadCount, heapAllocBytes, sysMemoryBytes int) {
+	// Record every cycle so we get a time series of goroutine/thread counts; skip only if no runtime data at all
+	if goroutineCount == 0 && runtimeThreadCount == 0 && healthChecks == 0 && missedTriggers == 0 && recoveredJobs == 0 && cronRestarts == 0 {
+		return
+	}
+
+	secCtx := s.secCtx
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	metricID := fmt.Sprintf("SHM-%d", timestamp.Unix())
+	metricData, buildErr := buildHealthMetricData(metricID, timestamp, healthChecks, missedTriggers, recoveredJobs, cronRestarts, healthCheckDuration, goroutineCount, runtimeThreadCount, heapAllocBytes, sysMemoryBytes)
 	if buildErr != nil {
 		SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleHealthMetricBuildFailed).
 			WithError(buildErr).
@@ -1021,8 +730,6 @@ func (s *Scheduler) recordHealthMetric(ctx context.Context, timestamp time.Time,
 	}).Run()
 
 	// Emit coordination event for observability (audit, logging, operational)
-	// Note: Metric object creation happens via storage.Create() above (async)
-	// Coordinator provides unified observability across channels
 	emitSchedulerHealthMetricViaCoordinator(
 		ctx,
 		s.projectRoot,
@@ -1063,7 +770,7 @@ func (s *Scheduler) JobInCache(jobID string) bool {
 func (s *Scheduler) lookupJobInCache(jobID string) (*ScheduledJob, bool) {
 	var job *ScheduledJob
 	var ok bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if cached, exists := s.jobs[jobID]; exists && cached != nil {
@@ -1072,7 +779,7 @@ func (s *Scheduler) lookupJobInCache(jobID string) (*ScheduledJob, bool) {
 			}
 			return nil
 		},
-	)
+	))
 	return job, ok
 }
 
@@ -1171,26 +878,43 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 		return nil
 	}
 
-	// Fallback when scheduler not started (e.g. tests): run in a single goroutine
-	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", job.ID))
+	// Fallback when scheduler not started (e.g. tests): run in a single tracked goroutine
+	// so Scheduler.Stop() deterministically drains it before storage/TempDir teardown.
+	s.startFallbackTriggeredJob(jobCtx, cancel, job, handler)
+	return nil
+}
+
+// startFallbackTriggeredJob executes a manually triggered job outside the worker pool
+// (used when the scheduler daemon has not been started) and tracks it in lifecycleBackground
+// so Stop() joins the goroutine before shutting down storage or removing test temp dirs.
+func (s *Scheduler) startFallbackTriggeredJob(jobCtx context.Context, cancel context.CancelFunc, job *ScheduledJob, handler JobHandler) {
+	fallbackJobID := ""
+	if job != nil {
+		fallbackJobID = job.ID
+		job = job.cloneSnapshot()
+	}
+	fallbackBuilder := goroutinelabels.NewGoroutine("scheduler_job_executor", fmt.Sprintf("executing job %s triggered by event", fallbackJobID))
 	if goroutinelabels.DefaultBudget() != nil {
 		fallbackBuilder = fallbackBuilder.WithBudget(goroutinelabels.DefaultBudget())
 	}
-	if job != nil {
-		job = job.cloneSnapshot()
-	}
-	fallbackBuilder.StartWithContext(jobCtx, func(execCtx context.Context) error {
-		defer cancel()
-		s.executeJob(execCtx, job, handler)
-		return nil
-	})
-	return nil
+	// Use WithPreCleanup so both cancel() and lifecycleBackground.done() run on every
+	// goroutine exit path, including early return if jobCtx is already cancelled or on panic.
+	s.lifecycleBackground.begin()
+	fallbackBuilder.
+		WithPreCleanup(func() {
+			cancel()
+			s.lifecycleBackground.done()
+		}).
+		StartWithContext(jobCtx, func(execCtx context.Context) error {
+			s.executeJob(execCtx, job, handler)
+			return nil
+		})
 }
 
 // TriggerJobByEvent triggers a job based on an event (for event trigger_type)
 func (s *Scheduler) TriggerJobByEvent(ctx context.Context, eventType, eventKind string, eventData map[string]any) error {
 	var jobsToTrigger []*ScheduledJob
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&s.jobsMu, LockNameSchedulerTriggerJobByEvent, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			// Find jobs with event trigger_type that match the event filter
@@ -1207,7 +931,7 @@ func (s *Scheduler) TriggerJobByEvent(ctx context.Context, eventType, eventKind 
 			}
 			return nil
 		},
-	)
+	))
 
 	// Submit to bounded pool (avoids one goroutine per matching job)
 	if !s.hasTriggeredPool() {
@@ -1256,21 +980,19 @@ func (s *Scheduler) matchesEventFilter(filter, eventType, eventKind string) bool
 // TriggerJobByLifecycle triggers a job based on a lifecycle state transition
 func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
 	// Update any matching matrices registered with lifecycle triggers
-	goroutinelabels.NewGoroutine("update_matrices_on_lifecycle", "updating quality matrices from lifecycle event").
-		StartSimple(func() {
-			s.handleLifecycleMatrixTriggers(pkgctx.NewSystemContext(), kind, fromState, toState, objectData)
-		})
+	s.startLifecycleBackground("update_matrices_on_lifecycle", "updating quality matrices from lifecycle event", func() {
+		s.handleLifecycleMatrixTriggers(pkgctx.NewSystemContext(), kind, fromState, toState, objectData)
+	})
 
 	// Auto-complete milestones when all child backlog items are completed
 	if kind == "backlog_item" && objects.GetGlobalStatusChecker().IsTerminal(kind, toState) {
-		goroutinelabels.NewGoroutine("auto_transition_milestones", "checking and auto-completing milestones").
-			StartSimple(func() {
-				s.autoCompleteMilestonesForBacklogItem(pkgctx.NewSystemContext(), objectData)
-			})
+		s.startLifecycleBackground("auto_transition_milestones", "checking and auto-completing milestones", func() {
+			s.autoCompleteMilestonesForBacklogItem(pkgctx.NewSystemContext(), objectData)
+		})
 	}
 
 	var jobsToTrigger []*ScheduledJob
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&s.jobsMu, LockNameSchedulerTriggerJobByLifecycle, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			// Find jobs with lifecycle trigger_type that match the lifecycle filter
@@ -1286,7 +1008,7 @@ func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, 
 			}
 			return nil
 		},
-	)
+	))
 
 	// Submit to bounded pool (avoids one goroutine per matching job)
 	if !s.hasTriggeredPool() {
@@ -1321,22 +1043,21 @@ func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, 
 	// or on a convergence session lifecycle event (escalation or other state changes).
 	// This replaces polling with event-driven callbacks.
 	if (kind == "backlog_item" && objects.GetGlobalStatusChecker().IsTerminal(kind, toState)) || kind == "convergence_session" {
-		goroutinelabels.NewGoroutine("trigger_cap_orchestrator_on_lifecycle", "triggering cap orchestrator from lifecycle event").
-			StartSimple(func() {
-				sCtx := pkgctx.NewSystemContext()
-				if err := s.TriggerJob(sCtx, CapOrchestratorJobID); err != nil {
-					SchedulerLifecycleLog(s.logger).Warn("failed to trigger cap orchestrator on lifecycle transition").
-						String("kind", kind).
-						String("toState", toState).
-						WithError(err).
-						Log()
-				} else {
-					SchedulerLifecycleLog(s.logger).Info("triggered cap orchestrator on lifecycle transition").
-						String("kind", kind).
-						String("toState", toState).
-						Log()
-				}
-			})
+		s.startLifecycleBackground("trigger_cap_orchestrator_on_lifecycle", "triggering cap orchestrator from lifecycle event", func() {
+			sCtx := pkgctx.NewSystemContext()
+			if err := s.TriggerJob(sCtx, CapOrchestratorJobID); err != nil {
+				SchedulerLifecycleLog(s.logger).Warn("failed to trigger cap orchestrator on lifecycle transition").
+					String("kind", kind).
+					String("toState", toState).
+					WithError(err).
+					Log()
+			} else {
+				SchedulerLifecycleLog(s.logger).Info("triggered cap orchestrator on lifecycle transition").
+					String("kind", kind).
+					String("toState", toState).
+					Log()
+			}
+		})
 	}
 
 	return nil
@@ -1525,7 +1246,7 @@ func (s *Scheduler) autoCompleteMilestonesForBacklogItem(ctx context.Context, ob
 		return
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	for _, milestoneID := range milestoneRefs {
 		// Find all backlog items for this milestone

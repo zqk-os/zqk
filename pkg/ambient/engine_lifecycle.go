@@ -7,8 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // EngineStatus captures point-in-time runtime lifecycle and subcomponent health status.
@@ -122,23 +124,30 @@ func (e *AmbientEngine) superviseTick(ctx context.Context) {
 		if breakerState == StateOpen && e.State() == EngineStateRunning {
 			if err := e.Transition(EngineStateDegraded); err != nil {
 				// State transition logged or non-fatal during supervisor tick
+				logging.LogSwallowedError(err)
 			}
 		} else if breakerState == StateClosed && e.State() == EngineStateDegraded {
 			if err := e.Transition(EngineStateRunning); err != nil {
 				// State transition logged or non-fatal during supervisor tick
+				logging.LogSwallowedError(err)
 			}
 		}
 	}
 
 	if e.intentStream != nil {
-		if _, emitted := e.intentStream.CheckAndEmitAlert(); emitted {
+		if alert, emitted := e.intentStream.CheckAndEmitAlert(); emitted {
 			// Alert emitted
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			if logger != nil {
+				logging.Fluent(logger).Info(alert.Message).Log()
+			}
 		}
 	}
 
 	if e.backpressureRegulator != nil {
-		if e.backpressureRegulator.CurrentThroughput() < 0 {
+		if throughput := e.backpressureRegulator.CurrentThroughput(); throughput < 0 {
 			// Negative throughput sanity invariant
+			logging.LogSwallowedError(errfmt.Errorf("negative throughput sanity invariant: %v", throughput))
 		}
 	}
 
@@ -455,14 +464,14 @@ func (e *AmbientEngine) TelemetryReport() *AmbientTelemetryReport {
 	}
 	if e.consensusArbiter != nil {
 		meshMetrics.ConsensusLeasesActive = e.consensusArbiter.LeasedCount()
-		meshMetrics.ConsensusCommitted = uint64(e.consensusArbiter.CommittedCount())
-		meshMetrics.ConsensusRevoked = uint64(e.consensusArbiter.RevokedCount())
+		meshMetrics.ConsensusCommitted = uint64(e.consensusArbiter.CommittedCount()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+		meshMetrics.ConsensusRevoked = uint64(e.consensusArbiter.RevokedCount())     //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 	if e.reflexLoop != nil {
 		rfMetrics := e.reflexLoop.Metrics()
-		meshMetrics.ReflexActionsTotal = uint64(rfMetrics.ActionsTriggered)
+		meshMetrics.ReflexActionsTotal = uint64(rfMetrics.ActionsTriggered) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		if rfMetrics.ActionCounts != nil {
-			meshMetrics.ReflexRealignCount = uint64(rfMetrics.ActionCounts[string(ReflexActionRealignIntent)] + rfMetrics.ActionCounts[string(ActionIntentRealign)])
+			meshMetrics.ReflexRealignCount = uint64(rfMetrics.ActionCounts[string(ReflexActionRealignIntent)] + rfMetrics.ActionCounts[string(ActionIntentRealign)]) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		}
 	}
 

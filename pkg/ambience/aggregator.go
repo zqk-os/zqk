@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -23,6 +24,7 @@ type SignalAggregator struct {
 	running    bool
 	flushCh    chan []AmbientEvent
 	wg         sync.WaitGroup
+	emptyTicks atomic.Int32
 }
 
 func NewSignalAggregator(mesh EventMesh, window time.Duration, flushCount int) *SignalAggregator {
@@ -111,6 +113,7 @@ func (s *SignalAggregator) loop(ctx context.Context, ch <-chan AmbientEvent) {
 				s.flush(eventsToFlush)
 			} else {
 				s.mu.Unlock()
+				s.emptyTicks.Add(1)
 			}
 		}
 	}

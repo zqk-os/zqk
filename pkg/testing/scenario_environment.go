@@ -1,7 +1,6 @@
 package testing
 
 import (
-	"io"
 	"path/filepath"
 	"testing"
 
@@ -92,60 +91,5 @@ func SetupScenarioTestEnvironment(t *testing.T, scenarioName string) *ScenarioTe
 // CopyDir copies a directory tree from src to dst. It is safe to use from tests
 // to create isolated working copies of checked-in fixtures.
 func CopyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fileutil.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		relPath, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-
-		targetPath, err := safepath.JoinUnderRoot(dst, relPath)
-		if err != nil {
-			return err
-		}
-
-		if d.IsDir() {
-			if mkErr := fileutil.EnsureDir(targetPath); mkErr != nil {
-				return mkErr
-			}
-			return nil
-		}
-
-		// For files, copy contents and preserve executable bit so scenario
-		// binaries (e.g. zqk-admin-test-init) remain runnable in the isolated copy.
-		srcFile, err := fileutil.Open(path)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-
-		if err := fileutil.EnsureDir(filepath.Dir(targetPath)); err != nil {
-			return err
-		}
-
-		dstFile, err := fileutil.Create(targetPath)
-		if err != nil {
-			return err
-		}
-
-		if _, err := io.Copy(dstFile, srcFile); err != nil {
-			_ = dstFile.Close()
-			return err
-		}
-		if err := dstFile.Close(); err != nil {
-			return err
-		}
-
-		// Preserve file mode from source so executables remain executable.
-		if fi, statErr := fileutil.Stat(path); statErr == nil {
-			if chmodErr := fileutil.Chmod(targetPath, fi.Mode()); chmodErr != nil {
-				return chmodErr
-			}
-		}
-
-		return nil
-	})
+	return safepath.CopyDir(src, dst)
 }

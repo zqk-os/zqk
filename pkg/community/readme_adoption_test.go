@@ -34,7 +34,7 @@ func TestREADMEAdoption_FunctionalAcceptance(t *testing.T) {
 
 	// 3. Quickstart & Installation Options
 	assert.Contains(t, content, "Quickstart (< 60s Brownfield or Greenfield)", "must include <60s brownfield/greenfield quickstart heading")
-	assert.Contains(t, content, "curl -sSL https://zqk.dev/install.sh | sh", "must include 1-line curl installer")
+	assert.Contains(t, content, "curl -fsSL https://zqk.dev/install.sh | sh", "must include 1-line curl installer")
 	assert.Contains(t, content, "brew tap zqk-os/tap && brew install zqk", "must include Homebrew install")
 	assert.Contains(t, content, "1-Click Instant Cloud Sandbox (GitHub Codespaces)", "must have dedicated Codespaces section")
 

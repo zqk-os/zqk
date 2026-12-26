@@ -5,11 +5,12 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -215,15 +216,16 @@ func (g *CLIExampleGenerator) generateDefaultValue(fieldName string, fieldDef ma
 		if validation, ok := fieldDef["validation"].(map[string]any); ok {
 			if pattern, ok := validation["pattern"].(string); ok {
 				// Generate example based on pattern
-				if strings.Contains(pattern, "COMP-") {
+				switch {
+				case strings.Contains(pattern, "COMP-"):
 					return "COMP-001", nil
-				} else if strings.Contains(pattern, "BLI-") {
+				case strings.Contains(pattern, "BLI-"):
 					return "BLI-001", nil
-				} else if strings.Contains(pattern, "^[A-Z]+-\\d") {
+				case strings.Contains(pattern, "^[A-Z]+-\\d"):
 					// Generic ID pattern - use kind prefix
-					prefix := strings.ToUpper(kind[:3])
-					if len(kind) < 3 {
-						prefix = strings.ToUpper(kind)
+					prefix := strings.ToUpper(kind)
+					if len(kind) >= 3 {
+						prefix = strings.ToUpper(kind[:3])
 					}
 					return fmt.Sprintf("%s-001", prefix), nil
 				}
@@ -231,7 +233,7 @@ func (g *CLIExampleGenerator) generateDefaultValue(fieldName string, fieldDef ma
 		}
 		// Default string examples based on field name
 		if strings.Contains(fieldName, "title") || strings.Contains(fieldName, "name") {
-			return "Example " + strings.Title(fieldName), nil
+			return "Example " + titleCaseWords(fieldName), nil
 		}
 		if strings.Contains(fieldName, "description") {
 			return "Example description for " + fieldName, nil
@@ -581,4 +583,37 @@ func (g *CLIExampleGenerator) generateBootstrapScriptFromTemplate(templateName, 
 	}
 
 	return lines, nil
+}
+
+// titleCaseWords reproduces the word capitalization of the deprecated strings.Title.
+func titleCaseWords(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if titleCaseSeparator(prev) {
+			prev = r
+			return unicode.ToTitle(r)
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func titleCaseSeparator(r rune) bool {
+	if r <= 0x7F {
+		switch {
+		case '0' <= r && r <= '9':
+			return false
+		case 'a' <= r && r <= 'z':
+			return false
+		case 'A' <= r && r <= 'Z':
+			return false
+		case r == '_':
+			return false
+		}
+		return true
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }

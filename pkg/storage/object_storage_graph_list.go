@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -12,41 +11,41 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 )
 
-// List lists objects with filtering, sorting, pagination, and grouping
-// List retrieves objects matching the filter criteria
-//
-//nolint:gocyclo // Function orchestrates query building and result processing; complexity reduced via helper methods
-func (g *GraphObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) { //nolint:gocritic // Interface requires value semantics for ListFilter
-	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
+func (g *GraphObjectStorage) runReadQuery(ctx context.Context, secCtx *pkgctx.SecurityContext, kind string, fn func(context.Context) error) error {
+	qCtx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
 	defer cancel()
-
-	if err := g.checkPermission(secCtx, "read", filter.Kind); err != nil {
-		return nil, err
+	if err := g.checkPermission(secCtx, "read", kind); err != nil {
+		return err
 	}
+	return fn(qCtx)
+}
 
-	// Build Cypher query
-	query, params := g.buildListQuery(&filter, storageCtx, secCtx)
+func initEntityCypherQuery(kind string) (string, map[string]any) {
+	return fmt.Sprintf(ConstStreamMatchNStrEntity, toLabel(kind)), make(map[string]any)
+}
 
-	// Execute query
-	queryResult, err := g.executeListQuery(ctx, query, params)
-	if err != nil {
-		return nil, err
-	}
-
-	// Convert results to objects
-	objectList := g.convertQueryResultsToObjects(queryResult)
-
-	// Build and return result
-	return g.buildListResult(objectList, &filter, storageCtx), nil
+// List retrieves objects matching the filter criteria with filtering, sorting, pagination, and grouping.
+func (g *GraphObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter) (*QueryResult, error) {
+	var out *QueryResult
+	err := g.runReadQuery(ctx, secCtx, filter.Kind, func(qCtx context.Context) error {
+		query, params := g.buildListQuery(&filter, storageCtx, secCtx)
+		queryResult, err := g.executeListQuery(qCtx, query, params)
+		if err != nil {
+			return err
+		}
+		objectList := g.convertQueryResultsToObjects(queryResult)
+		out = g.buildListResult(objectList, &filter, storageCtx)
+		return nil
+	})
+	return out, err
 }
 
 // buildListQuery builds the complete Cypher query for listing objects
-func (g *GraphObjectStorage) buildListQuery(filter *ListFilter, storageCtx *pkgctx.StorageContext, secCtx *pkgctx.SecurityContext) (query string, params map[string]any) {
-	label := toLabel(filter.Kind)
-	query = fmt.Sprintf(ConstStreamMatchNStrEntity, label)
-	params = make(map[string]any)
+func (g *GraphObjectStorage) buildListQuery(filter *ListFilter, storageCtx *StorageContext, secCtx *pkgctx.SecurityContext) (query string, params map[string]any) {
+	query, params = initEntityCypherQuery(filter.Kind)
 
 	// Inject namespace_id if restricted by security context
 	if secCtx != nil && secCtx.NamespaceID != "" && secCtx.NamespaceID != "*" {
@@ -113,7 +112,7 @@ func (g *GraphObjectStorage) addFiltersToQuery(query string, filter *ListFilter,
 // calculateEffectiveLimit returns the effective list limit.
 // When filter.Limit is 0, return 0. When filter.Limit > 0 (explicit), return it unchanged;
 // MaxPageSize is not applied to explicit limits.
-func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *pkgctx.StorageContext) int {
+func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *StorageContext) int {
 	if filter == nil {
 		return 0
 	}
@@ -124,7 +123,7 @@ func (g *GraphObjectStorage) calculateEffectiveLimit(filter *ListFilter, _ *pkgc
 }
 
 // addGroupingAndReturnToQuery adds WITH, RETURN, and ORDER BY clauses
-func (g *GraphObjectStorage) addGroupingAndReturnToQuery(query string, filter *ListFilter, storageCtx *pkgctx.StorageContext) string {
+func (g *GraphObjectStorage) addGroupingAndReturnToQuery(query string, filter *ListFilter, storageCtx *StorageContext) string {
 	if filter.GroupBy != emptyValue && storageCtx.EnableGrouping {
 		groupKeyExpr := fmt.Sprintf("n.%s", filter.GroupBy)
 		if filter.GroupBy == "created_at" || filter.GroupBy == "updated_at" {
@@ -185,7 +184,7 @@ func (g *GraphObjectStorage) executeListQuery(ctx context.Context, query string,
 	queryResult, err := g.conn.ExecuteQuery(ctx, cypherQuery)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.executeListQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.executeListQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteQuery).Wrap(err)
 	}
@@ -251,7 +250,7 @@ func (g *GraphObjectStorage) extractNodeFromRow(row map[string]any) *provider.No
 }
 
 // buildListResult builds the final QueryResult with grouping if needed
-func (g *GraphObjectStorage) buildListResult(objectList []map[string]any, filter *ListFilter, storageCtx *pkgctx.StorageContext) *QueryResult {
+func (g *GraphObjectStorage) buildListResult(objectList []map[string]any, filter *ListFilter, storageCtx *StorageContext) *QueryResult {
 	result := &QueryResult{
 		Groups: make(map[string][]map[string]any),
 		Meta:   map[string]any{"total_count": len(objectList)},
@@ -278,63 +277,16 @@ func (g *GraphObjectStorage) buildListResult(objectList []map[string]any, filter
 
 // groupObjects groups objects by a field or comma-separated fields
 func (g *GraphObjectStorage) groupObjects(objList []map[string]any, groupBy string, maxGroups int) map[string][]map[string]any {
-	groups := make(map[string][]map[string]any)
-
-	groupFields := strings.Split(groupBy, ",")
-	for i := range groupFields {
-		groupFields[i] = strings.TrimSpace(groupFields[i])
-	}
-
-	for _, obj := range objList {
-		var groupValueParts []string
-		for _, field := range groupFields {
-			if val, ok := obj[field]; ok && val != nil && fmt.Sprintf("%v", val) != "" {
-				groupValueParts = append(groupValueParts, fmt.Sprintf("%v", val))
-			} else {
-				groupValueParts = append(groupValueParts, "") // Empty/null values grouped together
-			}
-		}
-		groupValue := strings.Join(groupValueParts, ", ")
-
-		groups[groupValue] = append(groups[groupValue], obj)
-	}
-
-	// Limit number of groups if specified
-	if maxGroups > 0 && len(groups) > maxGroups {
-		// Keep only the first maxGroups groups (sorted by key)
-		keys := make([]string, 0, len(groups))
-		for k := range groups {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		limited := make(map[string][]map[string]any)
-		for i := 0; i < maxGroups && i < len(keys); i++ {
-			limited[keys[i]] = groups[keys[i]]
-		}
-		return limited
-	}
-
-	return groups
+	return crud.GroupObjectsWithOptions(objList, groupBy, maxGroups, false)
 }
 
 // flattenGroups converts grouped objects back to a flat list
 func (g *GraphObjectStorage) flattenGroups(groups map[string][]map[string]any) []map[string]any {
-	var result []map[string]any
-	keys := make([]string, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	for _, key := range keys {
-		result = append(result, groups[key]...)
-	}
-	return result
+	return crud.FlattenGroups(groups)
 }
 
 // Query executes a custom query (Cypher or Vector for graph backend)
-func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, query Query) (*QueryResult, error) {
+func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, query Query) (*QueryResult, error) {
 	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if query.Type != QueryTypeCypher && query.Type != QueryTypeVector && query.Type != QueryTypeHierarchicalVector {
@@ -382,7 +334,7 @@ func (g *GraphObjectStorage) Query(ctx context.Context, secCtx *pkgctx.SecurityC
 
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.Query ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.Query ExecuteQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteQuery).Wrap(err)
 	}

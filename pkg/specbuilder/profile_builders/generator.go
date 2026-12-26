@@ -1,8 +1,6 @@
 package profile_builders
 
 import (
-	"context"
-
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/config"
@@ -76,7 +74,7 @@ func (pg *ProfileGenerator) GenerateAllProfiles() error {
 
 	names := pg.registry.GetAllNames()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, name := range names {

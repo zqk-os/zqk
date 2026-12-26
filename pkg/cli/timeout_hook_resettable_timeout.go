@@ -3,14 +3,17 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 // Global variable to store timeout reset function and context (for server commands)
@@ -22,26 +25,18 @@ var (
 
 // setTimeoutResetFunc sets the timeout reset function (thread-safe)
 func setTimeoutResetFunc(fn func()) {
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookSetResetFunc, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			timeoutResetFunc = fn
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookSetResetFunc, func() {
+		timeoutResetFunc = fn
+	})
 }
 
 // ResetTimeout resets the timeout for the current server command (if any)
 // This should be called whenever the server receives client activity
 func ResetTimeout() {
 	var resetFunc func()
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookGetResetFunc, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			resetFunc = timeoutResetFunc
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookGetResetFunc, func() {
+		resetFunc = timeoutResetFunc
+	})
 	if resetFunc != nil {
 		resetFunc()
 	}
@@ -49,31 +44,78 @@ func ResetTimeout() {
 
 // setServerContext stores the server context (for graceful shutdown on timeout)
 func setServerContext(ctx context.Context) {
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookSetServerContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			serverContext = ctx
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookSetServerContext, func() {
+		serverContext = ctx
+	})
 }
 
 // GetServerContext returns the current server context (for checking cancellation)
 func GetServerContext() context.Context {
 	var ctx context.Context
-	_ = concurrency.RunInLockWithLogger(
-		&timeoutResetFuncMu, LockNameTimeoutHookGetServerContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			ctx = serverContext
-			return nil
-		},
-	)
+	runInSystemLock(&timeoutResetFuncMu, LockNameTimeoutHookGetServerContext, func() {
+		ctx = serverContext
+	})
 	return ctx
 }
 
-// wrapCommandWithResettableTimeout wraps a command execution with a resettable timeout
-// This is used for server commands where the timeout should reset on client activity
-// The timeout function is stored in a global variable that the server can access
+func createResettableTimeoutContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 || timeout > 1000*time.Hour {
+		// Effectively infinite timeout - use system context without inheriting any parent deadline.
+		return context.WithCancel(pkgctx.NewSystemContext()) //nolint:gosec // G118: caller owns and invokes cancel
+	}
+	return context.WithTimeout(parent, timeout) //nolint:gosec // G118: caller owns and invokes cancel
+}
+
+func (h *TimeoutHook) emitIdleShutdownDiagnostic(normalizedCmd string, timeout time.Duration, reason string) {
+	w := h.getIdleShutdownWriter()
+	if w == nil {
+		w = os.Stderr
+	}
+	mcpConfigDisplay := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.MCPDir, paths.MCPConfigFile))
+	msg := fmt.Sprintf("[MCP_WARN] %s shutting down due to idle_timeout=%s (reason=%s; set mcp_server.idle_timeout: \"0\" in %s to disable)\n",
+		normalizedCmd, timeout.String(), reason, mcpConfigDisplay)
+	if _, err := io.WriteString(w, msg); err != nil && h.logger != nil {
+		h.logger.LogWarning("Failed to write idle shutdown diagnostic", logging.Error(err))
+	}
+}
+
+func (h *TimeoutHook) handleResettableIdleTimeout(timeoutCtx context.Context, cancel context.CancelFunc, errChan <-chan error, command, normalizedCmd string, initialTimeout time.Duration) {
+	baseline := h.getBaselineDuration(normalizedCmd)
+	timeoutErrStr := ""
+	if timeoutErr := timeoutCtx.Err(); timeoutErr != nil {
+		timeoutErrStr = timeoutErr.Error()
+	}
+	if h.logger != nil {
+		h.logger.LogWarning("Server shutting down due to idle_timeout (no client activity)",
+			logging.String("command", normalizedCmd),
+			logging.String("full_command", command),
+			logging.String("idle_timeout", initialTimeout.String()),
+			logging.String("timeout", initialTimeout.String()),
+			logging.String("baseline_duration", baseline.String()),
+			logging.String("reason", "idle_timeout"),
+			logging.String("timeout_error", timeoutErrStr),
+			logging.String("trace", "timeout_expired_in_timeout_hook"))
+	}
+	h.emitIdleShutdownDiagnostic(normalizedCmd, initialTimeout, "idle_timeout")
+
+	// Signal the server to shutdown gracefully by cancelling the context.
+	cancel()
+	// Wait briefly for the command to finish before exiting cleanly.
+	waitTimer := time.NewTimer(100 * time.Millisecond)
+	select {
+	case <-errChan:
+		if !waitTimer.Stop() {
+			select {
+			case <-waitTimer.C:
+			default:
+			}
+		}
+	case <-waitTimer.C:
+	}
+}
+
+// wrapCommandWithResettableTimeout wraps a command execution with a resettable timeout.
+// This is used for server commands where the timeout should reset on client activity.
 func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, command, normalizedCmd string, args []string, cmdCtx *CommandContext, fn func() error, startTime time.Time, initialTimeout time.Duration) error {
 	if h == nil {
 		return errfmt.Errorf("timeout hook is nil")
@@ -85,40 +127,23 @@ func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, comm
 		ctx = context.Background()
 	}
 
-	// Create a channel to signal timeout reset requests
 	resetChan := make(chan struct{}, 1)
-
-	// Create initial timeout context
-	// If timeout is 0 or very large (effectively infinite), use background context without timeout
-	var timeoutCtx context.Context
-	var cancel context.CancelFunc
-	if initialTimeout <= 0 || initialTimeout > 1000*time.Hour {
-		// Effectively infinite timeout - use system context without timeout
-		// Use NewSystemContext() as base to avoid inheriting any timeout from parent context
-		timeoutCtx, cancel = context.WithCancel(pkgctx.NewSystemContext())
-		// Don't cancel immediately - let it run indefinitely
-		// We'll only cancel on explicit shutdown
-	} else {
-		timeoutCtx, cancel = context.WithTimeout(ctx, initialTimeout)
-	}
+	timeoutCtx, cancel := createResettableTimeoutContext(ctx, initialTimeout)
 	defer func() {
 		if cancel != nil {
 			cancel()
 		}
 	}()
 
-	// Store the reset function and context in a way the server can access it
-	// We'll use package-level variables for this
 	setTimeoutResetFunc(func() {
 		select {
 		case resetChan <- struct{}{}:
 		default:
-			// Channel full, skip reset (shouldn't happen with buffered channel)
 		}
 	})
 	setServerContext(timeoutCtx)
 	defer func() {
-		setTimeoutResetFunc(nil) // Clear on exit
+		setTimeoutResetFunc(nil)
 		setServerContext(context.Background())
 	}()
 
@@ -132,21 +157,15 @@ func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, comm
 		execErr  error
 	)
 
-	// Execute command in goroutine
 	goroutinelabels.NewGoroutine("command_executor", fmt.Sprintf("executing command: %s", normalizedCmd)).
 		StartSimple(func() {
 			errChan <- fn()
 		})
 
-	// Wait for completion, timeout, reset signal, or interrupt
 	for {
 		select {
 		case execErr = <-errChan:
-			// Command completed
-			// If we've already timed out, ignore any error from the command
-			// (the timeout handler already set execErr = nil and exitCode = 0)
 			if timedOut {
-				// Already handled timeout gracefully, ignore this error
 				execErr = nil
 				exitCode = 0
 			} else if execErr != nil {
@@ -154,79 +173,34 @@ func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, comm
 			}
 			goto done
 		case <-timeoutCtx.Done():
-			// Timeout occurred - gracefully shutdown server instead of erroring
-			// For server commands, timeout means "no client activity, shutdown gracefully"
 			timedOut = true
-			execErr = nil // No error - graceful shutdown
-			exitCode = 0  // Clean exit
-			baseline := h.getBaselineDuration(normalizedCmd)
-			timeoutErrStr := ""
-			if timeoutErr := timeoutCtx.Err(); timeoutErr != nil {
-				timeoutErrStr = timeoutErr.Error()
-			}
-			if h.logger != nil {
-				h.logger.LogInfo("Server shutting down gracefully (no client activity)",
-					logging.String("command", normalizedCmd),
-					logging.String("full_command", command),
-					logging.String("timeout", initialTimeout.String()),
-					logging.String("baseline_duration", baseline.String()),
-					logging.String("reason", "idle_timeout"),
-					logging.String("timeout_error", timeoutErrStr),
-					logging.String("trace", "timeout_expired_in_timeout_hook"))
-			}
-			// Signal the server to shutdown gracefully by cancelling the context
-			// The server's Serve() method should check for context cancellation
-			cancel() // Cancel the context to signal shutdown
-			// Wait briefly for the command to finish (with timeout), then exit
-			// This prevents the goroutine from overwriting our graceful shutdown
-			waitTimer := time.NewTimer(100 * time.Millisecond)
-			select {
-			case <-errChan:
-				if !waitTimer.Stop() {
-					select {
-					case <-waitTimer.C:
-					default:
-					}
-				}
-			case <-waitTimer.C:
-				// Give it a moment, then proceed with graceful shutdown
-			}
+			execErr = nil
+			exitCode = 0
+			h.handleResettableIdleTimeout(timeoutCtx, cancel, errChan, command, normalizedCmd, initialTimeout)
 			goto done
 		case <-resetChan:
-			// Client activity detected - reset timeout
-			// Log timeout reset for debugging
 			if h.logger != nil {
 				h.logger.LogDebug("Resetting server timeout due to client activity",
 					logging.String("command", normalizedCmd),
 					logging.String("timeout", initialTimeout.String()))
 			}
-			oldCancel := cancel // Save old cancel
-			// Create new timeout context (same logic as initial creation)
-			if initialTimeout <= 0 || initialTimeout > 1000*time.Hour {
-				// Effectively infinite timeout - use system context without timeout
-				// Use NewSystemContext() as base to avoid inheriting any timeout from parent context
-				timeoutCtx, cancel = context.WithCancel(pkgctx.NewSystemContext())
-			} else {
-				timeoutCtx, cancel = context.WithTimeout(ctx, initialTimeout)
-			}
-			// Update server context with new timeout context
+			oldCancel := cancel
+			timeoutCtx, cancel = createResettableTimeoutContext(ctx, initialTimeout)
 			setServerContext(timeoutCtx)
 			if oldCancel != nil {
-				oldCancel() // Cancel old timeout AFTER updating server context
+				oldCancel()
 			}
-			// Continue waiting
 		case <-sigChan:
-			// Interrupted
-			cancel() // Ensure cancel is called
+			cancel()
 			execErr = errfmt.Errorf("command interrupted")
-			exitCode = 130 // Standard interrupt exit code
+			exitCode = 130
 			goto done
 		}
 	}
 
 done:
 	if cancel != nil {
-		cancel() // Ensure cancel is called on all paths
+		cancel()
 	}
 	h.recordExecutionMetric(command, normalizedCmd, args, cmdCtx, startTime, execErr, timedOut, exitCode)
 	return execErr

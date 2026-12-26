@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -121,13 +122,7 @@ func (h *ProgressHelper) EmitProgress(
 		{Key: keyTotal, Value: total},
 		{Key: keyPercentComplete, Value: percent},
 	}
-	if message != emptyValue {
-		loggingFields = append(loggingFields, LoggingField{Key: keyMessage, Value: message})
-	}
-	// Add custom fields
-	for k, v := range fields {
-		loggingFields = append(loggingFields, LoggingField{Key: k, Value: v})
-	}
+	loggingFields = appendOptionalMessageAndCustomFields(loggingFields, message, fields)
 
 	// Build audit metadata (only if emitAudit is true)
 	var auditMetadata map[string]any
@@ -177,11 +172,27 @@ func (h *ProgressHelper) EmitProgress(
 	return nil
 }
 
+func (h *ProgressHelper) emitSyncBestEffort(ctx context.Context, eventCtx *EventContext) {
+	if err := h.coordinator.Emit(ctx, eventCtx); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 func (h *ProgressHelper) emitAsync(ctx context.Context, eventCtx *EventContext) {
 	goroutinelabels.NewGoroutine("progress_helper_emitter", "emitting progress event").
 		StartSimple(func() {
-			_ = h.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			h.emitSyncBestEffort(ctx, eventCtx)
 		})
+}
+
+func appendOptionalMessageAndCustomFields(loggingFields []LoggingField, message string, fields map[string]any) []LoggingField {
+	if message != emptyValue {
+		loggingFields = append(loggingFields, LoggingField{Key: keyMessage, Value: message})
+	}
+	for k, v := range fields {
+		loggingFields = append(loggingFields, LoggingField{Key: k, Value: v})
+	}
+	return loggingFields
 }
 
 func (h *ProgressHelper) buildStatusLoggingFields(oldStatus, newStatus, message string, err error, fields map[string]any) []LoggingField {
@@ -191,16 +202,10 @@ func (h *ProgressHelper) buildStatusLoggingFields(oldStatus, newStatus, message 
 		{Key: keyOldStatus, Value: oldStatus},
 		{Key: keyNewStatus, Value: newStatus},
 	}
-	if message != emptyValue {
-		loggingFields = append(loggingFields, LoggingField{Key: keyMessage, Value: message})
-	}
 	if err != nil {
 		loggingFields = append(loggingFields, LoggingField{Key: keyError, Value: err.Error()})
 	}
-	for k, v := range fields {
-		loggingFields = append(loggingFields, LoggingField{Key: k, Value: v})
-	}
-	return loggingFields
+	return appendOptionalMessageAndCustomFields(loggingFields, message, fields)
 }
 
 // EmitProgressSummary emits a sparse progress-summary checkpoint (e.g. 25%, 50%).
@@ -256,7 +261,7 @@ func (h *ProgressHelper) EmitStatusChange(
 	isNoOp := oldStatus == newStatus
 
 	var shouldEmit bool
-	_ = concurrency.RunInLock(&h.statusChangeMu, func() error {
+	if lockErr := concurrency.RunInLock(&h.statusChangeMu, func() error {
 		if isNoOp {
 			window := h.noOpHeartbeatWindow
 			if window <= 0 {
@@ -281,7 +286,9 @@ func (h *ProgressHelper) EmitStatusChange(
 		h.lastEmittedNewStatus = newStatus
 		shouldEmit = true
 		return nil
-	})
+	}); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 	if !shouldEmit {
 		return nil
 	}
@@ -315,12 +322,8 @@ func (h *ProgressHelper) EmitStatusChange(
 		WithContext(ctx).
 		WithChannels(true, emitAudit, true, true)
 
-	if lvl, ok := fields["level"].(string); ok && lvl != emptyValue {
+	if lvl := resolveStatusLogLevel(fields, isNoOp); lvl != emptyValue {
 		eventCtx.WithLevel(lvl)
-	} else if lvl, ok := fields["log_level"].(string); ok && lvl != emptyValue {
-		eventCtx.WithLevel(lvl)
-	} else if isNoOp {
-		eventCtx.WithLevel("debug")
 	}
 
 	h.emitAsync(ctx, eventCtx)
@@ -369,9 +372,22 @@ func (h *ProgressHelper) EmitError(
 		WithChannels(true, true, true, true) // All channels for errors
 
 	// Emit synchronously so event is written before process exits (coordinator logs terminal events sync)
-	_ = h.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Best-effort
+	h.emitSyncBestEffort(ctx, eventCtx)
 
 	return nil
+}
+
+func resolveStatusLogLevel(fields map[string]any, isNoOp bool) string {
+	if lvl := objects.GetString(fields, "level"); lvl != emptyValue {
+		return lvl
+	}
+	if lvl := objects.GetString(fields, "log_level"); lvl != emptyValue {
+		return lvl
+	}
+	if isNoOp {
+		return "debug"
+	}
+	return emptyValue
 }
 
 // EmitCompletion emits a completion event
@@ -386,20 +402,13 @@ func (h *ProgressHelper) EmitCompletion(
 	}
 
 	// Build logging fields (include old_status/new_status for consistent diagnostics.jsonl)
-	loggingFields := []LoggingField{
+	loggingFields := appendOptionalMessageAndCustomFields([]LoggingField{
 		{Key: keyOperationID, Value: h.operationID},
 		{Key: keyOperationType, Value: h.operationType},
 		{Key: keyOldStatus, Value: "in_progress"},
 		{Key: keyNewStatus, Value: "complete"},
 		{Key: keyDuration, Value: duration.String()},
-	}
-	if message != emptyValue {
-		loggingFields = append(loggingFields, LoggingField{Key: keyMessage, Value: message})
-	}
-	// Add custom fields
-	for k, v := range fields {
-		loggingFields = append(loggingFields, LoggingField{Key: k, Value: v})
-	}
+	}, message, fields)
 
 	op := fmt.Sprintf("%s completed", h.operationType)
 	if message != emptyValue {
@@ -426,7 +435,7 @@ func (h *ProgressHelper) EmitCompletion(
 		WithChannels(true, true, true, true) // All channels for completion
 
 	// Emit synchronously so event is written before process exits (coordinator logs terminal events sync)
-	_ = h.coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Best-effort
+	h.emitSyncBestEffort(ctx, eventCtx)
 
 	return nil
 }

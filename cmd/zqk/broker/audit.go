@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	pkgbroker "github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -23,11 +24,7 @@ func executeAuditCmd(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	verify, err := cmd.Flags().GetBool("verify")
-	if err != nil {
-		return err
-	}
-	jsonOut, err := cmd.Flags().GetBool("json")
+	verify, jsonOut, err := readAuditFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -114,4 +111,13 @@ func locationLabel(f pkgbroker.AuditVerifyFinding) string {
 		return "log"
 	}
 	return strings.Join(parts, " ")
+}
+
+func readAuditFlags(cmd *cobra.Command) (verify, jsonOut bool, err error) {
+	verify, err = cli.CheckedBoolFlag(cmd, "verify")
+	if err != nil {
+		return false, false, err
+	}
+	jsonOut, err = cli.CheckedBoolFlag(cmd, "json")
+	return verify, jsonOut, err
 }

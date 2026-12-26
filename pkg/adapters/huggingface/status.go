@@ -230,7 +230,10 @@ func probeOpenAIChatUsage(ctx context.Context, httpClient *http.Client, cfg *llm
 }
 
 func probeModelsEndpoint(ctx context.Context, httpClient *http.Client, baseURL, apiKey string) ([]string, bool) {
-	models, ok, _ := probeModelsDetailed(ctx, httpClient, baseURL, apiKey)
+	models, ok, err := probeModelsDetailed(ctx, httpClient, baseURL, apiKey)
+	if err != nil {
+		return nil, false
+	}
 	return models, ok
 }
 

@@ -36,7 +36,6 @@ type Processor struct {
 
 var (
 	globalProcessor     *Processor
-	globalProcessorMu   sync.Mutex
 	globalProcessorInit sync.Once
 )
 
@@ -128,28 +127,34 @@ func (p *Processor) GetSubscribers() []Subscriber {
 	return p.dispatcher.Subscribers()
 }
 
-// Shutdown shuts down the processor
-func (p *Processor) Shutdown() {
-	_ = concurrency.WithLockTimeout(
+func (p *Processor) withLockBestEffort(opName string, fn func() error) {
+	if err := concurrency.WithLockTimeout(
 		&p.mu,
 		pkgctx.NewSystemContext(),
 		nil,
 		logging.NewLockLoggerAdapter(p.logger),
-		LockNameCallbackProcessorShutdown,
-		func() error {
-			if p.queue != nil {
-				p.queue.StopProcessing()
-			}
+		opName,
+		fn,
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-			if p.processorStop != nil {
-				p.processorStop()
-				p.processorStop = nil
-			}
+// Shutdown shuts down the processor
+func (p *Processor) Shutdown() {
+	p.withLockBestEffort(LockNameCallbackProcessorShutdown, func() error {
+		if p.queue != nil {
+			p.queue.StopProcessing()
+		}
 
-			p.processorCtx = nil
-			return nil
-		},
-	)
+		if p.processorStop != nil {
+			p.processorStop()
+			p.processorStop = nil
+		}
+
+		p.processorCtx = nil
+		return nil
+	})
 }
 
 // Enqueue adds a callback entry to the queue
@@ -349,24 +354,24 @@ func (p *Processor) formatText(entry *CallbackEntry) string {
 		} else {
 			status = callbackStatusError
 		}
-	} else if errStr, ok := payload["error"].(string); ok && errStr != emptyValue {
+	} else if errStr := objects.GetString(payload, "error"); errStr != emptyValue {
 		status = callbackStatusError
 	}
 
 	var logEntry string
 	if callbackType == callbackTypeCompletion || callbackType == callbackTypeError {
 		duration, _ := payload["duration"].(float64)
-		command, _ := payload[objects.FieldKeyCommand].(string)
+		command := objects.GetString(payload, objects.FieldKeyCommand)
 		logEntry = fmt.Sprintf("[%s] Job: %s | Status: %s | Duration: %.2fs | Command: %s",
 			timestamp, jobID, status, duration, command)
 
-		if stdout, ok := payload["stdout"].(string); ok && stdout != emptyValue {
+		if stdout := objects.GetString(payload, "stdout"); stdout != emptyValue {
 			logEntry += fmt.Sprintf("\n  Stdout: %s", stdout)
 		}
-		if stderr, ok := payload["stderr"].(string); ok && stderr != emptyValue {
+		if stderr := objects.GetString(payload, "stderr"); stderr != emptyValue {
 			logEntry += fmt.Sprintf("\n  Stderr: %s", stderr)
 		}
-		if errStr, ok := payload["error"].(string); ok && errStr != emptyValue {
+		if errStr := objects.GetString(payload, "error"); errStr != emptyValue {
 			logEntry += fmt.Sprintf("\n  Error: %s", errStr)
 		}
 	} else {
@@ -382,20 +387,13 @@ func (p *Processor) formatText(entry *CallbackEntry) string {
 // GetQueueSize returns the current queue size
 func (p *Processor) GetQueueSize() int {
 	var size int
-	_ = concurrency.WithLockTimeout(
-		&p.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(p.logger),
-		LockNameCallbackProcessorGetQueueSize,
-		func() error {
-			if p.queue == nil {
-				size = 0
-				return nil
-			}
-			size = p.queue.Size()
+	p.withLockBestEffort(LockNameCallbackProcessorGetQueueSize, func() error {
+		if p.queue == nil {
+			size = 0
 			return nil
-		},
-	)
+		}
+		size = p.queue.Size()
+		return nil
+	})
 	return size
 }

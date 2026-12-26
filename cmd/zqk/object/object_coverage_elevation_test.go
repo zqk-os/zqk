@@ -137,11 +137,11 @@ func TestInProcess_SubcommandCoverageElevation(t *testing.T) {
 	assert.Contains(t, out, "BLI-COV-001")
 
 	// Export negative: missing kind
-	out, err = executeObjectCommand(t, tempDir, provider, "export")
+	_, err = executeObjectCommand(t, tempDir, provider, "export")
 	assert.Error(t, err)
 
 	// Export negative: invalid kind
-	out, err = executeObjectCommand(t, tempDir, provider, "export", "non_existent_kind_xyz")
+	_, err = executeObjectCommand(t, tempDir, provider, "export", "non_existent_kind_xyz")
 	assert.Error(t, err)
 
 	// 9. Test Demote positive: planned -> validated
@@ -158,10 +158,10 @@ func TestInProcess_SubcommandCoverageElevation(t *testing.T) {
 	assert.Error(t, err, "expected error demoting object already at lowest status, output: %s", out)
 
 	// 11. Test Demote negative: non-existent ID
-	out, err = executeObjectCommand(t, tempDir, provider, "demote", "BLI-DOES-NOT-EXIST")
+	_, err = executeObjectCommand(t, tempDir, provider, "demote", "BLI-DOES-NOT-EXIST")
 	assert.Error(t, err)
 
 	// 12. Test Demote negative: missing argument
-	out, err = executeObjectCommand(t, tempDir, provider, "demote")
+	_, err = executeObjectCommand(t, tempDir, provider, "demote")
 	assert.Error(t, err)
 }

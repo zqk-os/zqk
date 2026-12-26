@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -83,8 +84,7 @@ func Checkout(ctx context.Context, opt Options) (Result, error) {
 		return Result{}, errfmt.Newf("local-ci archives").Wrap(err)
 	}
 
-	_, _ = git(ctx, root, "worktree", "remove", "--force", tree)
-	_ = fileutil.RemoveAll(tree)
+	removeWorktreeBestEffort(ctx, git, root, tree)
 	if _, err := git(ctx, root, "worktree", "add", "--detach", tree, sha); err != nil {
 		return Result{}, err
 	}
@@ -134,12 +134,12 @@ func swingWorkdir(base, workdir, short string, git GitRun, ctx context.Context, 
 	}
 	if st.Mode()&fileutil.ModeSymlink != 0 {
 		tmpLink := filepath.Join(base, fmt.Sprintf("workdir.next.%d", os.Getpid()))
-		_ = fileutil.Remove(tmpLink)
+		removeFileBestEffort(tmpLink)
 		if err := fileutil.Symlink(rel, tmpLink); err != nil {
 			return err
 		}
 		if err := fileutil.Rename(tmpLink, workdir); err != nil {
-			_ = fileutil.Remove(tmpLink)
+			removeFileBestEffort(tmpLink)
 			return err
 		}
 		return nil
@@ -152,8 +152,7 @@ func swingWorkdir(base, workdir, short string, git GitRun, ctx context.Context, 
 		if err := fileutil.Symlink(rel, workdir); err != nil {
 			return err
 		}
-		_, _ = git(ctx, root, "worktree", "remove", "--force", legacy)
-		_ = fileutil.RemoveAll(legacy)
+		removeWorktreeBestEffort(ctx, git, root, legacy)
 		return nil
 	}
 	return errfmt.Errorf("local-ci: refusing to clobber unexpected workdir at %s", workdir)
@@ -172,8 +171,7 @@ func pruneOtherTrees(ctx context.Context, git GitRun, root, trees, keepShort str
 			continue
 		}
 		p := filepath.Join(trees, e.Name())
-		_, _ = git(ctx, root, "worktree", "remove", "--force", p)
-		_ = fileutil.RemoveAll(p)
+		removeWorktreeBestEffort(ctx, git, root, p)
 	}
 	return nil
 }
@@ -212,10 +210,12 @@ func writeArchive(ctx context.Context, git GitRun, root, base, sha, short, promo
 	if _, err := git(ctx, archiveGit, "add", "-A"); err != nil {
 		return err
 	}
-	_, _ = git(ctx, archiveGit,
+	if _, err := git(ctx, archiveGit,
 		"-c", "user.email=local-ci@localhost",
 		"-c", "user.name=local-ci",
-		"commit", "-q", "-m", "local-ci drop "+short+" ("+sha+")")
+		"commit", "-q", "-m", "local-ci drop "+short+" ("+sha+")"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return pruneOldTars(archives, keep)
 }
 
@@ -257,6 +257,7 @@ func pruneOldTars(archives string, keep int) error {
 	}
 	entries, err := fileutil.ReadDir(archives)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	type item struct {
@@ -277,7 +278,22 @@ func pruneOldTars(archives string, keep int) error {
 	}
 	sort.Slice(tars, func(i, j int) bool { return tars[i].mod > tars[j].mod })
 	for i := keep; i < len(tars); i++ {
-		_ = fileutil.Remove(filepath.Join(archives, tars[i].name))
+		removeFileBestEffort(filepath.Join(archives, tars[i].name))
 	}
 	return nil
+}
+
+func removeWorktreeBestEffort(ctx context.Context, git GitRun, root, path string) {
+	if _, err := git(ctx, root, "worktree", "remove", "--force", path); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := fileutil.RemoveAll(path); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func removeFileBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
 }

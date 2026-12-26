@@ -13,16 +13,12 @@ import (
 // --with-maintenance-jobs (core-backlog).
 func verifyMaintenanceJobsPresent(projectRoot string, logger logging.Logger) error {
 	ctx := pkgctx.NewSystemContext()
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	sp, err := createSystemStorageProvider(ctx, projectRoot)
 	if err != nil {
 		return errfmt.Newf("verify maintenance jobs: storage factory").Wrap(err)
 	}
-	sp := factory.GetStorage()
-	if sp == nil {
-		return errfmt.Errorf("verify maintenance jobs: storage provider is nil")
-	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	res, lerr := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindSchedulerJob})
+	res, lerr := sp.List(ctx, secCtx, wave10StorageContext(), storage.ListFilter{Kind: objects.KindSchedulerJob})
 	if lerr != nil {
 		return errfmt.Newf("verify maintenance jobs: list scheduler_job").Wrap(lerr)
 	}

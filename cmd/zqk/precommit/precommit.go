@@ -46,7 +46,14 @@ func NewPreCommitCmd() *cobra.Command {
 }
 
 func resolvePreCommitProjectRoot(cmd *cobra.Command) (string, error) {
-	projectRoot, _ := cmd.Flags().GetString("project-root")
+	var projectRoot string
+	if cmd.Flags().Lookup("project-root") != nil {
+		var err error
+		projectRoot, err = cmd.Flags().GetString("project-root")
+		if err != nil {
+			return "", errfmt.Newf("read --project-root flag").Wrap(err)
+		}
+	}
 	if projectRoot == "" {
 		projectRoot = cli.ResolveProjectRoot(".")
 	}
@@ -61,7 +68,13 @@ func resolvePreCommitCategory(cmd *cobra.Command, usageDesc string) (string, str
 	if err != nil {
 		return "", "", err
 	}
-	category, _ := cmd.Flags().GetString("category")
+	var category string
+	if cmd.Flags().Lookup("category") != nil {
+		category, err = cmd.Flags().GetString("category")
+		if err != nil {
+			return "", "", errfmt.Newf("read --category flag").Wrap(err)
+		}
+	}
 	if category == emptyValue {
 		return "", "", errfmt.Errorf("--category is required (%s)", usageDesc)
 	}

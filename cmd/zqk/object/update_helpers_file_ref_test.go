@@ -27,30 +27,34 @@ func TestObjectUpdate_FileWithAddRef(t *testing.T) {
 
 	for _, id := range []string{mil1, mil2} {
 		mFile := filepath.Join(tmpDir, id+".yaml")
+		// Omit status so creation assigns the milestone lifecycle origin (conceptual).
 		mData, _ := yaml.Marshal(map[string]any{
 			objects.FieldKeyID:            id,
 			objects.FieldKeyKind:          "milestone",
 			objects.FieldKeyTitle:         "Test milestone " + id,
-			objects.FieldKeyStatus:        objectStatusNotStarted,
-			objects.FieldKeySchemaVersion: "2.0",
+			objects.FieldKeySchemaVersion: objectSchemaV2,
 		})
 		_ = fileutil.WriteFile(mFile, mData, paths.FilePerm644)
-		execCommand(t, cliBinary, tmpDir, "object", "create", "milestone", "--file", mFile)
+		if out := execCommand(t, cliBinary, tmpDir, "object", "create", "milestone", "--file", mFile); out != "" {
+			t.Fatalf("create milestone %s failed: %s", id, out)
+		}
 	}
 
 	// Create a backlog item
 	bliID := "BLI-FILE-REF-TEST"
 	bliFile := filepath.Join(tmpDir, "bli.yaml")
+	// Omit status so creation assigns the backlog_item lifecycle origin (conceptual).
 	bliData, _ := yaml.Marshal(map[string]any{
 		objects.FieldKeyID:            bliID,
 		objects.FieldKeyKind:          pplanKindBacklogItem,
 		objects.FieldKeyTitle:         "Test item",
-		objects.FieldKeyStatus:        objectStatusExploring,
 		objects.FieldKeyGoalRefs:      []string{"G-123"},
-		objects.FieldKeySchemaVersion: "2.0",
+		objects.FieldKeySchemaVersion: objectSchemaV2,
 	})
 	_ = fileutil.WriteFile(bliFile, bliData, paths.FilePerm644)
-	execCommand(t, cliBinary, tmpDir, "object", "create", pplanKindBacklogItem, "--file", bliFile)
+	if out := execCommand(t, cliBinary, tmpDir, "object", "create", pplanKindBacklogItem, "--file", bliFile); out != "" {
+		t.Fatalf("create backlog_item failed: %s", out)
+	}
 
 	// Create an update file
 	updFile := filepath.Join(tmpDir, "update.yaml")

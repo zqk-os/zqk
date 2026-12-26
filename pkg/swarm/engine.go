@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -225,10 +227,21 @@ func (e *Engine) LastRunUsage() llm.TokenUsage {
 	return e.lastRunUsage
 }
 
+type engineRunState struct {
+	messages                 []llm.Message
+	toolCallHistory          []ToolCallRecord
+	successfulToolCalls      int
+	matchedRequiredToolCalls int
+	noToolCorrections        int
+	completionRepairs        int
+	markdownRecoveries       int
+	lookupNudgeSent          bool
+}
+
 // Run executes the cognitive loop until the LLM produces a final string result without tool calls.
 func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	e.lastRunUsage = llm.TokenUsage{}
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	logging.FluentEvent(logger).Info("Swarm engine run loop started").
 		WithFields(e.fields(ctx,
 			logging.Int("maxSteps", e.maxSteps),
@@ -252,611 +265,615 @@ func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (stri
 	}
 	injectedSystemPrompt += FormatAvailableToolsSuffix(toolNames, DefaultToolPrefix())
 
-	messages := []llm.Message{
-		{Role: "system", Content: injectedSystemPrompt},
-		{Role: "user", Content: userPrompt},
+	state := &engineRunState{
+		messages: []llm.Message{
+			{Role: "system", Content: injectedSystemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
 	}
 
-	var toolCallHistory []ToolCallRecord
-	successfulToolCalls := 0
-	matchedRequiredToolCalls := 0
-	noToolCorrections := 0
-	completionRepairs := 0
-	markdownRecoveries := 0
-	lookupNudgeSent := false
-
-	for i := 0; i < e.maxSteps; i++ {
-		tools, err := e.executor.GetTools(ctx)
+	for step := 0; step < e.maxSteps; step++ {
+		done, finalContent, err := e.runStep(ctx, logger, step, state)
 		if err != nil {
-			return "", errfmt.Newf("failed to get tools").Wrap(err)
+			return "", err
 		}
-		tools = filterToolsByAllowlist(tools, e.toolAllowlist)
-
-		needEvidence := (e.minSuccessfulToolCalls > 0 && successfulToolCalls < e.minSuccessfulToolCalls) ||
-			(len(e.requiredAnySuccessfulTools) > 0 && matchedRequiredToolCalls == 0)
-		wroteEvidence := len(e.requiredAnySuccessfulTools) > 0 && matchedRequiredToolCalls > 0
-		if needEvidence {
-			switch {
-			case ShouldForceWriteOnly(true, toolCallHistory):
-				tools = filterToolsByAllowlist(tools, MutationEvidenceTools())
-			case ShouldNarrowToWriteMenu(true, toolCallHistory):
-				tools = filterToolsByAllowlist(tools, CodeDraftToolNames(DefaultToolPrefix()))
-			}
-			if ShouldNarrowToWriteMenu(true, toolCallHistory) && !lookupNudgeSent {
-				lookupNudgeSent = true
-				messages = append(messages, llm.Message{Role: "user", Content: unpaidLookupNudge()})
-				logging.FluentEvent(logger).Warn("Unpaid lookup budget spent; narrowing tool menu to write").
-					WithFields(e.fields(ctx,
-						logging.Int("unpaidLookupStreak", UnpaidLookupStreak(toolCallHistory)),
-						logging.Int("toolCount", len(tools)),
-					)...).Log()
-			}
-		} else if wroteEvidence {
-			// Live 3.6 paid the write pin then got the full eager menu back
-			// and spent the remaining timeout on object_get plus rewrites.
-			// Keep write/read/test only so the next turn is vet, not another
-			// kernel list.
-			tools = filterToolsByAllowlist(tools, CodeDraftToolNames(DefaultToolPrefix()))
-		}
-
-		logging.FluentEvent(logger).Debug(fmt.Sprintf("Swarm step %d: Requesting LLM completion", i)).
-			WithFields(e.fields(ctx, logging.Int("toolCount", len(tools)))...).
-			Log()
-
-		// Token Budgeting / Context Compaction
-		contextWindow := zqkenv.LLMContextWindowSize().IntOrDefault(32768)
-		tracker := NewTokenTracker(contextWindow, 0.9)
-
-		promptTokens, historyTokens, totalTokens := tracker.EstimateTokens(messages, tools)
-		logging.FluentEvent(logger).Info("Swarm step token budget check").
-			WithFields(e.fields(ctx,
-				logging.Int("step", i),
-				logging.Int("promptTokens", promptTokens),
-				logging.Int("historyTokens", historyTokens),
-				logging.Int("totalTokens", totalTokens),
-				logging.Int("contextWindowLimit", contextWindow),
-			)...).
-			Log()
-
-		if !tracker.ValidateBudget(totalTokens) {
-			logging.FluentEvent(logger).Info("Token budget exceeded limit, compacting history").
-				WithFields(e.fields(ctx,
-					logging.Int("oldTotalTokens", totalTokens),
-					logging.Int("messageCount", len(messages)),
-				)...).
-				Log()
-
-			var ok bool
-			messages, ok = tracker.CompactHistory(messages, tools)
-			if !ok {
-				logging.FluentEvent(logger).Error("Swarm run loop aborted: prompt size exceeds context budget limit", nil).
-					WithFields(e.fields(ctx)...).Log()
-				return "", errfmt.Errorf("prompt size exceeds context budget limit: %d tokens", totalTokens)
-			}
-
-			// Recalculate after compaction
-			_, _, totalTokens = tracker.EstimateTokens(messages, tools)
-			logging.FluentEvent(logger).Info("Token budget after history compaction").
-				WithFields(e.fields(ctx,
-					logging.Int("newTotalTokens", totalTokens),
-					logging.Int("messageCount", len(messages)),
-				)...).
-				Log()
-		}
-
-		// Provider Profile Schema Compression
-		if e.maxToolSchemaSize > 0 {
-			tb, _ := json.Marshal(tools)
-			if len(tb) > e.maxToolSchemaSize {
-				logging.FluentEvent(logger).Warn("Tool schema exceeded provider limit; compressing schema.").
-					WithFields(e.fields(ctx, logging.Int("originalSize", len(tb)), logging.Int("maxSize", e.maxToolSchemaSize))...).Log()
-
-				// Strip descriptions to compress
-				compressed := make([]llm.ToolDefinition, len(tools))
-				for ti, t := range tools {
-					compressed[ti] = t
-					compressed[ti].Description = ""
-				}
-				tools = compressed
-			}
-		}
-
-		tb, _ := json.Marshal(tools)
-		logging.FluentEvent(logger).Debug("Total LLM Tools and JSON length").
-			WithFields(e.fields(ctx, logging.Int("toolCount", len(tools)), logging.Int("jsonLength", len(tb)))...).
-			Log()
-
-		pinTool := ""
-		if needEvidence && len(e.requiredAnySuccessfulTools) > 0 {
-			pinTool = e.requiredAnySuccessfulTools[0]
-		}
-		choiceState := toolChoiceState{
-			ToolsPresent:          len(tools) > 0,
-			NeedExecutionEvidence: needEvidence,
-			MarkdownRecoveries:    markdownRecoveries,
-			NoToolCorrections:     noToolCorrections,
-			PinTool:               pinTool,
-		}
-		choice := nextToolChoice(choiceState)
-		choiceFn := nextToolChoiceFunction(choiceState)
-		prompt := messages
-		resp, err := llm.StructuredCompletion(ctx, e.client, messages, tools, llm.StructuredCompletionOptions{
-			ToolChoice:         choice,
-			ToolChoiceFunction: choiceFn,
-		})
-		if err != nil {
-			logging.FluentEvent(logger).Error("LLM generation failed", err).WithFields(e.fields(ctx, logging.Int("step", i))...).Log()
-			return "", errfmt.Newf("LLM generation failed").Wrap(err)
-		}
-		if llm.IsMockFallback(resp.Content) && len(resp.ToolCalls) == 0 {
-			mockErr := errfmt.Errorf("LLM generation failed (endpoint unreachable / mock fallback returned): %s", strings.TrimSpace(resp.Content))
-			logging.FluentEvent(logger).Error("LLM endpoint unreachable (mock fallback returned)", mockErr).WithFields(e.fields(ctx, logging.Int("step", i))...).Log()
-			return "", mockErr
-		}
-		e.lastRunUsage.PromptTokens += resp.Usage.PromptTokens
-		e.lastRunUsage.CompletionTokens += resp.Usage.CompletionTokens
-		if resp.Usage.TotalTokens > 0 {
-			e.lastRunUsage.TotalTokens += resp.Usage.TotalTokens
-		} else {
-			e.lastRunUsage.TotalTokens += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
-		}
-		process.TouchMeaningfulActivity()
-
-		logging.FluentEvent(logger).Info(fmt.Sprintf("Swarm step %d: LLM response received", i)).
-			WithFields(e.fields(ctx,
-				logging.Int("contentLength", len(resp.Content)),
-				logging.Int("toolCalls", len(resp.ToolCalls)),
-				logging.String("toolChoice", choice),
-				logging.String("toolChoiceFunction", choiceFn),
-			)...).
-			Log()
-
-		nativeCalls := append([]llm.ToolCall(nil), resp.ToolCalls...)
-		stepContent := resp.Content
-		recoveredMarkdown := recoverMarkdownToolCalls(&resp)
-		var droppedRecovered []string
-		if recoveredMarkdown {
-			markdownRecoveries++
-			resp.ToolCalls, droppedRecovered = filterRecoveredToolCalls(true, e.requiredAnySuccessfulTools, resp.ToolCalls)
-			logging.FluentEvent(logger).Warn("Intercepted hallucinated tool calls from markdown content").
-				WithFields(e.fields(ctx,
-					logging.CountField(len(resp.ToolCalls)),
-					logging.Int("markdownRecoveries", markdownRecoveries),
-					logging.Int("droppedRecovered", len(droppedRecovered)),
-					logging.String("toolChoice", choice),
-				)...).Log()
-		}
-		if needEvidence {
-			var droppedNative []string
-			filtered, dropped := filterUnpaidLookupCalls(true, toolCallHistory, resp.ToolCalls)
-			if len(filtered) > 0 {
-				resp.ToolCalls = filtered
-				droppedNative = dropped
-			}
-			if len(droppedNative) > 0 {
-				droppedRecovered = append(droppedRecovered, droppedNative...)
-				logging.FluentEvent(logger).Warn("Dropped native lookup tools while write pin is unpaid").
-					WithFields(e.fields(ctx,
-						logging.Int("droppedNative", len(droppedNative)),
-						logging.Int("unpaidLookupStreak", UnpaidLookupStreak(toolCallHistory)),
-					)...).Log()
-			}
-		}
-
-		writeLLMTrace(llmTraceRecord{
-			EngineID:           e.engineID,
-			Step:               i,
-			ToolChoice:         choice,
-			ToolChoiceFunction: choiceFn,
-			ToolNames:          toolDefinitionNames(tools),
-			Prompt:             prompt,
-			RawContent:         stepContent,
-			NativeToolCalls:    nativeCalls,
-			RecoveredMarkdown:  recoveredMarkdown,
-			ExecutedToolCalls:  resp.ToolCalls,
-			DroppedToolNames:   droppedRecovered,
-		})
-
-		// Append after recovery so the transcript carries native tool_calls,
-		// not the prose JSON that taught the 7B the wrong convention.
-		messages = append(messages, llm.Message{
-			Role:      "assistant",
-			Content:   resp.Content,
-			ToolCalls: resp.ToolCalls,
-		})
-
-		if e.OnStep != nil {
-			_ = e.OnStep(ctx, fmt.Sprintf("Step %d:\n%s", i, stepContent))
-		}
-		logging.FluentEvent(logger).Debug(fmt.Sprintf("LLM STEP %d", i)).
-			WithFields(e.fields(ctx, logging.String("content", stepContent))...).
-			Log()
-		for _, call := range resp.ToolCalls {
-			logging.FluentEvent(logger).Debug(fmt.Sprintf("TOOL CALL: %s", call.Name)).
-				WithFields(e.fields(ctx)...).Log()
-		}
-
-		if len(resp.ToolCalls) == 0 {
-			needCount := successfulToolCalls < e.minSuccessfulToolCalls
-			needNamed := len(e.requiredAnySuccessfulTools) > 0 && matchedRequiredToolCalls == 0
-			if needCount || needNamed {
-				if noToolCorrections >= maxMutationNoToolCorrections {
-					if needNamed {
-						return "", errfmt.Errorf(
-							"required mutation tool evidence not met: need one of %v (matched %d)",
-							e.requiredAnySuccessfulTools,
-							matchedRequiredToolCalls,
-						)
-					}
-					return "", errfmt.Errorf(
-						"minimum successful tool calls not met: got %d, want %d",
-						successfulToolCalls,
-						e.minSuccessfulToolCalls,
-					)
-				}
-				noToolCorrections++
-				guidance := fmt.Sprintf(
-					"Your narrative is not execution evidence. You have completed %d successful tool calls; at least %d are required.",
-					successfulToolCalls,
-					e.minSuccessfulToolCalls,
-				)
-				if needNamed {
-					guidance = fmt.Sprintf(
-						"Status/list probes are not task evidence. You must successfully invoke one of these mutation tools before completing: %s. Do not claim files, tests, commits, or completion without those tool results.",
-						strings.Join(e.requiredAnySuccessfulTools, ", "),
-					)
-				} else {
-					guidance += " Invoke an exact tool from Available Tools now via the native function-calling API. Do not write JSON in your message."
-				}
-				messages = append(messages, llm.Message{Role: "user", Content: guidance})
-				continue
-			}
-			if e.completionVerifier != nil {
-				feedback, verifyErr := e.completionVerifier(ctx, toolCallHistory)
-				if verifyErr != nil {
-					return "", errfmt.Newf("completion verification failed").Wrap(verifyErr)
-				}
-				if feedback != "" {
-					if completionRepairs >= e.maxCompletionRepairs {
-						return "", errfmt.Errorf(
-							"completion rejected after %d repair attempt(s): %s",
-							completionRepairs,
-							feedback,
-						)
-					}
-					completionRepairs++
-					logging.FluentEvent(logger).Warn("Swarm completion rejected; replaying verifier feedback").
-						WithFields(e.fields(ctx, logging.Int("repair", completionRepairs))...).Log()
-					messages = append(messages, llm.Message{Role: "user", Content: feedback})
-					continue
-				}
-			}
-			// No more tool calls; the model provided a final answer after
-			// satisfying any caller-required execution evidence.
-			logging.FluentEvent(logger).Info("Swarm run loop completed successfully (no tool calls).").
-				WithFields(e.fields(ctx)...).Log()
-			return stepContent, nil
-		}
-
-		// Record tool calls and check for repeating sequence pattern (circuit-breaker)
-		for _, call := range resp.ToolCalls {
-			toolCallHistory = append(toolCallHistory, ToolCallRecord{
-				Turn:      i,
-				Name:      call.Name,
-				Arguments: call.Arguments,
-			})
-		}
-		if tripped, reason := detectRepeatingPattern(toolCallHistory); tripped {
-			logging.FluentEvent(logger).Warn("Swarm run loop aborted: circuit breaker tripped").
-				WithFields(e.fields(ctx, logging.String("reason", reason))...).Log()
-			return "", errfmt.Errorf("circuit breaker tripped: %s", reason)
-		}
-
-		// Evaluate multi-tool cycle breaker once per turn
-		cycleTripped, cyclePeriod := DetectRepeatingCycle(toolCallHistory)
-		if cycleTripped {
-			var hardAbort bool
-			for i := 0; i < len(toolCallHistory)-len(resp.ToolCalls); i++ {
-				if toolCallHistory[i].SoftBlocked {
-					hardAbort = true
-					break
-				}
-			}
-			if hardAbort {
-				logging.FluentEvent(logger).Warn("Swarm run loop aborted: cycle circuit breaker tripped").
-					WithFields(e.fields(ctx, logging.PeriodField(cyclePeriod))...).Log()
-				return "", errfmt.Errorf("cycle circuit breaker tripped: repeating cycle detected after guidance")
-			}
-		}
-
-		// Execute tools
-		for callIdx, call := range resp.ToolCalls {
-			originalName := call.Name
-			// Normalization
-			call.Name = strings.ReplaceAll(strings.TrimSpace(call.Name), " ", "_")
-
-			activeCnt := globalActiveMCPToolCalls.Add(1)
-			var result string
-			var err error
-
-			// Pre-circuit-breaker: detect consecutive duplicate calls and inject
-			// guidance instead of executing. This gives the LLM one chance to
-			// self-correct before the circuit breaker trips on the next iteration.
-			if DetectConsecutiveDuplicate(toolCallHistory, ToolCallRecord{Name: call.Name, Arguments: call.Arguments}) {
-				result = DuplicateCallGuidanceMessage(call.Name)
-				logging.FluentEvent(logger).Warn("Consecutive duplicate tool call detected (pre-circuit-breaker guidance injected)").
-					WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
-					Log()
-
-				historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-				if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-					toolCallHistory[historyIdx].SoftBlocked = true
-				}
-
-				globalActiveMCPToolCalls.Add(-1)
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    result,
-					ToolCallID: call.ID,
-					Name:       call.Name,
-				})
-				continue
-			}
-
-			// Context-gathering budget check: if model is in a loop of status checks,
-			// intercept read-only status calls and inject guidance instead of executing.
-			if IsContextGatheringTool(call.Name) && DetectContextGatheringLoop(toolCallHistory) {
-				result = ContextGatheringLoopGuidance()
-				logging.FluentEvent(logger).Warn("Context-gathering loop detected (guidance injected)").
-					WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
-					Log()
-
-				historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-				if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-					toolCallHistory[historyIdx].SoftBlocked = true
-				}
-
-				globalActiveMCPToolCalls.Add(-1)
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    result,
-					ToolCallID: call.ID,
-					Name:       call.Name,
-				})
-				continue
-			}
-
-			// Inject guidance if the cycle breaker tripped for this turn
-			if cycleTripped {
-				result = RepeatingCycleGuidance(cyclePeriod)
-				logging.FluentEvent(logger).Warn("Repeating multi-tool cycle detected (guidance injected)").
-					WithFields(e.fields(ctx, logging.ToolNameField(call.Name), logging.PeriodField(cyclePeriod))...).
-					Log()
-
-				historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-				if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-					toolCallHistory[historyIdx].SoftBlocked = true
-				}
-
-				globalActiveMCPToolCalls.Add(-1)
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    result,
-					ToolCallID: call.ID,
-					Name:       call.Name,
-				})
-				continue
-			}
-
-			// Force-write guidance: if code exploration budget is spent and the call is not mutation evidence
-			if ShouldForceWriteOnly(needEvidence, toolCallHistory) && !IsMutationEvidenceTool(call.Name) {
-				if tripped, reason := CheckReadLoopWatchdog(toolCallHistory); tripped && reason != "" {
-					result = reason
-				} else {
-					result = "Code exploration budget spent. You must invoke write_code or write_file to implement the solution."
-				}
-				logging.FluentEvent(logger).Warn("Non-mutation tool called during force-write mode (guidance injected)").
-					WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
-					Log()
-
-				historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-				if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-					toolCallHistory[historyIdx].SoftBlocked = true
-				}
-
-				globalActiveMCPToolCalls.Add(-1)
-				messages = append(messages, llm.Message{
-					Role:       "tool",
-					Content:    result,
-					ToolCallID: call.ID,
-					Name:       call.Name,
-				})
-				continue
-			}
-
-			toolExists := false
-			var closestMatch string
-			var minDist int = 9999
-
-			for _, t := range tools {
-				if t.Name == call.Name {
-					toolExists = true
-					break
-				}
-				dist := levenshtein(call.Name, t.Name)
-				if dist < minDist {
-					minDist = dist
-					closestMatch = t.Name
-				}
-			}
-
-			if steerMsg, steered := guardSwarmToolCall(call); steered {
-				result = steerMsg
-				logging.FluentEvent(logger).Info("Steered invented or restricted swarm tool").
-					WithFields(e.fields(ctx,
-						logging.ToolNameField(originalName),
-						logging.NormalizedNameField(call.Name),
-					)...).
-					Log()
-			} else if !toolExists && minDist > 3 {
-				err = fmt.Errorf("tool '%s' not found", originalName)
-				if closestMatch != "" {
-					err = fmt.Errorf("tool '%s' not found. Did you mean: %s? Use exact names", originalName, closestMatch)
-				}
-				result = err.Error()
-				logging.FluentEvent(logger).Warn("Tool not found (feedback loop injected)").
-					WithFields(e.fields(ctx,
-						logging.ToolNameField(originalName),
-						logging.NormalizedNameField(call.Name),
-					)...).
-					Log()
-			} else {
-				// R2: Soft-block execute_bash for non-test/non-build commands
-				if call.Name == ExecuteBashToolName() && ShouldSoftBlockBashTool(call.Arguments) {
-					result = "Soft-blocked: " + BashSoftBlockGuidanceMessage()
-					logging.FluentEvent(logger).Warn("Soft-blocked execute_bash call (steering toward specific tools)").
-						WithFields(e.fields(ctx,
-							logging.ToolNameField(call.Name),
-							logging.ArgumentsField(call.Arguments),
-						)...).
-						Log()
-
-					historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-					if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-						toolCallHistory[historyIdx].SoftBlocked = true
-					}
-
-					var hookAbort error
-					for _, hook := range e.hooks {
-						_, hErr := hook.PostTool(ctx, call, result, nil)
-						if hErr != nil {
-							hookAbort = hErr
-							break
-						}
-					}
-					if hookAbort != nil {
-						logging.FluentEvent(logger).Error("Swarm loop aborted by PostTool hook", hookAbort).WithFields(e.fields(ctx)...).Log()
-						return "", hookAbort
-					}
-				} else {
-					// 1. PreTool Hooks
-					var hookAbort error
-					for _, hook := range e.hooks {
-						if hErr := hook.PreTool(ctx, call); hErr != nil {
-							hookAbort = hErr
-							break
-						}
-					}
-					if hookAbort != nil {
-						logging.FluentEvent(logger).Error("Swarm loop aborted by PreTool hook", hookAbort).WithFields(e.fields(ctx)...).Log()
-						return "", hookAbort
-					}
-
-					logging.FluentEvent(logger).Info("Executing MCP Tool").
-						WithFields(e.fields(ctx,
-							logging.ToolNameField(call.Name),
-							logging.ToolCallIDField(call.ID),
-							logging.ActiveInstancesField(int(activeCnt)),
-						)...).
-						Log()
-
-					result, err = e.executor.ExecuteToolCall(ctx, call)
-					process.TouchMeaningfulActivity()
-
-					// 2. PostTool Hooks
-					var steeringPrompt string
-					for _, hook := range e.hooks {
-						steer, hErr := hook.PostTool(ctx, call, result, err)
-						if hErr != nil {
-							hookAbort = hErr
-							break
-						}
-						if steer != "" {
-							steeringPrompt = steer
-						}
-					}
-					if hookAbort != nil {
-						logging.FluentEvent(logger).Error("Swarm loop aborted by PostTool hook", hookAbort).WithFields(e.fields(ctx)...).Log()
-						return "", hookAbort
-					}
-
-					if err != nil {
-						// We pass the error back to the LLM.
-						result = fmt.Sprintf("Error executing tool %s: %v", call.Name, err)
-					}
-					if steeringPrompt != "" {
-						result = result + "\n\n" + steeringPrompt
-					}
-					if err != nil {
-						logging.FluentEvent(logger).Warn("MCP Tool execution returned error").
-							WithFields(e.fields(ctx,
-								logging.ToolNameField(call.Name),
-								logging.ErrorTextField(err.Error()),
-							)...).
-							Log()
-					} else {
-						successfulToolCalls++
-						if toolNameAllowed(call.Name, e.requiredAnySuccessfulTools) {
-							matchedRequiredToolCalls++
-						}
-						logging.FluentEvent(logger).Debug("MCP Tool execution successful").
-							WithFields(e.fields(ctx,
-								logging.ToolNameField(call.Name),
-								logging.Int("resultLength", len(result)),
-							)...).
-							Log()
-
-						// 3. OnSuccess Hooks (async)
-						for _, hook := range e.hooks {
-							h := hook
-							c := call
-							r := result
-							goroutinelabels.NewGoroutine("ambient_success_trigger", "ambient workspace check").StartSimple(func() {
-								h.OnSuccess(context.Background(), c, r)
-							})
-						}
-					}
-				}
-			}
-
-			globalActiveMCPToolCalls.Add(-1)
-
-			clipped, truncated := clipSwarmToolResult(call.Name, result)
-			if truncated {
-				logging.FluentEvent(logger).Warn("Truncating massive tool response").
-					WithFields(e.fields(ctx,
-						logging.ToolNameField(call.Name),
-						logging.Int("originalLength", len(result)),
-					)...).Log()
-				result = clipped
-				historyIdx := len(toolCallHistory) - len(resp.ToolCalls) + callIdx
-				if historyIdx >= 0 && historyIdx < len(toolCallHistory) {
-					toolCallHistory[historyIdx].SoftBlocked = true
-				}
-			}
-
-			messages = append(messages, llm.Message{
-				Role:       "tool",
-				Content:    result,
-				ToolCallID: call.ID,
-				Name:       call.Name,
-			})
-		}
-		if recoveredMarkdown {
-			messages = append(messages, llm.Message{Role: "user", Content: MarkdownToolCallConventionGuidance()})
+		if done {
+			return finalContent, nil
 		}
 	}
 
-	if (e.minSuccessfulToolCalls == 0 || successfulToolCalls >= e.minSuccessfulToolCalls) &&
-		(len(e.requiredAnySuccessfulTools) == 0 || matchedRequiredToolCalls > 0) {
+	if (e.minSuccessfulToolCalls == 0 || state.successfulToolCalls >= e.minSuccessfulToolCalls) &&
+		(len(e.requiredAnySuccessfulTools) == 0 || state.matchedRequiredToolCalls > 0) {
 		logging.FluentEvent(logger).Info("Swarm run loop completed at max steps with satisfied evidence").
-			WithFields(e.fields(ctx, logging.Int("successfulToolCalls", successfulToolCalls), logging.Int("matchedRequired", matchedRequiredToolCalls))...).Log()
+			WithFields(e.fields(ctx, logging.Int("successfulToolCalls", state.successfulToolCalls), logging.Int("matchedRequired", state.matchedRequiredToolCalls))...).Log()
 		return "Execution completed: required mutation evidence satisfied.", nil
 	}
 
 	logging.FluentEvent(logger).Warn("Swarm run loop aborted: exceeded max steps").
 		WithFields(e.fields(ctx)...).Log()
 	return "", errfmt.Errorf("exceeded max steps (%d)", e.maxSteps)
+}
+
+func (e *Engine) runStep(ctx context.Context, logger *logging.EventLogger, step int, state *engineRunState) (bool, string, error) {
+	tools, needEvidence, err := e.prepareStepTools(ctx, logger, state)
+	if err != nil {
+		return false, "", err
+	}
+
+	logging.FluentEvent(logger).Debug(fmt.Sprintf("Swarm step %d: Requesting LLM completion", step)).
+		WithFields(e.fields(ctx, logging.Int("toolCount", len(tools)))...).
+		Log()
+
+	if err := e.enforceTokenBudget(ctx, logger, step, state, tools); err != nil {
+		return false, "", err
+	}
+
+	tools = e.compressAndLogTools(ctx, logger, tools)
+	prompt := state.messages
+
+	resp, choice, choiceFn, err := e.requestStepLLM(ctx, logger, step, state, tools, needEvidence)
+	if err != nil {
+		return false, "", err
+	}
+
+	nativeCalls := append([]llm.ToolCall(nil), resp.ToolCalls...)
+	stepContent := resp.Content
+	recoveredMarkdown, droppedRecovered := e.applyToolCallRecovery(ctx, logger, &resp, choice, needEvidence, state)
+
+	writeLLMTrace(llmTraceRecord{
+		EngineID:           e.engineID,
+		Step:               step,
+		ToolChoice:         choice,
+		ToolChoiceFunction: choiceFn,
+		ToolNames:          toolDefinitionNames(tools),
+		Prompt:             prompt,
+		RawContent:         stepContent,
+		NativeToolCalls:    nativeCalls,
+		RecoveredMarkdown:  recoveredMarkdown,
+		ExecutedToolCalls:  resp.ToolCalls,
+		DroppedToolNames:   droppedRecovered,
+	})
+
+	// Append after recovery so the transcript carries native tool_calls,
+	// not the prose JSON that taught the 7B the wrong convention.
+	state.messages = append(state.messages, llm.Message{
+		Role:      "assistant",
+		Content:   resp.Content,
+		ToolCalls: resp.ToolCalls,
+	})
+
+	e.notifyStepOutput(ctx, logger, step, stepContent, resp.ToolCalls)
+
+	if len(resp.ToolCalls) == 0 {
+		return e.handleEmptyToolCalls(ctx, logger, stepContent, state)
+	}
+
+	cycleTripped, cyclePeriod, err := e.recordAndCheckLoopBreakers(ctx, logger, step, resp.ToolCalls, state)
+	if err != nil {
+		return false, "", err
+	}
+
+	if err := e.executeStepToolCalls(ctx, logger, state, tools, resp.ToolCalls, needEvidence, cycleTripped, cyclePeriod); err != nil {
+		return false, "", err
+	}
+	if recoveredMarkdown {
+		state.messages = append(state.messages, llm.Message{Role: "user", Content: MarkdownToolCallConventionGuidance()})
+	}
+	return false, "", nil
+}
+
+func (e *Engine) prepareStepTools(ctx context.Context, logger *logging.EventLogger, state *engineRunState) ([]llm.ToolDefinition, bool, error) {
+	tools, err := e.executor.GetTools(ctx)
+	if err != nil {
+		return nil, false, errfmt.Newf("failed to get tools").Wrap(err)
+	}
+	tools = filterToolsByAllowlist(tools, e.toolAllowlist)
+
+	needEvidence := (e.minSuccessfulToolCalls > 0 && state.successfulToolCalls < e.minSuccessfulToolCalls) ||
+		(len(e.requiredAnySuccessfulTools) > 0 && state.matchedRequiredToolCalls == 0)
+	wroteEvidence := len(e.requiredAnySuccessfulTools) > 0 && state.matchedRequiredToolCalls > 0
+
+	if needEvidence {
+		switch {
+		case ShouldForceWriteOnly(true, state.toolCallHistory):
+			tools = filterToolsByAllowlist(tools, MutationEvidenceTools())
+		case ShouldNarrowToWriteMenu(true, state.toolCallHistory):
+			tools = filterToolsByAllowlist(tools, CodeDraftToolNames(DefaultToolPrefix()))
+		}
+		if ShouldNarrowToWriteMenu(true, state.toolCallHistory) && !state.lookupNudgeSent {
+			state.lookupNudgeSent = true
+			state.messages = append(state.messages, llm.Message{Role: "user", Content: unpaidLookupNudge()})
+			logging.FluentEvent(logger).Warn("Unpaid lookup budget spent; narrowing tool menu to write").
+				WithFields(e.fields(ctx,
+					logging.Int("unpaidLookupStreak", UnpaidLookupStreak(state.toolCallHistory)),
+					logging.Int("toolCount", len(tools)),
+				)...).Log()
+		}
+	} else if wroteEvidence {
+		// Keep write/read/test only so the next turn is vet, not another kernel list.
+		tools = filterToolsByAllowlist(tools, CodeDraftToolNames(DefaultToolPrefix()))
+	}
+	return tools, needEvidence, nil
+}
+
+func (e *Engine) enforceTokenBudget(ctx context.Context, logger *logging.EventLogger, step int, state *engineRunState, tools []llm.ToolDefinition) error {
+	contextWindow := zqkenv.LLMContextWindowSize().IntOrDefault(32768)
+	tracker := NewTokenTracker(contextWindow, 0.9)
+
+	promptTokens, historyTokens, totalTokens := tracker.EstimateTokens(state.messages, tools)
+	logging.FluentEvent(logger).Info("Swarm step token budget check").
+		WithFields(e.fields(ctx,
+			logging.Int("step", step),
+			logging.Int("promptTokens", promptTokens),
+			logging.Int("historyTokens", historyTokens),
+			logging.Int("totalTokens", totalTokens),
+			logging.Int("contextWindowLimit", contextWindow),
+		)...).
+		Log()
+
+	if tracker.ValidateBudget(totalTokens) {
+		return nil
+	}
+
+	logging.FluentEvent(logger).Info("Token budget exceeded limit, compacting history").
+		WithFields(e.fields(ctx,
+			logging.Int("oldTotalTokens", totalTokens),
+			logging.Int("messageCount", len(state.messages)),
+		)...).
+		Log()
+
+	compacted, ok := tracker.CompactHistory(state.messages, tools)
+	if !ok {
+		logging.FluentEvent(logger).Error("Swarm run loop aborted: prompt size exceeds context budget limit", nil).
+			WithFields(e.fields(ctx)...).Log()
+		return errfmt.Errorf("prompt size exceeds context budget limit: %d tokens", totalTokens)
+	}
+	state.messages = compacted
+
+	_, _, totalTokens = tracker.EstimateTokens(state.messages, tools)
+	logging.FluentEvent(logger).Info("Token budget after history compaction").
+		WithFields(e.fields(ctx,
+			logging.Int("newTotalTokens", totalTokens),
+			logging.Int("messageCount", len(state.messages)),
+		)...).
+		Log()
+	return nil
+}
+
+func marshalToolDefinitionsLength(tools []llm.ToolDefinition) int {
+	tb, err := json.Marshal(tools)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return 0
+	}
+	return len(tb)
+}
+
+func (e *Engine) compressAndLogTools(ctx context.Context, logger *logging.EventLogger, tools []llm.ToolDefinition) []llm.ToolDefinition {
+	if e.maxToolSchemaSize > 0 {
+		if origLen := marshalToolDefinitionsLength(tools); origLen > e.maxToolSchemaSize {
+			logging.FluentEvent(logger).Warn("Tool schema exceeded provider limit; compressing schema.").
+				WithFields(e.fields(ctx, logging.Int("originalSize", origLen), logging.Int("maxSize", e.maxToolSchemaSize))...).Log()
+
+			compressed := make([]llm.ToolDefinition, len(tools))
+			for ti, t := range tools {
+				compressed[ti] = t
+				compressed[ti].Description = ""
+			}
+			tools = compressed
+		}
+	}
+
+	jsonLen := marshalToolDefinitionsLength(tools)
+	logging.FluentEvent(logger).Debug("Total LLM Tools and JSON length").
+		WithFields(e.fields(ctx, logging.Int("toolCount", len(tools)), logging.Int("jsonLength", jsonLen))...).
+		Log()
+	return tools
+}
+
+func (e *Engine) requestStepLLM(ctx context.Context, logger *logging.EventLogger, step int, state *engineRunState, tools []llm.ToolDefinition, needEvidence bool) (llm.StructuredCompletionResponse, string, string, error) {
+	pinTool := ""
+	if needEvidence && len(e.requiredAnySuccessfulTools) > 0 {
+		pinTool = e.requiredAnySuccessfulTools[0]
+	}
+	choiceState := toolChoiceState{
+		ToolsPresent:          len(tools) > 0,
+		NeedExecutionEvidence: needEvidence,
+		MarkdownRecoveries:    state.markdownRecoveries,
+		NoToolCorrections:     state.noToolCorrections,
+		PinTool:               pinTool,
+	}
+	choice := nextToolChoice(choiceState)
+	choiceFn := nextToolChoiceFunction(choiceState)
+
+	resp, err := llm.StructuredCompletion(ctx, e.client, state.messages, tools, llm.StructuredCompletionOptions{
+		ToolChoice:         choice,
+		ToolChoiceFunction: choiceFn,
+	})
+	if err != nil {
+		logging.FluentEvent(logger).Error("LLM generation failed", err).WithFields(e.fields(ctx, logging.Int("step", step))...).Log()
+		return llm.StructuredCompletionResponse{}, "", "", errfmt.Newf("LLM generation failed").Wrap(err)
+	}
+	if llm.IsMockFallback(resp.Content) && len(resp.ToolCalls) == 0 {
+		mockErr := errfmt.Errorf("LLM generation failed (endpoint unreachable / mock fallback returned): %s", strings.TrimSpace(resp.Content))
+		logging.FluentEvent(logger).Error("LLM endpoint unreachable (mock fallback returned)", mockErr).WithFields(e.fields(ctx, logging.Int("step", step))...).Log()
+		return llm.StructuredCompletionResponse{}, "", "", mockErr
+	}
+
+	e.lastRunUsage.PromptTokens += resp.Usage.PromptTokens
+	e.lastRunUsage.CompletionTokens += resp.Usage.CompletionTokens
+	if resp.Usage.TotalTokens > 0 {
+		e.lastRunUsage.TotalTokens += resp.Usage.TotalTokens
+	} else {
+		e.lastRunUsage.TotalTokens += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+	}
+	process.TouchMeaningfulActivity()
+
+	logging.FluentEvent(logger).Info(fmt.Sprintf("Swarm step %d: LLM response received", step)).
+		WithFields(e.fields(ctx,
+			logging.Int("contentLength", len(resp.Content)),
+			logging.Int("toolCalls", len(resp.ToolCalls)),
+			logging.String("toolChoice", choice),
+			logging.String("toolChoiceFunction", choiceFn),
+		)...).
+		Log()
+	return resp, choice, choiceFn, nil
+}
+
+func (e *Engine) applyToolCallRecovery(ctx context.Context, logger *logging.EventLogger, resp *llm.StructuredCompletionResponse, choice string, needEvidence bool, state *engineRunState) (bool, []string) {
+	recoveredMarkdown := recoverMarkdownToolCalls(resp)
+	var droppedRecovered []string
+	if recoveredMarkdown {
+		state.markdownRecoveries++
+		resp.ToolCalls, droppedRecovered = filterRecoveredToolCalls(true, e.requiredAnySuccessfulTools, resp.ToolCalls)
+		logging.FluentEvent(logger).Warn("Intercepted hallucinated tool calls from markdown content").
+			WithFields(e.fields(ctx,
+				logging.CountField(len(resp.ToolCalls)),
+				logging.Int("markdownRecoveries", state.markdownRecoveries),
+				logging.Int("droppedRecovered", len(droppedRecovered)),
+				logging.String("toolChoice", choice),
+			)...).Log()
+	}
+	if needEvidence {
+		filtered, droppedNative := filterUnpaidLookupCalls(true, state.toolCallHistory, resp.ToolCalls)
+		if len(filtered) > 0 && len(droppedNative) > 0 {
+			resp.ToolCalls = filtered
+			droppedRecovered = append(droppedRecovered, droppedNative...)
+			logging.FluentEvent(logger).Warn("Dropped native lookup tools while write pin is unpaid").
+				WithFields(e.fields(ctx,
+					logging.Int("droppedNative", len(droppedNative)),
+					logging.Int("unpaidLookupStreak", UnpaidLookupStreak(state.toolCallHistory)),
+				)...).Log()
+		} else if len(filtered) > 0 {
+			resp.ToolCalls = filtered
+		}
+	}
+	return recoveredMarkdown, droppedRecovered
+}
+
+func (e *Engine) notifyStepOutput(ctx context.Context, logger *logging.EventLogger, step int, stepContent string, calls []llm.ToolCall) {
+	if e.OnStep != nil {
+		if stepErr := e.OnStep(ctx, fmt.Sprintf("Step %d:\n%s", step, stepContent)); stepErr != nil {
+			logging.LogSwallowedError(stepErr)
+		}
+	}
+	logging.FluentEvent(logger).Debug(fmt.Sprintf("LLM STEP %d", step)).
+		WithFields(e.fields(ctx, logging.String("content", stepContent))...).
+		Log()
+	for _, call := range calls {
+		logging.FluentEvent(logger).Debug(fmt.Sprintf("TOOL CALL: %s", call.Name)).
+			WithFields(e.fields(ctx)...).Log()
+	}
+}
+
+func (e *Engine) handleEmptyToolCalls(ctx context.Context, logger *logging.EventLogger, stepContent string, state *engineRunState) (bool, string, error) {
+	needCount := state.successfulToolCalls < e.minSuccessfulToolCalls
+	needNamed := len(e.requiredAnySuccessfulTools) > 0 && state.matchedRequiredToolCalls == 0
+	if needCount || needNamed {
+		if state.noToolCorrections >= maxMutationNoToolCorrections {
+			if needNamed {
+				return false, "", errfmt.Errorf(
+					"required mutation tool evidence not met: need one of %v (matched %d)",
+					e.requiredAnySuccessfulTools,
+					state.matchedRequiredToolCalls,
+				)
+			}
+			return false, "", errfmt.Errorf(
+				"minimum successful tool calls not met: got %d, want %d",
+				state.successfulToolCalls,
+				e.minSuccessfulToolCalls,
+			)
+		}
+		state.noToolCorrections++
+		guidance := fmt.Sprintf(
+			"Your narrative is not execution evidence. You have completed %d successful tool calls; at least %d are required.",
+			state.successfulToolCalls,
+			e.minSuccessfulToolCalls,
+		)
+		if needNamed {
+			guidance = fmt.Sprintf(
+				"Status/list probes are not task evidence. You must successfully invoke one of these mutation tools before completing: %s. Do not claim files, tests, commits, or completion without those tool results.",
+				strings.Join(e.requiredAnySuccessfulTools, ", "),
+			)
+		} else {
+			guidance += " Invoke an exact tool from Available Tools now via the native function-calling API. Do not write JSON in your message."
+		}
+		state.messages = append(state.messages, llm.Message{Role: "user", Content: guidance})
+		return false, "", nil
+	}
+	if e.completionVerifier != nil {
+		feedback, verifyErr := e.completionVerifier(ctx, state.toolCallHistory)
+		if verifyErr != nil {
+			return false, "", errfmt.Newf("completion verification failed").Wrap(verifyErr)
+		}
+		if feedback != "" {
+			if state.completionRepairs >= e.maxCompletionRepairs {
+				return false, "", errfmt.Errorf(
+					"completion rejected after %d repair attempt(s): %s",
+					state.completionRepairs,
+					feedback,
+				)
+			}
+			state.completionRepairs++
+			logging.FluentEvent(logger).Warn("Swarm completion rejected; replaying verifier feedback").
+				WithFields(e.fields(ctx, logging.Int("repair", state.completionRepairs))...).Log()
+			state.messages = append(state.messages, llm.Message{Role: "user", Content: feedback})
+			return false, "", nil
+		}
+	}
+	logging.FluentEvent(logger).Info("Swarm run loop completed successfully (no tool calls).").
+		WithFields(e.fields(ctx)...).Log()
+	return true, stepContent, nil
+}
+
+func (e *Engine) recordAndCheckLoopBreakers(ctx context.Context, logger *logging.EventLogger, step int, calls []llm.ToolCall, state *engineRunState) (bool, int, error) {
+	for _, call := range calls {
+		state.toolCallHistory = append(state.toolCallHistory, ToolCallRecord{
+			Turn:      step,
+			Name:      call.Name,
+			Arguments: call.Arguments,
+		})
+	}
+	if tripped, reason := detectRepeatingPattern(state.toolCallHistory); tripped {
+		logging.FluentEvent(logger).Warn("Swarm run loop aborted: circuit breaker tripped").
+			WithFields(e.fields(ctx, logging.String("reason", reason))...).Log()
+		return false, 0, errfmt.Errorf("circuit breaker tripped: %s", reason)
+	}
+
+	cycleTripped, cyclePeriod := DetectRepeatingCycle(state.toolCallHistory)
+	if cycleTripped {
+		for i := 0; i < len(state.toolCallHistory)-len(calls); i++ {
+			if state.toolCallHistory[i].SoftBlocked {
+				logging.FluentEvent(logger).Warn("Swarm run loop aborted: cycle circuit breaker tripped").
+					WithFields(e.fields(ctx, logging.PeriodField(cyclePeriod))...).Log()
+				return false, 0, errfmt.Errorf("cycle circuit breaker tripped: repeating cycle detected after guidance")
+			}
+		}
+	}
+	return cycleTripped, cyclePeriod, nil
+}
+
+func (e *Engine) executeStepToolCalls(ctx context.Context, logger *logging.EventLogger, state *engineRunState, tools []llm.ToolDefinition, calls []llm.ToolCall, needEvidence, cycleTripped bool, cyclePeriod int) error {
+	for callIdx, call := range calls {
+		originalName := call.Name
+		call.Name = strings.ReplaceAll(strings.TrimSpace(call.Name), " ", "_")
+		historyIdx := len(state.toolCallHistory) - len(calls) + callIdx
+
+		activeCnt := globalActiveMCPToolCalls.Add(1)
+		if blockedMsg, blocked := checkPreExecutionBlock(ctx, logger, e, state, call, needEvidence, cycleTripped, cyclePeriod); blocked {
+			markHistorySoftBlocked(state.toolCallHistory, historyIdx)
+			globalActiveMCPToolCalls.Add(-1)
+			state.messages = append(state.messages, llm.Message{
+				Role:       "tool",
+				Content:    blockedMsg,
+				ToolCallID: call.ID,
+				Name:       call.Name,
+			})
+			continue
+		}
+
+		result, err := e.dispatchToolInvocation(ctx, logger, state, tools, call, originalName, historyIdx, activeCnt)
+		globalActiveMCPToolCalls.Add(-1)
+		if err != nil {
+			return err
+		}
+
+		clipped, truncated := clipSwarmToolResult(call.Name, result)
+		if truncated {
+			logging.FluentEvent(logger).Warn("Truncating massive tool response").
+				WithFields(e.fields(ctx,
+					logging.ToolNameField(call.Name),
+					logging.Int("originalLength", len(result)),
+				)...).Log()
+			result = clipped
+			markHistorySoftBlocked(state.toolCallHistory, historyIdx)
+		}
+
+		state.messages = append(state.messages, llm.Message{
+			Role:       "tool",
+			Content:    result,
+			ToolCallID: call.ID,
+			Name:       call.Name,
+		})
+	}
+	return nil
+}
+
+func markHistorySoftBlocked(history []ToolCallRecord, idx int) {
+	if idx >= 0 && idx < len(history) {
+		history[idx].SoftBlocked = true
+	}
+}
+
+func checkPreExecutionBlock(ctx context.Context, logger *logging.EventLogger, e *Engine, state *engineRunState, call llm.ToolCall, needEvidence, cycleTripped bool, cyclePeriod int) (string, bool) {
+	switch {
+	case DetectConsecutiveDuplicate(state.toolCallHistory, ToolCallRecord{Name: call.Name, Arguments: call.Arguments}):
+		logging.FluentEvent(logger).Warn("Consecutive duplicate tool call detected (pre-circuit-breaker guidance injected)").
+			WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
+			Log()
+		return DuplicateCallGuidanceMessage(call.Name), true
+
+	case IsContextGatheringTool(call.Name) && DetectContextGatheringLoop(state.toolCallHistory):
+		logging.FluentEvent(logger).Warn("Context-gathering loop detected (guidance injected)").
+			WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
+			Log()
+		return ContextGatheringLoopGuidance(), true
+
+	case cycleTripped:
+		logging.FluentEvent(logger).Warn("Repeating multi-tool cycle detected (guidance injected)").
+			WithFields(e.fields(ctx, logging.ToolNameField(call.Name), logging.PeriodField(cyclePeriod))...).
+			Log()
+		return RepeatingCycleGuidance(cyclePeriod), true
+
+	case ShouldForceWriteOnly(needEvidence, state.toolCallHistory) && !IsMutationEvidenceTool(call.Name):
+		result := "Code exploration budget spent. You must invoke write_code or write_file to implement the solution."
+		if tripped, reason := CheckReadLoopWatchdog(state.toolCallHistory); tripped && reason != "" {
+			result = reason
+		}
+		logging.FluentEvent(logger).Warn("Non-mutation tool called during force-write mode (guidance injected)").
+			WithFields(e.fields(ctx, logging.ToolNameField(call.Name))...).
+			Log()
+		return result, true
+	}
+	return "", false
+}
+
+func findToolMatch(tools []llm.ToolDefinition, callName string) (exists bool, closest string, minDist int) {
+	minDist = 9999
+	for _, t := range tools {
+		if t.Name == callName {
+			return true, "", 0
+		}
+		if dist := levenshtein(callName, t.Name); dist < minDist {
+			minDist = dist
+			closest = t.Name
+		}
+	}
+	return false, closest, minDist
+}
+
+func (e *Engine) dispatchToolInvocation(ctx context.Context, logger *logging.EventLogger, state *engineRunState, tools []llm.ToolDefinition, call llm.ToolCall, originalName string, historyIdx int, activeCnt int32) (string, error) {
+	toolExists, closestMatch, minDist := findToolMatch(tools, call.Name)
+	steerMsg, steered := guardSwarmToolCall(call)
+
+	switch {
+	case steered:
+		logging.FluentEvent(logger).Info("Steered invented or restricted swarm tool").
+			WithFields(e.fields(ctx,
+				logging.ToolNameField(originalName),
+				logging.NormalizedNameField(call.Name),
+			)...).
+			Log()
+		return steerMsg, nil
+
+	case !toolExists && minDist > 3:
+		notFoundErr := fmt.Errorf("tool '%s' not found", originalName)
+		if closestMatch != "" {
+			notFoundErr = fmt.Errorf("tool '%s' not found. Did you mean: %s? Use exact names", originalName, closestMatch)
+		}
+		logging.FluentEvent(logger).Warn("Tool not found (feedback loop injected)").
+			WithFields(e.fields(ctx,
+				logging.ToolNameField(originalName),
+				logging.NormalizedNameField(call.Name),
+			)...).
+			Log()
+		return notFoundErr.Error(), nil
+
+	case call.Name == ExecuteBashToolName() && ShouldSoftBlockBashTool(call.Arguments):
+		return e.softBlockBashTool(ctx, logger, state, call, historyIdx)
+
+	default:
+		return e.invokeExecutorWithHooks(ctx, logger, state, call, activeCnt)
+	}
+}
+
+func (e *Engine) softBlockBashTool(ctx context.Context, logger *logging.EventLogger, state *engineRunState, call llm.ToolCall, historyIdx int) (string, error) {
+	result := "Soft-blocked: " + BashSoftBlockGuidanceMessage()
+	logging.FluentEvent(logger).Warn("Soft-blocked execute_bash call (steering toward specific tools)").
+		WithFields(e.fields(ctx,
+			logging.ToolNameField(call.Name),
+			logging.ArgumentsField(call.Arguments),
+		)...).
+		Log()
+	markHistorySoftBlocked(state.toolCallHistory, historyIdx)
+
+	for _, hook := range e.hooks {
+		if _, hErr := hook.PostTool(ctx, call, result, nil); hErr != nil {
+			logging.FluentEvent(logger).Error("Swarm loop aborted by PostTool hook", hErr).WithFields(e.fields(ctx)...).Log()
+			return "", hErr
+		}
+	}
+	return result, nil
+}
+
+func (e *Engine) invokeExecutorWithHooks(ctx context.Context, logger *logging.EventLogger, state *engineRunState, call llm.ToolCall, activeCnt int32) (string, error) {
+	for _, hook := range e.hooks {
+		if hErr := hook.PreTool(ctx, call); hErr != nil {
+			logging.FluentEvent(logger).Error("Swarm loop aborted by PreTool hook", hErr).WithFields(e.fields(ctx)...).Log()
+			return "", hErr
+		}
+	}
+
+	logging.FluentEvent(logger).Info("Executing MCP Tool").
+		WithFields(e.fields(ctx,
+			logging.ToolNameField(call.Name),
+			logging.ToolCallIDField(call.ID),
+			logging.ActiveInstancesField(int(activeCnt)),
+		)...).
+		Log()
+
+	result, execErr := e.executor.ExecuteToolCall(ctx, call)
+	process.TouchMeaningfulActivity()
+
+	var steeringPrompt string
+	for _, hook := range e.hooks {
+		steer, hErr := hook.PostTool(ctx, call, result, execErr)
+		if hErr != nil {
+			logging.FluentEvent(logger).Error("Swarm loop aborted by PostTool hook", hErr).WithFields(e.fields(ctx)...).Log()
+			return "", hErr
+		}
+		if steer != "" {
+			steeringPrompt = steer
+		}
+	}
+
+	if execErr != nil {
+		result = fmt.Sprintf("Error executing tool %s: %v", call.Name, execErr)
+	}
+	if steeringPrompt != "" {
+		result = result + "\n\n" + steeringPrompt
+	}
+
+	if execErr != nil {
+		logging.FluentEvent(logger).Warn("MCP Tool execution returned error").
+			WithFields(e.fields(ctx,
+				logging.ToolNameField(call.Name),
+				logging.ErrorTextField(execErr.Error()),
+			)...).
+			Log()
+		return result, nil
+	}
+
+	state.successfulToolCalls++
+	if toolNameAllowed(call.Name, e.requiredAnySuccessfulTools) {
+		state.matchedRequiredToolCalls++
+	}
+	logging.FluentEvent(logger).Debug("MCP Tool execution successful").
+		WithFields(e.fields(ctx,
+			logging.ToolNameField(call.Name),
+			logging.Int("resultLength", len(result)),
+		)...).
+		Log()
+
+	for _, hook := range e.hooks {
+		h := hook
+		c := call
+		r := result
+		goroutinelabels.NewGoroutine("ambient_success_trigger", "ambient workspace check").StartSimple(func() {
+			h.OnSuccess(context.Background(), c, r)
+		})
+	}
+	return result, nil
 }
 
 type ToolCallRecord struct {
@@ -955,6 +972,15 @@ func extractHermesToolCalls(content string) []llm.ToolCall {
 	}
 }
 
+func marshalToolArguments(args any) string {
+	b, err := json.Marshal(args)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
+	return string(b)
+}
+
 func extractHallucinatedToolCalls(content string) ([]llm.ToolCall, error) {
 	if hermes := extractHermesToolCalls(content); len(hermes) > 0 {
 		return hermes, nil
@@ -1000,11 +1026,10 @@ func extractHallucinatedToolCalls(content string) ([]llm.ToolCall, error) {
 		}
 		var parsed ToolCallParse
 		if err := json.Unmarshal([]byte(line), &parsed); err == nil && parsed.Name != "" {
-			argsBytes, _ := json.Marshal(parsed.Arguments)
 			toolCalls = append(toolCalls, llm.ToolCall{
 				ID:        fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), len(toolCalls)),
 				Name:      parsed.Name,
-				Arguments: string(argsBytes),
+				Arguments: marshalToolArguments(parsed.Arguments),
 			})
 		}
 	}
@@ -1037,12 +1062,10 @@ func extractHallucinatedToolCalls(content string) ([]llm.ToolCall, error) {
 		return nil, errfmt.Errorf("tool call name is empty")
 	}
 
-	argsBytes, _ := json.Marshal(parsed.Arguments)
-
 	toolCalls = append(toolCalls, llm.ToolCall{
 		ID:        fmt.Sprintf("call_%d", time.Now().UnixNano()),
 		Name:      parsed.Name,
-		Arguments: string(argsBytes),
+		Arguments: marshalToolArguments(parsed.Arguments),
 	})
 
 	return toolCalls, nil
@@ -1066,14 +1089,11 @@ func extractBashCodeBlockToolCalls(content string) []llm.ToolCall {
 	if script == "" {
 		return nil
 	}
-	argsBytes, _ := json.Marshal(map[string]any{
-		"command": script,
-	})
 	return []llm.ToolCall{
 		{
 			ID:        fmt.Sprintf("call_bash_%d", time.Now().UnixNano()),
 			Name:      DefaultToolPrefix() + "execute_bash",
-			Arguments: string(argsBytes),
+			Arguments: marshalToolArguments(map[string]any{"command": script}),
 		},
 	}
 }

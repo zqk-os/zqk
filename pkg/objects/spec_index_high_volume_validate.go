@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -61,6 +62,7 @@ func ValidateHighVolumeStreamKindsMatchSpecIndex(idx *SpecIndex, projectRoot str
 	}
 	cfgPath := filepath.Join(projectRoot, paths.ProcessInternalConfigsDir, paths.HighVolumeKindsConfigFile)
 	if st, err := fileutil.Stat(cfgPath); err != nil || st.IsDir() {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if idx == nil || idx.Kinds == nil {

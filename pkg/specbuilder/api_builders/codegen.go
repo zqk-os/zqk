@@ -234,7 +234,7 @@ func formatValue(val any, indentLevel int, packageName, fileName string) string 
 				fmt.Fprintf(&buf, "%q: ", k)
 			}
 			if packageName == defaultVersionPackage && k == "version" {
-				if s, ok := v[k].(string); ok && s == defaultAPIYAMLVersion {
+				if objects.GetString(v, k) == defaultAPIYAMLVersion {
 					buf.WriteString("APIYAMLVersionV1")
 				} else {
 					buf.WriteString(formatValue(v[k], indentLevel+1, packageName, fileName))

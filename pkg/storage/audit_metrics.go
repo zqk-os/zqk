@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 // AuditMetricsCollector collects metrics for audit event operations
 type AuditMetricsCollector struct {
+	mu      sync.RWMutex
 	storage ObjectStorageProvider
 
 	// Event emission (BLI-912 Phase 2: MetricPipeline integration)
@@ -72,35 +74,53 @@ func NewAuditMetricsCollector(storage ObjectStorageProvider) *AuditMetricsCollec
 	}
 }
 
+// getStorage returns the configured storage provider under read lock.
+func (c *AuditMetricsCollector) getStorage() ObjectStorageProvider {
+	c.mu.RLock()
+	st := c.storage
+	c.mu.RUnlock()
+	return st
+}
+
 // SetEventEmitter sets the event emitter function for MetricPipeline integration (BLI-912 Phase 2)
 // Events are emitted asynchronously to avoid blocking audit event creation
 func (c *AuditMetricsCollector) SetEventEmitter(emitter func(event map[string]any) error, enabled bool) {
+	c.mu.Lock()
 	c.eventEmitter = emitter
 	c.emitEvents.Store(enabled)
+	c.mu.Unlock()
 }
 
 // emitEvent optionally emits an event to the metrics pipeline (BLI-912 Phase 2)
 func (c *AuditMetricsCollector) emitEvent(event map[string]any) {
-	if !c.emitEvents.Load() || c.eventEmitter == nil {
+	c.mu.RLock()
+	emitter := c.eventEmitter
+	enabled := c.emitEvents.Load()
+	c.mu.RUnlock()
+	if !enabled || emitter == nil {
 		return
 	}
 
 	// Emit asynchronously to avoid blocking
 	goroutinelabels.NewGoroutine(OpNameAuditMetricsEventEmitter, DescAuditMetricsEventEmitter).
 		StartSimple(func() {
-			if err := c.eventEmitter(event); err != nil {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgEmitAuditMetric, err), nil).Log()
+			if err := emitter(event); err != nil {
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgEmitAuditMetric, err), nil).Log()
 			}
 		})
 }
 
 // SetEmitEvents enables or disables event emission to metrics pipeline
 func (c *AuditMetricsCollector) SetEmitEvents(enabled bool) {
+	c.mu.Lock()
 	c.emitEvents.Store(enabled)
+	c.mu.Unlock()
 }
 
 // ShouldEmitEvents returns whether event emission is enabled
 func (c *AuditMetricsCollector) ShouldEmitEvents() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.emitEvents.Load() && c.eventEmitter != nil
 }
 
@@ -182,7 +202,7 @@ func (c *AuditMetricsCollector) RecordAuditEventValidation(success bool) {
 	if recorder != nil && recorder.IsEnabled() {
 		builder := buildAuditEventValidationMetric(success)
 		if err := recorder.Record(MetricNameAuditEventValidation, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }
@@ -200,7 +220,7 @@ func (c *AuditMetricsCollector) RecordAuditEventDuplicate() {
 		builder := observability.NewBuilder(MetricNameAuditEventDuplicate).
 			WithTags(TagAudit, TagEvent, TagDuplicate)
 		if err := recorder.Record(MetricNameAuditEventDuplicate, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }
@@ -218,7 +238,7 @@ func (c *AuditMetricsCollector) RecordAuditEventMerged() {
 		builder := observability.NewBuilder(MetricNameAuditEventMerged).
 			WithTags(TagAudit, TagEvent, TagMerged)
 		if err := recorder.Record(MetricNameAuditEventMerged, builder); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf("%s: %v\n", ErrMsgRecordAuditMetric, err), nil).Log()
 		}
 	}
 }

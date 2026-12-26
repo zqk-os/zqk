@@ -50,7 +50,11 @@ func handlePanic(name, purpose string, onPanic func(any), r any) {
 		return
 	}
 	// Fail-closed observability: never swallow panics silently
-	_, _ = fmt.Fprintf(os.Stderr, "goroutinelabels: unhandled panic in goroutine %q (%s): %v\n%s\n", name, purpose, r, string(stack))
+	msg := fmt.Sprintf("goroutinelabels: unhandled panic in goroutine %q (%s): %v\n%s\n", name, purpose, r, string(stack))
+	if _, err := os.Stderr.WriteString(msg); err != nil {
+		// Last-resort panic fallback when stderr itself is unavailable
+		return
+	}
 }
 
 // recoverGoroutine recovers from an active panic, reporting it to telemetry and custom handlers.
@@ -311,110 +315,128 @@ func (b *GoroutineBuilder) AsCleanup() *GoroutineBuilder {
 	return b.AsControlPlane()
 }
 
+type builderRunConfig struct {
+	wg            *sync.WaitGroup
+	preCleanup    func()
+	cleanupFunc   func()
+	postCleanup   func()
+	onPanic       func(any)
+	onError       func(error)
+	shutdownCheck func() bool
+	signalOnExit  chan<- bool
+	ctx           context.Context
+	name          string
+	purpose       string
+	releaseBudget func()
+}
+
+func (b *GoroutineBuilder) reserveStartBudget() (func(), bool) {
+	if b.budget == nil || b.isControlPlane {
+		return nil, true
+	}
+	release, err := b.budget.Reserve(1)
+	if err == nil {
+		return release, true
+	}
+	if b.onBudgetExceeded != nil {
+		b.onBudgetExceeded()
+		return nil, false
+	}
+	notifyBudgetExceededFallback(b.name, b.purpose, err.Error())
+	return nil, true
+}
+
+func (b *GoroutineBuilder) snapshotRunConfig(releaseBudget func()) builderRunConfig {
+	return builderRunConfig{
+		wg:            b.waitGroup,
+		preCleanup:    b.preCleanup,
+		cleanupFunc:   b.cleanupFunc,
+		postCleanup:   b.postCleanup,
+		onPanic:       b.onPanic,
+		onError:       b.onError,
+		shutdownCheck: b.shutdownCheck,
+		signalOnExit:  b.signalOnExit,
+		ctx:           b.ctx,
+		name:          b.name,
+		purpose:       b.purpose,
+		releaseBudget: releaseBudget,
+	}
+}
+
+func runBuilderTask(ctx context.Context, cfg builderRunConfig, fn func() error) {
+	// Register wg.Done() first so LIFO defer order releases the budget slot
+	// BEFORE unblocking wg.Wait() callers (happens-before guarantee).
+	defer deferDone(cfg.wg)()
+	if cfg.releaseBudget != nil {
+		defer cfg.releaseBudget()
+	}
+	defer recoverGoroutine(cfg.name, cfg.purpose, cfg.onPanic)
+
+	// Always set goroutine label first
+	SetGoroutineLabel(cfg.name, cfg.purpose)
+
+	// Signal completion on any exit (so tests can wait without manual signals in every return path)
+	if cfg.signalOnExit != nil {
+		defer func() {
+			select {
+			case cfg.signalOnExit <- true:
+			default:
+			}
+		}()
+	}
+
+	if cfg.preCleanup != nil {
+		defer cfg.preCleanup()
+	}
+
+	if cfg.shutdownCheck != nil && cfg.shutdownCheck() {
+		return
+	}
+
+	if ctx != nil {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+	}
+
+	var err error
+	func() {
+		defer func() {
+			if cfg.cleanupFunc != nil {
+				cfg.cleanupFunc()
+			}
+		}()
+		err = fn()
+	}()
+
+	if err != nil && cfg.onError != nil {
+		cfg.onError(err)
+	}
+
+	if cfg.postCleanup != nil {
+		cfg.postCleanup()
+	}
+}
+
 // Start starts the goroutine with a function that returns an error
 // The function will have labels set and panic recovery enabled
 // WaitGroup Done() is called when the goroutine exits (completion or early exit)
 func (b *GoroutineBuilder) Start(fn func() error) {
 	// Capture builder state before starting goroutine to avoid race conditions if builder is reused
-	wg := b.waitGroup
-	preCleanup := b.preCleanup
-	cleanupFunc := b.cleanupFunc
-	postCleanup := b.postCleanup
-	onPanic := b.onPanic
-	onError := b.onError
-	shutdownCheck := b.shutdownCheck
-	signalOnExit := b.signalOnExit
-	ctx := b.ctx
-	name := b.name
-	purpose := b.purpose
-	budget := b.budget
-	onBudgetExceeded := b.onBudgetExceeded
-	isControlPlane := b.isControlPlane
+	releaseBudget, proceed := b.reserveStartBudget()
+	if !proceed {
+		return
+	}
+	cfg := b.snapshotRunConfig(releaseBudget)
 
-	var releaseBudget func()
-	if budget != nil && !isControlPlane {
-		release, err := budget.Reserve(1)
-		if err != nil {
-			if onBudgetExceeded != nil {
-				onBudgetExceeded()
-				return
-			}
-			notifyBudgetExceededFallback(name, purpose, err.Error())
-		} else {
-			releaseBudget = release
-		}
+	if cfg.wg != nil {
+		cfg.wg.Add(1)
 	}
 
-	// Add to wait group before starting goroutine
-	if wg != nil {
-		wg.Add(1)
-	}
-
-	go func() {
-		// Register wg.Done() first so LIFO defer order releases the budget slot
-		// BEFORE unblocking wg.Wait() callers (happens-before guarantee).
-		defer deferDone(wg)()
-		if releaseBudget != nil {
-			defer releaseBudget()
-		}
-		defer recoverGoroutine(name, purpose, onPanic)
-
-		// Always set goroutine label first
-		SetGoroutineLabel(name, purpose)
-
-		// Signal completion on any exit (so tests can wait without manual signals in every return path)
-		if signalOnExit != nil {
-			defer func() {
-				select {
-				case signalOnExit <- true:
-				default:
-				}
-			}()
-		}
-
-		// Pre-cleanup
-		if preCleanup != nil {
-			defer preCleanup()
-		}
-
-		// Check shutdown before executing - if shutdown, exit early (Done() called in defer)
-		if shutdownCheck != nil && shutdownCheck() {
-			return // Shutdown ordered, exit immediately
-		}
-
-		// Check context before executing - if cancelled, exit early (Done() called in defer)
-		if ctx != nil {
-			select {
-			case <-ctx.Done():
-				// Context cancelled before execution - exit early, Done() will be called in defer
-				return
-			default:
-			}
-		}
-
-		// Execute the function
-		var err error
-		func() {
-			defer func() {
-				if cleanupFunc != nil {
-					cleanupFunc()
-				}
-			}()
-			err = fn()
-		}()
-
-		// Handle error
-		if err != nil {
-			if onError != nil {
-				onError(err)
-			}
-		}
-
-		// Post-cleanup after everything
-		if postCleanup != nil {
-			postCleanup()
-		}
-	}()
+	ctx := cfg.ctx
+	go runBuilderTask(ctx, cfg, fn)
 }
 
 // StartWithContext starts the goroutine with a function that takes a context.
@@ -446,6 +468,46 @@ func (b *GoroutineBuilder) StartSimple(fn func()) {
 	})
 }
 
+func runBuilderResultTask(ctx context.Context, b *GoroutineBuilder, resultChan chan<- any, fn func() (any, error)) {
+	// Always set goroutine label first
+	SetGoroutineLabel(b.name, b.purpose)
+
+	defer deferDone(b.waitGroup)()
+	if b.cleanupFunc != nil {
+		defer b.cleanupFunc()
+	}
+	defer recoverGoroutine(b.name, b.purpose, b.onPanic, func(r any) {
+		if resultChan != nil {
+			resultChan <- errfmt.Errorf("panic in goroutine %s: %v", b.name, r)
+		}
+	})
+
+	if ctx != nil {
+		select {
+		case <-ctx.Done():
+			if resultChan != nil {
+				resultChan <- ctx.Err()
+			}
+			return
+		default:
+		}
+	}
+
+	result, err := fn()
+	if err != nil {
+		if b.onError != nil {
+			b.onError(err)
+		}
+		if resultChan != nil {
+			resultChan <- err
+		}
+		return
+	}
+	if resultChan != nil {
+		resultChan <- result
+	}
+}
+
 // StartWithResult starts the goroutine and sends the result to a channel
 // Useful for collecting results from multiple goroutines
 func (b *GoroutineBuilder) StartWithResult(resultChan chan<- any) func(func() (any, error)) {
@@ -454,45 +516,7 @@ func (b *GoroutineBuilder) StartWithResult(resultChan chan<- any) func(func() (a
 			b.waitGroup.Add(1)
 		}
 
-		go func() {
-			// Always set goroutine label first
-			SetGoroutineLabel(b.name, b.purpose)
-
-			defer deferDone(b.waitGroup)()
-			if b.cleanupFunc != nil {
-				defer b.cleanupFunc()
-			}
-			defer recoverGoroutine(b.name, b.purpose, b.onPanic, func(r any) {
-				if resultChan != nil {
-					resultChan <- errfmt.Errorf("panic in goroutine %s: %v", b.name, r)
-				}
-			})
-
-			// Check context before executing
-			if b.ctx != nil {
-				select {
-				case <-b.ctx.Done():
-					// Context cancelled, send error
-					if resultChan != nil {
-						resultChan <- b.ctx.Err()
-					}
-					return
-				default:
-				}
-			}
-
-			// Execute the function and send result
-			result, err := fn()
-			if err != nil {
-				if b.onError != nil {
-					b.onError(err)
-				}
-				if resultChan != nil {
-					resultChan <- err
-				}
-			} else if resultChan != nil {
-				resultChan <- result
-			}
-		}()
+		ctx := b.ctx
+		go runBuilderResultTask(ctx, b, resultChan, fn)
 	}
 }

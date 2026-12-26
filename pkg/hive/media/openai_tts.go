@@ -5,18 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
-
-	"github.com/zqk-os/zqk/pkg/config"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/packs/interface/bldr_v2"
+	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 	"github.com/zqk-os/zqk/pkg/specbuilder/api_builders"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // OpenAITTSGenerator implements the MediaGenerator interface for OpenAI TTS API.
@@ -35,20 +32,10 @@ func NewOpenAITTSGenerator() (*OpenAITTSGenerator, error) {
 
 	baseURL := config.LLMOpenAIBaseURL().OrDefault("https://api.openai.com/v1")
 
-	spec := specbuilder.APISpec{
-		Name:    "OpenAI TTS",
-		BaseURL: baseURL,
-		Timeout: 30 * time.Second,
-		RetryPolicy: specbuilder.RetryPolicy{
-			MaxRetries: 3,
-			Backoff:    2 * time.Second,
-		},
+	apiClient, err := buildMediaSpecClient("OpenAI TTS", baseURL)
+	if err != nil {
+		return nil, err
 	}
-	apiClient, _ := specbuilder.NewBuilder().
-		WithSpec(spec).
-		WithTelemetry(true).
-		WithResiliency(true).
-		Build()
 
 	return &OpenAITTSGenerator{
 		apiKey:  apiKey,
@@ -76,7 +63,7 @@ func (o *OpenAITTSGenerator) GenerateAudio(ctx context.Context, req AudioRequest
 
 	logging.FluentEvent(logger).Info("openai_tts_start").URL(url).Log()
 
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "openai",
 		bldr_v2.APISpecFieldEndpoint:     url,
@@ -101,8 +88,7 @@ func (o *OpenAITTSGenerator) GenerateAudio(ctx context.Context, req AudioRequest
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, _ := readBoundedErrorBody(resp.Body)
-		err := fmt.Errorf("API returned %d: %s", resp.StatusCode, string(respBytes))
+		err := fmt.Errorf("API returned %d: %s", resp.StatusCode, readMediaErrorBodyString(resp.Body))
 		logging.FluentEvent(logger).Error("openai_tts_failure", err).Log()
 		return "", fmt.Errorf("%w: %v", ErrGenerationFailed, err)
 	}
@@ -126,7 +112,7 @@ func (o *OpenAITTSGenerator) GenerateAudio(ctx context.Context, req AudioRequest
 		return "", err
 	}
 
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "openai",
 		bldr_v2.APISpecFieldEndpoint:     url,

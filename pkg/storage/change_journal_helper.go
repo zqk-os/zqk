@@ -123,61 +123,91 @@ func CreateChangeJournalEntryWithBuilder(
 		return nil // Best effort - can't create without project root
 	}
 
-	// Get storage provider - use provided one, or create from factory
-	if storageProvider == nil {
-		storageFactory, err := NewStorageFactory(ctx, projectRoot)
-		if err != nil {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Warn(LogEventStorageChangeJournalHelperFactoryFailedWarn).
-				WithError(err).
-				Log()
-			return nil // Best effort
-		}
-		storageProvider = storageFactory.GetStorage()
-		if storageProvider == nil {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Warn(LogEventStorageChangeJournalHelperNilProviderWarn).Log()
-			return nil // Best effort
-		}
+	resolvedProvider := resolveChangeJournalStorageProvider(ctx, projectRoot, storageProvider)
+	if resolvedProvider == nil {
+		return nil
 	}
 
 	now := time.Now().UTC()
+	journalID, ok := allocateChangeJournalID(ctx, projectRoot, now)
+	if !ok {
+		return nil
+	}
 
-	// Generate change journal entry ID. When stream storage is enabled, sequence numbers are allocated
-	// from the state cache without touching .zqk/process/change_journal.
+	instance, ok := buildChangeJournalInstance(ctx, secCtx, journalID, now, options)
+	if !ok {
+		return nil
+	}
+
+	kind, objectID := parseObjectRef(options.ObjectRef)
+	startTime := time.Now()
+	if createErr := resolvedProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, instance); createErr != nil {
+		changeJournalEntriesFailedTotal.Add(1)
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageChangeJournalHelperCreateFailedWarn).
+			String(logKeyChangeJournalID, journalID).
+			WithError(createErr).
+			Log()
+		emitChangeJournalEvent(ctx, projectRoot, resolvedProvider, journalID, options.ChangeType, "error", kind, objectID, time.Since(startTime), createErr)
+		return nil
+	}
+
+	changeJournalEntriesCreatedTotal.Add(1)
+	emitChangeJournalEvent(ctx, projectRoot, resolvedProvider, journalID, options.ChangeType, "complete", kind, objectID, time.Since(startTime), nil)
+	return nil
+}
+
+func resolveChangeJournalStorageProvider(
+	ctx context.Context,
+	projectRoot string,
+	storageProvider ObjectStorageProvider,
+) ObjectStorageProvider {
+	if storageProvider != nil {
+		return storageProvider
+	}
+	storageFactory, err := NewStorageFactory(ctx, projectRoot)
+	if err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageChangeJournalHelperFactoryFailedWarn).
+			WithError(err).
+			Log()
+		return nil
+	}
+	resolved := storageFactory.GetStorage()
+	if resolved == nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageChangeJournalHelperNilProviderWarn).Log()
+		return nil
+	}
+	return resolved
+}
+
+func allocateChangeJournalID(ctx context.Context, projectRoot string, now time.Time) (string, bool) {
 	var journalID string
 	var err error
 	if projectRoot != emptyValue && StreamStorageEnabledForKind(objects.KindChangeJournalEntry) {
-		cache := getChangeJournalIDCache(ctx, projectRoot)
-		journalID, err = cache.nextID(ctx)
+		journalID, err = getChangeJournalIDCache(ctx, projectRoot).nextID(ctx)
 	} else {
 		month := now.Format("2006-01")
 		processDir := paths.ResolvePath(projectRoot, ConstAuditPrefixProcess)
 		journalDir := filepath.Join(processDir, ConstAuditChangeJournal, month)
-		if err := fileutil.MkdirAll(journalDir, paths.DirPerm755); err != nil {
+		if mkdirErr := fileutil.MkdirAll(journalDir, paths.DirPerm755); mkdirErr != nil {
 			changeJournalEntriesFailedTotal.Add(1)
-			return nil // Best effort
+			logging.LogSwallowedError(mkdirErr)
+			return "", false
 		}
 		journalID, err = findNextChangeJournalID(ctx, projectRoot, journalDir)
 	}
 	if err != nil {
 		changeJournalEntriesFailedTotal.Add(1)
-		return nil // Best effort
+		logging.LogSwallowedError(err)
+		return "", false
 	}
+	return journalID, true
+}
 
-	// Get actor from security context or options
-	actor := options.CreatedBy
-	if actor == emptyValue && secCtx != nil {
-		actor = secCtx.AccountID
-	}
-	if actor == emptyValue {
-		actor = pkgctx.SystemAccountID
-	} else {
-		actor = pkgctx.ActorIDForAttribution(actor)
-	}
-
-	// Get timestamp (RFC3339 so instance validation pattern matches)
-	createdAt := options.CreatedAt
+func resolveChangeJournalCreatedAt(now time.Time, rawCreatedAt string) string {
+	createdAt := rawCreatedAt
 	when.When(func() bool { return createdAt == emptyValue }).Then(func() {
 		createdAt = now.Format(time.RFC3339)
 	}).OrElseWhen(func() bool { _, err := time.Parse(time.RFC3339, createdAt); return err == nil }).Then(func() {
@@ -195,18 +225,33 @@ func CreateChangeJournalEntryWithBuilder(
 	}).OrElse(func() {
 		createdAt = now.Format(time.RFC3339)
 	}).Run()
+	return createdAt
+}
 
-	// Build title if not provided
+func buildChangeJournalInstance(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	journalID string,
+	now time.Time,
+	options *ChangeJournalEntryOptions,
+) (map[string]any, bool) {
+	actor := options.CreatedBy
+	if actor == emptyValue && secCtx != nil {
+		actor = secCtx.AccountID
+	}
+	if actor == emptyValue {
+		actor = pkgctx.SystemAccountID
+	} else {
+		actor = pkgctx.ActorIDForAttribution(actor)
+	}
+
+	createdAt := resolveChangeJournalCreatedAt(now, options.CreatedAt)
 	title := options.Title
 	if title == emptyValue {
 		title = options.ChangeType + ": " + options.ObjectRef
 	}
 	title = normalizeChangeJournalTitle(title)
 
-	// Get instance builder schema version from registry
-	// NOTE: We create a fresh builder instance for each use to avoid concurrent map writes.
-	// Builders from the registry are singleton instances with stateful fields maps that are not thread-safe.
-	// CreateChangeJournalEntryWithBuilder can be called concurrently from multiple object update operations.
 	schemaVersion, err := instance_builders.SchemaVersionForKind(changeJournalKind)
 	if err != nil {
 		changeJournalEntriesFailedTotal.Add(1)
@@ -215,39 +260,32 @@ func CreateChangeJournalEntryWithBuilder(
 			String("journal_id", journalID).
 			WithError(err).
 			Log()
-		return nil // Best effort
+		return nil, false
 	}
 	schemaVersion = objects.ValidSchemaVersion(schemaVersion)
 
 	builder := instance_builders.NewForKind(changeJournalKind, schemaVersion)
-
 	builder.SetID(journalID).
 		SetStatus(changeJournalStatusCompleted).
 		SetField(bldraudit.FieldOriginSystem, validation.DefaultOriginSystem).
-		SetField(bldraudit.FieldOriginProject, validation.DefaultOriginProject)
-	builder.SetField(objects.FieldKeyChangeType, options.ChangeType).
+		SetField(bldraudit.FieldOriginProject, validation.DefaultOriginProject).
+		SetField(objects.FieldKeyChangeType, options.ChangeType).
 		SetField(objects.FieldKeyObjectRef, options.ObjectRef).
 		SetField(objects.FieldKeyDiffSummary, options.DiffSummary).
-		SetField(changeJournalFieldTitle, title)
-	if len(options.ChangedPaths) > 0 {
-		builder.SetField(objects.FieldKeyChangedPaths, options.ChangedPaths)
-	}
-
-	// Set timestamps
-	builder.SetField(bldraudit.FieldCreatedAt, createdAt).
+		SetField(changeJournalFieldTitle, title).
+		SetField(bldraudit.FieldCreatedAt, createdAt).
 		SetField(bldraudit.FieldCreatedBy, actor).
 		SetField(bldraudit.FieldUpdatedAt, createdAt).
 		SetField(bldraudit.FieldUpdatedBy, actor)
-
-	// Set previous state if provided (for rollback capability)
+	if len(options.ChangedPaths) > 0 {
+		builder.SetField(objects.FieldKeyChangedPaths, options.ChangedPaths)
+	}
 	if options.PreviousState != nil {
-		// Create a copy to avoid modifying the original
 		previousStateCopy := make(map[string]any, len(options.PreviousState))
 		maps.Copy(previousStateCopy, options.PreviousState)
 		builder.SetField(objects.FieldKeyPreviousState, previousStateCopy)
 	}
 
-	// Build the instance
 	instance, err := builder.Build()
 	if err != nil {
 		changeJournalEntriesFailedTotal.Add(1)
@@ -256,10 +294,19 @@ func CreateChangeJournalEntryWithBuilder(
 			String(logKeyChangeJournalID, journalID).
 			WithError(err).
 			Log()
-		return nil // Best effort
+		return nil, false
 	}
+	stampChangeJournalIdentity(ctx, secCtx, actor, options, instance)
+	return instance, true
+}
 
-	// Stamp full identity record onto change journal entry
+func stampChangeJournalIdentity(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	actor string,
+	options *ChangeJournalEntryOptions,
+	instance map[string]any,
+) {
 	rec := pkgctx.BuildIdentityRecord(ctx, secCtx)
 	if options.AccountID != emptyValue {
 		rec.AccountID = options.AccountID
@@ -309,34 +356,6 @@ func CreateChangeJournalEntryWithBuilder(
 	if options.NewPersonaID != emptyValue {
 		instance[objects.FieldKeyNewPersonaID] = options.NewPersonaID
 	}
-
-	// Parse object ref to extract kind and ID
-	kind, objectID := parseObjectRef(options.ObjectRef)
-
-	// Emit change journal creation event via coordinator
-	startTime := time.Now()
-	status := "complete"
-
-	// Use storageProvider.Create() which routes through CAS automatically (backend-agnostic)
-	if createErr := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, instance); createErr != nil {
-		changeJournalEntriesFailedTotal.Add(1)
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Warn(LogEventStorageChangeJournalHelperCreateFailedWarn).
-			String(logKeyChangeJournalID, journalID).
-			WithError(createErr).
-			Log()
-		status = "error"
-		// Emit error event
-		emitChangeJournalEvent(ctx, projectRoot, storageProvider, journalID, options.ChangeType, status, kind, objectID, time.Since(startTime), createErr)
-		return nil // Best effort - don't fail caller
-	}
-
-	changeJournalEntriesCreatedTotal.Add(1)
-
-	// Emit success event
-	emitChangeJournalEvent(ctx, projectRoot, storageProvider, journalID, options.ChangeType, status, kind, objectID, time.Since(startTime), nil)
-
-	return nil
 }
 
 // parseObjectRef parses an object reference (format: "kind:id") into kind and ID

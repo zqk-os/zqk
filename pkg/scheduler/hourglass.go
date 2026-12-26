@@ -15,11 +15,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/primaryorch"
 	baseobjectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	riskstatus "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_risk_blockers"
+	domain_infra "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -96,6 +97,130 @@ func (s *Scheduler) startHourglassWatcher(ctx context.Context, bud *goroutinelab
 	})
 }
 
+type hourglassTimerInfo struct {
+	TaskID    string `json:"task_id"`
+	PID       int    `json:"pid"`
+	ExpiresAt string `json:"expires_at"`
+	Type      string `json:"type,omitempty"` // e.g., "deadline"
+	Kind      string `json:"kind,omitempty"`
+}
+
+func removeHourglassFile(filePath string) {
+	logging.LogSwallowedError(fileutil.Remove(filePath))
+}
+
+func loadValidCheckinTimer(filePath string) (*agentclaim.CheckinTimer, bool) {
+	timer, err := agentclaim.LoadCheckinFile(filePath)
+	if err != nil || timer == nil {
+		removeHourglassFile(filePath)
+		return nil, false
+	}
+	return timer, true
+}
+
+func (s *Scheduler) handleExpiredDeadlineTimer(ctx context.Context, secCtx *pkgctx.SecurityContext, filePath string, info hourglassTimerInfo) {
+	SchedulerDaemonLog(s.logger).Warn("Hourglass expired for deadline, executing escalation").
+		String("object_id", info.TaskID).
+		String("kind", info.Kind).
+		Log()
+
+	taskObj, err := s.storage.Read(ctx, secCtx, info.TaskID)
+	if err == nil {
+		status, _ := taskObj[objects.FieldKeyStatus].(string)
+		if status == "planned" || status == "in_progress" || status == "active" || status == "not_started" || status == "draft" {
+			title, _ := taskObj[objects.FieldKeyTitle].(string)
+			if len(title) > 50 {
+				title = title[:50]
+			}
+			s.escalateMissedDeadline(ctx, secCtx, info.TaskID, info.Kind, title)
+		}
+	}
+	removeHourglassFile(filePath)
+}
+
+func collectErroredTaskSteps(taskObj map[string]any) []any {
+	stepsRaw, ok := taskObj[objects.FieldKeyTaskSteps]
+	if !ok {
+		return nil
+	}
+	stepsList, ok := stepsRaw.([]any)
+	if !ok {
+		return nil
+	}
+	var updatedSteps []any
+	for _, stepRaw := range stepsList {
+		stepMap, ok := stepRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		st, _ := stepMap[objects.FieldKeyStatus].(string)
+		if st == "pending_verification" || st == "pending_implementation" || st == "pending" {
+			stepMap[objects.FieldKeyStatus] = "error"
+			stepMap[objects.FieldKeyVerificationFeedback] = "Hourglass timer expired (process died or hung)"
+		}
+		updatedSteps = append(updatedSteps, stepMap)
+	}
+	return updatedSteps
+}
+
+func (s *Scheduler) handleExpiredStuckTaskTimer(ctx context.Context, secCtx *pkgctx.SecurityContext, filePath string, info hourglassTimerInfo) {
+	SchedulerDaemonLog(s.logger).Warn("Hourglass expired for task, terminating stuck sync-loop process").
+		String("task_id", info.TaskID).
+		Int("pid", info.PID).
+		Log()
+
+	// 1. Terminate the process
+	if info.PID > 0 && info.PID != os.Getpid() {
+		logging.LogSwallowedError(killPID(info.PID, syscall.SIGKILL))
+	}
+
+	// 2. Update task status in database to error
+	if taskObj, err := s.storage.Read(ctx, secCtx, info.TaskID); err == nil {
+		updates := map[string]any{
+			objects.FieldKeyStatus: objects.ObjectStatusError,
+		}
+		if updatedSteps := collectErroredTaskSteps(taskObj); len(updatedSteps) > 0 {
+			updates[objects.FieldKeyTaskSteps] = updatedSteps
+		}
+		logging.LogSwallowedError(s.storage.Update(ctx, secCtx, info.TaskID, updates))
+	}
+
+	// 3. Publish process_errored event to the CoordinationChannel
+	if s.coordinationChannel != nil {
+		logging.LogSwallowedError(s.coordinationChannel.PublishEvent(Event{
+			Type:      "process_errored",
+			JobID:     info.TaskID,
+			Timestamp: time.Now().UTC(),
+			Metadata: map[string]any{
+				"error": "hourglass timer expired",
+			},
+		}))
+	}
+
+	// 4. Delete the hourglass file
+	removeHourglassFile(filePath)
+}
+
+func (s *Scheduler) processExpiredHourglassTimer(ctx context.Context, secCtx *pkgctx.SecurityContext, fileName, filePath string, info hourglassTimerInfo) {
+	if info.Type == agentclaim.TimerTypeSeatHeartbeat || agentclaim.IsSeatHeartbeatPath(fileName) {
+		// Seat liveness (CAP/Composer): wake the silent seat, not TPM claim triage.
+		s.handleMissedSeatHeartbeat(ctx, filePath)
+		return
+	}
+	if actionForExpiredTimer(info.Type) == actionWakeOrchestrator {
+		// A silent claim is not a stuck process: the seat may be gone, or merely
+		// not reporting. Killing a pid or moving the task would pre-empt the
+		// triage this wake exists to request.
+		s.handleMissedCheckin(ctx, secCtx, filePath)
+		return
+	}
+	if info.Type == timerTypeDeadline {
+		s.handleExpiredDeadlineTimer(ctx, secCtx, filePath, info)
+		return
+	}
+	s.handleExpiredStuckTaskTimer(ctx, secCtx, filePath, info)
+}
+
 // checkHourglassTimers scans the hourglass directory and kills/errors any expired tasks.
 func (s *Scheduler) checkHourglassTimers(ctx context.Context) {
 	schedulerRoot := paths.ResolvePathFromCacheOrConstant(s.projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
@@ -119,13 +244,7 @@ func (s *Scheduler) checkHourglassTimers(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		var info struct {
-			TaskID    string `json:"task_id"`
-			PID       int    `json:"pid"`
-			ExpiresAt string `json:"expires_at"`
-			Type      string `json:"type,omitempty"` // e.g., "deadline"
-			Kind      string `json:"kind,omitempty"`
-		}
+		var info hourglassTimerInfo
 		if err := json.Unmarshal(data, &info); err != nil {
 			continue
 		}
@@ -133,92 +252,8 @@ func (s *Scheduler) checkHourglassTimers(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-
 		if time.Now().After(expiresAt) {
-			if info.Type == agentclaim.TimerTypeSeatHeartbeat || agentclaim.IsSeatHeartbeatPath(f.Name()) {
-				// Seat liveness (CAP/Composer): wake the silent seat, not TPM claim triage.
-				s.handleMissedSeatHeartbeat(ctx, filePath)
-				continue
-			}
-			if actionForExpiredTimer(info.Type) == actionWakeOrchestrator {
-				// A silent claim is not a stuck process: the seat may be gone, or merely
-				// not reporting. Killing a pid or moving the task would pre-empt the
-				// triage this wake exists to request.
-				s.handleMissedCheckin(ctx, secCtx, filePath)
-				continue
-			}
-			if info.Type == timerTypeDeadline {
-				SchedulerDaemonLog(s.logger).Warn("Hourglass expired for deadline, executing escalation").
-					String("object_id", info.TaskID).
-					String("kind", info.Kind).
-					Log()
-
-				taskObj, err := s.storage.Read(ctx, secCtx, info.TaskID)
-				if err == nil {
-					status, _ := taskObj[objects.FieldKeyStatus].(string)
-					if status == "planned" || status == "in_progress" || status == "active" || status == "not_started" || status == "draft" {
-						title, _ := taskObj[objects.FieldKeyTitle].(string)
-						if len(title) > 50 {
-							title = title[:50]
-						}
-						s.escalateMissedDeadline(ctx, secCtx, info.TaskID, info.Kind, title)
-					}
-				}
-				_ = fileutil.Remove(filePath)
-			} else {
-				SchedulerDaemonLog(s.logger).Warn("Hourglass expired for task, terminating stuck sync-loop process").
-					String("task_id", info.TaskID).
-					Int("pid", info.PID).
-					Log()
-
-				// 1. Terminate the process
-				if info.PID > 0 && info.PID != os.Getpid() {
-					// Send SIGKILL to terminate the subagent process immediately
-					_ = killPID(info.PID, syscall.SIGKILL)
-				}
-
-				// 2. Update task status in database to error
-				taskObj, err := s.storage.Read(ctx, secCtx, info.TaskID)
-				if err == nil {
-					var updatedSteps []any
-					if stepsRaw, ok := taskObj[objects.FieldKeyTaskSteps]; ok {
-						if stepsList, ok2 := stepsRaw.([]any); ok2 {
-							for _, stepRaw := range stepsList {
-								if stepMap, ok3 := stepRaw.(map[string]any); ok3 {
-									st, _ := stepMap[objects.FieldKeyStatus].(string)
-									if st == "pending_verification" || st == "pending_implementation" || st == "pending" {
-										stepMap[objects.FieldKeyStatus] = "error"
-										stepMap[objects.FieldKeyVerificationFeedback] = "Hourglass timer expired (process died or hung)"
-									}
-									updatedSteps = append(updatedSteps, stepMap)
-								}
-							}
-						}
-					}
-					updates := map[string]any{
-						objects.FieldKeyStatus: objects.ObjectStatusError,
-					}
-					if len(updatedSteps) > 0 {
-						updates[objects.FieldKeyTaskSteps] = updatedSteps
-					}
-					_ = s.storage.Update(ctx, secCtx, info.TaskID, updates)
-				}
-
-				// 3. Publish process_errored event to the CoordinationChannel
-				if s.coordinationChannel != nil {
-					_ = s.coordinationChannel.PublishEvent(Event{
-						Type:      "process_errored",
-						JobID:     info.TaskID,
-						Timestamp: time.Now().UTC(),
-						Metadata: map[string]any{
-							"error": "hourglass timer expired",
-						},
-					})
-				}
-
-				// 4. Delete the hourglass file
-				_ = fileutil.Remove(filePath)
-			}
+			s.processExpiredHourglassTimer(ctx, secCtx, f.Name(), filePath, info)
 		}
 	}
 }
@@ -241,9 +276,8 @@ const seatHeartbeatWakeAuthor = "hourglass"
 // Unlike claim check-in, there is no ATK object to validate: the timer is the contract.
 // Do not invent empty CAP pings — wake carries an ATTN + whats-next cue (CAP_LOOP_CONTRACT).
 func (s *Scheduler) handleMissedSeatHeartbeat(ctx context.Context, filePath string) {
-	timer, err := agentclaim.LoadCheckinFile(filePath)
-	if err != nil || timer == nil {
-		_ = fileutil.Remove(filePath)
+	timer, ok := loadValidCheckinTimer(filePath)
+	if !ok {
 		return
 	}
 	seatID := strings.TrimSpace(timer.TaskID)
@@ -251,7 +285,7 @@ func (s *Scheduler) handleMissedSeatHeartbeat(ctx context.Context, filePath stri
 		seatID = strings.TrimSpace(timer.ClaimedBy)
 	}
 	if seatID == "" {
-		_ = fileutil.Remove(filePath)
+		removeHourglassFile(filePath)
 		return
 	}
 
@@ -299,10 +333,8 @@ func (s *Scheduler) handleMissedSeatHeartbeat(ctx context.Context, filePath stri
 // reassign — belongs to the orchestrator. Auto-deferring here is what makes a stalled task
 // look handled while nobody has looked at it.
 func (s *Scheduler) handleMissedCheckin(ctx context.Context, secCtx *pkgctx.SecurityContext, filePath string) {
-	timer, err := agentclaim.LoadCheckinFile(filePath)
-	if err != nil || timer == nil {
-		// Unreadable timer: remove it rather than wake on a file nobody can interpret.
-		_ = fileutil.Remove(filePath)
+	timer, ok := loadValidCheckinTimer(filePath)
+	if !ok {
 		return
 	}
 
@@ -310,18 +342,18 @@ func (s *Scheduler) handleMissedCheckin(ctx context.Context, secCtx *pkgctx.Secu
 	if s.storage != nil {
 		task, readErr := s.storage.Read(ctx, secCtx, timer.TaskID)
 		if readErr != nil {
-			_ = fileutil.Remove(filePath)
+			removeHourglassFile(filePath)
 			return
 		}
 		status, _ := task[objects.FieldKeyStatus].(string)
 		switch status {
 		case objects.ObjectStatusImplemented, objects.ObjectStatusArchived,
 			objects.ObjectStatusError, objects.ObjectStatusDeferred:
-			_ = fileutil.Remove(filePath)
+			removeHourglassFile(filePath)
 			return
 		}
 		if holder, _ := task[objects.FieldKeyClaimedBy].(string); strings.TrimSpace(holder) == "" {
-			_ = fileutil.Remove(filePath)
+			removeHourglassFile(filePath)
 			return
 		}
 	}
@@ -422,6 +454,27 @@ func (s *Scheduler) recordSilentClaimBlocker(ctx context.Context, secCtx *pkgctx
 // Uses WithPromoteOnCreate (same intent as `zqk new object … --promote`): the payload is
 // already shovel-ready, so Create keeps status=open and writes CAS instead of parking
 // on the draft plane. List/dedupe then see the escalation. TRACK
+func (s *Scheduler) ensureMissedDeadlineEscalation(ctx context.Context, secCtx *pkgctx.SecurityContext, taskID, kind, title string) {
+	if hasOpenMissedDeadlineEscalation(ctx, s.storage, secCtx, taskID) {
+		SchedulerDaemonLog(s.logger).Info("hourglass_deadline_escalation_skipped_duplicate").
+			String("object_id", taskID).
+			Log()
+		return
+	}
+	blocker, err := buildMissedDeadlineRiskBlocker("", taskID, kind, title)
+	if err != nil {
+		SchedulerDaemonLog(s.logger).Error("hourglass_deadline_escalation_build_failed", err).
+			String("object_id", taskID).
+			Log()
+		return
+	}
+	if err := s.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, blocker); err != nil {
+		SchedulerDaemonLog(s.logger).Error("hourglass_deadline_escalation_create_failed", err).
+			String("object_id", taskID).
+			Log()
+	}
+}
+
 func (s *Scheduler) escalateMissedDeadline(ctx context.Context, secCtx *pkgctx.SecurityContext, taskID, kind, title string) {
 	if s.storage == nil || taskID == "" {
 		return
@@ -432,23 +485,11 @@ func (s *Scheduler) escalateMissedDeadline(ctx context.Context, secCtx *pkgctx.S
 			Log()
 		return
 	}
-	if hasOpenMissedDeadlineEscalation(ctx, s.storage, secCtx, taskID) {
-		SchedulerDaemonLog(s.logger).Info("hourglass_deadline_escalation_skipped_duplicate").
-			String("object_id", taskID).
-			Log()
-	} else if blocker, err := buildMissedDeadlineRiskBlocker("", taskID, kind, title); err != nil {
-		SchedulerDaemonLog(s.logger).Error("hourglass_deadline_escalation_build_failed", err).
-			String("object_id", taskID).
-			Log()
-	} else if err := s.storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, blocker); err != nil {
-		SchedulerDaemonLog(s.logger).Error("hourglass_deadline_escalation_create_failed", err).
-			String("object_id", taskID).
-			Log()
-	}
+	s.ensureMissedDeadlineEscalation(ctx, secCtx, taskID, kind, title)
 
-	_ = s.storage.Update(ctx, secCtx, taskID, map[string]any{
+	logging.LogSwallowedError(s.storage.Update(ctx, secCtx, taskID, map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusDeferred,
-	})
+	}))
 }
 
 // buildMissedDeadlineRiskBlocker builds a lifecycle-valid risk_blocker for hourglass escalation.
@@ -462,7 +503,7 @@ func buildMissedDeadlineRiskBlocker(id, taskID, kind, title string) (map[string]
 	b := instance_builders.NewForKind(objects.KindRiskBlocker, objects.DefaultSchemaVersion)
 	b.SetID(id).
 		SetField(objects.FieldKeyTitle, missedDeadlineEscalationTitlePrefix+title).
-		SetStatus(string(riskstatus.StatusOpen)).
+		SetStatus(string(domain_infra.RiskBlockerStatusOpen)).
 		SetField(objects.FieldKeyPriorityTier, string(baseobjectenum.PriorityTierP0)).
 		SetField(objects.FieldKeyRiskType, escalationRiskTypeBlocker).
 		SetField(objects.FieldKeySeverity, escalationSeverityHigh).
@@ -517,7 +558,7 @@ func hasOpenMissedDeadlineEscalation(ctx context.Context, store storage.ObjectSt
 	}
 	for _, obj := range res.Objects {
 		st, _ := obj[objects.FieldKeyStatus].(string)
-		if st == string(riskstatus.StatusArchived) || st == string(riskstatus.StatusImplemented) {
+		if st == string(domain_infra.RiskBlockerStatusArchived) || st == string(domain_infra.RiskBlockerStatusImplemented) {
 			continue
 		}
 		if refsContainID(obj[objects.FieldKeyRelatedObjectRefs], taskID) ||
@@ -558,7 +599,7 @@ func (s *Scheduler) sweepStaleAgentTasks(ctx context.Context) {
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	res, err := s.storage.List(ctx, secCtx, storageCtx, storage.ListFilter{
 		Kind: objects.KindAgentTask,

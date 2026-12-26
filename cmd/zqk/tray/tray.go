@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -48,7 +49,7 @@ func NewTrayCmd() *cobra.Command {
 		AddExample("Explain resolved argv", "%s tray explain scheduler-status").
 		AddExample("Run (dry run)", "%s tray run scheduler-status --dry-run")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayCommandBuilder(), &cobra.Command{
 		Use: "tray",
 	})
 	helpBuilder.ApplyToCommand(cmd)
@@ -102,7 +103,7 @@ func findTrayEntry(cmd *cobra.Command, name string) (string, *traypkg.Entry, err
 }
 
 func newListCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayListCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayListCommandBuilder(), &cobra.Command{
 		Use:   "list",
 		Short: "List tray entry names and descriptions",
 		RunE:  runList,
@@ -133,7 +134,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 }
 
 func newShowCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayShowCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayShowCommandBuilder(), &cobra.Command{
 		Use:   "show <name>",
 		Short: "Show one tray entry (name, description, argv)",
 		Args:  cobra.ExactArgs(1),
@@ -157,7 +158,7 @@ func runShow(cmd *cobra.Command, args []string) error {
 }
 
 func newExplainCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayExplainCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayExplainCommandBuilder(), &cobra.Command{
 		Use:   "explain <name>",
 		Short: "Print the shell-style command line for a tray entry",
 		Args:  cobra.ExactArgs(1),
@@ -184,7 +185,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 }
 
 func newRunCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewTrayRunCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewServiceTrayRunCommandBuilder(), &cobra.Command{
 		Use:   "run <name> [args...]",
 		Short: "Run the zqk binary with the tray entry argv and optional additional arguments",
 		Args:  cobra.MinimumNArgs(1),
@@ -219,9 +220,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if isPriv {
 		// Reject privileged arguments smuggled or escalated through appended runtime arguments.
 		if len(args) > 1 {
-			entryPriv, _ := traypkg.IsPrivilegedArgv(e.Argv)
+			entryPriv, entryToken := traypkg.IsPrivilegedArgv(e.Argv)
 			isAppendedPriv, appToken := traypkg.IsPrivilegedArgv(args[1:])
-			if !entryPriv && (!isAppendedPriv || token != appToken) {
+			if !entryPriv && entryToken == "" && (!isAppendedPriv || token != appToken) {
 				return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("access denied: appended arguments escalate tray entry %q into a privileged command (%s)", e.Name, token)))
 			}
 			if isAppendedPriv {
@@ -291,40 +292,79 @@ func runSign(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	userPath := datacell.TrayYAMLPath(projectRoot)
+	userCfg, targetEntry, err := loadTrayEntryForSigning(userPath, args[0])
+	if err != nil {
+		return err
+	}
+
+	keyPath, err := resolveTraySignKeyPath(cmd, projectRoot)
+	if err != nil {
+		return err
+	}
+	signer, err := qa.NewAuditorSigner(keyPath)
+	if err != nil {
+		return errfmt.Errorf("load auditor signer: %w", err)
+	}
+	if err := ensureTrayAuditorPublicKeys(projectRoot, keyPath, signer); err != nil {
+		return err
+	}
+
+	accountID := qa.AuditorAccountID
+	if secCtx := pkgctx.GetSecurityContext(cmd.Context()); secCtx != nil && secCtx.AccountID != "" {
+		accountID = secCtx.AccountID
+	}
+	if err := traypkg.SignEntry(targetEntry, signer.PrivateKey(), accountID); err != nil {
+		return errfmt.Errorf("sign tray entry %q: %w", strings.TrimSpace(args[0]), err)
+	}
+	if err := writeSignedTrayManifest(userPath, userCfg); err != nil {
+		return err
+	}
+
+	return cli.FormatOutput(cmd, map[string]any{
+		"status":    "signed",
+		"name":      targetEntry.Name,
+		"signed_by": targetEntry.SignedBy,
+		"signature": targetEntry.Signature,
+		"key_path":  keyPath,
+	})
+}
+
+func loadTrayEntryForSigning(userPath, rawName string) (*traypkg.Config, *traypkg.Entry, error) {
 	data, err := fileutil.ReadFile(userPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			return errfmt.Errorf("user tray manifest %s does not exist", userPath)
+			return nil, nil, errfmt.Errorf("user tray manifest %s does not exist", userPath)
 		}
-		return errfmt.Errorf("read %s: %w", userPath, err)
+		return nil, nil, errfmt.Errorf("read %s: %w", userPath, err)
 	}
-
 	var userCfg traypkg.Config
 	if err := yaml.Unmarshal(data, &userCfg); err != nil {
-		return errfmt.Newf("parse %s", userPath).Wrap(err)
+		return nil, nil, errfmt.Newf("parse %s", userPath).Wrap(err)
 	}
-
-	name := strings.TrimSpace(args[0])
-	var targetEntry *traypkg.Entry
+	name := strings.TrimSpace(rawName)
 	for i := range userCfg.Entries {
 		if userCfg.Entries[i].Name == name {
-			targetEntry = &userCfg.Entries[i]
-			break
+			return &userCfg, &userCfg.Entries[i], nil
 		}
 	}
-	if targetEntry == nil {
-		return errfmt.Errorf("tray entry %q not found in %s", name, userPath)
-	}
+	return nil, nil, errfmt.Errorf("tray entry %q not found in %s", name, userPath)
+}
 
-	keyPath, _ := cmd.Flags().GetString("key")
-	keyPath = strings.TrimSpace(keyPath)
-	if keyPath == "" {
-		var err error
-		keyPath, err = cmd.Flags().GetString("key-path")
+func resolveTraySignKeyPath(cmd *cobra.Command, projectRoot string) (string, error) {
+	var keyPath string
+	if cmd.Flags().Lookup("key") != nil {
+		val, err := cmd.Flags().GetString("key")
 		if err != nil {
-			return err
+			return "", err
 		}
-		keyPath = strings.TrimSpace(keyPath)
+		keyPath = strings.TrimSpace(val)
+	}
+	if keyPath == "" {
+		val, err := cmd.Flags().GetString("key-path")
+		if err != nil {
+			return "", err
+		}
+		keyPath = strings.TrimSpace(val)
 	}
 	if keyPath == "" {
 		keyPath = strings.TrimSpace(zqkenv.TraySigningKey().Get())
@@ -335,16 +375,15 @@ func runSign(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if keyPath == "" {
-		keyPath = qa.ResolveAuditorPrivKeyPath(projectRoot)
-	} else if !filepath.IsAbs(keyPath) {
-		keyPath = filepath.Join(projectRoot, keyPath)
+		return qa.ResolveAuditorPrivKeyPath(projectRoot), nil
 	}
-
-	signer, err := qa.NewAuditorSigner(keyPath)
-	if err != nil {
-		return errfmt.Errorf("load auditor signer: %w", err)
+	if !filepath.IsAbs(keyPath) {
+		return filepath.Join(projectRoot, keyPath), nil
 	}
+	return keyPath, nil
+}
 
+func ensureTrayAuditorPublicKeys(projectRoot, keyPath string, signer *qa.AuditorSigner) error {
 	// Persist matching public key file alongside private key if not already present.
 	pubPath := strings.TrimSuffix(keyPath, ".priv") + ".pub"
 	if !fileutil.Exists(pubPath) {
@@ -357,36 +396,25 @@ func runSign(cmd *cobra.Command, args []string) error {
 	projectPubPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.pub")
 	if filepath.Clean(pubPath) != filepath.Clean(projectPubPath) && !fileutil.Exists(projectPubPath) {
 		if mkErr := fileutil.MkdirAll(filepath.Dir(projectPubPath), paths.DirPerm755); mkErr == nil {
-			_ = fileutil.WriteFile(projectPubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644)
+			if writeErr := fileutil.WriteFile(projectPubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
+	return nil
+}
 
-	accountID := qa.AuditorAccountID
-	if secCtx := pkgctx.GetSecurityContext(cmd.Context()); secCtx != nil && secCtx.AccountID != "" {
-		accountID = secCtx.AccountID
-	}
-
-	if err := traypkg.SignEntry(targetEntry, signer.PrivateKey(), accountID); err != nil {
-		return errfmt.Errorf("sign tray entry %q: %w", name, err)
-	}
-
+func writeSignedTrayManifest(userPath string, userCfg *traypkg.Config) error {
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
-	if encodeErr := encoder.Encode(&userCfg); encodeErr != nil {
+	if encodeErr := encoder.Encode(userCfg); encodeErr != nil {
 		return errfmt.Errorf("encode %s: %w", userPath, encodeErr)
 	}
 	if err := fileutil.WriteFile(userPath, buf.Bytes(), paths.FilePerm644); err != nil {
 		return errfmt.Errorf("write %s: %w", userPath, err)
 	}
-
-	return cli.FormatOutput(cmd, map[string]any{
-		"status":    "signed",
-		"name":      targetEntry.Name,
-		"signed_by": targetEntry.SignedBy,
-		"signature": targetEntry.Signature,
-		"key_path":  keyPath,
-	})
+	return nil
 }
 
 // resolveAuditorPublicKey resolves the auditor public key for signature verification without
@@ -400,7 +428,9 @@ func resolveAuditorPublicKey(projectRoot string) (string, error) {
 			pubInterface, err := x509.ParsePKIXPublicKey(block.Bytes)
 			if err == nil {
 				if ecPub, ok := pubInterface.(*ecdsa.PublicKey); ok {
-					return fmt.Sprintf("%064x%064x", ecPub.X, ecPub.Y), nil
+					if encoded, ok := ecdsaPublicKeyCoordinatesHex(ecPub); ok {
+						return encoded, nil
+					}
 				}
 			}
 		}
@@ -417,16 +447,33 @@ func resolveAuditorPublicKey(projectRoot string) (string, error) {
 		if len(unparsed) >= 0 && block != nil && (block.Type == "EC PRIVATE KEY" || strings.Contains(block.Type, "PRIVATE KEY")) {
 			if priv, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
 				pub := priv.PublicKey
-				return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+				if encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub); ok {
+					return encoded, nil
+				}
 			}
 			if privInterface, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
 				if ecPriv, ok := privInterface.(*ecdsa.PrivateKey); ok {
 					pub := ecPriv.PublicKey
-					return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
+					if encoded, ok := ecdsaPublicKeyCoordinatesHex(&pub); ok {
+						return encoded, nil
+					}
 				}
 			}
 		}
 	}
 
 	return "", errfmt.Errorf("auditor public key not found (neither auditor.pub nor auditor.priv exists in keystore)")
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
 }

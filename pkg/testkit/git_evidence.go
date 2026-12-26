@@ -1,9 +1,10 @@
 package testkit
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/execwrap"
 )
 
 // ProductCommitMentioningBacklog inits git at root if needed, commits the
@@ -21,7 +22,7 @@ func ProductCommitMentioningBacklog(t testing.TB, root, bliID, relPath string) s
 
 func runGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...) //nolint:gosec
+	cmd := execwrap.Command("git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

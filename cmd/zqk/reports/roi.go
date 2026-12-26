@@ -248,17 +248,6 @@ func resolveROIProjectRoot(cmd *cobra.Command) string {
 	return cli.ResolveProjectRoot(".")
 }
 
-func collectROISummary(
-	ctx context.Context,
-	projectRoot string,
-	lister roiObjectLister,
-	sinceRaw string,
-	sinceTime time.Time,
-	now time.Time,
-) (ROISummaryReport, error) {
-	return collectROISummaryWithFleet(ctx, projectRoot, lister, sinceRaw, sinceTime, now, false, nil)
-}
-
 func collectROISummaryWithFleet(
 	ctx context.Context,
 	projectRoot string,
@@ -666,7 +655,7 @@ func readCommandMetricsSummary(projectRoot string) (int, int) {
 		return 0, 0
 	}
 	metricsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
-	if _, err := fileutil.Lstat(metricsPath); err != nil {
+	if !clipkg.MetricsStoreHasPersistedData(metricsPath) {
 		return 0, 0
 	}
 	store, err := clipkg.NewFileMetricsStore(metricsPath)

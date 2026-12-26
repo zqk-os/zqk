@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -166,7 +168,9 @@ func localListening() bool {
 		if err != nil {
 			continue
 		}
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		return true
 	}
 	return false
@@ -184,14 +188,7 @@ func normalizeBaseURL(host string) string {
 }
 
 func ensureV1(u string) string {
-	u = strings.TrimRight(strings.TrimSpace(u), "/")
-	if u == "" {
-		return u
-	}
-	if strings.HasSuffix(u, "/v1") || strings.Contains(u, "/v1/") {
-		return u
-	}
-	return u + "/v1"
+	return strutil.EnsureV1Suffix(u)
 }
 
 func dialTarget(host string) string {

@@ -30,12 +30,12 @@ func TestExtended_RunWrapperRetry_CircuitBreakerAndFailures(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -59,9 +59,13 @@ func TestExtended_RunWrapperRetry_CircuitBreakerAndFailures(t *testing.T) {
 	}
 
 	stdoutWriter := newStreamingOutputWriter(nil, 1024)
-	stdoutWriter.Write([]byte("test stdout line\n"))
+	if _, err := stdoutWriter.Write([]byte("test stdout line\n")); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	stderrWriter := newStreamingOutputWriter(nil, 1024)
-	stderrWriter.Write([]byte("test stderr error line\n"))
+	if _, err := stderrWriter.Write([]byte("test stderr error line\n")); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	eventsWritten := 0
 	writeEvent := func(ev map[string]any) {

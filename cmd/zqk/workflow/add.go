@@ -10,9 +10,10 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -30,7 +31,22 @@ func NewAddCmd() *cobra.Command {
 	return cmd
 }
 
-//nolint:gocyclo // Existing complexity
+type addCmdOptions struct {
+	bliIDs       []string
+	planID       string
+	activeOrder  int
+	milestoneID  string
+	priorityFlag string
+	override     bool
+	reasonCode   string
+}
+
+type validatedBacklogItem struct {
+	id      string
+	objKind string
+	current map[string]any
+}
+
 func runAdd(cmd *cobra.Command, args []string) error {
 	if len(args) < 1 {
 		return cli.Guard(cmd).Require(false, "at least one backlog item ID is required").Return()
@@ -50,11 +66,28 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		return cli.Guard(cmd).Require(false, "--reason-code is required when using --override").Return()
 	}
 
-	// Smart parse arguments
-	var planID string
-	var activeOrder int = 1
-	var bliIDs []string
+	bliIDs, planID, activeOrder, ok := parseAddArgs(args)
+	if !ok {
+		return cli.Guard(cmd).Require(false, "at least one backlog item ID is required").Return()
+	}
 
+	opts := addCmdOptions{
+		bliIDs:       bliIDs,
+		planID:       planID,
+		activeOrder:  activeOrder,
+		milestoneID:  milestoneID,
+		priorityFlag: priorityFlag,
+		override:     override,
+		reasonCode:   reasonCode,
+	}
+
+	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
+		return executeAdd(cmd, proc, opts)
+	})(cmd, args)
+}
+
+func parseAddArgs(args []string) (bliIDs []string, planID string, activeOrder int, ok bool) {
+	activeOrder = 1
 	lastArg := args[len(args)-1]
 	isPlanOrOrder := false
 	if strings.HasPrefix(lastArg, "PRI-") {
@@ -62,8 +95,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		isPlanOrOrder = true
 	} else {
 		var val int
-		_, err := fmt.Sscan(lastArg, &val)
-		if err == nil {
+		if _, err := fmt.Sscan(lastArg, &val); err == nil {
 			activeOrder = val
 			isPlanOrOrder = true
 		}
@@ -74,291 +106,285 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	} else {
 		bliIDs = args
 	}
+	return bliIDs, planID, activeOrder, len(bliIDs) > 0
+}
 
-	if len(bliIDs) == 0 {
-		return cli.Guard(cmd).Require(false, "at least one backlog item ID is required").Return()
+func executeAdd(cmd *cobra.Command, proc *cli.Processor, opts addCmdOptions) error {
+	if opts.override {
+		targetID := ""
+		if len(opts.bliIDs) > 0 {
+			targetID = opts.bliIDs[0]
+		}
+		if err := clipkg.EnforceOverrideFriction(cmd, proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, "backlog_item", opts.reasonCode); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 	}
 
-	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		secCtx := proc.SecurityContext()
+	// Validate explicit priority plan ID first (read-only) before validating backlog items
+	// or scaffolding any resources.
+	if opts.planID != "" {
+		if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), opts.planID); err != nil {
+			return cli.Guard(cmd).Err(err).Wrapf("priority plan not found: %w").Return()
+		}
+	}
 
-		if override {
-			targetID := ""
-			if len(bliIDs) > 0 {
-				targetID = bliIDs[0]
-			}
-			if err := clipkg.EnforceOverrideFriction(cmd, proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, "backlog_item", reasonCode); err != nil {
-				return cli.Guard(cmd).Err(err).Return()
-			}
+	// Validate all target backlog items BEFORE scaffolding any goal/milestone/plan
+	// so invalid or missing IDs leave zero orphan objects behind.
+	validatedItems, err := validateAddBacklogItems(cmd, proc, opts.bliIDs)
+	if err != nil {
+		return err
+	}
+
+	if opts.milestoneID != "" {
+		if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), opts.milestoneID); err != nil {
+			return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
+		}
+	}
+
+	resolvedPlanID, resolvedMilestoneID, autoGoalID, err := resolveAddTargets(cmd, proc, opts.planID, opts.milestoneID, opts.activeOrder)
+	if err != nil {
+		return err
+	}
+
+	updatedKinds := make([]string, 0, len(validatedItems))
+	for _, item := range validatedItems {
+		if err := applyAddItemUpdate(cmd, proc, item, resolvedPlanID, resolvedMilestoneID, autoGoalID, opts.priorityFlag, opts.override); err != nil {
+			return err
+		}
+		updatedKinds = append(updatedKinds, item.objKind)
+	}
+
+	// Flush mutation visibility
+	flushCtx, cancelFlush := storage.DurabilityFlushContext()
+	defer cancelFlush()
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), updatedKinds); err != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Objects updated successfully, but index refresh is delayed."))
+	}
+
+	proc.TriggerCacheFreshnessCheck("update", updatedKinds)
+	return nil
+}
+
+func validateAddBacklogItems(cmd *cobra.Command, proc *cli.Processor, bliIDs []string) ([]validatedBacklogItem, error) {
+	validatedItems := make([]validatedBacklogItem, 0, len(bliIDs))
+	for _, bliArg := range bliIDs {
+		id, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", bliArg)
+		if err != nil {
+			return nil, cli.Guard(cmd).Err(err).Wrapf("failed to resolve item: %w").Return()
 		}
 
-		var resolvedPlanID string
-		var resolvedMilestoneID string
-		var autoGoalID string
-
-		// Validate explicit priority plan ID first (read-only) before validating backlog items
-		// or scaffolding any resources.
-		if planID != "" {
-			plan, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), planID)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("priority plan not found: %w").Return()
-			}
-			resolvedPlanID = planID
-			planStatus, _ := plan[objects.FieldKeyStatus].(string)
-			_ = planStatus
+		current, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
+		if err != nil {
+			return nil, cli.Guard(cmd).Err(err).Wrapf("failed to read backlog item: %w").Return()
 		}
 
-		type validatedBacklogItem struct {
-			id      string
-			objKind string
-			current map[string]any
+		objKind := objects.GetString(current, objects.FieldKeyKind)
+		if objKind != "backlog_item" {
+			return nil, cli.Guard(cmd).Require(false, fmt.Sprintf("object %s is of kind '%s', must be 'backlog_item'", id, objKind)).Return()
 		}
 
-		// Validate all target backlog items BEFORE scaffolding any goal/milestone/plan
-		// so invalid or missing IDs leave zero orphan objects behind.
-		validatedItems := make([]validatedBacklogItem, 0, len(bliIDs))
-		for _, bliArg := range bliIDs {
-			id, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", bliArg)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to resolve item: %w").Return()
-			}
-
-			current, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to read backlog item: %w").Return()
-			}
-
-			objKind, _ := current[objects.FieldKeyKind].(string)
-			if objKind != "backlog_item" {
-				return cli.Guard(cmd).Require(false, fmt.Sprintf("object %s is of kind '%s', must be 'backlog_item'", id, objKind)).Return()
-			}
-
-			// Ensure item is not in a terminal status
-			currentStatus, _ := current[objects.FieldKeyStatus].(string)
-			if isTerminal, _ := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("backlog_item", currentStatus); isTerminal {
-				return cli.Guard(cmd).Require(false, fmt.Sprintf("backlog item %s is already in terminal status '%s'", id, currentStatus)).Return()
-			}
-
-			validatedItems = append(validatedItems, validatedBacklogItem{
-				id:      id,
-				objKind: objKind,
-				current: current,
-			})
+		currentStatus := objects.GetString(current, objects.FieldKeyStatus)
+		isTerminal, termErr := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("backlog_item", currentStatus)
+		if termErr == nil && isTerminal {
+			return nil, cli.Guard(cmd).Require(false, fmt.Sprintf("backlog item %s is already in terminal status '%s'", id, currentStatus)).Return()
 		}
 
-		if milestoneID != "" {
-			if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), milestoneID); err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
+		validatedItems = append(validatedItems, validatedBacklogItem{
+			id:      id,
+			objKind: objKind,
+			current: current,
+		})
+	}
+	return validatedItems, nil
+}
+
+func resolveAddTargets(cmd *cobra.Command, proc *cli.Processor, planID, milestoneID string, activeOrder int) (string, string, string, error) {
+	resolvedPlanID := planID
+	resolvedMilestoneID := ""
+	autoGoalID := ""
+
+	if resolvedPlanID == "" {
+		resolvedPlanID = findPlanByActiveOrder(proc, activeOrder)
+	}
+
+	if resolvedPlanID == "" {
+		fmt.Fprintln(cmd.OutOrStdout(), color.CyanString(fmt.Sprintf("No active plan found for active order %d. Scaffolding new plan, milestone, and goal...", activeOrder)))
+		pID, mID, gID, err := scaffoldPlanMilestoneGoal(proc.OperationContext(), proc, activeOrder)
+		if err != nil {
+			return "", "", "", cli.Guard(cmd).Err(err).Wrapf("failed to scaffold plan resources: %w").Return()
+		}
+		resolvedPlanID = pID
+		resolvedMilestoneID = mID
+		autoGoalID = gID
+		fmt.Fprintln(cmd.OutOrStdout(), color.CyanString(fmt.Sprintf("Scaffolded plan %s, milestone %s, and goal %s", pID, mID, gID)))
+	}
+
+	if resolvedMilestoneID == "" {
+		resolvedMilestoneID = resolveMilestoneForPlan(proc, resolvedPlanID, milestoneID)
+	}
+
+	if resolvedMilestoneID != "" {
+		if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), resolvedMilestoneID); err != nil {
+			return "", "", "", cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
+		}
+	}
+
+	return resolvedPlanID, resolvedMilestoneID, autoGoalID, nil
+}
+
+func findPlanByActiveOrder(proc *cli.Processor, activeOrder int) string {
+	listFilter := storage.ListFilter{
+		Kind: objects.KindPriorityPlan,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$in": []string{objects.ObjectStatusGrooming, objects.ObjectStatusPlanned},
+			},
+		},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyActiveOrder},
+	}
+	planList, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), listFilter)
+	if err != nil {
+		return ""
+	}
+	for _, planObj := range planList.Objects {
+		status := objects.GetString(planObj, objects.FieldKeyStatus)
+		if status != objects.ObjectStatusGrooming && status != objects.ObjectStatusPlanned {
+			continue
+		}
+		if extractPlanActiveOrder(planObj) == activeOrder {
+			return objects.GetString(planObj, objects.FieldKeyID)
+		}
+	}
+	return ""
+}
+
+func extractPlanActiveOrder(planObj map[string]any) int {
+	orderVal, ok := planObj[objects.FieldKeyActiveOrder]
+	if !ok || orderVal == nil {
+		return 0
+	}
+	switch v := orderVal.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	default:
+		return 0
+	}
+}
+
+func resolveMilestoneForPlan(proc *cli.Processor, resolvedPlanID, explicitMilestoneID string) string {
+	if explicitMilestoneID != "" {
+		return explicitMilestoneID
+	}
+
+	listFilter := storage.ListFilter{
+		Kind: objects.KindMilestone,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyRelatedObjectRefs, objects.FieldKeyPriorityPlanRef, objects.FieldKeyPriorityPlanRefs},
+	}
+	if milestoneList, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), listFilter); err == nil {
+		for _, mObj := range milestoneList.Objects {
+			if milestoneReferencesPlan(mObj, resolvedPlanID) {
+				return objects.GetString(mObj, objects.FieldKeyID)
 			}
 		}
+	}
 
-		if resolvedPlanID == "" {
-			// Search for active priority plan matching active order
-			listFilter := storage.ListFilter{
-				Kind: objects.KindPriorityPlan,
-				Filters: map[string]any{
-					objects.FieldKeyStatus: map[string]any{
-						"$in": []string{objects.ObjectStatusGrooming, objects.ObjectStatusPlanned},
-					},
-				},
-				Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyActiveOrder},
-			}
-			planList, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), listFilter)
-			if err == nil {
-				for _, planObj := range planList.Objects {
-					status, _ := planObj[objects.FieldKeyStatus].(string)
-					if status == objects.ObjectStatusGrooming || status == objects.ObjectStatusPlanned {
-						orderVal, ok := planObj[objects.FieldKeyActiveOrder]
-						var order int = 0
-						if ok && orderVal != nil {
-							if f, ok := orderVal.(float64); ok {
-								order = int(f)
-							} else if i, ok := orderVal.(int); ok {
-								order = i
-							}
-						}
-						if order == activeOrder {
-							pID, _ := planObj[objects.FieldKeyID].(string)
-							resolvedPlanID = pID
-							break
-						}
-					}
-				}
+	// Fallback: use first in_progress milestone in the system
+	inProgFilter := storage.ListFilter{
+		Kind: objects.KindMilestone,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: "in_progress",
+		},
+		Limit:  1,
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
+	}
+	if milestoneList, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), inProgFilter); err == nil {
+		for _, mObj := range milestoneList.Objects {
+			if objects.GetString(mObj, objects.FieldKeyStatus) == "in_progress" {
+				return objects.GetString(mObj, objects.FieldKeyID)
 			}
 		}
+	}
+	return ""
+}
 
-		// If no plan was found/resolved, scaffold new system objects
-		if resolvedPlanID == "" {
-			fmt.Fprintln(cmd.OutOrStdout(), color.CyanString(fmt.Sprintf("No active plan found for active order %d. Scaffolding new plan, milestone, and goal...", activeOrder)))
-			pID, mID, gID, err := scaffoldPlanMilestoneGoal(proc.OperationContext(), proc, activeOrder)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to scaffold plan resources: %w").Return()
-			}
-			resolvedPlanID = pID
-			resolvedMilestoneID = mID
-			autoGoalID = gID
-			fmt.Fprintln(cmd.OutOrStdout(), color.CyanString(fmt.Sprintf("Scaffolded plan %s, milestone %s, and goal %s", pID, mID, gID)))
+func applyAddItemUpdate(cmd *cobra.Command, proc *cli.Processor, item validatedBacklogItem, resolvedPlanID, resolvedMilestoneID, autoGoalID, priorityFlag string, override bool) error {
+	id := item.id
+	objKind := item.objKind
+	current := item.current
+
+	updates := map[string]any{
+		objects.FieldKeyPriorityPlanRef: resolvedPlanID,
+		objects.FieldKeyMilestoneRefs:   appendUniqueAnyRef(extractAnySlice(current, objects.FieldKeyMilestoneRefs), resolvedMilestoneID),
+	}
+
+	goalRefs := extractAnySlice(current, objects.FieldKeyGoalRefs)
+	reqRefs := extractAnySlice(current, objects.FieldKeyRequirementRefs)
+	if len(goalRefs) == 0 && len(reqRefs) == 0 && autoGoalID != "" {
+		goalRefs = append(goalRefs, autoGoalID)
+		updates[objects.FieldKeyGoalRefs] = goalRefs
+	}
+
+	priority := priorityFlag
+	if priority == "" {
+		if existingPriority := objects.GetString(current, objects.FieldKeyPriority); existingPriority != "" {
+			priority = existingPriority
+		} else {
+			priority = "medium"
 		}
+	}
+	updates[objects.FieldKeyPriority] = priority
+	updates[objects.FieldKeyPriorityTier] = resolveBacklogPriorityTier(current, priority)
+	updates[objects.FieldKeyStatus] = "planned"
 
-		// Resolve milestone
-		if resolvedMilestoneID == "" {
-			if milestoneID != "" {
-				resolvedMilestoneID = milestoneID
-			} else {
-				// Find milestones referencing this plan
-				listFilter := storage.ListFilter{
-					Kind: objects.KindMilestone,
-					Filters: map[string]any{
-						objects.FieldKeyStatus: map[string]any{
-							"$ne": objects.ObjectStatusArchived,
-						},
-					},
-					Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyRelatedObjectRefs, objects.FieldKeyPriorityPlanRef, objects.FieldKeyPriorityPlanRefs},
-				}
-				milestoneList, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), listFilter)
-				if err == nil {
-					for _, mObj := range milestoneList.Objects {
-						mID, _ := mObj[objects.FieldKeyID].(string)
-						if milestoneReferencesPlan(mObj, resolvedPlanID) {
-							resolvedMilestoneID = mID
-							break
-						}
-					}
-				}
+	opCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), id, objKind, "")
+	if override {
+		opCtx = pkgctx.WithLifecycleBreakGlass(opCtx, "workflow add force")
+	}
 
-				// Fallback: use first in_progress milestone in the system
-				if resolvedMilestoneID == "" {
-					inProgFilter := storage.ListFilter{
-						Kind: objects.KindMilestone,
-						Filters: map[string]any{
-							objects.FieldKeyStatus: "in_progress",
-						},
-						Limit:  1,
-						Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
-					}
-					milestoneList, err = proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), inProgFilter)
-					if err == nil {
-						for _, mObj := range milestoneList.Objects {
-							mID, _ := mObj[objects.FieldKeyID].(string)
-							status, _ := mObj[objects.FieldKeyStatus].(string)
-							if status == "in_progress" {
-								resolvedMilestoneID = mID
-								break
-							}
-						}
-					}
-				}
-			}
+	if err := proc.Storage().Update(opCtx, proc.SecurityContext(), id, updates); err != nil {
+		return cli.Guard(cmd).Err(err).Wrapf("failed to update backlog item: %w").Return()
+	}
+
+	fmt.Fprintln(cmd.OutOrStdout(), color.GreenString(fmt.Sprintf("✓ Backlog item %s added to plan %s (milestone: %s, priority: %s, status: planned)", id, resolvedPlanID, resolvedMilestoneID, priority)))
+	return nil
+}
+
+func extractAnySlice(obj map[string]any, key string) []any {
+	if refsRaw, ok := obj[key]; ok && refsRaw != nil {
+		if list, ok := refsRaw.([]any); ok {
+			return list
 		}
+	}
+	return nil
+}
 
-		// Verify milestone exists if resolved
-		if resolvedMilestoneID != "" {
-			_, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), resolvedMilestoneID)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
-			}
+func appendUniqueAnyRef(refs []any, target string) []any {
+	if target == "" {
+		return refs
+	}
+	for _, r := range refs {
+		if rStr, ok := r.(string); ok && rStr == target {
+			return refs
 		}
+	}
+	return append(refs, target)
+}
 
-		// Update each validated backlog item
-		var updatedKinds []string
-		for _, item := range validatedItems {
-			id := item.id
-			objKind := item.objKind
-			current := item.current
-
-			updates := make(map[string]any)
-			updates[objects.FieldKeyPriorityPlanRef] = resolvedPlanID
-
-			// Update milestone_refs
-			var milestoneRefs []any
-			if refsRaw, ok := current[objects.FieldKeyMilestoneRefs]; ok && refsRaw != nil {
-				if list, ok := refsRaw.([]any); ok {
-					milestoneRefs = list
-				}
-			}
-			if resolvedMilestoneID != "" {
-				found := false
-				for _, r := range milestoneRefs {
-					if rStr, ok := r.(string); ok && rStr == resolvedMilestoneID {
-						found = true
-						break
-					}
-				}
-				if !found {
-					milestoneRefs = append(milestoneRefs, resolvedMilestoneID)
-				}
-			}
-			updates[objects.FieldKeyMilestoneRefs] = milestoneRefs
-
-			// Update goal_refs if missing both goal and req references
-			var goalRefs []any
-			if refsRaw, ok := current[objects.FieldKeyGoalRefs]; ok && refsRaw != nil {
-				if list, ok := refsRaw.([]any); ok {
-					goalRefs = list
-				}
-			}
-			var reqRefs []any
-			if refsRaw, ok := current[objects.FieldKeyRequirementRefs]; ok && refsRaw != nil {
-				if list, ok := refsRaw.([]any); ok {
-					reqRefs = list
-				}
-			}
-			if len(goalRefs) == 0 && len(reqRefs) == 0 && autoGoalID != "" {
-				goalRefs = append(goalRefs, autoGoalID)
-				updates[objects.FieldKeyGoalRefs] = goalRefs
-			}
-
-			// Set priority
-			priority := priorityFlag
-			if priority == "" {
-				if existingPriority, ok := current[objects.FieldKeyPriority].(string); ok && existingPriority != "" {
-					priority = existingPriority
-				} else {
-					priority = "medium"
-				}
-			}
-			updates[objects.FieldKeyPriority] = priority
-
-			// planned/in_progress require priority_tier (lifecycle precondition).
-			// Keep priority and priority_tier strictly synchronized.
-			if tier, ok := objects.PriorityToTier(priority); ok {
-				updates[objects.FieldKeyPriorityTier] = tier
-			} else if tier, ok := current[objects.FieldKeyPriorityTier].(string); ok && strings.TrimSpace(tier) != "" {
-				updates[objects.FieldKeyPriorityTier] = tier
-			} else {
-				updates[objects.FieldKeyPriorityTier] = "P2"
-			}
-
-			// Toggle status to planned
-			updates[objects.FieldKeyStatus] = "planned"
-
-			// Build cache context
-			opCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), id, objKind, "")
-			if override {
-				opCtx = pkgctx.WithLifecycleBreakGlass(opCtx, "workflow add force")
-			}
-
-			// Update object
-			if err := proc.Storage().Update(opCtx, secCtx, id, updates); err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to update backlog item: %w").Return()
-			}
-
-			fmt.Fprintln(cmd.OutOrStdout(), color.GreenString(fmt.Sprintf("✓ Backlog item %s added to plan %s (milestone: %s, priority: %s, status: planned)", id, resolvedPlanID, resolvedMilestoneID, priority)))
-			updatedKinds = append(updatedKinds, objKind)
-		}
-
-		// Flush mutation visibility
-		flushCtx, cancelFlush := storage.DurabilityFlushContext()
-		defer cancelFlush()
-		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), updatedKinds); err != nil {
-			fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Objects updated successfully, but index refresh is delayed."))
-		}
-
-		// Trigger cache freshness check
-		proc.TriggerCacheFreshnessCheck("update", updatedKinds)
-
-		return nil
-	})(cmd, args)
+func resolveBacklogPriorityTier(current map[string]any, priority string) string {
+	if tier, ok := objects.PriorityToTier(priority); ok {
+		return tier
+	}
+	if tier := strings.TrimSpace(objects.GetString(current, objects.FieldKeyPriorityTier)); tier != "" {
+		return tier
+	}
+	return "P2"
 }
 
 // milestoneReferencesPlan reports whether a milestone object links to planID via
@@ -367,39 +393,29 @@ func milestoneReferencesPlan(mObj map[string]any, planID string) bool {
 	if planID == "" || mObj == nil {
 		return false
 	}
-	if relRaw, ok := mObj[objects.FieldKeyRelatedObjectRefs]; ok && relRaw != nil {
-		switch rels := relRaw.(type) {
-		case []any:
-			for _, r := range rels {
-				if s, ok := r.(string); ok && s == planID {
-					return true
-				}
-			}
-		case []string:
-			for _, s := range rels {
-				if s == planID {
-					return true
-				}
-			}
-		}
-	}
-	if ref, ok := mObj[objects.FieldKeyPriorityPlanRef].(string); ok && ref == planID {
+	if anyRefListContains(mObj[objects.FieldKeyRelatedObjectRefs], planID) {
 		return true
 	}
-	refsRaw, ok := mObj[objects.FieldKeyPriorityPlanRefs]
-	if !ok || refsRaw == nil {
+	if objects.GetString(mObj, objects.FieldKeyPriorityPlanRef) == planID {
+		return true
+	}
+	return anyRefListContains(mObj[objects.FieldKeyPriorityPlanRefs], planID)
+}
+
+func anyRefListContains(raw any, target string) bool {
+	if raw == nil {
 		return false
 	}
-	switch refs := refsRaw.(type) {
+	switch refs := raw.(type) {
 	case []any:
-		for _, refRaw := range refs {
-			if refStr, ok := refRaw.(string); ok && refStr == planID {
+		for _, r := range refs {
+			if s, ok := r.(string); ok && s == target {
 				return true
 			}
 		}
 	case []string:
-		for _, refStr := range refs {
-			if refStr == planID {
+		for _, s := range refs {
+			if s == target {
 				return true
 			}
 		}
@@ -476,7 +492,12 @@ func scaffoldPlanMilestoneGoal(ctx context.Context, proc *cli.Processor, activeO
 	// Flush mutation visibility for the newly scaffolded kinds to ensure they are visible for validation
 	flushCtx, cancelFlush := storage.DurabilityFlushContext()
 	defer cancelFlush()
-	_ = storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{"goal", "priority_plan", "milestone"})
+	if flushErr := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), []string{"goal", "priority_plan", "milestone"}); flushErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Warn("Delayed index visibility after scaffolding plan resources").
+			String("error", flushErr.Error()).
+			Log()
+	}
 
 	return planID, milestoneID, goalID, nil
 }

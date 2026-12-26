@@ -116,6 +116,11 @@ func parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgeP
 }
 
 func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.BridgeSecurity == nil && !isHTTPAuthVerified(r) {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	channel, body, ok := parseBridgeChannelPost(w, r, bridgeIngressPostSpec)
 	if !ok {
 		return
@@ -407,21 +412,13 @@ func resolveBridgeRequestURL(r *http.Request) string {
 	if r.URL.Scheme != "" && r.URL.Host != "" {
 		return r.URL.String()
 	}
+	// Forwarded headers are client-controlled unless a trusted proxy is configured.
+	// Signature verification uses the connection scheme and the request Host only.
 	scheme := schemeHTTP
-	if fwdProto := strings.TrimSpace(r.Header.Get(headerXForwardedProto)); fwdProto != "" {
-		if idx := strings.Index(fwdProto, ","); idx >= 0 {
-			fwdProto = fwdProto[:idx]
-		}
-		if s := strings.TrimSpace(fwdProto); s != "" {
-			scheme = s
-		}
-	} else if r.TLS != nil {
+	if r.TLS != nil {
 		scheme = schemeHTTPS
 	}
-	host := strings.TrimSpace(r.Header.Get(headerXForwardedHost))
-	if host == "" {
-		host = strings.TrimSpace(r.Host)
-	}
+	host := strings.TrimSpace(r.Host)
 	if host == "" {
 		return r.URL.String()
 	}

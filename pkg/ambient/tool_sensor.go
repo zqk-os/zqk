@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -206,17 +208,16 @@ func (m *ToolUtilizationMetrics) SummaryTable() string {
 			tools = append(tools, t)
 		}
 		sort.Strings(tools)
-		sb.WriteString(fmt.Sprintf("  %-20s %-8s %-10s %-12s %-12s %-12s\n", "TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED"))
+		fmt.Fprintf(&sb, "  %-20s %-8s %-10s %-12s %-12s %-12s\n", "TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED")
 		for _, name := range tools {
 			st := m.ByTool[name]
-			sb.WriteString(fmt.Sprintf("  %-20s %-8d %-10s %-12s %-12d %-12d\n",
+			fmt.Fprintf(&sb, "  %-20s %-8d %-10s %-12s %-12d %-12d\n",
 				st.ToolName,
 				st.TotalInvocations,
 				fmt.Sprintf("%d/%d", st.SuccessCount, st.TotalInvocations),
 				st.AverageDuration.Round(time.Microsecond),
 				st.TotalTokensUsed,
-				st.TotalTokensSaved,
-			))
+				st.TotalTokensSaved)
 		}
 	}
 	sb.WriteString("================================================================================\n")
@@ -291,9 +292,9 @@ func (s *ToolSensor) Count() int {
 	if s == nil {
 		return 0
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.records)
+	return concurrency.WithRLocked(&s.mu, func() int {
+		return len(s.records)
+	})
 }
 
 // Clear removes all retained records.
@@ -301,9 +302,9 @@ func (s *ToolSensor) Clear() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.records = s.records[:0]
+	concurrency.DoLocked(&s.mu, func() {
+		s.records = s.records[:0]
+	})
 }
 
 // GetRecords returns a copy of all current records.

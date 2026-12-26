@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,7 +26,9 @@ func TestAuditStream_PublishAndSubscribe(t *testing.T) {
 		t.Fatalf("Failed to change working directory: %v", err)
 	}
 	defer func() {
-		_ = fileutil.Chdir(originalWd)
+		if chdirErr := fileutil.Chdir(originalWd); chdirErr != nil {
+			t.Errorf("Failed to restore working directory: %v", chdirErr)
+		}
 	}()
 
 	stream := NewAuditStream()
@@ -91,20 +94,21 @@ func TestAuditStream_UnsubscribeOnCancel(t *testing.T) {
 	// Cancel context to trigger unsubscription
 	cancel()
 
-	// Wait a brief moment for the goroutine to process cancellation
-	time.Sleep(50 * time.Millisecond)
-
-	stream.mu.RLock()
-	if len(stream.subscribers) != 0 {
-		t.Errorf("Expected 0 subscribers after cancel, got %d", len(stream.subscribers))
+	// Wait deterministically for channel closure and subscriber removal.
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Error("Expected channel to be closed")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Timed out waiting for subscriber channel to close")
 	}
-	stream.mu.RUnlock()
 
-	// Channel should be closed
-	_, ok := <-ch
-	if ok {
-		t.Error("Expected channel to be closed")
-	}
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		stream.mu.RLock()
+		defer stream.mu.RUnlock()
+		return len(stream.subscribers) == 0
+	})
 }
 
 // tdd refresh

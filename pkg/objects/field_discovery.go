@@ -69,7 +69,7 @@ func (fr *FieldRegistry) memoKey() string {
 
 func (fr *FieldRegistry) memoStamp() stampmemo.Stamp {
 	if fr != nil && fr.specLoader != nil {
-		return stampmemo.Stamp(fr.specLoader.SpecCacheRevision())
+		return stampmemo.Stamp(fr.specLoader.SpecCacheRevision()) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	}
 	return 0
 }
@@ -444,58 +444,49 @@ func (fr *FieldRegistry) Reload() error {
 	return fr.LoadFields()
 }
 
-// getBoolFromMap returns the bool value for key from m, or false if missing or not a bool.
-func getBoolFromMap(m map[string]any, key string) bool {
+func lookupBoolInMap[K comparable](m map[K]any, key K) bool {
 	v, ok := m[key]
 	if !ok {
 		return false
 	}
-	b, _ := v.(bool)
-	return b
+	b, ok := v.(bool)
+	return ok && b
+}
+
+// getBoolFromMap returns the bool value for key from m, or false if missing or not a bool.
+func getBoolFromMap(m map[string]any, key string) bool {
+	return lookupBoolInMap(m, key)
 }
 
 // getBoolFromMapAny returns the bool value for key from m, or false if missing or not a bool.
 func getBoolFromMapAny(m map[interface{}]interface{}, key string) bool {
-	v, ok := m[key]
-	if !ok {
-		return false
+	return lookupBoolInMap(m, any(key))
+}
+
+func lookupIntInMap[K comparable](m map[K]any, toKey func(string) K, keys ...string) int {
+	for _, key := range keys {
+		v, ok := m[toKey(key)]
+		if !ok {
+			continue
+		}
+		switch n := v.(type) {
+		case int:
+			return n
+		case int64:
+			return int(n)
+		}
 	}
-	b, _ := v.(bool)
-	return b
+	return 0
 }
 
 // getIntFromMap returns the first int value found for the given keys (e.g. "minCount", "min_count"). YAML may produce int or int64.
 func getIntFromMap(m map[string]any, keys ...string) int {
-	for _, key := range keys {
-		v, ok := m[key]
-		if !ok {
-			continue
-		}
-		switch n := v.(type) {
-		case int:
-			return n
-		case int64:
-			return int(n)
-		}
-	}
-	return 0
+	return lookupIntInMap(m, func(s string) string { return s }, keys...)
 }
 
 // getIntFromMapAny returns the first int value found for the given keys from a map[interface{}]interface{}.
 func getIntFromMapAny(m map[interface{}]interface{}, keys ...string) int {
-	for _, key := range keys {
-		v, ok := m[key]
-		if !ok {
-			continue
-		}
-		switch n := v.(type) {
-		case int:
-			return n
-		case int64:
-			return int(n)
-		}
-	}
-	return 0
+	return lookupIntInMap(m, func(s string) any { return s }, keys...)
 }
 
 func lookupStringInMap[K comparable](m map[K]any, key K) string {

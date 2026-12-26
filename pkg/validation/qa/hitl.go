@@ -7,8 +7,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/policyinterrupt"
+)
+
+const (
+	disparityInterruptProfile      = "policy"
+	disparityAutoAckSteeringAction = "auto-resolved on verified proof"
+	disparityDefaultResolveReason  = "qa_auditor_pass"
 )
 
 // InterruptEmitter handles the emission of policy interrupts for QA disparities.
@@ -36,7 +44,7 @@ func (e *InterruptEmitter) EmitDisparityInterrupt(ctx context.Context, itemID st
 	e.recordDisparity(itemID, reason)
 	record := policyinterrupt.InterruptRecord{
 		Ts:          time.Now(),
-		Profile:     "policy",
+		Profile:     disparityInterruptProfile,
 		Severity:    policyinterrupt.SeverityCritical,
 		AckRequired: true,
 		DedupeKey:   DisparityDedupeKey(itemID),
@@ -54,12 +62,12 @@ func (e *InterruptEmitter) recordDisparity(itemID, reason string) {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.lastDisparity == nil {
-		e.lastDisparity = make(map[string]string)
-	}
-	e.lastDisparity[itemID] = reason
+	concurrency.DoLocked(&e.mu, func() {
+		if e.lastDisparity == nil {
+			e.lastDisparity = make(map[string]string)
+		}
+		e.lastDisparity[itemID] = reason
+	})
 }
 
 // LastDisparity returns the most recent disparity reason emitted for itemID by
@@ -74,17 +82,43 @@ func (e *InterruptEmitter) LastDisparity(itemID string) (string, bool) {
 	return reason, ok
 }
 
+// ResolveDisparityInterrupt acknowledges a pending qa-disparity-<itemID> policy
+// interrupt after verified proof (such as QASuccess issuance or a passing CRIT
+// test run). It is an idempotent no-op when no pending interrupt exists.
+func ResolveDisparityInterrupt(projectRoot, itemID, reason string) error {
+	root := strings.TrimSpace(projectRoot)
+	id := strings.TrimSpace(itemID)
+	if root == "" || id == "" {
+		return nil
+	}
+	dedupeKey := DisparityDedupeKey(id)
+	pending, err := policyinterrupt.HasPendingCriticalInterrupt(root, disparityInterruptProfile, dedupeKey)
+	if err != nil {
+		return err
+	}
+	if !pending {
+		return nil
+	}
+	ackReason := strings.TrimSpace(reason)
+	if ackReason == "" {
+		ackReason = disparityDefaultResolveReason
+	}
+	return policyinterrupt.AppendAck(root, policyinterrupt.AckRecord{
+		Profile:        disparityInterruptProfile,
+		DedupeKey:      dedupeKey,
+		AckedBy:        objects.DefaultSystemAccountID,
+		Reason:         ackReason,
+		SteeringAction: disparityAutoAckSteeringAction,
+	})
+}
+
 // AckDisparityOnPass acknowledges any pending qa-disparity interrupt for itemID after a clean audit.
 // Best-effort: never fails the caller's audit success path.
 func (e *InterruptEmitter) AckDisparityOnPass(itemID string) {
 	if e == nil || strings.TrimSpace(itemID) == "" || strings.TrimSpace(e.projectRoot) == "" {
 		return
 	}
-	_ = policyinterrupt.AppendAck(e.projectRoot, policyinterrupt.AckRecord{
-		Profile:        "policy",
-		DedupeKey:      DisparityDedupeKey(itemID),
-		AckedBy:        objects.DefaultSystemAccountID,
-		Reason:         "qa_auditor_pass",
-		SteeringAction: "auto_ack_on_audit_pass",
-	})
+	if err := ResolveDisparityInterrupt(e.projectRoot, itemID, disparityDefaultResolveReason); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

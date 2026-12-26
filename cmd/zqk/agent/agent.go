@@ -10,7 +10,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/swarm"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -95,4 +95,21 @@ Enables task routing, context delegation to specialized sub-agents, and shared s
 	cmd.AddCommand(NewUsageCmd())
 
 	return cmd
+}
+
+// requireProcStorage returns the processor storage tuple and fails when storage is unavailable.
+func requireProcStorage(proc *cli.Processor) (stdcontext.Context, *pkgctx.SecurityContext, storage.ObjectStorageProvider, error) {
+	ctx, sec, sp := procStorageTuple(proc)
+	if sp == nil {
+		return ctx, sec, sp, errfmt.Errorf("storage unavailable")
+	}
+	return ctx, sec, sp, nil
+}
+
+func withProcStorage(proc *cli.Processor, fn func(stdcontext.Context, *pkgctx.SecurityContext, storage.ObjectStorageProvider) error) error {
+	ctx, sec, sp, err := requireProcStorage(proc)
+	if err != nil {
+		return err
+	}
+	return fn(ctx, sec, sp)
 }

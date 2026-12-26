@@ -54,7 +54,7 @@ func TestOperationExecutor_OnDemandPattern(t *testing.T) {
 	if !storage.WaitForConditionWithTimeoutForTest(pkgctx.NewSystemContext(),
 		func() bool {
 			activeWorkers := executor.ActiveWorkersForTest()
-			return activeWorkers > 0 || op.Status == storage.StatusCompleted || op.Status == storage.StatusRunning
+			return activeWorkers > 0 || op.GetStatus() == storage.StatusCompleted || op.GetStatus() == storage.StatusRunning
 		},
 		5*time.Second,
 		10*time.Millisecond,
@@ -70,11 +70,13 @@ func TestOperationExecutor_OnDemandPattern(t *testing.T) {
 
 	// Wait deterministically for operation to complete
 	if !storage.WaitForConditionWithTimeoutForTest(pkgctx.NewSystemContext(),
-		func() bool { return op.Status == storage.StatusCompleted || op.Status == storage.StatusRunning },
+		func() bool {
+			return op.GetStatus() == storage.StatusCompleted || op.GetStatus() == storage.StatusRunning
+		},
 		5*time.Second,
 		10*time.Millisecond,
 	) {
-		t.Logf("Operation status: %s (may still be processing)", op.Status)
+		t.Logf("Operation status: %s (may still be processing)", op.GetStatus())
 	}
 
 	t.Log("On-demand pattern: worker woke up when operation was enqueued")
@@ -109,7 +111,6 @@ func TestOperationExecutor_CoordinatorIntegration(t *testing.T) {
 		failedCount int,
 		duration time.Duration,
 	) {
-		callbackWaiter.Invoke()
 		eventCollector.Add(struct {
 			operationType  string
 			status         string
@@ -123,6 +124,7 @@ func TestOperationExecutor_CoordinatorIntegration(t *testing.T) {
 			processedCount: processedCount,
 			failedCount:    failedCount,
 		})
+		callbackWaiter.Invoke()
 	})
 	defer storage.SetOperationExecutorEventCallback(nil)
 
@@ -236,7 +238,9 @@ func TestOperationExecutor_IdleShutdown(t *testing.T) {
 
 	// Wait deterministically for operation to be processed
 	if !storage.WaitForConditionWithTimeoutForTest(pkgctx.NewSystemContext(),
-		func() bool { return op.Status == storage.StatusCompleted || op.Status == storage.StatusRunning },
+		func() bool {
+			return op.GetStatus() == storage.StatusCompleted || op.GetStatus() == storage.StatusRunning
+		},
 		5*time.Second,
 		10*time.Millisecond,
 	) {
@@ -494,7 +498,7 @@ func TestOperationExecutor_ConcurrentOperations(t *testing.T) {
 		func() bool {
 			completedCount := 0
 			for _, op := range operations {
-				if op.Status == storage.StatusCompleted {
+				if op.GetStatus() == storage.StatusCompleted {
 					completedCount++
 				}
 			}
@@ -509,7 +513,7 @@ func TestOperationExecutor_ConcurrentOperations(t *testing.T) {
 	// Verify operations were processed
 	completedCount := 0
 	for _, op := range operations {
-		if op.Status == storage.StatusCompleted {
+		if op.GetStatus() == storage.StatusCompleted {
 			completedCount++
 		}
 	}

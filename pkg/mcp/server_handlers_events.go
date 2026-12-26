@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -34,7 +35,7 @@ type EventsSubscribeResult struct {
 }
 
 // handleEventsSubscribe handles the events/subscribe method
-func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.RawMessage) (any, error) {
+func (s *Server) handleEventsSubscribe(ctx context.Context, _ string, params json.RawMessage) (any, error) {
 	var subscribeParams EventsSubscribeParams
 	if err := json.Unmarshal(params, &subscribeParams); err != nil {
 		return nil, &JSONRPCError{
@@ -43,56 +44,14 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		}
 	}
 
-	// Record event using context object
 	eventCtx := s.getClientEventContext()
 	eventTypeStrings := append(make([]string, 0, len(subscribeParams.EventTypes)), subscribeParams.EventTypes...)
 	eventCtx.RecordEvent("events_subscribe", map[string]any{
 		"event_types": eventTypeStrings,
 	})
 
-	// Convert string event types to EventType
-	eventTypes := make([]EventType, 0, len(subscribeParams.EventTypes))
-	for _, et := range subscribeParams.EventTypes {
-		eventTypes = append(eventTypes, EventType(et))
-		if et == string(EventTypeTaskWaker) {
-			eventTypes = append(eventTypes, EventTypeTaskWakerDot)
-		} else if et == string(EventTypeTaskWakerDot) {
-			eventTypes = append(eventTypes, EventTypeTaskWaker)
-		} else if et == string(EventTypeLifecycleEvent) {
-			eventTypes = append(eventTypes, EventTypeLifecycleEventUnderscore)
-		} else if et == string(EventTypeLifecycleEventUnderscore) {
-			eventTypes = append(eventTypes, EventTypeLifecycleEvent)
-		}
-	}
-
-	// If no event types specified, subscribe to all
-	if len(eventTypes) == 0 {
-		eventTypes = []EventType{
-			EventTypeLogDebug, EventTypeLogInfo, EventTypeLogWarn, EventTypeLogError,
-			EventTypePermissionDenied, EventTypePermissionGranted,
-			EventTypeToolStarted, EventTypeToolCompleted, EventTypeToolFailed,
-			EventTypeSystemWarning, EventTypeSystemError,
-			EventTypePromptAvailable, EventTypeActionRequired,
-			EventTypeTaskWaker, EventTypeTaskWakerDot,
-			EventTypeLifecycleEvent, EventTypeLifecycleEventUnderscore,
-		}
-	}
-
-	// Generate subscription ID
-	// Use client ID from server if not provided in params
-	var clientID string
-	if subscribeParams.ClientID != emptyValue {
-		clientID = subscribeParams.ClientID
-	} else {
-		_ = concurrency.RunInRLockWithLogger(
-			&s.clientIDMu, LockNameMcpServerEventsClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				clientID = s.clientID
-				return nil
-			},
-		)
-	}
-
+	eventTypes := expandSubscribeEventTypes(subscribeParams.EventTypes)
+	clientID, connClientID := s.resolveSubscriptionClientIDs(ctx, subscribeParams.ClientID)
 	subscriptionID := fmt.Sprintf("sub_%d", time.Now().UnixNano())
 	if clientID != emptyValue {
 		subscriptionID = fmt.Sprintf("%s_%s", clientID, subscriptionID)
@@ -100,78 +59,8 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 
 	// Create write function that serializes through this connection's message queue.
 	// Direct writes to transportWriter race bufio.Writer with RPC responses (IDE hang).
-	var bindWriter *bufio.Writer
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if clientID != emptyValue {
-				if client, ok := s.clients[clientID]; ok && client != nil {
-					bindWriter = client.Writer
-				}
-			}
-			return nil
-		},
-	)
-	if bindWriter == nil {
-		_ = concurrency.RunInRLockWithLogger(
-			&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				bindWriter = s.transportWriter
-				return nil
-			},
-		)
-	}
-
-	writeFunc := func(data []byte) error {
-		var queue *MessageQueue
-		var format *MessageFormat
-		var writer *bufio.Writer
-		_ = concurrency.RunInRLockWithLogger(
-			&s.clientsMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				if clientID != emptyValue {
-					if client, ok := s.clients[clientID]; ok && client != nil {
-						queue = client.Queue
-						format = client.Format
-						writer = client.Writer
-					}
-				}
-				return nil
-			},
-		)
-		if format == nil {
-			format = &MessageFormat{IsRawJSON: true}
-		}
-		if queue != nil && queue.IsActive() {
-			if queue.Enqueue(data, format, "normal", nil) {
-				return nil
-			}
-		}
-		if writer != nil {
-			q := s.queueForWriter(writer, format)
-			if q != nil && q.Enqueue(data, format, "normal", nil) {
-				return nil
-			}
-		}
-		_ = concurrency.RunInRLockWithLogger(
-			&s.transportMu, LockNameMcpServerEventsTransport, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				writer = s.transportWriter
-				if s.transportFormat != nil {
-					format = s.transportFormat
-				}
-				return nil
-			},
-		)
-		if writer == nil || format == nil {
-			return errfmt.Errorf("transport not available")
-		}
-		if q := s.getWriterQueue(writer); q != nil && q.Enqueue(data, format, "normal", nil) {
-			return nil
-		}
-		transport := NewDefaultTransport()
-		return transport.WriteMessage(writer, data, format)
-	}
+	bindWriter := s.resolveEventSubscriberWriter(clientID, connClientID)
+	writeFunc := s.makeEventSubscriberWriteFunc(clientID, connClientID, bindWriter)
 
 	// IDE seats (IDE proxy) stay subscribed across long idle Composer turns.
 	// Short idle made "live MCP" look permanently broken. TRACK: core-backlog.
@@ -188,7 +77,6 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		maxIdle,
 	)
 
-	// Subscribe to event emitter
 	if s.eventEmitter != nil {
 		s.eventEmitter.Subscribe(subscriber)
 	}
@@ -199,6 +87,131 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		SubscriptionID: subscriptionID,
 		EventTypes:     subscribeParams.EventTypes,
 	}, nil
+}
+
+func expandSubscribeEventTypes(rawTypes []string) []EventType {
+	eventTypes := make([]EventType, 0, len(rawTypes))
+	for _, et := range rawTypes {
+		eventTypes = append(eventTypes, EventType(et))
+		switch et {
+		case string(EventTypeTaskWaker):
+			eventTypes = append(eventTypes, EventTypeTaskWakerDot)
+		case string(EventTypeTaskWakerDot):
+			eventTypes = append(eventTypes, EventTypeTaskWaker)
+		case string(EventTypeLifecycleEvent):
+			eventTypes = append(eventTypes, EventTypeLifecycleEventUnderscore)
+		case string(EventTypeLifecycleEventUnderscore):
+			eventTypes = append(eventTypes, EventTypeLifecycleEvent)
+		}
+	}
+	if len(eventTypes) == 0 {
+		return []EventType{
+			EventTypeLogDebug, EventTypeLogInfo, EventTypeLogWarn, EventTypeLogError,
+			EventTypePermissionDenied, EventTypePermissionGranted,
+			EventTypeToolStarted, EventTypeToolCompleted, EventTypeToolFailed,
+			EventTypeSystemWarning, EventTypeSystemError,
+			EventTypePromptAvailable, EventTypeActionRequired,
+			EventTypeTaskWaker, EventTypeTaskWakerDot,
+			EventTypeLifecycleEvent, EventTypeLifecycleEventUnderscore,
+		}
+	}
+	return eventTypes
+}
+
+func (s *Server) runInEventRLock(mu *sync.RWMutex, lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu,
+		lockName,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		s.traceLogf("[MCP_WARN] %s read lock failed: %v", lockName, err)
+	}
+}
+
+func (s *Server) resolveSubscriptionClientIDs(ctx context.Context, paramClientID string) (string, string) {
+	var connClientID string
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		connClientID = cs.getClientID()
+	}
+	if paramClientID != emptyValue {
+		return paramClientID, connClientID
+	}
+	if connClientID != emptyValue {
+		return connClientID, connClientID
+	}
+	var serverClientID string
+	s.runInEventRLock(&s.clientIDMu, LockNameMcpServerEventsClientId, func() {
+		serverClientID = s.clientID
+	})
+	return serverClientID, connClientID
+}
+
+func (s *Server) lookupEventSubscriberClient(clientID, connClientID string) (*MessageQueue, *MessageFormat, *bufio.Writer) {
+	var queue *MessageQueue
+	var format *MessageFormat
+	var writer *bufio.Writer
+	s.runInEventRLock(&s.clientsMu, LockNameMcpServerEventsTransport, func() {
+		for _, candidate := range []string{clientID, connClientID} {
+			if candidate == emptyValue {
+				continue
+			}
+			if client, ok := s.clients[candidate]; ok && client != nil {
+				queue = client.Queue
+				format = client.Format
+				writer = client.Writer
+				return
+			}
+		}
+	})
+	return queue, format, writer
+}
+
+func (s *Server) resolveEventSubscriberWriter(clientID, connClientID string) *bufio.Writer {
+	_, _, bindWriter := s.lookupEventSubscriberClient(clientID, connClientID)
+	if bindWriter != nil {
+		return bindWriter
+	}
+	s.runInEventRLock(&s.transportMu, LockNameMcpServerEventsTransport, func() {
+		bindWriter = s.transportWriter
+	})
+	return bindWriter
+}
+
+func (s *Server) makeEventSubscriberWriteFunc(clientID, connClientID string, bindWriter *bufio.Writer) func([]byte) error {
+	return func(data []byte) error {
+		queue, format, writer := s.lookupEventSubscriberClient(clientID, connClientID)
+		if format == nil {
+			format = &MessageFormat{IsRawJSON: true}
+		}
+		if queue != nil && queue.IsActive() && queue.Enqueue(data, format, "normal", nil) {
+			return nil
+		}
+		if writer == nil {
+			writer = bindWriter
+		}
+		if writer != nil {
+			if q := s.queueForWriter(writer, format); q != nil && q.Enqueue(data, format, "normal", nil) {
+				return nil
+			}
+		}
+		s.runInEventRLock(&s.transportMu, LockNameMcpServerEventsTransport, func() {
+			writer = s.transportWriter
+			if s.transportFormat != nil {
+				format = s.transportFormat
+			}
+		})
+		if writer == nil || format == nil {
+			return errfmt.Errorf("transport not available")
+		}
+		if q := s.getWriterQueue(writer); q != nil && q.Enqueue(data, format, "normal", nil) {
+			return nil
+		}
+		return NewDefaultTransport().WriteMessage(writer, data, format)
+	}
 }
 
 // handleEventsUnsubscribe handles the events/unsubscribe method
@@ -281,8 +294,8 @@ func (s *Server) handleNotificationEvent(_ context.Context, _ string, params jso
 		if inner, ok := payload["event"].(map[string]any); ok {
 			payload = inner
 		}
-		_ = NewEventEmitterAdapter(s.eventEmitter).Emit(payload)
-		s.traceLogf("[MCP_DEBUG] notifications/event: emitted to EventEmitter subscribers")
+		delivered := NewEventEmitterAdapter(s.eventEmitter).Emit(payload)
+		s.traceLogf("[MCP_DEBUG] notifications/event: emitted to %d EventEmitter subscribers", delivered)
 	}
 	return nil, &NotificationSentinel{}
 }

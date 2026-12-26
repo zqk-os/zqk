@@ -33,6 +33,11 @@ func NewRoleBuilder() *RoleBuilder {
 
 // addRoleFields adds the role fields
 func (b *RoleBuilder) addRoleFields() {
+	b.addRoleFieldsPart1()
+	b.addRoleFieldsPart2()
+}
+
+func (b *RoleBuilder) addRoleFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("description", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/admin.").
@@ -95,6 +100,9 @@ func (b *RoleBuilder) addRoleFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("RLE-003"))
+}
+
+func (b *RoleBuilder) addRoleFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("permissions", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").

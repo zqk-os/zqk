@@ -82,20 +82,48 @@ func CaptureDiagnostics(outputDir, prefix string) error {
 
 // captureGoroutineDump writes all goroutine stack traces to file in panic-style text.
 // Goroutine labels (name/purpose from goroutinelabels) do not appear in this format;
-func withCreatedFile(filePath string, fn func(file *os.File) error) error {
+func withCreatedFile(filePath string, fn func(file *os.File, writer *diagnosticWriter) error) (err error) {
 	file, err := fileutil.OpenFile(filePath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	return fn(file)
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
+	writer := &diagnosticWriter{file: file}
+	err = fn(file, writer)
+	if err == nil {
+		err = writer.err
+	}
+	return err
+}
+
+// diagnosticWriter records the first write error so formatted diagnostic output
+// cannot be truncated without the capture reporting the failure.
+type diagnosticWriter struct {
+	file *os.File
+	err  error
+}
+
+func (w *diagnosticWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
+}
+
+func (w *diagnosticWriter) WriteString(s string) (int, error) {
+	return w.Write([]byte(s))
 }
 
 // captureGoroutineDump writes all goroutine stack traces to file in panic-style text.
 // Goroutine labels (name/purpose from goroutinelabels) do not appear in this format;
 // use the .pb.gz profile and "go tool pprof -http=:8080 <base>_goroutines.pb.gz" to see them.
 func captureGoroutineDump(filePath string) error {
-	return withCreatedFile(filePath, func(file *os.File) error {
+	return withCreatedFile(filePath, func(file *os.File, writer *diagnosticWriter) error {
 		profile := pprof.Lookup("goroutine")
 		if profile == nil {
 			return errfmt.Errorf("goroutine profile not available")
@@ -113,7 +141,7 @@ func captureGoroutineDump(filePath string) error {
 // captureGoroutineProfileProto writes the goroutine profile in pprof proto format (gzip).
 // Opening this with "go tool pprof -http=:8080 <file>" shows goroutine labels (name, purpose).
 func captureGoroutineProfileProto(filePath string) error {
-	return withCreatedFile(filePath, func(file *os.File) error {
+	return withCreatedFile(filePath, func(file *os.File, writer *diagnosticWriter) error {
 		profile := pprof.Lookup("goroutine")
 		if profile == nil {
 			return errfmt.Errorf("goroutine profile not available")
@@ -126,7 +154,7 @@ func captureGoroutineProfileProto(filePath string) error {
 
 // captureHeapProfile writes heap memory profile to file
 func captureHeapProfile(filePath string) error {
-	return withCreatedFile(filePath, func(file *os.File) error {
+	return withCreatedFile(filePath, func(file *os.File, writer *diagnosticWriter) error {
 		return pprof.WriteHeapProfile(file)
 	})
 }
@@ -168,19 +196,19 @@ func threadStackSkipThresholdFromEnv() int {
 // If runtime.Stack does not complete within threadDumpTimeout (e.g. 4k+ goroutines), we write
 // the header and a timeout note so the dump handler can finish and the process remains killable.
 func captureThreadDump(filePath string) error {
-	return withCreatedFile(filePath, func(file *os.File) error {
+	return withCreatedFile(filePath, func(file *os.File, writer *diagnosticWriter) error {
 		goroutineCount := runtime.NumGoroutine()
-		fmt.Fprintf(file, "Thread Dump captured at: %s\n", zqktime.NowRFC3339UTC())
-		fmt.Fprintf(file, "Goroutine count: %d\n", goroutineCount)
+		fmt.Fprintf(writer, "Thread Dump captured at: %s\n", zqktime.NowRFC3339UTC())
+		fmt.Fprintf(writer, "Goroutine count: %d\n", goroutineCount)
 		// runtime has no portable API for OS-thread count; do not confuse with goroutines or CPUs.
-		fmt.Fprintf(file, "runtime.NumCPU (hardware CPUs): %d\n", runtime.NumCPU())
-		fmt.Fprintf(file, "runtime.GOMAXPROCS: %d\n", runtime.GOMAXPROCS(0))
-		fmt.Fprintf(file, "Note: stacks below overlap *_goroutines.txt from this capture; use *_goroutines.pb.gz with go tool pprof for labeled stacks.\n")
-		fmt.Fprintf(file, "========================================\n\n")
+		fmt.Fprintf(writer, "runtime.NumCPU (hardware CPUs): %d\n", runtime.NumCPU())
+		fmt.Fprintf(writer, "runtime.GOMAXPROCS: %d\n", runtime.GOMAXPROCS(0))
+		fmt.Fprintf(writer, "Note: stacks below overlap *_goroutines.txt from this capture; use *_goroutines.pb.gz with go tool pprof for labeled stacks.\n")
+		fmt.Fprintf(writer, "========================================\n\n")
 
 		skipMin := threadStackSkipThresholdFromEnv()
 		if skipMin > 0 && goroutineCount >= skipMin {
-			fmt.Fprintf(file, "[runtime.Stack body skipped: %d goroutines >= %d threshold; same stacks are in matching *_goroutines.txt and *_goroutines.pb.gz from this capture.]\n",
+			fmt.Fprintf(writer, "[runtime.Stack body skipped: %d goroutines >= %d threshold; same stacks are in matching *_goroutines.txt and *_goroutines.pb.gz from this capture.]\n",
 				goroutineCount, skipMin)
 			return nil
 		}
@@ -205,10 +233,10 @@ func captureThreadDump(filePath string) error {
 				return err
 			}
 			if res.n >= len(res.buf) && len(res.buf) > 0 {
-				fmt.Fprintf(file, "\n[warning: runtime.Stack filled %d-byte buffer; output may be truncated. Prefer *_goroutines.pb.gz or increase threadDumpStackBufSize.]\n", len(res.buf))
+				fmt.Fprintf(writer, "\n[warning: runtime.Stack filled %d-byte buffer; output may be truncated. Prefer *_goroutines.pb.gz or increase threadDumpStackBufSize.]\n", len(res.buf))
 			}
 		case <-dumpTimer.C:
-			fmt.Fprintf(file, "[thread dump skipped: timeout after %s with %d goroutines; runtime.Stack did not complete. Use _goroutines.txt or _goroutines.pb.gz from this run, or reduce load before dumping.]\n",
+			fmt.Fprintf(writer, "[thread dump skipped: timeout after %s with %d goroutines; runtime.Stack did not complete. Use _goroutines.txt or _goroutines.pb.gz from this run, or reduce load before dumping.]\n",
 				threadDumpTimeout, goroutineCount)
 		}
 
@@ -223,11 +251,11 @@ const processInfoTimeout = 8 * time.Second
 // captureProcessInfo captures system process information using exec.CommandContext with timeout.
 // Each command (ps, top, lsof) is bounded so diagnostics capture remains responsive.
 func captureProcessInfo(filePath string) error {
-	return withCreatedFile(filePath, func(file *os.File) error {
+	return withCreatedFile(filePath, func(file *os.File, writer *diagnosticWriter) error {
 		// Write header
-		fmt.Fprintf(file, "Process Information captured at: %s\n", zqktime.NowRFC3339UTC())
-		fmt.Fprintf(file, "PID: %d\n", os.Getpid())
-		fmt.Fprintf(file, "========================================\n\n")
+		fmt.Fprintf(writer, "Process Information captured at: %s\n", zqktime.NowRFC3339UTC())
+		fmt.Fprintf(writer, "PID: %d\n", os.Getpid())
+		fmt.Fprintf(writer, "========================================\n\n")
 
 		runWithTimeout := func(name string, args []string, section string) {
 			ctx, cancel := context.WithTimeout(context.Background(), processInfoTimeout)
@@ -237,17 +265,17 @@ func captureProcessInfo(filePath string) error {
 			output, runErr := cmd.Output()
 			if runErr != nil {
 				if ctx.Err() == context.DeadlineExceeded {
-					fmt.Fprintf(file, "=== %s (timed out after %s) ===\n%s\n\n", section, processInfoTimeout, runErr.Error())
+					fmt.Fprintf(writer, "=== %s (timed out after %s) ===\n%s\n\n", section, processInfoTimeout, runErr.Error())
 				} else {
-					fmt.Fprintf(file, "=== %s (error) ===\n%s\n\n", section, runErr.Error())
+					fmt.Fprintf(writer, "=== %s (error) ===\n%s\n\n", section, runErr.Error())
 				}
 				return
 			}
-			fmt.Fprintf(file, "=== %s ===\n", section)
-			if _, writeErr := file.Write(output); writeErr != nil {
-				_, _ = file.WriteString(writeErr.Error() + "\n")
+			fmt.Fprintf(writer, "=== %s ===\n", section)
+			if _, writeErr := writer.Write(output); writeErr != nil {
+				fmt.Fprintf(writer, "%s\n", writeErr.Error())
 			}
-			fmt.Fprintf(file, "\n")
+			fmt.Fprintf(writer, "\n")
 		}
 
 		// Capture ps output (Unix/Linux/macOS)

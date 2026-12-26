@@ -46,48 +46,58 @@ func TestToolSensor_RecordAndAggregate(t *testing.T) {
 	sensor := NewToolSensor()
 
 	// Record 3 specialized executions
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zgrep",
 		Duration:    10 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  500,
 		TokensSaved: 4500,
 		Success:     true,
-	})
-	sensor.Record(ToolExecutionRecord{
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zgrep",
 		Duration:    20 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  600,
 		TokensSaved: 4400,
 		Success:     true,
-	})
-	sensor.Record(ToolExecutionRecord{
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zqk read_code",
 		Duration:    30 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  400,
 		TokensSaved: 2000,
 		Success:     true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	// Record 2 fallback executions
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "grep",
 		Duration:    100 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  5000,
 		TokensSaved: 0,
 		Success:     true,
-	})
-	sensor.Record(ToolExecutionRecord{
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "find",
 		Duration:    200 * time.Millisecond,
 		ExitCode:    1,
 		TokensUsed:  3000,
 		TokensSaved: 0,
 		Success:     false,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	metrics := sensor.Aggregate()
 
@@ -207,14 +217,16 @@ func TestToolSensor_NilAndDegradedHandling(t *testing.T) {
 
 func TestToolSensor_SummaryTable(t *testing.T) {
 	sensor := NewToolSensor()
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zgrep",
 		Duration:    15 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  250,
 		TokensSaved: 1750,
 		Success:     true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	metrics := sensor.Aggregate()
 	summary := metrics.SummaryTable()
 
@@ -294,20 +306,24 @@ func TestToolSensor_TimeWindowAggregation(t *testing.T) {
 	now := time.Now().UTC()
 
 	// 10 minutes ago
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:  "grep",
 		Duration:  50 * time.Millisecond,
 		Timestamp: now.Add(-10 * time.Minute),
 		Success:   true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	// 2 minutes ago
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:  "zgrep",
 		Duration:  10 * time.Millisecond,
 		Timestamp: now.Add(-2 * time.Minute),
 		Success:   true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	// Window: last 5 minutes
 	windowMetrics := sensor.AggregateWindow(5 * time.Minute)
@@ -327,14 +343,16 @@ func TestToolSensor_TimeWindowAggregation(t *testing.T) {
 
 func TestToolSensor_SerializationAndPersistence(t *testing.T) {
 	sensor := NewToolSensor()
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zgrep",
 		Duration:    15 * time.Millisecond,
 		ExitCode:    0,
 		TokensUsed:  500,
 		TokensSaved: 4000,
 		Success:     true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "tool_telemetry.json")
@@ -377,13 +395,15 @@ func TestToolUtilizationAggregatorJob_Execution(t *testing.T) {
 	ctx := context.Background()
 	sensor := NewToolSensor()
 
-	sensor.Record(ToolExecutionRecord{
+	if err := sensor.Record(ToolExecutionRecord{
 		ToolName:    "zgrep",
 		Duration:    20 * time.Millisecond,
 		TokensUsed:  300,
 		TokensSaved: 2700,
 		Success:     true,
-	})
+	}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 
 	tmpDir := t.TempDir()
 	outPath := filepath.Join(tmpDir, "metrics_output.json")

@@ -34,7 +34,7 @@ func NewSystemVendorPurgeCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("dry-run", "", true, "List preserved vs candidate paths without mutating (default true)")
 	builder.AddBoolFlag("execute", "", false, "Opt into live mutate mode (implies --dry-run=false); still requires --confirm")
 	builder.AddBoolFlag("confirm", "", false, "Required with live mutate (--execute or --dry-run=false) after quiescence gates")
-	builder.AddStringArrayFlag("vendor", "", "Vendor scope filter (antigravity, cursor, claude); repeatable; default all known")
+	builder.AddStringSliceFlag("vendor", "", "Vendor scope filter (antigravity, cursor, claude); repeatable; default all known")
 	builder.AddStringFlag("os", "", "", "GOOS override for path catalog (darwin or linux); default host GOOS")
 	builder.AddStringFlag("home", "", "", "Home directory root for path expansion (tests/operators); default user home")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})

@@ -2,14 +2,17 @@ package integrity
 
 import (
 	"crypto/sha256"
-	"errors"
 	"testing"
 )
 
+func newTestSealProof(skillID string, content []byte) *SealProof {
+	h := sha256.Sum256(content)
+	return NewSealProof(skillID, h[:])
+}
+
 func TestSealProof_VerifiesMatchingContent(t *testing.T) {
 	content := []byte("test-skill-content")
-	h := sha256.Sum256(content)
-	sp := NewSealProof("ASK-TEST-001", h[:])
+	sp := newTestSealProof("ASK-TEST-001", content)
 
 	if err := sp.Verify(content); err != nil {
 		t.Fatalf("expected success, got: %v", err)
@@ -20,16 +23,10 @@ func TestSealProof_VerifiesMatchingContent(t *testing.T) {
 }
 
 func TestSealProof_FailsOnMismatchedContent(t *testing.T) {
-	content := []byte("test-skill-content")
-	h := sha256.Sum256(content)
-	sp := NewSealProof("ASK-TEST-001", h[:])
+	sp := newTestSealProof("ASK-TEST-001", []byte("test-skill-content"))
 
-	err := sp.Verify([]byte("wrong-content"))
-	if err == nil {
+	if err := sp.Verify([]byte("wrong-content")); err == nil {
 		t.Fatal("expected failure on content mismatch, got nil")
-	}
-	if !errors.Is(err, nil) {
-		_ = err // we only care it isn't nil
 	}
 	if sp.Verified {
 		t.Fatal("expected Verified to be false after failed match")

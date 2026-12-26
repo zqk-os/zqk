@@ -33,6 +33,20 @@ func NewBaseObjectBuilder() *BaseObjectBuilder {
 
 // addBaseObjectFields adds the base_object fields
 func (b *BaseObjectBuilder) addBaseObjectFields() {
+	b.addBaseObjectFieldsPart1()
+	b.addBaseObjectFieldsPart2()
+	b.addBaseObjectFieldsPart3()
+	b.addBaseObjectFieldsPart4()
+	b.addBaseObjectFieldsPart5()
+	b.addBaseObjectFieldsPart6()
+	b.addBaseObjectFieldsPart7()
+	b.addBaseObjectFieldsPart8()
+	b.addBaseObjectFieldsPart9()
+	b.addBaseObjectFieldsPart10()
+	b.addBaseObjectFieldsPart11()
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("answer_due_by", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("question asker/owner").
@@ -91,6 +105,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-007"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("completeness_validation", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system/automation").
@@ -147,6 +164,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-004"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("deadline", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive").
@@ -205,6 +225,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-008"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("description", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/creator").
@@ -265,6 +288,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-001"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("kind", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -323,6 +349,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("r-x").
 		WithSemanticType("identifier").
 		WithProfileCode("BSE-019"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("priority_tier", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive").
@@ -386,6 +415,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("rwx").
 		WithSemanticType("expression").
 		WithProfileCode("BSE-006"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("related_object_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation").
@@ -443,6 +475,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-000"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart8() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("source_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/importer.").
@@ -506,6 +541,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("r-x").
 		WithSemanticType("expression").
 		WithProfileCode("BSE-010"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart9() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("stakeholders", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner").
@@ -563,6 +601,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("r--").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-009"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart10() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("status_history", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/lifecycle system").
@@ -618,6 +659,9 @@ func (b *BaseObjectBuilder) addBaseObjectFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("BSE-015"))
+}
+
+func (b *BaseObjectBuilder) addBaseObjectFieldsPart11() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("title", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner role").

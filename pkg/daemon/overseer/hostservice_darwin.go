@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -79,10 +80,10 @@ func CleanLegacyLaunchAgentsForRoot(projectRoot string) ([]string, error) {
 				continue
 			}
 
-			_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run()
-			_ = execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run()
-			_ = execwrap.Command("launchctl", "unload", "-w", plistPath).Run()
-			_ = fileutil.Remove(plistPath)
+			bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
+			if rmErr := fileutil.Remove(plistPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
 			cleaned = append(cleaned, label)
 		}
 	}
@@ -107,9 +108,15 @@ func plistWorkingDirectoryHint(plistPath string) string {
 }
 
 func bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath string) {
-	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run()
-	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run()
-	_ = execwrap.Command("launchctl", "unload", "-w", plistPath).Run()
+	if err := execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := execwrap.Command("launchctl", "unload", "-w", plistPath).Run(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // InstallOverseerLaunchAgent writes a project-scoped LaunchAgent plist (com.zqk.overseer.<root_hash>)
@@ -145,61 +152,12 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		}
 	}
 
-	home, _ := fileutil.UserHomeDir()
-	envPath := zqkenv.OSPath().Get()
-	if envPath == "" {
-		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
+	if mkdirErr := fileutil.MkdirAll(logsDir, paths.DirPerm755); mkdirErr != nil {
+		logging.LogSwallowedError(mkdirErr)
 	}
 
-	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
-	_ = fileutil.MkdirAll(logsDir, paths.DirPerm755)
-
-	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
-	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
-
-	plistBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>%s</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>%s</string>
-    <string>daemon</string>
-    <string>run</string>
-    <string>--timeout</string>
-    <string>0</string>
-  </array>
-  <key>WorkingDirectory</key>
-  <string>%s</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>HOME</key>
-    <string>%s</string>
-    <key>PATH</key>
-    <string>%s</string>
-    <key>ZQK_PROJECT_ROOT</key>
-    <string>%s</string>
-    <key>ZQK_IS_DAEMON</key>
-    <string>1</string>
-    <key>ZQK_API_KEY</key>
-    <string>ACC-SYSTEM</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key>
-    <false/>
-  </dict>
-  <key>StandardOutPath</key>
-  <string>%s</string>
-  <key>StandardErrorPath</key>
-  <string>%s</string>
-</dict>
-</plist>
-`, label, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
+	plistBody := overseerLaunchdPlistBody(absRoot, bin)
 
 	plistPath := filepath.Join(dir, label+".plist")
 	if err := fileutil.WriteFile(plistPath, []byte(plistBody), paths.FilePerm600); err != nil {
@@ -215,7 +173,10 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		}
 	}
 
-	st, _ := StatusOverseerLaunchAgentForRoot(absRoot)
+	st, statusErr := StatusOverseerLaunchAgentForRoot(absRoot)
+	if statusErr != nil {
+		return st, statusErr
+	}
 	if st != nil {
 		st.CleanedUnits = cleaned
 		return st, nil
@@ -246,7 +207,9 @@ func UninstallOverseerLaunchAgentForRoot(projectRoot string) error {
 	uid := currentUID()
 
 	bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
-	_ = fileutil.Remove(plistPath)
+	if rmErr := fileutil.Remove(plistPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 	return nil
 }
 
@@ -273,7 +236,7 @@ func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, e
 
 	out, err := execwrap.Command("launchctl", "list").Output()
 	if err != nil {
-		return st, nil
+		return st, errfmt.Errorf("launchctl list failed while checking launch agent %s: %w", label, err)
 	}
 
 	for _, line := range strings.Split(string(out), "\n") {
@@ -289,4 +252,62 @@ func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, e
 	}
 
 	return st, nil
+}
+
+// overseerLaunchdPlistBody renders the project-scoped overseer LaunchAgent.
+// Daemons authenticate via signed credentials; ZQK_API_KEY is omitted so a bare
+// ACC-* value cannot fail closed every scheduler job.
+func overseerLaunchdPlistBody(absRoot, bin string) string {
+	label := OverseerUnitLabel(absRoot)
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
+	envPath := zqkenv.OSPath().Get()
+	if envPath == "" {
+		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	stdoutLog, stderrLog := overseerLaunchdLogPaths(absRoot)
+
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>%s</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>%s</string>
+    <string>daemon</string>
+    <string>run</string>
+    <string>--timeout</string>
+    <string>0</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>%s</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>%s</string>
+    <key>PATH</key>
+    <string>%s</string>
+    <key>ZQK_PROJECT_ROOT</key>
+    <string>%s</string>
+    <key>ZQK_IS_DAEMON</key>
+    <string>1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>%s</string>
+  <key>StandardErrorPath</key>
+  <string>%s</string>
+</dict>
+</plist>
+`, label, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
 }

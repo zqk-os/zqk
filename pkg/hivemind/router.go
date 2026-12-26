@@ -88,16 +88,7 @@ ORDER BY similarity DESC LIMIT $limit`, objects.FieldKeyKind)
 		id, _ := row[objects.FieldKeyID].(string)
 
 		// Extract score. It might be returned as 'score' or 'similarity'
-		var score float32
-		if s, ok := row[objects.FieldKeyScore].(float64); ok {
-			score = float32(s)
-		} else if s, ok := row[objects.FieldKeyScore].(float32); ok {
-			score = s
-		} else if s, ok := row["similarity"].(float64); ok {
-			score = float32(s)
-		} else if s, ok := row["similarity"].(float32); ok {
-			score = s
-		}
+		score := extractRowScore(row)
 
 		// Apply post-filtering if we used over-sampled index search
 		if constraints.Kind != "" {
@@ -131,4 +122,16 @@ ORDER BY similarity DESC LIMIT $limit`, objects.FieldKeyKind)
 	}
 
 	return results, nil
+}
+
+func extractRowScore(row map[string]any) float32 {
+	for _, key := range []string{objects.FieldKeyScore, "similarity"} {
+		switch s := row[key].(type) {
+		case float64:
+			return float32(s)
+		case float32:
+			return s
+		}
+	}
+	return 0
 }

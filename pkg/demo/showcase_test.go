@@ -9,27 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestShowcase_AllScenesInstant(t *testing.T) {
+func runShowcaseTest(t *testing.T, opts DemoOptions) (*DemoReport, string) {
+	t.Helper()
 	var buf bytes.Buffer
-	in := strings.NewReader("\n")
+	opts.Writer = &buf
+	report, err := NewShowcase(opts).Run()
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	return report, buf.String()
+}
 
-	opts := DemoOptions{
+func TestShowcase_AllScenesInstant(t *testing.T) {
+	report, output := runShowcaseTest(t, DemoOptions{
 		Step:           StepAll,
 		Speed:          SpeedInstant,
 		NonInteractive: true,
-		Writer:         &buf,
-		Reader:         in,
-	}
-
-	sc := NewShowcase(opts)
-	report, err := sc.Run()
-	require.NoError(t, err)
-	require.NotNil(t, report)
+		Reader:         strings.NewReader("\n"),
+	})
 
 	assert.True(t, report.Success)
 	assert.Len(t, report.Scenes, 4)
 
-	output := buf.String()
 	assert.Contains(t, output, SceneNameAST)
 	assert.Contains(t, output, SceneNameVDS)
 	assert.Contains(t, output, SceneNameSwarm)
@@ -44,17 +44,11 @@ func TestShowcase_IndividualScenes(t *testing.T) {
 
 	for _, step := range steps {
 		t.Run(step, func(t *testing.T) {
-			var buf bytes.Buffer
-			opts := DemoOptions{
+			report, _ := runShowcaseTest(t, DemoOptions{
 				Step:           step,
 				Speed:          SpeedInstant,
 				NonInteractive: true,
-				Writer:         &buf,
-			}
-
-			sc := NewShowcase(opts)
-			report, err := sc.Run()
-			require.NoError(t, err)
+			})
 			assert.True(t, report.Success)
 			assert.Len(t, report.Scenes, 1)
 		})
@@ -62,21 +56,14 @@ func TestShowcase_IndividualScenes(t *testing.T) {
 }
 
 func TestShowcase_InteractiveStarPrompt(t *testing.T) {
-	var buf bytes.Buffer
-	in := strings.NewReader("star\n")
-
-	opts := DemoOptions{
+	report, output := runShowcaseTest(t, DemoOptions{
 		Step:           StepStar,
 		Speed:          SpeedInstant,
 		NonInteractive: false,
-		Writer:         &buf,
-		Reader:         in,
-	}
+		Reader:         strings.NewReader("star\n"),
+	})
 
-	sc := NewShowcase(opts)
-	report, err := sc.Run()
-	require.NoError(t, err)
 	assert.True(t, report.Success)
 	assert.True(t, report.Starred)
-	assert.Contains(t, buf.String(), "Thank you for starring ZQK")
+	assert.Contains(t, output, "Thank you for starring ZQK")
 }

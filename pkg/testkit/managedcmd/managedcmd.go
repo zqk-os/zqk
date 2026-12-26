@@ -36,7 +36,9 @@ func ManagedCommand(t testing.TB, ctx context.Context, name string, args ...stri
 
 	if t != nil {
 		t.Cleanup(func() {
-			_ = killProcessGroup(cmd)
+			if killErr := killProcessGroup(cmd); killErr != nil {
+				t.Logf("managedcmd cleanup kill process group: %v", killErr)
+			}
 		})
 	}
 	return cmd

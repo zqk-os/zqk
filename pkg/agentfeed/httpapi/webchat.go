@@ -3,6 +3,8 @@ package httpapi
 import (
 	_ "embed"
 	"net/http"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -25,5 +27,7 @@ func (s *Server) handleWebChat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(webChatHTML)
+	if _, err := w.Write(webChatHTML); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

@@ -68,8 +68,7 @@ func NewRejectCmd() *cobra.Command {
 	cmd.Flags().String("reason", "", "Rejection rationale (required)")
 	cmd.Flags().Bool("json", false, "Output result in JSON format")
 
-	_ = cmd.MarkFlagRequired("reviewer")
-	_ = cmd.MarkFlagRequired("reason")
+	markRequiredFlags(cmd, "reviewer", "reason")
 
 	return cmd
 }

@@ -52,3 +52,24 @@ func TestParsedObject_DeepCloneIsolatesNestedRaw(t *testing.T) {
 		t.Fatal("GoalRefs in orig was mutated via clone")
 	}
 }
+
+func TestDeepCloneMap_NilAndTypedContainers(t *testing.T) {
+	if DeepCloneMap(nil) != nil {
+		t.Fatal("DeepCloneMap(nil) should return nil")
+	}
+
+	orig := map[string]any{
+		"labels": map[string]string{"env": "prod"},
+		"bytes":  []byte("hello"),
+	}
+	cloned := DeepCloneMap(orig)
+	cloned["labels"].(map[string]string)["env"] = "mutated"
+	cloned["bytes"].([]byte)[0] = 'X'
+
+	if orig["labels"].(map[string]string)["env"] != "prod" {
+		t.Fatal("map[string]string in orig was mutated via DeepCloneMap")
+	}
+	if string(orig["bytes"].([]byte)) != "hello" {
+		t.Fatal("[]byte in orig was mutated via DeepCloneMap")
+	}
+}

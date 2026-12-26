@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -108,6 +109,7 @@ func LoadBlockingCheckConfig(configPath string) (*BlockingCheckConfig, error) {
 		return parseBlockingCheckConfigFile(configPath), nil
 	})
 	if err != nil || cfg == nil {
+		logging.LogSwallowedError(err)
 		return getDefaultBlockingCheckConfig(), nil
 	}
 	return cloneBlockingCheckConfig(cfg), nil

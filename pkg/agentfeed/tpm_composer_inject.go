@@ -45,10 +45,7 @@ func IsAckTheatreInboxItem(item CorrespondenceItem) bool {
 			return true
 		}
 	}
-	if from == "scheduler-callback" {
-		return true
-	}
-	return false
+	return from == "scheduler-callback"
 }
 
 // FirstComposerHourglassItem returns the first inbox event that should start a

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -162,8 +163,8 @@ func TestBatchInternalUpdate_ConcurrentDeadlockDetection(t *testing.T) {
 						updateSuccesses.Add(1)
 					}
 
-					// Small delay to increase chance of concurrent operations
-					time.Sleep(1 * time.Millisecond)
+					// Yield to increase chance of concurrent operations without wall-clock sleep.
+					runtime.Gosched()
 				}
 			}(batchID)
 		})

@@ -68,6 +68,23 @@ func DefaultDisambiguationOptions() DisambiguationOptions {
 // GenerateDisambiguation synthesizes progressive retry guidance and negative
 // constraints from historical failure envelopes.
 func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOptions) DisambiguationContext {
+	opts = normalizeDisambiguationOptions(opts)
+
+	ctx := DisambiguationContext{
+		Attempt:        len(history) + 1,
+		MaxPromptBytes: opts.MaxPromptBytes,
+	}
+	if len(history) == 0 {
+		return ctx
+	}
+
+	ctx.NegativeConstraints = synthesizeNegativeConstraints(history, opts.MaxNegativeRules)
+	ctx.Deltas = synthesizeDiagnosticDeltas(history)
+	ctx.Guidance = formulateActionableGuidance(history[len(history)-1], ctx.Deltas, opts.MaxGuidanceItems)
+	return ctx
+}
+
+func normalizeDisambiguationOptions(opts DisambiguationOptions) DisambiguationOptions {
 	if opts.MaxPromptBytes <= 0 {
 		opts.MaxPromptBytes = DefaultMaxPromptBytes
 	}
@@ -77,18 +94,10 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 	if opts.MaxGuidanceItems <= 0 {
 		opts.MaxGuidanceItems = DefaultMaxGuidanceItems
 	}
+	return opts
+}
 
-	nextAttempt := len(history) + 1
-	ctx := DisambiguationContext{
-		Attempt:        nextAttempt,
-		MaxPromptBytes: opts.MaxPromptBytes,
-	}
-
-	if len(history) == 0 {
-		return ctx
-	}
-
-	// 1. Synthesize Negative Constraints from failed executed actions
+func synthesizeNegativeConstraints(history []FailureEnvelope, maxRules int) []NegativeConstraint {
 	actionCounts := make(map[string]int)
 	actionReasons := make(map[string]string)
 
@@ -96,14 +105,7 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 		if env.IsSuccess() {
 			continue
 		}
-		reason := env.ErrorMessage
-		if reason == "" && len(env.FailingConstraints) > 0 {
-			reason = strings.Join(env.FailingConstraints, "; ")
-		}
-		if reason == "" {
-			reason = fmt.Sprintf("failed with category %s", env.Category)
-		}
-
+		reason := failureReason(env)
 		for _, act := range env.ExecutedActions {
 			act = strings.TrimSpace(act)
 			if act == "" {
@@ -114,7 +116,6 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 		}
 	}
 
-	// Stable sort negative constraints by violation count descending, then action ascending
 	var constraints []NegativeConstraint
 	for act, count := range actionCounts {
 		constraints = append(constraints, NegativeConstraint{
@@ -131,12 +132,23 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 		return constraints[i].ActionPattern < constraints[j].ActionPattern
 	})
 
-	if len(constraints) > opts.MaxNegativeRules {
-		constraints = constraints[:opts.MaxNegativeRules]
+	if len(constraints) > maxRules {
+		constraints = constraints[:maxRules]
 	}
-	ctx.NegativeConstraints = constraints
+	return constraints
+}
 
-	// 2. Synthesize Diagnostic Deltas across consecutive attempts
+func failureReason(env FailureEnvelope) string {
+	if env.ErrorMessage != "" {
+		return env.ErrorMessage
+	}
+	if len(env.FailingConstraints) > 0 {
+		return strings.Join(env.FailingConstraints, "; ")
+	}
+	return fmt.Sprintf("failed with category %s", env.Category)
+}
+
+func synthesizeDiagnosticDeltas(history []FailureEnvelope) []DiagnosticDelta {
 	var deltas []DiagnosticDelta
 	for i := 1; i < len(history); i++ {
 		prev := history[i-1]
@@ -159,16 +171,15 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 			DifferentialSummary: summary,
 		})
 	}
-	ctx.Deltas = deltas
+	return deltas
+}
 
-	// 3. Formulate Actionable Guidance
+func formulateActionableGuidance(last FailureEnvelope, deltas []DiagnosticDelta, maxItems int) []string {
 	var guidance []string
-	last := history[len(history)-1]
-
 	if len(last.FailingConstraints) > 0 {
 		for _, fc := range last.FailingConstraints {
 			guidance = append(guidance, fmt.Sprintf("Must satisfy unfulfilled constraint: %s", fc))
-			if len(guidance) >= opts.MaxGuidanceItems {
+			if len(guidance) >= maxItems {
 				break
 			}
 		}
@@ -176,12 +187,10 @@ func GenerateDisambiguation(history []FailureEnvelope, opts DisambiguationOption
 		guidance = append(guidance, fmt.Sprintf("Address prior failure root-cause: %s", last.ErrorMessage))
 	}
 
-	if len(ctx.Deltas) > 0 && !ctx.Deltas[len(ctx.Deltas)-1].EntropyIntroduced {
+	if len(deltas) > 0 && !deltas[len(deltas)-1].EntropyIntroduced {
 		guidance = append(guidance, "Prior attempt produced zero new evidence. Pivot to an alternative implementation strategy.")
 	}
-
-	ctx.Guidance = guidance
-	return ctx
+	return guidance
 }
 
 // FormatDisambiguationPrompt formats the DisambiguationContext as a concise,
@@ -192,14 +201,14 @@ func FormatDisambiguationPrompt(ctx DisambiguationContext) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(PromptHeaderDisambiguation, ctx.Attempt))
+	fmt.Fprintf(&b, PromptHeaderDisambiguation, ctx.Attempt)
 	b.WriteString("\n\n")
 
 	if len(ctx.NegativeConstraints) > 0 {
 		b.WriteString(PromptSectionNegativeRules)
 		b.WriteString("\n")
 		for _, nc := range ctx.NegativeConstraints {
-			b.WriteString(fmt.Sprintf(DefaultNegativeConstraintFmt, nc.ActionPattern, nc.Reason))
+			fmt.Fprintf(&b, DefaultNegativeConstraintFmt, nc.ActionPattern, nc.Reason)
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
@@ -209,7 +218,7 @@ func FormatDisambiguationPrompt(ctx DisambiguationContext) string {
 		b.WriteString(PromptSectionDeltas)
 		b.WriteString("\n")
 		for _, d := range ctx.Deltas {
-			b.WriteString(fmt.Sprintf(DefaultDeltaSummaryFmt, d.FromAttempt, d.ToAttempt, d.DifferentialSummary))
+			fmt.Fprintf(&b, DefaultDeltaSummaryFmt, d.FromAttempt, d.ToAttempt, d.DifferentialSummary)
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")

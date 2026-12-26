@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/zqk-os/zqk/pkg/healthcheck"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -21,7 +22,7 @@ func (m *walBacklogMonitor) Run(ctx context.Context, projectRoot string) (*healt
 		return &healthcheck.Result{Status: statusOK, Summary: summaryNoProjectRoot}, nil
 	}
 	// ReadAppliedSeq runs migration (legacy object_wal -> object_wal.wal) if needed
-	_, _ = storage.ReadAppliedSeq(projectRoot)
+	appliedSeq, appliedErr := storage.ReadAppliedSeq(projectRoot)
 	walPath := storage.GetWALPath(projectRoot)
 	if _, err := fileutil.Stat(walPath); err != nil {
 		if fileutil.IsNotExist(err) {
@@ -35,12 +36,12 @@ func (m *walBacklogMonitor) Run(ctx context.Context, projectRoot string) (*healt
 		}, nil
 	}
 
-	appliedSeq, err := storage.ReadAppliedSeq(projectRoot)
-	if err != nil {
+	if appliedErr != nil {
+		logging.LogSwallowedError(appliedErr)
 		return &healthcheck.Result{
 			Status:  statusDegraded,
 			Summary: "failed to read applied WAL seq",
-			Details: map[string]any{detailsErrorKey: err.Error()},
+			Details: map[string]any{detailsErrorKey: appliedErr.Error()},
 		}, nil
 	}
 
@@ -52,6 +53,7 @@ func (m *walBacklogMonitor) Run(ctx context.Context, projectRoot string) (*healt
 			return nil
 		})
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return &healthcheck.Result{
 				Status:  statusDegraded,
 				Summary: "failed to scan WAL for last seq",

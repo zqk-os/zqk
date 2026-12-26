@@ -145,7 +145,10 @@ func (sb *ScenarioBuilder) generateObjectsForKind(ctx context.Context, kind stri
 
 	// Load lifecycle to get valid statuses
 	lifecycleLoader := objects.GetGlobalLifecycleLoader()
-	lifecycle, _ := lifecycleLoader.LoadLifecycle(kind) //nolint:errcheck // Use defaults if load fails
+	lifecycle, err := lifecycleLoader.LoadLifecycle(kind)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	// Get valid statuses from lifecycle, prioritizing initial statuses
 	validStatuses := []string{scenarioBuilderStatusExploring} // Default fallback
@@ -337,8 +340,6 @@ func (sb *ScenarioBuilder) addKindSpecificFieldsToBuilder(builder instancebuilde
 }
 
 // createLinks creates relationships between generated objects
-//
-//nolint:unparam // Always returns nil error - function is designed to always succeed
 func (sb *ScenarioBuilder) createLinks(_ context.Context) error {
 	// This is a simplified implementation
 	// In a full implementation, we would:

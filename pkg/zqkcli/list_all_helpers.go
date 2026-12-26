@@ -12,7 +12,7 @@ import (
 )
 
 // calculatePerKindLimit calculates the limit per kind for listing all objects
-func calculatePerKindLimit(storageCtx *pkgctx.StorageContext) int {
+func calculatePerKindLimit(storageCtx *internalQueryContext) int {
 	if storageCtx.MaxPageSize > 0 {
 		return storageCtx.MaxPageSize
 	}
@@ -71,6 +71,12 @@ func addSpecResults(cmd *cobra.Command, proc *cli.Processor, storageProvider sto
 
 // shouldIncludeObject determines if an object should be included based on flags
 func shouldIncludeObject(obj map[string]any, builtInOnly, internalOnly, allObjects bool) bool {
+	return shouldIncludeObjectWithFallback(obj, builtInOnly, internalOnly, allObjects, func() bool {
+		return storage.IsBuiltIn(obj) || isInternalObject(obj)
+	})
+}
+
+func shouldIncludeObjectWithFallback(obj map[string]any, builtInOnly, internalOnly, allObjects bool, defaultFn func() bool) bool {
 	if allObjects {
 		return true
 	}
@@ -80,8 +86,10 @@ func shouldIncludeObject(obj map[string]any, builtInOnly, internalOnly, allObjec
 	if internalOnly {
 		return isInternalObject(obj)
 	}
-	// Default: include built-in or internal objects
-	return storage.IsBuiltIn(obj) || isInternalObject(obj)
+	if defaultFn != nil {
+		return defaultFn()
+	}
+	return true
 }
 
 // filterObjectsByFlags filters objects based on builtInOnly, internalOnly, allObjects flags
@@ -98,7 +106,7 @@ func filterObjectsByFlags(objects []map[string]any, builtInOnly, internalOnly, a
 // addKindResults adds results for a specific kind to the collection.
 // Uses Count() for the per-kind total so "X shown of Y total" is accurate for high-volume kinds
 // (e.g. audit_event); otherwise len(List()) would cap at a small number and show a false total.
-func addKindResults(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kind string, builtInOnly, internalOnly, allObjects bool, allResults []map[string]any, kindCounts map[string]int, kindTruncated map[string]bool, perKindLimit int) []map[string]any {
+func addKindResults(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kind string, builtInOnly, internalOnly, allObjects bool, allResults []map[string]any, kindCounts map[string]int, kindTruncated map[string]bool, perKindLimit int) []map[string]any {
 	listFilter := storage.ListFilter{
 		Kind:    kind,
 		Filters: make(map[string]any),

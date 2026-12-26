@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -272,7 +273,9 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "DAEMON\tPID\tSTATE\tRSS\tCPU%\tFDS\tCHILDREN\tWARNING")
+	if _, err := fmt.Fprintln(tw, "DAEMON\tPID\tSTATE\tRSS\tCPU%\tFDS\tCHILDREN\tWARNING"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	for _, d := range snap.Daemons {
 		pidStr := "-"
 		if d.PID > 0 {
@@ -282,7 +285,7 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 		if warnStr == "" {
 			warnStr = "-"
 		}
-		_, _ = fmt.Fprintf(
+		if _, err := fmt.Fprintf(
 			tw,
 			"%s\t%s\t%s\t%s\t%.1f%%\t%d\t%d\t%s\n",
 			d.Name,
@@ -293,23 +296,33 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 			d.OpenFDs,
 			d.ChildProcessCount,
 			warnStr,
-		)
+		); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
-	_ = tw.Flush()
+	if err := tw.Flush(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
-	_, _ = fmt.Fprintf(
+	if _, err := fmt.Fprintf(
 		&buf,
 		"\nSummary: total_rss=%s  total_children=%d  test_procs=%d  collected_at=%s\n",
 		formatResourceBytes(snap.TotalRSSBytes),
 		snap.TotalChildProcs,
 		snap.TestProcessCount,
 		snap.CollectedAt.UTC().Format(time.RFC3339),
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	if len(snap.Warnings) > 0 {
-		_, _ = fmt.Fprintln(&buf, "\nWARNINGS:")
+		if _, err := fmt.Fprintln(&buf, "\nWARNINGS:"); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		for _, w := range snap.Warnings {
-			_, _ = fmt.Fprintf(&buf, "  - %s\n", w)
+			if _, err := fmt.Fprintf(&buf, "  - %s\n", w); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 

@@ -4,13 +4,135 @@
 package metricsrecording
 
 import (
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/config"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+// AsyncAuditMetricsEventsEnv is the supported switch for asynchronous audit and
+// metrics event writes.
+//
+//   - unset: enabled in production binaries, disabled in Go test binaries
+//   - "0" or "false": disabled
+//   - "1" or "true": enabled, including in tests that verify persistence
+//
+// Go test binaries set the variable to "0" when it is unset, so child processes
+// started by tests inherit the disabled setting. Tests that verify audit or
+// metrics persistence can set it to "1", or call EnterAllowAsyncAuditMetricsEvents.
+const asyncAuditMetricsEventsEnvSuffix = "TEST_ASYNC_AUDIT_METRICS_EVENTS"
+
+var (
+	allowAsyncAuditMetricsEventsRef int32
+	asyncAuditMetricsEventsWG       sync.WaitGroup
+	isInTest                        = zqkenv.IsInTest
+)
+
+func init() {
+	initAsyncAuditMetricsEventsEnv(testing.Testing(), os.LookupEnv, os.Setenv)
+}
+
+func initAsyncAuditMetricsEventsEnv(isTest bool, lookupEnv func(string) (string, bool), setEnv func(string, string) error) {
+	if !isTest {
+		return
+	}
+	key := AsyncAuditMetricsEventsEnv()
+	if _, set := lookupEnv(key); set {
+		return
+	}
+	if err := setEnv(key, "0"); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// AsyncAuditMetricsEventsEnv returns the environment variable that controls
+// asynchronous audit and metrics event writes.
+func AsyncAuditMetricsEventsEnv() string {
+	return brand.EnvVar(asyncAuditMetricsEventsEnvSuffix)
+}
+
+// EnterAllowAsyncAuditMetricsEvents allows asynchronous audit and metrics event
+// writes for a test scope. Pair it with LeaveAllowAsyncAuditMetricsEvents.
+func EnterAllowAsyncAuditMetricsEvents() {
+	atomic.AddInt32(&allowAsyncAuditMetricsEventsRef, 1)
+}
+
+// LeaveAllowAsyncAuditMetricsEvents ends one scope started with
+// EnterAllowAsyncAuditMetricsEvents.
+func LeaveAllowAsyncAuditMetricsEvents() {
+	decRef(&allowAsyncAuditMetricsEventsRef)
+}
+
+// AsyncAuditMetricsEventsEnabled reports whether asynchronous audit and metrics
+// event writes should run.
+//
+// Production binaries enable these writes unless the switch is explicitly set to
+// "0" or "false". Go test binaries disable them unless the switch is set to "1"
+// or "true", or EnterAllowAsyncAuditMetricsEvents is active.
+func AsyncAuditMetricsEventsEnabled() bool {
+	if atomic.LoadInt32(&allowAsyncAuditMetricsEventsRef) > 0 {
+		return true
+	}
+	value, set := os.LookupEnv(AsyncAuditMetricsEventsEnv())
+	if set {
+		value = strings.TrimSpace(value)
+		if value == "0" || strings.EqualFold(value, "false") {
+			return false
+		}
+		if isTruthy(value) {
+			return true
+		}
+	}
+	return !isInTest()
+}
+
+// AsyncAuditMetricsEventsRunInline reports whether enabled asynchronous audit
+// and metrics event writes should run on the caller's goroutine. Test processes
+// run them inline so writes that a test opted into finish before the test and
+// its temporary-directory cleanup return.
+func AsyncAuditMetricsEventsRunInline() bool {
+	return isInTest()
+}
+
+// DispatchAsyncAuditMetricsEvent runs work according to the asynchronous audit
+// and metrics event switch.
+//
+// Disabled work is skipped before it can open storage or start background
+// writers. In tests, enabled work runs inline and is complete when this function
+// returns. In production, start launches work asynchronously.
+func DispatchAsyncAuditMetricsEvent(start func(work func()), work func()) {
+	if work == nil || !AsyncAuditMetricsEventsEnabled() {
+		return
+	}
+	if AsyncAuditMetricsEventsRunInline() {
+		asyncAuditMetricsEventsWG.Add(1)
+		defer asyncAuditMetricsEventsWG.Done()
+		work()
+		return
+	}
+	asyncAuditMetricsEventsWG.Add(1)
+	tracked := func() {
+		defer asyncAuditMetricsEventsWG.Done()
+		work()
+	}
+	if start == nil {
+		tracked()
+		return
+	}
+	start(tracked)
+}
+
+// WaitForAsyncAuditMetricsEvents waits for asynchronous audit and metrics event
+// writes that have already started.
+func WaitForAsyncAuditMetricsEvents() {
+	asyncAuditMetricsEventsWG.Wait()
+}
 
 const (
 	envEnabledNumeric = "1"

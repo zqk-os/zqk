@@ -13,10 +13,16 @@ func TestGoroutineConcurrencyFrameworkUsage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	done := make(chan struct{})
 	// In the future, I would check goroutinelabels.GetBudget() or similar to verify consumption
 	goroutinelabels.NewGoroutine("test", "test work").
 		WithContext(ctx).
 		StartSimple(func() {
-			time.Sleep(10 * time.Millisecond)
+			close(done)
 		})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for labeled goroutine")
+	}
 }

@@ -271,6 +271,7 @@ func TestBatchAggregator_CapacityFlush(t *testing.T) {
 	t.Parallel()
 	var flushedBatches atomic.Int64
 	var flushedItems atomic.Int64
+	flushedCh := make(chan struct{}, 1)
 
 	opts := DefaultOptions[string]()
 	opts.MaxBatchSize = 5
@@ -278,6 +279,10 @@ func TestBatchAggregator_CapacityFlush(t *testing.T) {
 	opts.FlushCallback = func(_ context.Context, batch []string) error {
 		flushedBatches.Add(1)
 		flushedItems.Add(int64(len(batch)))
+		select {
+		case flushedCh <- struct{}{}:
+		default:
+		}
 		return nil
 	}
 
@@ -294,10 +299,11 @@ func TestBatchAggregator_CapacityFlush(t *testing.T) {
 		}
 	}
 
-	// Wait briefly for capacity-triggered flush
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for flushedBatches.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// Wait deterministically for capacity-triggered flush
+	select {
+	case <-flushedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for capacity-triggered flush")
 	}
 
 	if flushedBatches.Load() != 1 {
@@ -315,12 +321,17 @@ func TestBatchAggregator_CapacityFlush(t *testing.T) {
 func TestBatchAggregator_IntervalFlush(t *testing.T) {
 	t.Parallel()
 	var flushedBatches atomic.Int64
+	flushedCh := make(chan struct{}, 1)
 
 	opts := DefaultOptions[string]()
 	opts.MaxBatchSize = 100
 	opts.FlushInterval = 25 * time.Millisecond
 	opts.FlushCallback = func(_ context.Context, batch []string) error {
 		flushedBatches.Add(1)
+		select {
+		case flushedCh <- struct{}{}:
+		default:
+		}
 		return nil
 	}
 
@@ -334,10 +345,11 @@ func TestBatchAggregator_IntervalFlush(t *testing.T) {
 		t.Fatalf("Add failed: %v", addErr)
 	}
 
-	// Wait for interval flush trigger
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for flushedBatches.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// Wait deterministically for interval flush trigger
+	select {
+	case <-flushedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for interval-triggered flush")
 	}
 
 	if flushedBatches.Load() == 0 {
@@ -352,12 +364,18 @@ func TestBatchAggregator_IntervalFlush(t *testing.T) {
 func TestBatchAggregator_ManualFlushAndPush(t *testing.T) {
 	t.Parallel()
 	var flushedItems atomic.Int64
+	flushedCh := make(chan struct{}, 1)
 
 	opts := DefaultOptions[string]()
 	opts.MaxBatchSize = 500
 	opts.FlushInterval = 10 * time.Second
 	opts.FlushCallback = func(_ context.Context, batch []string) error {
-		flushedItems.Add(int64(len(batch)))
+		if flushedItems.Add(int64(len(batch))) >= 3 {
+			select {
+			case flushedCh <- struct{}{}:
+			default:
+			}
+		}
 		return nil
 	}
 
@@ -375,9 +393,10 @@ func TestBatchAggregator_ManualFlushAndPush(t *testing.T) {
 		t.Fatalf("Flush failed: %v", flushErr)
 	}
 
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for flushedItems.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-flushedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for manual flush")
 	}
 
 	if flushedItems.Load() != 3 {
@@ -476,6 +495,7 @@ func TestBatchAggregator_RetryAndDeadLetter(t *testing.T) {
 	var deadLetteredBatch *Batch[string]
 	var deadLetterErr error
 	var dlMu sync.Mutex
+	deadLetteredCh := make(chan struct{}, 1)
 
 	opts := DefaultOptions[string]()
 	opts.MaxBatchSize = 2
@@ -488,9 +508,13 @@ func TestBatchAggregator_RetryAndDeadLetter(t *testing.T) {
 	}
 	opts.DeadLetterCallback = func(b *Batch[string], err error) {
 		dlMu.Lock()
-		defer dlMu.Unlock()
 		deadLetteredBatch = b
 		deadLetterErr = err
+		dlMu.Unlock()
+		select {
+		case deadLetteredCh <- struct{}{}:
+		default:
+		}
 	}
 
 	agg, err := NewBatchAggregator(opts)
@@ -506,10 +530,11 @@ func TestBatchAggregator_RetryAndDeadLetter(t *testing.T) {
 		t.Fatalf("Add failed: %v", addErr)
 	}
 
-	// Await exhaustion of attempts: 1 initial + 2 retries = 3 attempts
-	deadline := time.Now().Add(1 * time.Second)
-	for attempts.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// Await exhaustion of attempts (1 initial + 2 retries = 3 attempts) and dead-letter delivery
+	select {
+	case <-deadLetteredCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for dead-letter delivery after retries (attempts=%d)", attempts.Load())
 	}
 
 	if attempts.Load() < 3 {
@@ -666,13 +691,13 @@ func TestProcessOrphanedRequirements_ComprehensiveBranches(t *testing.T) {
 	t.Parallel()
 
 	// Nil context with empty slice
-	if err := ProcessOrphanedRequirements(nil, nil); err != nil {
+	if err := ProcessOrphanedRequirements(nilContext, nil); err != nil {
 		t.Fatalf("expected nil for nil ctx and empty reqs, got: %v", err)
 	}
 
 	// Nil context with valid slice
 	reqs := []string{"REQ-CYC-1", "REQ-CYC-2"}
-	if err := ProcessOrphanedRequirements(nil, reqs); err != nil {
+	if err := ProcessOrphanedRequirements(nilContext, reqs); err != nil {
 		t.Fatalf("expected nil for valid reqs with nil ctx, got: %v", err)
 	}
 

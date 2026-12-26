@@ -293,7 +293,7 @@ func TestOverrideHostPortArgsAndWaitReady(t *testing.T) {
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel2()
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "down", 503)
+		http.Error(w, "down", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(bad.Close)
 	if _, err := waitForServerReady(ctx2, bad.Client(), bad.URL, 150*time.Millisecond); err == nil {

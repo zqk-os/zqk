@@ -64,11 +64,19 @@ func NewObserverEmitter() *ObserverEmitter {
 	return &ObserverEmitter{}
 }
 
+func runObserverLock(mu *sync.Mutex, lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(mu, lockName, logging.GetLockLoggerFromProfile(lockProfileSystem), func() error {
+		fn()
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // Subscribe adds a callback that is invoked for each emitted event (non-blocking).
 func (e *ObserverEmitter) Subscribe(fn func(context.Context, ObserverEvent)) {
-	_ = concurrency.RunInLockWithLogger(&e.mu, LockNameObserverEmitterSubscribe, logging.GetLockLoggerFromProfile(lockProfileSystem), func() error {
+	runObserverLock(&e.mu, LockNameObserverEmitterSubscribe, func() {
 		e.subscribers = append(e.subscribers, fn)
-		return nil
 	})
 }
 
@@ -78,10 +86,9 @@ func (e *ObserverEmitter) Emit(ctx context.Context, ev ObserverEvent) {
 		ev.Timestamp = time.Now().UTC()
 	}
 	var subs []func(context.Context, ObserverEvent)
-	_ = concurrency.RunInLockWithLogger(&e.mu, LockNameObserverEmitterEmitCopy, logging.GetLockLoggerFromProfile(lockProfileSystem), func() error {
+	runObserverLock(&e.mu, LockNameObserverEmitterEmitCopy, func() {
 		subs = make([]func(context.Context, ObserverEvent), len(e.subscribers))
 		copy(subs, e.subscribers)
-		return nil
 	})
 	bud := goroutinelabels.DefaultBudget()
 	for _, fn := range subs {
@@ -119,19 +126,17 @@ var (
 
 // RegisterConnectionEventCallback adds a subscriber for agent connection events (BLI-858). Called by observer on startup.
 func RegisterConnectionEventCallback(fn ConnectionEventCallback) {
-	_ = concurrency.RunInLockWithLogger(&connectionCallbacksMu, LockNameObserverRegisterConnectionCallback, logging.GetLockLoggerFromProfile(lockProfileSystem), func() error {
+	runObserverLock(&connectionCallbacksMu, LockNameObserverRegisterConnectionCallback, func() {
 		connectionCallbacks = append(connectionCallbacks, fn)
-		return nil
 	})
 }
 
 // NotifyAgentConnection is called by MCP when an unregistered agent connects (BLI-857). Notifies all registered callbacks.
 func NotifyAgentConnection(ctx context.Context, info AgentConnectionInfo) {
 	var cb []ConnectionEventCallback
-	_ = concurrency.RunInLockWithLogger(&connectionCallbacksMu, LockNameObserverNotifyConnectionCopy, logging.GetLockLoggerFromProfile(lockProfileSystem), func() error {
+	runObserverLock(&connectionCallbacksMu, LockNameObserverNotifyConnectionCopy, func() {
 		cb = make([]ConnectionEventCallback, len(connectionCallbacks))
 		copy(cb, connectionCallbacks)
-		return nil
 	})
 	bud := goroutinelabels.DefaultBudget()
 	for _, fn := range cb {

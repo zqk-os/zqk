@@ -76,25 +76,31 @@ func TestSeatCredentialRoundTrip(t *testing.T) {
 	}
 }
 
-func TestResolveSeatAccount(t *testing.T) {
+func seedSingleAccountCAS(t *testing.T, accID, hashName, yamlBody string) string {
+	t.Helper()
 	root := t.TempDir()
 	accDir := filepath.Join(root, paths.ProcessDir, "accounts")
 	if err := fileutil.EnsureDir(accDir); err != nil {
 		t.Fatal(err)
 	}
+	idx := `{"mappings":{"` + accID + `":"` + hashName + `"}}`
+	if err := fileutil.WriteStandardFile(filepath.Join(accDir, ".account.index"), []byte(idx)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(filepath.Join(accDir, hashName+".yaml"), []byte(yamlBody)); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestResolveSeatAccount(t *testing.T) {
 	const (
 		accID     = "ACC-SEAT-PER-001"
 		personaID = "PER-SEAT-001"
 		hashName  = "aabbccdd00112233445566778899aabbccddeeff00112233445566778899aabb"
 	)
-	idx := `{"mappings":{"` + accID + `":"` + hashName + `"}}`
-	if err := fileutil.WriteStandardFile(filepath.Join(accDir, ".account.index"), []byte(idx)); err != nil {
-		t.Fatal(err)
-	}
 	yamlBody := "id: " + accID + "\nstatus: active\npersona_ref: " + personaID + "\nroles:\n  - swarm_worker\n"
-	if err := fileutil.WriteStandardFile(filepath.Join(accDir, hashName+".yaml"), []byte(yamlBody)); err != nil {
-		t.Fatal(err)
-	}
+	root := seedSingleAccountCAS(t, accID, hashName, yamlBody)
 
 	if got := ResolveSeatAccount(root, accID); got != accID {
 		t.Fatalf("ACC passthrough: got %q", got)
@@ -173,23 +179,12 @@ func TestCanonicalAccountID(t *testing.T) {
 	if got := CanonicalAccountID("", DefaultSwarmWorkerAccount); got != DefaultSwarmWorkerAccount {
 		t.Fatalf("ACC passthrough: got %q", got)
 	}
-	root := t.TempDir()
-	accDir := filepath.Join(root, paths.ProcessDir, "accounts")
-	if err := fileutil.EnsureDir(accDir); err != nil {
-		t.Fatal(err)
-	}
 	const (
 		accID    = "ACC-USER-LOOKUP-001"
 		hashName = "bbccddee00112233445566778899aabbccddeeff00112233445566778899aabb"
 	)
-	idx := `{"mappings":{"` + accID + `":"` + hashName + `"}}`
-	if err := fileutil.WriteStandardFile(filepath.Join(accDir, ".account.index"), []byte(idx)); err != nil {
-		t.Fatal(err)
-	}
 	yamlBody := "id: " + accID + "\nstatus: active\nusername: custom_swarm\n"
-	if err := fileutil.WriteStandardFile(filepath.Join(accDir, hashName+".yaml"), []byte(yamlBody)); err != nil {
-		t.Fatal(err)
-	}
+	root := seedSingleAccountCAS(t, accID, hashName, yamlBody)
 	if got := CanonicalAccountID(root, "account:custom_swarm"); got != accID {
 		t.Fatalf("username index: got %q want %q", got, accID)
 	}

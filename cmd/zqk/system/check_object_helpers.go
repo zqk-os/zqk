@@ -172,12 +172,18 @@ func logDebugParseSuccess(checkCtx *CheckObjectContext, objMap map[string]any) {
 	if !checkCtx.IsDebugObject {
 		return
 	}
+	logDebugObjectMapFields(checkCtx.Logger, "=== POL-DEBUG-001 DEBUG: AFTER RE-PARSE (latestContent) ===", objMap, true)
+}
 
+func logDebugObjectMapFields(logger logging.Logger, msg string, objMap map[string]any, includeLen bool) {
 	bodyVal, bodyExists := objMap[objects.FieldKeyBody]
 	categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
 	policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-	logging.Fluent(checkCtx.Logger).Info("=== POL-DEBUG-001 DEBUG: AFTER RE-PARSE (latestContent) ===").
-		Int("objMap_len", len(objMap)).
+	evt := logging.Fluent(logger).Info(msg)
+	if includeLen {
+		evt = evt.Int("objMap_len", len(objMap))
+	}
+	evt.
 		String("body_exists", fmt.Sprintf("%v", bodyExists)).
 		String("body_type", fmt.Sprintf("%T", bodyVal)).
 		String("category_exists", fmt.Sprintf("%v", categoryExists)).
@@ -194,10 +200,7 @@ func logValidationPhaseStart(checkCtx *CheckObjectContext, phase string) {
 	if checkCtx.Kind != objects.KindAuditEvent && checkCtx.Kind != objects.KindDocEntry {
 		return
 	}
-	verbose := false
-	if checkCtx.Cmd != nil {
-		verbose, _ = checkCtx.Cmd.Flags().GetBool("verbose") //nolint:errcheck
-	}
+	verbose := cli.OptionalBoolFlag(checkCtx.Cmd, "verbose")
 	sysLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	when.When(func() bool {
 		return (phase == "instance_validation" || phase == "reference_integrity" || phase == "integrity") && verbose
@@ -303,11 +306,15 @@ func performAllChecks(checkCtx *CheckObjectContext, objMap map[string]any) Check
 	logValidationPhaseStart(checkCtx, "auto_fix")
 	t0 = time.Now()
 	if shouldAutoFix(checkCtx.Cmd) {
-		// For individual object checks, always run synchronous auto-fix
-		// This ensures fixes are applied immediately and can be verified
-		// NOTE: In async mode, this runs in validation goroutines, so fixes are applied during validation
-		autoFixedFromIssues := autoFixIssues(checkCtx.Ctx, checkCtx.Cmd, checkCtx.Obj, checkCtx.FilePath, checkCtx.Kind, result.Issues, checkCtx.Registry, checkCtx.HashRegistryCache, checkCtx.ObjectIDCache, checkCtx.StorageProvider)
-		result.AutoFixed = append(result.AutoFixed, autoFixedFromIssues...)
+		issuesForAutoFix := filterIssuesForAutoFixTier(checkCtx.Cmd, result.Issues)
+		var autoFixedFromIssues []string
+		if len(issuesForAutoFix) > 0 {
+			// For individual object checks, always run synchronous auto-fix
+			// This ensures fixes are applied immediately and can be verified
+			// NOTE: In async mode, this runs in validation goroutines, so fixes are applied during validation
+			autoFixedFromIssues = autoFixIssues(checkCtx.Ctx, checkCtx.Cmd, checkCtx.Obj, checkCtx.FilePath, checkCtx.Kind, issuesForAutoFix, checkCtx.Registry, checkCtx.HashRegistryCache, checkCtx.ObjectIDCache, checkCtx.StorageProvider)
+			result.AutoFixed = append(result.AutoFixed, autoFixedFromIssues...)
+		}
 
 		// Emit auto-fix event via coordinator (especially important in async mode)
 		if len(autoFixedFromIssues) > 0 {
@@ -334,8 +341,8 @@ func shouldCheckReferences(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return true // Default to checking refs when no command (e.g. background validation)
 	}
-	fastMode, _ := cmd.Flags().GetBool("fast")
-	checkRefs, _ := cmd.Flags().GetBool("check-refs")
+	fastMode := cli.OptionalBoolFlag(cmd, "fast")
+	checkRefs := cli.OptionalBoolFlag(cmd, "check-refs")
 	return checkRefs && !fastMode
 }
 
@@ -344,10 +351,26 @@ func shouldAutoFix(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false // Never auto-fix when no command (e.g. background validation)
 	}
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	force, _ := cmd.Flags().GetBool("force")
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
+	force := cli.OptionalBoolFlag(cmd, "force")
 
 	return autoFix || force
+}
+
+// filterIssuesForAutoFixTier restricts auto-fix candidates to issues at or below
+// the requested --tier flag when explicitly set (tier > 0).
+func filterIssuesForAutoFixTier(cmd *cobra.Command, issues []Issue) []Issue {
+	tierFilter := checkIntFlag(cmd, "tier")
+	if tierFilter <= 0 || len(issues) == 0 {
+		return issues
+	}
+	filtered := make([]Issue, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Tier == 0 || issue.Tier <= tierFilter {
+			filtered = append(filtered, issue)
+		}
+	}
+	return filtered
 }
 
 // handleDeferredHashCheckForObject handles deferred hash checks after auto-fix for a single object

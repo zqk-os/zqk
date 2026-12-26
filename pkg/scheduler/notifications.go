@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -17,7 +18,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
-var stdoutIsTerminal = isTerminal(os.Stdout)
+var stdoutIsTerminal atomic.Bool
+
+func init() {
+	stdoutIsTerminal.Store(isTerminal(os.Stdout))
+}
 
 // NotificationPriority represents the priority/urgency of a notification
 type NotificationPriority string
@@ -138,8 +143,11 @@ func (nd *NotificationDisplay) logNotification(notif *JobNotification) {
 
 // displayTerminalNotification displays a prominent terminal notification
 func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotification) {
+	if nd == nil || notif == nil {
+		return
+	}
 	// Check if we're in a TTY (interactive terminal)
-	if !stdoutIsTerminal {
+	if !stdoutIsTerminal.Load() {
 		// Not a TTY - just log, don't display fancy formatting
 		return
 	}
@@ -291,9 +299,136 @@ func isTerminal(f *fileutil.File) bool {
 	return (fileInfo.Mode() & fileutil.ModeCharDevice) != 0
 }
 
+func populateCompletedNotification(notif *JobNotification, jobID, jobTitle, jobDescription string, duration time.Duration) {
+	when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
+		notif.Title = fmt.Sprintf("%s - Completed", jobTitle)
+	}).OrElse(func() {
+		notif.Title = "Job Completed Successfully"
+	}).Run()
+	if jobTitle != emptyValue {
+		when.When(func() bool { return duration > 0 }).Then(func() {
+			notif.Message = fmt.Sprintf("%s (%s) completed in %s", jobTitle, jobID, formatDuration(duration))
+		}).OrElse(func() {
+			notif.Message = fmt.Sprintf("%s (%s) completed", jobTitle, jobID)
+		}).Run()
+		if jobDescription != emptyValue {
+			notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
+		}
+		return
+	}
+	when.When(func() bool { return duration > 0 }).Then(func() {
+		notif.Message = fmt.Sprintf("Job %s completed in %s", jobID, formatDuration(duration))
+	}).OrElse(func() {
+		notif.Message = fmt.Sprintf("Job %s completed", jobID)
+	}).Run()
+}
+
+func extractNotificationTestFailures(metadata map[string]any) ([]string, map[string]any) {
+	var testFailures []string
+	if tf, ok := metadata[KeyTestFailures].([]string); ok {
+		testFailures = tf
+	} else if tfAny, ok := metadata[KeyTestFailures].([]any); ok {
+		testFailures = make([]string, 0, len(tfAny))
+		for _, v := range tfAny {
+			if s, ok := v.(string); ok {
+				testFailures = append(testFailures, s)
+			}
+		}
+	}
+	testSummary, _ := metadata[KeyTestSummary].(map[string]any)
+	return testFailures, testSummary
+}
+
+func populateTestFailureNotification(notif *JobNotification, jobID, jobTitle string, testFailures []string, testSummary map[string]any) {
+	notif.Error = nil
+	when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
+		notif.Title = fmt.Sprintf("%s - Tests Failed", jobTitle)
+	}).OrElse(func() {
+		notif.Title = "Test Bundle - Tests Failed"
+	}).Run()
+
+	var message strings.Builder
+	if len(testFailures) > 0 {
+		when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
+			fmt.Fprintf(&message, "%s (%s) ran successfully, but %d test(s) failed", jobTitle, jobID, len(testFailures))
+		}).OrElse(func() {
+			fmt.Fprintf(&message, "Test bundle %s ran successfully, but %d test(s) failed", jobID, len(testFailures))
+		}).Run()
+		if testSummary != nil {
+			if total, ok := testSummary["total_tests"].(int); ok && total > 0 {
+				passed, _ := testSummary["passed_tests"].(int)
+				failed, _ := testSummary["failed_tests"].(int)
+				skipped, _ := testSummary["skipped_tests"].(int)
+				fmt.Fprintf(&message, "\n  Test results: %d passed, %d failed, %d skipped (of %d total)", passed, failed, skipped, total)
+			}
+		}
+		message.WriteString("\n  Failed tests:")
+		maxFailures := len(testFailures)
+		if maxFailures > 5 {
+			maxFailures = 5
+		}
+		for i := 0; i < maxFailures; i++ {
+			fmt.Fprintf(&message, "\n    - %s", testFailures[i])
+		}
+		if len(testFailures) > maxFailures {
+			fmt.Fprintf(&message, "\n    ... and %d more", len(testFailures)-maxFailures)
+		}
+	} else {
+		when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
+			fmt.Fprintf(&message, "%s (%s) ran successfully, but some test(s) failed", jobTitle, jobID)
+		}).OrElse(func() {
+			fmt.Fprintf(&message, "Test bundle %s ran successfully, but some test(s) failed", jobID)
+		}).Run()
+		message.WriteString("\n  (Unable to parse test output for detailed failure information)")
+	}
+	notif.Message = message.String()
+	if notif.Priority > PriorityMedium {
+		notif.Priority = PriorityMedium
+	}
+}
+
+func populateExecutionFailureNotification(notif *JobNotification, jobID, jobTitle, jobDescription string, err error) {
+	when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
+		notif.Title = fmt.Sprintf("%s - Failed", jobTitle)
+	}).OrElse(func() {
+		notif.Title = "Job Failed"
+	}).Run()
+	if jobTitle != emptyValue {
+		when.When(func() bool { return err != nil }).Then(func() {
+			notif.Message = fmt.Sprintf("%s (%s) failed: %v", jobTitle, jobID, err)
+		}).OrElse(func() {
+			notif.Message = fmt.Sprintf("%s (%s) failed", jobTitle, jobID)
+		}).Run()
+		if jobDescription != emptyValue {
+			notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
+		}
+		return
+	}
+	when.When(func() bool { return err != nil }).Then(func() {
+		notif.Message = fmt.Sprintf("Job %s failed: %v", jobID, err)
+	}).OrElse(func() {
+		notif.Message = fmt.Sprintf("Job %s failed", jobID)
+	}).Run()
+}
+
+func ensureMinimumFailurePriority(notif *JobNotification, priority NotificationPriority) {
+	priorityOrder := map[NotificationPriority]int{
+		PriorityCritical: 4,
+		PriorityHigh:     3,
+		PriorityMedium:   2,
+		PriorityLow:      1,
+	}
+	priorityValue := priorityOrder[priority]
+	if priorityValue == 0 {
+		priorityValue = 1
+	}
+	if priorityValue < priorityOrder[PriorityMedium] {
+		notif.Priority = PriorityMedium
+	}
+}
+
 // CreateJobNotification creates a notification from job execution details
 func CreateJobNotification(jobID, jobType, category, event string, priority NotificationPriority, duration time.Duration, err error, metadata map[string]any) *JobNotification {
-	// Extract job title and description from metadata if available
 	jobTitle, _ := metadata[objects.FieldKeyJobTitle].(string)
 	jobDescription, _ := metadata["job_description"].(string)
 
@@ -309,147 +444,18 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 		Metadata:  metadata,
 	}
 
-	// Build title and message based on event type
 	switch event {
 	case notificationEventCompleted:
-		when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-			notif.Title = fmt.Sprintf("%s - Completed", jobTitle)
-		}).OrElse(func() {
-			notif.Title = "Job Completed Successfully"
-		}).Run()
-		if jobTitle != emptyValue {
-			when.When(func() bool { return duration > 0 }).Then(func() {
-				notif.Message = fmt.Sprintf("%s (%s) completed in %s", jobTitle, jobID, formatDuration(duration))
-			}).OrElse(func() {
-				notif.Message = fmt.Sprintf("%s (%s) completed", jobTitle, jobID)
-			}).Run()
-			if jobDescription != emptyValue {
-				notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
-			}
-		} else {
-			when.When(func() bool { return duration > 0 }).Then(func() {
-				notif.Message = fmt.Sprintf("Job %s completed in %s", jobID, formatDuration(duration))
-			}).OrElse(func() {
-				notif.Message = fmt.Sprintf("Job %s completed", jobID)
-			}).Run()
-		}
+		populateCompletedNotification(notif, jobID, jobTitle, jobDescription, duration)
 	case notificationEventFailed:
-		// Check if this is a test failure (tests failed) vs job execution failure (job couldn't run)
 		isTestFailure, _ := metadata["is_test_failure"].(bool)
-		var testFailures []string
-		var testSummary map[string]any
-		if tf, ok := metadata[KeyTestFailures].([]string); ok {
-			testFailures = tf
-		} else if tfAny, ok := metadata[KeyTestFailures].([]any); ok {
-			// Handle case where test failures come as []any from JSON unmarshaling
-			testFailures = make([]string, 0, len(tfAny))
-			for _, v := range tfAny {
-				if s, ok := v.(string); ok {
-					testFailures = append(testFailures, s)
-				}
-			}
-		}
-		if ts, ok := metadata[KeyTestSummary].(map[string]any); ok {
-			testSummary = ts
-		}
-
 		if isTestFailure {
-			// Test failures - job executed successfully but tests failed
-			// Clear the error since this is not a job execution failure
-			notif.Error = nil
-
-			when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-				notif.Title = fmt.Sprintf("%s - Tests Failed", jobTitle)
-			}).OrElse(func() {
-				notif.Title = "Test Bundle - Tests Failed"
-			}).Run()
-
-			// Build message with test failure details - make it clear the job ran successfully
-			var message strings.Builder
-			if len(testFailures) > 0 {
-				// We have parsed test failures - show details
-				when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-					fmt.Fprintf(&message, "%s (%s) ran successfully, but %d test(s) failed", jobTitle, jobID, len(testFailures))
-				}).OrElse(func() {
-					fmt.Fprintf(&message, "Test bundle %s ran successfully, but %d test(s) failed", jobID, len(testFailures))
-				}).Run()
-
-				// Add test summary if available
-				if testSummary != nil {
-					if total, ok := testSummary["total_tests"].(int); ok && total > 0 {
-						passed, _ := testSummary["passed_tests"].(int)
-						failed, _ := testSummary["failed_tests"].(int)
-						skipped, _ := testSummary["skipped_tests"].(int)
-						fmt.Fprintf(&message, "\n  Test results: %d passed, %d failed, %d skipped (of %d total)", passed, failed, skipped, total)
-					}
-				}
-
-				// List failed tests (limit to first 5 to avoid overwhelming notification)
-				message.WriteString("\n  Failed tests:")
-				maxFailures := 5
-				if len(testFailures) < maxFailures {
-					maxFailures = len(testFailures)
-				}
-				for i := 0; i < maxFailures; i++ {
-					fmt.Fprintf(&message, "\n    - %s", testFailures[i])
-				}
-				if len(testFailures) > maxFailures {
-					fmt.Fprintf(&message, "\n    ... and %d more", len(testFailures)-maxFailures)
-				}
-			} else {
-				// Parsing failed or no failures parsed - use generic message
-				when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-					fmt.Fprintf(&message, "%s (%s) ran successfully, but some test(s) failed", jobTitle, jobID)
-				}).OrElse(func() {
-					fmt.Fprintf(&message, "Test bundle %s ran successfully, but some test(s) failed", jobID)
-				}).Run()
-				message.WriteString("\n  (Unable to parse test output for detailed failure information)")
-			}
-
-			notif.Message = message.String()
-			// Test failures are lower priority than job execution failures
-			if notif.Priority > PriorityMedium {
-				notif.Priority = PriorityMedium
-			}
+			testFailures, testSummary := extractNotificationTestFailures(metadata)
+			populateTestFailureNotification(notif, jobID, jobTitle, testFailures, testSummary)
 		} else {
-			// Job execution failure - job couldn't run or timed out
-			when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-				notif.Title = fmt.Sprintf("%s - Failed", jobTitle)
-			}).OrElse(func() {
-				notif.Title = "Job Failed"
-			}).Run()
-			if jobTitle != emptyValue {
-				when.When(func() bool { return err != nil }).Then(func() {
-					notif.Message = fmt.Sprintf("%s (%s) failed: %v", jobTitle, jobID, err)
-				}).OrElse(func() {
-					notif.Message = fmt.Sprintf("%s (%s) failed", jobTitle, jobID)
-				}).Run()
-				if jobDescription != emptyValue {
-					notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
-				}
-			} else {
-				when.When(func() bool { return err != nil }).Then(func() {
-					notif.Message = fmt.Sprintf("Job %s failed: %v", jobID, err)
-				}).OrElse(func() {
-					notif.Message = fmt.Sprintf("Job %s failed", jobID)
-				}).Run()
-			}
+			populateExecutionFailureNotification(notif, jobID, jobTitle, jobDescription, err)
 		}
-		// Failures are always at least medium priority (use priority order for comparison)
-		priorityOrder := map[NotificationPriority]int{
-			PriorityCritical: 4,
-			PriorityHigh:     3,
-			PriorityMedium:   2,
-			PriorityLow:      1,
-		}
-		priorityValue := priorityOrder[priority]
-		mediumValue := priorityOrder[PriorityMedium]
-		if priorityValue == 0 {
-			priorityValue = 1 // Unknown priority defaults to low
-		}
-		if priorityValue < mediumValue {
-			notif.Priority = PriorityMedium
-		}
+		ensureMinimumFailurePriority(notif, priority)
 	case notificationEventStatusUpdate:
 		notif.Title = "Job Status Update"
 		status, statusOk := metadata[objects.FieldKeyStatus].(string)

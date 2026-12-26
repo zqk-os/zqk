@@ -270,9 +270,15 @@ func TestFeatureFlags_ConcurrentStress(t *testing.T) {
 					t.Errorf("concurrent SetEnabled failed: %v", setErr)
 				}
 
-				_ = ff.IsEnabled(flagName)
-				_, _ = ff.GetFlag(flagName)
-				_ = ff.GetAllFlags()
+				enabled := ff.IsEnabled(flagName)
+				flag, ok := ff.GetFlag(flagName)
+				if !ok || flag == nil {
+					t.Errorf("concurrent GetFlag(%s) missing flag (enabled=%v)", flagName, enabled)
+				}
+				allFlags := ff.GetAllFlags()
+				if len(allFlags) == 0 {
+					t.Errorf("concurrent GetAllFlags returned empty map (enabled=%v)", enabled)
+				}
 			}
 		})
 	}

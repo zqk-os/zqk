@@ -137,33 +137,84 @@ func (sb *ScenarioBuilder) createLifecycleObjectFromFile(ctx context.Context, li
 	return nil
 }
 
+func buildLifecycleStatusesField(lifecycle *objects.Lifecycle) []any {
+	statuses := make([]any, len(lifecycle.Statuses))
+	for i, status := range lifecycle.Statuses {
+		statusMap := map[string]any{
+			"value":                 status.Value,
+			objects.FieldKeyDisplay: status.Display,
+		}
+		if status.Origin {
+			statusMap[objects.FieldKeyOrigin] = status.Origin
+		}
+		if status.Terminal {
+			statusMap["terminal"] = status.Terminal
+		}
+		if status.Archive {
+			statusMap["archive"] = status.Archive
+		}
+		if status.System {
+			statusMap["system"] = status.System
+		}
+		if len(status.Preconditions) > 0 {
+			statusMap["preconditions"] = status.Preconditions
+		}
+		if status.Description != emptyValue {
+			statusMap[objects.FieldKeyDescription] = status.Description
+		}
+		statuses[i] = statusMap
+	}
+	return statuses
+}
+
+func buildLifecycleTransitionsField(lifecycle *objects.Lifecycle) []any {
+	transitions := make([]any, len(lifecycle.Transitions))
+	for i, transition := range lifecycle.Transitions {
+		transitionMap := map[string]any{
+			"from":                      transition.From,
+			"to":                        transition.To,
+			objects.FieldKeyDescription: transition.Description,
+			"manual":                    transition.Manual,
+			"auto":                      transition.Auto,
+		}
+		if len(transition.Preconditions) > 0 {
+			transitionMap["preconditions"] = transition.Preconditions
+		}
+		transitions[i] = transitionMap
+	}
+	return transitions
+}
+
+func buildLifecyclePercentCompleteField(lifecycle *objects.Lifecycle) map[string]any {
+	percentComplete := map[string]any{
+		objects.FieldKeyMethod: lifecycle.PercentComplete.Method,
+	}
+	if len(lifecycle.PercentComplete.DefaultByStatus) > 0 {
+		percentComplete["default_by_status"] = lifecycle.PercentComplete.DefaultByStatus
+	}
+	if len(lifecycle.PercentComplete.MilestoneBased) > 0 {
+		percentComplete["milestone_based"] = lifecycle.PercentComplete.MilestoneBased
+	}
+	return percentComplete
+}
+
 // lifecycleToObjectMap converts a Lifecycle struct to a lifecycle object map
 func lifecycleToObjectMap(lifecycle *objects.Lifecycle, objectType, version string) (map[string]any, error) {
 	builder := instance_builders.NewForKind(objects.KindLifecycle, scenarioBuilderSchemaV2)
 
-	// Set ID (use abbreviation format)
 	abbrev := getObjectTypeAbbreviationForLifecycle(objectType)
 	lifecycleID := fmt.Sprintf("LIFECYCLE-%s-%s", abbrev, version)
 	builder.SetID(lifecycleID)
 
-	// Set object_type and source_type
 	builder.SetField(objects.FieldKeyObjectType, objectType)
 	builder.SetField(objects.FieldKeySourceType, scenarioBuilderSourceBuiltIn)
-
-	// Set title (required by base_object) - derive from object_type
 	builder.SetField(objects.FieldKeyTitle, objects.DeriveLifecycleTitle(objectType))
-
-	// Set status (required by base_object) - lifecycle objects use base_object lifecycle
-	// Valid statuses: "proposed" (initial), "approved", "in_progress", "implemented", "archived", "error"
-	// Default to "proposed" which is the initial status for base_object
 	builder.SetStatus(scenarioBuilderStatusProposed)
 
-	// Set extends if present
 	if lifecycle.Extends != emptyValue {
 		builder.SetField(objects.FieldKeyExtends, lifecycle.Extends)
 	}
 
-	// Convert status_mapping
 	if len(lifecycle.StatusMapping) > 0 {
 		statusMapping := make(map[string]any)
 		for k, v := range lifecycle.StatusMapping {
@@ -172,73 +223,20 @@ func lifecycleToObjectMap(lifecycle *objects.Lifecycle, objectType, version stri
 		builder.SetField(objects.FieldKeyStatusMapping, statusMapping)
 	}
 
-	// Convert statuses
 	if len(lifecycle.Statuses) > 0 {
-		statuses := make([]any, len(lifecycle.Statuses))
-		for i, status := range lifecycle.Statuses {
-			statusMap := map[string]any{
-				"value":                 status.Value,
-				objects.FieldKeyDisplay: status.Display,
-			}
-			if status.Origin {
-				statusMap[objects.FieldKeyOrigin] = status.Origin
-			}
-			if status.Terminal {
-				statusMap["terminal"] = status.Terminal
-			}
-			if status.Archive {
-				statusMap["archive"] = status.Archive
-			}
-			if status.System {
-				statusMap["system"] = status.System
-			}
-			if len(status.Preconditions) > 0 {
-				statusMap["preconditions"] = status.Preconditions
-			}
-			if status.Description != emptyValue {
-				statusMap[objects.FieldKeyDescription] = status.Description
-			}
-			statuses[i] = statusMap
-		}
 		// Use SetField directly since statuses is []any (array of objects), not []string
-		builder.SetField(objects.FieldKeyStatuses, statuses)
+		builder.SetField(objects.FieldKeyStatuses, buildLifecycleStatusesField(lifecycle))
 	}
 
-	// Convert transitions
 	if len(lifecycle.Transitions) > 0 {
-		transitions := make([]any, len(lifecycle.Transitions))
-		for i, transition := range lifecycle.Transitions {
-			transitionMap := map[string]any{
-				"from":                      transition.From,
-				"to":                        transition.To,
-				objects.FieldKeyDescription: transition.Description,
-				"manual":                    transition.Manual,
-				"auto":                      transition.Auto,
-			}
-			if len(transition.Preconditions) > 0 {
-				transitionMap["preconditions"] = transition.Preconditions
-			}
-			transitions[i] = transitionMap
-		}
 		// Use SetField directly since transitions is []any (array of objects), not []string
-		builder.SetField(objects.FieldKeyTransitions, transitions)
+		builder.SetField(objects.FieldKeyTransitions, buildLifecycleTransitionsField(lifecycle))
 	}
 
-	// Convert percent_complete
 	if lifecycle.PercentComplete.Method != emptyValue || len(lifecycle.PercentComplete.DefaultByStatus) > 0 || len(lifecycle.PercentComplete.MilestoneBased) > 0 {
-		percentComplete := map[string]any{
-			objects.FieldKeyMethod: lifecycle.PercentComplete.Method,
-		}
-		if len(lifecycle.PercentComplete.DefaultByStatus) > 0 {
-			percentComplete["default_by_status"] = lifecycle.PercentComplete.DefaultByStatus
-		}
-		if len(lifecycle.PercentComplete.MilestoneBased) > 0 {
-			percentComplete["milestone_based"] = lifecycle.PercentComplete.MilestoneBased
-		}
-		builder.SetField(objects.FieldKeyPercentComplete, percentComplete)
+		builder.SetField(objects.FieldKeyPercentComplete, buildLifecyclePercentCompleteField(lifecycle))
 	}
 
-	// Build the object
 	return builder.Build()
 }
 

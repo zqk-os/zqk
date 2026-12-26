@@ -50,39 +50,33 @@ func TestRunWithStandardStreams_Execution(t *testing.T) {
 	})
 }
 
+func assertSuccessfulTimeoutEcho(t *testing.T, stdout, stderr string, timedOut bool, err error, wantStdout string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("expected nil error, got: %v", err)
+	}
+	if timedOut {
+		t.Fatal("expected timedOut to be false")
+	}
+	if stderr != "" {
+		t.Fatalf("expected empty stderr, got: %q", stderr)
+	}
+	if strings.TrimSpace(stdout) != wantStdout {
+		t.Fatalf("expected %q, got: %q", wantStdout, stdout)
+	}
+}
+
 func TestRunWithTimeout_ZeroAndNegativeBoundaries(t *testing.T) {
 	t.Parallel()
 
 	t.Run("zero timeout delegates to RunWithBuffers directly", func(t *testing.T) {
 		stdout, stderr, timedOut, err := RunWithTimeout(context.Background(), 0, "echo", "zero-timeout-test")
-		if err != nil {
-			t.Fatalf("expected nil error, got: %v", err)
-		}
-		if timedOut {
-			t.Fatal("expected timedOut to be false")
-		}
-		if stderr != "" {
-			t.Fatalf("expected empty stderr, got: %q", stderr)
-		}
-		if strings.TrimSpace(stdout) != "zero-timeout-test" {
-			t.Fatalf("expected 'zero-timeout-test', got: %q", stdout)
-		}
+		assertSuccessfulTimeoutEcho(t, stdout, stderr, timedOut, err, "zero-timeout-test")
 	})
 
 	t.Run("negative timeout behaves as zero timeout", func(t *testing.T) {
 		stdout, stderr, timedOut, err := RunWithTimeout(context.Background(), -1*time.Second, "echo", "negative-timeout-test")
-		if err != nil {
-			t.Fatalf("expected nil error, got: %v", err)
-		}
-		if timedOut {
-			t.Fatal("expected timedOut to be false")
-		}
-		if stderr != "" {
-			t.Fatalf("expected empty stderr, got: %q", stderr)
-		}
-		if strings.TrimSpace(stdout) != "negative-timeout-test" {
-			t.Fatalf("expected 'negative-timeout-test', got: %q", stdout)
-		}
+		assertSuccessfulTimeoutEcho(t, stdout, stderr, timedOut, err, "negative-timeout-test")
 	})
 
 	t.Run("zero timeout command error", func(t *testing.T) {
@@ -111,18 +105,7 @@ func TestRunWithTimeoutGroup_NegativeAndNonExistent(t *testing.T) {
 
 	t.Run("negative timeout behaves as zero timeout group", func(t *testing.T) {
 		stdout, stderr, timedOut, err := RunWithTimeoutGroup(context.Background(), -500*time.Millisecond, "echo", "neg-group")
-		if err != nil {
-			t.Fatalf("expected nil error, got: %v", err)
-		}
-		if timedOut {
-			t.Fatal("expected timedOut to be false")
-		}
-		if stderr != "" {
-			t.Fatalf("expected empty stderr, got: %q", stderr)
-		}
-		if strings.TrimSpace(stdout) != "neg-group" {
-			t.Fatalf("expected 'neg-group', got: %q", stdout)
-		}
+		assertSuccessfulTimeoutEcho(t, stdout, stderr, timedOut, err, "neg-group")
 	})
 
 	t.Run("nonexistent binary returns error without timing out", func(t *testing.T) {

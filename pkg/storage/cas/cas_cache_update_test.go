@@ -1,6 +1,8 @@
 package cas_test
 
 import (
+	"strings"
+
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -109,7 +111,7 @@ func TestCASPostSyncCallback_CacheUpdate(t *testing.T) {
 	}
 
 	// Verify file path is in goals directory
-	if !filepath.HasPrefix(cachedFilePath, goalsDir) {
+	if !strings.HasPrefix(cachedFilePath, goalsDir) {
 		t.Errorf("cache update file path should be in goals directory, got: %s", cachedFilePath)
 	}
 

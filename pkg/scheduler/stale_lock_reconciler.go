@@ -77,12 +77,14 @@ func CleanStaleLocksByAge(dir string, threshold time.Duration) (int, error) {
 		}
 		acquired, lockErr := fl.TryLock()
 		if !acquired || lockErr != nil {
-			_ = fl.Close()
+			wave5CloseWithDebugLog(fl, "Failed to close unacquired stale lock file")
 			continue
 		}
 		removeErr := fileutil.Remove(p)
-		_ = fl.Unlock()
-		_ = fl.Close()
+		if unlockErr := fl.Unlock(); unlockErr != nil {
+			wave5LogBestEffortErr("Failed to unlock stale lock file", unlockErr)
+		}
+		wave5CloseWithDebugLog(fl, "Failed to close stale lock file")
 
 		if removeErr == nil {
 			removed++

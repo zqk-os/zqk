@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # Stage 1: Build product binary
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS builder
 
 WORKDIR /build
 RUN apk add --no-cache git make
@@ -13,7 +13,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/zqk ./cmd/zqk
 
 # Stage 2: Minimal runtime image
-FROM alpine:3.21 AS runner
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS runner
 
 LABEL org.opencontainers.image.title="ZQK Knowledge Kernel" \
       org.opencontainers.image.description="ZQK Knowledge Kernel — local-first, schema-governed knowledge graph, CLI, and autonomous agent orchestration runtime." \

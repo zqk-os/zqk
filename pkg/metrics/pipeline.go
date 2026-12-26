@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -99,6 +100,7 @@ func (mp *MetricPipeline) InitializeSamplerConfig(projectRoot string) error {
 	configPath, err := FindSamplerConfigFile(projectRoot)
 	if err != nil {
 		// Config file not found - use defaults (sampler registry will create samplers on-demand)
+		logging.LogSwallowedError(err)
 		return nil // Not an error - defaults are acceptable
 	}
 
@@ -214,7 +216,11 @@ func (mp *MetricPipeline) DiscoverMetricFields(ontology string) ([]MetricField, 
 
 	// Check object-level traits
 	objectTraits := spec.ResolvedTraits
-	expandedTraits, _ := mp.getTraitRegistry().ExpandTraits(objectTraits) //nolint:errcheck // Use original traits if expansion fails
+	expandedTraits, err := mp.getTraitRegistry().ExpandTraits(objectTraits)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		expandedTraits = objectTraits
+	}
 	hasMetricEnabled := false
 	for _, trait := range expandedTraits {
 		if trait == "base_metric_enabled_group" {
@@ -233,7 +239,11 @@ func (mp *MetricPipeline) DiscoverMetricFields(ontology string) ([]MetricField, 
 
 			// Get field traits
 			fieldTraits := objects.ExtractFieldTraits(fieldMap)
-			expandedFieldTraits, _ := mp.getTraitRegistry().ExpandTraits(fieldTraits) //nolint:errcheck // Use original traits if expansion fails
+			expandedFieldTraits, err := mp.getTraitRegistry().ExpandTraits(fieldTraits)
+			if err != nil {
+				logging.LogSwallowedError(err)
+				expandedFieldTraits = fieldTraits
+			}
 
 			// Check if field has metric traits
 			metricType := mp.detectMetricType(expandedFieldTraits)

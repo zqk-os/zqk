@@ -10,11 +10,15 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// linuxProcRoot is the procfs mount root for Linux FD scanning; overridden in unit tests.
+var linuxProcRoot = "/proc"
+
 func hasOpenAgentFDsLinux(cleanRoot, prefix string) (bool, error) {
-	procs, err := fileutil.ReadDir("/proc")
+	procs, err := fileutil.ReadDir(linuxProcRoot)
 	if err != nil {
 		return false, err
 	}
@@ -27,7 +31,7 @@ func hasOpenAgentFDsLinux(cleanRoot, prefix string) (bool, error) {
 		if !linuxPIDMatchesAgent(name) {
 			continue
 		}
-		fdDir := filepath.Join("/proc", name, "fd")
+		fdDir := filepath.Join(linuxProcRoot, name, "fd")
 		fds, fdErr := fileutil.ReadDir(fdDir)
 		if fdErr != nil {
 			continue
@@ -46,7 +50,7 @@ func hasOpenAgentFDsLinux(cleanRoot, prefix string) (bool, error) {
 }
 
 func linuxPIDMatchesAgent(pid string) bool {
-	cmdlinePath := filepath.Join("/proc", pid, "cmdline")
+	cmdlinePath := filepath.Join(linuxProcRoot, pid, "cmdline")
 	data, err := fileutil.ReadFile(cmdlinePath)
 	if err == nil && len(data) > 0 {
 		identity := strings.ReplaceAll(string(data), "\x00", " ")
@@ -54,7 +58,7 @@ func linuxPIDMatchesAgent(pid string) bool {
 			return true
 		}
 	}
-	commPath := filepath.Join("/proc", pid, "comm")
+	commPath := filepath.Join(linuxProcRoot, pid, "comm")
 	comm, err := fileutil.ReadFile(commPath)
 	if err != nil {
 		return false
@@ -81,6 +85,7 @@ func hasOpenAgentFDsDarwin(ctx context.Context, cleanRoot, _ string) (bool, erro
 	}
 	pgrepOut, err := exec.CommandContext(ctx, "pgrep", "-f", agentProcPattern).Output()
 	if err != nil || len(bytes.TrimSpace(pgrepOut)) == 0 {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 	pidsCSV := strings.Join(strings.Fields(string(pgrepOut)), ",")

@@ -3,6 +3,8 @@ package objects
 import (
 	"errors"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // IStatusChecker provides solid, spec-driven status classification queries for any object kind.
@@ -60,7 +62,10 @@ func (sc *StatusChecker) IsActive(kind, status string) bool {
 		return false
 	}
 	if s, ok := sc.getStatusSpec(kind, status); ok {
-		isPrelim, _ := sc.loader.IsPreliminaryStatusForKind(kind, s.Value)
+		isPrelim, err := sc.loader.IsPreliminaryStatusForKind(kind, s.Value)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		}
 		if isPrelim || s.Terminal || s.Archive || s.System {
 			return false
 		}

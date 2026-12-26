@@ -28,13 +28,19 @@ func (m *mockTraversalConn) ExecuteTraversal(ctx context.Context, traversal prov
 	return nil, nil
 }
 
+func newTestGraphStorage(t *testing.T, conn provider.GraphConnection) (*GraphObjectStorage, context.Context, *pkgctx.SecurityContext) {
+	t.Helper()
+	storage, err := NewGraphObjectStorage(conn, "")
+	if err != nil {
+		t.Fatalf("NewGraphObjectStorage failed: %v", err)
+	}
+	return storage, context.Background(), pkgctx.NewSystemSecurityContext()
+}
+
 // TestGraphObjectStorage_GetNeighbors_BulkTraversal verifies BLI-CEF-PERF-001:
 // ExecuteTraversal is invoked to fetch neighbors in a single bulk query.
 func TestGraphObjectStorage_GetNeighbors_BulkTraversal(t *testing.T) {
-	currentLeaks := goleak.IgnoreCurrent()
-	defer goleak.VerifyNone(t, currentLeaks)
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
+	defer goleak.VerifyNone(t, storageGoleakOptions(goleak.IgnoreCurrent())...)
 
 	startNode := provider.Node{
 		ID:     "OBJ-start",
@@ -63,10 +69,7 @@ func TestGraphObjectStorage_GetNeighbors_BulkTraversal(t *testing.T) {
 		traversalNodes: []*provider.Node{&neighborNode},
 	}
 
-	storage, err := NewGraphObjectStorage(mockConn, "")
-	if err != nil {
-		t.Fatalf("NewGraphObjectStorage failed: %v", err)
-	}
+	storage, ctx, secCtx := newTestGraphStorage(t, mockConn)
 
 	neighbors, err := storage.GetNeighbors(ctx, secCtx, "OBJ-start", "outgoing")
 	if err != nil {
@@ -88,10 +91,7 @@ func TestGraphObjectStorage_GetNeighbors_BulkTraversal(t *testing.T) {
 // TestGraphObjectStorage_FindPathBFS_DepthBound verifies BLI-CEF-PERF-003:
 // BFS search stops at maxBFSDepth without runaway queue expansion.
 func TestGraphObjectStorage_FindPathBFS_DepthBound(t *testing.T) {
-	currentLeaks := goleak.IgnoreCurrent()
-	defer goleak.VerifyNone(t, currentLeaks)
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
+	defer goleak.VerifyNone(t, storageGoleakOptions(goleak.IgnoreCurrent())...)
 
 	// Construct a long chain exceeding maxBFSDepth (35 nodes)
 	const chainLen = 35
@@ -115,10 +115,7 @@ func TestGraphObjectStorage_FindPathBFS_DepthBound(t *testing.T) {
 		chainLen: chainLen,
 	}
 
-	storage, err := NewGraphObjectStorage(mockConn, "")
-	if err != nil {
-		t.Fatalf("NewGraphObjectStorage failed: %v", err)
-	}
+	storage, ctx, secCtx := newTestGraphStorage(t, mockConn)
 
 	// Searching from 0 to 34 should not find path because chainLen > maxBFSDepth (32)
 	path, err := storage.findPathBFS(ctx, secCtx, "CHAIN-NODE-0", fmt.Sprintf("CHAIN-NODE-%d", chainLen-1))
@@ -137,7 +134,9 @@ type mockChainConn struct {
 
 func (m *mockChainConn) ExecuteTraversal(ctx context.Context, traversal provider.TraversalQuery) (*provider.QueryResult, error) {
 	var idx int
-	_, _ = fmt.Sscanf(traversal.StartNodeID, "CHAIN-NODE-%d", &idx)
+	if _, err := fmt.Sscanf(traversal.StartNodeID, "CHAIN-NODE-%d", &idx); err != nil {
+		return nil, fmt.Errorf("parse chain node ID %q: %w", traversal.StartNodeID, err)
+	}
 	nextIdx := idx + 1
 	if nextIdx < m.chainLen {
 		nextID := fmt.Sprintf("CHAIN-NODE-%d", nextIdx)

@@ -45,12 +45,12 @@ func (s *Server) prepareReinitialization() {
 	oldToolCount := s.getToolCount()
 	s.toolProfileApplied.Store(false)
 	s.toolsAllowlistApplied.Store(false)
-	_ = concurrency.RunInLock(&s.toolsMu, func() error {
+	logging.LogSwallowedError(concurrency.RunInLock(&s.toolsMu, func() error {
 		s.tools = make(map[string]Tool)
 		s.toolsCache.Store([]Tool{})     // Clear cache atomically
 		s.promptsCache.Store([]Prompt{}) // Clear prompts cache too
 		return nil
-	})
+	}))
 	s.traceLogf("[MCP_DEBUG] Cleared tools for re-initialization (was %d tools)", oldToolCount)
 }
 
@@ -77,37 +77,32 @@ func extractClientInfoWithEnvFallback(initParams InitializeParams, allowEnvFallb
 	}
 
 	// Extract session_id from capabilities if present
-	if sessionID, ok := initParams.Capabilities[objects.FieldKeySessionID].(string); ok && sessionID != emptyValue {
+	if sessionID := objects.GetString(initParams.Capabilities, objects.FieldKeySessionID); sessionID != emptyValue {
 		clientInfo[clientInfoSessionID] = sessionID
 	}
 
 	// Extract authentication credentials
-	if keyID, ok := initParams.Capabilities["keystore_key_id"].(string); ok && keyID != emptyValue {
+	if keyID := objects.GetString(initParams.Capabilities, "keystore_key_id"); keyID != emptyValue {
 		clientInfo[clientInfoKeystoreKeyID] = keyID
 	} else if allowEnvFallback {
 		if envKeyID := zqkenv.MCPKeystoreKeyID().Get(); envKeyID != emptyValue {
 			clientInfo[clientInfoKeystoreKeyID] = envKeyID
 		}
 	}
-	if username, ok := initParams.Capabilities[objects.FieldKeyUsername].(string); ok && username != emptyValue {
+	if username := objects.GetString(initParams.Capabilities, objects.FieldKeyUsername); username != emptyValue {
 		clientInfo[clientInfoUsername] = username
 	}
 	// Note: password is not stored in clientInfo to prevent cross-field map taint
 	// in static analysis (CodeQL go/weak-sensitive-data-hashing).
-	if oauthToken, ok := initParams.Capabilities["oauth_token"].(string); ok && oauthToken != emptyValue {
+	if oauthToken := objects.GetString(initParams.Capabilities, "oauth_token"); oauthToken != emptyValue {
 		clientInfo[clientInfoOAuthTok] = oauthToken
 	}
-	if pat, ok := initParams.Capabilities["personal_access_token"].(string); ok && pat != emptyValue {
+	if pat := objects.GetString(initParams.Capabilities, "personal_access_token"); pat != emptyValue {
 		clientInfo[clientInfoPersonalAccessToken] = pat
 	}
 
-	// Extract roles and permissions
-	if roles, ok := initParams.Capabilities[objects.FieldKeyRoles].([]any); ok {
-		clientInfo[clientInfoRoles] = roles
-	}
-	if perms, ok := initParams.Capabilities[objects.FieldKeyPermissions].([]any); ok {
-		clientInfo[clientInfoPermissions] = perms
-	}
+	// Untrusted client-claimed roles and permissions are never accepted from initialize capabilities;
+	// authoritative roles/permissions are derived strictly from verified CAS accounts, credentials, or mTLS.
 
 	return clientInfo
 }
@@ -168,10 +163,8 @@ func (s *Server) setupClientID(initParams InitializeParams) string {
 }
 
 func (s *Server) setupClientIDWithContext(ctx context.Context, initParams InitializeParams) string {
-	var clientID string
-	if id, ok := initParams.Capabilities[objects.FieldKeyClientID].(string); ok && id != emptyValue {
-		clientID = id
-	} else {
+	clientID := objects.GetString(initParams.Capabilities, objects.FieldKeyClientID)
+	if clientID == emptyValue {
 		rolePrefix := DefaultClientIDPrefix
 		clientID = fmt.Sprintf("%s%d_%d", rolePrefix, time.Now().UnixNano(), time.Now().Unix())
 	}
@@ -180,13 +173,9 @@ func (s *Server) setupClientIDWithContext(ctx context.Context, initParams Initia
 		cs.setClientID(clientID)
 	}
 	if !s.multiClient.Load() {
-		_ = concurrency.RunInLockWithLogger(
-			&s.clientIDMu, LockNameMcpServerSetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				s.clientID = clientID
-				return nil
-			},
-		)
+		runInLockLogged(&s.clientIDMu, LockNameMcpServerSetClientId, func() {
+			s.clientID = clientID
+		})
 	}
 
 	return clientID
@@ -195,10 +184,10 @@ func (s *Server) setupClientIDWithContext(ctx context.Context, initParams Initia
 // recordConnectionEvent records the connect event for a new connection
 func (s *Server) recordConnectionEvent(sequenceID, clientID string, initParams InitializeParams) {
 	var isNewConnection bool
-	_ = concurrency.RunInRLock(&s.sequenceIDMu, func() error {
+	logging.LogSwallowedError(concurrency.RunInRLock(&s.sequenceIDMu, func() error {
 		isNewConnection = s.currentSequenceID == emptyValue
 		return nil
-	})
+	}))
 
 	if isNewConnection {
 		connectClientID := clientID
@@ -215,52 +204,27 @@ func (s *Server) recordConnectionEvent(sequenceID, clientID string, initParams I
 // handleAuthenticationFlow processes authentication and account resolution
 // Returns updated clientInfo and accountID, or an error if authentication fails
 func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
-	accountID, _ := clientInfo[clientInfoAccountID].(string)
+	// Discard any client-supplied roles/permissions before every authentication path.
+	delete(clientInfo, clientInfoRoles)
+	delete(clientInfo, clientInfoPermissions)
+
+	accountID := objects.GetString(clientInfo, clientInfoAccountID)
 
 	// In multiClient (TCP/TLS/mTLS) mode, NEVER trust self-reported clientInfo.name, client_id,
-	// account_id, or process env without verified cryptographic credentials or loopback token proof.
+	// account_id, or process env without verified cryptographic credentials, verified mTLS client
+	// certificates, or loopback token proof.
 	if s.multiClient.Load() {
-		if isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) && s.verifyLoopbackAdapterToken(initParams) {
-			if accountID != emptyValue && accountID != SystemAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication required: loopback adapter token cannot assume arbitrary account_id without account credentials",
-				}
-			}
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		hasExplicitCreds := hasCredentials(clientInfo) ||
-			(initParams.Capabilities != nil && (initParams.Capabilities[clientInfoPassword] != nil ||
-				initParams.Capabilities["secret"] != nil ||
-				initParams.Capabilities["keystore_secret"] != nil ||
-				initParams.Capabilities["api_key"] != nil))
-		if hasExplicitCreds {
-			authedInfo, resolvedAccountID, authErr := s.handleCredentialAuthentication(ctx, clientInfo, initParams)
-			if authErr != nil {
-				return nil, "", authErr
-			}
-			if accountID != emptyValue && accountID != resolvedAccountID {
-				return nil, "", &JSONRPCError{
-					Code:    Unauthenticated,
-					Message: "Authentication failed: supplied account_id does not match authenticated credential",
-				}
-			}
-			return authedInfo, resolvedAccountID, nil
-		}
-
-		return nil, "", &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: "Authentication required: loopback/TCP MCP listener requires verified credentials or mTLS (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
-		}
+		return s.handleMultiClientAuthenticationFlow(ctx, clientID, accountID, clientInfo, initParams)
 	}
+
+	projectRoot := s.authProjectRoot()
+	accountFromEnv := false
 
 	// Single-client stdio mode: allow process env / registry resolution when account_id not explicitly supplied
 	if accountID == emptyValue {
 		if envAccountID := strings.TrimSpace(zqkenv.MCPAccountID().Get()); envAccountID != emptyValue {
 			accountID = envAccountID
+			accountFromEnv = true
 			clientInfo[clientInfoAccountID] = accountID
 		} else {
 			accountID = s.resolveAccountIDFromRegistry(initParams.ClientInfo.Name, clientInfo)
@@ -276,103 +240,104 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 	// Enforce agent registry
 	if agentConfig != nil {
 		clientInfo = enforceAgentRegistry(clientInfo, agentConfig)
-		if enforcedAccountID, ok := clientInfo[clientInfoAccountID].(string); ok && enforcedAccountID != accountID {
+		if enforcedAccountID := objects.GetString(clientInfo, clientInfoAccountID); enforcedAccountID != emptyValue && enforcedAccountID != accountID {
 			accountID = enforcedAccountID
+			accountFromEnv = false
 		}
 	}
 
 	// Handle authentication if no account ID
 	if accountID == emptyValue {
-		// Check if valid session object is provided (stdio only)
-		if clientID != emptyValue {
-			if s.storageProvider != nil {
-				systemSecCtx := pkgctx.NewSystemSecurityContext()
-				sessionObj, readErr := s.storageProvider.Read(ctx, systemSecCtx, clientID)
-				if readErr == nil && sessionObj != nil {
-					k, _ := sessionObj[objects.FieldKeyKind].(string)
-					if k == objects.KindMcpSession || k == "session" {
-						if accID, exists := sessionObj[objects.FieldKeyAccountID].(string); exists && accID != "" {
-							accountID = accID
-							clientInfo[clientInfoAccountID] = accountID
-
-							var projectRoot string
-							if s.initCtx != nil {
-								projectRoot = s.initCtx.ProjectRoot
-							} else {
-								projectRoot = s.GetProjectRoot()
-							}
-
-							if projectRoot != emptyValue {
-								accountObj, loadErr := s.loadAccountObject(accountID, projectRoot)
-								if loadErr == nil && accountObj != nil {
-									roles := ExtractRolesFromAccount(accountObj)
-									permissions := ExtractPermissionsFromAccount(accountObj)
-
-									if len(roles) > 0 {
-										rolesAny := make([]any, len(roles))
-										for i, r := range roles {
-											rolesAny[i] = r
-										}
-										clientInfo[clientInfoRoles] = rolesAny
-									}
-									if len(permissions) > 0 {
-										permsAny := make([]any, len(permissions))
-										for i, p := range permissions {
-											permsAny[i] = p
-										}
-										clientInfo[clientInfoPermissions] = permsAny
-									}
-								}
-							}
-							return clientInfo, accountID, nil
-						}
-					}
-				}
-			}
-		}
-
-		// Check if system account (permitted only in local stdio mode)
-		if clientID != emptyValue && (strings.HasPrefix(clientID, SystemAccountID) || strings.HasPrefix(clientID, SystemAccountPrefix)) {
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
-		if !hasCredentials(clientInfo) &&
-			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.GetConfig())) {
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		// Handle credential-based authentication
-		if hasCredentials(clientInfo) || (initParams.Capabilities != nil && initParams.Capabilities["password"] != nil) {
-			return s.handleCredentialAuthentication(ctx, clientInfo, initParams)
-		}
-
-		// Elicit authentication for interactive stdio sessions
-		return s.eliciteAuthentication(ctx, clientID, clientInfo, initParams)
+		return s.resolveUnidentifiedStdioAccount(ctx, projectRoot, clientID, clientInfo, initParams)
 	}
 
+	return s.resolveAndVerifyStdioAccount(projectRoot, clientID, accountID, accountFromEnv, clientInfo, initParams)
+}
+
+func (s *Server) resolveStdioSessionAccount(ctx context.Context, projectRoot, clientID string, clientInfo map[string]any) (map[string]any, string, bool, error) {
+	if clientID == emptyValue || s.storageProvider == nil {
+		return nil, "", false, nil
+	}
+	systemSecCtx := pkgctx.NewSystemSecurityContext()
+	sessionObj, readErr := s.storageProvider.Read(ctx, systemSecCtx, clientID)
+	if readErr == nil && sessionObj != nil {
+		k := objects.GetString(sessionObj, objects.FieldKeyKind)
+		accID := objects.GetString(sessionObj, objects.FieldKeyAccountID)
+		if (k == objects.KindMcpSession || k == "session") && accID != emptyValue {
+			resolvedInfo, resolvedAccountID, err := s.applyStdioSessionAccount(projectRoot, accID, clientInfo)
+			return resolvedInfo, resolvedAccountID, true, err
+		}
+	}
+	return nil, "", false, nil
+}
+
+func (s *Server) applyStdioSessionAccount(projectRoot, accountID string, clientInfo map[string]any) (map[string]any, string, error) {
+	clientInfo[clientInfoAccountID] = accountID
+	delete(clientInfo, clientInfoRoles)
+	delete(clientInfo, clientInfoPermissions)
+
+	if projectRoot != emptyValue && hasInitializedAccountCAS(projectRoot) && accountID != SystemAccountID {
+		resolvedID, roles, permissions, verifyErr := s.verifyActiveStdioCASAccount(accountID, projectRoot)
+		if verifyErr != nil {
+			return nil, "", &JSONRPCError{
+				Code:    Unauthenticated,
+				Message: fmt.Sprintf("Authentication failed: %v", verifyErr),
+			}
+		}
+		accountID = resolvedID
+		clientInfo[clientInfoAccountID] = resolvedID
+		clientInfo[clientInfoRoles] = stringsToAnySlice(roles)
+		if len(permissions) > 0 {
+			clientInfo[clientInfoPermissions] = stringsToAnySlice(permissions)
+		}
+	}
 	return clientInfo, accountID, nil
+}
+
+func (s *Server) resolveUnidentifiedStdioAccount(ctx context.Context, projectRoot, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
+	// Check if valid session object is provided (stdio only)
+	if resolvedInfo, resolvedAccountID, matched, err := s.resolveStdioSessionAccount(ctx, projectRoot, clientID, clientInfo); matched {
+		return resolvedInfo, resolvedAccountID, err
+	}
+
+	// Check if system account (permitted only in local stdio mode)
+	if isSystemClientID(clientID) {
+		clientInfo[clientInfoAccountID] = SystemAccountID
+		return clientInfo, SystemAccountID, nil
+	}
+
+	// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
+	if !hasCredentials(clientInfo) &&
+		(verifyLocalStdioToken(projectRoot, initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.GetConfig())) {
+		clientInfo[clientInfoAccountID] = SystemAccountID
+		return clientInfo, SystemAccountID, nil
+	}
+
+	// Handle credential-based authentication
+	if hasCredentials(clientInfo) || (initParams.Capabilities != nil && initParams.Capabilities["password"] != nil) {
+		return s.handleCredentialAuthentication(ctx, clientInfo, initParams)
+	}
+
+	// Elicit authentication for interactive stdio sessions
+	return s.eliciteAuthentication(ctx, clientID, clientInfo, initParams)
+}
+
+func (s *Server) resolveClientIDForError() string {
+	clientID := s.getClientIDWithRole()
+	if clientID == emptyValue {
+		runInRLockLogged(&s.clientIDMu, LockNameMcpServerGetClientIdError, func() {
+			clientID = s.clientID
+		})
+	}
+	return clientID
 }
 
 // handleCredentialAuthentication validates credentials and resolves account
 func (s *Server) handleCredentialAuthentication(ctx context.Context, clientInfo map[string]any, initParams ...InitializeParams) (map[string]any, string, error) {
 	resolvedAccountID, resolvedRoles, resolvedPerms, err := s.validateCredentialsAndResolveAccount(ctx, clientInfo, initParams...)
 	if err != nil {
-		clientID := s.getClientIDWithRole()
-		if clientID == emptyValue {
-			_ = concurrency.RunInRLockWithLogger(
-				&s.clientIDMu, LockNameMcpServerGetClientIdError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					clientID = s.clientID
-					return nil
-				},
-			)
-		}
-		_ = s.SendCriticalError( //nolint:errcheck // Best effort - error notification
+		clientID := s.resolveClientIDForError()
+		logging.LogSwallowedError(s.SendCriticalError(
 			err,
 			"error",
 			"authentication",
@@ -390,7 +355,7 @@ func (s *Server) handleCredentialAuthentication(ctx context.Context, clientInfo 
 			},
 			clientID,
 			false,
-		)
+		))
 		return nil, "", errfmt.Newf("authentication failed").Wrap(err)
 	}
 
@@ -595,17 +560,8 @@ func (s *Server) enforceRoleAndSecurity(clientInfo map[string]any, accountID str
 	cfg := s.GetConfig()
 	enforcedClientInfo, err := enforceRoleEnforcement(clientInfo, cfg, projectRoot, s)
 	if err != nil {
-		clientID := s.getClientIDWithRole()
-		if clientID == emptyValue {
-			_ = concurrency.RunInRLockWithLogger(
-				&s.clientIDMu, LockNameMcpServerGetClientIdError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					clientID = s.clientID
-					return nil
-				},
-			)
-		}
-		_ = s.SendCriticalError( //nolint:errcheck // Best effort - error notification
+		clientID := s.resolveClientIDForError()
+		logging.LogSwallowedError(s.SendCriticalError(
 			err,
 			"error",
 			"authorization",
@@ -622,7 +578,7 @@ func (s *Server) enforceRoleAndSecurity(clientInfo map[string]any, accountID str
 			},
 			clientID,
 			false,
-		)
+		))
 		return nil, errfmt.Newf("role enforcement failed").Wrap(err)
 	}
 
@@ -681,7 +637,7 @@ func (s *Server) initializeSecurityContext(ctx context.Context, clientInfo map[s
 	}
 
 	// Persist any in-memory pre-auth session only now that authentication has succeeded (GH-1637).
-	if sessionID, ok := clientInfo[clientInfoSessionID].(string); ok && sessionID != emptyValue {
+	if sessionID := objects.GetString(clientInfo, clientInfoSessionID); sessionID != emptyValue {
 		if pending, isPending := s.consumePendingAuthSession(sessionID); isPending {
 			accountID := emptyValue
 			if secCtx != nil {
@@ -820,52 +776,39 @@ func (s *Server) shouldBootstrapCLITools() bool {
 		shouldRegister = *cfg.MCPServer.RegisterCLITools
 	}
 	aliasMode := cfg != nil && cfg.MCPServer.Tools.AliasMode != nil && *cfg.MCPServer.Tools.AliasMode
-	return s.rootCommand != nil && shouldRegister && !aliasMode
+	return s.GetRootCommand() != nil && shouldRegister && !aliasMode
 }
 
-// registerToolsAndResources registers all tools and resources for the server
-func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
-	// Build permission cache asynchronously
-	if s.permissionCache != nil {
-		if pc, ok := s.permissionCache.(*PermissionCache); ok {
-			goroutinelabels.NewGoroutine("mcp_permission_cache_builder", "building permission cache asynchronously").
-				StartSimple(func() {
-					_ = pc.BuildPermissionCache(secCtx) //nolint:errcheck
-				})
-		}
+func (s *Server) buildPermissionCacheAsync(secCtx *pkgctx.SecurityContext) {
+	pc := s.GetPermissionCache()
+	if pc == nil {
+		return
 	}
-
-	// Register built-in tools synchronously
-	// Log tool count before registration for debugging
-	beforeCount := s.getToolCount()
-	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: starting with %d tools", beforeCount)
-
-	s.registerCoreBuiltinTools(secCtx)
-	RegisterOnboardingPrompts(s)
-
-	// Log tool count after registration for debugging
-	afterCount := s.getToolCount()
-	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: registered tools, now have %d tools (was %d)", afterCount, beforeCount)
-
-	// Log actual tool names for debugging
-	var toolNames []string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.toolsMu, LockNameMcpServerRegisterToolsDebug, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			toolNames = make([]string, 0, len(s.tools))
-			for name := range s.tools {
-				toolNames = append(toolNames, name)
+	goroutinelabels.NewGoroutine("mcp_permission_cache_builder", "building permission cache asynchronously").
+		StartSimple(func() {
+			if err := pc.BuildPermissionCache(secCtx); err != nil && s.getTraceWriter() != nil {
+				logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+				logging.Fluent(logger).Warn("Failed to build permission cache asynchronously").
+					WithError(err).
+					EmitComponent("mcp_server").
+					String("trace", "true").
+					Log()
 			}
-			return nil
-		},
-	)
-	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: tool names: %v", toolNames)
+		})
+}
 
-	defaultToolCount := s.getToolCount()
-	defaultPromptCount := s.getPromptCount()
-	defaultResourceCount := s.getResourceCount()
+func (s *Server) registeredToolNames() []string {
+	var toolNames []string
+	runInRLockLogged(&s.toolsMu, LockNameMcpServerRegisterToolsDebug, func() {
+		toolNames = make([]string, 0, len(s.tools))
+		for name := range s.tools {
+			toolNames = append(toolNames, name)
+		}
+	})
+	return toolNames
+}
 
-	// Execute resource discovery and CLI tool bootstrapping in parallel
+func (s *Server) runParallelToolAndResourceBootstrap(secCtx *pkgctx.SecurityContext) {
 	executor := NewParallelExecutor()
 
 	executor.Execute(func() error {
@@ -873,7 +816,7 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 			loader := NewStorageMCPSpecLoader(s.storageProvider)
 			specs, err := loader.LoadMCPSpecs(pkgctx.NewSystemContext(), secCtx)
 			if err == nil && len(specs) > 0 {
-				_ = ApplyMCPSpecs(s, specs)
+				logging.LogSwallowedError(ApplyMCPSpecs(s, specs))
 			}
 		}
 		return nil
@@ -896,7 +839,7 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 			if bootstrapSecCtx == nil {
 				bootstrapSecCtx = secCtx
 			}
-			if err := bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, bootstrapSecCtx, s.GetProjectRoot(), s.GetConfig()); err != nil {
+			if err := bootstrapCLIToolsForServerWithConfig(s, s.GetRootCommand(), bootstrapSecCtx, s.GetProjectRoot(), s.GetConfig()); err != nil {
 				if s.getTraceWriter() != nil {
 					logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
 					logging.Fluent(logger).Error("Failed to bootstrap CLI tools", err).
@@ -936,7 +879,9 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 				Log()
 		}
 	}
+}
 
+func (s *Server) applyToolFilteringAndVerify(defaultToolCount, defaultPromptCount, defaultResourceCount int) {
 	// Apply MCP tool profile filtering (minimal, kernel, full) before optional explicit allowlist
 	beforeProfile := s.getToolCount()
 	s.applyEffectiveToolProfile()
@@ -989,6 +934,35 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 		Log()
 }
 
+// registerToolsAndResources registers all tools and resources for the server
+func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
+	// Build permission cache asynchronously
+	s.buildPermissionCacheAsync(secCtx)
+
+	// Register built-in tools synchronously
+	// Log tool count before registration for debugging
+	beforeCount := s.getToolCount()
+	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: starting with %d tools", beforeCount)
+
+	s.registerCoreBuiltinTools(secCtx)
+	RegisterOnboardingPrompts(s)
+
+	// Log tool count after registration for debugging
+	afterCount := s.getToolCount()
+	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: registered tools, now have %d tools (was %d)", afterCount, beforeCount)
+	s.traceLogf("[MCP_DEBUG] registerToolsAndResources: tool names: %v", s.registeredToolNames())
+
+	defaultToolCount := s.getToolCount()
+	defaultPromptCount := s.getPromptCount()
+	defaultResourceCount := s.getResourceCount()
+
+	// Execute resource discovery and CLI tool bootstrapping in parallel
+	s.runParallelToolAndResourceBootstrap(secCtx)
+
+	// Apply profile/allowlist filtering and record registration telemetry
+	s.applyToolFilteringAndVerify(defaultToolCount, defaultPromptCount, defaultResourceCount)
+}
+
 // registerToolsOnly registers built-in tools, optionally CLI-discovered tools, and applies
 // tools allowlist. Used by ListExposedTools for discovery (no resources, no permission cache).
 func (s *Server) registerToolsOnly(secCtx *pkgctx.SecurityContext) {
@@ -1031,13 +1005,9 @@ func (s *Server) finalizeInitialization(clientID, sequenceID string, initParams 
 	toolCountAfterInit := s.getToolCount()
 	initializeClientID := clientID
 	if initializeClientID == emptyValue {
-		_ = concurrency.RunInRLockWithLogger(
-			&s.clientIDMu, LockNameMcpServerInitializeGetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				initializeClientID = s.clientID
-				return nil
-			},
-		)
+		runInRLockLogged(&s.clientIDMu, LockNameMcpServerInitializeGetClientId, func() {
+			initializeClientID = s.clientID
+		})
 	}
 	if sequenceID != emptyValue {
 		s.recordClientEvent(sequenceID, initializeClientID, "initialize", map[string]any{

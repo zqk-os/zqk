@@ -121,7 +121,7 @@ func (s *Server) loadStoredPromptTemplates(ctx context.Context) []casPromptTempl
 	filter := map[string]any{
 		objects.FieldKeyKind: objects.KindPromptTemplate,
 	}
-	resultAny, err := s.storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	resultAny, err := s.storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
 	if err != nil {
 		return nil
 	}
@@ -183,11 +183,7 @@ func (s *Server) loadCanonicalSeedPromptTemplates() []casPromptTemplate {
 }
 
 func (s *Server) getPromptSecurityContext() *pkgctx.SecurityContext {
-	s.secCtxMu.RLock()
-	raw := s.secCtx
-	s.secCtxMu.RUnlock()
-
-	if secCtx, ok := raw.(*pkgctx.SecurityContext); ok && secCtx != nil {
+	if secCtx := s.GetSecurityContext(); secCtx != nil {
 		return secCtx
 	}
 	return pkgctx.NewSystemSecurityContext()

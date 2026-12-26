@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -54,6 +56,7 @@ func TestAsyncValidator_RealValidation_ReproducesHang(t *testing.T) {
 			_, readErr := fileutil.ReadFile(registryFile)
 			if readErr != nil {
 				// Ignore read errors for test
+				logging.LogSwallowedError(readErr)
 			}
 		}
 
@@ -199,8 +202,8 @@ func TestAsyncValidator_HashRegistryContention(t *testing.T) {
 		}
 		_ = loadData // Use the data
 
-		// Simulate some work
-		time.Sleep(1 * time.Millisecond) // Small delay to increase contention
+		// Yield to increase goroutine scheduling contention
+		runtime.Gosched()
 
 		// Simulate registry.Save() - multiple goroutines doing this concurrently
 		// This acquires a lock, does file I/O, and calls file.Sync() which can block!

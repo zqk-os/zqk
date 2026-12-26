@@ -13,6 +13,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 )
@@ -40,8 +41,15 @@ func initializeJobHistoryContext(ctx *cli.Context, cmd *cobra.Command) (*JobHist
 		return nil, err
 	}
 
-	jobIDFilter, _ := cmd.Flags().GetString("job-id") //nolint:errcheck
-	limit, _ := cmd.Flags().GetInt("limit")           //nolint:errcheck
+	var flags optionalFlagReader
+	jobIDFilter := flags.String(cmd, "job-id")
+	limit := flags.Int(cmd, "limit")
+	sinceStr := flags.String(cmd, "since")
+	untilStr := flags.String(cmd, "until")
+	bypassCache := flags.Bool(cmd, "bypass-cache")
+	if err := flags.Err(); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 5000 // Default limit
 	}
@@ -51,18 +59,17 @@ func initializeJobHistoryContext(ctx *cli.Context, cmd *cobra.Command) (*JobHist
 
 	// Parse time range filters (supports RFC3339, relative durations, and natural language)
 	var sinceTime, untilTime *time.Time
-	if sinceStr, _ := cmd.Flags().GetString("since"); sinceStr != emptyValue { //nolint:errcheck
+	if sinceStr != emptyValue {
 		if t := parseTimeString(sinceStr, true); t != nil {
 			sinceTime = t
 		}
 	}
-	if untilStr, _ := cmd.Flags().GetString("until"); untilStr != emptyValue { //nolint:errcheck
+	if untilStr != emptyValue {
 		if t := parseTimeString(untilStr, false); t != nil {
 			untilTime = t
 		}
 	}
 
-	bypassCache, _ := cmd.Flags().GetBool("bypass-cache") //nolint:errcheck
 	// If time filters are specified, we must bypass cache (cache doesn't support time ranges)
 	if sinceTime != nil || untilTime != nil {
 		bypassCache = true
@@ -84,12 +91,7 @@ func initializeJobHistoryContext(ctx *cli.Context, cmd *cobra.Command) (*JobHist
 	}, nil
 }
 
-// queryAuditEvents queries audit events for scheduler jobs
-// Filters by both target_kind and event_type to ensure we get scheduler job execution events
-// Uses high-volume event cache when available for faster queries
-func queryAuditEvents(jhc *JobHistoryContext) ([]map[string]any, error) {
-	useCache, cacheEventIDs := resolveHistoryCacheWindow(jhc)
-
+func buildAuditEventFilters(jhc *JobHistoryContext) map[string]any {
 	// Filter by target_kind AND event_type to get scheduler job execution events
 	// Event types and target kind are dynamically loaded from specs and cached
 	eventTypes, err := getSchedulerJobEventTypes()
@@ -121,6 +123,44 @@ func queryAuditEvents(jhc *JobHistoryContext) ([]map[string]any, error) {
 			filters[getAuditEventCreatedAtField()] = timeFilter
 		}
 	}
+	return filters
+}
+
+func fetchAuditEventResult(ctx stdcontext.Context, jhc *JobHistoryContext, useCache bool, cacheEventIDs []string, filters map[string]any) (*storagepkg.QueryResult, error) {
+	if useCache {
+		// Read events from cache IDs (faster than full List)
+		objs := make([]map[string]any, 0, len(cacheEventIDs))
+		for _, id := range cacheEventIDs {
+			if obj, err := jhc.StorageProvider.Read(ctx, jhc.SecCtx, id); err == nil {
+				objs = append(objs, obj)
+			}
+		}
+		return &storagepkg.QueryResult{Objects: objs}, nil
+	}
+
+	// Fallback to full List query
+	auditResult, err := jhc.StorageProvider.List(ctx, jhc.SecCtx, jhc.StorageCtx, storagepkg.ListFilter{
+		Kind:    schedulerKindAuditEvent,
+		Filters: filters,
+		SortBy:  getAuditEventCreatedAtField(),
+		SortAsc: false,
+		Limit:   jhc.Limit,
+	})
+	if err != nil {
+		if ctx.Err() == stdcontext.DeadlineExceeded {
+			return nil, errfmt.Errorf("query timed out after 300 seconds (try reducing --limit or using --since/--until to narrow the time range)")
+		}
+		return nil, errfmt.Newf("failed to query audit events").Wrap(err)
+	}
+	return auditResult, nil
+}
+
+// queryAuditEvents queries audit events for scheduler jobs
+// Filters by both target_kind and event_type to ensure we get scheduler job execution events
+// Uses high-volume event cache when available for faster queries
+func queryAuditEvents(jhc *JobHistoryContext) ([]map[string]any, error) {
+	useCache, cacheEventIDs := resolveHistoryCacheWindow(jhc)
+	filters := buildAuditEventFilters(jhc)
 
 	// Use context with timeout to prevent hanging (60 second timeout)
 	ctx, cancel := stdcontext.WithTimeout(pkgctx.NewSystemContext(), 60*time.Second)
@@ -135,33 +175,9 @@ func queryAuditEvents(jhc *JobHistoryContext) ([]map[string]any, error) {
 			Log()
 	}
 
-	var auditResult *storagepkg.QueryResult
-	if useCache {
-		// Read events from cache IDs (faster than full List)
-		objects := make([]map[string]any, 0, len(cacheEventIDs))
-		for _, id := range cacheEventIDs {
-			if obj, err := jhc.StorageProvider.Read(ctx, jhc.SecCtx, id); err == nil {
-				objects = append(objects, obj)
-			}
-		}
-		auditResult = &storagepkg.QueryResult{Objects: objects}
-	} else {
-		// Fallback to full List query
-		limit := jhc.Limit
-		var err error
-		auditResult, err = jhc.StorageProvider.List(ctx, jhc.SecCtx, jhc.StorageCtx, storagepkg.ListFilter{
-			Kind:    schedulerKindAuditEvent,
-			Filters: filters,
-			SortBy:  getAuditEventCreatedAtField(),
-			SortAsc: false,
-			Limit:   limit,
-		})
-		if err != nil {
-			if ctx.Err() == stdcontext.DeadlineExceeded {
-				return nil, errfmt.Errorf("query timed out after 300 seconds (try reducing --limit or using --since/--until to narrow the time range)")
-			}
-			return nil, errfmt.Newf("failed to query audit events").Wrap(err)
-		}
+	auditResult, err := fetchAuditEventResult(ctx, jhc, useCache, cacheEventIDs, filters)
+	if err != nil {
+		return nil, err
 	}
 
 	// Show progress after query completes
@@ -438,7 +454,8 @@ func aggregateJobStatsFromCache(jhc *JobHistoryContext) map[string]*jobStats {
 
 		// Determine last run time and outcome
 		// Use the most recent of LastCompleted or LastFailed
-		if !entry.LastCompleted.IsZero() && !entry.LastFailed.IsZero() {
+		switch {
+		case !entry.LastCompleted.IsZero() && !entry.LastFailed.IsZero():
 			if entry.LastCompleted.After(entry.LastFailed) {
 				stats.LastRunAt = entry.LastCompleted.Format(time.RFC3339)
 				stats.LastOutcome = historyOutcomeSuccess
@@ -446,10 +463,10 @@ func aggregateJobStatsFromCache(jhc *JobHistoryContext) map[string]*jobStats {
 				stats.LastRunAt = entry.LastFailed.Format(time.RFC3339)
 				stats.LastOutcome = historyOutcomeFailed
 			}
-		} else if !entry.LastCompleted.IsZero() {
+		case !entry.LastCompleted.IsZero():
 			stats.LastRunAt = entry.LastCompleted.Format(time.RFC3339)
 			stats.LastOutcome = historyOutcomeSuccess
-		} else if !entry.LastFailed.IsZero() {
+		case !entry.LastFailed.IsZero():
 			stats.LastRunAt = entry.LastFailed.Format(time.RFC3339)
 			stats.LastOutcome = historyOutcomeFailed
 		}
@@ -534,10 +551,10 @@ func isCompletionEventSuccess(fields *AuditEventFields) bool {
 
 func extractFailureReasonClass(event map[string]any, fields *AuditEventFields) string {
 	if fields.Metadata != nil {
-		if rawClass, ok := fields.Metadata[schedulerpkg.KeyFailureReasonClass].(string); ok && strings.TrimSpace(rawClass) != emptyValue {
-			return strings.TrimSpace(rawClass)
+		if rawClass := strings.TrimSpace(objects.GetString(fields.Metadata, schedulerpkg.KeyFailureReasonClass)); rawClass != emptyValue {
+			return rawClass
 		}
-		if rawErr, ok := fields.Metadata[schedulerpkg.KeyError].(string); ok && strings.TrimSpace(rawErr) != emptyValue {
+		if rawErr := strings.TrimSpace(objects.GetString(fields.Metadata, schedulerpkg.KeyError)); rawErr != emptyValue {
 			return schedulerpkg.ClassifyFailureReason(rawErr)
 		}
 	}

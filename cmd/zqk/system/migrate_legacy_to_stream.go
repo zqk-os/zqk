@@ -4,11 +4,7 @@
 package system
 
 import (
-	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/datacell"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -18,21 +14,25 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // NewMigrateLegacyToStreamCmd creates the migrate-legacy-to-stream command.
 // Command structure and flags are from .zqk/cli/specs/system/migrate_legacy_to_stream_command.yaml.
 func NewMigrateLegacyToStreamCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMigrateCommandBuilder(), &cobra.Command{Use: "migrate"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("migrate").WithShort("Migrate legacy YAML objects into stream-backed storage").Build(), &cobra.Command{Use: "migrate"})
 	cli.EnsureCmdAnnotations(cmd)
 	cmd.Annotations[cli.AnnotationKeySystemKindValidate] = cli.KindValidateFlagKind
-	_ = cmd.MarkFlagRequired("kind")
+	logging.LogSwallowedError(cmd.MarkFlagRequired("kind"))
 	cmd.RunE = runMigrateLegacyToStream
 	return cmd
 }
@@ -49,9 +49,9 @@ type migrateLegacyToStreamResult struct {
 
 func runMigrateLegacyToStream(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		kind, _ := cmd.Flags().GetString("kind")
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		removeLegacy, _ := cmd.Flags().GetBool("remove-legacy")
+		rawKind := flagutil.String(cmd, "kind")
+		dryRun := flagutil.Bool(cmd, "dry-run")
+		removeLegacy := flagutil.Bool(cmd, "remove-legacy")
 
 		projectRoot, err := resolveRequiredProjectRoot(cmd)
 		if err != nil {
@@ -61,22 +61,9 @@ func runMigrateLegacyToStream(cmd *cobra.Command, _ []string) error {
 			projectRoot = abs
 		}
 
-		kind = strings.TrimSpace(kind)
-		if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
-			kind = k
-		} else {
-			kind, err = objects.ResolveAndValidateKindForProject(projectRoot, kind)
-			if err != nil {
-				return err
-			}
-		}
-
-		if !storage.StreamStorageEnabledForKind(kind) {
-			return errfmt.Errorf("kind %q is not stream-backed; migration only applies to stream-backed kinds", kind)
-		}
-		dirName := objects.GetDirectoryFromKind(kind)
-		if dirName == emptyValue {
-			return errfmt.Errorf("unknown kind: %s", kind)
+		kind, dirName, err := resolveMigrateLegacyKind(cmd, projectRoot, rawKind)
+		if err != nil {
+			return err
 		}
 
 		_, logger := resolveCommandLogger(cmd, systemProfileHuman)
@@ -102,103 +89,135 @@ func runMigrateLegacyToStream(cmd *cobra.Command, _ []string) error {
 		if secCtx == nil {
 			secCtx = pkgctx.NewSystemSecurityContext()
 		}
-		baseCtx := pkgctx.NewSystemContext()
-		ctx := storage.WithSyncCreateForKind(baseCtx, kind)
+		ctx := storage.WithSyncCreateForKind(pkgctx.NewSystemContext(), kind)
 
-		var migrated, alreadyInStream, errCount, filesRemoved int
-		var errorMessages []string
-
-		err = filepath.WalkDir(kindDir, func(path string, d fileutil.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				errorMessages = append(errorMessages, path+": "+walkErr.Error())
-				errCount++
-				return nil //nolint:nilerr // error recorded in errorMessages and errCount
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if appledouble.SkipPathInTreeWalk(path) {
-				return nil
-			}
-			if !strings.HasSuffix(strings.ToLower(d.Name()), ".yaml") {
-				return nil
-			}
-			data, err := fileutil.ReadFile(path)
-			if err != nil {
-				errorMessages = append(errorMessages, path+": "+err.Error())
-				errCount++
-				return nil //nolint:nilerr // error recorded in errorMessages and errCount
-			}
-			var obj map[string]any
-			if err := yaml.Unmarshal(data, &obj); err != nil {
-				errorMessages = append(errorMessages, path+": unmarshal: "+err.Error())
-				errCount++
-				return nil //nolint:nilerr // error recorded in errorMessages and errCount
-			}
-			idVal := obj[objects.FieldKeyID]
-			id, _ := idVal.(string)
-			if id == emptyValue {
-				errorMessages = append(errorMessages, path+": missing or invalid id")
-				errCount++
-				return nil
-			}
-			obj[objects.FieldKeyKind] = kind
-
-			if dryRun {
-				migrated++
-				logging.Fluent(logger).Info("Would migrate").
-					ObjectID(id).
-					Path(path).
-					Log()
-				return nil
-			}
-
-			createErr := provider.Create(ctx, secCtx, obj)
-			if createErr != nil {
-				if errors.Is(createErr, storage.ErrObjectExists) || strings.Contains(createErr.Error(), "already exists") {
-					alreadyInStream++
-					if removeLegacy {
-						if rmErr := fileutil.Remove(path); rmErr == nil {
-							filesRemoved++
-						}
-					}
-					return nil
-				}
-				errorMessages = append(errorMessages, id+": "+createErr.Error())
-				errCount++
-				return nil
-			}
-			migrated++
-			if removeLegacy {
-				if rmErr := fileutil.Remove(path); rmErr == nil {
-					filesRemoved++
-				}
-			}
-			return nil
-		})
+		result, err := walkMigrateLegacyDir(ctx, secCtx, provider, kind, kindDir, dryRun, removeLegacy, logger)
 		if err != nil {
 			return errfmt.Newf("walk").Wrap(err)
 		}
 
-		result := migrateLegacyToStreamResult{
-			Kind:            kind,
-			DryRun:          dryRun,
-			Migrated:        migrated,
-			AlreadyInStream: alreadyInStream,
-			Errors:          errCount,
-			FilesRemoved:    filesRemoved,
-			ErrorMessages:   errorMessages,
-		}
 		logging.Fluent(logger).Info("Migrate legacy to stream complete").
 			Kind(kind).
 			Bool("dry_run", dryRun).
-			Int("migrated", migrated).
-			Int("already_in_stream", alreadyInStream).
-			Int("errors", errCount).
-			Int("files_removed", filesRemoved).
+			Int("migrated", result.Migrated).
+			Int("already_in_stream", result.AlreadyInStream).
+			Int("errors", result.Errors).
+			Int("files_removed", result.FilesRemoved).
 			Log()
 		return outputMigrateLegacyResult(cmd, result)
 	})(cmd, nil)
+}
+
+func resolveMigrateLegacyKind(cmd *cobra.Command, projectRoot, rawKind string) (string, string, error) {
+	kind := strings.TrimSpace(rawKind)
+	if k, ok := cli.KindCanonicalFromPRERun(cli.KindAnnotKeysSystem, cmd); ok {
+		kind = k
+	} else {
+		var err error
+		kind, err = objects.ResolveAndValidateKindForProject(projectRoot, kind)
+		if err != nil {
+			return "", "", err
+		}
+	}
+
+	if !storage.StreamStorageEnabledForKind(kind) {
+		return "", "", errfmt.Errorf("kind %q is not stream-backed; migration only applies to stream-backed kinds", kind)
+	}
+	dirName := objects.GetDirectoryFromKind(kind)
+	if dirName == emptyValue {
+		return "", "", errfmt.Errorf("unknown kind: %s", kind)
+	}
+	return kind, dirName, nil
+}
+
+func walkMigrateLegacyDir(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	provider storage.ObjectStorageProvider,
+	kind, kindDir string,
+	dryRun, removeLegacy bool,
+	logger logging.Logger,
+) (migrateLegacyToStreamResult, error) {
+	result := migrateLegacyToStreamResult{
+		Kind:   kind,
+		DryRun: dryRun,
+	}
+
+	err := filepath.WalkDir(kindDir, func(path string, d fileutil.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			result.ErrorMessages = append(result.ErrorMessages, path+": "+walkErr.Error())
+			result.Errors++
+			return nil //nolint:nilerr // error recorded in errorMessages and errCount
+		}
+		if d.IsDir() || appledouble.SkipPathInTreeWalk(path) || !strings.HasSuffix(strings.ToLower(d.Name()), ".yaml") {
+			return nil
+		}
+		migrateSingleLegacyYAMLFile(ctx, secCtx, provider, kind, path, dryRun, removeLegacy, logger, &result)
+		return nil
+	})
+	return result, err
+}
+
+func migrateSingleLegacyYAMLFile(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	provider storage.ObjectStorageProvider,
+	kind, path string,
+	dryRun, removeLegacy bool,
+	logger logging.Logger,
+	result *migrateLegacyToStreamResult,
+) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		result.ErrorMessages = append(result.ErrorMessages, path+": "+err.Error())
+		result.Errors++
+		return
+	}
+	var obj map[string]any
+	if err := yaml.Unmarshal(data, &obj); err != nil {
+		result.ErrorMessages = append(result.ErrorMessages, path+": unmarshal: "+err.Error())
+		result.Errors++
+		return
+	}
+	id := objects.GetString(obj, objects.FieldKeyID)
+	if id == emptyValue {
+		result.ErrorMessages = append(result.ErrorMessages, path+": missing or invalid id")
+		result.Errors++
+		return
+	}
+	obj[objects.FieldKeyKind] = kind
+
+	if dryRun {
+		result.Migrated++
+		logging.Fluent(logger).Info("Would migrate").
+			ObjectID(id).
+			Path(path).
+			Log()
+		return
+	}
+
+	createErr := provider.Create(ctx, secCtx, obj)
+	if createErr != nil {
+		if errors.Is(createErr, storage.ErrObjectExists) || strings.Contains(createErr.Error(), "already exists") {
+			result.AlreadyInStream++
+			removeLegacyFileIfRequested(path, removeLegacy, result)
+			return
+		}
+		result.ErrorMessages = append(result.ErrorMessages, id+": "+createErr.Error())
+		result.Errors++
+		return
+	}
+	result.Migrated++
+	removeLegacyFileIfRequested(path, removeLegacy, result)
+}
+
+func removeLegacyFileIfRequested(path string, removeLegacy bool, result *migrateLegacyToStreamResult) {
+	if !removeLegacy {
+		return
+	}
+	if rmErr := fileutil.Remove(path); rmErr == nil {
+		result.FilesRemoved++
+	}
 }
 
 func outputMigrateLegacyResult(cmd *cobra.Command, r migrateLegacyToStreamResult) error {

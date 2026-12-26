@@ -55,9 +55,17 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	// Create detector with default settings
 	d := detector.NewBinaryDetector()
 
+	var flags clipkg.FlagBag
+	versionConstraint := flags.String(cmd, "version-constraint")
+	source := flags.String(cmd, "source")
+	target := flags.String(cmd, "target")
+	phase := flags.String(cmd, "phase")
+	if err := flags.Err(); err != nil {
+		return err
+	}
+
 	// Check for version constraint flag
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	if versionConstraint, _ := cmd.Flags().GetString("version-constraint"); versionConstraint != emptyValue {
+	if versionConstraint != emptyValue {
 		var err error
 		d, err = d.WithVersionConstraint(versionConstraint)
 		if err != nil {
@@ -109,21 +117,17 @@ Or download from:
 
 	// Build command arguments from flags
 	migrateArgs := args
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	if source, _ := cmd.Flags().GetString("source"); source != emptyValue {
+	if source != emptyValue {
 		migrateArgs = append(migrateArgs, "--source", source)
 	}
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	if target, _ := cmd.Flags().GetString("target"); target != emptyValue {
+	if target != emptyValue {
 		migrateArgs = append(migrateArgs, "--target", target)
 	}
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	if phase, _ := cmd.Flags().GetString("phase"); phase != emptyValue {
+	if phase != emptyValue {
 		migrateArgs = append(migrateArgs, "--phase", phase)
 	}
 
 	// Execute migration binary as subprocess
-	//nolint:gosec // G204: Migration binary path is validated, args are controlled
 	migrateExec := execwrap.Command(caps.BinaryPath, migrateArgs...)
 	migrateExec.Stdout = os.Stdout
 	migrateExec.Stderr = os.Stderr

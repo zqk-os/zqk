@@ -101,61 +101,67 @@ func (pc *PermissionCache) GetEventEmitter() *EventEmitter {
 	return pc.eventEmitter
 }
 
-// BuildPermissionCache builds the permission cache for a user based on their security context
-// This analyzes all object specs and extracts field-level access rules
-func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) error {
-	if secCtx == nil {
-		return errfmt.Errorf("security context is required")
+func (pc *PermissionCache) withLock(lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&pc.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
 	}
+}
 
-	// Debug logging removed - these fmt.Printf calls were writing to stderr
-	// during MCP server initialization, which IDE interprets as JSON-RPC responses
-	// If debug logging is needed, use the logger field which respects MCPServerContext.IsServing()
+func (pc *PermissionCache) withRLock(lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&pc.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-	// Copy-out: Get user status (under lock)
+func (pc *PermissionCache) ensureUserActiveStatus(accountID string) (bool, error) {
 	var active bool
 	err := concurrency.RunInLockWithLogger(
 		&pc.mu, LockNamePermissionCacheBuildCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			// Check if user is active (default to active if not set)
 			var ok bool
-			active, ok = pc.userStatus[secCtx.AccountID]
+			active, ok = pc.userStatus[accountID]
 			if !ok {
-				// User not in status map - default to active
 				active = true
-				pc.userStatus[secCtx.AccountID] = true
+				pc.userStatus[accountID] = true
 			}
 			return nil
 		},
 	)
-	if err != nil {
-		return err
-	}
+	return active, err
+}
 
-	if !active {
-		// User is inactive - don't build cache, but mark as inactive
-		_ = concurrency.RunInLockWithLogger(
-			&pc.mu, LockNamePermissionCacheBuildInactive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				pc.userPermissions[secCtx.AccountID] = &UserPermissions{
-					AccountID:         secCtx.AccountID,
-					Roles:             secCtx.Roles,
-					Permissions:       secCtx.Permissions,
-					FieldAccess:       make(map[string]map[string]*FieldAccessRules),
-					PrivilegeTagPerms: make(map[string]bool),
-					Active:            false,
-					LastUpdated:       time.Now(),
-				}
-				return nil
-			},
-		)
-		return nil
-	}
+func (pc *PermissionCache) cacheInactiveUserPermissions(secCtx *pkgctx.SecurityContext) error {
+	return concurrency.RunInLockWithLogger(
+		&pc.mu, LockNamePermissionCacheBuildInactive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			pc.userPermissions[secCtx.AccountID] = &UserPermissions{
+				AccountID:         secCtx.AccountID,
+				Roles:             secCtx.Roles,
+				Permissions:       secCtx.Permissions,
+				FieldAccess:       make(map[string]map[string]*FieldAccessRules),
+				PrivilegeTagPerms: make(map[string]bool),
+				Active:            false,
+				LastUpdated:       time.Now(),
+			}
+			return nil
+		},
+	)
+}
 
-	// Process: Build field access rules and privilege tag permissions (I/O outside lock)
+func (pc *PermissionCache) buildFieldAccessRules() map[string]map[string]*FieldAccessRules {
 	fieldAccess := make(map[string]map[string]*FieldAccessRules)
-
-	// Load all specs and extract access rules (I/O operations)
 	commonKinds := []string{
 		objects.KindBacklogItem, objects.KindRequirement, objects.KindDecision, objects.KindMilestone,
 		objects.KindGoal, objects.KindWorkstream, objects.KindPolicy, objects.KindRule,
@@ -165,23 +171,16 @@ func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) 
 	for _, kind := range commonKinds {
 		spec, err := pc.specLoader.LoadSpecWithInheritance(kind + ".yaml")
 		if err != nil {
-			// Spec not found - this is OK, continue
 			continue
 		}
 
-		// Get resolved fields from spec
-		resolvedFields := spec.GetResolvedFields()
-
 		kindFieldAccess := make(map[string]*FieldAccessRules)
-		for fieldName, fieldDef := range resolvedFields {
+		for fieldName, fieldDef := range spec.GetResolvedFields() {
 			fieldMap, ok := fieldDef.(map[string]any)
 			if !ok {
 				continue
 			}
-
-			// Extract access rules from field definition
-			rules := extractFieldAccessRules(fieldMap)
-			if rules != nil {
+			if rules := extractFieldAccessRules(fieldMap); rules != nil {
 				kindFieldAccess[fieldName] = rules
 			}
 		}
@@ -190,40 +189,34 @@ func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) 
 			fieldAccess[kind] = kindFieldAccess
 		}
 	}
+	return fieldAccess
+}
 
-	// Pre-compute privilege tag permissions for fast checking
+func buildPrivilegeTagPermissions(permissions []string) map[string]bool {
 	privilegeTagPerms := make(map[string]bool)
+	accessPerms := extractAccessPermissions(permissions)
 
-	// Extract access permissions from security context
-	accessPerms := extractAccessPermissions(secCtx.Permissions)
-
-	// Build privilege tag permission map
-	// If user has "access:*", they have access to all privilege tags
-	hasWildcardAccess := false
 	for _, perm := range accessPerms {
 		if perm == "access:*" {
-			hasWildcardAccess = true
-			break
+			privilegeTagPerms["*"] = true
+			return privilegeTagPerms
 		}
 	}
 
-	if hasWildcardAccess {
-		// User has wildcard access - grant all privilege tags
-		// We'll mark this with a special key
-		privilegeTagPerms["*"] = true
-	} else {
-		// Build map of privilege tags user has access to
-		for _, perm := range accessPerms {
-			// Extract privilege tag from permission (e.g., "access:team-alpha" -> "team-alpha")
-			if strings.HasPrefix(perm, "access:") {
-				tag := strings.TrimPrefix(perm, "access:")
-				privilegeTagPerms[tag] = true
-			}
+	for _, perm := range accessPerms {
+		if tag, ok := strings.CutPrefix(perm, "access:"); ok {
+			privilegeTagPerms[tag] = true
 		}
 	}
+	return privilegeTagPerms
+}
 
-	// Copy-in: Cache the permissions (under lock)
-	err = concurrency.RunInLockWithLogger(
+func (pc *PermissionCache) storeActiveUserPermissions(
+	secCtx *pkgctx.SecurityContext,
+	fieldAccess map[string]map[string]*FieldAccessRules,
+	privilegeTagPerms map[string]bool,
+) error {
+	return concurrency.RunInLockWithLogger(
 		&pc.mu, LockNamePermissionCacheBuildUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			pc.userPermissions[secCtx.AccountID] = &UserPermissions{
@@ -235,29 +228,46 @@ func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) 
 				Active:            true,
 				LastUpdated:       time.Now(),
 			}
-
-			// Ensure user status is set to active
 			pc.userStatus[secCtx.AccountID] = true
 			pc.lastValidated = time.Now()
 			return nil
 		},
 	)
-	return err
+}
+
+// BuildPermissionCache builds the permission cache for a user based on their security context
+// This analyzes all object specs and extracts field-level access rules
+func (pc *PermissionCache) BuildPermissionCache(secCtx *pkgctx.SecurityContext) error {
+	if pc == nil {
+		return errfmt.Errorf("permission cache is required")
+	}
+	if secCtx == nil {
+		return errfmt.Errorf("security context is required")
+	}
+	if pc.specLoader == nil {
+		return errfmt.Errorf("spec loader is required")
+	}
+
+	active, err := pc.ensureUserActiveStatus(secCtx.AccountID)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return pc.cacheInactiveUserPermissions(secCtx)
+	}
+
+	fieldAccess := pc.buildFieldAccessRules()
+	privilegeTagPerms := buildPrivilegeTagPermissions(secCtx.Permissions)
+	return pc.storeActiveUserPermissions(secCtx, fieldAccess, privilegeTagPerms)
 }
 
 // GetUserPermissions returns cached permissions for a user
 func (pc *PermissionCache) GetUserPermissions(accountID string) (*UserPermissions, bool) {
 	var perms *UserPermissions
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&pc.mu, LockNamePermissionCacheGetUserPermissions, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			perms, ok = pc.userPermissions[accountID]
-			exists = ok
-			return nil
-		},
-	)
+	pc.withRLock(LockNamePermissionCacheGetUserPermissions, func() {
+		perms, exists = pc.userPermissions[accountID]
+	})
 	return perms, exists
 }
 
@@ -265,19 +275,10 @@ func (pc *PermissionCache) GetUserPermissions(accountID string) (*UserPermission
 func (pc *PermissionCache) IsUserActive(accountID string) bool {
 	var active bool
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&pc.mu, LockNamePermissionCacheIsUserActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			active, ok = pc.userStatus[accountID]
-			exists = ok
-			return nil
-		},
-	)
-	// CRITICAL: Suppress all debug logs during MCP server operation (see BuildPermissionCache for details)
-	// Debug logs pollute stderr and break JSON-RPC protocol communication in MCP mode
+	pc.withRLock(LockNamePermissionCacheIsUserActive, func() {
+		active, exists = pc.userStatus[accountID]
+	})
 	if !exists {
-		// User not in status map - default to active
 		return true
 	}
 	return active
@@ -286,21 +287,20 @@ func (pc *PermissionCache) IsUserActive(accountID string) bool {
 // ActivateUser activates a user, allowing them to access the system
 func (pc *PermissionCache) ActivateUser(accountID string) error {
 	var eventEmitter *EventEmitter
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&pc.mu, LockNamePermissionCacheActivateUser, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			pc.userStatus[accountID] = true
-
-			// If permissions are cached, mark as active
 			if perms, ok := pc.userPermissions[accountID]; ok {
 				perms.Active = true
 				perms.LastUpdated = time.Now()
 			}
-
 			eventEmitter = pc.eventEmitter
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	// Emit user activated event (outside lock to avoid deadlock)
 	if eventEmitter != nil {
@@ -320,21 +320,20 @@ func (pc *PermissionCache) ActivateUser(accountID string) error {
 // DeactivateUser deactivates a user, preventing them from accessing the system
 func (pc *PermissionCache) DeactivateUser(accountID string) error {
 	var eventEmitter *EventEmitter
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&pc.mu, LockNamePermissionCacheDeactivateUser, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			pc.userStatus[accountID] = false
-
-			// If permissions are cached, mark as inactive
 			if perms, ok := pc.userPermissions[accountID]; ok {
 				perms.Active = false
 				perms.LastUpdated = time.Now()
 			}
-
 			eventEmitter = pc.eventEmitter
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	// Emit user deactivated event (outside lock to avoid deadlock)
 	if eventEmitter != nil {
@@ -354,31 +353,76 @@ func (pc *PermissionCache) DeactivateUser(accountID string) error {
 // RefreshUserPermissions rebuilds the permission cache for a user
 // Useful when specs change or user roles/permissions are updated
 func (pc *PermissionCache) RefreshUserPermissions(secCtx *pkgctx.SecurityContext) error {
-	// Remove old cache entry
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&pc.mu, LockNamePermissionCacheRefreshRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			delete(pc.userPermissions, secCtx.AccountID)
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
-	// Rebuild cache
 	return pc.BuildPermissionCache(secCtx)
 }
 
 // ClearCache clears all permission caches
 func (pc *PermissionCache) ClearCache() {
-	_ = concurrency.RunInLockWithLogger(
-		&pc.mu, LockNamePermissionCacheClear, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			pc.userPermissions = make(map[string]*UserPermissions)
-			pc.accessCache = make(map[string]bool)
-			pc.privilegeTags = make(map[string][]string)
-			pc.lastValidated = time.Time{}
-			return nil
-		},
-	)
+	pc.withLock(LockNamePermissionCacheClear, func() {
+		pc.userPermissions = make(map[string]*UserPermissions)
+		pc.accessCache = make(map[string]bool)
+		pc.privilegeTags = make(map[string][]string)
+		pc.lastValidated = time.Time{}
+	})
+}
+
+func (pc *PermissionCache) isUserExplicitlyDeactivated(accountID string) bool {
+	var active bool
+	var exists bool
+	pc.withRLock(LockNamePermissionCacheCheckAccessActive, func() {
+		active, exists = pc.userStatus[accountID]
+	})
+	return exists && !active
+}
+
+func (pc *PermissionCache) lookupAccessCache(cacheKey string) (bool, bool) {
+	var cached bool
+	var found bool
+	pc.withRLock(LockNamePermissionCacheCheckAccessCache, func() {
+		cached, found = pc.accessCache[cacheKey]
+	})
+	return cached, found
+}
+
+func (pc *PermissionCache) storeAccessCache(lockName, cacheKey string, hasAccess bool) {
+	pc.withLock(lockName, func() {
+		pc.accessCache[cacheKey] = hasAccess
+	})
+}
+
+func (pc *PermissionCache) evaluatePrivilegeTagAccess(
+	objID, cacheKey string,
+	privilegeTags []string,
+	userPerms *UserPermissions,
+) bool {
+	if userPerms.PrivilegeTagPerms["*"] {
+		pc.storeAccessCache(LockNamePermissionCacheCheckAccessCacheWildcard, cacheKey, true)
+		return true
+	}
+
+	hasAccess := false
+	for _, tag := range privilegeTags {
+		if userPerms.PrivilegeTagPerms[tag] {
+			hasAccess = true
+			break
+		}
+	}
+
+	pc.withLock(LockNamePermissionCacheCheckAccessCacheResult, func() {
+		pc.accessCache[cacheKey] = hasAccess
+		pc.privilegeTags[objID] = privilegeTags
+	})
+	return hasAccess
 }
 
 // HasObjectAccessFast performs fast privilege tag-based access check
@@ -391,174 +435,70 @@ func (pc *PermissionCache) HasObjectAccessFast(obj map[string]any, secCtx *pkgct
 		return false, false
 	}
 
-	// Fast path: Check if user is active (atomic read)
-	var active bool
-	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&pc.mu, LockNamePermissionCacheCheckAccessActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			active, ok = pc.userStatus[secCtx.AccountID]
-			exists = ok
-			return nil
-		},
-	)
-
-	if exists && !active {
-		// User is deactivated - deny immediately
+	if pc.isUserExplicitlyDeactivated(secCtx.AccountID) {
 		return false, false
 	}
 
-	// Get object ID for cache key
 	objID, ok := obj[objects.FieldKeyID].(string)
 	if !ok {
-		// No ID - can't cache, proceed to spec check
 		return true, true
 	}
 
-	// Check pre-computed access cache (fast path)
 	cacheKey := fmt.Sprintf("%s:%s", secCtx.AccountID, objID)
-	var cached bool
-	var foundInCache bool
-	_ = concurrency.RunInRLockWithLogger(
-		&pc.mu, LockNamePermissionCacheCheckAccessCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			cached, ok = pc.accessCache[cacheKey]
-			foundInCache = ok
-			return nil
-		},
-	)
-
-	if foundInCache {
+	if cached, found := pc.lookupAccessCache(cacheKey); found {
 		pc.cacheHits.Add(1)
-		// Found in cache - return cached result
-		// If cached is true, still need to check spec for field-level filtering
 		return cached, cached
 	}
 
 	pc.cacheMisses.Add(1)
 
-	// Not in cache - extract privilege tags and check
 	privilegeTags := extractPrivilegeTags(obj)
-
-	// If no privilege tags, grant access (proceed to spec check)
 	if len(privilegeTags) == 0 {
-		// Cache the result (no tags = accessible)
-		_ = concurrency.RunInLockWithLogger(
-			&pc.mu, LockNamePermissionCacheCheckAccessCacheNoTags, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				pc.accessCache[cacheKey] = true
-				return nil
-			},
-		)
+		pc.storeAccessCache(LockNamePermissionCacheCheckAccessCacheNoTags, cacheKey, true)
 		return true, true
 	}
 
-	// Get user permissions for privilege tag checking
 	var userPerms *UserPermissions
 	var hasUserPerms bool
-	_ = concurrency.RunInRLockWithLogger(
-		&pc.mu, LockNamePermissionCacheCheckAccessGetPerms, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			userPerms, ok = pc.userPermissions[secCtx.AccountID]
-			hasUserPerms = ok
-			return nil
-		},
-	)
-
+	pc.withRLock(LockNamePermissionCacheCheckAccessGetPerms, func() {
+		userPerms, hasUserPerms = pc.userPermissions[secCtx.AccountID]
+	})
 	if !hasUserPerms {
-		// User permissions not cached - need to build cache
-		// For now, deny access (will be granted after cache is built)
 		return false, false
 	}
 
-	// Check if user has wildcard access
-	if userPerms.PrivilegeTagPerms["*"] {
-		// User has wildcard access - grant access, cache it
-		_ = concurrency.RunInLockWithLogger(
-			&pc.mu, LockNamePermissionCacheCheckAccessCacheWildcard, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				pc.accessCache[cacheKey] = true
-				return nil
-			},
-		)
-		return true, true
-	}
-
-	// Check if user has access to any of the object's privilege tags
-	hasAccess = false
-	for _, tag := range privilegeTags {
-		if userPerms.PrivilegeTagPerms[tag] {
-			hasAccess = true
-			break
-		}
-	}
-
-	// Cache the result
-	_ = concurrency.RunInLockWithLogger(
-		&pc.mu, LockNamePermissionCacheCheckAccessCacheResult, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			pc.accessCache[cacheKey] = hasAccess
-			pc.privilegeTags[objID] = privilegeTags // Cache tags for invalidation
-			return nil
-		},
-	)
-
-	return hasAccess, hasAccess
+	allowed := pc.evaluatePrivilegeTagAccess(objID, cacheKey, privilegeTags, userPerms)
+	return allowed, allowed
 }
 
 // InvalidateObjectAccess invalidates cached access for an object
 // Call this when an object's privilege tags change
 func (pc *PermissionCache) InvalidateObjectAccess(objID string) {
 	pc.invalidationsTotal.Add(1)
-	_ = concurrency.RunInLockWithLogger(
-		&pc.mu, LockNamePermissionCacheInvalidateObject, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Remove from access cache (all users)
-			// We'll rebuild on next access
-			keysToDelete := make([]string, 0)
-			for key := range pc.accessCache {
-				if strings.HasSuffix(key, ":"+objID) {
-					keysToDelete = append(keysToDelete, key)
-				}
-			}
-			for _, key := range keysToDelete {
+	pc.withLock(LockNamePermissionCacheInvalidateObject, func() {
+		suffix := ":" + objID
+		for key := range pc.accessCache {
+			if strings.HasSuffix(key, suffix) {
 				delete(pc.accessCache, key)
 			}
-
-			// Remove privilege tags cache
-			delete(pc.privilegeTags, objID)
-			return nil
-		},
-	)
+		}
+		delete(pc.privilegeTags, objID)
+	})
 }
 
 // InvalidateUserCache invalidates all cached access for a user
 // Call this when user's roles/permissions change
 func (pc *PermissionCache) InvalidateUserCache(accountID string) {
 	pc.invalidationsTotal.Add(1)
-	_ = concurrency.RunInLockWithLogger(
-		&pc.mu, LockNamePermissionCacheInvalidateUser, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Remove all access cache entries for this user
-			keysToDelete := make([]string, 0)
-			prefix := accountID + ":"
-			for key := range pc.accessCache {
-				if strings.HasPrefix(key, prefix) {
-					keysToDelete = append(keysToDelete, key)
-				}
-			}
-			for _, key := range keysToDelete {
+	pc.withLock(LockNamePermissionCacheInvalidateUser, func() {
+		prefix := accountID + ":"
+		for key := range pc.accessCache {
+			if strings.HasPrefix(key, prefix) {
 				delete(pc.accessCache, key)
 			}
-
-			// Remove user permissions (will be rebuilt on next access)
-			delete(pc.userPermissions, accountID)
-			return nil
-		},
-	)
+		}
+		delete(pc.userPermissions, accountID)
+	})
 }
 
 // extractPrivilegeTags extracts privilege tags from an object

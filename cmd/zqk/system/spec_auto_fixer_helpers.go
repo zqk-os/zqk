@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -198,24 +199,8 @@ func canAutoFixModelTier(objMap map[string]any) bool {
 // If storageProvider is non-nil it is used (same instance as check path); otherwise a new one is created.
 func applySpecFix(fixCtx *AutoFixContext, originalObj map[string]any, updatedObj map[string]any, storageProvider storage.ObjectStorageProvider) bool {
 	stdctx := pkgctx.NewSystemContext()
+	storageProvider = resolveSpecFixStorage(stdctx, fixCtx, storageProvider)
 	if storageProvider == nil {
-		projectRoot := getProjectRootFromContext(fixCtx.Ctx)
-		var err error
-		var storageFactory *storage.StorageFactory
-		storageFactory, err = storage.NewStorageFactory(stdctx, projectRoot)
-		if err != nil {
-			logging.Fluent(fixCtx.Logger).Warn("Failed to create storage factory for spec fix").
-				String("object_id", fixCtx.Obj.ID).
-				WithError(err).
-				Log()
-			return false
-		}
-		storageProvider = storageFactory.GetStorage()
-	}
-	if storageProvider == nil {
-		logging.Fluent(fixCtx.Logger).Warn("Storage provider is nil for spec fix").
-			String("object_id", fixCtx.Obj.ID).
-			Log()
 		return false
 	}
 	if updatedObj == nil {
@@ -227,116 +212,14 @@ func applySpecFix(fixCtx *AutoFixContext, originalObj map[string]any, updatedObj
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	isDemotingToError := normalizeSpecFixStatusDemotion(fixCtx, originalObj, updatedObj)
 
-	isDemotingToError := false
-	if status, ok := updatedObj[objects.FieldKeyStatus].(string); ok && status == "error" {
-		if originalStatus, ok := originalObj[objects.FieldKeyStatus].(string); !ok || originalStatus != "error" {
-			isDemotingToError = true
-		}
-	}
-
-	// Allow autofix demote→error when the kind supports it; break_glass is set below with
-	// the preserved check reason. Still refuse if "error" is not a valid lifecycle status.
-	// TRACK: shockwave Layer-1 demote clarity.
-	if isDemotingToError {
-		if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(fixCtx.Kind, "error"); err != nil || !valid {
-			logging.Fluent(fixCtx.Logger).Warn("Refusing autofix status demotion to 'error' — kind has no error status").
-				String("object_id", fixCtx.Obj.ID).
-				Kind(fixCtx.Kind).
-				Log()
-			delete(updatedObj, objects.FieldKeyStatus)
-			isDemotingToError = false
-		}
-	}
-
-	// Before persisting, ensure the updated object actually passes instance validation.
-	// This prevents creating system objects that remain misaligned from spec (even after "fixes").
-	validatorRegistry := validation.GetGlobalRegistry()
-	validator := validatorRegistry.Get("")
-	if validator == nil {
-		logging.Fluent(fixCtx.Logger).Warn("Instance validation validator not available for spec fix validation").
-			String("object_id", fixCtx.Obj.ID).
-			Kind(fixCtx.Kind).
-			Log()
+	if !validateSpecFixCandidate(stdctx, secCtx, fixCtx, originalObj, updatedObj, storageProvider) {
 		return false
 	}
 
-	options := validation.DefaultValidationOptions()
-	options.ProjectRoot = getProjectRootFromContext(fixCtx.Ctx)
-	if status, ok := updatedObj[objects.FieldKeyStatus].(string); ok {
-		options.CurrentState = status
-	}
-	if storageProvider != nil {
-		storage.BindValidationLookups(options, stdctx, storageProvider, secCtx)
-	}
-
-	result, valErr := validator.Validate(stdctx, updatedObj, fixCtx.Kind, options)
-	if valErr != nil {
-		logging.Fluent(fixCtx.Logger).Warn("Instance validation failed during spec fix pre-check; aborting persistence").
-			String("object_id", fixCtx.Obj.ID).
-			Kind(fixCtx.Kind).
-			WithError(valErr).
-			Log()
-		return false
-	}
-	updatedErrCount := len(result.Errors)
-	if updatedErrCount > 0 {
-		originalErrCount := -1
-		if originalObj != nil {
-			origOptions := *options
-			if origStatus, ok := originalObj[objects.FieldKeyStatus].(string); ok {
-				origOptions.CurrentState = origStatus
-			}
-			origResult, origErr := validator.Validate(stdctx, originalObj, fixCtx.Kind, &origOptions)
-			if origErr == nil && origResult != nil {
-				originalErrCount = len(origResult.Errors)
-			}
-		}
-
-		// Progress persistence: if the object was already invalid but fixes reduced the number of
-		// validation errors, persist so we don't reprocess the same resolved issues forever.
-		if originalErrCount >= 0 && updatedErrCount < originalErrCount {
-			logging.Fluent(fixCtx.Logger).Warn("Spec fix pre-check still has validation errors, but persisting progress (error count reduced)").
-				String("object_id", fixCtx.Obj.ID).
-				Kind(fixCtx.Kind).
-				Int("original_error_count", originalErrCount).
-				Int("updated_error_count", updatedErrCount).
-				Log()
-		} else {
-			logging.Fluent(fixCtx.Logger).Warn("Spec fix pre-check found remaining instance validation errors; aborting persistence").
-				String("object_id", fixCtx.Obj.ID).
-				Kind(fixCtx.Kind).
-				Int("error_count", updatedErrCount).
-				Int("original_error_count", originalErrCount).
-				Log()
-			return false
-		}
-	}
-
-	updateCtx := stdctx
-	if origStatus, _ := originalObj[objects.FieldKeyStatus].(string); origStatus != "" {
-		if newStatus, _ := updatedObj[objects.FieldKeyStatus].(string); newStatus != "" && newStatus != origStatus {
-			reason := "spec auto-fixer lifecycle status repair"
-			if isDemotingToError {
-				if notes, ok := updatedObj[objects.FieldKeyNotes].(string); ok && notes != "" {
-					reason = notes
-				}
-				reason = "autofix demote to error: " + reason
-			}
-			updateCtx = pkgctx.WithLifecycleBreakGlass(stdctx, reason)
-		}
-	}
-	updatesToPersist := make(map[string]any, len(updatedObj))
-	for k, v := range updatedObj {
-		updatesToPersist[k] = v
-	}
-	if originalObj != nil {
-		for k := range originalObj {
-			if _, exists := updatedObj[k]; !exists {
-				updatesToPersist[k] = storage.FieldUnset
-			}
-		}
-	}
+	updateCtx := buildSpecFixUpdateContext(stdctx, fixCtx.Kind, originalObj, updatedObj, isDemotingToError)
+	updatesToPersist := buildSpecFixUpdatesMap(originalObj, updatedObj)
 	updateErr := storageProvider.Update(updateCtx, secCtx, fixCtx.Obj.ID, updatesToPersist)
 	if updateErr != nil {
 		logging.Fluent(fixCtx.Logger).Warn("Failed to apply spec fix via storage provider").
@@ -361,4 +244,168 @@ func applySpecFix(fixCtx *AutoFixContext, originalObj map[string]any, updatedObj
 		Log()
 
 	return true
+}
+
+func resolveSpecFixStorage(stdctx context.Context, fixCtx *AutoFixContext, storageProvider storage.ObjectStorageProvider) storage.ObjectStorageProvider {
+	if storageProvider == nil {
+		projectRoot := getProjectRootFromContext(fixCtx.Ctx)
+		storageFactory, err := wave8StorageFactoryProvider(stdctx, projectRoot)
+		if err != nil {
+			logging.Fluent(fixCtx.Logger).Warn("Failed to create storage factory for spec fix").
+				String("object_id", fixCtx.Obj.ID).
+				WithError(err).
+				Log()
+			return nil
+		}
+		storageProvider = storageFactory.GetStorage()
+	}
+	if storageProvider == nil {
+		logging.Fluent(fixCtx.Logger).Warn("Storage provider is nil for spec fix").
+			String("object_id", fixCtx.Obj.ID).
+			Log()
+		return nil
+	}
+	return storageProvider
+}
+
+func normalizeSpecFixStatusDemotion(fixCtx *AutoFixContext, originalObj, updatedObj map[string]any) bool {
+	isDemotingToError := objects.GetString(updatedObj, objects.FieldKeyStatus) == "error" &&
+		objects.GetString(originalObj, objects.FieldKeyStatus) != "error"
+	if !isDemotingToError {
+		return false
+	}
+
+	// Allow autofix demote->error when the kind supports it; break_glass is set below with
+	// the preserved check reason. Still refuse if "error" is not a valid lifecycle status.
+	// TRACK: shockwave Layer-1 demote clarity.
+	if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(fixCtx.Kind, "error"); err != nil || !valid {
+		logging.Fluent(fixCtx.Logger).Warn("Refusing autofix status demotion to 'error' — kind has no error status").
+			String("object_id", fixCtx.Obj.ID).
+			Kind(fixCtx.Kind).
+			Log()
+		delete(updatedObj, objects.FieldKeyStatus)
+		return false
+	}
+	return true
+}
+
+func validateSpecFixCandidate(
+	stdctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	fixCtx *AutoFixContext,
+	originalObj, updatedObj map[string]any,
+	storageProvider storage.ObjectStorageProvider,
+) bool {
+	validatorRegistry := validation.GetGlobalRegistry()
+	validator := validatorRegistry.Get("")
+	if validator == nil {
+		logging.Fluent(fixCtx.Logger).Warn("Instance validation validator not available for spec fix validation").
+			String("object_id", fixCtx.Obj.ID).
+			Kind(fixCtx.Kind).
+			Log()
+		return false
+	}
+
+	options := validation.DefaultValidationOptions()
+	options.ProjectRoot = getProjectRootFromContext(fixCtx.Ctx)
+	if status := objects.GetString(updatedObj, objects.FieldKeyStatus); status != "" {
+		options.CurrentState = status
+	}
+	if storageProvider != nil {
+		storage.BindValidationLookups(options, stdctx, storageProvider, secCtx)
+	}
+
+	result, valErr := validator.Validate(stdctx, updatedObj, fixCtx.Kind, options)
+	if valErr != nil {
+		logging.Fluent(fixCtx.Logger).Warn("Instance validation failed during spec fix pre-check; aborting persistence").
+			String("object_id", fixCtx.Obj.ID).
+			Kind(fixCtx.Kind).
+			WithError(valErr).
+			Log()
+		return false
+	}
+
+	updatedErrCount := len(result.Errors)
+	if updatedErrCount == 0 {
+		return true
+	}
+
+	originalErrCount := countOriginalSpecValidationErrors(stdctx, validator, fixCtx.Kind, originalObj, options)
+	// Progress persistence: if the object was already invalid but fixes reduced the number of
+	// validation errors, persist so we don't reprocess the same resolved issues forever.
+	if originalErrCount >= 0 && updatedErrCount < originalErrCount {
+		logging.Fluent(fixCtx.Logger).Warn("Spec fix pre-check still has validation errors, but persisting progress (error count reduced)").
+			String("object_id", fixCtx.Obj.ID).
+			Kind(fixCtx.Kind).
+			Int("original_error_count", originalErrCount).
+			Int("updated_error_count", updatedErrCount).
+			Log()
+		return true
+	}
+
+	logging.Fluent(fixCtx.Logger).Warn("Spec fix pre-check found remaining instance validation errors; aborting persistence").
+		String("object_id", fixCtx.Obj.ID).
+		Kind(fixCtx.Kind).
+		Int("error_count", updatedErrCount).
+		Int("original_error_count", originalErrCount).
+		Log()
+	return false
+}
+
+func countOriginalSpecValidationErrors(
+	stdctx context.Context,
+	validator validation.Validator,
+	kind string,
+	originalObj map[string]any,
+	baseOptions *validation.ValidationOptions,
+) int {
+	if originalObj == nil {
+		return -1
+	}
+	origOptions := *baseOptions
+	if origStatus := objects.GetString(originalObj, objects.FieldKeyStatus); origStatus != "" {
+		origOptions.CurrentState = origStatus
+	}
+	origResult, origErr := validator.Validate(stdctx, originalObj, kind, &origOptions)
+	if origErr != nil || origResult == nil {
+		return -1
+	}
+	return len(origResult.Errors)
+}
+
+func buildSpecFixUpdateContext(stdctx context.Context, kind string, originalObj, updatedObj map[string]any, isDemotingToError bool) context.Context {
+	origStatus := objects.GetString(originalObj, objects.FieldKeyStatus)
+	newStatus := objects.GetString(updatedObj, objects.FieldKeyStatus)
+	if origStatus == "" || newStatus == "" || newStatus == origStatus {
+		return stdctx
+	}
+	// Only authorize lifecycle break-glass when demoting to error or repairing an
+	// actually invalid status. Never grant break-glass to rewrite a valid lifecycle status.
+	if !isDemotingToError {
+		valid, err := objects.NewLifecycleLoader("").IsValidStatus(kind, origStatus)
+		if err != nil || valid {
+			return stdctx
+		}
+	}
+	reason := "spec auto-fixer lifecycle status repair"
+	if isDemotingToError {
+		if notes := objects.GetString(updatedObj, objects.FieldKeyNotes); notes != "" {
+			reason = notes
+		}
+		reason = "autofix demote to error: " + reason
+	}
+	return pkgctx.WithLifecycleBreakGlass(stdctx, reason)
+}
+
+func buildSpecFixUpdatesMap(originalObj, updatedObj map[string]any) map[string]any {
+	updatesToPersist := make(map[string]any, len(updatedObj))
+	for k, v := range updatedObj {
+		updatesToPersist[k] = v
+	}
+	for k := range originalObj {
+		if _, exists := updatedObj[k]; !exists {
+			updatesToPersist[k] = storage.FieldUnset
+		}
+	}
+	return updatesToPersist
 }

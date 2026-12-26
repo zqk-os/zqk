@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -187,6 +188,12 @@ func parseSyncHooksOutput(output string, dryRun, ok bool) *SyncHooksResult {
 			fields := strings.Fields(after)
 			if len(fields) > 0 {
 				res.OutOfSync = append(res.OutOfSync, fields[0])
+			}
+		case strings.Contains(line, "template is older than this"),
+			strings.Contains(line, "template is missing"),
+			strings.Contains(line, "template differs from built-in template"):
+			if !slices.Contains(res.OutOfSync, "pre-commit") {
+				res.OutOfSync = append(res.OutOfSync, "pre-commit")
 			}
 		case strings.Contains(line, "Skipping "):
 			res.Skipped = append(res.Skipped, extractHookName(line))

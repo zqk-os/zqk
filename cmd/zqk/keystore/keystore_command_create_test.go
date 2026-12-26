@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -612,7 +612,7 @@ func TestCycle104_HelperUnitsAndEdgeCases(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only system can rotate keys")
 
-	isAdmin, hasPerm, err = checkPermissions(adminCtx, "ACC-COMMUNITY-001", false)
+	isAdmin, _, err = checkPermissions(adminCtx, "ACC-COMMUNITY-001", false)
 	require.NoError(t, err)
 	assert.True(t, isAdmin)
 

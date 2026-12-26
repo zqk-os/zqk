@@ -77,19 +77,21 @@ func GetCASPendingVisibilityCache(projectRoot string) *CASPendingVisibilityCache
 }
 
 func (c *CASPendingVisibilityCache) reloadFromDiskAndLookup(objectID string) (PendingVisibilityEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.loadFromDiskLocked()
 	if objectID == "" {
 		return PendingVisibilityEntry{}, false
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadFromDiskLocked()
 	entry, found := c.inMemory[objectID]
 	return entry, found
 }
 
 // loadFromDisk loads the pending visibility file from disk into inMemory.
 func (c *CASPendingVisibilityCache) loadFromDisk() {
-	_, _ = c.reloadFromDiskAndLookup("")
+	c.mu.Lock()
+	c.loadFromDiskLocked()
+	c.mu.Unlock()
 }
 
 func (c *CASPendingVisibilityCache) loadFromDiskLocked() {
@@ -137,13 +139,13 @@ func (c *CASPendingVisibilityCache) SnapshotPending() []PendingVisibilityEntry {
 	if c == nil {
 		return nil
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
-	for _, e := range c.inMemory {
-		out = append(out, e)
-	}
-	return out
+	return concurrency.WithRLocked(&c.mu, func() []PendingVisibilityEntry {
+		out := make([]PendingVisibilityEntry, 0, len(c.inMemory))
+		for _, e := range c.inMemory {
+			out = append(out, e)
+		}
+		return out
+	})
 }
 
 // withPendingFileLock serializes cross-process read-modify-write of cas_pending_visibility.json.
@@ -151,16 +153,7 @@ func (c *CASPendingVisibilityCache) withPendingFileLock(fn func() error) error {
 	if c == nil {
 		return fn()
 	}
-	lockPath := c.filePath + ".lock"
-	strategy := file.NewAutoCleanupStrategy()
-	handle, err := strategy.AcquireLock(lockPath, 30*time.Second)
-	if err != nil {
-		return errfmt.Newf("cas pending visibility file lock").Wrap(err)
-	}
-	defer func() {
-		_ = handle.Release()
-	}()
-	return fn()
+	return file.WithFileLock(file.NewAutoCleanupStrategy(), c.filePath+".lock", 30*time.Second, fn)
 }
 
 // PublishPending publishes an ID -> Hash mapping to the cross-process pending visibility layer before creation/update returns.
@@ -223,7 +216,9 @@ func (c *CASPendingVisibilityCache) DumpPendingToDurableIndexes(getCAS func(kind
 			continue
 		}
 		cas.SetIndexMappingInMemory(e.ObjectID, e.Hash, args...)
-		_ = c.EvictPending(e.ObjectID) //nolint:errcheck // best-effort eviction after durable SetMapping
+		if evictErr := c.EvictPending(e.ObjectID); evictErr != nil {
+			logging.LogSwallowedError(evictErr)
+		}
 	}
 	return firstErr
 }
@@ -237,6 +232,76 @@ func (c *CASPendingVisibilityCache) EvictPending(objectID string) error {
 				return nil
 			}
 			delete(c.inMemory, objectID)
+			return c.saveToDiskLocked()
+		})
+	})
+}
+
+// hasNoPendingWorkFast reports whether pending visibility eviction can be skipped cleanly
+// during ref-counted bulk seeding/restore when no in-memory entries exist and no pending file
+// has been created on disk.
+func (c *CASPendingVisibilityCache) hasNoPendingWorkFast() bool {
+	if c == nil || !filecas.IsBulkSeedingSkipWaitActive() {
+		return false
+	}
+	c.mu.RLock()
+	empty := len(c.inMemory) == 0
+	c.mu.RUnlock()
+	if !empty {
+		return false
+	}
+	_, err := fileutil.Stat(c.filePath)
+	return fileutil.IsNotExist(err)
+}
+
+// EvictPendingBatch removes multiple IDs from the pending visibility layer in one lock/write cycle.
+func (c *CASPendingVisibilityCache) EvictPendingBatch(objectIDs []string) error {
+	if c == nil || len(objectIDs) == 0 || c.hasNoPendingWorkFast() {
+		return nil
+	}
+	return c.withPendingFileLock(func() error {
+		return concurrency.RunInLockWithLogger(&c.mu, locknames.LockNameListingIndexSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			c.loadFromDiskLocked()
+			changed := false
+			for _, id := range objectIDs {
+				if id == "" {
+					continue
+				}
+				if _, exists := c.inMemory[id]; exists {
+					delete(c.inMemory, id)
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			return c.saveToDiskLocked()
+		})
+	})
+}
+
+// EvictPendingBatchIfHash removes pending entries whose advertised hash still matches confirmed
+// in a single lock/write cycle instead of one file lock + rename per object.
+func (c *CASPendingVisibilityCache) EvictPendingBatchIfHash(confirmed map[string]string) error {
+	if c == nil || len(confirmed) == 0 || c.hasNoPendingWorkFast() {
+		return nil
+	}
+	return c.withPendingFileLock(func() error {
+		return concurrency.RunInLockWithLogger(&c.mu, locknames.LockNameListingIndexSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+			c.loadFromDiskLocked()
+			changed := false
+			for id, hash := range confirmed {
+				if id == "" || hash == "" {
+					continue
+				}
+				if entry, exists := c.inMemory[id]; exists && entry.Hash == hash {
+					delete(c.inMemory, id)
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
 			return c.saveToDiskLocked()
 		})
 	})
@@ -284,16 +349,6 @@ func ProjectRootFromCASIndexPath(indexPath string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(indexPath))))
 }
 
-// projectRootFromCASKindDir resolves project root from a kind directory
-// ({root}/.zqk/process/<kind_dir>). Equivalent to ProjectRootFromCASIndexPath for
-// indexes stored directly in kindDir.
-func projectRootFromCASKindDir(kindDir string) string {
-	if kindDir == "" {
-		return "."
-	}
-	return filepath.Dir(filepath.Dir(filepath.Dir(kindDir)))
-}
-
 // ConfirmPendingAfterDurableMapping evicts pending when the durable CAS index has
 // persisted the same id→hash (ADR-CAS-PENDING-VISIBILITY-LAYER §3).
 // Must read the on-disk index: EvictPendingIfHash alone only checks the pending
@@ -301,6 +356,19 @@ func projectRootFromCASKindDir(kindDir string) string {
 // cleared pending and produced create→get ghosts.
 func ConfirmPendingAfterDurableMapping(indexPath, objectID, hash string) {
 	if objectID == "" || hash == "" || indexPath == "" {
+		return
+	}
+	ConfirmPendingBatchAfterDurableMapping(indexPath, map[string]string{objectID: hash})
+}
+
+// ConfirmPendingBatchAfterDurableMapping verifies on-disk index mappings once for an entire
+// batch and evicts all confirmed pending entries in a single lock/write cycle.
+func ConfirmPendingBatchAfterDurableMapping(indexPath string, want map[string]string) {
+	if indexPath == "" || len(want) == 0 {
+		return
+	}
+	pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexPath))
+	if pendingCache == nil || pendingCache.hasNoPendingWorkFast() {
 		return
 	}
 	data, err := fileutil.ReadFile(indexPath)
@@ -313,14 +381,21 @@ func ConfirmPendingAfterDurableMapping(indexPath, objectID, hash string) {
 	if err := json.Unmarshal(data, &idx); err != nil || idx.Mappings == nil {
 		return
 	}
-	if got, ok := idx.Mappings[objectID]; !ok || got != hash {
+	confirmed := make(map[string]string, len(want))
+	for objectID, hash := range want {
+		if objectID == "" || hash == "" {
+			continue
+		}
+		if got, ok := idx.Mappings[objectID]; ok && got == hash {
+			confirmed[objectID] = hash
+		}
+	}
+	if len(confirmed) == 0 {
 		return
 	}
-	pendingCache := GetCASPendingVisibilityCache(ProjectRootFromCASIndexPath(indexPath))
-	if pendingCache == nil {
-		return
+	if evictErr := pendingCache.EvictPendingBatchIfHash(confirmed); evictErr != nil {
+		logging.LogSwallowedError(evictErr)
 	}
-	_ = pendingCache.EvictPendingIfHash(objectID, hash) //nolint:errcheck // best-effort; durable index is source of truth
 }
 
 // RestorePendingAfterFailedMutation repairs the pending layer when Create/Update
@@ -331,10 +406,14 @@ func RestorePendingAfterFailedMutation(projectRoot, objectID, kind, oldHash, old
 		return
 	}
 	if oldHash != "" {
-		_ = pendingCache.PublishPending(objectID, kind, oldHash, oldBucketKey) //nolint:errcheck // best-effort rollback
+		if pubErr := pendingCache.PublishPending(objectID, kind, oldHash, oldBucketKey); pubErr != nil {
+			logging.LogSwallowedError(pubErr)
+		}
 		return
 	}
-	_ = pendingCache.EvictPending(objectID) //nolint:errcheck // best-effort
+	if evictErr := pendingCache.EvictPending(objectID); evictErr != nil {
+		logging.LogSwallowedError(evictErr)
+	}
 }
 
 // saveToDiskLocked writes the current inMemory map to disk using atomic temp file replace.
@@ -359,9 +438,19 @@ func (c *CASPendingVisibilityCache) saveToDiskLocked() error {
 		return err
 	}
 	tmpName := tmpFile.Name()
+	closed := false
+	renamed := false
 	defer func() {
-		_ = tmpFile.Close()
-		_ = fileutil.Remove(tmpName)
+		if !closed {
+			if closeErr := tmpFile.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}
+		if !renamed {
+			if rmErr := fileutil.Remove(tmpName); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
+		}
 	}()
 
 	if err := fileutil.Chmod(tmpName, paths.FilePerm644); err != nil && !fileutil.IsNotExist(err) {
@@ -373,6 +462,11 @@ func (c *CASPendingVisibilityCache) saveToDiskLocked() error {
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
+	closed = true
 
-	return fileutil.Rename(tmpName, c.filePath)
+	if err := fileutil.Rename(tmpName, c.filePath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }

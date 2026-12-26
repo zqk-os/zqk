@@ -255,21 +255,8 @@ func runInternalBulkUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	// Write-behind: BulkUpdate result rows are id-only; infer kinds from IDs for CAS flush.
-	if result != nil && result.SuccessCount > 0 {
-		ids := make([]string, 0, len(result.Results))
-		for _, m := range result.Results {
-			if id, ok := m[objkeys.FieldKeyID].(string); ok && id != emptyValue {
-				ids = append(ids, id)
-			}
-		}
-		kinds := uniqueKindsFromObjectIDs(ids)
-		flushCtx, cancelFlush := storage.DurabilityFlushContext()
-		defer cancelFlush()
-		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), kinds); err != nil {
-			logging.FluentEvent(proc.Logger()).Error("Persist flush after internal bulk update failed", err).Log()
-			return errfmt.Newf("internal bulk update reported success but data is not yet readable (write-behind flush)").Wrap(err)
-		}
-		proc.TriggerCacheFreshnessCheck("internal_bulk_update", kinds)
+	if err := flushBulkMutationResult(proc, result, "update"); err != nil {
+		return err
 	}
 
 	// Output results
@@ -397,21 +384,8 @@ func runInternalBulkDelete(cmd *cobra.Command, args []string) error {
 	}
 
 	// Write-behind: match object bulk delete — flush so deletes are visible to the next zqk process.
-	if result != nil && result.SuccessCount > 0 {
-		ids := make([]string, 0, len(result.Results))
-		for _, m := range result.Results {
-			if id, ok := m[objkeys.FieldKeyID].(string); ok && id != emptyValue {
-				ids = append(ids, id)
-			}
-		}
-		kinds := uniqueKindsFromObjectIDs(ids)
-		flushCtx, cancelFlush := storage.DurabilityFlushContext()
-		defer cancelFlush()
-		if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), kinds); err != nil {
-			logging.FluentEvent(proc.Logger()).Error("Persist flush after internal bulk delete failed", err).Log()
-			return errfmt.Newf("internal bulk delete reported success but data is not yet readable (write-behind flush)").Wrap(err)
-		}
-		proc.TriggerCacheFreshnessCheck("internal_bulk_delete", kinds)
+	if err := flushBulkMutationResult(proc, result, "delete"); err != nil {
+		return err
 	}
 
 	// Output results
@@ -424,6 +398,27 @@ func runInternalBulkDelete(cmd *cobra.Command, args []string) error {
 // outputBulkResult outputs bulk operation results using shared utility
 func outputBulkResult(cmd *cobra.Command, result *storage.BulkResult, format, operation string) {
 	cli.OutputBulkResult(cmd, result, format, operation)
+}
+
+func flushBulkMutationResult(proc *cli.Processor, result *storage.BulkResult, operation string) error {
+	if result == nil || result.SuccessCount <= 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(result.Results))
+	for _, m := range result.Results {
+		if id := objkeys.GetString(m, objkeys.FieldKeyID); id != emptyValue {
+			ids = append(ids, id)
+		}
+	}
+	kinds := uniqueKindsFromObjectIDs(ids)
+	flushCtx, cancelFlush := storage.DurabilityFlushContext()
+	defer cancelFlush()
+	if err := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), proc.ProjectRoot(), kinds); err != nil {
+		logging.FluentEvent(proc.Logger()).Error("Persist flush after internal bulk "+operation+" failed", err).Log()
+		return errfmt.Newf("internal bulk %s reported success but data is not yet readable (write-behind flush)", operation).Wrap(err)
+	}
+	proc.TriggerCacheFreshnessCheck("internal_bulk_"+operation, kinds)
+	return nil
 }
 
 func addBulkIDFlags(cmd *cobra.Command) {

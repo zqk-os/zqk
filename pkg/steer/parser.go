@@ -25,11 +25,6 @@ var (
 		"decrease", "reduce", "relax", "minimize", "lower", "less",
 		"down", "drop", "suppress", "loosen", "ease", "deprioritize",
 	}
-	boostKeywords = []string{
-		"boost", "increase", "prioritize", "focus on", "focus", "enhance",
-		"maximize", "more", "elevate", "up", "speed up", "harden",
-		"strengthen", "raise", "emphasize", "advance",
-	}
 )
 
 // Dimension keyword mapping

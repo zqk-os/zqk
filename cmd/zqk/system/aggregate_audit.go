@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -43,7 +43,7 @@ Examples:
 Note: --window 7d only includes events from the last 7 days. For large backlogs of older
 events, use a longer window (e.g. --window 30d or --window 90d) or explicit --start/--end.`, paths.CLICommandName, paths.CLICommandName, paths.CLICommandName, paths.CLICommandName)
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemAggregateAuditCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("aggregate-audit").WithShort("Aggregate audit events into metrics").Build(), &cobra.Command{
 		Use:   "aggregate-audit",
 		Short: "Aggregate audit events into metrics",
 		Long:  longHelp,
@@ -76,12 +76,9 @@ func parseTimeWindow(cmd *cobra.Command) (start, end time.Time, err error) {
 }
 
 func parseTimeWindowWithNow(cmd *cobra.Command, nowUTC time.Time) (start, end time.Time, err error) {
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	startStr, _ := cmd.Flags().GetString("start")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	endStr, _ := cmd.Flags().GetString("end")
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	windowStr, _ := cmd.Flags().GetString("window")
+	startStr := flagutil.String(cmd, "start")
+	endStr := flagutil.String(cmd, "end")
+	windowStr := flagutil.String(cmd, "window")
 	if windowStr == emptyValue {
 		windowStr = "24h" // Default
 	}
@@ -157,7 +154,7 @@ func getStorageProvider(cmd *cobra.Command, projectRoot string) (storage.ObjectS
 		ctx = cmd.Context()
 	}
 
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := wave8StorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to initialize storage factory").Wrap(err)
 	}

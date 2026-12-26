@@ -1,4 +1,4 @@
-// BLI-STARTER-COMMUNITY-040 / PRI-STARTER-COMMUNITY-040 coverage elevation
+// Package zqksession lifecycle, persistence, and reuse boundary tests.
 package zqksession
 
 import (
@@ -50,11 +50,24 @@ func (s *extraSessionStore) Update(_ context.Context, _ *storage.SecurityContext
 	return nil
 }
 
-func TestExtraSessionLifecycleAndReuse(t *testing.T) {
+func writeIdleTimeoutConfigForTest(t *testing.T, root, content string) {
+	t.Helper()
+	cfgDir := filepath.Join(root, paths.ConfigDir)
+	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.ZqkConfigFileName), []byte(content), paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExtraSessionStartEndTouchBoundaries(t *testing.T) {
 	if LooksLikeID("") || LooksLikeID("   ") {
 		t.Fatal("empty id")
 	}
-	_ = IDPrefixes()
+	if len(IDPrefixes()) == 0 {
+		t.Fatal("expected non-empty IDPrefixes")
+	}
 
 	ctx := pkgctx.NewSystemContext()
 	if StartCLISession(ctx, "", "t", "", nil) != EmptyValue {
@@ -71,24 +84,62 @@ func TestExtraSessionLifecycleAndReuse(t *testing.T) {
 		t.Fatalf("retry create = %q calls=%d created=%d", id, store.createCalls, len(store.created))
 	}
 
-	End(ctx, "", id, StatusCompleted, "", store)
-	End(ctx, root, "", StatusCompleted, "", store)
-	End(ctx, root, id, "", "", store)
-	End(ctx, root, id, StatusCompleted, "", nil)
-	End(ctx, root, id, StatusCompleted, EmptyValue, store)
+	if err := End(ctx, "", id, StatusCompleted, "", store); err == nil {
+		t.Fatal("end accepted an empty project root")
+	}
+	if err := End(ctx, root, "", StatusCompleted, "", store); err == nil {
+		t.Fatal("end accepted an empty session id")
+	}
+	if err := End(ctx, root, id, "", "", store); err == nil {
+		t.Fatal("end accepted an empty status")
+	}
+	if err := End(ctx, root, id, StatusCompleted, "", nil); err == nil {
+		t.Fatal("end accepted a nil storage provider")
+	}
+	if err := End(ctx, root, id, StatusCompleted, EmptyValue, store); err != nil {
+		t.Fatalf("end session: %v", err)
+	}
 	if store.updates == 0 {
 		t.Fatal("end update")
 	}
 
-	Touch(ctx, "", id, "x", "", store)
-	Touch(ctx, root, "", "x", "", store)
-	Touch(ctx, root, id, "x", "", nil)
-	Touch(ctx, root, id, "retitle", EmptyValue, store)
-	TouchIfNotThrottled(ctx, "", id, "x", "", store)
-	TouchIfNotThrottled(ctx, root, "", "x", "", store)
-	TouchIfNotThrottled(ctx, root, id, "x", "", nil)
-	TouchIfNotThrottled(ctx, root, id, "first", EmptyValue, store)
-	TouchIfNotThrottled(ctx, root, id, "throttled", EmptyValue, store)
+	if err := Touch(ctx, "", id, "x", "", store); err == nil {
+		t.Fatal("touch accepted an empty project root")
+	}
+	if err := Touch(ctx, root, "", "x", "", store); err == nil {
+		t.Fatal("touch accepted an empty session id")
+	}
+	if err := Touch(ctx, root, id, "x", "", nil); err == nil {
+		t.Fatal("touch accepted a nil storage provider")
+	}
+	if err := Touch(ctx, root, id, "retitle", EmptyValue, store); err != nil {
+		t.Fatalf("touch session: %v", err)
+	}
+	if err := TouchIfNotThrottled(ctx, "", id, "x", "", store); err == nil {
+		t.Fatal("throttled touch accepted an empty project root")
+	}
+	if err := TouchIfNotThrottled(ctx, root, "", "x", "", store); err == nil {
+		t.Fatal("throttled touch accepted an empty session id")
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "x", "", nil); err == nil {
+		t.Fatal("throttled touch accepted a nil storage provider")
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "first", EmptyValue, store); err != nil {
+		t.Fatalf("throttled touch: %v", err)
+	}
+	if err := TouchIfNotThrottled(ctx, root, id, "throttled", EmptyValue, store); err != nil {
+		t.Fatalf("second throttled touch: %v", err)
+	}
+}
+
+func TestExtraSessionPersistedIDAndEnv(t *testing.T) {
+	ctx := pkgctx.NewSystemContext()
+	root := t.TempDir()
+	store := &extraSessionStore{}
+	id := StartCLISession(ctx, root, "title", EmptyValue, store)
+	if id == EmptyValue {
+		t.Fatal("expected created session ID")
+	}
 
 	if ReadPersistedID("") != EmptyValue {
 		t.Fatal("empty persisted")
@@ -127,14 +178,14 @@ func TestExtraSessionLifecycleAndReuse(t *testing.T) {
 	if WritePersistedID(ctx, "", id, pkgctx.SystemAccountID, store) || WritePersistedID(ctx, root, "", pkgctx.SystemAccountID, store) || WritePersistedID(ctx, root, id, pkgctx.SystemAccountID, nil) {
 		t.Fatal("write early")
 	}
+}
 
-	cfgDir := filepath.Join(root, paths.ConfigDir)
-	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(cfgDir, paths.ZqkConfigFileName), []byte("session:\n  idle_timeout: 1ns\n"), paths.FilePerm644); err != nil {
-		t.Fatal(err)
-	}
+func TestExtraSessionIdleTimeoutAndReuse(t *testing.T) {
+	ctx := pkgctx.NewSystemContext()
+	root := t.TempDir()
+	store := &extraSessionStore{readable: map[string]map[string]any{}}
+
+	writeIdleTimeoutConfigForTest(t, root, "session:\n  idle_timeout: 1ns\n")
 	if GetIdleTimeout(root) != time.Nanosecond {
 		t.Fatalf("idle = %v", GetIdleTimeout(root))
 	}
@@ -156,13 +207,7 @@ func TestExtraSessionLifecycleAndReuse(t *testing.T) {
 	if !WritePersistedID(ctx, expRoot, expiredID, pkgctx.SystemAccountID, store) {
 		t.Fatal("write expired")
 	}
-	cfgDir2 := filepath.Join(expRoot, paths.ConfigDir)
-	if err := fileutil.MkdirAll(cfgDir2, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(cfgDir2, paths.ZqkConfigFileName), []byte("session:\n  idle_timeout: 1ns\n"), paths.FilePerm644); err != nil {
-		t.Fatal(err)
-	}
+	writeIdleTimeoutConfigForTest(t, expRoot, "session:\n  idle_timeout: 1ns\n")
 	if sid, ok := TryReuse(ctx, expRoot, "t", EmptyValue, store); ok || sid != EmptyValue {
 		t.Fatalf("expired reuse = %q %v", sid, ok)
 	}
@@ -202,13 +247,7 @@ func TestExtraSessionLifecycleAndReuse(t *testing.T) {
 	}
 
 	badRoot := t.TempDir()
-	badCfg := filepath.Join(badRoot, paths.ConfigDir)
-	if err := fileutil.MkdirAll(badCfg, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(badCfg, paths.ZqkConfigFileName), []byte("{not yaml"), paths.FilePerm644); err != nil {
-		t.Fatal(err)
-	}
+	writeIdleTimeoutConfigForTest(t, badRoot, "{not yaml")
 	if GetIdleTimeout(badRoot) != defaultIdleTimeout {
 		t.Fatalf("bad yaml idle = %v", GetIdleTimeout(badRoot))
 	}

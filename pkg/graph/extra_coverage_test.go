@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/mutation"
 )
 
@@ -81,5 +82,48 @@ func TestExtraGraphImplCommitAndMutationLookup(t *testing.T) {
 	if err := g.CommitWithResilience(ctx, "ik-1", []mutation.Mutation{}, "task-1"); err != nil {
 		t.Fatal(err)
 	}
-	_ = isTransientDBError(errors.New("x"))
+	if !isTransientDBError(errors.New("x")) {
+		t.Fatal("expected generic DB error to be classified as transient")
+	}
+}
+
+type stubConnPool struct {
+	provider.ConnectionPool
+	getErr    error
+	returnErr error
+}
+
+func (p *stubConnPool) GetConnection(context.Context) (provider.GraphConnection, error) {
+	if p.getErr != nil {
+		return nil, p.getErr
+	}
+	return nil, nil
+}
+
+func (p *stubConnPool) ReturnConnection(provider.GraphConnection) error {
+	return p.returnErr
+}
+
+func TestGraphStateLocker_WithConnectionErrorPropagation(t *testing.T) {
+	ctx := context.Background()
+
+	// GetConnection failure propagates directly.
+	getErr := errors.New("pool exhausted")
+	locker := &graphStateLocker{pool: &stubConnPool{getErr: getErr}, ownerID: "w1"}
+	if err := locker.withConnection(ctx, func(provider.GraphConnection) error { return nil }); !errors.Is(err, getErr) {
+		t.Fatalf("expected getErr, got %v", err)
+	}
+
+	// ReturnConnection failure propagates when operation succeeded.
+	retErr := errors.New("return failed")
+	locker = &graphStateLocker{pool: &stubConnPool{returnErr: retErr}, ownerID: "w1"}
+	if err := locker.withConnection(ctx, func(provider.GraphConnection) error { return nil }); !errors.Is(err, retErr) {
+		t.Fatalf("expected retErr, got %v", err)
+	}
+
+	// Primary operation error is preserved when ReturnConnection also fails.
+	opErr := errors.New("query failed")
+	if err := locker.withConnection(ctx, func(provider.GraphConnection) error { return opErr }); !errors.Is(err, opErr) {
+		t.Fatalf("expected opErr, got %v", err)
+	}
 }

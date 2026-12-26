@@ -113,7 +113,7 @@ func TestExtended_JobStateRegistry_DeepCoverage(t *testing.T) {
 	locksDir := filepath.Join(tmpDir, paths.ProjectDataDir, "scheduler", "locks")
 	_ = fileutil.MkdirAll(locksDir, 0755)
 	oldLock := filepath.Join(locksDir, "SCH-old.lock")
-	_ = os.WriteFile(oldLock, []byte("pid"), 0644)
+	_ = fileutil.WriteFile(oldLock, []byte("pid"), 0644)
 	oldTime := time.Now().Add(-1 * time.Hour)
 	_ = os.Chtimes(oldLock, oldTime, oldTime)
 
@@ -146,12 +146,12 @@ func TestExtended_JobExecution_DeepCoverage(t *testing.T) {
 	// 2. trimJobLogFileIfNeeded
 	logFile := filepath.Join(tmpDir, "test.log")
 	content := "line 1\nline 2\nline 3\nline 4\nline 5\n"
-	if err := os.WriteFile(logFile, []byte(content), 0644); err != nil {
+	if err := fileutil.WriteFile(logFile, []byte(content), 0644); err != nil {
 		t.Fatalf("failed to write test log: %v", err)
 	}
 
 	trimJobLogFileIfNeeded(logFile, 2)
-	data, err := os.ReadFile(logFile)
+	data, err := fileutil.ReadFile(logFile)
 	if err != nil {
 		t.Fatalf("failed to read trimmed log: %v", err)
 	}

@@ -213,7 +213,17 @@ test_execution:
 	}
 }
 
-func TestPredicates_FullCoverage(t *testing.T) {
+func mustWriteTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := fileutil.MkdirAll(filepath.Dir(path), fileutil.StandardDirPerm); err != nil {
+		t.Fatalf("MkdirAll(%s) failed: %v", filepath.Dir(path), err)
+	}
+	if err := fileutil.WriteFile(path, []byte(content), fileutil.StandardFilePerm); err != nil {
+		t.Fatalf("WriteFile(%s) failed: %v", path, err)
+	}
+}
+
+func TestPredicates_EmptyUnknownAndCriteria(t *testing.T) {
 	ctx := context.Background()
 
 	// Empty predicate
@@ -266,9 +276,13 @@ func TestPredicates_FullCoverage(t *testing.T) {
 	if res.OK || res.Detail != "no criteria_refs" {
 		t.Fatalf("expected no criteria_refs, got %+v", res)
 	}
+}
+
+func TestPredicates_GitDiffAndLint(t *testing.T) {
+	ctx := context.Background()
 
 	// git_diff_nonempty_or_waiver
-	res = EvalPredicate(ctx, "git_diff_nonempty_or_waiver", Chunk{WaiverRef: "WAIVE-1"}, EvalOptions{})
+	res := EvalPredicate(ctx, "git_diff_nonempty_or_waiver", Chunk{WaiverRef: "WAIVE-1"}, EvalOptions{})
 	if !res.OK || res.Detail != "waiver_ref set" {
 		t.Fatalf("expected waiver_ref set, got %+v", res)
 	}
@@ -317,9 +331,13 @@ func TestPredicates_FullCoverage(t *testing.T) {
 	if res.OK {
 		t.Fatalf("expected bad lint command to fail, got %+v", res)
 	}
+}
+
+func TestPredicates_CISecurityPerformanceAndPublishAck(t *testing.T) {
+	ctx := context.Background()
 
 	// ci_required_checks_green_or_na
-	res = EvalPredicate(ctx, "ci_required_checks_green_or_na", Chunk{}, EvalOptions{Customization: &Customization{}})
+	res := EvalPredicate(ctx, "ci_required_checks_green_or_na", Chunk{}, EvalOptions{Customization: &Customization{}})
 	if !res.OK || !res.Skipped {
 		t.Fatalf("expected skipped when no required CI checks, got %+v", res)
 	}
@@ -414,7 +432,7 @@ func TestPredicates_FullCoverage(t *testing.T) {
 	}
 }
 
-func TestPredicatesExtended_Coverage(t *testing.T) {
+func TestPredicatesExtended_CommandAndContent(t *testing.T) {
 	ctx := context.Background()
 	tempDir := t.TempDir()
 
@@ -461,8 +479,7 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 		t.Fatalf("expected file does not exist, got %+v", res)
 	}
 
-	testFile := filepath.Join(tempDir, "sample.txt")
-	_ = fileutil.WriteFile(testFile, []byte("content"), fileutil.StandardFilePerm)
+	mustWriteTestFile(t, filepath.Join(tempDir, "sample.txt"), "content")
 	res = EvalPredicate(ctx, "content_hash_matches:sample.txt", Chunk{}, EvalOptions{ProjectRoot: tempDir})
 	if !res.OK || !strings.Contains(res.Detail, "content_hash verified") {
 		t.Fatalf("expected hash verified, got %+v", res)
@@ -474,8 +491,7 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 		t.Fatalf("expected missing target, got %+v", res)
 	}
 
-	emptyFile := filepath.Join(tempDir, "empty.txt")
-	_ = fileutil.WriteFile(emptyFile, []byte(""), fileutil.StandardFilePerm)
+	mustWriteTestFile(t, filepath.Join(tempDir, "empty.txt"), "")
 	res = EvalPredicate(ctx, "content_size_positive:empty.txt", Chunk{}, EvalOptions{ProjectRoot: tempDir})
 	if res.OK || !strings.Contains(res.Detail, "size is 0 bytes") {
 		t.Fatalf("expected 0 bytes fail, got %+v", res)
@@ -490,9 +506,13 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 	if !res.OK || res.Detail != "content size positive verified" {
 		t.Fatalf("expected verified for non-path, got %+v", res)
 	}
+}
 
-	// 4. predFieldMatches
-	res = EvalPredicate(ctx, "field_matches:", Chunk{}, EvalOptions{})
+func TestPredicatesExtended_FieldMetricAndStandardChecks(t *testing.T) {
+	ctx := context.Background()
+
+	// predFieldMatches
+	res := EvalPredicate(ctx, "field_matches:", Chunk{}, EvalOptions{})
 	if res.OK || res.Detail != "want field_matches:{field}:{regex}" {
 		t.Fatalf("expected invalid format, got %+v", res)
 	}
@@ -507,7 +527,7 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 		t.Fatalf("expected field matches, got %+v", res)
 	}
 
-	// 5. predQueryMetric
+	// predQueryMetric
 	res = EvalPredicate(ctx, "query_metric:coverage >= 80", Chunk{}, EvalOptions{})
 	if !res.OK || !strings.Contains(res.Detail, "coverage") {
 		t.Fatalf("expected metric satisfied, got %+v", res)
@@ -518,78 +538,7 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 		t.Fatalf("expected metric parse error, got %+v", res)
 	}
 
-	// 6. predASTSemanticMatch
-	res = EvalPredicate(ctx, "ast_semantic_match:", Chunk{}, EvalOptions{})
-	if res.OK || res.Detail != "want ast_semantic_match:{path}:{constraint}" {
-		t.Fatalf("expected format error, got %+v", res)
-	}
-
-	res = EvalPredicate(ctx, "ast_semantic_match:pkg:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: ""})
-	if res.OK || !res.Skipped || res.Detail != "no project root" {
-		t.Fatalf("expected skipped with no project root, got %+v", res)
-	}
-
-	// Create test go files in tempDir
-	srcDir := filepath.Join(tempDir, "asttest")
-	_ = fileutil.MkdirAll(srcDir, fileutil.StandardDirPerm)
-	panicSrc := `package asttest
-func Bad() {
-	panic("crash")
-}
-`
-	_ = fileutil.WriteFile(filepath.Join(srcDir, "bad.go"), []byte(panicSrc), fileutil.StandardFilePerm)
-
-	cleanSrc := `package asttest
-type MyCustomService struct{}
-func Good() string {
-	return "ok"
-}
-`
-	cleanDir := filepath.Join(tempDir, "astclean")
-	_ = fileutil.MkdirAll(cleanDir, fileutil.StandardDirPerm)
-	_ = fileutil.WriteFile(filepath.Join(cleanDir, "clean.go"), []byte(cleanSrc), fileutil.StandardFilePerm)
-
-	// no_raw_panics on badDir -> fail
-	res = EvalPredicate(ctx, "ast_semantic_match:asttest:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if res.OK || !strings.Contains(res.Detail, "detected raw panic") {
-		t.Fatalf("expected panic detected, got %+v", res)
-	}
-
-	// no_raw_panics on cleanDir -> pass
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if !res.OK || !strings.Contains(res.Detail, "zero raw panics") {
-		t.Fatalf("expected zero raw panics, got %+v", res)
-	}
-
-	// symbol_present
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_present:MyCustomService", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if !res.OK || !strings.Contains(res.Detail, "symbol \"MyCustomService\" verified present") {
-		t.Fatalf("expected symbol present, got %+v", res)
-	}
-
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_present:NonExistentSymbol", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if res.OK || !strings.Contains(res.Detail, "expected symbol \"NonExistentSymbol\" not found") {
-		t.Fatalf("expected symbol not found, got %+v", res)
-	}
-
-	// symbol_absent
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_absent:NonExistentSymbol", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if !res.OK || !strings.Contains(res.Detail, "verified absent") {
-		t.Fatalf("expected symbol absent, got %+v", res)
-	}
-
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_absent:MyCustomService", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if res.OK || !strings.Contains(res.Detail, "forbidden symbol \"MyCustomService\" found") {
-		t.Fatalf("expected forbidden symbol found, got %+v", res)
-	}
-
-	// unknown constraint
-	res = EvalPredicate(ctx, "ast_semantic_match:astclean:unknown_constraint", Chunk{}, EvalOptions{ProjectRoot: tempDir})
-	if res.OK || !strings.Contains(res.Detail, "unknown ast constraint") {
-		t.Fatalf("expected unknown constraint, got %+v", res)
-	}
-
-	// 7. Standard checks pass: fail-closed when RunCommands=false; verifies lint + test evidence when RunCommands=true.
+	// standard_checks_pass
 	res = EvalPredicate(ctx, "standard_checks_pass", Chunk{}, EvalOptions{})
 	if res.OK {
 		t.Fatalf("expected empty chunk standard_checks_pass to fail closed, got %+v", res)
@@ -601,6 +550,71 @@ func Good() string {
 	res = EvalPredicate(ctx, "standard_checks_pass", Chunk{EvidenceRefs: []string{"go test ./..."}}, EvalOptions{RunCommands: true})
 	if !res.OK {
 		t.Fatalf("expected standard_checks_pass with RunCommands=true and test evidence to pass, got %+v", res)
+	}
+}
+
+func TestPredicatesExtended_ASTSemanticMatch(t *testing.T) {
+	ctx := context.Background()
+	tempDir := t.TempDir()
+
+	res := EvalPredicate(ctx, "ast_semantic_match:", Chunk{}, EvalOptions{})
+	if res.OK || res.Detail != "want ast_semantic_match:{path}:{constraint}" {
+		t.Fatalf("expected format error, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:pkg:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: ""})
+	if res.OK || !res.Skipped || res.Detail != "no project root" {
+		t.Fatalf("expected skipped with no project root, got %+v", res)
+	}
+
+	panicSrc := `package asttest
+func Bad() {
+	panic("crash")
+}
+`
+	mustWriteTestFile(t, filepath.Join(tempDir, "asttest", "bad.go"), panicSrc)
+
+	cleanSrc := `package asttest
+type MyCustomService struct{}
+func Good() string {
+	return "ok"
+}
+`
+	mustWriteTestFile(t, filepath.Join(tempDir, "astclean", "clean.go"), cleanSrc)
+
+	res = EvalPredicate(ctx, "ast_semantic_match:asttest:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if res.OK || !strings.Contains(res.Detail, "detected raw panic") {
+		t.Fatalf("expected panic detected, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:no_raw_panics", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if !res.OK || !strings.Contains(res.Detail, "zero raw panics") {
+		t.Fatalf("expected zero raw panics, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_present:MyCustomService", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if !res.OK || !strings.Contains(res.Detail, "symbol \"MyCustomService\" verified present") {
+		t.Fatalf("expected symbol present, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_present:NonExistentSymbol", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if res.OK || !strings.Contains(res.Detail, "expected symbol \"NonExistentSymbol\" not found") {
+		t.Fatalf("expected symbol not found, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_absent:NonExistentSymbol", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if !res.OK || !strings.Contains(res.Detail, "verified absent") {
+		t.Fatalf("expected symbol absent, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:symbol_absent:MyCustomService", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if res.OK || !strings.Contains(res.Detail, "forbidden symbol \"MyCustomService\" found") {
+		t.Fatalf("expected forbidden symbol found, got %+v", res)
+	}
+
+	res = EvalPredicate(ctx, "ast_semantic_match:astclean:unknown_constraint", Chunk{}, EvalOptions{ProjectRoot: tempDir})
+	if res.OK || !strings.Contains(res.Detail, "unknown ast constraint") {
+		t.Fatalf("expected unknown constraint, got %+v", res)
 	}
 }
 

@@ -1,8 +1,11 @@
 package file
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -250,8 +253,8 @@ func (fl *FileLock) verifyInodeLocked() bool {
 
 func (fl *FileLock) reopenLockFileLocked() error {
 	if fl.file != nil {
-		_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
-		_ = fl.file.Close()
+		logging.LogSwallowedError(syscallutil.FileFlock(fl.file, syscallutil.LockUn))
+		logging.LogSwallowedError(fl.file.Close())
 		fl.file = nil
 	}
 	newFile, err := fileutil.OpenFile(fl.filePath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
@@ -275,18 +278,28 @@ func (fl *FileLock) writeOwnershipMetadata() {
 		return
 	}
 	data = append(data, '\n')
-	_ = fl.file.Truncate(0)
-	_, _ = fl.file.Seek(0, 0)
-	_, _ = fl.file.Write(data)
-	_ = fl.file.Sync()
+	if err := fl.file.Truncate(0); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if _, err := fl.file.Seek(0, 0); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if _, err := fl.file.Write(data); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
 }
 
 func (fl *FileLock) clearOwnershipMetadata() {
 	if fl.file == nil {
 		return
 	}
-	_ = fl.file.Truncate(0)
-	_ = fl.file.Sync()
+	if err := fl.file.Truncate(0); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
 }
 
 func (fl *FileLock) recordLockAcquired(start time.Time, metrics *FileLockMetrics) {
@@ -350,7 +363,7 @@ func (fl *FileLock) reclaimIfStale() bool {
 	// Re-verify inode identity and staleness under the coordinator lock so we never
 	// unlink a fresh lock file just created by another reclaimer or holder.
 	if fl.file != nil && !fl.verifyInodeLocked() {
-		_ = fl.reopenLockFileLocked()
+		logging.LogSwallowedError(fl.reopenLockFileLocked())
 		return false
 	}
 	if !fl.isLockStaleLocked() {
@@ -364,19 +377,19 @@ func (fl *FileLock) reclaimIfStale() bool {
 				fl.writeOwnershipMetadata()
 				return true
 			}
-			_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
-			_ = fl.reopenLockFileLocked()
+			logging.LogSwallowedError(syscallutil.FileFlock(fl.file, syscallutil.LockUn))
+			logging.LogSwallowedError(fl.reopenLockFileLocked())
 			return false
 		}
 	}
 
 	// Break and reclaim the stale lock by unlinking under the coordinator lock.
 	if fl.file != nil {
-		_ = fl.file.Close()
+		logging.LogSwallowedError(fl.file.Close())
 		fl.file = nil
 	}
 	if remErr := fileutil.Remove(fl.filePath); remErr != nil && !fileutil.IsNotExist(remErr) {
-		_ = fl.reopenLockFileLocked()
+		logging.LogSwallowedError(fl.reopenLockFileLocked())
 		return false
 	}
 
@@ -391,7 +404,7 @@ func (fl *FileLock) reclaimIfStale() bool {
 		return false
 	}
 	if !fl.verifyInodeLocked() {
-		_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
+		logging.LogSwallowedError(syscallutil.FileFlock(fl.file, syscallutil.LockUn))
 		return false
 	}
 	// Persist fresh ownership metadata before releasing the coordinator lock so subsequent
@@ -490,6 +503,38 @@ func (fl *FileLock) TryLock() (bool, error) {
 	return acquired, nil
 }
 
+const (
+	initialLockRetryBackoff = 5 * time.Millisecond
+	maxLockRetryBackoff     = 100 * time.Millisecond
+)
+
+// jitteredLockBackoff applies equal jitter in [backoff/2, backoff]
+// capped at remaining so concurrent processes break lock-step convoys without overshooting deadline.
+func jitteredLockBackoff(backoff, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	sleep := backoff
+	if half := backoff / 2; half > 0 {
+		var buf [8]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			logging.LogSwallowedError(err)
+			sleep = half
+		} else {
+			jitter := binary.LittleEndian.Uint64(buf[:]) % uint64(half+1)
+			if jitter <= math.MaxInt64 {
+				sleep = half + time.Duration(jitter)
+			} else {
+				sleep = half
+			}
+		}
+	}
+	if sleep > remaining {
+		return remaining
+	}
+	return sleep
+}
+
 // LockWithTimeout attempts to acquire a lock with a timeout
 // Returns an error if the lock cannot be acquired within the timeout
 // If EarlyBailoutThreshold is configured and exceeded, returns an error suggesting early bailout
@@ -497,8 +542,7 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 	start, metrics := fl.initLockMetrics()
 
 	deadline := time.Now().Add(timeout)
-	backoff := 5 * time.Millisecond
-	maxBackoff := 100 * time.Millisecond
+	backoff := initialLockRetryBackoff
 
 	for {
 		acquired, err := fl.TryLock()
@@ -526,7 +570,8 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 			return errfmt.Errorf(ConstMiscEarlyBailoutLockContentionDetectedAfterV, elapsed, fl.config.EarlyBailoutThreshold)
 		}
 
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			waitTime := time.Since(start)
 			if fl.config.EnableMetrics {
 				metrics.RecordTimeout(waitTime)
@@ -534,10 +579,10 @@ func (fl *FileLock) LockWithTimeout(timeout time.Duration) error {
 			return errfmt.Errorf(ConstMiscTimeoutWaitingForFileLockAfterV, timeout)
 		}
 
-		time.Sleep(backoff)
+		time.Sleep(jitteredLockBackoff(backoff, remaining))
 		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		if backoff > maxLockRetryBackoff {
+			backoff = maxLockRetryBackoff
 		}
 	}
 }
@@ -588,11 +633,7 @@ func (fl *FileLock) Close() error {
 		func() error {
 			if fl.locked {
 				fl.clearOwnershipMetadata()
-				var _err_82483302 = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
-				if //nolint:errcheck // Lock cleanup errors are non-critical
-				_err_82483302 != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82483302).Log()
-				}
+				logging.LogSwallowedError(syscallutil.FileFlock(fl.file, syscallutil.LockUn))
 				if fl.config.EnableMetrics {
 					metrics.DecrementHolders()
 				}
@@ -616,7 +657,7 @@ func (fl *FileLock) Close() error {
 // IsLocked returns whether the lock is currently held
 func (fl *FileLock) IsLocked() bool {
 	var locked bool
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&fl.mu,
 		locknames.LockNameFileLockIsLocked,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -624,7 +665,7 @@ func (fl *FileLock) IsLocked() bool {
 			locked = fl.locked
 			return nil
 		},
-	)
+	))
 	return locked
 }
 
@@ -635,11 +676,7 @@ func (fl *FileLock) WithLock(fn func() error) error {
 		return err
 	}
 	defer func() {
-		var _err_82484171 = fl.Unlock()
-		if _err_82484171 != //nolint:errcheck // Lock cleanup errors are non-critical
-			nil {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82484171).Log()
-		}
+		logging.LogSwallowedError(fl.Unlock())
 	}()
 	return fn()
 }

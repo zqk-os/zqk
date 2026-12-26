@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
@@ -179,9 +180,10 @@ func ValidateFilterFields(kind string, filters map[string]any) error {
 	if registry == nil {
 		return nil
 	}
-	_ = registry.LoadFields()
+	logging.LogSwallowedError(registry.LoadFields())
 	kindFields, err := registry.GetFieldsForKind(kind)
 	if err != nil || kindFields == nil || len(kindFields.AllFields) == 0 {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

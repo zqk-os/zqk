@@ -9,11 +9,86 @@ import (
 
 	"github.com/spf13/cobra"
 	pkgcli "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+type kindStatusKey struct {
+	kind   string
+	status string
+}
+
+type kindStatusMemo struct {
+	terminal    map[kindStatusKey]bool
+	preliminary map[kindStatusKey]bool
+}
+
+func newKindStatusMemo() *kindStatusMemo {
+	return &kindStatusMemo{
+		terminal:    make(map[kindStatusKey]bool, 64),
+		preliminary: make(map[kindStatusKey]bool, 64),
+	}
+}
+
+func (m *kindStatusMemo) isTerminal(kind, status string) bool {
+	if status == "" || kind == "" {
+		return false
+	}
+	key := kindStatusKey{kind: kind, status: status}
+	if v, ok := m.terminal[key]; ok {
+		return v
+	}
+	v, err := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(kind, status)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	m.terminal[key] = v
+	return v
+}
+
+func (m *kindStatusMemo) isPreliminary(kind, status string) bool {
+	if status == "" || kind == "" {
+		return false
+	}
+	key := kindStatusKey{kind: kind, status: status}
+	if v, ok := m.preliminary[key]; ok {
+		return v
+	}
+	v, err := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(kind, status)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	m.preliminary[key] = v
+	return v
+}
+
+func (m *kindStatusMemo) preliminaryCASIssue(r CheckResult) (Issue, bool) {
+	if r.Status == "" || r.ObjectKind == "" || isStaticConfigKind(r.ObjectKind) {
+		return Issue{}, false
+	}
+	if r.ObjectKind == objects.KindAgentInstruction && strings.EqualFold(strings.TrimSpace(r.Status), objects.ObjectStatusProposed) {
+		return Issue{}, false
+	}
+	if !m.isPreliminary(r.ObjectKind, r.Status) {
+		return Issue{}, false
+	}
+	return Issue{
+		Category: categoryIntegrity,
+		Message:  fmt.Sprintf(preliminaryCASMessage, r.Status),
+		Tier:     1,
+	}, true
+}
+
+type wave5LayeredPartition struct {
+	layer0Issues    []CheckResult
+	activeIssues    []CheckResult
+	readyObjects    []CheckResult
+	completeObjects []CheckResult
+	staticObjects   []CheckResult
+}
 
 // Objects that have not crossed the membrane are not layered — see writeObjectDraftPlaneSummary.
 func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra.Command) {
@@ -21,270 +96,257 @@ func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra
 		buf.WriteString(checkFastPartialVerdict)
 		buf.WriteString("\n\n")
 	}
-	var layer0Issues []CheckResult
-	var activeIssues []CheckResult
-	var readyObjects []CheckResult
-	var completeObjects []CheckResult
-	var staticObjects []CheckResult
-	includeIds, _ := cmd.Flags().GetBool("include-ids")
-	detailsFlag, _ := cmd.Flags().GetBool("details")
-	details := includeIds || detailsFlag
-
-	for _, r := range results {
-		status := strings.ToLower(r.Status)
-		status = strings.ReplaceAll(status, " ", "_")
-		isTerminal := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isTerminal, _ = objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(r.ObjectKind, r.Status)
-		}
-
-		// Treat "error" or "failed" status as a lifecycle blocker issue
-		if status == "error" || status == "failed" {
-			hasErrorStatusIssue := false
-			for _, issue := range r.Issues {
-				if strings.Contains(issue.Message, "status is") {
-					hasErrorStatusIssue = true
-					break
-				}
-			}
-			if !hasErrorStatusIssue {
-				r.Issues = append(r.Issues, Issue{
-					Category: "lifecycle",
-					Message:  fmt.Sprintf("Object is in %q status", r.Status),
-					Tier:     1,
-				})
-			}
-		}
-
-		if len(r.Issues) == 0 {
-			if r.Status == "" || isStaticConfigKind(r.ObjectKind) {
-				staticObjects = append(staticObjects, r)
-			} else if isTerminal {
-				completeObjects = append(completeObjects, r)
-			} else {
-				if issue, isPreliminary := preliminaryCASIssue(r); isPreliminary {
-					r.Issues = append(r.Issues, issue)
-					layer0Issues = append(layer0Issues, r)
-				} else {
-					readyObjects = append(readyObjects, r)
-				}
-			}
-		} else {
-			// Check if there are any Layer 0 (CAS/Integrity) issues
-			hasCASIssue := false
-			for _, issue := range r.Issues {
-				if issue.Category == categoryIntegrity || issue.Category == categoryRegistration {
-					hasCASIssue = true
-					break
-				}
-			}
-
-			if hasCASIssue {
-				layer0Issues = append(layer0Issues, r)
-			} else {
-				// Layer 1 = any in-membrane object with non-CAS issues. Do not require
-				// status∈{active,in_progress,planned}: identified/exploring/complete (and empty
-				// status from incomplete metadata) still need fixes. A preliminary status inside
-				// CAS means the membrane crossing was illegitimate, so it belongs to Layer 0.
-				if issue, isPreliminary := preliminaryCASIssue(r); isPreliminary {
-					r.Issues = append(r.Issues, issue)
-					layer0Issues = append(layer0Issues, r)
-				} else {
-					activeIssues = append(activeIssues, r)
-				}
-			}
-		}
-	}
+	details := wave5ReadLayeredSummaryDetails(cmd)
+	layers := wave5PartitionLayeredResults(results, newKindStatusMemo())
 
 	colors := newConsoleColors()
-	bold, cyan, green, yellow, dim := colors.Bold, colors.Cyan, colors.Green, colors.Yellow, colors.Dim
+	fmt.Fprintf(buf, "\n%s\n\n",
+		colors.Bold(colors.Cyan("=== System Check: High-Level Layered Summary ===")))
 
-	buf.WriteString(fmt.Sprintf("\n%s\n\n",
-		bold(cyan("=== System Check: High-Level Layered Summary ===")),
-	))
+	wave5RenderIssueLayerTable(buf, "Layer 0: CAS & Integrity Blockers", "✓ No CAS or integrity blockers found.",
+		layers.layer0Issues, getGroupedLayer0Rows, details, colors.Green)
+	wave5RenderIssueLayerTable(buf, "Layer 1: Objects Needing Fixes (Inside CAS Membrane)", "✓ No CAS object issues found.",
+		layers.activeIssues, getGroupedIssueRows, details, colors.Green)
 
-	// Layer 0: CAS & Integrity Blockers
-	{
-		headers := []string{"Issue", "Severity", "Kind"}
-		var rows [][]string
-		if len(layer0Issues) > 0 {
-			rows = getGroupedLayer0Rows(layer0Issues, details)
-		} else {
-			rows = append(rows, []string{green("✓ No CAS or integrity blockers found."), "-", "-"})
+	wave5RenderStatusBreakdownLayer(buf, "Layer 2: Objects Ready for Execution/Promotion", "Ready Count",
+		"No objects ready for execution or promotion.", layers.readyObjects,
+		func(s string) string {
+			switch s {
+			case "active", "in_progress", "metrics_captured", "originated", "planned":
+				return colors.Yellow(s)
+			case "approved", "ready":
+				return colors.Cyan(s)
+			default:
+				return s
+			}
+		})
+
+	wave5RenderStatusBreakdownLayer(buf, "Layer 3: Completed and Validated Items", "Completed Count",
+		"No completed objects found in this check run.", layers.completeObjects,
+		func(s string) string {
+			switch s {
+			case "complete", "implemented", "success", "resolved", "validated", "verified":
+				return colors.Green(s)
+			case "archived", "deprecated":
+				return colors.Dim(s)
+			case "deferred", "rejected":
+				return colors.Yellow(s)
+			default:
+				return s
+			}
+		})
+
+	wave5RenderStaticConfigTable(buf, layers.staticObjects)
+	wave5RenderGitHooksAttention(buf, colors.Yellow)
+}
+
+func wave5ReadLayeredSummaryDetails(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	var flags pkgcli.FlagBag
+	var includeIds, detailsFlag bool
+	if cmd.Flags().Lookup("include-ids") != nil {
+		includeIds = flags.Bool(cmd, "include-ids")
+	}
+	if cmd.Flags().Lookup("details") != nil {
+		detailsFlag = flags.Bool(cmd, "details")
+	}
+	if err := flags.Err(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return includeIds || detailsFlag
+}
+
+func wave5PartitionLayeredResults(results []CheckResult, statusMemo *kindStatusMemo) wave5LayeredPartition {
+	var out wave5LayeredPartition
+	for _, r := range results {
+		status := strings.ReplaceAll(strings.ToLower(r.Status), " ", "_")
+		isTerminal := statusMemo.isTerminal(r.ObjectKind, r.Status)
+		if status == "error" || status == "failed" {
+			r = wave5EnsureErrorStatusIssue(r)
 		}
-		buf.WriteString(renderTableWithTitle("Layer 0: CAS & Integrity Blockers", headers, rows))
+		if len(r.Issues) == 0 {
+			wave5ClassifyCleanLayeredResult(r, isTerminal, statusMemo, &out)
+			continue
+		}
+		if wave5HasLayer0CASIssue(r.Issues) {
+			out.layer0Issues = append(out.layer0Issues, r)
+			continue
+		}
+		// Layer 1 = any in-membrane object with non-CAS issues. A preliminary status inside
+		// CAS means the membrane crossing was illegitimate, so it belongs to Layer 0.
+		if issue, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
+			r.Issues = append(r.Issues, issue)
+			out.layer0Issues = append(out.layer0Issues, r)
+			continue
+		}
+		out.activeIssues = append(out.activeIssues, r)
+	}
+	return out
+}
+
+func wave5EnsureErrorStatusIssue(r CheckResult) CheckResult {
+	for _, issue := range r.Issues {
+		if strings.Contains(issue.Message, "status is") {
+			return r
+		}
+	}
+	r.Issues = append(r.Issues, Issue{
+		Category: "lifecycle",
+		Message:  fmt.Sprintf("Object is in %q status", r.Status),
+		Tier:     1,
+	})
+	return r
+}
+
+func wave5ClassifyCleanLayeredResult(r CheckResult, isTerminal bool, statusMemo *kindStatusMemo, out *wave5LayeredPartition) {
+	if r.Status == "" || isStaticConfigKind(r.ObjectKind) {
+		out.staticObjects = append(out.staticObjects, r)
+		return
+	}
+	if isTerminal {
+		out.completeObjects = append(out.completeObjects, r)
+		return
+	}
+	if issue, isPreliminary := statusMemo.preliminaryCASIssue(r); isPreliminary {
+		r.Issues = append(r.Issues, issue)
+		out.layer0Issues = append(out.layer0Issues, r)
+		return
+	}
+	out.readyObjects = append(out.readyObjects, r)
+}
+
+func wave5HasLayer0CASIssue(issues []Issue) bool {
+	for _, issue := range issues {
+		if issue.Category == categoryIntegrity || issue.Category == categoryRegistration {
+			return true
+		}
+	}
+	return false
+}
+
+func wave5RenderIssueLayerTable(
+	buf *strings.Builder,
+	title, emptyMsg string,
+	items []CheckResult,
+	rowBuilder func([]CheckResult, bool) [][]string,
+	details bool,
+	green func(...any) string,
+) {
+	headers := []string{"Issue", "Severity", "Kind"}
+	var rows [][]string
+	if len(items) > 0 {
+		rows = rowBuilder(items, details)
+	} else {
+		rows = append(rows, []string{green(emptyMsg), "-", "-"})
+	}
+	buf.WriteString(renderTableWithTitle(title, headers, rows))
+	buf.WriteString("\n")
+}
+
+func wave5RenderStatusBreakdownLayer(
+	buf *strings.Builder,
+	title, countHeader, emptyMsg string,
+	items []CheckResult,
+	colorStatus func(string) string,
+) {
+	headers := []string{"Kind", countHeader, "Status Breakdown"}
+	var rows [][]string
+	if len(items) == 0 {
+		rows = append(rows, []string{"-", "-", emptyMsg})
+		buf.WriteString(renderTableWithTitle(title, headers, rows))
 		buf.WriteString("\n")
+		return
 	}
 
-	// Layer 1: CAS objects with non-integrity validation issues.
-	{
-		headers := []string{"Issue", "Severity", "Kind"}
-		var rows [][]string
-		if len(activeIssues) > 0 {
-			rows = getGroupedIssueRows(activeIssues, details)
-		} else {
-			rows = append(rows, []string{green("✓ No CAS object issues found."), "-", "-"})
-		}
-		buf.WriteString(renderTableWithTitle("Layer 1: Objects Needing Fixes (Inside CAS Membrane)", headers, rows))
-		buf.WriteString("\n")
+	byKind := make(map[string][]CheckResult)
+	for _, r := range items {
+		byKind[r.ObjectKind] = append(byKind[r.ObjectKind], r)
 	}
+	kinds := wave5SortedMapKeys(byKind)
 
-	// Layer 2: Ready for Execution/Promotion
-	{
-		headers := []string{"Kind", "Ready Count", "Status Breakdown"}
-		var rows [][]string
-		if len(readyObjects) > 0 {
-			byKind := make(map[string][]CheckResult)
-			for _, r := range readyObjects {
-				byKind[r.ObjectKind] = append(byKind[r.ObjectKind], r)
+	for _, kind := range kinds {
+		objs := byKind[kind]
+		statusCounts := make(map[string]int)
+		for _, r := range objs {
+			status := strings.ToLower(r.Status)
+			if status == "" {
+				status = "unknown"
 			}
-			var kinds []string
-			for k := range byKind {
-				kinds = append(kinds, k)
-			}
-			sort.Strings(kinds)
-
-			for _, kind := range kinds {
-				objs := byKind[kind]
-				statusCounts := make(map[string]int)
-				for _, r := range objs {
-					status := strings.ToLower(r.Status)
-					if status == "" {
-						status = "unknown"
-					}
-					statusCounts[status]++
-				}
-				var parts []string
-				var statuses []string
-				for s := range statusCounts {
-					statuses = append(statuses, s)
-				}
-				sort.Strings(statuses)
-				for _, s := range statuses {
-					cnt := statusCounts[s]
-					sColored := s
-					switch s {
-					case "active", "in_progress", "metrics_captured", "originated", "planned":
-						sColored = yellow(s)
-					case "approved", "ready":
-						sColored = cyan(s)
-					}
-					parts = append(parts, fmt.Sprintf("%d %s", cnt, sColored))
-				}
-				statusStr := strings.Join(parts, ", ")
-				rows = append(rows, []string{formatColumnHeader(kind), fmt.Sprintf("%d", len(objs)), statusStr})
-			}
-		} else {
-			rows = append(rows, []string{"-", "-", "No objects ready for execution or promotion."})
+			statusCounts[status]++
 		}
-		buf.WriteString(renderTableWithTitle("Layer 2: Objects Ready for Execution/Promotion", headers, rows))
-		buf.WriteString("\n")
+		statuses := wave5SortedMapKeys(statusCounts)
+		parts := make([]string, 0, len(statuses))
+		for _, s := range statuses {
+			parts = append(parts, fmt.Sprintf("%d %s", statusCounts[s], colorStatus(s)))
+		}
+		rows = append(rows, []string{formatColumnHeader(kind), fmt.Sprintf("%d", len(objs)), strings.Join(parts, ", ")})
 	}
+	buf.WriteString(renderTableWithTitle(title, headers, rows))
+	buf.WriteString("\n")
+}
 
-	// Layer 3: Completed Items
-	{
-		headers := []string{"Kind", "Completed Count", "Status Breakdown"}
-		var rows [][]string
-		if len(completeObjects) > 0 {
-			byKind := make(map[string][]CheckResult)
-			for _, r := range completeObjects {
-				byKind[r.ObjectKind] = append(byKind[r.ObjectKind], r)
-			}
-			var kinds []string
-			for k := range byKind {
-				kinds = append(kinds, k)
-			}
-			sort.Strings(kinds)
-
-			for _, kind := range kinds {
-				objs := byKind[kind]
-				statusCounts := make(map[string]int)
-				for _, r := range objs {
-					status := strings.ToLower(r.Status)
-					if status == "" {
-						status = "unknown"
-					}
-					statusCounts[status]++
-				}
-				var parts []string
-				var statuses []string
-				for s := range statusCounts {
-					statuses = append(statuses, s)
-				}
-				sort.Strings(statuses)
-				for _, s := range statuses {
-					cnt := statusCounts[s]
-					sColored := s
-					switch s {
-					case "complete", "implemented", "success", "resolved", "validated", "verified":
-						sColored = green(s)
-					case "archived", "deprecated":
-						sColored = dim(s)
-					case "deferred", "rejected":
-						sColored = yellow(s)
-					}
-					parts = append(parts, fmt.Sprintf("%d %s", cnt, sColored))
-				}
-				statusStr := strings.Join(parts, ", ")
-				rows = append(rows, []string{formatColumnHeader(kind), fmt.Sprintf("%d", len(objs)), statusStr})
-			}
-		} else {
-			rows = append(rows, []string{"-", "-", "No completed objects found in this check run."})
-		}
-		buf.WriteString(renderTableWithTitle("Layer 3: Completed and Validated Items", headers, rows))
-		buf.WriteString("\n")
+func wave5SortedMapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
+	sort.Strings(keys)
+	return keys
+}
 
-	// Static Configuration Health
-	if len(staticObjects) > 0 {
-		byKind := make(map[string]int)
-		for _, r := range staticObjects {
-			byKind[r.ObjectKind]++
-		}
-		var kinds []string
-		for k := range byKind {
-			kinds = append(kinds, k)
-		}
-		sort.Strings(kinds)
-
-		var headers = []string{"Kind", "Compliant Count"}
-		var rows [][]string
-		for _, kind := range kinds {
-			rows = append(rows, []string{formatColumnHeader(kind), fmt.Sprintf("%d", byKind[kind])})
-		}
-		buf.WriteString(renderTableWithTitle("Static configurations and specifications", headers, rows))
-		buf.WriteString("\n")
+func wave5RenderStaticConfigTable(buf *strings.Builder, staticObjects []CheckResult) {
+	if len(staticObjects) == 0 {
+		return
 	}
+	byKind := make(map[string]int)
+	for _, r := range staticObjects {
+		byKind[r.ObjectKind]++
+	}
+	kinds := wave5SortedMapKeys(byKind)
 
-	// Git Hooks Guard & Attention Hailing
+	headers := []string{"Kind", "Compliant Count"}
+	rows := make([][]string, 0, len(kinds))
+	for _, kind := range kinds {
+		rows = append(rows, []string{formatColumnHeader(kind), fmt.Sprintf("%d", byKind[kind])})
+	}
+	buf.WriteString(renderTableWithTitle("Static configurations and specifications", headers, rows))
+	buf.WriteString("\n")
+}
+
+func wave5RenderGitHooksAttention(buf *strings.Builder, yellow func(...any) string) {
 	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot != "" {
-		gitDir := filepath.Join(projectRoot, ".git")
-		if _, err := fileutil.Stat(gitDir); err == nil {
-			prePush := filepath.Join(gitDir, "hooks", "pre-push")
-			preCommit := filepath.Join(gitDir, "hooks", "pre-commit")
-			hasPush := false
-			hasCommit := false
-			if info, err := fileutil.Stat(prePush); err == nil && info.Mode()&0111 != 0 {
-				hasPush = true
-			}
-			if info, err := fileutil.Stat(preCommit); err == nil && info.Mode()&0111 != 0 {
-				hasCommit = true
-			}
-			if !hasPush || !hasCommit {
-				buf.WriteString(fmt.Sprintf("%s %s\n",
-					yellow("⚠️  [Git Hooks Attention]"),
-					"Repository git hooks are not configured or executable in .git/hooks/:"))
-				if !hasCommit {
-					buf.WriteString(fmt.Sprintf("   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-commit")))
-				}
-				if !hasPush {
-					buf.WriteString(fmt.Sprintf("   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-push")))
-				}
-				buf.WriteString(fmt.Sprintf("   👉 Run '%s' to install and activate git hooks.\n\n", paths.CLIInvocation("system sync-git-hooks")))
-			}
-		}
+	if projectRoot == "" {
+		return
 	}
+	gitDir := filepath.Join(projectRoot, ".git")
+	if _, err := fileutil.Stat(gitDir); err != nil {
+		return
+	}
+	prePush := filepath.Join(gitDir, "hooks", "pre-push")
+	preCommit := filepath.Join(gitDir, "hooks", "pre-commit")
+	hasPush := false
+	hasCommit := false
+	if info, err := fileutil.Stat(prePush); err == nil && info.Mode()&0111 != 0 {
+		hasPush = true
+	}
+	if info, err := fileutil.Stat(preCommit); err == nil && info.Mode()&0111 != 0 {
+		hasCommit = true
+	}
+	if hasPush && hasCommit {
+		return
+	}
+	fmt.Fprintf(buf, "%s %s\n",
+		yellow("⚠️  [Git Hooks Attention]"),
+		"Repository git hooks are not configured or executable in .git/hooks/:")
+	if !hasCommit {
+		fmt.Fprintf(buf, "   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-commit"))
+	}
+	if !hasPush {
+		fmt.Fprintf(buf, "   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-push"))
+	}
+	fmt.Fprintf(buf, "   👉 Run '%s' to install and activate git hooks.\n\n", paths.CLIInvocation("system sync-git-hooks"))
 }
 
 type groupedIssueKey struct {
@@ -346,11 +408,12 @@ func groupAndFormatIssueRows(results []CheckResult, details bool, filter func(is
 	for _, key := range keys {
 		info := groups[key]
 		severitySymbol := "🟡"
-		if info.Tier == 1 {
+		switch info.Tier {
+		case 1:
 			severitySymbol = "❌"
-		} else if info.Tier == 3 {
+		case 3:
 			severitySymbol = "🔹"
-		} else if info.Tier == 4 {
+		case 4:
 			severitySymbol = "💡"
 		}
 
@@ -406,62 +469,42 @@ func renderTableWithTitle(title string, headers []string, rows [][]string) strin
 	// Determine optimal column widths to sum up to exactly:
 	// - 93 for 2 columns (overhead = 7, total = 100)
 	// - 90 for 3 columns (overhead = 10, total = 100)
-	widths := make([]int, len(headers))
-	if len(headers) == 2 {
-		// Static configurations
-		widths[0] = 30
-		widths[1] = 63
-	} else if len(headers) == 3 {
-		h0 := ""
-		h1 := ""
-		if len(headers) > 0 {
-			h0 = headers[0]
+	widths := wave5ResolveTableColumnWidths(headers, rows)
+	return pkgcli.RenderTableWithTitleAndWrap(title, headers, widths, rows)
+}
+
+func wave5ResolveTableColumnWidths(headers []string, rows [][]string) []int {
+	switch len(headers) {
+	case 2:
+		return []int{30, 63}
+	case 3:
+		h0, h1 := headers[0], headers[1]
+		switch {
+		case h0 == "ISSUE" || h0 == "Issue":
+			return []int{55, 10, 25}
+		case h1 == "READY COUNT" || h1 == "Ready Count":
+			return []int{30, 15, 45}
+		case h1 == "COMPLETED COUNT" || h1 == "Completed Count":
+			return []int{30, 17, 43}
+		case h0 == "METRIC" || h0 == "Metric":
+			return []int{30, 20, 40}
+		default:
+			return []int{30, 15, 45}
 		}
-		if len(headers) > 1 {
-			h1 = headers[1]
-		}
-		if h0 == "ISSUE" || h0 == "Issue" {
-			// Layer 0 and Layer 1: Issue, Severity, Kind
-			widths[0] = 55 // Issue message
-			widths[1] = 10 // Severity icon
-			widths[2] = 25 // Kind (count, status)
-		} else if h1 == "READY COUNT" || h1 == "Ready Count" {
-			// Layer 2
-			widths[0] = 30
-			widths[1] = 15
-			widths[2] = 45
-		} else if h1 == "COMPLETED COUNT" || h1 == "Completed Count" {
-			// Layer 3
-			widths[0] = 30
-			widths[1] = 17
-			widths[2] = 43
-		} else if h0 == "METRIC" || h0 == "Metric" {
-			// Layer 4: METRIC, VALUE, STATUS
-			widths[0] = 30
-			widths[1] = 20
-			widths[2] = 40
-		} else {
-			widths[0] = 30
-			widths[1] = 15
-			widths[2] = 45
-		}
-	} else {
-		// Fallback dynamic width calculation
+	default:
+		widths := make([]int, len(headers))
 		for i, h := range headers {
 			widths[i] = len(h)
 		}
 		for _, row := range rows {
 			for i, val := range row {
-				if i < len(widths) {
-					if len(val) > widths[i] {
-						widths[i] = len(val)
-					}
+				if i < len(widths) && len(val) > widths[i] {
+					widths[i] = len(val)
 				}
 			}
 		}
+		return widths
 	}
-
-	return pkgcli.RenderTableWithTitleAndWrap(title, headers, widths, rows)
 }
 
 func renderTable(headers []string, rows [][]string) string {
@@ -478,12 +521,10 @@ func formatColumnHeader(s string) string {
 
 func filterResultsByLayer(results []CheckResult, layer int) []CheckResult {
 	var filtered []CheckResult
+	statusMemo := newKindStatusMemo()
 	for _, r := range results {
 		status := strings.ToLower(r.Status)
-		isTerminal := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isTerminal, _ = objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(r.ObjectKind, r.Status)
-		}
+		isTerminal := statusMemo.isTerminal(r.ObjectKind, r.Status)
 		hasIssues := len(r.Issues) > 0 || status == "error" || status == "failed"
 
 		// Identify CAS/Integrity layer 0 issue
@@ -497,10 +538,7 @@ func filterResultsByLayer(results []CheckResult, layer int) []CheckResult {
 			}
 		}
 
-		isPreliminary := false
-		if r.Status != "" && r.ObjectKind != "" {
-			isPreliminary, _ = objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(r.ObjectKind, r.Status)
-		}
+		isPreliminary := statusMemo.isPreliminary(r.ObjectKind, r.Status)
 
 		switch layer {
 		case 0:

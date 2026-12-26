@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/graph/memgraph"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -36,7 +37,11 @@ func (m *MockSemanticEngine) ValidateCode(ctx context.Context, code string) (boo
 }
 
 func TestEngine_MutateSkill(t *testing.T) {
-	// Only run this test if a MemGraph instance is available
+	// Skip when optional MemGraph backend is not explicitly enabled.
+	if !config.StorageGraphEnabled().Safe() {
+		t.Skip("Graph backend not enabled (set ZQK_GRAPH_ENABLED=true)")
+	}
+
 	mgConfig := &memgraph.MemGraphConfig{
 		Host:     "localhost",
 		Port:     7687,
@@ -58,14 +63,14 @@ func TestEngine_MutateSkill(t *testing.T) {
 	}
 	pool, err := mgProvider.CreatePool(ctx, connConfig)
 	if err != nil {
-		t.Skipf("Failed to create memgraph pool: %v. Skipping test.", err)
+		t.Fatalf("Failed to create memgraph pool: %v", err)
 	}
 	defer pool.Close()
 
 	// Try to get a connection to see if DB is really there
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		t.Skipf("Failed to connect to memgraph: %v. Skipping test.", err)
+		t.Fatalf("Failed to connect to memgraph: %v", err)
 	}
 
 	// Setup initial parent skills in the DB
@@ -78,7 +83,7 @@ func TestEngine_MutateSkill(t *testing.T) {
 	})
 	if err != nil {
 		_ = pool.ReturnConnection(conn)
-		t.Skipf("Failed to create node: %v. Database might not be fully operational.", err)
+		t.Fatalf("Failed to create parent1 node: %v", err)
 	}
 
 	err = conn.CreateNode(ctx, provider.Node{
@@ -90,7 +95,7 @@ func TestEngine_MutateSkill(t *testing.T) {
 	})
 	if err != nil {
 		_ = pool.ReturnConnection(conn)
-		t.Skipf("Failed to create node: %v. Database might not be fully operational.", err)
+		t.Fatalf("Failed to create parent2 node: %v", err)
 	}
 
 	_ = pool.ReturnConnection(conn)
@@ -115,7 +120,11 @@ func TestEngine_MutateSkill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get connection for verification: %v", err)
 	}
-	defer verifyConn.Close()
+	defer func() {
+		if closeErr := verifyConn.CloseConnection(); closeErr != nil {
+			t.Errorf("Failed to close verification connection: %v", closeErr)
+		}
+	}()
 
 	node, err := verifyConn.GetNode(ctx, "MutatedSkill", []string{"Skill"})
 	if err != nil {

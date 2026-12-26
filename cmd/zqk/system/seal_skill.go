@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -19,7 +19,8 @@ import (
 
 // NewSealSkillCmd wires seal-skill from the command-spec builder.
 func NewSealSkillCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSealSkillCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemSealSkillCommandBuilder()
+	cmd.Use = "seal-skill"
 	cmd.RunE = runSealSkill
 	return cmd
 }
@@ -33,11 +34,7 @@ func runSealSkill(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		version, err := cmd.Flags().GetString("version")
-		if err != nil {
-			return err
-		}
-		issuer, err := cmd.Flags().GetString("issuer")
+		version, issuer, err := cli.SkillSealVersionAndIssuer(cmd)
 		if err != nil {
 			return err
 		}

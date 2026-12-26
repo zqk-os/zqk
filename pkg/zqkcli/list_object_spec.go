@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -26,17 +27,7 @@ func listObjectSpecsForAll(cmd *cobra.Command, proc *cli.Processor, storageProvi
 		// Apply filters
 		filtered := make([]map[string]any, 0)
 		for _, obj := range result.Objects {
-			shouldInclude := false
-			if allObjects {
-				shouldInclude = true
-			} else if builtInOnly {
-				shouldInclude = storage.IsBuiltIn(obj)
-			} else if internalOnly {
-				shouldInclude = isInternalObject(obj)
-			} else {
-				shouldInclude = true
-			}
-			if shouldInclude {
+			if shouldIncludeObjectWithFallback(obj, builtInOnly, internalOnly, allObjects, nil) {
 				filtered = append(filtered, obj)
 			}
 		}
@@ -82,6 +73,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 	var specObjects []map[string]any
 	err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info.IsDir() {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if appledouble.SkipPathInTreeWalk(path) {
@@ -96,6 +88,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 
 		specDef, loadErr := loadYAMLDoc(path)
 		if loadErr != nil {
+			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 
@@ -106,7 +99,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 
 		id := strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))
 		title := fmt.Sprintf("%s Specification", ontology)
-		if desc, ok := specDef[objects.FieldKeyDescription].(string); ok && desc != emptyValue {
+		if desc := objects.GetString(specDef, objects.FieldKeyDescription); desc != emptyValue {
 			lines := strings.Split(desc, "\n")
 			if len(lines) > 0 && strings.TrimSpace(lines[0]) != emptyValue {
 				trimmedTitle := strings.TrimSpace(lines[0])
@@ -134,17 +127,7 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 			obj[objects.FieldKeyVisibility] = visibility
 		}
 
-		isBuiltIn := strings.Contains(path, "/built-in/")
-		visibility, _ := specDef[objects.FieldKeyVisibility].(string)
-		isInternal := visibility == internalSourceInternal
-
-		if isBuiltIn {
-			obj[internalSourceType] = internalSourceBuiltIn
-		} else if isInternal {
-			obj[internalSourceType] = internalSourceInternal
-		} else {
-			obj[internalSourceType] = internalSourcePublic
-		}
+		obj[internalSourceType] = resolveObjectSpecSourceType(path, specDef)
 
 		specObjects = append(specObjects, obj)
 		return nil

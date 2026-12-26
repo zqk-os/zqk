@@ -211,12 +211,7 @@ func isInsecureArchivePath(entry string) bool {
 	if clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(normalized, "../") {
 		return true
 	}
-	for _, seg := range strings.Split(normalized, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return strutil.ContainsTraversalSegment(normalized)
 }
 
 func isInsecureLinkTarget(target string) bool {
@@ -244,7 +239,7 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 		}
 	}()
 
-	tr := tar.NewReader(gzr)
+	tr := tar.NewReader(&cappedArchiveReader{r: gzr, remaining: maxDecompressedArchiveBytes})
 	hasLicense := false
 	hasBinary := false
 
@@ -261,11 +256,12 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 			return fmt.Errorf("insecure path traversal detected in archive entry: %s", hdr.Name)
 		}
 
-		if hdr.Typeflag == tar.TypeSymlink {
+		switch hdr.Typeflag {
+		case tar.TypeSymlink:
 			if isInsecureLinkTarget(hdr.Linkname) {
 				return fmt.Errorf("insecure symlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
 			}
-		} else if hdr.Typeflag == tar.TypeLink {
+		case tar.TypeLink:
 			if isInsecureLinkTarget(hdr.Linkname) {
 				return fmt.Errorf("insecure hardlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
 			}

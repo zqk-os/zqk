@@ -14,8 +14,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -76,7 +77,12 @@ func newSessionStartHookCmd() *cobra.Command {
 				return nil
 			}
 			defer func() {
-				_ = proc.Close()
+				if closeErr := proc.Close(); closeErr != nil {
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+						Warn("session-start hook failed to close processor").
+						WithError(closeErr).
+						Log()
+				}
 			}()
 
 			in, out, v, pr := prepareHookVendorCommand(cmd, vendor, projectRoot)
@@ -132,12 +138,14 @@ func runSessionStartHookWithDeps(
 			}
 		}
 		teeHookStreamEvent(projectRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookSessionStart,
-			Vendor:      vendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:     observer.StreamHookSessionStart,
+				Vendor:   vendor,
+				Decision: "allow",
+				Metadata: meta,
+			},
 			SessionID:   sessionID,
-			Decision:    "allow",
 			ProjectRoot: projectRoot,
-			Metadata:    meta,
 		}, start)
 	}()
 

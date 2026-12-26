@@ -84,11 +84,7 @@ func (t *Table) AddRow(cells ...string) *Table {
 
 // Render compiles the table into an ANSI-formatted string.
 func (t *Table) Render() string {
-	if t == nil {
-		return ""
-	}
-	numCols := len(t.Columns)
-	if numCols == 0 {
+	if t == nil || len(t.Columns) == 0 {
 		return ""
 	}
 	dimLine := t.dimLine
@@ -100,7 +96,20 @@ func (t *Table) Render() string {
 		boldTitle = color.New(color.FgWhite, color.Bold).SprintFunc()
 	}
 
-	// 1. Calculate column widths
+	t.allocateColumnWidths()
+
+	var b strings.Builder
+	t.renderHorizontalDivider(&b, dimLine, "┌", "┬", "┐")
+	t.renderHeaderRow(&b, dimLine, boldTitle)
+	t.renderHorizontalDivider(&b, dimLine, "├", "┼", "┤")
+	t.renderDataRows(&b, dimLine)
+	t.renderHorizontalDivider(&b, dimLine, "└", "┴", "┘")
+
+	return b.String()
+}
+
+func (t *Table) allocateColumnWidths() {
+	numCols := len(t.Columns)
 	// Overhead: "│ " at left (2), " │ " between cols (3 each), " │\n" at right (2) -> 1 + numCols*3
 	overhead := 1 + numCols*3
 	availWidth := t.TotalWidth - overhead
@@ -123,58 +132,57 @@ func (t *Table) Render() string {
 	}
 
 	if availWidth >= totalMin {
-		// Normal case: Room to satisfy all MinWidths.
-		// Allocate MinWidth first, then distribute extra space proportionally to Weight.
-		extra := availWidth - totalMin
-		remainingExtra := extra
-		for i := range t.Columns {
-			add := int(float64(extra) * (t.Columns[i].Weight / totalWeight))
-			t.Columns[i].allocated = t.Columns[i].MinWidth + add
-			remainingExtra -= add
+		t.allocateExtraWidths(availWidth-totalMin, totalWeight)
+		return
+	}
+	t.allocateConstrainedWidths(availWidth, totalWeight)
+}
+
+func (t *Table) allocateExtraWidths(extra int, totalWeight float64) {
+	remainingExtra := extra
+	for i := range t.Columns {
+		add := int(float64(extra) * (t.Columns[i].Weight / totalWeight))
+		t.Columns[i].allocated = t.Columns[i].MinWidth + add
+		remainingExtra -= add
+	}
+	for i := 0; remainingExtra > 0 && i < len(t.Columns); i++ {
+		t.Columns[i].allocated++
+		remainingExtra--
+	}
+}
+
+func (t *Table) allocateConstrainedWidths(availWidth int, totalWeight float64) {
+	const minFloor = 1
+	remaining := availWidth
+	for i := range t.Columns {
+		calc := int(float64(availWidth) * (t.Columns[i].Weight / totalWeight))
+		if calc < minFloor {
+			calc = minFloor
 		}
-		// Distribute any rounding remainder
-		for i := 0; remainingExtra > 0 && i < len(t.Columns); i++ {
+		t.Columns[i].allocated = calc
+		remaining -= calc
+	}
+	if remaining > 0 {
+		for i := 0; remaining > 0 && i < len(t.Columns); i++ {
 			t.Columns[i].allocated++
-			remainingExtra--
+			remaining--
 		}
-	} else {
-		// Constrained case: Available width is less than totalMin.
-		// Scale each column proportionally down according to Weight, with a minimum floor of 1.
-		floor := 1
-		remaining := availWidth
-		for i := range t.Columns {
-			calc := int(float64(availWidth) * (t.Columns[i].Weight / totalWeight))
-			if calc < floor {
-				calc = floor
+		return
+	}
+	for i := len(t.Columns) - 1; remaining < 0 && i >= 0; i-- {
+		if t.Columns[i].allocated > minFloor {
+			reduce := t.Columns[i].allocated - minFloor
+			if -remaining < reduce {
+				reduce = -remaining
 			}
-			t.Columns[i].allocated = calc
-			remaining -= calc
-		}
-		if remaining > 0 {
-			for i := 0; remaining > 0 && i < len(t.Columns); i++ {
-				t.Columns[i].allocated++
-				remaining--
-			}
-		} else if remaining < 0 {
-			for i := len(t.Columns) - 1; remaining < 0 && i >= 0; i-- {
-				if t.Columns[i].allocated > floor {
-					reduce := t.Columns[i].allocated - floor
-					if -remaining < reduce {
-						reduce = -remaining
-					}
-					t.Columns[i].allocated -= reduce
-					remaining += reduce
-				}
-			}
+			t.Columns[i].allocated -= reduce
+			remaining += reduce
 		}
 	}
+}
 
-	var b strings.Builder
-
-	// Header Divider
-	t.renderHorizontalDivider(&b, dimLine, "┌", "┬", "┐")
-
-	// Header Row
+func (t *Table) renderHeaderRow(b *strings.Builder, dimLine, boldTitle func(a ...interface{}) string) {
+	numCols := len(t.Columns)
 	b.WriteString(dimLine("│ "))
 	for i, col := range t.Columns {
 		paddedTitle := t.formatCell(boldTitle(col.Title), col.allocated, col.Align)
@@ -184,11 +192,10 @@ func (t *Table) Render() string {
 		}
 	}
 	b.WriteString(dimLine(" │\n"))
+}
 
-	// Header-to-Data Divider
-	t.renderHorizontalDivider(&b, dimLine, "├", "┼", "┤")
-
-	// Data Rows
+func (t *Table) renderDataRows(b *strings.Builder, dimLine func(a ...interface{}) string) {
+	numCols := len(t.Columns)
 	for _, row := range t.Rows {
 		b.WriteString(dimLine("│ "))
 		for i, col := range t.Columns {
@@ -204,11 +211,6 @@ func (t *Table) Render() string {
 		}
 		b.WriteString(dimLine(" │\n"))
 	}
-
-	// Bottom Divider
-	t.renderHorizontalDivider(&b, dimLine, "└", "┴", "┘")
-
-	return b.String()
 }
 
 func (t *Table) formatCell(content string, width int, align Alignment) string {

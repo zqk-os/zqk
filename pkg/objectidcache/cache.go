@@ -187,7 +187,9 @@ func (s *objectIDCacheSubscriber) HandleMutation(ctx stdcontext.Context, event s
 	switch event.Op {
 	case storage.MutationOpPut:
 		if event.ID != emptyValue && event.Kind != emptyValue && event.Path != emptyValue {
-			_ = s.cache.Update(event.ID, event.Kind, event.Path)
+			if err := s.cache.Update(event.ID, event.Kind, event.Path); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	case storage.MutationOpDelete:
 		if event.ID != emptyValue {
@@ -296,40 +298,76 @@ func (c *ObjectIDCache) entryFromBucket(kind string, e *KindBucketEntry) *Object
 
 // AddEntriesFromBuild adds entries from a cache build (e.g. processCacheJob).
 // Path is stored relative to the kind directory (e.g. "filename.yaml" or "2026-01/filename.yaml" for bucketed kinds).
+// Safe for concurrent calls: acquires c.mu in the calling goroutine via RunInLockWithLogger.
 func (c *ObjectIDCache) AddEntriesFromBuild(projectRoot string, entries map[string]*ObjectIDCacheEntry) {
-	if len(entries) == 0 {
+	if c == nil || len(entries) == 0 {
 		return
 	}
 	processDir := paths.ResolvePath(projectRoot, "prefix:process")
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := concurrency.RunInLockWithLogger(
+		&c.mu,
+		LockNameCacheBuildStoreEntries,
+		logging.NewLockLoggerAdapter(logger),
+		func() error {
+			c.addEntriesFromBuildLocked(processDir, entries)
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+// ensureMapsLocked lazily initializes the cache lookup maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) ensureMapsLocked() {
+	if c.byKind == nil {
+		c.byKind = make(map[string][]KindBucketEntry)
+	}
+	if c.idToKind == nil {
+		c.idToKind = make(map[string]string)
+	}
+	if c.idToIndex == nil {
+		c.idToIndex = make(map[string]int)
+	}
+}
+
+// addEntriesFromBuildLocked inserts build entries into the cache maps. Caller must hold c.mu.Lock().
+func (c *ObjectIDCache) addEntriesFromBuildLocked(processDir string, entries map[string]*ObjectIDCacheEntry) {
+	c.ensureMapsLocked()
 	if c.processDir == emptyValue {
 		c.processDir = processDir
 	}
 	for id, entry := range entries {
-		if entry == nil || entry.Kind == emptyValue || entry.FilePath == emptyValue {
+		if id == emptyValue || entry == nil || entry.Kind == emptyValue || entry.FilePath == emptyValue {
 			continue
+		}
+		if oldKind, exists := c.idToKind[id]; exists {
+			c.byKind[oldKind] = removeIDFromBucketIndexed(c.byKind[oldKind], id, c.idToIndex)
 		}
 		pathToStore := kindBucketPathToStore(processDir, entry.Kind, entry.FilePath)
 		e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
 		c.byKind[entry.Kind] = append(c.byKind[entry.Kind], e)
 		c.idToKind[id] = entry.Kind
-		if c.idToIndex == nil {
-			c.idToIndex = make(map[string]int)
-		}
 		c.idToIndex[id] = len(c.byKind[entry.Kind]) - 1
 	}
 	// countByKind will be recomputed on Save
 	c.countByKind = nil
 }
 
-// getCacheFilePath returns the path to the cache file
-func (c *ObjectIDCache) getCacheFilePath(projectRoot string) string {
-	if c.cacheDir != emptyValue {
-		return filepath.Join(c.cacheDir, paths.ObjectIDCacheFile)
-	}
+// defaultCacheFilePath returns the canonical on-disk cache path for projectRoot without reading cache fields.
+func defaultCacheFilePath(projectRoot string) string {
 	// Prefer configuration path alias ("cache") when the path cache is built so location is driven
 	// by config/zqk.yaml; fallback keeps the canonical .zqk/cache/object-id-cache.json.
 	cacheDir := paths.ResolvePathFromCacheOrConstant(projectRoot, "cache", filepath.Join(paths.ProjectDataDir, paths.CacheDir))
 	return filepath.Join(cacheDir, paths.ObjectIDCacheFile)
+}
+
+// getCacheFilePath returns the path to the cache file (must hold at least RLock).
+func (c *ObjectIDCache) getCacheFilePath(projectRoot string) string {
+	if c != nil && c.cacheDir != emptyValue {
+		return filepath.Join(c.cacheDir, paths.ObjectIDCacheFile)
+	}
+	return defaultCacheFilePath(projectRoot)
 }
 
 // parseObjectIDCacheFile parses cache file bytes (v2 only) into byKind, idToKind, metadata, countByKind.
@@ -399,12 +437,16 @@ func normalizeByKindKeys(byKind map[string][]KindBucketEntry, idToKind map[strin
 }
 
 func (c *ObjectIDCache) readCacheFilePath(projectRoot string) string {
+	if c == nil {
+		return defaultCacheFilePath(projectRoot)
+	}
 	var cachePath string
 	if err := c.withRLockTimeout(LockNameObjectIDCacheLoad, func() error {
 		cachePath = c.getCacheFilePath(projectRoot)
 		return nil
 	}); err != nil {
-		return c.getCacheFilePath(projectRoot)
+		// Never read c.cacheDir without holding c.mu; fall back to canonical path resolution.
+		return defaultCacheFilePath(projectRoot)
 	}
 	return cachePath
 }
@@ -412,6 +454,9 @@ func (c *ObjectIDCache) readCacheFilePath(projectRoot string) string {
 // LoadCache loads the cache from disk if it exists and is still valid
 // Returns true if cache was successfully loaded, false if cache needs to be rebuilt
 func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
+	if c == nil {
+		return false, nil
+	}
 	cachePath := c.readCacheFilePath(projectRoot)
 	cacheDir := filepath.Dir(cachePath)
 
@@ -425,6 +470,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 
 	byKind, idToKind, metadata, countByKind, err := ParseObjectIDCacheFile(data)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 	if metadata == nil || metadata.ProjectRoot != projectRoot {
@@ -442,6 +488,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 	info, err := fileutil.Stat(processDir)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -461,7 +508,7 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 	}
 
 	buildTimeStr := metadata.BuildTime.Format(time.RFC3339)
-	_ = c.withLockTimeout(LockNameObjectIDCacheLoad, func() error {
+	if err := c.withLockTimeout(LockNameObjectIDCacheLoad, func() error {
 		c.cacheDir = cacheDir
 		c.byKind = byKind
 		c.idToKind = idToKind
@@ -470,7 +517,9 @@ func (c *ObjectIDCache) LoadCache(projectRoot string) (bool, error) {
 		c.countByKind = countByKind
 		c.processDir = processDir
 		return nil
-	})
+	}); err != nil {
+		return false, errfmt.Newf("failed to acquire lock while loading cache").Wrap(err)
+	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	logging.Fluent(logger).Debug("Loaded object ID cache from disk").
@@ -502,12 +551,38 @@ func (c *ObjectIDCache) withRLockTimeout(lockName string, fn func() error) error
 	return c.withLockInternal(lockName, false, fn)
 }
 
+func (c *ObjectIDCache) withRLockOrLog(lockName string, fn func() error) {
+	if c == nil {
+		return
+	}
+	if err := c.withRLockTimeout(lockName, fn); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (c *ObjectIDCache) withSystemLockOrLog(lockName string, isWrite bool, fn func() error) {
+	if c == nil {
+		return
+	}
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	adapter := logging.NewLockLoggerAdapter(logger)
+	var err error
+	if isWrite {
+		err = concurrency.WithLockTimeout(&c.mu, pkgctx.NewSystemContext(), nil, adapter, lockName, fn)
+	} else {
+		err = concurrency.WithRLockTimeout(&c.mu, pkgctx.NewSystemContext(), nil, adapter, lockName, fn)
+	}
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // kindNamesForReverseReferenceScan returns kind keys from the in-memory object ID cache (after LoadCache or BuildCache).
 // Used to build the reverse reference index in the same goroutine as cache load without a separate discovery pass.
 // Matches other ObjectIDCache readers (e.g. Get): [concurrency.WithRLockTimeout] + lock logger + bounded ctx.
 func (c *ObjectIDCache) kindNamesForReverseReferenceScan() []string {
 	var kinds []string
-	_ = c.withRLockTimeout(LockNameObjectIDCacheKindNamesForReverseRef, func() error {
+	c.withRLockOrLog(LockNameObjectIDCacheKindNamesForReverseRef, func() error {
 		if len(c.byKind) == 0 {
 			return nil
 		}
@@ -516,8 +591,7 @@ func (c *ObjectIDCache) kindNamesForReverseReferenceScan() []string {
 			kinds = append(kinds, k)
 		}
 		return nil
-	},
-	)
+	})
 	return kinds
 }
 
@@ -525,6 +599,9 @@ func (c *ObjectIDCache) kindNamesForReverseReferenceScan() []string {
 // Compact JSON: this file is a machine cache rewritten from mutation paths; indenting it made
 // json.MarshalIndent / appendIndent the hottest stack under bulk delete (see persistCacheChanges).
 func (c *ObjectIDCache) SaveCache(projectRoot string) error {
+	if c == nil {
+		return errfmt.Errorf("object ID cache is nil")
+	}
 	saveStart := time.Now()
 	var entryCount int
 	cachePath := c.readCacheFilePath(projectRoot)
@@ -539,7 +616,7 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 	}
 
 	var v2 ObjectIDCacheFileV2
-	_ = c.withLockTimeout(
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheSavePrepare,
 		func() error {
 			c.metadata = &ObjectIDCacheMetadata{
@@ -569,7 +646,9 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 			entryCount = len(c.idToKind)
 			return nil
 		},
-	)
+	); err != nil {
+		return errfmt.Newf("failed to prepare cache snapshot for save").Wrap(err)
+	}
 
 	data, err := json.Marshal(v2)
 	if err != nil {
@@ -591,16 +670,21 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 
 // Get retrieves a cache entry by ID (path expanded from relative to full).
 func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
+	if c == nil {
+		return nil, false
+	}
 	var entry *ObjectIDCacheEntry
 	var exists bool
 	var cacheSize int
+	var byKindNil bool
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	// Plain RLock: WithRLockTimeout used a 5s parent context matching the validation
 	// fail-fast budget, so brief write-lock waits burned the entire object timeout.
 	// Get is O(1) under the lock; prefer not to compete with validationCtx.
 	// TRACK: follow-up in kernel backlog
 	c.mu.RLock()
-	if c.byKind != nil && c.idToKind != nil {
+	byKindNil = c.byKind == nil
+	if !byKindNil && c.idToKind != nil {
 		kind, ok := c.idToKind[id]
 		if !ok {
 			cacheSize = len(c.idToKind)
@@ -630,7 +714,7 @@ func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
 	}
 	c.mu.RUnlock()
 
-	if c.byKind == nil {
+	if byKindNil {
 		logging.Fluent(logger).Warn("ObjectIDCache.Get called but cache is nil").
 			ObjectID(id).
 			String("diagnostic", "Cache may not have been loaded or was cleared").
@@ -654,23 +738,15 @@ func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
 // Set stores a cache entry. CAS/legacy paths are relative to the kind dir;
 // draft-plane paths stay absolute.
 func (c *ObjectIDCache) Set(id string, entry *ObjectIDCacheEntry) {
-	if entry == nil || entry.Kind == emptyValue {
+	if c == nil || id == emptyValue || entry == nil || entry.Kind == emptyValue {
 		return
 	}
-	pathToStore := kindBucketPathToStore(c.getProcessDir(), entry.Kind, entry.FilePath)
-	e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
-	_ = c.withLockTimeout(
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheSet,
 		func() error {
-			if c.byKind == nil {
-				c.byKind = make(map[string][]KindBucketEntry)
-			}
-			if c.idToKind == nil {
-				c.idToKind = make(map[string]string)
-			}
-			if c.idToIndex == nil {
-				c.idToIndex = make(map[string]int)
-			}
+			pathToStore := kindBucketPathToStore(c.getProcessDir(), entry.Kind, entry.FilePath)
+			e := KindBucketEntry{ID: id, Path: pathToStore, MTime: entry.MTime}
+			c.ensureMapsLocked()
 			if oldKind, exists := c.idToKind[id]; exists {
 				c.byKind[oldKind] = removeIDFromBucketIndexed(c.byKind[oldKind], id, c.idToIndex)
 				if c.countByKind != nil {
@@ -688,12 +764,17 @@ func (c *ObjectIDCache) Set(id string, entry *ObjectIDCacheEntry) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Invalidate removes an entry from the cache (for deleted objects)
 func (c *ObjectIDCache) Invalidate(id string) {
-	_ = c.withLockTimeout(
+	if c == nil || id == emptyValue {
+		return
+	}
+	if err := c.withLockTimeout(
 		LockNameObjectIDCacheInvalidate,
 		func() error {
 			if c.idToKind == nil {
@@ -716,12 +797,17 @@ func (c *ObjectIDCache) Invalidate(id string) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Update adds or updates a cache entry (for created/updated objects)
 // This should be called after creating or updating an object file
 func (c *ObjectIDCache) Update(id, kind, filePath string) error {
+	if c == nil || id == emptyValue {
+		return errfmt.Errorf("invalid cache update: nil cache or empty id")
+	}
 	info, err := fileutil.Stat(filePath)
 	if err != nil {
 		// File doesn't exist - invalidate cache entry
@@ -743,71 +829,61 @@ func (c *ObjectIDCache) Update(id, kind, filePath string) error {
 
 // InvalidateKind removes all entries for a specific kind (for bulk operations)
 func (c *ObjectIDCache) InvalidateKind(kind string) {
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheInvalidateKind,
-		func() error {
-			if c.byKind == nil {
-				return nil
-			}
-			for _, e := range c.byKind[kind] {
-				delete(c.idToKind, e.ID)
-				delete(c.idToIndex, e.ID)
-			}
-			delete(c.byKind, kind)
-			if c.countByKind != nil {
-				delete(c.countByKind, kind)
-			}
+	if c == nil || kind == emptyValue {
+		return
+	}
+	c.withSystemLockOrLog(LockNameObjectIDCacheInvalidateKind, true, func() error {
+		if c.byKind == nil {
 			return nil
-		},
-	)
+		}
+		for _, e := range c.byKind[kind] {
+			delete(c.idToKind, e.ID)
+			delete(c.idToIndex, e.ID)
+		}
+		delete(c.byKind, kind)
+		if c.countByKind != nil {
+			delete(c.countByKind, kind)
+		}
+		return nil
+	})
 }
 
 // BulkInvalidate removes multiple entries from the cache by ID (for bulk delete operations).
 func (c *ObjectIDCache) BulkInvalidate(ids []string) int {
+	if c == nil || len(ids) == 0 {
+		return 0
+	}
 	var count int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheBulkInvalidate,
-		func() error {
-			if c.idToKind == nil {
-				return nil
-			}
-			idsByKind := make(map[string][]string)
-			for _, id := range ids {
-				kind, exists := c.idToKind[id]
-				if !exists {
-					continue
-				}
-				idsByKind[kind] = append(idsByKind[kind], id)
-			}
-			for kind, kindIDs := range idsByKind {
-				for _, id := range kindIDs {
-					delete(c.idToKind, id)
-					if c.idToIndex == nil {
-						c.idToIndex = make(map[string]int)
-					}
-					c.byKind[kind] = removeIDFromBucketIndexed(c.byKind[kind], id, c.idToIndex)
-					count++
-				}
-				if c.countByKind != nil {
-					c.countByKind[kind] -= len(kindIDs)
-					if c.countByKind[kind] <= 0 {
-						delete(c.countByKind, kind)
-					}
-				}
-			}
+	c.withSystemLockOrLog(LockNameObjectIDCacheBulkInvalidate, true, func() error {
+		if c.idToKind == nil {
 			return nil
-		},
-	)
+		}
+		idsByKind := make(map[string][]string)
+		for _, id := range ids {
+			kind, exists := c.idToKind[id]
+			if !exists {
+				continue
+			}
+			idsByKind[kind] = append(idsByKind[kind], id)
+		}
+		for kind, kindIDs := range idsByKind {
+			for _, id := range kindIDs {
+				delete(c.idToKind, id)
+				if c.idToIndex == nil {
+					c.idToIndex = make(map[string]int)
+				}
+				c.byKind[kind] = removeIDFromBucketIndexed(c.byKind[kind], id, c.idToIndex)
+				count++
+			}
+			if c.countByKind != nil {
+				c.countByKind[kind] -= len(kindIDs)
+				if c.countByKind[kind] <= 0 {
+					delete(c.countByKind, kind)
+				}
+			}
+		}
+		return nil
+	})
 	return count
 }
 
@@ -821,104 +897,20 @@ func (c *ObjectIDCache) BulkInvalidate(ids []string) int {
 // Returns the number of stale entries removed
 // NOTE: This function performs file I/O (os.Stat) while holding the lock, which is not ideal.
 func (c *ObjectIDCache) ValidateAndCleanStale() int {
+	if c == nil {
+		return 0
+	}
 	var staleCount int
 	var healedCount int
 	var hashRegistryUpdates map[string]map[string]string
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheValidateClean,
-		func() error {
-			staleIDs := make([]string, 0)
-			hashRegistryUpdates = make(map[string]map[string]string)
-			base := c.getProcessDir()
-
-			for kind, list := range c.byKind {
-				kindDir := objects.GetDirectoryFromKind(kind)
-				for i := range list {
-					e := &list[i]
-					fullPath := e.Path
-					if base != emptyValue && !filepath.IsAbs(e.Path) {
-						if kindDir != emptyValue {
-							fullPath = filepath.Join(base, kindDir, e.Path)
-						} else {
-							fullPath = filepath.Join(base, e.Path)
-						}
-					}
-					info, err := fileutil.Stat(fullPath)
-					if err != nil {
-						// If the object was on the draft plane, do not attempt CAS resolve.
-						if isObjectDraftPlaneFilePath(base, fullPath) || isObjectDraftPlaneFilePath(base, e.Path) {
-							staleIDs = append(staleIDs, e.ID)
-							continue
-						}
-						// Prefer re-pointing to the live CAS hash over dropping the
-						// entry (update/promote deletes the old hash file first).
-						// TRACK: follow-up in kernel backlog
-						var kindDirPath string
-						if kindDir != emptyValue && base != emptyValue {
-							kindDirPath = filepath.Join(base, kindDir)
-						} else {
-							kindDirPath = filepath.Dir(fullPath)
-						}
-						if live, ok := caspkg.ResolveLiveCASFilePathFromKindDir(kindDirPath, kind, e.ID); ok {
-							liveInfo, liveErr := fileutil.Stat(live)
-							if liveErr == nil {
-								// Keep path relative to kind dir (Set/Update contract).
-								pathToStore := filepath.Base(live)
-								if kindDir != emptyValue && base != emptyValue {
-									if rel, ok := relSlashInsideDir(filepath.Join(base, kindDir), live); ok {
-										pathToStore = rel
-									}
-								}
-								c.byKind[kind][i].Path = pathToStore
-								c.byKind[kind][i].MTime = liveInfo.ModTime()
-								healedCount++
-								continue
-							}
-						}
-						staleIDs = append(staleIDs, e.ID)
-						continue
-					}
-					timeDiff := info.ModTime().Sub(e.MTime)
-					if timeDiff < -time.Second || timeDiff > time.Second {
-						c.byKind[kind][i].MTime = info.ModTime()
-						if !isObjectDraftPlaneFilePath(base, fullPath) && !isObjectDraftPlaneFilePath(base, e.Path) {
-							if hashRegistryUpdates[kind] == nil {
-								hashRegistryUpdates[kind] = make(map[string]string)
-							}
-							hashRegistryUpdates[kind][filepath.Base(fullPath)] = fullPath
-						}
-					}
-				}
-			}
-
-			for _, id := range staleIDs {
-				kind, ok := c.idToKind[id]
-				if ok {
-					delete(c.idToKind, id)
-					if c.idToIndex == nil {
-						c.idToIndex = make(map[string]int)
-					}
-					c.byKind[kind] = removeIDFromBucketIndexed(c.byKind[kind], id, c.idToIndex)
-					if len(c.byKind[kind]) == 0 {
-						delete(c.byKind, kind)
-					}
-					if c.countByKind != nil {
-						c.countByKind[kind]--
-						if c.countByKind[kind] <= 0 {
-							delete(c.countByKind, kind)
-						}
-					}
-				}
-			}
-			staleCount = len(staleIDs)
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheValidateClean, true, func() error {
+		hashRegistryUpdates = make(map[string]map[string]string)
+		staleIDs, healed := c.validateBucketsLocked(hashRegistryUpdates)
+		healedCount = healed
+		c.removeStaleIDsLocked(staleIDs)
+		staleCount = len(staleIDs)
+		return nil
+	})
 
 	// Update hash registry for files that were modified (mtime changed but file exists)
 	// This ensures hash registry stays in sync when files are modified outside normal storage operations
@@ -926,11 +918,123 @@ func (c *ObjectIDCache) ValidateAndCleanStale() int {
 		// We need project root to find kind directories, but we don't have it here
 		// So we'll update hash registry in PerformCacheFreshnessCheck where we have project root
 		// For now, just remove stale cache entries
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		if logger != nil {
+			logging.Fluent(logger).Debug("hash registry updates deferred to cache freshness check").Log()
+		}
 	}
 
 	// Healed renames must count so callers SaveCache (otherwise disk keeps
 	// deleted-hash paths and the next process rediscovers the same ghosts).
 	return staleCount + healedCount
+}
+
+func (c *ObjectIDCache) validateBucketsLocked(hashRegistryUpdates map[string]map[string]string) ([]string, int) {
+	staleIDs := make([]string, 0)
+	healedCount := 0
+	base := c.getProcessDir()
+
+	for kind, list := range c.byKind {
+		kindDir := objects.GetDirectoryFromKind(kind)
+		for i := range list {
+			stale, healed := c.validateBucketEntryLocked(base, kind, kindDir, i, hashRegistryUpdates)
+			if stale {
+				staleIDs = append(staleIDs, list[i].ID)
+			}
+			if healed {
+				healedCount++
+			}
+		}
+	}
+	return staleIDs, healedCount
+}
+
+func (c *ObjectIDCache) validateBucketEntryLocked(base, kind, kindDir string, idx int, hashRegistryUpdates map[string]map[string]string) (stale bool, healed bool) {
+	e := &c.byKind[kind][idx]
+	fullPath := resolveBucketEntryFullPath(base, kindDir, e.Path)
+	info, err := fileutil.Stat(fullPath)
+	if err != nil {
+		if c.tryHealMissingBucketEntryLocked(base, kind, kindDir, idx, fullPath) {
+			return false, true
+		}
+		return true, false
+	}
+	timeDiff := info.ModTime().Sub(e.MTime)
+	if timeDiff < -time.Second || timeDiff > time.Second {
+		c.byKind[kind][idx].MTime = info.ModTime()
+		if !isObjectDraftPlaneFilePath(base, fullPath) && !isObjectDraftPlaneFilePath(base, e.Path) {
+			if hashRegistryUpdates[kind] == nil {
+				hashRegistryUpdates[kind] = make(map[string]string)
+			}
+			hashRegistryUpdates[kind][filepath.Base(fullPath)] = fullPath
+		}
+	}
+	return false, false
+}
+
+func resolveBucketEntryFullPath(base, kindDir, relPath string) string {
+	if base == emptyValue || filepath.IsAbs(relPath) {
+		return relPath
+	}
+	if kindDir != emptyValue {
+		return filepath.Join(base, kindDir, relPath)
+	}
+	return filepath.Join(base, relPath)
+}
+
+func (c *ObjectIDCache) tryHealMissingBucketEntryLocked(base, kind, kindDir string, idx int, fullPath string) bool {
+	e := &c.byKind[kind][idx]
+	if isObjectDraftPlaneFilePath(base, fullPath) || isObjectDraftPlaneFilePath(base, e.Path) {
+		return false
+	}
+	// Prefer re-pointing to the live CAS hash over dropping the
+	// entry (update/promote deletes the old hash file first).
+	var kindDirPath string
+	if kindDir != emptyValue && base != emptyValue {
+		kindDirPath = filepath.Join(base, kindDir)
+	} else {
+		kindDirPath = filepath.Dir(fullPath)
+	}
+	live, ok := caspkg.ResolveLiveCASFilePathFromKindDir(kindDirPath, kind, e.ID)
+	if !ok {
+		return false
+	}
+	liveInfo, liveErr := fileutil.Stat(live)
+	if liveErr != nil {
+		return false
+	}
+	pathToStore := filepath.Base(live)
+	if kindDir != emptyValue && base != emptyValue {
+		if rel, ok := relSlashInsideDir(filepath.Join(base, kindDir), live); ok {
+			pathToStore = rel
+		}
+	}
+	c.byKind[kind][idx].Path = pathToStore
+	c.byKind[kind][idx].MTime = liveInfo.ModTime()
+	return true
+}
+
+func (c *ObjectIDCache) removeStaleIDsLocked(staleIDs []string) {
+	for _, id := range staleIDs {
+		kind, ok := c.idToKind[id]
+		if !ok {
+			continue
+		}
+		delete(c.idToKind, id)
+		if c.idToIndex == nil {
+			c.idToIndex = make(map[string]int)
+		}
+		c.byKind[kind] = removeIDFromBucketIndexed(c.byKind[kind], id, c.idToIndex)
+		if len(c.byKind[kind]) == 0 {
+			delete(c.byKind, kind)
+		}
+		if c.countByKind != nil {
+			c.countByKind[kind]--
+			if c.countByKind[kind] <= 0 {
+				delete(c.countByKind, kind)
+			}
+		}
+	}
 }
 
 // IsStale checks if a specific cache entry is stale
@@ -970,74 +1074,15 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 
 	loaded, err := tryLoadExistingCache(ctx)
 	if err == nil && loaded {
-		// Reverse reference index: build synchronously using kinds already in the object ID cache so
-		// EnsureObjectIDCacheReady does not return while a background SaveCache is still writing under projectRoot.
-		revIndex := storage.GetGlobalReverseReferenceIndex()
-		revLoaded, _ := revIndex.LoadCache(projectRoot)
-		if !revLoaded {
-			processDir := datacell.ProcessPrimaryDir(projectRoot)
-			kinds := c.kindNamesForReverseReferenceScan()
-			if err := ensureReverseReferenceIndexSync(projectRoot, processDir, kinds); err != nil {
-				logging.Fluent(ctx.Logger).Debug("Reverse reference index sync after object ID cache load failed (background fallback)").
-					WithError(err).
-					Log()
-				triggerBackgroundReverseReferenceIndexBuild(projectRoot)
-			}
-		}
-		// Cache was loaded successfully. Warm CAS indexes so List/discovery see the same
-		// objects as the cache. When caller passed storageForWarm, warm runs once in EnsureObjectIDCacheReady after Load().
-		storageForWarm := c.getWarmStorageForBuild()
-		if storageForWarm == nil {
-			c.notifyCacheProgress("warming", "Warming CAS indexes...")
-			process.TouchMeaningfulActivity()
-			warmCASIndexesFromCache(buildCtx, projectRoot, c, nil, 0)
-		}
-
-		// Emit cache load event
-		var entryCount int
-		_ = c.withRLockTimeout(
-			LockNameObjectIDCacheBuildGetCountLoaded,
-			func() error {
-				entryCount = len(c.idToKind)
-				return nil
-			},
-		)
-
-		// Emit cache load event via coordinator (if storage provider available)
-		// storageProvider is currently unused by emitCacheBuildEventViaCoordinator, so avoid creating
-		// extra storage instances (and WAL handles) during tests/warm paths.
-		if fn := getCacheBuildObserver(); fn != nil {
-			fn(projectRoot, "load", entryCount, false, time.Since(buildStart))
-		}
+		c.finishLoadedCacheBuild(buildCtx, projectRoot, ctx, buildStart)
 		return nil
 	}
 
-	// Bound kind discovery so BuildCache never hangs on FieldRegistry.LoadFields (uses existing
-	// loader pattern via DiscoverObjectKindsWithContext; fallback to kind mapper if timeout).
-	discoverCtx, discoverCancel := stdcontext.WithTimeout(buildCtx, 30*time.Second)
-	kinds := discoverKindsForCache(discoverCtx, projectRoot)
-	discoverCancel()
-	if kinds == nil {
-		if discoverCtx.Err() != nil {
-			logging.Fluent(ctx.Logger).Debug("Kind discovery timed out or cancelled, using kind mapper fallback").
-				WithError(discoverCtx.Err()).
-				Log()
-		}
-		if km := objects.GetGlobalKindMapper(); km != nil {
-			if err := km.EnsureReady(buildCtx); err == nil {
-				kinds = km.GetAllKinds()
-			}
-		}
-		if kinds == nil {
-			kinds = []string{}
-		}
-	}
-
+	kinds := discoverKindsForBuild(buildCtx, projectRoot, ctx)
 	clearCacheForRebuild(ctx, kinds)
 	c.notifyCacheProgress("building", "Building object ID cache...")
 	// Idle watchdog (non-zqk parent) cancels when silent too long; rebuild+warm can
 	// exceed the default 10s window without progress touches.
-	// report activity via a shared progress heartbeat helper.
 	process.TouchMeaningfulActivity()
 
 	if err := buildCacheInParallel(ctx, kinds); err != nil {
@@ -1045,66 +1090,110 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 	}
 	process.TouchMeaningfulActivity()
 
-	// Warm CAS indexes from the cache we just built. When caller passed storageForWarm it's warmed once in EnsureObjectIDCacheReady after Load().
-	storageForWarm := c.getWarmStorageForBuild()
-	if storageForWarm == nil {
-		c.notifyCacheProgress("warming", "Warming CAS indexes...")
-		warmCASIndexesFromCache(buildCtx, projectRoot, c, nil, 0)
-	}
+	// Warm CAS indexes from the cache we just built. Shut down storage created for
+	// warming only after the reverse-reference index is saved below.
+	shutdownWarmStorage := c.warmBuildCASIndexes(buildCtx, projectRoot)
+	defer shutdownWarmStorage()
 
-	// Verify cache was populated after rebuild
-	var entryCount int
-	_ = c.withRLockTimeout(
-		LockNameObjectIDCacheBuildVerify,
-		func() error {
-			entryCount = len(c.idToKind)
-			return nil
-		},
-	)
-
+	entryCount := c.snapshotEntryCountOrLog(LockNameObjectIDCacheBuildVerify)
 	when.When(func() bool { return entryCount == 0 }).Then(func() {
 		logging.Fluent(ctx.Logger).Warn("Cache rebuild completed but cache is empty - this may cause validation issues").Log()
 	}).OrElse(func() {
 		logging.Fluent(ctx.Logger).Debug("Cache rebuild completed successfully").EntryCount(entryCount).Log()
 	}).Run()
 
-	err = c.SaveCache(projectRoot)
-	when.When(func() bool { return err != nil }).Then(func() {
-		logging.Fluent(ctx.Logger).Warn("Failed to save object ID cache").WithError(err).Log()
+	saveErr := c.SaveCache(projectRoot)
+	when.When(func() bool { return saveErr != nil }).Then(func() {
+		logging.Fluent(ctx.Logger).Warn("Failed to save object ID cache").WithError(saveErr).Log()
 	}).OrElse(func() {
-		// Ensure reverse reference index is ready (load or rebuild from same kinds).
-		// When forceRebuild is true (e.g. `zqk system check --refresh-cache`), always
-		// rebuild and persist from live CAS objects so stale orphan entries are cleared.
-		processDir := datacell.ProcessPrimaryDir(projectRoot)
-		revIndex := storage.GetGlobalReverseReferenceIndex()
-		shouldRebuildRev := forceRebuild
-		if !shouldRebuildRev {
-			revLoaded, _ := revIndex.LoadCache(projectRoot)
-			shouldRebuildRev = !revLoaded
-		}
-		if shouldRebuildRev {
-			if buildErr := revIndex.BuildFromScan(projectRoot, processDir, kinds); buildErr != nil {
-				logging.Fluent(ctx.Logger).Debug("Reverse reference index build failed (non-fatal)").WithError(buildErr).Log()
-			} else if saveErr := revIndex.SaveCache(projectRoot); saveErr != nil {
-				logging.Fluent(ctx.Logger).Debug("Reverse reference index save failed (non-fatal)").WithError(saveErr).Log()
-			}
-		}
-		// Cache was built successfully - emit event
-		_ = c.withRLockTimeout(
-			LockNameObjectIDCacheBuildGetCountBuilt,
-			func() error {
-				entryCount = len(c.idToKind)
-				return nil
-			},
-		)
-
-		// Emit cache build event via coordinator
+		ensureReverseReferenceIndexAfterBuild(projectRoot, kinds, forceRebuild, ctx.Logger)
+		builtCount := c.snapshotEntryCountOrLog(LockNameObjectIDCacheBuildGetCountBuilt)
 		if fn := getCacheBuildObserver(); fn != nil {
-			fn(projectRoot, "build", entryCount, forceRebuild, time.Since(buildStart))
+			fn(projectRoot, "build", builtCount, forceRebuild, time.Since(buildStart))
 		}
 	}).Run()
 
 	return nil
+}
+
+func (c *ObjectIDCache) snapshotEntryCountOrLog(lockName string) int {
+	var entryCount int
+	c.withRLockOrLog(lockName, func() error {
+		entryCount = len(c.idToKind)
+		return nil
+	})
+	return entryCount
+}
+
+func (c *ObjectIDCache) warmBuildCASIndexes(buildCtx stdcontext.Context, projectRoot string) func() {
+	if c.getWarmStorageForBuild() != nil {
+		return func() {}
+	}
+	c.notifyCacheProgress("warming", "Warming CAS indexes...")
+	return warmCASIndexesFromCacheUntilShutdown(buildCtx, projectRoot, c, nil, 0)
+}
+
+func (c *ObjectIDCache) finishLoadedCacheBuild(buildCtx stdcontext.Context, projectRoot string, ctx *CacheBuildContext, buildStart time.Time) {
+	if !loadReverseReferenceIndexOrLog(projectRoot) {
+		processDir := datacell.ProcessPrimaryDir(projectRoot)
+		kinds := c.kindNamesForReverseReferenceScan()
+		if err := ensureReverseReferenceIndexSync(projectRoot, processDir, kinds); err != nil {
+			logging.Fluent(ctx.Logger).Debug("Reverse reference index sync after object ID cache load failed (background fallback)").
+				WithError(err).
+				Log()
+			triggerBackgroundReverseReferenceIndexBuild(projectRoot)
+		}
+	}
+	if c.getWarmStorageForBuild() == nil {
+		c.notifyCacheProgress("warming", "Warming CAS indexes...")
+		process.TouchMeaningfulActivity()
+		warmCASIndexesFromCache(buildCtx, projectRoot, c, nil, 0)
+	}
+
+	entryCount := c.snapshotEntryCountOrLog(LockNameObjectIDCacheBuildGetCountLoaded)
+	if fn := getCacheBuildObserver(); fn != nil {
+		fn(projectRoot, "load", entryCount, false, time.Since(buildStart))
+	}
+}
+
+func discoverKindsForBuild(buildCtx stdcontext.Context, projectRoot string, ctx *CacheBuildContext) []string {
+	discoverCtx, discoverCancel := stdcontext.WithTimeout(buildCtx, 30*time.Second)
+	kinds := discoverKindsForCache(discoverCtx, projectRoot)
+	discoverCancel()
+	if kinds != nil {
+		return kinds
+	}
+	if discoverCtx.Err() != nil {
+		logging.Fluent(ctx.Logger).Debug("Kind discovery timed out or cancelled, using kind mapper fallback").
+			WithError(discoverCtx.Err()).
+			Log()
+	}
+	if km := objects.GetGlobalKindMapper(); km != nil {
+		if err := km.EnsureReady(buildCtx); err == nil {
+			kinds = km.GetAllKinds()
+		}
+	}
+	if kinds == nil {
+		return []string{}
+	}
+	return kinds
+}
+
+func ensureReverseReferenceIndexAfterBuild(projectRoot string, kinds []string, forceRebuild bool, logger logging.Logger) {
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+	revIndex := storage.GetGlobalReverseReferenceIndex()
+	shouldRebuildRev := forceRebuild
+	if !shouldRebuildRev {
+		shouldRebuildRev = !loadReverseReferenceIndexOrLog(projectRoot)
+	}
+	if !shouldRebuildRev {
+		return
+	}
+	if buildErr := revIndex.BuildFromScan(projectRoot, processDir, kinds); buildErr != nil {
+		logging.Fluent(logger).Debug("Reverse reference index build failed (non-fatal)").WithError(buildErr).Log()
+	} else if saveErr := revIndex.SaveCache(projectRoot); saveErr != nil {
+		logging.Fluent(logger).Debug("Reverse reference index save failed (non-fatal)").WithError(saveErr).Log()
+	}
 }
 
 // ObjectIDCacheProgressNotifier is called during cache load/build to emit progress via coordinator.
@@ -1115,6 +1204,9 @@ type ObjectIDCacheProgressNotifier interface {
 
 // GetFilePathsForKind returns all cached file paths for a given kind
 func (c *ObjectIDCache) GetFilePathsForKind(kind string) []string {
+	if c == nil || kind == emptyValue {
+		return nil
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -1124,12 +1216,12 @@ func (c *ObjectIDCache) GetFilePathsForKind(kind string) []string {
 	}
 
 	processDir := c.getProcessDir()
-	paths := make([]string, 0, len(bucket))
+	result := make([]string, 0, len(bucket))
 	for _, entry := range bucket {
 		absPath := kindBucketPathToStore(processDir, kind, entry.Path)
-		paths = append(paths, absPath)
+		result = append(result, absPath)
 	}
-	return paths
+	return result
 }
 
 // LocateObject resolves an object's kind and file path using the authoritative ID Cache.

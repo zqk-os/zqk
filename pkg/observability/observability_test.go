@@ -196,9 +196,15 @@ func TestObservability_Concurrency(t *testing.T) {
 						WithField("iter", j).
 						WithTags("concurrency", "stress")
 
-					_ = rec.Record(opName, builder)
-					_ = rec.IsEnabled()
-					_ = factory.GetRecorder(compName)
+					if recErr := rec.Record(opName, builder); recErr != nil {
+						t.Errorf("worker %d iter %d Record failed: %v", workerID, j, recErr)
+					}
+					if !rec.IsEnabled() {
+						t.Errorf("worker %d iter %d expected enabled recorder", workerID, j)
+					}
+					if factory.GetRecorder(compName) == nil {
+						t.Errorf("worker %d iter %d expected non-nil recorder", workerID, j)
+					}
 				}
 			})
 	}

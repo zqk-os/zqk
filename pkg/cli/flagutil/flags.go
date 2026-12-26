@@ -108,6 +108,14 @@ func StringSlice(cmd *cobra.Command, name string) []string {
 	if cmd == nil || cmd.Flags() == nil {
 		return nil
 	}
+	flag := cmd.Flags().Lookup(name)
+	if flag != nil && flag.Value != nil && flag.Value.Type() == "stringArray" {
+		v, err := cmd.Flags().GetStringArray(name)
+		if err != nil {
+			return nil
+		}
+		return v
+	}
 	v, err := cmd.Flags().GetStringSlice(name)
 	if err != nil {
 		return nil

@@ -2,10 +2,8 @@ package test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -18,16 +16,75 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/accumulator"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// defaultDashboardStorageFactoryProvider injects storage factory construction for test dashboard adapters.
+var defaultDashboardStorageFactoryProvider = storage.NewStorageFactory
+
+func resolveDashboardStorage(ctx context.Context, projectRoot string) storage.ObjectStorageProvider {
+	if projectRoot == "" {
+		return nil
+	}
+	factory, err := defaultDashboardStorageFactoryProvider(ctx, projectRoot)
+	if err != nil || factory == nil {
+		logDashboardBestEffort("initialize dashboard storage factory", err)
+		return nil
+	}
+	return factory.GetStorage()
+}
+
+func logDashboardBestEffort(op string, err error) {
+	if err == nil {
+		return
+	}
+	logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+		Debug(op).
+		WithError(err).
+		Log()
+}
+
+func makeStorageReader(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) func(string) map[string]any {
+	return func(id string) map[string]any {
+		if id == "" {
+			return nil
+		}
+		obj, err := sp.Read(ctx, secCtx, id)
+		if err != nil {
+			return nil
+		}
+		return obj
+	}
+}
+
+func makeCachedStorageReader(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) func(string) map[string]any {
+	objCache := make(map[string]map[string]any)
+	return func(id string) map[string]any {
+		if id == "" {
+			return nil
+		}
+		if cached, ok := objCache[id]; ok {
+			return cached
+		}
+		obj, err := sp.Read(ctx, secCtx, id)
+		if err != nil || obj == nil {
+			return nil
+		}
+		objCache[id] = obj
+		return obj
+	}
+}
 
 // LineageNode represents a node in the upward/downward traceability chain.
 type LineageNode struct {
@@ -71,6 +128,7 @@ type TestCaseModel struct {
 	ID                 string            `json:"id"`
 	Title              string            `json:"title"`
 	Status             string            `json:"status"`
+	Description        string            `json:"description,omitempty"`
 	PathOrID           string            `json:"path_or_id,omitempty"`
 	Scope              string            `json:"scope,omitempty"`
 	Category           string            `json:"category,omitempty"`
@@ -98,6 +156,7 @@ type LifecycleEventSummary struct {
 // DashboardState holds the complete state of the test dashboard.
 type DashboardState struct {
 	mu                  sync.RWMutex
+	walWG               sync.WaitGroup
 	projectRoot         string
 	storage             storage.ObjectStorageProvider
 	TestCases           map[string]*TestCaseModel
@@ -126,13 +185,18 @@ func NewDashboardStateWithProjectRoot(projectRoot string) *DashboardState {
 	state.projectRoot = projectRoot
 	state.EnsureEngine(projectRoot)
 	if projectRoot != "" {
-		_, _ = state.LoadFromLiteFile(projectRoot)
+		if _, err := state.LoadFromLiteFile(projectRoot); err != nil {
+			logDashboardBestEffort("load initial dashboard lite file", err)
+		}
 	}
 	return state
 }
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with proper goroutine tracking.
 func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	s.mu.Lock()
 	projectRoot := s.projectRoot
 	s.mu.Unlock()
@@ -142,10 +206,15 @@ func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updat
 		empty := len(s.TestCases) == 0
 		s.mu.RUnlock()
 		if empty {
-			loaded, _ := s.LoadFromLiteFile(projectRoot)
+			loaded, loadErr := s.LoadFromLiteFile(projectRoot)
+			if loadErr != nil {
+				logDashboardBestEffort("load dashboard lite file before WAL subscribe", loadErr)
+			}
 			if !loaded {
-				if factory, err := storage.NewStorageFactory(ctx, projectRoot); err == nil && factory != nil {
-					_ = s.ScanFromStorage(ctx, factory.GetStorage())
+				if sp := resolveDashboardStorage(ctx, projectRoot); sp != nil {
+					if scanErr := s.ScanFromStorage(ctx, sp); scanErr != nil {
+						logDashboardBestEffort("scan dashboard from storage before WAL subscribe", scanErr)
+					}
 				}
 			}
 		}
@@ -158,11 +227,33 @@ func (s *DashboardState) StartBackgroundWALSubscriber(ctx context.Context, updat
 		return
 	}
 
-	goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to test dashboard lifecycle events").
-		StartSimple(func() {
+	accumulator.StartTrackedWALSubscriber(
+		ctx,
+		&s.walWG,
+		"test-dashboard-wal-subscriber",
+		"subscribing to test dashboard lifecycle events",
+		func() {
 			s.SubscribeWAL(ctx, projectRoot, updateCh)
-		})
+		},
+	)
 }
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// started on this dashboard state have exited.
+func (s *DashboardState) WaitBackgroundWALSubscribers() {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	eng := s.engine
+	s.mu.RUnlock()
+	if eng != nil {
+		eng.WaitBackgroundWALSubscribers()
+	}
+	s.walWG.Wait()
+}
+
+var _ accumulator.WaitableWALSubscriber = (*DashboardState)(nil)
 
 func init() {
 	accumulator.RegisterSubscriber("test_dashboard", func(projectRoot string) accumulator.WALSubscriber {
@@ -183,7 +274,12 @@ func (s *DashboardState) EnsureEngine(projectRoot string) *accumulator.Engine[*D
 			StoragePath:        LiteFilePath(projectRoot),
 			StalenessTolerance: 2 * time.Minute,
 		}
-		s.engine, _ = accumulator.NewEngine[*DashboardLitePayload](spec, s)
+		eng, err := accumulator.NewEngine[*DashboardLitePayload](spec, s)
+		if err != nil {
+			logDashboardBestEffort("initialize dashboard accumulator engine", err)
+		} else {
+			s.engine = eng
+		}
 	}
 	return s.engine
 }
@@ -241,14 +337,7 @@ func (s *DashboardState) getOrInitStorageLocked(ctx context.Context) storage.Obj
 	if s.storage != nil {
 		return s.storage
 	}
-	if s.projectRoot == "" {
-		return nil
-	}
-	factory, err := storage.NewStorageFactory(ctx, s.projectRoot)
-	if err != nil || factory == nil {
-		return nil
-	}
-	s.storage = factory.GetStorage()
+	s.storage = resolveDashboardStorage(ctx, s.projectRoot)
 	return s.storage
 }
 
@@ -400,19 +489,6 @@ func (s *DashboardState) SaveToLiteFile(projectRoot string) error {
 	return eng.SaveToLiteFile()
 }
 
-// isExemptTestCaseStatus reports whether a test_case status is legitimately exempt
-// from test matrix totals, lineage binding, and Definition of Done enforcement.
-// Only terminal archival/deprecation statuses (archived, deprecated) are exempt;
-// originated, draft, active, in-flight, and complete test cases are all evaluated.
-func isExemptTestCaseStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case objects.ObjectStatusArchived, objects.ObjectStatusDeprecated:
-		return true
-	default:
-		return false
-	}
-}
-
 // isLiteProjectionStale reports whether storage artifacts relevant to test_case or criteria
 // state have been modified after the lite-file materialization timestamp.
 func isLiteProjectionStale(projectRoot string, materializedAt time.Time) bool {
@@ -440,89 +516,16 @@ func isLiteProjectionStale(projectRoot string, materializedAt time.Time) bool {
 	return false
 }
 
-// ValidateTPMDefinitionOfDone verifies that all non-exempt test cases (all statuses except
-// archived and deprecated) have unbroken lineage to root objects and that zero unbound active
-// test criteria exist in the test matrix.
-func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	sc := objects.GetGlobalStatusChecker()
-	var brokenList []string
-	checkedCount := 0
-	intactCount := 0
-	exemptCount := 0
-
-	for _, tcID := range s.TestCaseOrder {
-		tc := s.TestCases[tcID]
-		if tc == nil {
-			continue
-		}
-		if isExemptTestCaseStatus(tc.Status) {
-			exemptCount++
-			continue
-		}
-		if tc.Lineage != nil && tc.Lineage.IsIntact {
-			checkedCount++
-			intactCount++
-		} else {
-			// If test case appears broken in lite-file projection, verify if it actually exists in storage.
-			// Orphaned test cases deleted from storage or ghost events must not fail the active DoD gate.
-			if s.projectRoot != "" {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				if factory, err := storage.NewStorageFactory(ctx, s.projectRoot); err == nil && factory != nil {
-					sp := factory.GetStorage()
-					secCtx := pkgctx.NewSystemSecurityContext()
-					if obj, err := sp.Read(ctx, secCtx, tc.ID); err != nil || obj == nil {
-						cancel()
-						continue
-					}
-				}
-				cancel()
-			}
-			checkedCount++
-			reason := "incomplete lineage"
-			if tc.Lineage != nil && tc.Lineage.BrokenReason != "" {
-				reason = tc.Lineage.BrokenReason
-			}
-			brokenList = append(brokenList, fmt.Sprintf("%s [%s] (%s): %s", tc.ID, tc.Status, tc.Title, reason))
-		}
-	}
-
-	var unboundList []string
-	for _, uc := range s.UnboundTestCriteria {
-		// Binding is enforced at originated→awaiting_verification; originated unbound
-		// automated_test CRITs must not fail closed the TPM DoD gate.
-		if uc == nil || isExemptTestCaseStatus(uc.Status) || uc.Status == objects.ObjectStatusConceptual || uc.Status == objects.ObjectStatusDraft || uc.Status == objects.ObjectStatusOriginated || sc.IsPreliminary(objects.KindCriteria, uc.Status) {
-			continue
-		}
-		unboundList = append(unboundList, fmt.Sprintf("%s [%s] (%s): category=%s, method=%s", uc.ID, uc.Status, uc.Title, uc.Category, uc.ValidationMethod))
-	}
-
-	exemptNote := "exempt statuses: archived, deprecated"
-	if exemptCount > 0 {
-		exemptNote = fmt.Sprintf("%d exempt: archived/deprecated", exemptCount)
-	}
-
-	if len(brokenList) > 0 || len(unboundList) > 0 {
-		if len(brokenList) > 0 {
-			_, _ = fmt.Fprintf(errOut, "❌ TPM Definition of Done FAILED: %d of %d test case chain(s) are incomplete or missing root objects (%s):\n", len(brokenList), checkedCount, exemptNote)
-			for _, b := range brokenList {
-				_, _ = fmt.Fprintf(errOut, "   - %s\n", b)
-			}
-		}
-		if len(unboundList) > 0 {
-			_, _ = fmt.Fprintf(errOut, "❌ TPM Definition of Done FAILED: %d unbound test criteria detected (missing test_case binding):\n", len(unboundList))
-			for _, u := range unboundList {
-				_, _ = fmt.Fprintf(errOut, "   - %s\n", u)
-			}
-		}
-		_, _ = fmt.Fprintf(errOut, "%s", paths.RewriteCanonicalCLIInvocations("\nTip: Run 'zqk test bind' to see recommended parent bindings and repair broken chains.\n"))
-		return fmt.Errorf("traceability DoD check failed: %d broken lineage chains, %d unbound test criteria", len(brokenList), len(unboundList))
-	}
-
-	_, _ = fmt.Fprintf(out, "✓ TPM Definition of Done SATISFIED: All %d test case chains have intact, unbroken lineage to root objects and 0 unbound test criteria (%s)!\n", checkedCount, exemptNote)
-	return nil
+type dashboardOptions struct {
+	watchInterval time.Duration
+	showAll       bool
+	statusFilter  string
+	tcFilter      string
+	viewMode      string
+	refresh       bool
+	checkDoD      bool
+	forceColor    bool
+	usePager      bool
 }
 
 // NewDashboardCmd creates the `zqk test dashboard` command.
@@ -544,146 +547,175 @@ func NewDashboardCmd() *cobra.Command {
 		cmd.Flags().BoolP("pager", "p", false, "Pipe output through a pager ($PAGER or less -R) with full color support")
 	}
 
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			watchStr, _ := cmd.Flags().GetString("watch")
-			showAll, _ := cmd.Flags().GetBool("all")
-			statusFilter, _ := cmd.Flags().GetString("status")
-			tcFilter, _ := cmd.Flags().GetString("test-case")
-			viewMode, _ := cmd.Flags().GetString("view")
-			refresh, _ := cmd.Flags().GetBool("refresh")
-			checkDoD, _ := cmd.Flags().GetBool("check-dod")
-			forceColor, _ := cmd.Flags().GetBool("color")
-			usePager, _ := cmd.Flags().GetBool("pager")
+	cmd.RunE = cli.WithProcessor(runDashboardCmd)
+	return cmd
+}
 
-			if forceColor || usePager || ((os.Getenv("CLICOLOR_FORCE") == "1" || os.Getenv("FORCE_COLOR") == "1") && os.Getenv("NO_COLOR") == "") {
-				color.NoColor = false
-			}
+func parseDashboardOptions(cmd *cobra.Command) (dashboardOptions, error) {
+	var flags clipkg.FlagBag
+	watchStr := flags.String(cmd, "watch")
+	opts := dashboardOptions{
+		showAll:      flags.Bool(cmd, "all"),
+		statusFilter: flags.String(cmd, "status"),
+		tcFilter:     flags.String(cmd, "test-case"),
+		viewMode:     flags.String(cmd, "view"),
+		refresh:      flags.Bool(cmd, "refresh"),
+		checkDoD:     flags.Bool(cmd, "check-dod"),
+		forceColor:   flags.Bool(cmd, "color"),
+		usePager:     flags.Bool(cmd, "pager"),
+	}
+	if err := flags.Err(); err != nil {
+		return dashboardOptions{}, err
+	}
+	if opts.showAll {
+		opts.viewMode = "all"
+	}
+	if opts.viewMode == "" {
+		opts.viewMode = "active"
+	}
+	if watchStr != "0" && watchStr != "" {
+		interval, err := time.ParseDuration(watchStr)
+		if err != nil {
+			interval = 2 * time.Second
+		}
+		opts.watchInterval = interval
+	}
+	return opts, nil
+}
 
-			if showAll {
-				viewMode = "all"
-			}
-			if viewMode == "" {
-				viewMode = "active"
-			}
-
-			var watchInterval time.Duration
-			if watchStr != "0" && watchStr != "" {
-				var err error
-				watchInterval, err = time.ParseDuration(watchStr)
-				if err != nil {
-					watchInterval = 2 * time.Second
-				}
-			}
-
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-
-			state := NewDashboardState()
-			projectRoot := proc.ProjectRoot()
-
-			// Fast-path: load materialized lite-file unless refresh, check-dod, or specific filters requested
-			useLite := !refresh && !checkDoD && !showAll && statusFilter == "" && tcFilter == ""
-			loaded := false
-			if useLite {
-				eng := state.EnsureEngine(projectRoot)
-				env, err := eng.GetOrRecoverPayload(ctx, proc.Storage())
-				if err == nil && env != nil && env.Payload != nil {
-					// In ephemeral CLI execution (non-watch), if the projection is stale, recovering,
-					// empty, or older than recent test_case/criteria/WAL storage writes, fall back
-					// to synchronous storage load so newly created originated test_cases are never omitted.
-					if watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0 || isLiteProjectionStale(projectRoot, env.MaterializedAt)) {
-						loaded = false
-					} else {
-						state.mu.Lock()
-						state.applyPayloadLocked(env.Payload)
-						state.LastUpdated = env.MaterializedAt
-						state.mu.Unlock()
-						loaded = true
-					}
-				}
-			}
-
-			if !loaded {
-				// Full scan from storage
-				if err := state.LoadFromStorage(ctx, proc, showAll, statusFilter, tcFilter); err != nil {
-					return err
-				}
-				// Materialize lite-file for instant subsequent loads
-				if !showAll && statusFilter == "" && tcFilter == "" {
-					_ = state.SaveToLiteFile(projectRoot)
-				}
-			}
-
-			// Validate Definition of Done if requested
-			if checkDoD {
-				return state.ValidateTPMDefinitionOfDone(cmd.OutOrStdout(), cmd.ErrOrStderr())
-			}
-
-			// Render once
-			if watchInterval <= 0 {
-				if usePager {
-					return runWithPager(ctx, func(w ioWriter) error {
-						return state.Render(w, false, viewMode)
-					})
-				}
-				return state.Render(cmd.OutOrStdout(), false, viewMode)
-			}
-
-			// Watch mode: setup WAL subscription and refresh loop
-			updateCh := make(chan struct{}, 10)
-			subCtx, cancelSub := context.WithCancel(ctx)
-			defer cancelSub()
-
-			// Listen for SIGINT / SIGTERM for clean shutdown
-			sigCh := make(chan os.Signal, 1)
-			signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-			defer signal.Stop(sigCh)
-
-			// Start background WAL subscriber
-			goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to criteria satisfied events").
-				StartSimple(func() {
-					state.SubscribeWAL(subCtx, projectRoot, updateCh)
-				})
-
-			// Initial screen clear
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[2J")
-
-			ticker := time.NewTicker(watchInterval)
-			defer ticker.Stop()
-
-			// Render initial frame
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-			_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-			_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-
-			for {
-				select {
-				case <-sigCh:
-					return nil
-				case <-ctx.Done():
-					return nil
-				case <-updateCh:
-					// Re-render immediately on event
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-					_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-					_ = state.SaveToLiteFile(projectRoot)
-				case <-ticker.C:
-					// Periodic refresh (also catches any un-indexed storage changes)
-					_ = state.LoadFromStorage(ctx, proc, showAll, statusFilter, tcFilter)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[H")
-					_ = state.Render(cmd.OutOrStdout(), true, viewMode)
-					_, _ = fmt.Fprint(cmd.OutOrStdout(), "\033[J")
-					_ = state.SaveToLiteFile(projectRoot)
-				}
-			}
-		})(cmd, args)
+func runDashboardCmd(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+	opts, err := parseDashboardOptions(cmd)
+	if err != nil {
+		return err
 	}
 
-	return cmd
+	if opts.forceColor || opts.usePager || ((os.Getenv("CLICOLOR_FORCE") == "1" || os.Getenv("FORCE_COLOR") == "1") && os.Getenv("NO_COLOR") == "") {
+		color.NoColor = false
+	}
+
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	state := NewDashboardState()
+	if err := loadDashboardForCommand(ctx, state, proc, opts); err != nil {
+		return err
+	}
+
+	if opts.checkDoD {
+		return state.ValidateTPMDefinitionOfDone(cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
+
+	if format := cli.GetFormat(cmd); format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL || format == cli.FormatJSONRPC {
+		return state.renderStructured(cmd, opts.viewMode)
+	}
+
+	if opts.watchInterval <= 0 {
+		if opts.usePager {
+			return runWithPager(ctx, func(w ioWriter) error {
+				return state.Render(w, false, opts.viewMode)
+			})
+		}
+		return state.Render(cmd.OutOrStdout(), false, opts.viewMode)
+	}
+
+	return runDashboardWatchMode(ctx, cmd, proc, state, opts)
+}
+
+func loadDashboardForCommand(ctx context.Context, state *DashboardState, proc *cli.Processor, opts dashboardOptions) error {
+	projectRoot := proc.ProjectRoot()
+
+	// Fast-path: load materialized lite-file unless refresh, check-dod, or specific filters requested
+	useLite := !opts.refresh && !opts.checkDoD && !opts.showAll && opts.statusFilter == "" && opts.tcFilter == ""
+	loaded := false
+	if useLite {
+		eng := state.EnsureEngine(projectRoot)
+		env, err := eng.GetOrRecoverPayload(ctx, proc.Storage())
+		if err == nil && env != nil && env.Payload != nil {
+			// In ephemeral CLI execution (non-watch), if the projection is stale, recovering,
+			// empty, or older than recent test_case/criteria/WAL storage writes, fall back
+			// to synchronous storage load so newly created originated test_cases are never omitted.
+			if opts.watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0 || isLiteProjectionStale(projectRoot, env.MaterializedAt)) {
+				loaded = false
+			} else {
+				state.mu.Lock()
+				state.applyPayloadLocked(env.Payload)
+				state.LastUpdated = env.MaterializedAt
+				state.mu.Unlock()
+				loaded = true
+			}
+		}
+	}
+
+	if !loaded {
+		if err := state.LoadFromStorage(ctx, proc, opts.showAll, opts.statusFilter, opts.tcFilter); err != nil {
+			return err
+		}
+		if !opts.showAll && opts.statusFilter == "" && opts.tcFilter == "" {
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("materialize dashboard lite file", err)
+			}
+		}
+	}
+	return nil
+}
+
+func writeWatchANSI(out ioWriter, seq string) {
+	if _, err := fmt.Fprint(out, seq); err != nil {
+		logDashboardBestEffort("write watch terminal control sequence", err)
+	}
+}
+
+func renderDashboardWatchFrame(out ioWriter, state *DashboardState, viewMode string) {
+	writeWatchANSI(out, "\033[H")
+	if err := state.Render(out, true, viewMode); err != nil {
+		logDashboardBestEffort("render dashboard watch frame", err)
+	}
+	writeWatchANSI(out, "\033[J")
+}
+
+func runDashboardWatchMode(ctx context.Context, cmd *cobra.Command, proc *cli.Processor, state *DashboardState, opts dashboardOptions) error {
+	projectRoot := proc.ProjectRoot()
+	out := cmd.OutOrStdout()
+
+	updateCh := make(chan struct{}, 10)
+	subCtx, cancelSub := context.WithCancel(ctx)
+	defer cancelSub()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	goroutinelabels.NewGoroutine("test-dashboard-wal-subscriber", "subscribing to criteria satisfied events").
+		StartSimple(func() {
+			state.SubscribeWAL(subCtx, projectRoot, updateCh)
+		})
+
+	writeWatchANSI(out, "\033[2J")
+
+	ticker := time.NewTicker(opts.watchInterval)
+	defer ticker.Stop()
+
+	renderDashboardWatchFrame(out, state, opts.viewMode)
+
+	for {
+		select {
+		case <-sigCh:
+			return nil
+		case <-ctx.Done():
+			return nil
+		case <-updateCh:
+			renderDashboardWatchFrame(out, state, opts.viewMode)
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("save dashboard lite file on WAL event", err)
+			}
+		case <-ticker.C:
+			if err := state.LoadFromStorage(ctx, proc, opts.showAll, opts.statusFilter, opts.tcFilter); err != nil {
+				logDashboardBestEffort("reload dashboard during watch tick", err)
+			}
+			renderDashboardWatchFrame(out, state, opts.viewMode)
+			if err := state.SaveToLiteFile(projectRoot); err != nil {
+				logDashboardBestEffort("save dashboard lite file on watch tick", err)
+			}
+		}
+	}
 }
 
 // LoadFromStorage reads test cases, criteria, and their full lineage from the Knowledge Kernel.
@@ -712,35 +744,53 @@ func (s *DashboardState) scanFromStorageLocked(
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-	// In-memory cache for fast lineage resolution across the scan
-	objCache := make(map[string]map[string]any)
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		if cached, ok := objCache[id]; ok {
-			return cached
-		}
-		obj, err := sp.Read(ctx, secCtx, id)
-		if err != nil || obj == nil {
-			return nil
-		}
-		objCache[id] = obj
-		return obj
+	readWithCache := makeCachedStorageReader(ctx, sp, secCtx)
+
+	orderedIDs, err := s.scanTestCasesLocked(ctx, sp, secCtx, readWithCache, showAll, statusFilter, tcFilter)
+	if err != nil {
+		return err
 	}
 
+	s.scanUnboundCriteriaLocked(ctx, sp, secCtx, readWithCache, showAll)
+	s.sortTestCaseOrderLocked(orderedIDs)
+	s.TestCaseOrder = orderedIDs
+
+	if projectRoot == "" {
+		projectRoot = s.projectRoot
+	}
+	if projectRoot != "" {
+		s.seedRecentEventsFromWAL(projectRoot)
+	}
+	s.LastUpdated = time.Now()
+	return nil
+}
+
+func buildTestCaseListFilter(showAll bool, statusFilter, tcFilter string) map[string]any {
 	tcFilterMap := make(map[string]any)
 	if tcFilter != "" {
 		tcFilterMap[objects.FieldKeyID] = tcFilter
 	}
-	if statusFilter != "" {
+	switch {
+	case statusFilter != "":
 		tcFilterMap[objects.FieldKeyStatus] = statusFilter
-	} else if !showAll {
+	case !showAll:
 		tcFilterMap[objects.FieldKeyStatus] = map[string]any{"$ne": objects.ObjectStatusArchived}
 	}
+	return tcFilterMap
+}
 
+func (s *DashboardState) scanTestCasesLocked(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *storage.SecurityContext,
+	readWithCache func(string) map[string]any,
+	showAll bool,
+	statusFilter string,
+	tcFilter string,
+) ([]string, error) {
 	tcFields := []string{
 		objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyTitle,
+		objects.FieldKeyDescription,
 		objects.FieldKeyPathOrID, "scope", "category",
 		objects.FieldKeyCriteriaRefs, objects.FieldKeyRequirementRefs,
 		objects.FieldKeyBacklogItemRefs, objects.FieldKeyGoalRefs,
@@ -749,26 +799,21 @@ func (s *DashboardState) scanFromStorageLocked(
 
 	listRes, err := sp.List(ctx, secCtx, nil, storage.ListFilter{
 		Kind:    objects.KindTestCase,
-		Filters: tcFilterMap,
+		Filters: buildTestCaseListFilter(showAll, statusFilter, tcFilter),
 		Fields:  tcFields,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to list test cases: %w", err)
+		return nil, fmt.Errorf("failed to list test cases: %w", err)
 	}
 
-	// Filter and sort test cases
 	s.TestCases = make(map[string]*TestCaseModel)
 	s.CriteriaIndex = make(map[string][]*TestCaseModel)
 	s.UnboundTestCriteria = make([]*UnboundCriterionModel, 0)
 	var orderedIDs []string
 
 	for _, tcObj := range listRes.Objects {
-		id, _ := tcObj[objects.FieldKeyID].(string)
-		status, _ := tcObj[objects.FieldKeyStatus].(string)
-		title, _ := tcObj[objects.FieldKeyTitle].(string)
-		pathOrID, _ := tcObj[objects.FieldKeyPathOrID].(string)
-		scope, _ := tcObj["scope"].(string)
-		category, _ := tcObj["category"].(string)
+		id := objects.GetString(tcObj, objects.FieldKeyID)
+		status := objects.GetString(tcObj, objects.FieldKeyStatus)
 
 		if tcFilter != "" && !strings.EqualFold(id, tcFilter) {
 			continue
@@ -780,71 +825,93 @@ func (s *DashboardState) scanFromStorageLocked(
 			continue
 		}
 
-		critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
-		reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
-		bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
-		goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
-
-		// Full lineage resolution up to root object
-		lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
-
-		criteriaList := make([]*CriterionState, 0, len(critRefs))
-		completedCount := 0
-
-		for _, crID := range critRefs {
-			cState := &CriterionState{
-				ID:     crID,
-				Status: objects.ObjectStatusOriginated,
-			}
-			if crObj := readWithCache(crID); crObj != nil {
-				if st, ok := crObj[objects.FieldKeyStatus].(string); ok && st != "" {
-					cState.Status = st
-				}
-				if desc, ok := crObj[objects.FieldKeyDescription].(string); ok {
-					cState.Description = desc
-				}
-			}
-			if isCriterionComplete(cState.Status) {
-				completedCount++
-			}
-			criteriaList = append(criteriaList, cState)
-		}
-
-		remOpen := len(criteriaList) - completedCount
-		if remOpen < 0 {
-			remOpen = 0
-		}
-		if len(criteriaList) == 0 {
-			if remVal, ok := tcObj[objects.FieldKeyRemainingOpenCount].(int); ok && remVal >= 0 {
-				remOpen = remVal
-			}
-		}
-
-		model := &TestCaseModel{
-			ID:                 id,
-			Title:              title,
-			Status:             status,
-			PathOrID:           pathOrID,
-			Scope:              scope,
-			Category:           category,
-			Lineage:            lineage,
-			RequirementRefs:    reqRefs,
-			BacklogItemRefs:    bliRefs,
-			GoalRefs:           goalRefs,
-			Criteria:           criteriaList,
-			RemainingOpenCount: remOpen,
-			TotalCriteria:      len(criteriaList),
-			CompletedCriteria:  completedCount,
-		}
-
+		model := buildTestCaseModel(id, tcObj, readWithCache, "", true)
 		s.TestCases[id] = model
 		orderedIDs = append(orderedIDs, id)
-
-		for _, cr := range criteriaList {
+		for _, cr := range model.Criteria {
 			s.CriteriaIndex[cr.ID] = append(s.CriteriaIndex[cr.ID], model)
 		}
 	}
 
+	return orderedIDs, nil
+}
+
+func buildTestCaseModel(
+	tcID string,
+	tcObj map[string]any,
+	readWithCache func(string) map[string]any,
+	defaultStatus string,
+	fallbackRemainingOpen bool,
+) *TestCaseModel {
+	status := objects.GetString(tcObj, objects.FieldKeyStatus)
+	if status == "" && defaultStatus != "" {
+		status = defaultStatus
+	}
+
+	critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
+	reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
+	bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
+	goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
+
+	lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
+
+	criteriaList := make([]*CriterionState, 0, len(critRefs))
+	completedCount := 0
+	for _, crID := range critRefs {
+		cState := &CriterionState{
+			ID:     crID,
+			Status: objects.ObjectStatusOriginated,
+		}
+		if crObj := readWithCache(crID); crObj != nil {
+			if st := objects.GetString(crObj, objects.FieldKeyStatus); st != "" {
+				cState.Status = st
+			}
+			if desc := objects.GetString(crObj, objects.FieldKeyDescription); desc != "" {
+				cState.Description = desc
+			}
+		}
+		if isCriterionComplete(cState.Status) {
+			completedCount++
+		}
+		criteriaList = append(criteriaList, cState)
+	}
+
+	remOpen := len(criteriaList) - completedCount
+	if remOpen < 0 {
+		remOpen = 0
+	}
+	if fallbackRemainingOpen && len(criteriaList) == 0 {
+		if remVal, ok := tcObj[objects.FieldKeyRemainingOpenCount].(int); ok && remVal >= 0 {
+			remOpen = remVal
+		}
+	}
+
+	return &TestCaseModel{
+		ID:                 tcID,
+		Title:              objects.GetString(tcObj, objects.FieldKeyTitle),
+		Status:             status,
+		Description:        objects.GetString(tcObj, objects.FieldKeyDescription),
+		PathOrID:           objects.GetString(tcObj, objects.FieldKeyPathOrID),
+		Scope:              objects.GetString(tcObj, "scope"),
+		Category:           objects.GetString(tcObj, "category"),
+		Lineage:            lineage,
+		RequirementRefs:    reqRefs,
+		BacklogItemRefs:    bliRefs,
+		GoalRefs:           goalRefs,
+		Criteria:           criteriaList,
+		RemainingOpenCount: remOpen,
+		TotalCriteria:      len(criteriaList),
+		CompletedCriteria:  completedCount,
+	}
+}
+
+func (s *DashboardState) scanUnboundCriteriaLocked(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *storage.SecurityContext,
+	readWithCache func(string) map[string]any,
+	showAll bool,
+) {
 	critFilterMap := make(map[string]any)
 	if !showAll {
 		critFilterMap[objects.FieldKeyStatus] = map[string]any{"$ne": objects.ObjectStatusArchived}
@@ -859,71 +926,68 @@ func (s *DashboardState) scanFromStorageLocked(
 		Filters: critFilterMap,
 		Fields:  critFields,
 	})
-	if err == nil {
-		for _, crObj := range critListRes.Objects {
-			crID, _ := crObj[objects.FieldKeyID].(string)
-			if len(s.CriteriaIndex[crID]) > 0 {
-				continue
-			}
-			cat, _ := crObj["category"].(string)
-			vMethod, _ := crObj["validation_method"].(string)
-			status, _ := crObj[objects.FieldKeyStatus].(string)
-			title, _ := crObj[objects.FieldKeyTitle].(string)
-
-			if !strings.EqualFold(cat, "test") && !strings.EqualFold(vMethod, "automated_test") {
-				continue
-			}
-			if !showAll && isExemptTestCaseStatus(status) {
-				continue
-			}
-
-			cGoalRefs := lifecycle.StringRefsFromAny(crObj[objects.FieldKeyGoalRefs])
-			cLineage := resolveLineageChain(readWithCache, nil, nil, cGoalRefs)
-
-			s.UnboundTestCriteria = append(s.UnboundTestCriteria, &UnboundCriterionModel{
-				ID:               crID,
-				Title:            title,
-				Status:           status,
-				Category:         cat,
-				ValidationMethod: vMethod,
-				Lineage:          cLineage,
-			})
-		}
+	if err != nil {
+		logDashboardBestEffort("list unbound test criteria", err)
+		return
 	}
 
+	for _, crObj := range critListRes.Objects {
+		crID := objects.GetString(crObj, objects.FieldKeyID)
+		if len(s.CriteriaIndex[crID]) > 0 {
+			continue
+		}
+		cat := objects.GetString(crObj, "category")
+		vMethod := objects.GetString(crObj, "validation_method")
+		status := objects.GetString(crObj, objects.FieldKeyStatus)
+		title := objects.GetString(crObj, objects.FieldKeyTitle)
+
+		if !strings.EqualFold(cat, "test") && !strings.EqualFold(vMethod, "automated_test") {
+			continue
+		}
+		if !showAll && isExemptTestCaseStatus(status) {
+			continue
+		}
+
+		cGoalRefs := lifecycle.StringRefsFromAny(crObj[objects.FieldKeyGoalRefs])
+		cLineage := resolveLineageChain(readWithCache, nil, nil, cGoalRefs)
+
+		s.UnboundTestCriteria = append(s.UnboundTestCriteria, &UnboundCriterionModel{
+			ID:               crID,
+			Title:            title,
+			Status:           status,
+			Category:         cat,
+			ValidationMethod: vMethod,
+			Lineage:          cLineage,
+		})
+	}
+}
+
+func testCaseStatusPriority(st string) int {
+	switch st {
+	case objects.ObjectStatusActive:
+		return 1
+	case "metrics_captured", "draft", "originated":
+		return 2
+	case objects.ObjectStatusComplete:
+		return 3
+	case objects.ObjectStatusArchived:
+		return 4
+	default:
+		return 5
+	}
+}
+
+func (s *DashboardState) sortTestCaseOrderLocked(orderedIDs []string) {
 	sort.Slice(orderedIDs, func(i, j int) bool {
 		tcA := s.TestCases[orderedIDs[i]]
 		tcB := s.TestCases[orderedIDs[j]]
-		// Priority: active first, then originated, then complete, then archived
-		prio := func(st string) int {
-			switch st {
-			case objects.ObjectStatusActive:
-				return 1
-			case "metrics_captured", "draft", "originated":
-				return 2
-			case objects.ObjectStatusComplete:
-				return 3
-			case objects.ObjectStatusArchived:
-				return 4
-			default:
-				return 5
-			}
-		}
-		if prio(tcA.Status) != prio(tcB.Status) {
-			return prio(tcA.Status) < prio(tcB.Status)
+		prioA := testCaseStatusPriority(tcA.Status)
+		prioB := testCaseStatusPriority(tcB.Status)
+		if prioA != prioB {
+			return prioA < prioB
 		}
 		return tcA.ID < tcB.ID
 	})
-
-	s.TestCaseOrder = orderedIDs
-	if projectRoot == "" {
-		projectRoot = s.projectRoot
-	}
-	if projectRoot != "" {
-		s.seedRecentEventsFromWAL(projectRoot)
-	}
-	s.LastUpdated = time.Now()
-	return nil
 }
 
 func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
@@ -931,7 +995,7 @@ func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
 	if err != nil {
 		return
 	}
-	_ = wal.ReplayFrom(0, func(ev *lifecycle.LifecycleEvent) error {
+	if replayErr := wal.ReplayFrom(0, func(ev *lifecycle.LifecycleEvent) error {
 		if ev == nil {
 			return nil
 		}
@@ -940,7 +1004,9 @@ func (s *DashboardState) seedRecentEventsFromWAL(projectRoot string) {
 			s.handleLifecycleEventLocked(ev)
 		}
 		return nil
-	})
+	}); replayErr != nil {
+		logDashboardBestEffort("replay lifecycle WAL for dashboard", replayErr)
+	}
 }
 
 // SubscribeWAL monitors the lifecycle WAL for criteria satisfaction and status transitions via accumulator Engine.
@@ -1177,72 +1243,7 @@ func (s *DashboardState) hydrateTestCaseFromStorageLocked(tcID string) *TestCase
 	if err != nil || tcObj == nil {
 		return nil
 	}
-
-	title, _ := tcObj[objects.FieldKeyTitle].(string)
-	status, _ := tcObj[objects.FieldKeyStatus].(string)
-	if status == "" {
-		status = objects.ObjectStatusActive
-	}
-	pathOrID, _ := tcObj[objects.FieldKeyPathOrID].(string)
-	scope, _ := tcObj["scope"].(string)
-	category, _ := tcObj["category"].(string)
-
-	critRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyCriteriaRefs])
-	reqRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyRequirementRefs])
-	bliRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyBacklogItemRefs])
-	goalRefs := lifecycle.StringRefsFromAny(tcObj[objects.FieldKeyGoalRefs])
-
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		obj, _ := sp.Read(ctx, secCtx, id)
-		return obj
-	}
-	lineage := resolveLineageChain(readWithCache, reqRefs, bliRefs, goalRefs)
-
-	criteriaList := make([]*CriterionState, 0, len(critRefs))
-	completedCount := 0
-	for _, crID := range critRefs {
-		cState := &CriterionState{
-			ID:     crID,
-			Status: objects.ObjectStatusOriginated,
-		}
-		if crObj := readWithCache(crID); crObj != nil {
-			if st, ok := crObj[objects.FieldKeyStatus].(string); ok && st != "" {
-				cState.Status = st
-			}
-			if desc, ok := crObj[objects.FieldKeyDescription].(string); ok {
-				cState.Description = desc
-			}
-		}
-		if isCriterionComplete(cState.Status) {
-			completedCount++
-		}
-		criteriaList = append(criteriaList, cState)
-	}
-
-	remOpen := len(criteriaList) - completedCount
-	if remOpen < 0 {
-		remOpen = 0
-	}
-
-	return &TestCaseModel{
-		ID:                 tcID,
-		Title:              title,
-		Status:             status,
-		PathOrID:           pathOrID,
-		Scope:              scope,
-		Category:           category,
-		Lineage:            lineage,
-		RequirementRefs:    reqRefs,
-		BacklogItemRefs:    bliRefs,
-		GoalRefs:           goalRefs,
-		Criteria:           criteriaList,
-		RemainingOpenCount: remOpen,
-		TotalCriteria:      len(criteriaList),
-		CompletedCriteria:  completedCount,
-	}
+	return buildTestCaseModel(tcID, tcObj, makeStorageReader(ctx, sp, secCtx), objects.ObjectStatusActive, false)
 }
 
 func (s *DashboardState) enrichTestCaseFromStorageLocked(tc *TestCaseModel) {
@@ -1258,6 +1259,9 @@ func (s *DashboardState) enrichTestCaseFromStorageLocked(tc *TestCaseModel) {
 	}
 	if tc.Title == "" {
 		tc.Title = hydrated.Title
+	}
+	if tc.Description == "" {
+		tc.Description = hydrated.Description
 	}
 	if tc.PathOrID == "" {
 		tc.PathOrID = hydrated.PathOrID
@@ -1304,14 +1308,7 @@ func (s *DashboardState) refreshLineageLocked(tc *TestCaseModel) {
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	readWithCache := func(id string) map[string]any {
-		if id == "" {
-			return nil
-		}
-		obj, _ := sp.Read(ctx, secCtx, id)
-		return obj
-	}
-	tc.Lineage = resolveLineageChain(readWithCache, tc.RequirementRefs, tc.BacklogItemRefs, tc.GoalRefs)
+	tc.Lineage = resolveLineageChain(makeStorageReader(ctx, sp, secCtx), tc.RequirementRefs, tc.BacklogItemRefs, tc.GoalRefs)
 }
 
 func (s *DashboardState) appendRecentEvent(ev LifecycleEventSummary) {
@@ -1319,568 +1316,4 @@ func (s *DashboardState) appendRecentEvent(ev LifecycleEventSummary) {
 	if len(s.RecentEvents) > 10 {
 		s.RecentEvents = s.RecentEvents[len(s.RecentEvents)-10:]
 	}
-}
-
-// Render writes the formatted dashboard to the destination writer.
-// Invariant: Traceability operates as a state machine: when the last chain item goes green,
-// a completion event fires that graduates the test case chain into the regression view,
-// keeping the active working set lean, high-signal, and manageable.
-func (s *DashboardState) Render(w ioWriter, isWatch bool, viewMode string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	cyan, green, yellow := cli.StandardColorPrinters()
-	red := color.New(color.FgRed).SprintFunc()
-	white := color.New(color.FgWhite).SprintFunc()
-	bold := color.New(color.Bold).SprintFunc()
-	dim := color.New(color.Faint).SprintFunc()
-
-	var buf strings.Builder
-
-	// Partition test cases into Active Working Set vs Regression Suite
-	var activeTCsList []string
-	var regressionTCsList []string
-
-	for _, tcID := range s.TestCaseOrder {
-		tc := s.TestCases[tcID]
-		isRegression := tc.Status == objects.ObjectStatusComplete && tc.RemainingOpenCount == 0 && (tc.Lineage == nil || tc.Lineage.IsIntact)
-		if isRegression {
-			regressionTCsList = append(regressionTCsList, tcID)
-		} else {
-			activeTCsList = append(activeTCsList, tcID)
-		}
-	}
-
-	modeBadge := "ACTIVE WORKING SET"
-	if viewMode == "regression" {
-		modeBadge = "REGRESSION SUITE"
-	} else if viewMode == "all" {
-		modeBadge = "FULL MATRIX"
-	}
-	if isWatch {
-		modeBadge += " | LIVE STREAM"
-	}
-
-	buf.WriteString(fmt.Sprintf("\n%s\n", bold(fmt.Sprintf("⚡ ZQK TEST MATRIX & CRITERIA RADAR | [%s]", modeBadge))))
-	buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("═", 78)))
-
-	// Aggregate Metrics
-	totalTCs := len(s.TestCaseOrder)
-	activeTCs := len(activeTCsList)
-	completeTCs := len(regressionTCsList)
-	totalCriteria := 0
-	completeCriteria := 0
-
-	for _, tcID := range s.TestCaseOrder {
-		tc := s.TestCases[tcID]
-		totalCriteria += tc.TotalCriteria
-		completeCriteria += tc.CompletedCriteria
-	}
-
-	critPct := 0.0
-	if totalCriteria > 0 {
-		critPct = (float64(completeCriteria) / float64(totalCriteria)) * 100
-	}
-
-	intactLineageCount := 0
-	for _, tcID := range s.TestCaseOrder {
-		tc := s.TestCases[tcID]
-		if tc.Lineage != nil && tc.Lineage.IsIntact {
-			intactLineageCount++
-		}
-	}
-
-	buf.WriteString(fmt.Sprintf("  Test Cases : %s total | %s in-flight working set | %s regression pool\n",
-		bold(fmt.Sprintf("%d", totalTCs)),
-		yellow(fmt.Sprintf("%d", activeTCs)),
-		green(fmt.Sprintf("%d", completeTCs)),
-	))
-	buf.WriteString(fmt.Sprintf("  Criteria   : %s/%s satisfied (%s)\n",
-		green(fmt.Sprintf("%d", completeCriteria)),
-		bold(fmt.Sprintf("%d", totalCriteria)),
-		bold(fmt.Sprintf("%.1f%%", critPct)),
-	))
-	lineageColor := green
-	if intactLineageCount < totalTCs {
-		lineageColor = yellow
-	}
-	buf.WriteString(fmt.Sprintf("  Lineage    : %s\n",
-		lineageColor(fmt.Sprintf("%d/%d intact chains (full lineage to root object)", intactLineageCount, totalTCs)),
-	))
-	buf.WriteString(fmt.Sprintf("  Updated    : %s\n", dim(s.LastUpdated.Format("15:04:05.000 MST"))))
-	buf.WriteString(fmt.Sprintf("%s\n\n", strings.Repeat("─", 78)))
-
-	// Legend
-	buf.WriteString(fmt.Sprintf("  LEGEND: 🟢 Satisfied/Complete  🟡 In-Progress/Verifying  ⚪ Pending/Draft  🔴 Failed  📁 Archived\n\n"))
-
-	renderTestCase := func(tcID string) {
-		tc := s.TestCases[tcID]
-
-		statusColor := white
-		switch tc.Status {
-		case objects.ObjectStatusComplete:
-			statusColor = green
-		case objects.ObjectStatusActive:
-			statusColor = yellow
-		case objects.ObjectStatusArchived:
-			statusColor = dim
-		}
-		badge := fmt.Sprintf("[%s]", strings.ToUpper(tc.Status))
-
-		buf.WriteString(fmt.Sprintf("▶ %s  %s  %s\n",
-			bold(cyan(tc.ID)),
-			statusColor(badge),
-			bold(tc.Title),
-		))
-
-		// Full lineage chain up to Root Object
-		buf.WriteString(fmt.Sprintf("    Lineage  : %s\n", formatLineageStrip(tc.Lineage, tc.ID, tc.Status)))
-
-		// Target and scope
-		if tc.PathOrID != "" {
-			targetStr := tc.PathOrID
-			if tc.Scope != "" {
-				targetStr += fmt.Sprintf(" (%s)", tc.Scope)
-			}
-			buf.WriteString(fmt.Sprintf("    Target   : %s\n", dim(targetStr)))
-		}
-
-		// Criteria Icon Strip
-		var iconPills []string
-		for _, cr := range tc.Criteria {
-			icon := "⚪"
-			cColor := dim
-			switch {
-			case isCriterionComplete(cr.Status):
-				icon = "🟢"
-				cColor = green
-			case cr.Status == "in_progress" || cr.Status == "testing" || cr.Status == "verifying" || cr.Status == "awaiting_verification":
-				icon = "🟡"
-				cColor = yellow
-			case cr.Status == "error" || cr.Status == "failed" || cr.Status == "rejected":
-				icon = "🔴"
-				cColor = red
-			}
-			pill := fmt.Sprintf("[%s %s]", icon, cColor(cr.ID))
-			iconPills = append(iconPills, pill)
-		}
-
-		// Render Icon Pills (wrap nicely if long)
-		if len(iconPills) > 0 {
-			buf.WriteString("    Criteria : ")
-			for i, pill := range iconPills {
-				if i > 0 && i%3 == 0 {
-					buf.WriteString("\n               ")
-				}
-				buf.WriteString(pill + " ")
-			}
-			buf.WriteString("\n")
-		} else {
-			buf.WriteString(fmt.Sprintf("    Criteria : %s\n", dim("(none linked)")))
-		}
-
-		// Progress bar
-		pct := 0.0
-		if tc.TotalCriteria > 0 {
-			pct = (float64(tc.CompletedCriteria) / float64(tc.TotalCriteria)) * 100
-		}
-		progressBar := renderProgressBar(pct, 20)
-		buf.WriteString(fmt.Sprintf("    Progress : %s %3.0f%% (%d/%d satisfied, %d open)\n\n",
-			progressBar, pct, tc.CompletedCriteria, tc.TotalCriteria, tc.RemainingOpenCount,
-		))
-	}
-
-	switch viewMode {
-	case "regression":
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🛡️  REGRESSION TESTING SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-		if len(regressionTCsList) == 0 {
-			buf.WriteString(fmt.Sprintf("  %s No completed regression test cases found.\n\n", dim("ℹ")))
-		} else {
-			for _, tcID := range regressionTCsList {
-				renderTestCase(tcID)
-			}
-		}
-		if len(activeTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("  %s %s\n\n",
-				yellow("🔥 ACTIVE WORKING SET:"),
-				bold(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("%d in-flight / unverified chains remaining [switch view with: zqk test dashboard --view active]", len(activeTCsList)))),
-			))
-		}
-
-	case "all":
-		if len(activeTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED)", len(activeTCsList)))))
-			buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-			for _, tcID := range activeTCsList {
-				renderTestCase(tcID)
-			}
-		}
-		if len(regressionTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🛡️  REGRESSION SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList)))))
-			buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-			for _, tcID := range regressionTCsList {
-				renderTestCase(tcID)
-			}
-		}
-
-	default: // "active"
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED CHAINS)", len(activeTCsList)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-		if len(activeTCsList) == 0 {
-			buf.WriteString(fmt.Sprintf("  %s All test case chains verified! Working set is clean.\n\n", green("✓")))
-		} else {
-			for _, tcID := range activeTCsList {
-				renderTestCase(tcID)
-			}
-		}
-		if len(regressionTCsList) > 0 {
-			buf.WriteString(fmt.Sprintf("  %s %s\n\n",
-				green("🛡️  REGRESSION TESTING POOL:"),
-				bold(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("%d verified chains green & passing [pruned from active view — inspect with: zqk test dashboard --view regression or --all]", len(regressionTCsList)))),
-			))
-		}
-	}
-
-	// Unbound / Standalone Test Criteria Section
-	if len(s.UnboundTestCriteria) > 0 {
-		buf.WriteString(fmt.Sprintf("%s\n", bold(fmt.Sprintf("🧪 UNBOUND & STANDALONE TEST CRITERIA (%d items)", len(s.UnboundTestCriteria)))))
-		buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-		for _, unc := range s.UnboundTestCriteria {
-			uColor := white
-			switch unc.Status {
-			case objects.ObjectStatusComplete, "validated", "verified":
-				uColor = green
-			case objects.ObjectStatusActive, "in_progress", "awaiting_verification":
-				uColor = yellow
-			}
-			uBadge := fmt.Sprintf("[%s]", strings.ToUpper(unc.Status))
-			buf.WriteString(fmt.Sprintf("  ▶ %s  %s  %s\n",
-				bold(cyan(unc.ID)),
-				uColor(uBadge),
-				bold(unc.Title),
-			))
-			buf.WriteString(fmt.Sprintf("    Lineage  : %s\n", formatLineageStrip(unc.Lineage, unc.ID, unc.Status)))
-			detail := fmt.Sprintf("category: %s", unc.Category)
-			if unc.ValidationMethod != "" {
-				detail += fmt.Sprintf(" | method: %s", unc.ValidationMethod)
-			}
-			buf.WriteString(fmt.Sprintf("    Details  : %s\n", dim(detail)))
-			buf.WriteString(fmt.Sprintf("    Notice   : %s\n\n", yellow("⚠️ Test criterion has no test_case object bound!")))
-		}
-	}
-
-	// Live WAL Event Ticker
-	buf.WriteString(fmt.Sprintf("%s\n", bold("📡 RECENT CRITERIA SATISFACTION & SHOCKWAVE EVENTS")))
-	buf.WriteString(fmt.Sprintf("%s\n", strings.Repeat("─", 78)))
-	if len(s.RecentEvents) == 0 {
-		buf.WriteString(fmt.Sprintf("  %s\n", dim("Waiting for incoming criteria_satisfied events on lifecycle WAL...")))
-	} else {
-		for _, rev := range s.RecentEvents {
-			tsStr := rev.Timestamp.Format("15:04:05")
-			buf.WriteString(fmt.Sprintf("  ⚡ [%s] %s\n", dim(tsStr), green(rev.Message)))
-		}
-	}
-	buf.WriteString("\n")
-
-	_, err := fmt.Fprint(w, buf.String())
-	return err
-}
-
-// ioWriter interface for testable stdout writing
-type ioWriter interface {
-	Write(p []byte) (n int, err error)
-}
-
-func isCriterionComplete(st string) bool {
-	switch strings.ToLower(strings.TrimSpace(st)) {
-	case objects.ObjectStatusComplete, "validated", "verified", "passed", "success", objects.ObjectStatusArchived:
-		return true
-	default:
-		return false
-	}
-}
-
-func renderProgressBar(pct float64, width int) string {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	filled := int((pct / 100.0) * float64(width))
-	if filled > width {
-		filled = width
-	}
-	unfilled := width - filled
-
-	green := color.New(color.FgGreen).SprintFunc()
-	dim := color.New(color.Faint).SprintFunc()
-
-	return fmt.Sprintf("[%s%s]",
-		green(strings.Repeat("█", filled)),
-		dim(strings.Repeat("░", unfilled)),
-	)
-}
-
-// resolveLineageChain builds the full lineage chain up to the root object.
-// Invariant: A traceability chain is considered intact when it displays the full lineage from the test case to the root object.
-func resolveLineageChain(
-	readObj func(id string) map[string]any,
-	reqRefs []string,
-	bliRefs []string,
-	directGoalRefs []string,
-) *LineageChain {
-	chain := &LineageChain{}
-
-	// 1. Resolve requirements
-	for _, reqID := range reqRefs {
-		reqObj := readObj(reqID)
-		node := &LineageNode{ID: reqID, Kind: objects.KindRequirement, Status: objects.ObjectStatusNonexistent}
-		if reqObj != nil {
-			if st, ok := reqObj[objects.FieldKeyStatus].(string); ok && st != "" {
-				node.Status = st
-			}
-			if title, ok := reqObj[objects.FieldKeyTitle].(string); ok {
-				node.Title = title
-			}
-		}
-		chain.Requirements = append(chain.Requirements, node)
-	}
-
-	// 2. Resolve backlog items
-	for _, bliID := range bliRefs {
-		bliObj := readObj(bliID)
-		node := &LineageNode{ID: bliID, Kind: objects.KindBacklogItem, Status: objects.ObjectStatusNonexistent}
-		if bliObj != nil {
-			if st, ok := bliObj[objects.FieldKeyStatus].(string); ok && st != "" {
-				node.Status = st
-			}
-			if title, ok := bliObj[objects.FieldKeyTitle].(string); ok {
-				node.Title = title
-			}
-		}
-		chain.BacklogItems = append(chain.BacklogItems, node)
-	}
-
-	// 3. Find root object candidate
-	var candidateRootID string
-	var candidateKind string
-
-	for _, gID := range directGoalRefs {
-		if strings.HasPrefix(gID, "GOAL-") {
-			candidateRootID = gID
-			candidateKind = objects.KindGoal
-			break
-		}
-	}
-
-	if candidateRootID == "" {
-		for _, reqID := range reqRefs {
-			reqObj := readObj(reqID)
-			if reqObj != nil {
-				gRefs := lifecycle.StringRefsFromAny(reqObj[objects.FieldKeyGoalRefs])
-				for _, gID := range gRefs {
-					if strings.HasPrefix(gID, "GOAL-") {
-						candidateRootID = gID
-						candidateKind = objects.KindGoal
-						break
-					}
-				}
-				if candidateRootID != "" {
-					break
-				}
-				mRefs := lifecycle.StringRefsFromAny(reqObj[objects.FieldKeyMilestoneRefs])
-				for _, mID := range mRefs {
-					if strings.HasPrefix(mID, "MIL-") {
-						candidateRootID = mID
-						candidateKind = objects.KindMilestone
-						break
-					}
-				}
-				if candidateRootID != "" {
-					break
-				}
-			}
-		}
-	}
-
-	if candidateRootID == "" {
-		for _, bliID := range bliRefs {
-			bliObj := readObj(bliID)
-			if bliObj != nil {
-				if planRef, ok := bliObj[objects.FieldKeyPriorityPlanRef].(string); ok && planRef != "" {
-					candidateRootID = planRef
-					candidateKind = objects.KindPriorityPlan
-					break
-				}
-				gRefs := lifecycle.StringRefsFromAny(bliObj[objects.FieldKeyGoalRefs])
-				for _, gID := range gRefs {
-					if strings.HasPrefix(gID, "GOAL-") {
-						candidateRootID = gID
-						candidateKind = objects.KindGoal
-						break
-					}
-				}
-				if candidateRootID != "" {
-					break
-				}
-			}
-		}
-	}
-
-	if candidateRootID != "" {
-		rootObj := readObj(candidateRootID)
-		node := &LineageNode{ID: candidateRootID, Kind: candidateKind, Status: objects.ObjectStatusNonexistent}
-		if rootObj != nil {
-			if st, ok := rootObj[objects.FieldKeyStatus].(string); ok && st != "" {
-				node.Status = st
-			}
-			if title, ok := rootObj[objects.FieldKeyTitle].(string); ok {
-				node.Title = title
-			}
-		}
-		chain.RootObject = node
-	}
-
-	// Evaluate if chain is intact:
-	// Invariant: Intact requires displaying the full lineage from the test case to the root object.
-	hasRoot := chain.RootObject != nil
-	hasIntermediate := len(chain.Requirements) > 0 || len(chain.BacklogItems) > 0
-
-	if hasRoot && hasIntermediate {
-		chain.IsIntact = true
-	} else if hasRoot && len(directGoalRefs) > 0 {
-		chain.IsIntact = true
-	} else if !hasRoot && !hasIntermediate {
-		chain.IsIntact = false
-		chain.BrokenReason = "missing root object and requirement/backlog item bindings"
-	} else if !hasRoot {
-		chain.IsIntact = false
-		chain.BrokenReason = "missing root object binding"
-	} else {
-		chain.IsIntact = false
-		chain.BrokenReason = "missing requirement or backlog item intermediate lineage"
-	}
-
-	return chain
-}
-
-// statusIcon returns the canonical status emoji for system objects.
-func statusIcon(st string) string {
-	switch strings.ToLower(strings.TrimSpace(st)) {
-	case objects.ObjectStatusComplete, "validated", "verified", "passed", "success":
-		return "🟢"
-	case objects.ObjectStatusActive, "in_progress", "metrics_captured", "testing", "verifying", "awaiting_verification":
-		return "🟡"
-	case objects.ObjectStatusOriginated, "draft", "proposed", "conceptual", "planned":
-		return "⚪"
-	case "failed", "error", "rejected":
-		return "🔴"
-	case objects.ObjectStatusArchived, "deferred", "parked":
-		return "📁"
-	default:
-		return "⚪"
-	}
-}
-
-// formatLineageStrip formats the lineage chain as a visual pipeline with status icons.
-func formatLineageStrip(chain *LineageChain, currentID string, currentStatus string) string {
-	if chain == nil {
-		return fmt.Sprintf("[⚠️ NO LINEAGE] ➔ [%s %s]  %s", statusIcon(currentStatus), currentID, color.YellowString("✗ Incomplete Traceability"))
-	}
-
-	var parts []string
-
-	if chain.RootObject != nil {
-		parts = append(parts, fmt.Sprintf("[%s %s]", statusIcon(chain.RootObject.Status), chain.RootObject.ID))
-	} else {
-		parts = append(parts, "[⚠️ UNBOUND ROOT]")
-	}
-
-	if len(chain.Requirements) > 0 {
-		var reqPills []string
-		for _, r := range chain.Requirements {
-			reqPills = append(reqPills, fmt.Sprintf("[%s %s]", statusIcon(r.Status), r.ID))
-		}
-		parts = append(parts, strings.Join(reqPills, ","))
-	} else if len(chain.BacklogItems) == 0 && chain.RootObject == nil {
-		parts = append(parts, "[⚠️ UNBOUND REQ]")
-	}
-
-	if len(chain.BacklogItems) > 0 {
-		var bliPills []string
-		for _, b := range chain.BacklogItems {
-			bliPills = append(bliPills, fmt.Sprintf("[%s %s]", statusIcon(b.Status), b.ID))
-		}
-		parts = append(parts, strings.Join(bliPills, ","))
-	}
-
-	parts = append(parts, fmt.Sprintf("[%s %s]", statusIcon(currentStatus), currentID))
-
-	arrow := " ➔ "
-	lineageStr := strings.Join(parts, arrow)
-
-	if chain.IsIntact {
-		lineageStr += "  " + color.GreenString("✓ Chain Intact")
-	} else {
-		lineageStr += "  " + color.YellowString("✗ Incomplete (%s)", chain.BrokenReason)
-	}
-
-	return lineageStr
-}
-
-// runWithPager pipes rendered output through $PAGER or less -R, preserving color and vi navigation.
-// It temporarily disconnects the command timeout monitor and idle watchdog while the user interacts
-// with the pager, and reconnects them and runs registered callbacks upon pager exit.
-func runWithPager(ctx context.Context, renderFn func(w ioWriter) error) error {
-	reconnect := cli.DisconnectTimeoutMonitor(func() {
-		cli.TouchMeaningfulActivity()
-	})
-	defer reconnect()
-
-	pagerCmdStr := strings.TrimSpace(os.Getenv("PAGER"))
-	if pagerCmdStr == "" {
-		pagerCmdStr = "less -R"
-	} else if strings.HasPrefix(pagerCmdStr, "less") && !strings.Contains(pagerCmdStr, "-R") && !strings.Contains(pagerCmdStr, "-r") {
-		pagerCmdStr += " -R"
-	}
-
-	parts := strings.Fields(pagerCmdStr)
-	pagerExe := parts[0]
-	var pagerArgs []string
-	if len(parts) > 1 {
-		pagerArgs = parts[1:]
-	}
-
-	// Avoid killing pager on command timeout while user is actively reading or searching.
-	pagerCtx, cancelPager := context.WithCancel(context.Background())
-	defer cancelPager()
-
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
-	pagerCmd := exec.CommandContext(pagerCtx, pagerExe, pagerArgs...)
-	pagerCmd.Stdout = os.Stdout
-	pagerCmd.Stderr = os.Stderr
-
-	pipeIn, err := pagerCmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-
-	if err := pagerCmd.Start(); err != nil {
-		_ = pipeIn.Close()
-		return renderFn(os.Stdout)
-	}
-
-	renderErr := renderFn(pipeIn)
-	_ = pipeIn.Close()
-
-	waitErr := pagerCmd.Wait()
-	if renderErr != nil && !errors.Is(renderErr, syscall.EPIPE) && !strings.Contains(renderErr.Error(), "broken pipe") {
-		return renderErr
-	}
-	return waitErr
 }

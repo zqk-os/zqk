@@ -5,7 +5,7 @@ package audit_event_aggregation
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_audit_event_aggregationsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_audit_event_aggregations"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,14 +34,14 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_audit_event_aggregationsenum.Status
+type Status = domain_infraenum.AuditEventAggregationStatus
 
 const (
-	StatusAggregated  Status = shared_audit_event_aggregationsenum.StatusAggregated
-	StatusAggregating Status = shared_audit_event_aggregationsenum.StatusAggregating
-	StatusArchived    Status = shared_audit_event_aggregationsenum.StatusArchived
-	StatusConceptual  Status = shared_audit_event_aggregationsenum.StatusConceptual
-	StatusDeleted     Status = shared_audit_event_aggregationsenum.StatusDeleted
-	StatusOriginated  Status = shared_audit_event_aggregationsenum.StatusOriginated
-	StatusPending     Status = shared_audit_event_aggregationsenum.StatusPending
+	StatusAggregated  Status = domain_infraenum.AuditEventAggregationStatusAggregated
+	StatusAggregating Status = domain_infraenum.AuditEventAggregationStatusAggregating
+	StatusArchived    Status = domain_infraenum.AuditEventAggregationStatusArchived
+	StatusConceptual  Status = domain_infraenum.AuditEventAggregationStatusConceptual
+	StatusDeleted     Status = domain_infraenum.AuditEventAggregationStatusDeleted
+	StatusOriginated  Status = domain_infraenum.AuditEventAggregationStatusOriginated
+	StatusPending     Status = domain_infraenum.AuditEventAggregationStatusPending
 )

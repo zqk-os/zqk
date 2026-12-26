@@ -13,6 +13,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -117,9 +118,6 @@ func TestQueryAuditEvents_Success(t *testing.T) {
 		t.Logf("Note: Failed to create non-scheduler event (non-fatal): %v", err)
 	}
 
-	// Small delay to ensure events are written
-	time.Sleep(100 * time.Millisecond)
-
 	cliCtx := cli.ContextForProjectRoot(testRoot).WithProfile("system").WithFormat("table")
 	cmd := &cobra.Command{}
 	// Set bypass-cache flag and a narrow time window to avoid timeout
@@ -130,23 +128,31 @@ func TestQueryAuditEvents_Success(t *testing.T) {
 		t.Fatalf("Failed to initialize job history context: %v", err)
 	}
 
-	// Query audit events
-	events, err := queryAuditEvents(jhc)
-	if err != nil {
-		t.Fatalf("Failed to query audit events: %v", err)
+	// Query audit events deterministically once CAS listing indexes flush
+	var events []map[string]any
+	var queryErr error
+	require.Eventually(t, func() bool {
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", time.Second); flushErr != nil {
+			t.Logf("flush audit_event index (retrying): %v", flushErr)
+		}
+		if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("flush global audit_event queue (retrying): %v", flushErr)
+		}
+		events, queryErr = queryAuditEvents(jhc)
+		return queryErr == nil && len(events) >= 3
+	}, 5*time.Second, 20*time.Millisecond, "Expected at least 3 scheduler job events")
+	if queryErr != nil {
+		t.Fatalf("Failed to query audit events: %v", queryErr)
 	}
 
 	// Should find at least 3 scheduler job events (2 for SCH-001: completed + failed, 1 for SCH-002: completed)
 	// Note: started events are filtered out in aggregateJobStats, but should still be in queryAuditEvents results
 	// Actually, queryAuditEvents returns all scheduler job events, so we should have 4 (started, completed, failed for SCH-001, completed for SCH-002)
 	if len(events) < 3 {
-		t.Skipf("Expected at least 3 scheduler job events, got %d (events may not have been created or query failed under bundler)", len(events))
-		// If we have some events, log them for debugging
-		if len(events) > 0 {
-			for i, event := range events {
-				t.Logf("Event %d: target_kind=%s, event_type=%s, target_id=%s", i, getString(event, "target_kind"), getString(event, "event_type"), getString(event, "target_id"))
-			}
+		for i, event := range events {
+			t.Logf("Event %d: target_kind=%s, event_type=%s, target_id=%s", i, getString(event, "target_kind"), getString(event, "event_type"), getString(event, "target_id"))
 		}
+		t.Fatalf("Expected at least 3 scheduler job events, got %d", len(events))
 	}
 
 	// Verify all events are scheduler job events
@@ -178,9 +184,6 @@ func TestQueryAuditEvents_WithJobIDFilter(t *testing.T) {
 	createTestAuditEvent(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-001", true, now.Add(-1*time.Hour))
 	createTestAuditEvent(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-002", true, now.Add(-30*time.Minute))
 
-	// Small delay to ensure events are written
-	time.Sleep(100 * time.Millisecond)
-
 	cliCtx := cli.ContextForProjectRoot(testRoot).WithProfile("system").WithFormat("table")
 	cmd := &cobra.Command{}
 	cmd.Flags().String("job-id", "SCH-001", "Filter by job ID")
@@ -189,15 +192,26 @@ func TestQueryAuditEvents_WithJobIDFilter(t *testing.T) {
 		t.Fatalf("Failed to initialize job history context: %v", err)
 	}
 
-	// Query audit events
-	events, err := queryAuditEvents(jhc)
-	if err != nil {
-		t.Fatalf("Failed to query audit events: %v", err)
+	// Query audit events deterministically once CAS listing indexes flush
+	var events []map[string]any
+	var queryErr error
+	require.Eventually(t, func() bool {
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", time.Second); flushErr != nil {
+			t.Logf("flush audit_event index (retrying): %v", flushErr)
+		}
+		if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("flush global audit_event queue (retrying): %v", flushErr)
+		}
+		events, queryErr = queryAuditEvents(jhc)
+		return queryErr == nil && len(events) >= 1
+	}, 5*time.Second, 20*time.Millisecond, "Expected at least 1 event for SCH-001")
+	if queryErr != nil {
+		t.Fatalf("Failed to query audit events: %v", queryErr)
 	}
 
 	// Should only find events for SCH-001
 	if len(events) == 0 {
-		t.Skipf("Expected at least 1 event for SCH-001, got 0 (audit events may not be visible under bundler)")
+		t.Fatalf("Expected at least 1 event for SCH-001, got 0")
 	}
 
 	if len(events) != 1 {
@@ -251,16 +265,16 @@ func TestAggregateJobStats_OnlyCountsCompletionEvents(t *testing.T) {
 	// SCH-001 should have 2 total runs (completed + failed, not started)
 	if stats, ok := statsByJob["SCH-001"]; ok {
 		if stats.TotalRuns != 2 {
-			t.Skipf("Expected SCH-001 to have 2 total runs, got %d (event visibility under bundler)", stats.TotalRuns)
+			t.Fatalf("Expected SCH-001 to have 2 total runs, got %d", stats.TotalRuns)
 		}
 		if stats.SuccessCount != 1 {
-			t.Skipf("Expected SCH-001 to have 1 success, got %d (event visibility under bundler)", stats.SuccessCount)
+			t.Fatalf("Expected SCH-001 to have 1 success, got %d", stats.SuccessCount)
 		}
 		if stats.FailCount != 1 {
-			t.Skipf("Expected SCH-001 to have 1 failure, got %d (event visibility under bundler)", stats.FailCount)
+			t.Fatalf("Expected SCH-001 to have 1 failure, got %d", stats.FailCount)
 		}
 	} else {
-		t.Skipf("Expected stats for SCH-001 (no stats under bundler)")
+		t.Fatalf("Expected stats for SCH-001")
 	}
 
 	// SCH-002 should have at least 1 total run and 1 success (both completed); in some envs query may return subset

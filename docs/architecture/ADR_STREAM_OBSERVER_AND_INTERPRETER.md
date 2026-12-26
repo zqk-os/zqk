@@ -17,7 +17,7 @@ An external observer that watches conversation and tool traffic through host hoo
 
 ### 1. Opt-In, Non-Blocking Stream Tee (`pkg/observer/stream_tee.go`)
 
-- **Default Off, Zero Overhead:** Stream observation is strictly opt-in (`stream_observer.enabled: false` by default, or explicit env/config opt-in). When disabled, hook handlers return immediately with zero allocations, zero channel sends, and zero disk I/O.
+- **Default Off, Zero Overhead:** Stream observation is strictly opt-in (`system.stream_observer: false` by default, or explicit env/config opt-in). When disabled, hook handlers return immediately with zero allocations, zero channel sends, and zero disk I/O.
 - **Bounded Non-Blocking Ring + Drop-Oldest Counter:** Hook invocations enqueue compact `StreamEvent` records (timestamp, host vendor, hook phase, command/tool name, sanitized args/error summary, exit/decision status) into a bounded in-memory ring buffer. If full or flush falls behind, the oldest queued entry is evicted and an atomic `dropped_oldest` counter is incremented so hook callers never block or fail the primary agent.
 - **Secret Redaction Before Persistence:** Every string field in `StreamEvent` is scrubbed before hitting the WAL using `pkg/security/secretpatterns` canonical token/key detectors alongside bearer, authorization header, webhook, and URL credential scrubbers.
 - **Restrictive Local Storage & Retention:** Persisted events are written under `.zqk/streams/observer/events.jsonl` with `0600` file permissions (`paths.FilePerm600`) and bounded retention (`max_events`, `max_age`), keeping sensitive traffic strictly local.

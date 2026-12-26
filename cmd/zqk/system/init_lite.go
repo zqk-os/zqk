@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/agentrules"
 	"github.com/zqk-os/zqk/pkg/brand"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -87,6 +87,7 @@ features:
 logging:
   profile: human
   level: info
+  error_log_output: combined
 `, cliCmd, cliCmd, cliCmd, config.SystemProfileLite, projectName, config.SystemProfileLite)
 }
 
@@ -143,7 +144,7 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 		return fmt.Errorf("failed updating .gitignore: %w", err)
 	}
 
-	res, err := bldr_cli_cmd_v1.GenerateRules(projectRoot, bldr_cli_cmd_v1.RulesGenerateOptions{
+	res, err := agentrules.GenerateRules(projectRoot, agentrules.RulesGenerateOptions{
 		Hosts: []string{"all"},
 		Force: force,
 	})

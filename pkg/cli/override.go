@@ -61,7 +61,7 @@ func EnforceOverrideFriction(
 	}
 
 	// 3. Non-TTY hard deny (agents / pipes).
-	stdinFd := int(os.Stdin.Fd()) //nolint:gosec
+	stdinFd := int(os.Stdin.Fd()) //nolint:gosec // G115: standard input file descriptor fits int for term.IsTerminal
 	if !term.IsTerminal(stdinFd) {
 		exe := brand.ExecutableName()
 		return fmt.Errorf("lifecycle --override is blocked without an interactive TTY; use %s object promote/demote. Automated callers must not bypass the state machine", exe)

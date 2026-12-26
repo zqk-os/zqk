@@ -7,6 +7,7 @@ package stampmemo
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -15,6 +16,29 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func assertEmptyLoadError(t *testing.T, val string, err, expectedErr error) {
+	t.Helper()
+	if !errors.Is(err, expectedErr) {
+		t.Fatalf("expected error %v, got %v", expectedErr, err)
+	}
+	if val != "" {
+		t.Fatalf("expected empty value on error, got %q", val)
+	}
+}
+
+func runConcurrentStampWorkers(workers int, labelPrefix string, fn func(workerID int)) {
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		workerID := w
+		goroutinelabels.NewGoroutine("test", fmt.Sprintf("%s-%d", labelPrefix, workerID)).StartSimple(func() {
+			defer wg.Done()
+			fn(workerID)
+		})
+	}
+	wg.Wait()
+}
 
 func TestTable_Load_ErrorPropagation(t *testing.T) {
 	var tab Table[string]
@@ -27,12 +51,7 @@ func TestTable_Load_ErrorPropagation(t *testing.T) {
 	}
 
 	val, err := tab.Load("key-err", 100, failingLoad)
-	if !errors.Is(err, expectedErr) {
-		t.Fatalf("expected error %v, got %v", expectedErr, err)
-	}
-	if val != "" {
-		t.Fatalf("expected empty value on error, got %q", val)
-	}
+	assertEmptyLoadError(t, val, err, expectedErr)
 	if loadCount != 1 {
 		t.Fatalf("expected loadCount=1, got %d", loadCount)
 	}
@@ -140,15 +159,23 @@ func TestTable_Peek_InFlightLockContention(t *testing.T) {
 
 	close(releaseInFlight)
 
-	// Allow time for goroutine to finish and verify Peek succeeds
+	// Wait deterministically for goroutine to finish and verify Peek succeeds.
 	var peeked string
 	var ok bool
-	for range 100 {
+	peekTick := time.NewTicker(time.Millisecond)
+	defer peekTick.Stop()
+	peekDeadline := time.NewTimer(2 * time.Second)
+	defer peekDeadline.Stop()
+	for {
 		peeked, ok = tab.Peek("blocking-key", 50)
 		if ok {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-peekTick.C:
+		case <-peekDeadline.C:
+			t.Fatalf("timed out waiting for peek after completion, got ok=%v peeked=%q", ok, peeked)
+		}
 	}
 	if !ok || peeked != "done" {
 		t.Fatalf("expected successful peek after completion, got ok=%v peeked=%q", ok, peeked)
@@ -169,8 +196,15 @@ func TestPaths_OfAll_EdgeCases(t *testing.T) {
 	if err := fileutil.WriteStandardFile(p1, []byte("data1")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
 	if err := fileutil.WriteStandardFile(p2, []byte("data2")); err != nil {
+		t.Fatal(err)
+	}
+	info1, err := os.Stat(p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := info1.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(p2, future, future); err != nil {
 		t.Fatal(err)
 	}
 
@@ -281,12 +315,7 @@ func TestView_Get_Error(t *testing.T) {
 
 	raw := []byte("raw data")
 	val, err := view.Get("k-err", raw, failingParse)
-	if !errors.Is(err, expectedErr) {
-		t.Fatalf("expected error %v, got %v", expectedErr, err)
-	}
-	if val != "" {
-		t.Fatalf("expected empty value on error, got %q", val)
-	}
+	assertEmptyLoadError(t, val, err, expectedErr)
 	if parseCount != 1 {
 		t.Fatalf("expected parseCount=1, got %d", parseCount)
 	}
@@ -419,95 +448,71 @@ func TestFingerprints_EdgeCases(t *testing.T) {
 
 func TestTable_ConcurrentAccess(t *testing.T) {
 	var tab Table[int]
-	var wg sync.WaitGroup
 	const workers = 16
 	const iterations = 50
 
-	for w := range workers {
-		wg.Add(1)
-		workerID := w
-		goroutinelabels.NewGoroutine("test", fmt.Sprintf("worker-%d", workerID)).StartSimple(func() {
-			defer wg.Done()
-			key := fmt.Sprintf("key-%d", workerID%4)
-			for i := range iterations {
-				stamp := Stamp(i + 1)
-				val, err := tab.Load(key, stamp, func() (int, error) {
-					return workerID*1000 + i, nil
-				})
-				if err != nil {
-					t.Errorf("worker %d load err: %v", workerID, err)
-					return
-				}
-				if val < 0 {
-					t.Errorf("invalid value %d", val)
-				}
-
-				peekVal, peekOk := tab.Peek(key, stamp)
-				if peekOk && peekVal < 0 {
-					t.Errorf("invalid peek value %d", peekVal)
-				}
-				if i%10 == 0 {
-					tab.Delete(key)
-				}
-				if i%25 == 0 {
-					tab.Reset()
-				}
+	runConcurrentStampWorkers(workers, "worker", func(workerID int) {
+		key := fmt.Sprintf("key-%d", workerID%4)
+		for i := range iterations {
+			stamp := Stamp(i + 1)
+			val, err := tab.Load(key, stamp, func() (int, error) {
+				return workerID*1000 + i, nil
+			})
+			if err != nil {
+				t.Errorf("worker %d load err: %v", workerID, err)
+				return
 			}
-		})
-	}
+			if val < 0 {
+				t.Errorf("invalid value %d", val)
+			}
 
-	wg.Wait()
+			peekVal, peekOk := tab.Peek(key, stamp)
+			if peekOk && peekVal < 0 {
+				t.Errorf("invalid peek value %d", peekVal)
+			}
+			if i%10 == 0 {
+				tab.Delete(key)
+			}
+			if i%25 == 0 {
+				tab.Reset()
+			}
+		}
+	})
 }
 
 func TestFingerprints_ConcurrentAccess(t *testing.T) {
 	var fp Fingerprints
-	var wg sync.WaitGroup
 	const workers = 16
 	const iterations = 50
 
-	for w := range workers {
-		wg.Add(1)
-		workerID := w
-		goroutinelabels.NewGoroutine("test", fmt.Sprintf("fp-worker-%d", workerID)).StartSimple(func() {
-			defer wg.Done()
-			key := fmt.Sprintf("fp-key-%d", workerID)
-			for i := range iterations {
-				hash := fmt.Sprintf("hash-%d-%d", workerID, i)
-				fp.Remember(key, hash)
-				if !fp.Unchanged(key, hash) {
-					t.Errorf("worker %d expected key %s to have hash %s", workerID, key, hash)
-				}
+	runConcurrentStampWorkers(workers, "fp-worker", func(workerID int) {
+		key := fmt.Sprintf("fp-key-%d", workerID)
+		for i := range iterations {
+			hash := fmt.Sprintf("hash-%d-%d", workerID, i)
+			fp.Remember(key, hash)
+			if !fp.Unchanged(key, hash) {
+				t.Errorf("worker %d expected key %s to have hash %s", workerID, key, hash)
 			}
-		})
-	}
-
-	wg.Wait()
+		}
+	})
 }
 
 func TestView_ConcurrentAccess(t *testing.T) {
 	var v View[string]
-	var wg sync.WaitGroup
 	const workers = 16
 	const iterations = 50
 
-	for w := range workers {
-		wg.Add(1)
-		workerID := w
-		goroutinelabels.NewGoroutine("test", fmt.Sprintf("view-worker-%d", workerID)).StartSimple(func() {
-			defer wg.Done()
-			key := fmt.Sprintf("view-key-%d", workerID%4)
-			raw := []byte(fmt.Sprintf("raw-%d", workerID))
-			for range iterations {
-				val, err := v.Get(key, raw, func(b []byte) (string, error) {
-					return string(b), nil
-				})
-				if err != nil || val != string(raw) {
-					t.Errorf("view get failed: val=%q err=%v", val, err)
-					return
-				}
+	runConcurrentStampWorkers(workers, "view-worker", func(workerID int) {
+		key := fmt.Sprintf("view-key-%d", workerID%4)
+		raw := []byte(fmt.Sprintf("raw-%d", workerID))
+		for range iterations {
+			val, err := v.Get(key, raw, func(b []byte) (string, error) {
+				return string(b), nil
+			})
+			if err != nil || val != string(raw) {
+				t.Errorf("view get failed: val=%q err=%v", val, err)
+				return
 			}
-		})
-	}
-
-	wg.Wait()
+		}
+	})
 }

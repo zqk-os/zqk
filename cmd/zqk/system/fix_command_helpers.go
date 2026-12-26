@@ -51,7 +51,7 @@ func parseQueryHintToMap(queryHint string) map[string]any {
 func buildQueryHintFromMap(queryHints map[string]any) string {
 	var parts []string
 
-	if category, ok := queryHints[objects.FieldKeyCategory].(string); ok && category != emptyValue {
+	if category := objects.GetString(queryHints, objects.FieldKeyCategory); category != emptyValue {
 		parts = append(parts, "category="+category)
 	}
 	if tags, ok := queryHints[objects.FieldKeyTags]; ok {
@@ -71,10 +71,10 @@ func buildQueryHintFromMap(queryHints map[string]any) string {
 			}
 		}
 	}
-	if status, ok := queryHints[objects.FieldKeyStatus].(string); ok && status != emptyValue {
+	if status := objects.GetString(queryHints, objects.FieldKeyStatus); status != emptyValue {
 		parts = append(parts, "status="+status)
 	}
-	if titlePattern, ok := queryHints["title_pattern"].(string); ok && titlePattern != emptyValue {
+	if titlePattern := objects.GetString(queryHints, "title_pattern"); titlePattern != emptyValue {
 		parts = append(parts, "title_pattern="+titlePattern)
 	}
 

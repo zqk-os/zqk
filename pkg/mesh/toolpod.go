@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -72,8 +74,12 @@ func (c *HTTPToolPodCoordinator) DispatchFFmpegJob(ctx context.Context, endpoint
 		return fmt.Errorf("failed to dispatch job: %w", err)
 	}
 	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxToolPodDrainBytes))
-		_ = resp.Body.Close()
+		if _, drainErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxToolPodDrainBytes)); drainErr != nil {
+			logging.LogSwallowedError(drainErr)
+		}
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	if resp.StatusCode != http.StatusAccepted {

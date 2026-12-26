@@ -45,15 +45,14 @@ func runPromote(cmd *cobra.Command, args []string) error {
 // When --to <status> is specified, it advances across valid intermediate hops until reaching target status.
 // Shared by `object promote` and `object draft promote`.
 func promoteObjectIDs(cmd *cobra.Command, proc *cli.Processor, args []string) error {
-	toStatus, _ := cmd.Flags().GetString("to")
-	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
+	toStatus := strings.TrimSpace(strings.ToLower(wave2OptionalStringFlag(cmd, "to")))
 
 	sortedArgs, err := preparePromoteTargetObjectIDs(cmd, proc, args)
 	if err != nil {
 		return formatAbortedTransitionTimeoutError(cmd, proc, args, "promotion", toStatus, err)
 	}
 	args = sortedArgs
-	if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
+	if wave2OptionalBoolFlag(cmd, "dry-run") {
 		return runPromoteDryRun(cmd, proc, args, toStatus)
 	}
 	if toStatus == "" {
@@ -81,148 +80,188 @@ func promoteObjectIDs(cmd *cobra.Command, proc *cli.Processor, args []string) er
 }
 
 func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
-	ctx := tc.ctx
-	secCtx := tc.secCtx
-	lifecycleLoader := tc.env.lifecycleLoader
-	gv := tc.env.validator
-	flushTracker := tc.flushTracker
-
-	id := target.id
-	current := target.current
-	kind := target.kind
-	currentStatus := target.currentStatus
-	lifecycle := target.lifecycle
-	statuses := target.statuses
-	sortedStatuses := target.sortedStatuses
-	currentIdx := target.currentIdx
-
-	if currentIdx == -1 {
-		// Kernel repair: illegal/undefined status (e.g. legacy "proposed") cannot walk
-		// the graph. Recover onto an initial lifecycle status when validation allows.
-		var recoverOrder []string
-		for _, st := range lifecycle.Statuses {
-			if st.Origin || st.Preliminary {
-				recoverOrder = append(recoverOrder, st.Value)
-			}
-		}
-		if len(recoverOrder) == 0 && len(sortedStatuses) > 0 {
-			recoverOrder = append(recoverOrder, sortedStatuses[0].value)
-		}
-		recovered := ""
-		var recoverRejects []string
-		for _, candidate := range recoverOrder {
-			candidateObj := make(map[string]any)
-			for k, v := range current {
-				candidateObj[k] = v
-			}
-			koi.SetStatus(candidateObj, candidate)
-			if _, ok := candidateObj[objects.FieldKeyCreatedAt]; !ok || candidateObj[objects.FieldKeyCreatedAt] == nil || candidateObj[objects.FieldKeyCreatedAt] == "" {
-				now := zqktime.NowRFC3339UTC()
-				actor := objects.DefaultSystemAccountID
-				if secCtx != nil && secCtx.AccountID != "" {
-					actor = pkgctx.ActorIDForAttribution(secCtx.AccountID)
-				}
-				candidateObj[objects.FieldKeyCreatedAt] = now
-				if _, ok := candidateObj[objects.FieldKeyCreatedBy]; !ok || candidateObj[objects.FieldKeyCreatedBy] == nil || candidateObj[objects.FieldKeyCreatedBy] == "" {
-					candidateObj[objects.FieldKeyCreatedBy] = actor
-				}
-				if _, ok := candidateObj[objects.FieldKeyUpdatedAt]; !ok || candidateObj[objects.FieldKeyUpdatedAt] == nil || candidateObj[objects.FieldKeyUpdatedAt] == "" {
-					candidateObj[objects.FieldKeyUpdatedAt] = now
-				}
-				if _, ok := candidateObj[objects.FieldKeyUpdatedBy]; !ok || candidateObj[objects.FieldKeyUpdatedBy] == nil || candidateObj[objects.FieldKeyUpdatedBy] == "" {
-					candidateObj[objects.FieldKeyUpdatedBy] = actor
-				}
-			}
-			// Validate as if already at candidate (no edge from the illegal status).
-			valOptions := &validation.ValidationOptions{
-				CurrentState:          candidate,
-				ValidateLifecycle:     true,
-				ValidateSemanticTypes: true,
-			}
-			valOptions.ObjectLookup = func(targetID string) (map[string]any, error) {
-				return proc.Storage().Read(ctx, secCtx, targetID)
-			}
-			valOptions.ObjectStatusLookup = func(targetID string) (string, error) {
-				obj, err := valOptions.ObjectLookup(targetID)
-				if err != nil {
-					return "", err
-				}
-				return koi.Status(obj), nil
-			}
-			valOptions.DependentsLookup = func(targetID string) []string {
-				return storage.DependentsForID(ctx, proc.Storage(), targetID)
-			}
-			valResult, valErr := gv.Validate(ctx, candidateObj, kind, valOptions)
-			if valErr == nil && valResult != nil && valResult.IsValid {
-				blockingConfig := storage.GetGlobalBlockingCheckConfig()
-				blockingErrors := blockingConfig.GetBlockingValidationErrors(valResult.Errors, kind, "")
-				if len(blockingErrors) == 0 {
-					recovered = candidate
-					break
-				}
-				recoverRejects = append(recoverRejects, fmt.Sprintf("%s: %s", candidate, formatValidationErrorList(blockingErrors)))
-				continue
-			}
-			recoverRejects = append(recoverRejects, fmt.Sprintf("%s: %s", candidate, formatCandidateValidationFailure(valErr, valResult)))
-		}
-		if recovered == "" {
-			return fmt.Errorf("%s (%s): current status '%s' is not defined in the lifecycle; recovery to initial failed (%s)",
-				id, kind, currentStatus, strings.Join(recoverRejects, "; "))
-		}
-		updateMap := map[string]any{objects.FieldKeyStatus: recovered}
-		// Skip transition validation: source status is not in the lifecycle graph.
-		promoteCtx := pkgctx.WithLifecycleBreakGlass(
-			pkgctx.WithCacheUpdate(ctx, id, kind, ""),
-			"promote recover undefined status to lifecycle initial",
-		)
-		promoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(promoteCtx))
-		if err := proc.Storage().Update(promoteCtx, secCtx, id, updateMap); err != nil {
-			return fmt.Errorf("%s: failed to recover status '%s' → '%s': %v", id, currentStatus, recovered, err)
-		}
-		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Recovered %s from undefined '%s' to initial '%s'\n",
-			color.CyanString(id), color.YellowString(currentStatus), color.GreenString(recovered))
-		flushTracker.add(kind)
-		return nil
+	if target.currentIdx == -1 {
+		return recoverUndefinedPromoteStatus(cmd, proc, tc, target)
 	}
 
-	// Prefer lifecycle transition-graph neighbors (one hop), not "any higher percent".
-	// Percent-only probing can jump priority_plan active→complete when mid-lifecycle
-	// statuses share "calculated" (75).
-	neighborSet := promoteTransitionTargets(lifecycle, currentStatus)
-	currentPercent := objects.LifecycleProgressPercent(currentStatus, lifecycle.PercentComplete)
+	toStatus := strings.TrimSpace(strings.ToLower(wave2OptionalStringFlag(cmd, "to")))
+	explicitArchiveTarget := toStatus == objects.ObjectStatusArchived
+
+	probeOrder, diag, err := buildPromoteProbeOrder(target, toStatus, explicitArchiveTarget)
+	if err != nil {
+		return err
+	}
+
+	probe := probeNextPromoteStatus(tc, proc, target, probeOrder, explicitArchiveTarget, &diag)
+	if probe.bestStatus == target.currentStatus {
+		if toStatus != "" {
+			if path, remaining := probeRemainingPathBlockers(tc, proc, target, toStatus, probe.rejectionByStatus); len(remaining) > 0 {
+				diag.TargetStatus = toStatus
+				diag.TargetPath = path
+				diag.RemainingPathFailures = remaining
+			}
+		}
+		return fmt.Errorf("%s", formatStuckPromote(target.id, diag, probe.rejectedOrder, probe.rejectionByStatus))
+	}
+	bestStatus := probe.bestStatus
+
+	// Complete hop invokes AuditorGate.VerifyComplete for execution work units
+	if (target.kind == objects.KindBacklogItem || target.kind == objects.KindAgentTask) && objects.GetGlobalStatusChecker().IsWorkDone(target.kind, bestStatus) {
+		gate := qa.NewAuditorGateForProject(proc.Storage(), proc.ProjectRoot())
+		if err := gate.VerifyComplete(tc.ctx, target.id); err != nil {
+			return fmt.Errorf("%s", formatCompleteGateFailure(target.id, target.id+" complete hop", err))
+		}
+	}
+
+	promoteCtx := pkgctx.WithCacheUpdate(tc.ctx, target.id, target.kind, "")
+	promoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(promoteCtx))
+
+	if bestStatus == objects.ObjectStatusArchived {
+		return applyArchivePromoteHop(cmd, proc, tc, target, promoteCtx, bestStatus)
+	}
+	return applyStandardPromoteHop(cmd, proc, tc, target, promoteCtx, bestStatus)
+}
+
+func stampProvisionalMembraneTimestamps(candidateObj map[string]any, secCtx *pkgctx.SecurityContext) {
+	if _, ok := candidateObj[objects.FieldKeyCreatedAt]; ok && candidateObj[objects.FieldKeyCreatedAt] != nil && candidateObj[objects.FieldKeyCreatedAt] != "" {
+		return
+	}
+	now := zqktime.NowRFC3339UTC()
+	actor := objects.DefaultSystemAccountID
+	if secCtx != nil && secCtx.AccountID != "" {
+		actor = pkgctx.ActorIDForAttribution(secCtx.AccountID)
+	}
+	candidateObj[objects.FieldKeyCreatedAt] = now
+	if _, ok := candidateObj[objects.FieldKeyCreatedBy]; !ok || candidateObj[objects.FieldKeyCreatedBy] == nil || candidateObj[objects.FieldKeyCreatedBy] == "" {
+		candidateObj[objects.FieldKeyCreatedBy] = actor
+	}
+	if _, ok := candidateObj[objects.FieldKeyUpdatedAt]; !ok || candidateObj[objects.FieldKeyUpdatedAt] == nil || candidateObj[objects.FieldKeyUpdatedAt] == "" {
+		candidateObj[objects.FieldKeyUpdatedAt] = now
+	}
+	if _, ok := candidateObj[objects.FieldKeyUpdatedBy]; !ok || candidateObj[objects.FieldKeyUpdatedBy] == nil || candidateObj[objects.FieldKeyUpdatedBy] == "" {
+		candidateObj[objects.FieldKeyUpdatedBy] = actor
+	}
+}
+
+func newPromoteValidationOptions(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot string,
+	currentState string,
+) *validation.ValidationOptions {
+	valOptions := &validation.ValidationOptions{
+		CurrentState:          currentState,
+		ValidateLifecycle:     true,
+		ValidateSemanticTypes: true,
+		ProjectRoot:           projectRoot,
+	}
+	valOptions.ObjectLookup = func(targetID string) (map[string]any, error) {
+		return sp.Read(ctx, secCtx, targetID)
+	}
+	valOptions.ObjectStatusLookup = func(targetID string) (string, error) {
+		obj, err := valOptions.ObjectLookup(targetID)
+		if err != nil {
+			return "", err
+		}
+		return koi.Status(obj), nil
+	}
+	valOptions.DependentsLookup = func(targetID string) []string {
+		return storage.DependentsForID(ctx, sp, targetID)
+	}
+	if projectRoot != "" {
+		valOptions.IsDraftPlaneOnly = func(targetID string) bool {
+			return storage.IsDraftPlaneOnly(projectRoot, "", targetID)
+		}
+	}
+	return valOptions
+}
+
+func recoverUndefinedPromoteStatus(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
+	// Kernel repair: illegal/undefined status (e.g. legacy "proposed") cannot walk
+	// the graph. Recover onto an initial lifecycle status when validation allows.
+	var recoverOrder []string
+	for _, st := range target.lifecycle.Statuses {
+		if st.Origin || st.Preliminary {
+			recoverOrder = append(recoverOrder, st.Value)
+		}
+	}
+	if len(recoverOrder) == 0 && len(target.sortedStatuses) > 0 {
+		recoverOrder = append(recoverOrder, target.sortedStatuses[0].value)
+	}
+
+	recovered := ""
+	var recoverRejects []string
+	for _, candidate := range recoverOrder {
+		candidateObj := make(map[string]any, len(target.current))
+		for k, v := range target.current {
+			candidateObj[k] = v
+		}
+		koi.SetStatus(candidateObj, candidate)
+		stampProvisionalMembraneTimestamps(candidateObj, tc.secCtx)
+
+		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), candidate)
+		valResult, valErr := tc.env.validator.Validate(tc.ctx, candidateObj, target.kind, valOptions)
+		if valErr == nil && valResult != nil && valResult.IsValid {
+			blockingConfig := storage.GetGlobalBlockingCheckConfig()
+			blockingErrors := blockingConfig.GetBlockingValidationErrors(valResult.Errors, target.kind, "")
+			if len(blockingErrors) == 0 {
+				recovered = candidate
+				break
+			}
+			recoverRejects = append(recoverRejects, fmt.Sprintf("%s: %s", candidate, formatValidationErrorList(blockingErrors)))
+			continue
+		}
+		recoverRejects = append(recoverRejects, fmt.Sprintf("%s: %s", candidate, formatCandidateValidationFailure(valErr, valResult)))
+	}
+	if recovered == "" {
+		return fmt.Errorf("%s (%s): current status '%s' is not defined in the lifecycle; recovery to initial failed (%s)",
+			target.id, target.kind, target.currentStatus, strings.Join(recoverRejects, "; "))
+	}
+
+	updateMap := map[string]any{objects.FieldKeyStatus: recovered}
+	promoteCtx := pkgctx.WithLifecycleBreakGlass(
+		pkgctx.WithCacheUpdate(tc.ctx, target.id, target.kind, ""),
+		"promote recover undefined status to lifecycle initial",
+	)
+	promoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(promoteCtx))
+	if err := proc.Storage().Update(promoteCtx, tc.secCtx, target.id, updateMap); err != nil {
+		return fmt.Errorf("%s: failed to recover status '%s' → '%s': %v", target.id, target.currentStatus, recovered, err)
+	}
+	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Recovered %s from undefined '%s' to initial '%s'\n",
+		color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(recovered))
+	tc.flushTracker.add(target.kind)
+	return nil
+}
+
+func buildPromoteProbeOrder(target *loadedLifecycleTarget, toStatus string, explicitArchiveTarget bool) ([]string, promoteStuckDiag, error) {
+	neighborSet := promoteTransitionTargets(target.lifecycle, target.currentStatus)
+	currentPercent := objects.LifecycleProgressPercent(target.currentStatus, target.lifecycle.PercentComplete)
 	diag := promoteStuckDiag{
-		Kind:                   kind,
-		CurrentStatus:          currentStatus,
+		Kind:                   target.kind,
+		CurrentStatus:          target.currentStatus,
 		CurrentPercent:         currentPercent,
-		MissingPercentDefaults: len(lifecycle.PercentComplete.DefaultByStatus) == 0,
+		MissingPercentDefaults: len(target.lifecycle.PercentComplete.DefaultByStatus) == 0,
 	}
-	for _, swp := range sortedStatuses {
+	for _, swp := range target.sortedStatuses {
 		if _, ok := neighborSet[swp.value]; ok {
 			diag.GraphNeighbors = append(diag.GraphNeighbors, swp.value)
 		}
 	}
-	toStatus, _ := cmd.Flags().GetString("to")
-	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
-	explicitArchiveTarget := toStatus == objects.ObjectStatusArchived
 
 	var probeOrder []string
 	if len(neighborSet) > 0 {
 		diag.UsedTransitionGraph = true
-		for _, swp := range sortedStatuses {
+		for _, swp := range target.sortedStatuses {
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
-			// Bare `zqk object promote` (without explicit `--to archived`) MUST NEVER auto-hop
-			// into `archived`. Only allow complete→archived when caller explicitly passes `--to archived`.
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), swp.value)
-			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(lifecycle, swp.value)) && !archiveHop {
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(target.currentStatus, lifecycleStatusByValue(target.lifecycle, target.currentStatus), swp.value)
+			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
 			}
-			// Promote is forward-only: skip lateral/recovery edges (e.g. * → draft)
-			// whose percent_complete is not greater than the current status.
-			// complete→archived is equal-percent by design; allow that hop only with explicit `--to archived`.
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedByPercent = append(diag.SkippedByPercent, fmt.Sprintf(
 					"%s (percent_complete %.0f <= current %.0f)", swp.value, swp.percent, currentPercent))
 				continue
@@ -230,28 +269,26 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			probeOrder = append(probeOrder, swp.value)
 		}
 	} else {
-		// No declared edges: fall back to forward percent order (legacy).
-		for i := currentIdx + 1; i < len(statuses); i++ {
-			cand := statuses[i]
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), cand)
-			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(lifecycle, cand)) && !archiveHop {
+		for i := target.currentIdx + 1; i < len(target.statuses); i++ {
+			cand := target.statuses[i]
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(target.currentStatus, lifecycleStatusByValue(target.lifecycle, target.currentStatus), cand)
+			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(target.lifecycle, cand)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, cand)
 				continue
 			}
 			probeOrder = append(probeOrder, cand)
 		}
 	}
-	// Do not skip planned→in_progress (or proposed→active) to complete just
-	// because the nearer hop failed validation.
-	probeOrder = promoteForwardProbeOrder(currentStatus, probeOrder)
+
+	probeOrder = promoteForwardProbeOrder(target.currentStatus, probeOrder)
 	if toStatus != "" {
-		if err := checkPromoteExplicitTargetDirection(id, kind, lifecycle, currentStatus, currentPercent, toStatus); err != nil {
-			return err
+		if err := checkPromoteExplicitTargetDirection(target.id, target.kind, target.lifecycle, target.currentStatus, currentPercent, toStatus); err != nil {
+			return nil, diag, err
 		}
-		targetPercent := objects.LifecycleProgressPercent(toStatus, lifecycle.PercentComplete)
+		targetPercent := objects.LifecycleProgressPercent(toStatus, target.lifecycle.PercentComplete)
 		var filtered []string
 		for _, cand := range probeOrder {
-			candPercent := objects.LifecycleProgressPercent(cand, lifecycle.PercentComplete)
+			candPercent := objects.LifecycleProgressPercent(cand, target.lifecycle.PercentComplete)
 			if candPercent <= targetPercent || strings.EqualFold(cand, toStatus) {
 				filtered = append(filtered, cand)
 			}
@@ -259,79 +296,43 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		probeOrder = filtered
 	}
 	diag.ProbeOrder = append([]string(nil), probeOrder...)
+	return probeOrder, diag, nil
+}
 
-	// Find next valid status (one hop). Keep rejection reasons so a stuck
-	// promote reports *why* candidates failed.
-	probe := newCandidateProbeState(currentStatus)
+func probeNextPromoteStatus(
+	tc *transitionContext,
+	proc *cli.Processor,
+	target *loadedLifecycleTarget,
+	probeOrder []string,
+	explicitArchiveTarget bool,
+	diag *promoteStuckDiag,
+) *candidateProbeState {
+	probe := newCandidateProbeState(target.currentStatus)
 	for _, candidate := range probeOrder {
-		if candidate == currentStatus {
+		if candidate == target.currentStatus {
 			continue
 		}
-		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), candidate)
-		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(lifecycle, candidate)) && !archiveHop {
+		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(target.currentStatus, lifecycleStatusByValue(target.lifecycle, target.currentStatus), candidate)
+		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(target.lifecycle, candidate)) && !archiveHop {
 			diag.SkippedNonProgress = append(diag.SkippedNonProgress, candidate)
 			continue
 		}
 
-		// Create a copy of the object and set the candidate status
-		candidateObj := make(map[string]any)
-		for k, v := range current {
+		candidateObj := make(map[string]any, len(target.current))
+		for k, v := range target.current {
 			candidateObj[k] = v
 		}
 		koi.SetStatus(candidateObj, candidate)
-		// Apply YAML side_effects.clear before composed_integrity (e.g. drop
-		// active_order on priority_plan → complete). Probe used to copy status
-		// only, so promote active→complete failed while active_order was set.
-		for _, field := range objects.TransitionClearFields(lifecycle, currentStatus, candidate) {
+		for _, field := range objects.TransitionClearFields(target.lifecycle, target.currentStatus, candidate) {
 			delete(candidateObj, field)
 		}
-		// If candidate is crossing out of draft plane (or current lacked membrane timestamps),
-		// supply provisional timestamps and actor identity so validation does not reject
-		// an object for fields that will be stamped upon crossing the CAS membrane.
-		if _, ok := candidateObj[objects.FieldKeyCreatedAt]; !ok || candidateObj[objects.FieldKeyCreatedAt] == nil || candidateObj[objects.FieldKeyCreatedAt] == "" {
-			now := zqktime.NowRFC3339UTC()
-			actor := objects.DefaultSystemAccountID
-			if secCtx != nil && secCtx.AccountID != "" {
-				actor = pkgctx.ActorIDForAttribution(secCtx.AccountID)
-			}
-			candidateObj[objects.FieldKeyCreatedAt] = now
-			if _, ok := candidateObj[objects.FieldKeyCreatedBy]; !ok || candidateObj[objects.FieldKeyCreatedBy] == nil || candidateObj[objects.FieldKeyCreatedBy] == "" {
-				candidateObj[objects.FieldKeyCreatedBy] = actor
-			}
-			if _, ok := candidateObj[objects.FieldKeyUpdatedAt]; !ok || candidateObj[objects.FieldKeyUpdatedAt] == nil || candidateObj[objects.FieldKeyUpdatedAt] == "" {
-				candidateObj[objects.FieldKeyUpdatedAt] = now
-			}
-			if _, ok := candidateObj[objects.FieldKeyUpdatedBy]; !ok || candidateObj[objects.FieldKeyUpdatedBy] == nil || candidateObj[objects.FieldKeyUpdatedBy] == "" {
-				candidateObj[objects.FieldKeyUpdatedBy] = actor
-			}
-		}
+		stampProvisionalMembraneTimestamps(candidateObj, tc.secCtx)
 
-		// Set up validation options
-		valOptions := &validation.ValidationOptions{
-			CurrentState:          currentStatus,
-			ValidateLifecycle:     true,
-			ValidateSemanticTypes: true,
-		}
-		valOptions.ObjectLookup = func(targetID string) (map[string]any, error) {
-			return proc.Storage().Read(ctx, secCtx, targetID)
-		}
-		valOptions.ObjectStatusLookup = func(targetID string) (string, error) {
-			obj, err := valOptions.ObjectLookup(targetID)
-			if err != nil {
-				return "", err
-			}
-			return koi.Status(obj), nil
-		}
-		valOptions.DependentsLookup = func(targetID string) []string {
-			return storage.DependentsForID(ctx, proc.Storage(), targetID)
-		}
-
-		// Validate in-memory
-		valResult, valErr := gv.Validate(ctx, candidateObj, kind, valOptions)
+		valOptions := newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), target.currentStatus)
+		valResult, valErr := tc.env.validator.Validate(tc.ctx, candidateObj, target.kind, valOptions)
 		if valErr == nil && valResult != nil && valResult.IsValid {
-			// We must also check blocking errors per validation tier
 			blockingConfig := storage.GetGlobalBlockingCheckConfig()
-			blockingErrors := blockingConfig.GetBlockingValidationErrors(valResult.Errors, kind, "")
+			blockingErrors := blockingConfig.GetBlockingValidationErrors(valResult.Errors, target.kind, "")
 			if len(blockingErrors) == 0 {
 				probe.bestStatus = candidate
 				break
@@ -341,97 +342,83 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		}
 		probe.recordRejection(candidate, formatCandidateValidationFailure(valErr, valResult))
 	}
+	return probe
+}
 
-	if probe.bestStatus == currentStatus {
-		msg := formatStuckPromote(id, diag, probe.rejectedOrder, probe.rejectionByStatus)
-		return fmt.Errorf("%s", msg)
+func applyArchivePromoteHop(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	tc *transitionContext,
+	target *loadedLifecycleTarget,
+	promoteCtx context.Context,
+	bestStatus string,
+) error {
+	dependents := func(seed string) []string {
+		return storage.DependentsForID(promoteCtx, proc.Storage(), seed)
 	}
-	bestStatus := probe.bestStatus
-
-	// Complete hop invokes AuditorGate.VerifyComplete for execution work units
-	if (kind == objects.KindBacklogItem || kind == objects.KindAgentTask) && objects.GetGlobalStatusChecker().IsWorkDone(kind, bestStatus) {
-		gate := qa.NewAuditorGateForProject(proc.Storage(), proc.ProjectRoot())
-		if err := gate.VerifyComplete(ctx, id); err != nil {
-			return fmt.Errorf("%s", formatCompleteGateFailure(id, id+" complete hop", err))
-		}
+	hop, hopErr := zqklifecycle.PlanStageMembraneHop(promoteCtx, tc.secCtx, proc.Storage(), tc.env.lifecycleLoader, dependents, []string{target.id}, bestStatus)
+	if hopErr != nil {
+		return fmt.Errorf("%s: failed to plan archive promote: %v", target.id, hopErr)
 	}
-
-	finalStatus := bestStatus
-	promoteCtx := pkgctx.WithCacheUpdate(ctx, id, kind, "")
-	promoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(promoteCtx))
-
-	// Archive is a promote hop that owns the prune/cluster membrane burrito
-	// (children ride the parent; any member failure fails the hop).
-	// TRACK: retention plan-promote archive; stage_membrane prune fail-closed.
-	if bestStatus == objects.ObjectStatusArchived {
-		dependents := func(seed string) []string {
-			return storage.DependentsForID(promoteCtx, proc.Storage(), seed)
-		}
-		hop, hopErr := zqklifecycle.PlanStageMembraneHop(promoteCtx, secCtx, proc.Storage(), lifecycleLoader, dependents, []string{id}, bestStatus)
-		if hopErr != nil {
-			return fmt.Errorf("%s: failed to plan archive promote: %v", id, hopErr)
-		}
-		if err := zqklifecycle.ApplyStageMembraneHop(promoteCtx, secCtx, proc.Storage(), dependents, hop); err != nil {
-			for _, m := range hop.Members {
-				flushTracker.add(m.Kind)
-			}
-			if isTransitionTimeoutOrCancel(promoteCtx, err) || len(hop.ClusterIDs()) > 1 {
-				states := formatFinalTransitionStates(promoteCtx, secCtx, proc, hop.ClusterIDs(), bestStatus)
-				return fmt.Errorf("%s: failed to apply archive promote burrito: %w\n%s", id, err, states)
-			}
-			return fmt.Errorf("%s: failed to apply archive promote burrito: %w", id, err)
-		}
+	if err := zqklifecycle.ApplyStageMembraneHop(promoteCtx, tc.secCtx, proc.Storage(), dependents, hop); err != nil {
 		for _, m := range hop.Members {
-			flushTracker.add(m.Kind)
+			tc.flushTracker.add(m.Kind)
 		}
-		applied := hop.AppliedMembers()
-		cascaded := len(applied) - 1
-		if cascaded < 0 {
-			cascaded = 0
+		if isTransitionTimeoutOrCancel(promoteCtx, err) || len(hop.ClusterIDs()) > 1 {
+			states := formatFinalTransitionStates(promoteCtx, tc.secCtx, proc, hop.ClusterIDs(), bestStatus)
+			return fmt.Errorf("%s: failed to apply archive promote burrito: %w\n%s", target.id, err, states)
 		}
-		if cascaded > 0 {
-			fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (cascade archived %d descendant(s), %d total: %s)\n",
-				color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus),
-				cascaded, len(applied), hop.FormatBlastRadiusSummary())
-		} else {
-			fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
-				color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus), len(applied))
-		}
-		if hook, ok := promoteCueHooks[kind]; ok {
-			if cue := hook(ctx, proc.Storage(), secCtx, id, current, finalStatus); cue != "" {
-				fmt.Fprintln(promoteProgressWriter(cmd), cue)
-			}
-		}
-		return nil
+		return fmt.Errorf("%s: failed to apply archive promote burrito: %w", target.id, err)
 	}
+	for _, m := range hop.Members {
+		tc.flushTracker.add(m.Kind)
+	}
+	applied := hop.AppliedMembers()
+	cascaded := len(applied) - 1
+	if cascaded < 0 {
+		cascaded = 0
+	}
+	if cascaded > 0 {
+		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (cascade archived %d descendant(s), %d total: %s)\n",
+			color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(bestStatus),
+			cascaded, len(applied), hop.FormatBlastRadiusSummary())
+	} else {
+		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
+			color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(bestStatus), len(applied))
+	}
+	emitPromoteCue(cmd, tc.ctx, proc.Storage(), tc.secCtx, target.kind, target.id, target.current, bestStatus)
+	return nil
+}
 
-	// Setup update map with the new status plus lifecycle clear side_effects.
-	updateMap := map[string]any{
-		objects.FieldKeyStatus: bestStatus,
-	}
-	for _, field := range objects.TransitionClearFields(lifecycle, currentStatus, bestStatus) {
+func applyStandardPromoteHop(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	tc *transitionContext,
+	target *loadedLifecycleTarget,
+	promoteCtx context.Context,
+	bestStatus string,
+) error {
+	updateMap := map[string]any{objects.FieldKeyStatus: bestStatus}
+	for _, field := range objects.TransitionClearFields(target.lifecycle, target.currentStatus, bestStatus) {
 		updateMap[field] = storage.FieldUnset
 	}
 
-	// Persist the promotion
-	err := proc.Storage().Update(promoteCtx, secCtx, id, updateMap)
-	if err != nil {
+	if err := proc.Storage().Update(promoteCtx, tc.secCtx, target.id, updateMap); err != nil {
 		if isTransitionTimeoutOrCancel(promoteCtx, err) {
-			_, persistedStatus := readBackTransitionFinalStatus(promoteCtx, secCtx, proc, id)
+			_, persistedStatus := readBackTransitionFinalStatus(promoteCtx, tc.secCtx, proc, target.id)
 			return fmt.Errorf("%s: failed to apply promotion to '%s' (final persisted status: '%s'): %w",
-				id, bestStatus, persistedStatus, err)
+				target.id, bestStatus, persistedStatus, err)
 		}
-		return fmt.Errorf("%s: failed to apply promotion to '%s': %v", id, bestStatus, err)
+		return fmt.Errorf("%s: failed to apply promotion to '%s': %v", target.id, bestStatus, err)
 	}
 
-	// Read back final object status in case lifecycle hooks (e.g. execution lock) advanced it.
-	// Use a cancel-immune readback context if promoteCtx expired immediately after Update committed.
+	finalStatus := bestStatus
 	readBackCtx := promoteCtx
 	var cancelReadBack context.CancelFunc
 	if readBackCtx.Err() != nil {
 		readBackCtx, cancelReadBack = context.WithTimeout(context.WithoutCancel(promoteCtx), 2*time.Second)
 	}
-	if updatedObj, readErr := proc.Storage().Read(readBackCtx, secCtx, id); readErr == nil && updatedObj != nil {
+	if updatedObj, readErr := proc.Storage().Read(readBackCtx, tc.secCtx, target.id); readErr == nil && updatedObj != nil {
 		if st := koi.Status(updatedObj); st != "" {
 			finalStatus = st
 		}
@@ -439,21 +426,35 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 	if cancelReadBack != nil {
 		cancelReadBack()
 	}
-	if err := validatePromoteReadbackStatus(id, currentStatus, bestStatus, finalStatus); err != nil {
+	if err := validatePromoteReadbackStatus(target.id, target.currentStatus, bestStatus, finalStatus); err != nil {
 		return err
 	}
-	// Sweep / unlink any preliminary draft file now that the object is promoted across the CAS membrane.
-	if isPrelim, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(kind, finalStatus); !isPrelim || storage.CasBackedObjectID(proc.ProjectRoot(), kind, id) {
-		_ = storage.DeleteObjectDraftFile(proc.ProjectRoot(), kind, id)
+
+	isPrelim, prelimErr := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(target.kind, finalStatus)
+	wave2LogBestEffortErr(prelimErr)
+	if !isPrelim || storage.CasBackedObjectID(proc.ProjectRoot(), target.kind, target.id) {
+		wave2LogBestEffortErr(storage.DeleteObjectDraftFile(proc.ProjectRoot(), target.kind, target.id))
 	}
-	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus))
+	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(finalStatus))
+	emitPromoteCue(cmd, tc.ctx, proc.Storage(), tc.secCtx, target.kind, target.id, target.current, finalStatus)
+	tc.flushTracker.addWithBacklogCascade(target.kind)
+	return nil
+}
+
+func emitPromoteCue(
+	cmd *cobra.Command,
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	kind, id string,
+	current map[string]any,
+	finalStatus string,
+) {
 	if hook, ok := promoteCueHooks[kind]; ok {
-		if cue := hook(ctx, proc.Storage(), secCtx, id, current, finalStatus); cue != "" {
+		if cue := hook(ctx, sp, secCtx, id, current, finalStatus); cue != "" {
 			fmt.Fprintln(promoteProgressWriter(cmd), cue)
 		}
 	}
-	flushTracker.addWithBacklogCascade(kind)
-	return nil
 }
 
 // validatePromoteReadbackStatus fails closed when storage reads back an unchanged status
@@ -516,6 +517,9 @@ type promoteStuckDiag struct {
 	SkippedByPercent       []string
 	SkippedNonProgress     []string
 	ProbeOrder             []string
+	TargetStatus           string
+	TargetPath             []string
+	RemainingPathFailures  []promotePathHopFailure
 }
 
 // formatStuckPromote explains why promote could not move, including graph/percent filters.
@@ -590,6 +594,7 @@ func formatStuckPromote(id string, diag promoteStuckDiag, rejectedOrder []string
 		status := rejectedOrder[i]
 		fmt.Fprintf(&b, "\n    - %s: %s", status, rejectionByStatus[status])
 	}
+	appendRemainingPathFailures(&b, diag)
 	b.WriteString(paths.RewriteCanonicalCLIInvocations("\n  Tip: satisfy the validation/preconditions above, then re-run: zqk object promote ") + id)
 	return b.String()
 }
@@ -714,7 +719,7 @@ func promoteTransitionTargets(lifecycle *objects.Lifecycle, current string) map[
 func priorityPlanPromotePackagingCue(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, planID string, current map[string]any, newStatus string) string {
 	title := koi.Title(current)
 	counts := map[string]int{}
-	listRes, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{
+	listRes, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{
 		Kind:    objects.KindBacklogItem,
 		Filters: map[string]any{objects.FieldKeyPriorityPlanRef: planID},
 		Fields:  []string{objects.FieldKeyID, objects.FieldKeyPriorityPlanRef, objects.FieldKeyStatus},

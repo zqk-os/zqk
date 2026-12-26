@@ -105,6 +105,31 @@ func (dkm *DynamicKindMapper) Initialize() error {
 }
 
 func (dkm *DynamicKindMapper) doInitialize(start time.Time, metrics *KindMappingsMetrics) error {
+	alreadyInitialized, err := dkm.checkInitializedForInit()
+	if err != nil {
+		return err
+	}
+	if alreadyInitialized {
+		return nil
+	}
+
+	mappings, reverseMappings, err := dkm.scanProcessDirectories(metrics)
+	if err != nil {
+		metrics.RecordInitialization(time.Since(start), err)
+		return err
+	}
+
+	dkm.discoverSpecOnlyMappings(mappings, reverseMappings, metrics)
+
+	if err := dkm.commitDiscoveredMappings(mappings, reverseMappings); err != nil {
+		return err
+	}
+
+	metrics.RecordInitialization(time.Since(start), nil)
+	return nil
+}
+
+func (dkm *DynamicKindMapper) checkInitializedForInit() (bool, error) {
 	var alreadyInitialized bool
 	err := concurrency.RunInLockWithLogger(
 		&dkm.mu, LockNameKindMapperInitializeCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -113,132 +138,108 @@ func (dkm *DynamicKindMapper) doInitialize(start time.Time, metrics *KindMapping
 			return nil
 		},
 	)
-	if err != nil {
-		return err
-	}
+	return alreadyInitialized, err
+}
 
-	if alreadyInitialized {
-		return nil
-	}
-
+func (dkm *DynamicKindMapper) scanProcessDirectories(metrics *KindMappingsMetrics) (map[string]string, map[string]string, error) {
 	var entries []fileutil.DirEntry
 	if dkm.processDir != emptyValue {
 		e, err := fileutil.ReadDir(dkm.processDir)
 		if err != nil {
 			if !fileutil.IsNotExist(err) {
-				err = errfmt.Newf("failed to read process directory").Wrap(err)
-				metrics.RecordInitialization(time.Since(start), err)
-				return err
+				return nil, nil, errfmt.Newf("failed to read process directory").Wrap(err)
 			}
 		} else {
 			entries = e
 		}
 	}
 
-	// Build mappings outside lock (copy-out/process pattern)
 	mappings := make(map[string]string)
 	reverseMappings := make(map[string]string)
 
-	// For each directory, try to find corresponding spec and determine kind
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-
 		dirName := entry.Name()
 		metrics.RecordDirectoryScan()
-
-		// Skip system directories using config
 		if dkm.config.ShouldSkipDirectory(dirName) {
 			continue
 		}
-
-		// Try to find a spec file that might correspond to this directory
-		// Strategy: look for spec files and match by ontology or by naming convention
-		kind := dkm.discoverKindForDirectory(dirName)
-		if kind != emptyValue {
+		if kind := dkm.discoverKindForDirectory(dirName); kind != emptyValue {
 			mappings[kind] = dirName
 			reverseMappings[dirName] = kind
 			metrics.RecordMappingDiscovered()
 		}
 	}
 
-	// Also scan specs directory to find kinds that might not have directories yet
-	// This ensures we have mappings for all known kinds, even if directories don't exist
-	if dkm.specsDir != emptyValue {
-		ontologies, err := dkm.specLoader.DiscoverOntologies()
-		if err == nil {
-			for _, baseName := range ontologies {
-				metrics.RecordSpecScan()
+	return mappings, reverseMappings, nil
+}
 
-				// Skip base specs using config
-				if dkm.config.ShouldSkipSpec(baseName) || dkm.config.ShouldSkipSpec(baseName+".yaml") {
-					continue
-				}
+func (dkm *DynamicKindMapper) discoverSpecOnlyMappings(mappings, reverseMappings map[string]string, metrics *KindMappingsMetrics) {
+	if dkm.specsDir == emptyValue {
+		return
+	}
+	ontologies, err := dkm.specLoader.DiscoverOntologies()
+	if err != nil {
+		return
+	}
+	for _, baseName := range ontologies {
+		metrics.RecordSpecScan()
+		if dkm.config.ShouldSkipSpec(baseName) || dkm.config.ShouldSkipSpec(baseName+".yaml") {
+			continue
+		}
+		kind := dkm.specLoader.getOntologyFromFile(dkm.specLoader.absSpecPath(baseName + ".yaml"))
+		if kind == emptyValue {
+			kind = baseName
+		}
+		if _, exists := mappings[kind]; exists {
+			continue
+		}
+		dirName := dkm.resolveDirectoryForSpecKind(kind, baseName)
+		if dirName == emptyValue || !dkm.shouldRegisterSpecDirectory(kind, dirName) {
+			continue
+		}
+		mappings[kind] = dirName
+		reverseMappings[dirName] = kind
+		metrics.RecordMappingDiscovered()
+	}
+}
 
-				// Read ontology directly without resolving full inheritance trees for all specs.
-				kind := dkm.specLoader.getOntologyFromFile(dkm.specLoader.absSpecPath(baseName + ".yaml"))
-				if kind == emptyValue {
-					kind = baseName
-				}
-
-				// If we don't have a mapping for this kind yet, check explicit mappings first
-				if _, exists := mappings[kind]; !exists {
-					var dirName string
-
-					// Check config mappings first (explicit mappings take precedence)
-					if dkm.config != nil {
-						if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
-							dirName = dir
-						}
-					}
-
-					// Check legacy mappings if no config mapping found
-					if dirName == emptyValue {
-						if dir, ok := legacyKindToDirectory[kind]; ok {
-							dirName = dir
-						}
-					}
-
-					// Only use inference as last resort (for truly unknown kinds)
-					if dirName == emptyValue {
-						dirName = dkm.inferDirectoryName(kind, baseName)
-					}
-
-					// FAIL-CLOSED: Only register if dirName is explicit or if it exists in the filesystem.
-					if dirName != emptyValue {
-						// Check if directory actually exists or is explicitly on-demand in config
-						potentialPath := filepath.Join(dkm.processDir, dirName)
-						dirExists := false
-						if info, err := fileutil.Stat(potentialPath); err == nil && info.IsDir() {
-							dirExists = true
-						}
-
-						isExplicitConfig := false
-						if dkm.config != nil && (dkm.config.GetDirectoryFromKind(kind) != emptyValue || dkm.config.IsOnDemandKind(kind)) {
-							isExplicitConfig = true
-						}
-
-						if dirExists || isExplicitConfig {
-							mappings[kind] = dirName
-							reverseMappings[dirName] = kind
-							metrics.RecordMappingDiscovered()
-						}
-					}
-				}
-			}
+func (dkm *DynamicKindMapper) explicitDirectoryForKind(kind string) (string, bool) {
+	if dkm.config != nil {
+		if dir, ok := dkm.config.ExplicitDirectoryFromKind(kind); ok {
+			return dir, true
 		}
 	}
+	if dir, ok := legacyKindToDirectory[kind]; ok {
+		return dir, true
+	}
+	return "", false
+}
 
-	// Copy-in: Update cache with lock
-	err = concurrency.RunInLockWithLogger(
+func (dkm *DynamicKindMapper) resolveDirectoryForSpecKind(kind, baseName string) string {
+	if dir, ok := dkm.explicitDirectoryForKind(kind); ok {
+		return dir
+	}
+	return dkm.inferDirectoryName(kind, baseName)
+}
+
+func (dkm *DynamicKindMapper) shouldRegisterSpecDirectory(kind, dirName string) bool {
+	potentialPath := filepath.Join(dkm.processDir, dirName)
+	if info, err := fileutil.Stat(potentialPath); err == nil && info.IsDir() {
+		return true
+	}
+	return dkm.config != nil && (dkm.config.GetDirectoryFromKind(kind) != emptyValue || dkm.config.IsOnDemandKind(kind))
+}
+
+func (dkm *DynamicKindMapper) commitDiscoveredMappings(mappings, reverseMappings map[string]string) error {
+	return concurrency.RunInLockWithLogger(
 		&dkm.mu, LockNameKindMapperInitializeUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			// Double-check after re-acquiring lock
 			if dkm.initialized {
 				return nil
 			}
-			// Update cache with discovered mappings
 			for kind, dir := range mappings {
 				dkm.cache[kind] = dir
 			}
@@ -249,12 +250,20 @@ func (dkm *DynamicKindMapper) doInitialize(start time.Time, metrics *KindMapping
 			return nil
 		},
 	)
-	if err != nil {
-		return err
-	}
+}
 
-	metrics.RecordInitialization(time.Since(start), nil)
-	return nil
+func (dkm *DynamicKindMapper) isInitializedWithLockName(lockName string) bool {
+	var initialized bool
+	if err := concurrency.RunInRLockWithLogger(
+		&dkm.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			initialized = dkm.initialized
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return initialized
 }
 
 // getReadyRunner returns the shared loader.Runner for "ensure kind mapper ready" (lazily created).
@@ -296,7 +305,7 @@ func (dkm *DynamicKindMapper) discoverKindForDirectory(dirName string) string {
 func (dkm *DynamicKindMapper) inferDirectoryName(kind, _ string) string {
 	// Use config-based inference first (includes explicit mappings and pattern rules)
 	if dkm.config != nil {
-		if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
+		if dir, ok := dkm.config.ExplicitDirectoryFromKind(kind); ok {
 			return dir
 		}
 	}
@@ -328,33 +337,15 @@ func (dkm *DynamicKindMapper) inferDirectoryName(kind, _ string) string {
 
 // GetDirectoryFromKind returns the directory name for a given object kind
 func (dkm *DynamicKindMapper) GetDirectoryFromKind(kind string) string {
-	// Check config mappings FIRST (before initialization) - prioritize explicit mappings
-	// This avoids deadlocks when Initialize() is holding a write lock
-	if dkm.config != nil {
-		if dir := dkm.config.GetDirectoryFromKind(kind); dir != emptyValue && dir != kind {
-			// Always return explicit config mappings - directories will be created on-demand
-			// This prevents wrong directories (e.g., audit_events) from being used instead of correct ones (e.g., audit)
-			return dir
-		}
-	}
-
-	// Check legacy mappings SECOND (before initialization) - for backward compatibility
-	// Legacy mappings are explicit and should always be used
-	if dir, ok := legacyKindToDirectory[kind]; ok {
+	// Check explicit config and legacy mappings FIRST (before initialization)
+	// to avoid deadlocks when Initialize() holds a write lock and preserve
+	// explicit directories (including same-name mappings like qa_success).
+	if dir, ok := dkm.explicitDirectoryForKind(kind); ok {
 		return dir
 	}
 
 	// Only now check if we need to initialize (for unknown kinds)
-	var initialized bool
-	_ = concurrency.RunInRLockWithLogger(
-		&dkm.mu, LockNameKindMapperGetDirCheckInit, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			initialized = dkm.initialized
-			return nil
-		},
-	)
-
-	if !initialized {
+	if !dkm.isInitializedWithLockName(LockNameKindMapperGetDirCheckInit) {
 		if err := dkm.Initialize(); err != nil {
 			return ""
 		}
@@ -363,7 +354,7 @@ func (dkm *DynamicKindMapper) GetDirectoryFromKind(kind string) string {
 	var dir string
 	var exists bool
 	var processDir string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&dkm.mu, LockNameKindMapperGetDirLookup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var ok bool
@@ -372,7 +363,9 @@ func (dkm *DynamicKindMapper) GetDirectoryFromKind(kind string) string {
 			processDir = dkm.processDir
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	if exists {
 		return dir
@@ -399,16 +392,7 @@ func (dkm *DynamicKindMapper) GetDirectoryFromKind(kind string) string {
 
 // GetKindFromDirectory returns the object kind for a given directory name
 func (dkm *DynamicKindMapper) GetKindFromDirectory(dirName string) string {
-	var initialized bool
-	_ = concurrency.RunInRLockWithLogger(
-		&dkm.mu, LockNameKindMapperGetKindCheckInit, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			initialized = dkm.initialized
-			return nil
-		},
-	)
-
-	if !initialized {
+	if !dkm.isInitializedWithLockName(LockNameKindMapperGetKindCheckInit) {
 		if err := dkm.Initialize(); err != nil {
 			return ""
 		}
@@ -425,7 +409,7 @@ func (dkm *DynamicKindMapper) GetKindFromDirectory(dirName string) string {
 
 	var cachedKind string
 	var hasCache bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&dkm.mu, LockNameKindMapperGetKindLookup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var ok bool
@@ -433,7 +417,9 @@ func (dkm *DynamicKindMapper) GetKindFromDirectory(dirName string) string {
 			hasCache = ok
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	if hasCache {
 		return cachedKind
@@ -445,23 +431,14 @@ func (dkm *DynamicKindMapper) GetKindFromDirectory(dirName string) string {
 
 // GetAllKinds returns all known object kinds
 func (dkm *DynamicKindMapper) GetAllKinds() []string {
-	var initialized bool
-	_ = concurrency.RunInRLockWithLogger(
-		&dkm.mu, LockNameKindMappingsDynamicGetAllCheckInit, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			initialized = dkm.initialized
-			return nil
-		},
-	)
-
-	if !initialized {
+	if !dkm.isInitializedWithLockName(LockNameKindMappingsDynamicGetAllCheckInit) {
 		if err := dkm.Initialize(); err != nil {
 			return []string{}
 		}
 	}
 
 	var kinds []string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&dkm.mu, LockNameKindMappingsDynamicGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			kinds = make([]string, 0, len(dkm.cache))
@@ -470,7 +447,9 @@ func (dkm *DynamicKindMapper) GetAllKinds() []string {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return kinds
 }
 
@@ -501,7 +480,7 @@ func (dkm *DynamicKindMapper) Reload() error {
 // uses the correct paths instead of findProcessDir()/findSpecsDir() (which use Getwd()).
 // Next call to Initialize() will use the new directories. Thread-safe.
 func (dkm *DynamicKindMapper) SetDirectories(processDir, specsDir string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&dkm.mu, LockNameKindMapperSetDirectories, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			dkm.processDir = processDir
@@ -512,20 +491,24 @@ func (dkm *DynamicKindMapper) SetDirectories(processDir, specsDir string) {
 			dkm.resetCachesLocked()
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // GetDirectories returns the process and specs directories used by the mapper. Thread-safe.
 func (dkm *DynamicKindMapper) GetDirectories() (string, string) {
 	var processDir, specsDir string
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&dkm.mu, locknames.LockNameKindMapperGetDirectories, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			processDir = dkm.processDir
 			specsDir = dkm.specsDir
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return processDir, specsDir
 }
 

@@ -32,7 +32,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"test", []string{"run", "discover", "dashboard"}},
 		{"mcp", []string{"doctor"}},
 		{"scheduler", []string{"stop"}},
-		{"object", []string{"count", "create", "update", "park", "delete", "bulk", "pplan", "draft", "promote", "ref", "import", "export", "daemon", "inspect"}},
+		{"object", []string{"count", "create", "get", "show", "list", "update", "park", "delete", "bulk", "pplan", "draft", "promote", "ref", "import", "export", "daemon", "inspect"}},
 		{"pre-commit", []string{"write-result", "aggregate", "attestation"}},
 		{"grant", []string{"issue", "list", "revoke"}},
 		{"attest", []string{"record", "verify", "disparity"}},
@@ -40,6 +40,8 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"daemon", []string{"run", "top"}},
 		{"workflow", []string{"whats-next", "gen-trace-pipeline"}},
 		{"ambient", []string{"daemon"}},
+		{"plan", []string{"prune"}},
+		{"feed", []string{"serve"}},
 		{"llm", []string{"list", "select", "test", "inspect", "serve", "status"}},
 	} {
 		grp := &cobra.Command{Use: spec.group, Short: spec.group}

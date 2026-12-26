@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -13,10 +14,17 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
-	var findings []Finding
 	pl := cfg.Payload
+	var findings []Finding
+	findings = append(findings, checkPayloadArtifacts(root, pl)...)
+	findings = append(findings, checkPayloadGoMod(root, pl.RequiredModulePath)...)
+	findings = append(findings, checkPayloadSensitiveFiles(root, pl.SensitivePatterns)...)
+	findings = append(findings, checkPayloadProhibitedPatterns(root, pl)...)
+	return findings, nil
+}
 
-	// 1. Verify required public files
+func checkPayloadArtifacts(root string, pl PayloadConfig) []Finding {
+	var findings []Finding
 	for _, req := range pl.RequiredArtifacts {
 		fullPath := filepath.Join(root, req)
 		if fi, err := fileutil.Stat(fullPath); err != nil || fi.IsDir() {
@@ -29,8 +37,6 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 			})
 		}
 	}
-
-	// 2. Verify forbidden public files
 	for _, forb := range pl.ForbiddenArtifacts {
 		fullPath := filepath.Join(root, forb)
 		if _, err := fileutil.Stat(fullPath); err == nil {
@@ -43,27 +49,28 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 			})
 		}
 	}
+	return findings
+}
 
-	// 3. Verify module declaration in go.mod
-	reqMod := pl.RequiredModulePath
+func checkPayloadGoMod(root, reqMod string) []Finding {
 	if reqMod == "" {
 		reqMod = "github.com/zqk-os/zqk"
 	}
 	goModBytes, err := fileutil.ReadFile(filepath.Join(root, "go.mod"))
-	if err == nil {
-		if !goModDeclaresModule(string(goModBytes), reqMod) {
-			findings = append(findings, Finding{
-				CheckID:  "payload/invalid-module-path",
-				Suite:    "payload",
-				File:     "go.mod",
-				Message:  "go.mod does not declare module " + reqMod,
-				Severity: SeverityError,
-			})
-		}
+	if err != nil || goModDeclaresModule(string(goModBytes), reqMod) {
+		return nil
 	}
+	return []Finding{{
+		CheckID:  "payload/invalid-module-path",
+		Suite:    "payload",
+		File:     "go.mod",
+		Message:  "go.mod does not declare module " + reqMod,
+		Severity: SeverityError,
+	}}
+}
 
-	// 4. Sensitive files check
-	sensitivePatterns := pl.SensitivePatterns
+func checkPayloadSensitiveFiles(root string, configured []string) []Finding {
+	sensitivePatterns := configured
 	if len(sensitivePatterns) == 0 {
 		sensitivePatterns = []string{
 			".zqk/process/**", "docs/process/**",
@@ -71,7 +78,12 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 			"*.pem", "*.key", "*.p12", "*.pfx",
 		}
 	}
-	sensitiveFiles, _ := checkSensitiveTrackedFiles(root, sensitivePatterns)
+	sensitiveFiles, err := checkSensitiveTrackedFiles(root, sensitivePatterns)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	var findings []Finding
 	for _, f := range sensitiveFiles {
 		findings = append(findings, Finding{
 			CheckID:  "payload/sensitive-file-tracked",
@@ -81,49 +93,56 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 			Severity: SeverityError,
 		})
 	}
+	return findings
+}
 
-	// 5. Prohibited pattern scanning using git grep
+func checkPayloadProhibitedPatterns(root string, pl PayloadConfig) []Finding {
 	globalGrepExempts := pl.GlobalGrepExemptions
 	if len(globalGrepExempts) == 0 {
 		globalGrepExempts = []string{"pkg/vet/*", "config/gates.yaml"}
 	}
 
+	var findings []Finding
 	for _, r := range pl.ProhibitedPatterns {
-		var pathspecs []string
-		for _, sc := range r.Scope {
-			if sc == "**" || sc == "*" {
-				pathspecs = append(pathspecs, ".")
-			} else {
-				pathspecs = append(pathspecs, sc)
-			}
-		}
-		if len(pathspecs) == 0 {
-			pathspecs = []string{"."}
-		}
-
-		for _, ex := range r.Exemptions {
-			pathspecs = append(pathspecs, ":!"+ex)
-		}
-		for _, ex := range globalGrepExempts {
-			pathspecs = append(pathspecs, ":!"+ex)
-		}
-
+		pathspecs := buildPayloadPathspecs(r, globalGrepExempts)
 		matches, err := runGitGrep(root, r.Pattern, pathspecs)
-		if err == nil {
-			for _, m := range matches {
-				findings = append(findings, Finding{
-					CheckID:  "payload/" + r.ID,
-					Suite:    "payload",
-					File:     m.File,
-					Line:     m.Line,
-					Message:  r.Message + " [" + m.Content + "]",
-					Severity: SeverityError,
-				})
-			}
+		if err != nil {
+			logging.LogSwallowedError(err)
+			continue
+		}
+		for _, m := range matches {
+			findings = append(findings, Finding{
+				CheckID:  "payload/" + r.ID,
+				Suite:    "payload",
+				File:     m.File,
+				Line:     m.Line,
+				Message:  r.Message + " [" + m.Content + "]",
+				Severity: SeverityError,
+			})
 		}
 	}
+	return findings
+}
 
-	return findings, nil
+func buildPayloadPathspecs(r TokenRule, globalExempts []string) []string {
+	var pathspecs []string
+	for _, sc := range r.Scope {
+		if sc == "**" || sc == "*" {
+			pathspecs = append(pathspecs, ".")
+		} else {
+			pathspecs = append(pathspecs, sc)
+		}
+	}
+	if len(pathspecs) == 0 {
+		pathspecs = []string{"."}
+	}
+	for _, ex := range r.Exemptions {
+		pathspecs = append(pathspecs, ":!"+ex)
+	}
+	for _, ex := range globalExempts {
+		pathspecs = append(pathspecs, ":!"+ex)
+	}
+	return pathspecs
 }
 
 func goModDeclaresModule(content, reqMod string) bool {
@@ -150,6 +169,7 @@ func checkSensitiveTrackedFiles(root string, patterns []string) ([]string, error
 	cmd := execwrap.Command("git", args...)
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 	var files []string

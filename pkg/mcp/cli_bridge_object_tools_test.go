@@ -52,9 +52,10 @@ func TestExtractFlagsForObjectCreate(t *testing.T) {
 
 	for i, f := range flags {
 		if f == "--field" && i+1 < len(flags) {
-			if flags[i+1] == "id=BL-123" {
+			switch flags[i+1] {
+			case "id=BL-123":
 				foundId = true
-			} else if flags[i+1] == "title=Test Title" {
+			case "title=Test Title":
 				foundTitle = true
 			}
 		}

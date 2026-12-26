@@ -3,8 +3,6 @@ package object
 import (
 	"context"
 	"fmt"
-	"slices"
-	"sort"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -53,7 +51,7 @@ type PriorityPlanInfo struct {
 func findCurrentPriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider) (*PriorityPlanInfo, error) {
 	logger := logging.GetLoggerFromContext(cmdCtx)
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// First, try to find in_progress plan
 	filter := storage.ListFilter{
@@ -114,51 +112,4 @@ func findCurrentPriorityPlan(cmdCtx context.Context, storageProvider storage.Obj
 
 	logging.FluentEvent(logger).Debug(fmt.Sprintf("Found active plan: %s (active_order: %v)", plans[0].ID, plans[0].ActiveOrder)).Log()
 	return &plans[0], nil
-}
-
-// getAllActivePriorityPlans gets all active and in_progress priority plans, sorted
-func getAllActivePriorityPlans(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider) ([]PriorityPlanInfo, error) {
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
-	// Get in_progress plans
-	filterInProgress := storage.ListFilter{
-		Kind:    pplanKindPriorityPlan,
-		Filters: map[string]any{pplanFieldStatus: pplanStatusInProgress},
-	}
-
-	resultInProgress, err := storageProvider.List(cmdCtx, secCtx, storageCtx, filterInProgress)
-	if err != nil {
-		return nil, errfmt.Newf("failed to query in_progress priority plans").Wrap(err)
-	}
-
-	// Get active plans
-	filterActive := storage.ListFilter{
-		Kind:    pplanKindPriorityPlan,
-		Filters: map[string]any{pplanFieldStatus: pplanStatusActive},
-	}
-
-	resultActive, err := storageProvider.List(cmdCtx, secCtx, storageCtx, filterActive)
-	if err != nil {
-		return nil, errfmt.Newf("failed to query active priority plans").Wrap(err)
-	}
-
-	// Combine results
-	allObjects := slices.Concat(resultInProgress.Objects, resultActive.Objects)
-
-	plans := buildPriorityPlanList(allObjects)
-
-	// Sort: in_progress first, then active by active_order (lower first), then by plan_date desc
-	sort.Slice(plans, func(i, j int) bool {
-		// in_progress always comes before active
-		if plans[i].Status == pplanStatusInProgress && plans[j].Status != pplanStatusInProgress {
-			return true
-		}
-		if plans[i].Status != pplanStatusInProgress && plans[j].Status == pplanStatusInProgress {
-			return false
-		}
-		return comparePriorityPlanOrder(plans[i], plans[j])
-	})
-
-	return plans, nil
 }

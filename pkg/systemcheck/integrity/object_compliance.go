@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/walutil"
@@ -166,7 +167,7 @@ func LoadObjectComplianceSnapshot(projectRoot string) ObjectComplianceSnapshot {
 		snap.Trend = ClassifyObjectComplianceTrend(delta)
 	}
 
-	_ = AppendObjectComplianceHistory(projectRoot, ObjectComplianceHistoryEntry{
+	if err := AppendObjectComplianceHistory(projectRoot, ObjectComplianceHistoryEntry{
 		MeasuredAt:            measuredAt,
 		SourcePath:            src,
 		TotalIssues:           s.TotalIssues,
@@ -177,7 +178,9 @@ func LoadObjectComplianceSnapshot(projectRoot string) ObjectComplianceSnapshot {
 		AutoFixed:             s.AutoFixed,
 		PendingAutofixBatches: s.PendingAutofixBatches,
 		TotalObjects:          s.TotalObjects,
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return snap
 }
 

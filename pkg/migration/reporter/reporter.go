@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -221,20 +222,23 @@ func (r *Reporter) GetReport() *MigrationReport {
 }
 
 func sanitizeMarkdownCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return s
+	return strings.ReplaceAll(strutil.FlattenNewlines(s), "|", `\|`)
 }
 
-// GenerateJSON generates a JSON report
-func (r *Reporter) GenerateJSON(outputPath string) error {
+func (r *Reporter) validateReportOutputPath(outputPath string) error {
 	if !r.ready() {
 		return errfmt.Errorf("reporter is nil or uninitialized")
 	}
 	if strings.TrimSpace(outputPath) == "" {
 		return errfmt.Errorf("output path is required")
+	}
+	return nil
+}
+
+// GenerateJSON generates a JSON report
+func (r *Reporter) GenerateJSON(outputPath string) error {
+	if err := r.validateReportOutputPath(outputPath); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(r.report, "", "  ")
 	if err != nil {
@@ -250,11 +254,8 @@ func (r *Reporter) GenerateJSON(outputPath string) error {
 
 // GenerateMarkdown generates a markdown report
 func (r *Reporter) GenerateMarkdown(outputPath string) error {
-	if !r.ready() {
-		return errfmt.Errorf("reporter is nil or uninitialized")
-	}
-	if strings.TrimSpace(outputPath) == "" {
-		return errfmt.Errorf("output path is required")
+	if err := r.validateReportOutputPath(outputPath); err != nil {
+		return err
 	}
 	var report strings.Builder
 

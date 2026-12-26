@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -44,16 +46,20 @@ type JSONLineWAL[T any] struct {
 	nextSeq int64
 }
 
-// OpenJSONLineWAL creates or opens a WAL under projectRoot/.zqk/wal/<filename>.
-// The checkpoint path is <walPath><checkpointExt>.
-func OpenJSONLineWAL[T any](projectRoot, filename, checkpointExt string, maxLineSize int) (*JSONLineWAL[T], error) {
-	return OpenJSONLineWALWithNextSeqFunc[T](projectRoot, filename, checkpointExt, maxLineSize, func(walPath, _ string) (int64, error) {
+func defaultNextSeqFunc(maxLineSize int) func(walPath, ckPath string) (int64, error) {
+	return func(walPath, _ string) (int64, error) {
 		lastSeq, err := ReadLastSeqFromJSONLines(walPath, maxLineSize)
 		if err != nil {
 			return 1, err
 		}
 		return lastSeq + 1, nil
-	})
+	}
+}
+
+// OpenJSONLineWAL creates or opens a WAL under projectRoot/.zqk/wal/<filename>.
+// The checkpoint path is <walPath><checkpointExt>.
+func OpenJSONLineWAL[T any](projectRoot, filename, checkpointExt string, maxLineSize int) (*JSONLineWAL[T], error) {
+	return OpenJSONLineWALWithNextSeqFunc[T](projectRoot, filename, checkpointExt, maxLineSize, defaultNextSeqFunc(maxLineSize))
 }
 
 // OpenJSONLineWALWithNextSeqFunc is like OpenJSONLineWAL but allows callers to customize nextSeq.
@@ -128,25 +134,17 @@ func openJSONLineWALWithNextSeqAndSyncDir[T any](
 	}
 	if pathWasMissing {
 		if err := syncDir(dir); err != nil {
-			_ = f.Close()
-			return nil, errfmt.Errorf(errSyncWALDirFmt, err)
+			return nil, errors.Join(errfmt.Errorf(errSyncWALDirFmt, err), f.Close())
 		}
 	}
 
 	w := &JSONLineWAL[T]{file: f, bw: bufio.NewWriter(f), path: path, ckPath: ckPath}
 	if nextSeqFn == nil {
-		nextSeqFn = func(walPath, _ string) (int64, error) {
-			lastSeq, err := ReadLastSeqFromJSONLines(walPath, maxLineSize)
-			if err != nil {
-				return 1, err
-			}
-			return lastSeq + 1, nil
-		}
+		nextSeqFn = defaultNextSeqFunc(maxLineSize)
 	}
 	nextSeq, err := nextSeqFn(path, ckPath)
 	if err != nil {
-		_ = f.Close()
-		return nil, err
+		return nil, errors.Join(err, f.Close())
 	}
 	if nextSeq < 1 {
 		nextSeq = 1
@@ -156,41 +154,41 @@ func openJSONLineWALWithNextSeqAndSyncDir[T any](
 }
 
 func (w *JSONLineWAL[T]) Append(assign func(seq int64, ts time.Time) T, maxLineSize int) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.file == nil {
-		return ErrWALClosed
-	}
-	seq := w.nextSeq
-	ts := time.Now().UTC()
-	ev := assign(seq, ts)
-	line, err := json.Marshal(ev)
-	if err != nil {
-		return errfmt.Errorf(errMarshalWALFmt, err)
-	}
-	if maxLineSize > 0 && len(line) > maxLineSize {
-		return errfmt.Errorf(errWALLineTooLargeFmt, len(line))
-	}
-	if _, err := w.bw.Write(line); err != nil {
-		return err
-	}
-	if err := w.bw.WriteByte('\n'); err != nil {
-		return err
-	}
-	w.nextSeq++
-	return nil
+	return concurrency.WithLocked(&w.mu, func() error {
+		if w.file == nil {
+			return ErrWALClosed
+		}
+		seq := w.nextSeq
+		ts := time.Now().UTC()
+		ev := assign(seq, ts)
+		line, err := json.Marshal(ev)
+		if err != nil {
+			return errfmt.Errorf(errMarshalWALFmt, err)
+		}
+		if maxLineSize > 0 && len(line) > maxLineSize {
+			return errfmt.Errorf(errWALLineTooLargeFmt, len(line))
+		}
+		if _, err := w.bw.Write(line); err != nil {
+			return err
+		}
+		if err := w.bw.WriteByte('\n'); err != nil {
+			return err
+		}
+		w.nextSeq++
+		return nil
+	})
 }
 
 func (w *JSONLineWAL[T]) Sync() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.file == nil {
-		return ErrWALClosed
-	}
-	if err := w.bw.Flush(); err != nil {
-		return err
-	}
-	return w.file.Sync()
+	return concurrency.WithLocked(&w.mu, func() error {
+		if w.file == nil {
+			return ErrWALClosed
+		}
+		if err := w.bw.Flush(); err != nil {
+			return err
+		}
+		return w.file.Sync()
+	})
 }
 
 // CloseAfterFlush flushes bw, syncs dirty pages to physical disk, then closes f.

@@ -4,18 +4,59 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func mustMarshalWALLine(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	return b
+}
+
+func writeSingleSeqWALFixture(t *testing.T, seq int) (string, ReplayCursor) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "events.wal")
+	body := append(mustMarshalWALLine(t, map[string]any{"seq": seq}), '\n')
+	if err := fileutil.WriteFile(path, body, paths.FilePerm600); err != nil {
+		t.Fatal(err)
+	}
+	return path, ReplayCursor{Seq: int64(seq), Offset: int64(len(body))}
+}
+
+func assertIdleReplayCursorSkipsScan(t *testing.T, path string, cursor ReplayCursor, contextMsg string) {
+	t.Helper()
+	stats, err := ReplayFromCursor[map[string]any](path, 0, cursor,
+		func(b []byte) (*map[string]any, error) {
+			t.Fatalf("parse should not run %s", contextMsg)
+			return nil, nil
+		},
+		func(m *map[string]any) int64 { return 0 },
+		func(m *map[string]any) error {
+			t.Fatalf("fn should not run %s", contextMsg)
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("idle replay (%s): %v", contextMsg, err)
+	}
+	if stats.Scanned != 0 || stats.Delivered != 0 {
+		t.Fatalf("idle stats (%s)=%+v", contextMsg, stats)
+	}
+}
+
 func TestReplayFromCursor_SeeksPastAppliedAndDeliversNew(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.wal")
 	var lines []string
 	for i := 1; i <= 5; i++ {
-		b, _ := json.Marshal(map[string]any{"seq": i, "v": i})
+		b := mustMarshalWALLine(t, map[string]any{"seq": i, "v": i})
 		lines = append(lines, string(b)+"\n")
 	}
 	if err := fileutil.WriteFile(path, []byte(lines[0]+lines[1]+lines[2]), paths.FilePerm600); err != nil {
@@ -23,22 +64,11 @@ func TestReplayFromCursor_SeeksPastAppliedAndDeliversNew(t *testing.T) {
 	}
 	// First pass: consume seq 1..3 from offset 0
 	var got []int64
-	stats, err := ReplayFromCursor[map[string]any](path, 0, ReplayCursor{},
-		func(b []byte) (*map[string]any, error) {
-			var m map[string]any
-			if err := json.Unmarshal(b, &m); err != nil {
-				return nil, err
-			}
-			return &m, nil
-		},
-		func(m *map[string]any) int64 {
-			return int64((*m)["seq"].(float64))
-		},
-		func(m *map[string]any) error {
-			got = append(got, int64((*m)["seq"].(float64)))
-			return nil
-		},
-	)
+	collect := func(m *map[string]any) error {
+		got = append(got, extractTestJSONMapSeq(m))
+		return nil
+	}
+	stats, err := ReplayFromCursor[map[string]any](path, 0, ReplayCursor{}, parseTestJSONMap, extractTestJSONMapSeq, collect)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,25 +87,12 @@ func TestReplayFromCursor_SeeksPastAppliedAndDeliversNew(t *testing.T) {
 	if _, err := f.WriteString(lines[3] + lines[4]); err != nil {
 		t.Fatal(err)
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	got = nil
-	stats2, err := ReplayFromCursor[map[string]any](path, 0, stats.Cursor,
-		func(b []byte) (*map[string]any, error) {
-			var m map[string]any
-			if err := json.Unmarshal(b, &m); err != nil {
-				return nil, err
-			}
-			return &m, nil
-		},
-		func(m *map[string]any) int64 {
-			return int64((*m)["seq"].(float64))
-		},
-		func(m *map[string]any) error {
-			got = append(got, int64((*m)["seq"].(float64)))
-			return nil
-		},
-	)
+	stats2, err := ReplayFromCursor[map[string]any](path, 0, stats.Cursor, parseTestJSONMap, extractTestJSONMapSeq, collect)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,67 +105,30 @@ func TestReplayFromCursor_SeeksPastAppliedAndDeliversNew(t *testing.T) {
 }
 
 func TestReplayFromCursor_IdleAtEOFScansNothing(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "events.wal")
-	line, _ := json.Marshal(map[string]any{"seq": 1})
-	body := append(line, '\n')
-	if err := fileutil.WriteFile(path, body, paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
-	cursor := ReplayCursor{Seq: 1, Offset: int64(len(body))}
-	stats, err := ReplayFromCursor[map[string]any](path, 0, cursor,
-		func(b []byte) (*map[string]any, error) {
-			t.Fatal("parse should not run on idle EOF")
-			return nil, nil
-		},
-		func(m *map[string]any) int64 { return 0 },
-		func(m *map[string]any) error {
-			t.Fatal("fn should not run on idle EOF")
-			return nil
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stats.Scanned != 0 || stats.Delivered != 0 {
-		t.Fatalf("idle stats=%+v", stats)
-	}
+	path, cursor := writeSingleSeqWALFixture(t, 1)
+	assertIdleReplayCursorSkipsScan(t, path, cursor, "on idle EOF")
 }
 
 func TestReplayFromCursor_IdleEOFSkipsOpen(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "events.wal")
-	line, _ := json.Marshal(map[string]any{"seq": 1})
-	body := append(line, '\n')
-	if err := fileutil.WriteFile(path, body, paths.FilePerm600); err != nil {
-		t.Fatal(err)
+	path, cursor := writeSingleSeqWALFixture(t, 1)
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 enforcement requires non-root POSIX environment")
 	}
-	cursor := ReplayCursor{Seq: 1, Offset: int64(len(body))}
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(path, paths.FilePerm600) })
-	if f, err := os.Open(path); err == nil {
-		_ = f.Close()
-		t.Skip("process can still open chmod-0 file (e.g. root); cannot prove Open was skipped")
+	t.Cleanup(func() {
+		if chmodErr := os.Chmod(path, paths.FilePerm600); chmodErr != nil {
+			t.Logf("cleanup chmod: %v", chmodErr)
+		}
+	})
+	if f, err := fileutil.Open(path); err == nil {
+		if closeErr := f.Close(); closeErr != nil {
+			t.Logf("close chmod-0 file: %v", closeErr)
+		}
+		t.Fatalf("unexpectedly opened chmod-0 file %s as non-root user", path)
 	}
-	stats, err := ReplayFromCursor[map[string]any](path, 0, cursor,
-		func(b []byte) (*map[string]any, error) {
-			t.Fatal("parse should not run when Open is skipped")
-			return nil, nil
-		},
-		func(m *map[string]any) int64 { return 0 },
-		func(m *map[string]any) error {
-			t.Fatal("fn should not run when Open is skipped")
-			return nil
-		},
-	)
-	if err != nil {
-		t.Fatalf("idle skip should Stat-only, not Open: %v", err)
-	}
-	if stats.Scanned != 0 || stats.Delivered != 0 {
-		t.Fatalf("idle skip stats=%+v", stats)
-	}
+	assertIdleReplayCursorSkipsScan(t, path, cursor, "when Open is skipped")
 }
 
 func TestParseReplayCursorCheckpoint_Compat(t *testing.T) {
@@ -184,18 +164,10 @@ func TestReplayFromCursor_CorruptedAndOversizedLines(t *testing.T) {
 
 	var delivered []int64
 	stats, err := ReplayFromCursor[map[string]any](path, 30, ReplayCursor{},
-		func(b []byte) (*map[string]any, error) {
-			var m map[string]any
-			if err := json.Unmarshal(b, &m); err != nil {
-				return nil, err
-			}
-			return &m, nil
-		},
-		func(m *map[string]any) int64 {
-			return int64((*m)["seq"].(float64))
-		},
+		parseTestJSONMap,
+		extractTestJSONMapSeq,
 		func(m *map[string]any) error {
-			delivered = append(delivered, int64((*m)["seq"].(float64)))
+			delivered = append(delivered, extractTestJSONMapSeq(m))
 			return nil
 		},
 	)

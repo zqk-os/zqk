@@ -153,7 +153,7 @@ func addAccountDetailsToOutput(outputData map[string]any, accountDetails map[str
 	if displayName, ok := accountDetails[objects.FieldKeyDisplayName].(string); ok {
 		outputData[objects.FieldKeyDisplayName] = displayName
 	}
-	if email, ok := accountDetails[objects.FieldKeyEmail].(string); ok && email != emptyValue {
+	if email := objects.GetString(accountDetails, objects.FieldKeyEmail); email != emptyValue {
 		outputData[objects.FieldKeyEmail] = email
 	}
 	if username, ok := accountDetails[objects.FieldKeyUsername].(string); ok {
@@ -203,10 +203,10 @@ func formatWhoamiTablePersona(data map[string]any) string {
 
 // formatWhoamiTableName formats display name or title for table output
 func formatWhoamiTableName(data map[string]any) string {
-	if displayName, ok := data[objects.FieldKeyDisplayName].(string); ok && displayName != emptyValue {
+	if displayName := objects.GetString(data, objects.FieldKeyDisplayName); displayName != emptyValue {
 		return fmt.Sprintf("Display Name: %s\n", displayName)
 	}
-	if title, ok := data[objects.FieldKeyTitle].(string); ok && title != emptyValue {
+	if title := objects.GetString(data, objects.FieldKeyTitle); title != emptyValue {
 		return fmt.Sprintf("Title: %s\n", title)
 	}
 	return ""
@@ -215,10 +215,10 @@ func formatWhoamiTableName(data map[string]any) string {
 // formatWhoamiTableUserInfo formats username and email for table output
 func formatWhoamiTableUserInfo(data map[string]any) string {
 	var result string
-	if username, ok := data[objects.FieldKeyUsername].(string); ok && username != emptyValue {
+	if username := objects.GetString(data, objects.FieldKeyUsername); username != emptyValue {
 		result += fmt.Sprintf("Username: %s\n", username)
 	}
-	if email, ok := data[objects.FieldKeyEmail].(string); ok && email != emptyValue {
+	if email := objects.GetString(data, objects.FieldKeyEmail); email != emptyValue {
 		result += fmt.Sprintf("Email: %s\n", email)
 	}
 	return result

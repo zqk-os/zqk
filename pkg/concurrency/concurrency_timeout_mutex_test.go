@@ -117,19 +117,54 @@ func TestCycle134_TimeoutMutex_AcquireTimeoutAndDeadlock(t *testing.T) {
 	mu.Unlock()
 }
 
+type testStepClock struct {
+	mu    sync.Mutex
+	cur   time.Time
+	onNow func()
+}
+
+func newTestStepClock() *testStepClock {
+	return &testStepClock{cur: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *testStepClock) Now() time.Time {
+	c.mu.Lock()
+	t := c.cur
+	hook := c.onNow
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return t
+}
+
+func (c *testStepClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.cur = c.cur.Add(d)
+	c.mu.Unlock()
+}
+
 func TestCycle134_TimeoutMutex_WaitThresholdAndExtendedHold(t *testing.T) {
 	var mu sync.Mutex
 	logger := newCycle134MockLogger()
 	metrics := &cycle134MockMetrics{}
+	clk := newTestStepClock()
+
+	acquireStarted := make(chan struct{})
+	var startOnce sync.Once
+	clk.onNow = func() {
+		startOnce.Do(func() { close(acquireStarted) })
+	}
 
 	mu.Lock()
-	goroutinelabels.NewGoroutine("cycle134_test", "unlock after delay").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "unlock after deterministic clock advance").StartSimple(func() {
+		<-acquireStarted
+		clk.Advance(15 * time.Millisecond)
 		mu.Unlock()
 	})
 
-	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "delayed_op", func() error {
-		time.Sleep(105 * time.Millisecond)
+	err := withLockTimeoutClock(&mu, context.Background(), metrics, logger, "delayed_op", clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -146,9 +181,10 @@ func TestCycle134_TimeoutMutex_HoldExceedsTimeoutAndPanic(t *testing.T) {
 	var mu sync.Mutex
 	logger := newCycle134MockLogger()
 	metrics := &cycle134MockMetrics{opsRate: 1000000}
+	clk := newTestStepClock()
 
-	err := WithLockTimeout(&mu, context.Background(), metrics, logger, "progress_update", func() error {
-		time.Sleep(15 * time.Millisecond)
+	err := withLockTimeoutClock(&mu, context.Background(), metrics, logger, "progress_update", clk.Now, func() error {
+		clk.Advance(15 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -180,26 +216,35 @@ func TestCycle134_TimeoutMutex_RLockTimeoutsAndPanics(t *testing.T) {
 	assert.True(t, logger.hasWarn("Operation timeout while waiting for rlock"))
 	rw.Unlock()
 
+	waitClk := newTestStepClock()
+	rwAcquireStarted := make(chan struct{})
+	var rwStartOnce sync.Once
+	waitClk.onNow = func() {
+		rwStartOnce.Do(func() { close(rwAcquireStarted) })
+	}
+
 	rw.Lock()
-	goroutinelabels.NewGoroutine("cycle134_test", "rw unlock after delay").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "rw unlock after deterministic clock advance").StartSimple(func() {
+		<-rwAcquireStarted
+		waitClk.Advance(15 * time.Millisecond)
 		rw.Unlock()
 	})
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "default", func() error {
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "default", waitClk.Now, func() error {
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("RLock acquired after wait"))
 
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "progress_update", func() error {
-		time.Sleep(15 * time.Millisecond)
+	holdClk := newTestStepClock()
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "progress_update", holdClk.Now, func() error {
+		holdClk.Advance(15 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasWarn("Operation exceeded timeout while holding rlock"))
 
-	err = WithRLockTimeout(&rw, context.Background(), metrics, logger, "slow_rop", func() error {
-		time.Sleep(105 * time.Millisecond)
+	err = withRLockTimeoutClock(&rw, context.Background(), metrics, logger, "slow_rop", holdClk.Now, func() error {
+		holdClk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
@@ -288,11 +333,13 @@ func TestCycle134_WaitGroupManager_UncoveredRoutines(t *testing.T) {
 
 func TestCycle134_WaitGroupManager_WaitWithContextSuccess(t *testing.T) {
 	mgr := NewWaitGroupManager()
+	waitStarted := make(chan struct{}, 1)
+	mgr.SetObserver(&testWGObserver{waitCh: waitStarted})
 	mgr.CreateGroup("grp-ctx-succ", "op-succ")
 	mgr.Add("grp-ctx-succ", 1)
 
-	goroutinelabels.NewGoroutine("cycle134_test", "wg done after delay").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
+	goroutinelabels.NewGoroutine("cycle134_test", "wg done after wait begins").StartSimple(func() {
+		<-waitStarted
 		mgr.Done("grp-ctx-succ")
 	})
 
@@ -321,14 +368,19 @@ func TestCycle134_WaitCondContext_EdgeBranches(t *testing.T) {
 	require.Error(t, errTimeout)
 
 	ready := false
-	goroutinelabels.NewGoroutine("cycle134_test", "cond broadcast after delay").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	firstCheck := make(chan struct{})
+	var signalOnce sync.Once
+	goroutinelabels.NewGoroutine("cycle134_test", "cond broadcast after wait enters").StartSimple(func() {
+		<-firstCheck
 		mu.Lock()
 		ready = true
 		cond.Broadcast()
 		mu.Unlock()
 	})
-	errReady := WaitCondContext(context.Background(), cond, &mu, func() bool { return ready })
+	errReady := WaitCondContext(context.Background(), cond, &mu, func() bool {
+		signalOnce.Do(func() { close(firstCheck) })
+		return ready
+	})
 	require.NoError(t, errReady)
 }
 
@@ -360,10 +412,11 @@ func TestCycle134_GoroutineCeiling_SaturationAndDrop(t *testing.T) {
 	started.Wait()
 
 	ceiling := base + 2
-	goroutinelabels.NewGoroutine("cycle134_test", "release workers").StartSimple(func() {
-		time.Sleep(15 * time.Millisecond)
+	// Release blocked workers after WaitUnderGoroutineCeiling has polled at least once above ceiling.
+	releaseTimer := time.AfterFunc(15*time.Millisecond, func() {
 		close(release)
 	})
+	defer releaseTimer.Stop()
 
 	errWait := WaitUnderGoroutineCeiling(ctx, ceiling, 5*time.Millisecond)
 	require.NoError(t, errWait)
@@ -375,17 +428,17 @@ func TestCycle134_InterruptChecker_EdgeCases(t *testing.T) {
 	err := chk.Check(context.Background())
 	require.NoError(t, err)
 
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	err = chk.Check(context.Background())
 	require.NoError(t, err)
 
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	activeCtx, cancelActive := context.WithCancel(context.Background())
 	err = chk.Check(activeCtx)
 	require.NoError(t, err)
 
 	cancelActive()
-	time.Sleep(15 * time.Millisecond)
+	chk.lastCheck = time.Now().Add(-20 * time.Millisecond)
 	err = chk.Check(activeCtx)
 	require.ErrorIs(t, err, context.Canceled)
 }
@@ -399,13 +452,13 @@ func TestCycle134_Poll_IntervalClampingAndConditionSuccess(t *testing.T) {
 	assert.True(t, ok)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	condCalls := 0
-	goroutinelabels.NewGoroutine("cycle134_test", "cancel poll context").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
-		cancel()
-	})
 	okCancel := PollUntil(ctx, 2*time.Millisecond, func() bool {
 		condCalls++
+		if condCalls == 2 {
+			cancel()
+		}
 		return ctx.Err() != nil
 	})
 	assert.True(t, okCancel)
@@ -420,20 +473,25 @@ func TestCycle134_RunInLock_WithLoggerThresholds(t *testing.T) {
 	var mu sync.Mutex
 	var rw sync.RWMutex
 	logger := newCycle134MockLogger()
+	clk := newTestStepClock()
 
-	err := RunInLockWithLogger(&mu, "long_lock", logger, func() error {
-		time.Sleep(105 * time.Millisecond)
+	err := runInLockWithLoggerClock(&mu, "long_lock", logger, clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("Lock held for extended period"))
 
-	err = RunInRLockWithLogger(&rw, "long_rlock", logger, func() error {
-		time.Sleep(105 * time.Millisecond)
+	err = runInRLockWithLoggerClock(&rw, "long_rlock", logger, clk.Now, func() error {
+		clk.Advance(105 * time.Millisecond)
 		return nil
 	})
 	require.NoError(t, err)
 	assert.True(t, logger.hasDebug("RLock held for extended period"))
+
+	// Also cover exported wrappers directly.
+	require.NoError(t, RunInLockWithLogger(&mu, "fast_lock", logger, func() error { return nil }))
+	require.NoError(t, RunInRLockWithLogger(&rw, "fast_rlock", logger, func() error { return nil }))
 }
 
 func TestCycle134_RunWithMaxWait_TimeoutAndCompletion(t *testing.T) {
@@ -444,8 +502,15 @@ func TestCycle134_RunWithMaxWait_TimeoutAndCompletion(t *testing.T) {
 	assert.True(t, completed.Load())
 
 	slowCompleted := atomic.Bool{}
+	block := make(chan struct{})
+	done := make(chan struct{})
+	defer func() {
+		close(block)
+		<-done
+	}()
 	RunWithMaxWait(func() {
-		time.Sleep(40 * time.Millisecond)
+		defer close(done)
+		<-block
 		slowCompleted.Store(true)
 	}, 10*time.Millisecond)
 	assert.False(t, slowCompleted.Load())

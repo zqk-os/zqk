@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -41,7 +42,7 @@ func NewAuthCmd() *cobra.Command {
 		AddExample("End session", "%s auth logout").
 		AddExample("Rebind credentials after directory move or keystore recovery", "%s auth rebind --dry-run")
 
-	authCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppAuthCommandBuilder(), &cobra.Command{
+	authCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthCommandBuilder(), &cobra.Command{
 		Use: "auth",
 	})
 	helpBuilder.ApplyToCommand(authCmd)
@@ -55,7 +56,7 @@ func NewAuthCmd() *cobra.Command {
 
 // NewLoginCmd returns the login command.
 func NewLoginCmd() *cobra.Command {
-	loginCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppLoginCommandBuilder(), &cobra.Command{
+	loginCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthLoginCommandBuilder(), &cobra.Command{
 		Use:   "login",
 		Short: "Create or reuse a CLI session (persisted for multiple terminals)",
 		Long: fmt.Sprintf(
@@ -77,87 +78,91 @@ func NewLoginCmd() *cobra.Command {
 }
 
 func runLogin(cmd *cobra.Command, _ []string) error {
-	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot == EmptyValue {
-		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
-	}
-	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
-	if err != nil || sp == nil {
-		return errfmt.Newf("storage not available").Wrap(err)
-	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background() // Background: request-or-shutdown derived
-	}
-	title := cmd.CommandPath()
-	accountID := pkgctx.SystemAccountID
-	if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil && secCtx.AccountID != "" {
-		accountID = secCtx.AccountID
-	}
-	sessionID, reused := TryReuseSession(ctx, projectRoot, title, accountID, sp)
-	if !reused {
-		sessionID = StartZqkSession(ctx, projectRoot, title, accountID, sp)
-		if sessionID == EmptyValue {
-			return errfmt.Errorf("failed to create session")
+	return withAuthCommandStorage(cmd, func(projectRoot string, sp storage.ObjectStorageProvider) error {
+		ctx := concurrency.ContextOrBackground(cmd.Context())
+		title := cmd.CommandPath()
+		accountID := pkgctx.SystemAccountID
+		if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil && secCtx.AccountID != "" {
+			accountID = secCtx.AccountID
 		}
-		if !zqksession.IsAgentProcess(ctx) {
-			WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
+		sessionID, reused := TryReuseSession(ctx, projectRoot, title, accountID, sp)
+		if !reused {
+			sessionID = StartZqkSession(ctx, projectRoot, title, accountID, sp)
+			if sessionID == EmptyValue {
+				return errfmt.Errorf("failed to create session")
+			}
+			if !zqksession.IsAgentProcess(ctx) {
+				WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
+			}
+		} else if zqkenv.AgentID().Get() != EmptyValue || zqkenv.Persona().Get() != EmptyValue || (pkgctx.GetSecurityContext(ctx) != nil && pkgctx.GetSecurityContext(ctx).PersonaID != EmptyValue) {
+			if touchErr := TouchSession(ctx, projectRoot, sessionID, title, accountID, sp); touchErr != nil {
+				return errfmt.Errorf("login could not refresh session identity: %w", touchErr)
+			}
 		}
-	} else if zqkenv.AgentID().Get() != EmptyValue || zqkenv.Persona().Get() != EmptyValue || (pkgctx.GetSecurityContext(ctx) != nil && pkgctx.GetSecurityContext(ctx).PersonaID != EmptyValue) {
-		TouchSession(ctx, projectRoot, sessionID, title, accountID, sp)
-	}
-	profile := profileHuman
-	if c := cli.GetContext(cmd); c != nil {
-		profile = c.Profile
-	}
-	logger := logging.GetLoggerFromProfile(profile)
-	if reused {
-		logging.Fluent(logger).Info("Using existing session").
-			String("session_id", sessionID).
-			Log()
-	} else {
-		logging.Fluent(logger).Info("Session created").
-			String("session_id", sessionID).
-			Log()
-	}
-
-	// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
-	hadSigningKey := authcred.HasCredentialSigningKey()
-	home, err := fileutil.UserHomeDir()
-	if err == nil {
-		credDir := filepath.Join(home, paths.ProjectDataDir)
-		_ = fileutil.MkdirAll(credDir, paths.DirPerm700)
-		credPath := filepath.Join(credDir, paths.CredentialsFile)
-		_ = authcred.WriteSignedCredential(credPath, "", sessionID, 0)
-	}
-
-	// Upgrade an existing unsigned/invalid project-local credentials file (e.g. pre-v0.11.12 bare
-	// ACC-* token) so initializing the out-of-tree signing key does not brick this workspace (#2699).
-	localCredPath := paths.CredentialsPath(projectRoot)
-	if fileutil.IsRegularFile(localCredPath) && authcred.NeedsSignedCredentialUpgrade(localCredPath, projectRoot) {
-		if writeErr := authcred.WriteSignedCredential(localCredPath, projectRoot, accountID, 0); writeErr == nil {
-			logging.Fluent(logger).Info("Upgraded project credentials file to signed envelope").
-				String("path", localCredPath).
+		profile := profileHuman
+		if c := cli.GetContext(cmd); c != nil {
+			profile = c.Profile
+		}
+		logger := logging.GetLoggerFromProfile(profile)
+		if reused {
+			logging.Fluent(logger).Info("Using existing session").
+				String("session_id", sessionID).
+				Log()
+		} else {
+			logging.Fluent(logger).Info("Session created").
+				String("session_id", sessionID).
 				Log()
 		}
-	}
-	if !hadSigningKey && authcred.HasCredentialSigningKey() {
-		logging.Fluent(logger).Info(
-			fmt.Sprintf("Initialized out-of-tree credential signing key; upgrade any other pre-v0.11.12 workspaces via '%s' or '%s'",
-				paths.CLIUsage("auth login"),
-				paths.CLIUsage("system init --force"),
-			),
-		).Log()
-	}
 
-	// Hint for tying session to this shell (env is process-specific; file is shared across terminals)
-	logging.Fluent(logger).Info("To use this session in this shell only, run: export " + zqkenv.SessionID().Name() + "=" + sessionID).Log()
-	return cli.WriteOutput(cmd, []byte("session_id: "+sessionID+"\n"))
+		// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
+		hadSigningKey := authcred.HasCredentialSigningKey()
+		home, err := fileutil.UserHomeDir()
+		if err == nil {
+			credDir := filepath.Join(home, paths.ProjectDataDir)
+			if mkdirErr := fileutil.MkdirAll(credDir, paths.DirPerm700); mkdirErr != nil {
+				logging.Fluent(logger).Debug("Could not create home credentials directory").
+					String("path", credDir).
+					WithError(mkdirErr).
+					Log()
+			} else {
+				credPath := filepath.Join(credDir, paths.CredentialsFile)
+				if writeErr := authcred.WriteSignedCredential(credPath, "", sessionID, 0); writeErr != nil {
+					logging.Fluent(logger).Debug("Could not persist home credentials envelope").
+						String("path", credPath).
+						WithError(writeErr).
+						Log()
+				}
+			}
+		}
+
+		// Upgrade an existing unsigned/invalid project-local credentials file (e.g. pre-v0.11.12 bare
+		// ACC-* token) so initializing the out-of-tree signing key does not brick this workspace (#2699).
+		localCredPath := paths.CredentialsPath(projectRoot)
+		if fileutil.IsRegularFile(localCredPath) && authcred.NeedsSignedCredentialUpgrade(localCredPath, projectRoot) {
+			if writeErr := authcred.WriteSignedCredential(localCredPath, projectRoot, accountID, 0); writeErr == nil {
+				logging.Fluent(logger).Info("Upgraded project credentials file to signed envelope").
+					String("path", localCredPath).
+					Log()
+			}
+		}
+		if !hadSigningKey && authcred.HasCredentialSigningKey() {
+			logging.Fluent(logger).Info(
+				fmt.Sprintf("Initialized out-of-tree credential signing key; upgrade any other pre-v0.11.12 workspaces via '%s' or '%s'",
+					paths.CLIUsage("auth login"),
+					paths.CLIUsage("system init --force"),
+				),
+			).Log()
+		}
+
+		// Hint for tying session to this shell (env is process-specific; file is shared across terminals)
+		logging.Fluent(logger).Info("To use this session in this shell only, run: export " + zqkenv.SessionID().Name() + "=" + sessionID).Log()
+		return cli.WriteOutput(cmd, []byte("session_id: "+sessionID+"\n"))
+	})
 }
 
 // NewLogoutCmd returns the logout command.
 func NewLogoutCmd() *cobra.Command {
-	logoutCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppLogoutCommandBuilder(), &cobra.Command{
+	logoutCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthLogoutCommandBuilder(), &cobra.Command{
 		Use:   "logout",
 		Short: "End the current CLI session and clear persisted state",
 		Long:  fmt.Sprintf("Ends the current session (status set to completed), removes %s, and optionally unset %s in your shell.", paths.SessionStateRel(), zqkenv.SessionID().Name()),
@@ -187,12 +192,17 @@ func runLogout(cmd *cobra.Command, _ []string) error {
 		accountID = secCtx.AccountID
 	}
 	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
-	if err == nil && sp != nil {
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background() // Background: request-or-shutdown derived
-		}
-		EndZqkSession(ctx, projectRoot, sessionID, zqkStatusDone, accountID, sp)
+	if err != nil {
+		return errfmt.Errorf("logout could not end session: storage not available: %w", err)
+	}
+	if sp == nil {
+		return errfmt.Errorf("logout could not end session: storage not available")
+	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+	if endErr := EndZqkSession(ctx, projectRoot, sessionID, zqkStatusDone, accountID, sp); endErr != nil {
+		// Keep the persisted session so logout can be retried, and do not
+		// report the session as ended when the stored status did not change.
+		return errfmt.Errorf("logout could not end session: %w", endErr)
 	}
 	ClearPersistedSession(projectRoot)
 	profile := profileHuman
@@ -221,102 +231,93 @@ func runAuthPersona(cmd *cobra.Command, args []string) error {
 	if newPersonaID == EmptyValue {
 		return errfmt.Errorf("persona ID is required (e.g. PER-DEFAULT-DEV)")
 	}
-	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot == EmptyValue {
-		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
-	}
-	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
-	if err != nil || sp == nil {
-		return errfmt.Newf("storage not available").Wrap(err)
-	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	secCtx := pkgctx.GetSecurityContext(ctx)
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
+	return withAuthCommandStorage(cmd, func(projectRoot string, sp storage.ObjectStorageProvider) error {
+		ctx := concurrency.ContextOrBackground(cmd.Context())
+		secCtx := pkgctx.GetSecurityContext(ctx)
+		if secCtx == nil {
+			secCtx = pkgctx.NewSystemSecurityContext()
+		}
 
-	sessionID := GetZqkSessionIDFromContext(ctx)
-	if sessionID == EmptyValue {
-		sessionID = GetCurrentSessionID(projectRoot)
-	}
-	if sessionID == EmptyValue {
-		return errfmt.Errorf("no active zqk_session found; establish a session first via '%s'", paths.CLIUsage("auth login"))
-	}
+		sessionID := GetZqkSessionIDFromContext(ctx)
+		if sessionID == EmptyValue {
+			sessionID = GetCurrentSessionID(projectRoot)
+		}
+		if sessionID == EmptyValue {
+			return errfmt.Errorf("no active zqk_session found; establish a session first via '%s'", paths.CLIUsage("auth login"))
+		}
 
-	personaObj, personaErr := sp.Read(ctx, secCtx, newPersonaID)
-	if personaErr != nil || personaObj == nil {
-		return errfmt.Errorf("persona %q not found", newPersonaID)
-	}
-	if kind := objects.GetString(personaObj, objects.FieldKeyKind); kind != objects.KindPersona {
-		return errfmt.Errorf("object %q is %q, expected %q", newPersonaID, kind, objects.KindPersona)
-	}
+		personaObj, personaErr := sp.Read(ctx, secCtx, newPersonaID)
+		if personaErr != nil || personaObj == nil {
+			return errfmt.Errorf("persona %q not found", newPersonaID)
+		}
+		if kind := objects.GetString(personaObj, objects.FieldKeyKind); kind != objects.KindPersona {
+			return errfmt.Errorf("object %q is %q, expected %q", newPersonaID, kind, objects.KindPersona)
+		}
 
-	oldPersona, sessionObj, err := zqksession.UpdatePersona(ctx, projectRoot, sessionID, newPersonaID, secCtx.AccountID, sp)
-	if err != nil {
-		return err
-	}
+		oldPersona, sessionObj, err := zqksession.UpdatePersona(ctx, projectRoot, sessionID, newPersonaID, secCtx.AccountID, sp)
+		if err != nil {
+			return err
+		}
 
-	// Hydrate full identity from the updated session while preserving account and session unchanged.
-	accountID := objects.GetString(sessionObj, objects.FieldKeyAccountID)
-	if accountID == EmptyValue {
-		accountID = pkgctx.ActorIDForAttribution(secCtx.AccountID)
-	}
-	hostSessionID := objects.GetString(sessionObj, objects.FieldKeyHostSessionID)
-	if hostSessionID == EmptyValue {
-		hostSessionID = zqkenv.ResolveHostSessionID()
-	}
-	parentSessionID := objects.GetString(sessionObj, objects.FieldKeyParentSessionRef)
-	if parentSessionID == EmptyValue {
-		parentSessionID = strings.TrimSpace(zqkenv.ParentSessionID().Get())
-	}
-	agentID := objects.GetString(sessionObj, objects.FieldKeyAgentID)
-	if agentID == EmptyValue {
-		agentID = strings.TrimSpace(zqkenv.AgentID().Get())
-	}
+		// Hydrate full identity from the updated session while preserving account and session unchanged.
+		accountID := objects.GetString(sessionObj, objects.FieldKeyAccountID)
+		if accountID == EmptyValue {
+			accountID = pkgctx.ActorIDForAttribution(secCtx.AccountID)
+		}
+		hostSessionID := objects.GetString(sessionObj, objects.FieldKeyHostSessionID)
+		if hostSessionID == EmptyValue {
+			hostSessionID = zqkenv.ResolveHostSessionID()
+		}
+		parentSessionID := objects.GetString(sessionObj, objects.FieldKeyParentSessionRef)
+		if parentSessionID == EmptyValue {
+			parentSessionID = strings.TrimSpace(zqkenv.ParentSessionID().Get())
+		}
+		agentID := objects.GetString(sessionObj, objects.FieldKeyAgentID)
+		if agentID == EmptyValue {
+			agentID = strings.TrimSpace(zqkenv.AgentID().Get())
+		}
 
-	diffSummary := fmt.Sprintf("persona changed: %s -> %s", oldPersona, newPersonaID)
-	if oldPersona == EmptyValue {
-		diffSummary = fmt.Sprintf("persona changed: (none) -> %s", newPersonaID)
-	}
+		diffSummary := fmt.Sprintf("persona changed: %s -> %s", oldPersona, newPersonaID)
+		if oldPersona == EmptyValue {
+			diffSummary = fmt.Sprintf("persona changed: (none) -> %s", newPersonaID)
+		}
 
-	// Append immutable persona change journal entry (earlier entries are never rewritten).
-	journalOpts := &storage.ChangeJournalEntryOptions{
-		ChangeType:      "update",
-		ObjectRef:       objects.KindZqkSession + ":" + sessionID,
-		DiffSummary:     diffSummary,
-		ChangedPaths:    []string{objects.FieldKeyPersonaRef},
-		Title:           fmt.Sprintf("Persona Change: %s (%s)", sessionID, newPersonaID),
-		CreatedBy:       accountID,
-		AccountID:       accountID,
-		Roles:           append([]string(nil), secCtx.Roles...),
-		PersonaID:       newPersonaID,
-		AgentID:         agentID,
-		SessionID:       sessionID,
-		HostSessionID:   hostSessionID,
-		ParentSessionID: parentSessionID,
-		OldPersonaID:    oldPersona,
-		NewPersonaID:    newPersonaID,
-	}
-	if err := storage.CreateChangeJournalEntryWithBuilder(ctx, projectRoot, secCtx, sp, journalOpts); err != nil {
-		return errfmt.Newf("record persona change journal entry").Wrap(err)
-	}
+		// Append immutable persona change journal entry (earlier entries are never rewritten).
+		journalOpts := &storage.ChangeJournalEntryOptions{
+			ChangeType:      "update",
+			ObjectRef:       objects.KindZqkSession + ":" + sessionID,
+			DiffSummary:     diffSummary,
+			ChangedPaths:    []string{objects.FieldKeyPersonaRef},
+			Title:           fmt.Sprintf("Persona Change: %s (%s)", sessionID, newPersonaID),
+			CreatedBy:       accountID,
+			AccountID:       accountID,
+			Roles:           append([]string(nil), secCtx.Roles...),
+			PersonaID:       newPersonaID,
+			AgentID:         agentID,
+			SessionID:       sessionID,
+			HostSessionID:   hostSessionID,
+			ParentSessionID: parentSessionID,
+			OldPersonaID:    oldPersona,
+			NewPersonaID:    newPersonaID,
+		}
+		if err := storage.CreateChangeJournalEntryWithBuilder(ctx, projectRoot, secCtx, sp, journalOpts); err != nil {
+			return errfmt.Newf("record persona change journal entry").Wrap(err)
+		}
 
-	result := map[string]any{
-		"session_id":        sessionID,
-		"account_id":        accountID,
-		"old_persona_id":    oldPersona,
-		"new_persona_id":    newPersonaID,
-		"host_session_id":   hostSessionID,
-		"parent_session_id": parentSessionID,
-	}
-	format := cli.GetFormat(cmd)
-	if format == cli.FormatJSON || format == cli.FormatJSONL || format == cli.FormatYAML {
-		return cli.FormatOutput(cmd, result)
-	}
-	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("session_id: %s\naccount_id: %s\nold_persona_id: %s\nnew_persona_id: %s\n", sessionID, accountID, oldPersona, newPersonaID)))
+		result := map[string]any{
+			"session_id":        sessionID,
+			"account_id":        accountID,
+			"old_persona_id":    oldPersona,
+			"new_persona_id":    newPersonaID,
+			"host_session_id":   hostSessionID,
+			"parent_session_id": parentSessionID,
+		}
+		format := cli.GetFormat(cmd)
+		if format == cli.FormatJSON || format == cli.FormatJSONL || format == cli.FormatYAML {
+			return cli.FormatOutput(cmd, result)
+		}
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("session_id: %s\naccount_id: %s\nold_persona_id: %s\nnew_persona_id: %s\n", sessionID, accountID, oldPersona, newPersonaID)))
+	})
 }
 
 // NewAuthWhoamiCmd returns the `auth whoami` command.
@@ -331,15 +332,22 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 	if projectRoot == EmptyValue {
 		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
+	if err := authcred.VerifyPresentedCredential(projectRoot); err != nil {
+		return err
 	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	// Prefer the same effective write-path account as attest/pre-edit (#2813/#2881).
 	// Do not silently fall back to ACC-SYSTEM when a seat key resolves but the
 	// account is not yet RBAC-ready (missing persona_ref from agent-onboard).
 	secCtx := resolveWhoamiSecurityContext(projectRoot, ctx)
-	sp, _ := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	sp, spErr := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	if spErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Debug("whoami storage lookup unavailable").
+			WithError(spErr).
+			Log()
+		sp = nil
+	}
 	sessionID := GetZqkSessionIDFromContext(ctx)
 	if sessionID == EmptyValue {
 		sessionID = GetCurrentSessionID(projectRoot)
@@ -421,4 +429,25 @@ func securityContextForWhoamiAccount(projectRoot, accountID string) *pkgctx.Secu
 		NamespaceID: "*",
 		PersonaID:   persona,
 	}
+}
+
+// openAuthCommandStorage resolves the project root and object storage used by auth commands.
+func openAuthCommandStorage(cmd *cobra.Command) (string, storage.ObjectStorageProvider, error) {
+	projectRoot := cli.ResolveProjectRoot(".")
+	if projectRoot == EmptyValue {
+		return "", nil, errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
+	}
+	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	if err != nil || sp == nil {
+		return "", nil, errfmt.Newf("storage not available").Wrap(err)
+	}
+	return projectRoot, sp, nil
+}
+
+func withAuthCommandStorage(cmd *cobra.Command, fn func(projectRoot string, sp storage.ObjectStorageProvider) error) error {
+	projectRoot, sp, err := openAuthCommandStorage(cmd)
+	if err != nil {
+		return err
+	}
+	return fn(projectRoot, sp)
 }

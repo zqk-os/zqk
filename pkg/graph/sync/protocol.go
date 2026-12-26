@@ -52,15 +52,21 @@ func NewMemorySyncProtocol() SyncProtocol {
 	}
 }
 
+func (p *memorySyncProtocol) validateReady(ctx context.Context) error {
+	switch {
+	case p == nil:
+		return fmt.Errorf("sync protocol is nil")
+	case ctx != nil && ctx.Err() != nil:
+		return ctx.Err()
+	default:
+		return nil
+	}
+}
+
 // Sync processes all registered operations.
 func (p *memorySyncProtocol) Sync(ctx context.Context) error {
-	if p == nil {
-		return fmt.Errorf("sync protocol is nil")
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := p.validateReady(ctx); err != nil {
+		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -72,13 +78,8 @@ func (p *memorySyncProtocol) Sync(ctx context.Context) error {
 
 // RegisterOperation adds an operation to the sync queue.
 func (p *memorySyncProtocol) RegisterOperation(ctx context.Context, op SyncOperation) error {
-	if p == nil {
-		return fmt.Errorf("sync protocol is nil")
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := p.validateReady(ctx); err != nil {
+		return err
 	}
 	if op.Payload != nil {
 		op.Payload = maps.Clone(op.Payload)
@@ -94,13 +95,8 @@ var ErrLockAcquisitionFailed = fmt.Errorf("failed to acquire consensus lock")
 
 // AcquireConsensusLock acquires a lock for consensus.
 func (p *memorySyncProtocol) AcquireConsensusLock(ctx context.Context, resourceID string, ttl time.Duration) (func() error, error) {
-	if p == nil {
-		return nil, fmt.Errorf("sync protocol is nil")
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	if err := p.validateReady(ctx); err != nil {
+		return nil, err
 	}
 	resourceID = strings.TrimSpace(resourceID)
 	if resourceID == "" {

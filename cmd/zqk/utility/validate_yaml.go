@@ -81,7 +81,6 @@ func NewValidateYAMLCmd() *cobra.Command {
 	return validateYAMLCmd
 }
 
-//nolint:gocyclo // Function orchestrates YAML validation; complexity reduced via helper functions
 func runValidateYAML(cmd *cobra.Command, args []string, recursive, quiet, registerHashes bool) error {
 	flags := &ValidateYAMLFlags{
 		Recursive:      recursive,
@@ -144,7 +143,7 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 	if !flags.Quiet {
 		// Output success message for each file
 		msg := fmt.Sprintf("✓ %s is valid\n", file)
-		_ = cli.WriteOutput(cmd, []byte(msg)) //nolint:errcheck
+		logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(msg)))
 	}
 
 	// Register hash if requested
@@ -153,7 +152,7 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 			// Don't fail validation if hash registration fails, just warn
 			if !flags.Quiet {
 				warnMsg := fmt.Sprintf("  Warning: failed to register hash for %s: %v\n", file, err)
-				_ = cli.WriteOutput(cmd, []byte(warnMsg)) //nolint:errcheck
+				logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(warnMsg)))
 			}
 		} else {
 			result.FixedCount++
@@ -171,8 +170,6 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 //   - Hash mismatch (tampering): Requires --force flag, creates audit event
 //
 // We check for hash mismatches first and warn the user instead of silently fixing them.
-//
-//nolint:gocyclo // Function orchestrates hash registration; complexity reduced via helper functions
 func registerHashViaSystemCheck(ctx *cli.Context, logger logging.Logger, filePath string, quiet bool) error {
 	// Read file content
 	data, err := fileutil.ReadFile(filePath)
@@ -216,10 +213,7 @@ func registerHashViaSystemCheck(ctx *cli.Context, logger logging.Logger, filePat
 
 			if existingHash != currentHash {
 				// Hash mismatch detected - this indicates tampering, not a new object
-				relPath, _ := filepath.Rel(ctx.ProjectRoot, filePath) //nolint:errcheck // Path errors use empty string fallback
-				if relPath == emptyValue {
-					relPath = filePath
-				}
+				relPath := getRelativePath(ctx.ProjectRoot, filePath)
 				if !quiet {
 					logging.Fluent(logger).Warn("Hash mismatch detected - file may have been tampered with").
 						File(relPath).
@@ -242,7 +236,11 @@ func registerHashViaSystemCheck(ctx *cli.Context, logger logging.Logger, filePat
 
 // getRelativePath gets relative path from project root
 func getRelativePath(projectRoot, filePath string) string {
-	relPath, _ := filepath.Rel(projectRoot, filePath) //nolint:errcheck // Path errors use empty string fallback
+	relPath, err := filepath.Rel(projectRoot, filePath)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return filePath
+	}
 	if relPath == emptyValue {
 		return filePath
 	}

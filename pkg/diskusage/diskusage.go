@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Options control a Scan.
@@ -48,6 +50,14 @@ type Result struct {
 	TotalBytesRoot int64   `json:"total_bytes_root"`
 }
 
+type diskScanState struct {
+	dirSizes     map[string]int64
+	fileEntries  map[string]int64
+	skipped      int
+	dirsVisited  int
+	filesVisited int
+}
+
 // Scan walks root and returns directory (and optional file) sizes up to MaxDepth,
 // sorted descending by size. Symlinks are not followed.
 func Scan(root string, opts Options) (*Result, error) {
@@ -62,13 +72,39 @@ func Scan(root string, opts Options) (*Result, error) {
 		opts.MaxDepth = 0
 	}
 
-	dirSizes := map[string]int64{}
-	fileEntries := map[string]int64{} // path -> size, only if IncludeFiles
-	var skipped, dirsVisited, filesVisited int
+	state := newDiskScanState()
+	if err := state.walk(root, opts); err != nil {
+		return nil, err
+	}
 
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	entries := buildSortedEntries(root, opts, state)
+	res := &Result{
+		Root:           root,
+		MaxDepth:       opts.MaxDepth,
+		MinBytes:       opts.MinBytes,
+		Entries:        entries,
+		SkippedErrors:  state.skipped,
+		DirsVisited:    state.dirsVisited,
+		FilesVisited:   state.filesVisited,
+		TotalBytesRoot: state.dirSizes[root],
+	}
+	if opts.MinBytes > 0 {
+		res.MinHuman = FormatBytes(opts.MinBytes)
+	}
+	return res, nil
+}
+
+func newDiskScanState() *diskScanState {
+	return &diskScanState{
+		dirSizes:    map[string]int64{},
+		fileEntries: map[string]int64{}, // path -> size, only if IncludeFiles
+	}
+}
+
+func (state *diskScanState) walk(root string, opts Options) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			skipped++
+			state.skipped++
 			// Skip unreadable dirs; continue siblings.
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
@@ -84,41 +120,45 @@ func Scan(root string, opts Options) (*Result, error) {
 		}
 
 		if d.IsDir() {
-			dirsVisited++
-			if _, ok := dirSizes[path]; !ok {
-				dirSizes[path] = 0
+			state.dirsVisited++
+			if _, ok := state.dirSizes[path]; !ok {
+				state.dirSizes[path] = 0
 			}
 			return nil
 		}
 
 		info, infoErr := d.Info()
 		if infoErr != nil {
-			skipped++
+			state.skipped++
+			logging.LogSwallowedError(infoErr)
 			return nil
 		}
-		filesVisited++
+		state.filesVisited++
 		sz := info.Size()
 		if opts.IncludeFiles {
 			depth := pathDepth(root, path)
 			if depth >= 0 && depth <= opts.MaxDepth {
-				fileEntries[path] = sz
+				state.fileEntries[path] = sz
 			}
 		}
-		// Attribute file size to every ancestor directory up to root.
-		for p := filepath.Dir(path); ; p = filepath.Dir(p) {
-			dirSizes[p] += sz
-			if p == root || filepath.Dir(p) == p {
-				break
-			}
-		}
+		attributeAncestors(state.dirSizes, root, path, sz)
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
+}
 
-	entries := make([]Entry, 0, len(dirSizes))
-	for path, sz := range dirSizes {
+func attributeAncestors(dirSizes map[string]int64, root, path string, sz int64) {
+	// Attribute file size to every ancestor directory up to root.
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
+		dirSizes[p] += sz
+		if p == root || filepath.Dir(p) == p {
+			break
+		}
+	}
+}
+
+func buildSortedEntries(root string, opts Options, state *diskScanState) []Entry {
+	entries := make([]Entry, 0, len(state.dirSizes))
+	for path, sz := range state.dirSizes {
 		depth := pathDepth(root, path)
 		if depth < 0 || depth > opts.MaxDepth {
 			continue
@@ -134,7 +174,7 @@ func Scan(root string, opts Options) (*Result, error) {
 			IsDir:     true,
 		})
 	}
-	for path, sz := range fileEntries {
+	for path, sz := range state.fileEntries {
 		if sz < opts.MinBytes {
 			continue
 		}
@@ -156,21 +196,7 @@ func Scan(root string, opts Options) (*Result, error) {
 	if opts.Limit > 0 && len(entries) > opts.Limit {
 		entries = entries[:opts.Limit]
 	}
-
-	res := &Result{
-		Root:           root,
-		MaxDepth:       opts.MaxDepth,
-		MinBytes:       opts.MinBytes,
-		Entries:        entries,
-		SkippedErrors:  skipped,
-		DirsVisited:    dirsVisited,
-		FilesVisited:   filesVisited,
-		TotalBytesRoot: dirSizes[root],
-	}
-	if opts.MinBytes > 0 {
-		res.MinHuman = FormatBytes(opts.MinBytes)
-	}
-	return res, nil
+	return entries
 }
 
 func pathDepth(root, path string) int {

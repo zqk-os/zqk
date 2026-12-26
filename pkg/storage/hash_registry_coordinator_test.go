@@ -61,7 +61,6 @@ func TestHashRegistry_CoordinatorIntegration(t *testing.T) {
 		status string,
 		err error,
 	) {
-		callbackWaiter.Invoke()
 		lastEvent.Lock()
 		lastEvent.kind = kind
 		lastEvent.batchSize = batchSize
@@ -69,6 +68,7 @@ func TestHashRegistry_CoordinatorIntegration(t *testing.T) {
 		lastEvent.status = status
 		lastEvent.err = err
 		lastEvent.Unlock()
+		callbackWaiter.Invoke()
 		// Also notify when we get the complete event
 		if status == "complete" {
 			completeWaiter.Invoke()
@@ -185,10 +185,11 @@ func TestHashRegistry_CoordinatorIntegration_NoProjectRoot(t *testing.T) {
 	if err := registry.Save(); err != nil {
 		t.Fatalf("Save() failed: %v", err)
 	}
-
-	// Wait a short time to ensure callback would have been called if it were going to be
-	// Since callback should NOT be called, we wait briefly and verify it wasn't
-	time.Sleep(50 * time.Millisecond)
+	// emitBatchEvent returns synchronously before spawning a goroutine when project root is unset,
+	// and Save() completes only after processBatch finishes.
+	if err := registry.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown() failed: %v", err)
+	}
 
 	// Callback should not be called without project root
 	if callbackWaiter.Count() != 0 {

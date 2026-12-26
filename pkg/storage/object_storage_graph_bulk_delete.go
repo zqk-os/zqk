@@ -67,7 +67,9 @@ func (g *GraphObjectStorage) BulkDelete(ctx context.Context, secCtx *pkgctx.Secu
 	}
 
 	if len(leafIDs) > 0 {
-		_ = g.ensureEntityIDIndex(ctx)
+		if idxErr := g.ensureEntityIDIndex(ctx); idxErr != nil {
+			logging.LogSwallowedError(idxErr)
+		}
 		if err := g.bulkDetachDeleteByIDs(ctx, leafIDs, idIndex, result); err != nil {
 			return result, err
 		}
@@ -139,7 +141,7 @@ func (g *GraphObjectStorage) detachDeleteEntitiesByIDs(ctx context.Context, ids 
 	_, err := g.conn.ExecuteQuery(ctx, q)
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.bulkDetachDelete ExecuteQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.bulkDetachDelete ExecuteQuery", err).Log()
 		}
 		return errfmt.Newf("bulk detach delete failed").Wrap(err)
 	}
@@ -156,7 +158,7 @@ func (g *GraphObjectStorage) ensureEntityIDIndex(ctx context.Context) error {
 	}
 	_, err := g.conn.ExecuteQuery(ctx, q)
 	if err != nil && isGraphRetryable(err) {
-		logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.bulkUnlink ExecuteQuery", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.bulkUnlink ExecuteQuery", err).Log()
 	}
 	return err
 }

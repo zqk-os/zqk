@@ -1,0 +1,10 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "run [id]"
+short: "Run one monitor by id or all enabled monitors"
+
+args:
+  type: "maximum"
+  max: 1
+
+common_flags: false

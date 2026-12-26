@@ -46,80 +46,7 @@ func NewGenerateProfileBuildersCmd() *cobra.Command {
 	}
 	cli.RequireSession(cmd, false) // no storage/session; codegen only
 	cli.BindAsyncProgress(cmd, func(cmd *cobra.Command, args []string) error {
-		logger := cmdLogger(cmd)
-
-		// Default profiles directory
-		if profilesDir == EmptyValue {
-			profilesDir = paths.ProcessInternalProfileSpecsDir
-		}
-
-		// Default output directory
-		if outputDir == EmptyValue {
-			outputDir = "pkg/specbuilder/profile_builders"
-		}
-
-		// Ensure output directory exists
-		if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
-			return errfmt.Newf("failed to create output directory").Wrap(err)
-		}
-
-		// Find all YAML files
-		entries, err := fileutil.ReadDir(profilesDir)
-		if err != nil {
-			if fileutil.IsNotExist(err) {
-				logging.Fluent(logger).Info("profiles directory does not exist, skipping profile builder generation").Log()
-				return nil
-			}
-			return errfmt.Newf("failed to read profiles directory").Wrap(err)
-		}
-
-		logging.Fluent(logger).Info("Starting profile builder generation").Log()
-		skipped := 0
-
-		var items []GenerateItem
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-
-			// Skip macOS AppleDouble/resource-fork files (._*)
-			if appledouble.SkipNameInReadDir(entry.Name()) {
-				continue
-			}
-
-			if !strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml") {
-				continue
-			}
-
-			if entry.Name() == "_placeholder.yaml" || objects.IsHashedFilename(entry.Name()) {
-				continue
-			}
-
-			profilePath := filepath.Join(profilesDir, entry.Name())
-
-			// Check if output file already exists (unless overwrite is set)
-			baseName := strings.TrimSuffix(entry.Name(), ".yaml")
-			baseName = strings.TrimSuffix(baseName, ".yml")
-			// Output file is now in sibling directory: ../bldr_profile_v1/{profile_name}_builder.go
-			parentDir := filepath.Dir(outputDir)
-			outputFile := filepath.Join(parentDir, "bldr_profile_v1", fmt.Sprintf("%s_builder.go", baseName))
-
-			if !overwrite {
-				if _, err := fileutil.Stat(outputFile); err == nil {
-					logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
-					skipped++
-					continue
-				}
-			}
-
-			items = append(items, GenerateItem{YAMLPath: profilePath, BaseName: baseName})
-		}
-
-		result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
-			return profile_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir)
-		})
-
-		return logSummaryAndCheckErrors(logger, result.Generated, skipped, result.Errors)
+		return runGenerateProfileBuilders(cmd, profilesDir, outputDir, overwrite)
 	})
 
 	// Apply help builder to command
@@ -127,4 +54,93 @@ func NewGenerateProfileBuildersCmd() *cobra.Command {
 
 	AddBuilderFlags(cmd, &profilesDir, "profiles-dir", paths.ProcessInternalProfileSpecsDir, "Directory containing YAML profile files", &outputDir, "pkg/specbuilder/profile_builders", &overwrite)
 	return cmd
+}
+
+func runGenerateProfileBuilders(cmd *cobra.Command, profilesDir, outputDir string, overwrite bool) error {
+	logger := cmdLogger(cmd)
+
+	// Default profiles directory
+	if profilesDir == EmptyValue {
+		profilesDir = paths.ProcessInternalProfileSpecsDir
+	}
+
+	// Default output directory
+	if outputDir == EmptyValue {
+		outputDir = "pkg/specbuilder/profile_builders"
+	}
+
+	// Ensure output directory exists
+	if err := fileutil.MkdirAll(outputDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf("failed to create output directory").Wrap(err)
+	}
+
+	items, skipped, missingDir, err := collectProfileGenerateItems(profilesDir, outputDir, overwrite, logger)
+	if err != nil {
+		return err
+	}
+	if missingDir {
+		return nil
+	}
+
+	result := ConcurrentGenerate(cmd.Context(), items, func(_ context.Context, item GenerateItem) error {
+		return profile_builders.GenerateBuilderFromYAML(item.YAMLPath, outputDir)
+	})
+
+	return logSummaryAndCheckErrors(logger, result.Generated, skipped, result.Errors)
+}
+
+func collectProfileGenerateItems(profilesDir, outputDir string, overwrite bool, logger logging.Logger) ([]GenerateItem, int, bool, error) {
+	// Find all YAML files
+	entries, err := fileutil.ReadDir(profilesDir)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			logging.Fluent(logger).Info("profiles directory does not exist, skipping profile builder generation").Log()
+			return nil, 0, true, nil
+		}
+		return nil, 0, false, errfmt.Newf("failed to read profiles directory").Wrap(err)
+	}
+
+	logging.Fluent(logger).Info("Starting profile builder generation").Log()
+	skipped := 0
+
+	var items []GenerateItem
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		// Skip macOS AppleDouble/resource-fork files (._*)
+		if appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+
+		if !strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml") {
+			continue
+		}
+
+		if entry.Name() == "_placeholder.yaml" || objects.IsHashedFilename(entry.Name()) {
+			continue
+		}
+
+		profilePath := filepath.Join(profilesDir, entry.Name())
+
+		// Check if output file already exists (unless overwrite is set)
+		baseName := strings.TrimSuffix(entry.Name(), ".yaml")
+		baseName = strings.TrimSuffix(baseName, ".yml")
+		// Output file is now in sibling directory: ../bldr_profile_v1/{profile_name}_builder.go
+		parentDir := filepath.Dir(outputDir)
+		outputFile := filepath.Join(parentDir, "bldr_profile_v1", fmt.Sprintf("%s_builder.go", baseName))
+
+		if !overwrite {
+			if _, err := fileutil.Stat(outputFile); err == nil {
+				logging.Fluent(logger).Debug(fmt.Sprintf("Skipping %s (builder already exists, use --overwrite to replace)", entry.Name())).Log()
+				skipped++
+				continue
+			}
+		}
+
+		items = append(items, GenerateItem{YAMLPath: profilePath, BaseName: baseName})
+	}
+
+	return items, skipped, false, nil
 }

@@ -255,7 +255,6 @@ func TestExtended_LifecycleCoordination_TriggerAndExecution(t *testing.T) {
 	s.keepAliveHeartbeat(cancelCtx)
 	s.healthMonitor(cancelCtx)
 	s.maybeReconcileSchedulerJobCASIndexBeforeReload(ctx)
-	time.Sleep(500 * time.Millisecond)
 }
 
 func TestExtended_HourglassWatchAndEscalate(t *testing.T) {

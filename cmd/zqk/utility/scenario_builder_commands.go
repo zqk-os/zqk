@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // NewScenarioBuilderCmd creates the scenario builder command.
@@ -72,7 +73,45 @@ func NewScenarioBuilderCmd() *cobra.Command {
 	return cmd
 }
 
-//nolint:gocyclo // Function orchestrates scenario building; complexity reduced via helper functions
+func applyScenarioSourceFromFlags(cmd *cobra.Command, builder *ScenarioBuilder, flags *ScenarioBuilderFlags, targetDir string) error {
+	switch {
+	case flags.DataFile != emptyValue:
+		return loadScenarioDataFileWithEvents(cmd, builder, flags)
+	case flags.ScenarioID != emptyValue:
+		return handleLoadFromScenario(builder, flags.ScenarioID, targetDir)
+	default:
+		return configureBuilderFromFlags(builder, flags)
+	}
+}
+
+func loadScenarioDataFileWithEvents(cmd *cobra.Command, builder *ScenarioBuilder, flags *ScenarioBuilderFlags) error {
+	// Emit start event (as progress - subscriber handles progress, warning, error, complete)
+	builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
+		"Loading scenario data from file",
+		map[string]any{"file": flags.DataFile})
+
+	if err := handleLoadDataFile(cmd, builder, flags); err != nil {
+		// Emit error event before returning
+		builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusError,
+			fmt.Sprintf("Failed to load data file: %s", err),
+			map[string]any{"file": flags.DataFile, "error": err.Error()})
+		return err
+	}
+	// Verify objects were loaded (handleLoadDataFile should have emitted success event)
+	if len(builder.dataFileObjects) == 0 {
+		err := errfmt.Errorf("no objects loaded from data file: %s (file may be empty or invalid YAML)", flags.DataFile)
+		builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusError,
+			err.Error(),
+			map[string]any{"file": flags.DataFile})
+		return err
+	}
+	// Emit completion event
+	builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusComplete,
+		"Successfully loaded scenario data from file",
+		map[string]any{"file": flags.DataFile, "count": len(builder.dataFileObjects)})
+	return nil
+}
+
 func runScenarioBuilder(cmd *cobra.Command, args []string) error {
 	// Parse flags
 	flags, err := parseScenarioBuilderFlags(cmd)
@@ -98,42 +137,8 @@ func runScenarioBuilder(cmd *cobra.Command, args []string) error {
 		return handleCopyObjects(cmd, builder, flags)
 	}
 
-	// Handle loading data from file
-	if flags.DataFile != emptyValue {
-		// Emit start event (as progress - subscriber handles progress, warning, error, complete)
-		builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusProgress,
-			"Loading scenario data from file",
-			map[string]any{"file": flags.DataFile})
-
-		if err := handleLoadDataFile(cmd, builder, flags); err != nil {
-			// Emit error event before returning
-			builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusError,
-				fmt.Sprintf("Failed to load data file: %s", err),
-				map[string]any{"file": flags.DataFile, "error": err.Error()})
-			return err
-		}
-		// Verify objects were loaded (handleLoadDataFile should have emitted success event)
-		if len(builder.dataFileObjects) == 0 {
-			err := errfmt.Errorf("no objects loaded from data file: %s (file may be empty or invalid YAML)", flags.DataFile)
-			builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusError,
-				err.Error(),
-				map[string]any{"file": flags.DataFile})
-			return err
-		}
-		// Emit completion event
-		builder.emitCoordinatorEvent(pkgctx.NewSystemContext(), ScenarioBuilderProfileName, scenarioBuilderStatusComplete,
-			"Successfully loaded scenario data from file",
-			map[string]any{"file": flags.DataFile, "count": len(builder.dataFileObjects)})
-	} else if flags.ScenarioID != emptyValue {
-		// Load from scenario object if specified
-		if err := handleLoadFromScenario(builder, flags.ScenarioID, targetDir); err != nil {
-			return err
-		}
-	} else {
-		// Configure from command-line flags
-		if err := configureBuilderFromFlags(builder, flags); err != nil {
-			return err
-		}
+	if err := applyScenarioSourceFromFlags(cmd, builder, flags, targetDir); err != nil {
+		return err
 	}
 
 	// Handle dry run
@@ -149,8 +154,8 @@ func runScenarioBuilder(cmd *cobra.Command, args []string) error {
 	time.Sleep(100 * time.Millisecond)
 
 	// Flush stdout/stderr to ensure all output is visible (OS-level buffering)
-	_ = os.Stdout.Sync() //nolint:errcheck // Best effort
-	_ = os.Stderr.Sync() //nolint:errcheck // Best effort
+	logging.LogSwallowedError(os.Stdout.Sync())
+	logging.LogSwallowedError(os.Stderr.Sync())
 
 	return buildErr
 }

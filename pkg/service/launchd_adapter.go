@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -73,8 +74,23 @@ func (a *LaunchdAdapter) runCmd(ctx context.Context, name string, args ...string
 
 func escapePlistText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return b.String()
+}
+
+func (a *LaunchdAdapter) unloadService(ctx context.Context, uid, label, plistPath string) {
+	cmds := [][]string{
+		{"bootout", "gui/" + uid + "/" + label},
+		{"bootout", "gui/" + uid, plistPath},
+		{"unload", "-w", plistPath},
+	}
+	for _, args := range cmds {
+		if _, err := a.runCmd(ctx, "launchctl", args...); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 // PlistContent generates the XML plist definition for a ServiceSpec.
@@ -85,19 +101,19 @@ func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
 
 	// Label
-	b.WriteString(fmt.Sprintf("  <key>Label</key>\n  <string>%s</string>\n", escapePlistText(spec.ID)))
+	fmt.Fprintf(&b, "  <key>Label</key>\n  <string>%s</string>\n", escapePlistText(spec.ID))
 
 	// ProgramArguments
 	b.WriteString("  <key>ProgramArguments</key>\n  <array>\n")
-	b.WriteString(fmt.Sprintf("    <string>%s</string>\n", escapePlistText(spec.Executable)))
+	fmt.Fprintf(&b, "    <string>%s</string>\n", escapePlistText(spec.Executable))
 	for _, arg := range spec.Arguments {
-		b.WriteString(fmt.Sprintf("    <string>%s</string>\n", escapePlistText(arg)))
+		fmt.Fprintf(&b, "    <string>%s</string>\n", escapePlistText(arg))
 	}
 	b.WriteString("  </array>\n")
 
 	// WorkingDirectory
 	if spec.WorkingDir != "" {
-		b.WriteString(fmt.Sprintf("  <key>WorkingDirectory</key>\n  <string>%s</string>\n", escapePlistText(spec.WorkingDir)))
+		fmt.Fprintf(&b, "  <key>WorkingDirectory</key>\n  <string>%s</string>\n", escapePlistText(spec.WorkingDir))
 	}
 
 	// EnvironmentVariables (sorted keys for deterministic output)
@@ -109,7 +125,7 @@ func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			b.WriteString(fmt.Sprintf("    <key>%s</key>\n    <string>%s</string>\n", escapePlistText(k), escapePlistText(spec.Environment[k])))
+			fmt.Fprintf(&b, "    <key>%s</key>\n    <string>%s</string>\n", escapePlistText(k), escapePlistText(spec.Environment[k]))
 		}
 		b.WriteString("  </dict>\n")
 	}
@@ -130,10 +146,10 @@ func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 
 	// StandardOutPath & StandardErrorPath
 	if spec.StandardOutPath != "" {
-		b.WriteString(fmt.Sprintf("  <key>StandardOutPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardOutPath)))
+		fmt.Fprintf(&b, "  <key>StandardOutPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardOutPath))
 	}
 	if spec.StandardErrorPath != "" {
-		b.WriteString(fmt.Sprintf("  <key>StandardErrorPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardErrorPath)))
+		fmt.Fprintf(&b, "  <key>StandardErrorPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardErrorPath))
 	}
 
 	b.WriteString("</dict>\n</plist>\n")
@@ -164,9 +180,7 @@ func (a *LaunchdAdapter) Install(ctx context.Context, spec ServiceSpec) error {
 
 	if a.IsAvailable() {
 		uid := strconv.Itoa(os.Getuid())
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+spec.ID)
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-		_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+		a.unloadService(ctx, uid, spec.ID, plistPath)
 
 		if _, err := a.runCmd(ctx, "launchctl", "bootstrap", "gui/"+uid, plistPath); err != nil {
 			if _, err2 := a.runCmd(ctx, "launchctl", "load", "-w", plistPath); err2 != nil {
@@ -194,9 +208,7 @@ func (a *LaunchdAdapter) Uninstall(ctx context.Context, id string) error {
 
 	if a.IsAvailable() {
 		uid := strconv.Itoa(os.Getuid())
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+id)
-		_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-		_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+		a.unloadService(ctx, uid, id, plistPath)
 	}
 
 	if _, err := fileutil.Stat(plistPath); os.IsNotExist(err) {
@@ -250,6 +262,7 @@ func (a *LaunchdAdapter) Stop(ctx context.Context, id string) error {
 func (a *LaunchdAdapter) Restart(ctx context.Context, id string) error {
 	if err := a.Stop(ctx, id); err != nil && !errors.Is(err, ErrServiceNotRunning) {
 		// Ignore not running on restart
+		logging.LogSwallowedError(err)
 	}
 	return a.Start(ctx, id)
 }
@@ -304,11 +317,11 @@ func (a *LaunchdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 
 		plistPath := filepath.Join(dir, entry.Name())
 		if a.IsAvailable() {
-			_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid+"/"+label)
-			_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
-			_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
+			a.unloadService(ctx, uid, label, plistPath)
 		}
-		_ = fileutil.Remove(plistPath)
+		if err := fileutil.Remove(plistPath); err != nil && !os.IsNotExist(err) {
+			logging.LogSwallowedError(err)
+		}
 		cleaned = append(cleaned, label)
 	}
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -162,120 +163,106 @@ func initializeAsyncCheckContext(cmd *cobra.Command, ctx *cli.Context) (*AsyncCh
 // startSchedulerInBackground starts the scheduler daemon in the background if not already running
 // This ensures cache pre-warming jobs can run during system check
 func startSchedulerInBackground(projectRoot string, logger logging.Logger, profile string) {
-	// Check if scheduler is already running
 	sched := schedulerpkg.GetGlobalScheduler()
 	if sched != nil && sched.IsRunning() {
 		logging.Fluent(logger).Debug("Scheduler already running, skipping background start").Log()
 		return
 	}
 
-	// Check if scheduler is running in another process (via PID file)
-	// IsSchedulerRunning will automatically clean up stale PID files
-	// Use timeout to prevent blocking if PID file check hangs
-	if projectRoot != emptyValue {
-		checkDone := make(chan struct {
-			running bool
-			pid     int
-			err     error
-		}, 1)
-
-		statusBud := goroutinelabels.DefaultBudget()
-		statusBuilder := goroutinelabels.NewGoroutine("scheduler_status_check", "checking if scheduler is running")
-		if statusBud != nil {
-			statusBuilder = statusBuilder.WithBudget(statusBud)
-		}
-		statusBuilder.StartSimple(func() {
-			running, pid, err := schedulerpkg.IsSchedulerRunning(projectRoot)
-			checkDone <- struct {
-				running bool
-				pid     int
-				err     error
-			}{running, pid, err}
-		})
-
-		// Wait for check with timeout (2 seconds max)
-		checkTimer := time.NewTimer(2 * time.Second)
-		select {
-		case result := <-checkDone:
-			checkTimer.Stop()
-			if result.err != nil {
-				logging.Fluent(logger).Debug("Failed to check scheduler status, will attempt to start").
-					WithError(result.err).
-					Log()
-			} else if result.running {
-				logging.Fluent(logger).Debug("Scheduler daemon already running in another process, skipping background start").
-					Int("pid", result.pid).
-					Log()
-				return
-			}
-			// If not running, continue to start scheduler (stale PID files are cleaned up by IsSchedulerRunning)
-		case <-checkTimer.C:
-			// Timeout - assume scheduler is not running and continue (non-blocking)
-			logging.Fluent(logger).Debug("Scheduler status check timed out, assuming not running and continuing").Log()
-		}
+	if projectRoot != emptyValue && isExternalSchedulerRunning(projectRoot, logger) {
+		return
 	}
 
-	// Start scheduler in background goroutine
 	bgBud := goroutinelabels.DefaultBudget()
 	bgBuilder := goroutinelabels.NewGoroutine("system_check_scheduler_background", "starting scheduler daemon in background")
 	if bgBud != nil {
 		bgBuilder = bgBuilder.WithBudget(bgBud)
 	}
 	bgBuilder.StartSimple(func() {
-		// Create storage provider for scheduler
-		systemCtx := pkgctx.NewSystemContext()
-		storageCtx, cancel := context.WithTimeout(systemCtx, 30*time.Second)
-		defer cancel()
+		runBackgroundSchedulerDaemon(projectRoot, logger)
+	})
+}
 
-		storageFactory, err := storagepkg.NewStorageFactory(storageCtx, projectRoot)
-		if err != nil {
-			logging.Fluent(logger).Debug("Failed to create storage factory for background scheduler (non-critical)").
-				WithError(err).
+func isExternalSchedulerRunning(projectRoot string, logger logging.Logger) bool {
+	type statusResult struct {
+		running bool
+		pid     int
+		err     error
+	}
+	checkDone := make(chan statusResult, 1)
+
+	statusBud := goroutinelabels.DefaultBudget()
+	statusBuilder := goroutinelabels.NewGoroutine("scheduler_status_check", "checking if scheduler is running")
+	if statusBud != nil {
+		statusBuilder = statusBuilder.WithBudget(statusBud)
+	}
+	statusBuilder.StartSimple(func() {
+		running, pid, err := schedulerpkg.IsSchedulerRunning(projectRoot)
+		checkDone <- statusResult{running: running, pid: pid, err: err}
+	})
+
+	checkTimer := time.NewTimer(2 * time.Second)
+	defer checkTimer.Stop()
+	select {
+	case result := <-checkDone:
+		if result.err != nil {
+			logging.Fluent(logger).Debug("Failed to check scheduler status, will attempt to start").
+				WithError(result.err).
 				Log()
-			return
+		} else if result.running {
+			logging.Fluent(logger).Debug("Scheduler daemon already running in another process, skipping background start").
+				Int("pid", result.pid).
+				Log()
+			return true
 		}
+	case <-checkTimer.C:
+		logging.Fluent(logger).Debug("Scheduler status check timed out, assuming not running and continuing").Log()
+	}
+	return false
+}
 
-		var storageProvider storagepkg.ObjectStorageProvider
-		if storageFactory != nil {
-			storageProvider = storageFactory.GetStorage()
-		}
+func runBackgroundSchedulerDaemon(projectRoot string, logger logging.Logger) {
+	systemCtx := pkgctx.NewSystemContext()
+	storageCtx, cancel := context.WithTimeout(systemCtx, 30*time.Second)
+	defer cancel()
 
-		// Get or create scheduler
-		specLoader := objects.GetGlobalSpecLoader()
-		lifecycleLoader := objects.GetGlobalLifecycleLoader()
-		sched := schedulerpkg.NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, projectRoot, NewObjectIDCacheBuilderForScheduler())
+	storageFactory, err := wave3StorageFactoryProvider(storageCtx, projectRoot)
+	if err != nil {
+		logging.Fluent(logger).Debug("Failed to create storage factory for background scheduler (non-critical)").
+			WithError(err).
+			Log()
+		return
+	}
 
-		if false {
-			logging.Fluent(logger).Debug("Failed to create scheduler instance (non-critical)").Log()
-			return
-		}
+	var storageProvider storagepkg.ObjectStorageProvider
+	if storageFactory != nil {
+		storageProvider = storageFactory.GetStorage()
+	}
 
-		// Set security context
-		secCtx := pkgctx.NewSystemSecurityContext()
-		sched.SetSecurityContext(secCtx)
+	specLoader := objects.GetGlobalSpecLoader()
+	lifecycleLoader := objects.GetGlobalLifecycleLoader()
+	sched := schedulerpkg.NewSchedulerWithProjectRoot(storageProvider, specLoader, lifecycleLoader, projectRoot, NewObjectIDCacheBuilderForScheduler())
 
-		// Create background context that won't be cancelled when check command completes
-		// Use system context so scheduler can run independently
-		backgroundCtx := pkgctx.NewSystemContext()
-
-		// Start scheduler in background (non-blocking)
-		// Note: Start() blocks until context is cancelled, so this goroutine will run until shutdown
-		logging.Fluent(logger).Info("Starting scheduler daemon in background for cache pre-warming").
+	backgroundCtx := pkgctx.NewSystemContext()
+	logging.Fluent(logger).Info("Starting scheduler daemon in background for cache pre-warming").
+		ProjectRoot(projectRoot).
+		Log()
+	startErr := sched.Start(backgroundCtx)
+	when.When(func() bool { return startErr == nil }).Then(func() {
+		logging.Fluent(logger).Info("Scheduler daemon started successfully in background").Log()
+	}).OrElse(func() {
+		logging.Fluent(logger).Warn("Failed to start scheduler in background (non-critical, cache pre-warming may be slower)").
+			WithError(startErr).
 			ProjectRoot(projectRoot).
 			Log()
-		startErr := sched.Start(backgroundCtx)
-		when.When(func() bool { return startErr == nil }).Then(func() {
-			logging.Fluent(logger).Info("Scheduler daemon started successfully in background").Log()
-		}).OrElse(func() {
-			logging.Fluent(logger).Warn("Failed to start scheduler in background (non-critical, cache pre-warming may be slower)").
-				WithError(startErr).
-				ProjectRoot(projectRoot).
-				Log()
-			when.When(func() bool { return projectRoot != emptyValue }).Then(func() {
-				_ = schedulerpkg.RemovePIDFile(projectRoot) //nolint:errcheck // Best effort cleanup
-			}).Run()
-		}).Run()
-	})
+		if projectRoot != emptyValue {
+			if rmErr := schedulerpkg.RemovePIDFile(projectRoot); rmErr != nil {
+				logging.Fluent(logger).Debug("Failed to remove scheduler PID file after failed start (non-critical)").
+					WithError(rmErr).
+					Log()
+			}
+		}
+	}).Run()
 }
 
 func (acc *AsyncCheckContext) getOperationCallback() concurrency.OperationCallback {
@@ -330,11 +317,9 @@ func handleClearCache(checkCtx *AsyncCheckContext) error {
 	}
 
 	if !clearCache {
-		if checkCtx.Cmd != nil {
-			if refreshCache, _ := checkCtx.Cmd.Flags().GetBool("refresh-cache"); refreshCache {
-				asyncValidator := GetAsyncValidator(checkCtx.Cmd.Context(), checkCtx.ProjectRoot, 0)
-				asyncValidator.InvalidateBlockingReferenceIssues()
-			}
+		if flagutil.Bool(checkCtx.Cmd, "refresh-cache") {
+			asyncValidator := GetAsyncValidator(checkCtx.Cmd.Context(), checkCtx.ProjectRoot, 0)
+			asyncValidator.InvalidateBlockingReferenceIssues()
 		}
 		return nil
 	}
@@ -498,7 +483,7 @@ func initializeAsyncValidator(checkCtx *AsyncCheckContext) error {
 	// shouldUseCachedState() already checks mtime and integrity issues, so we only need to invalidate
 	// entries that have integrity issues (which may need fixing)
 	if shouldAutoFix(checkCtx.Cmd) {
-		clearCache, _ := checkCtx.Cmd.Flags().GetBool("clear-cache")
+		clearCache := flagutil.Bool(checkCtx.Cmd, "clear-cache")
 		if !clearCache {
 			// Only invalidate entries with integrity issues - unchanged files will use cache via shouldUseCachedState()
 			invalidated := checkCtx.AsyncValidator.InvalidateIntegrityIssues()
@@ -582,7 +567,7 @@ func discoverObjectKindsWithTimeout(ctx context.Context, processDir string, time
 // do not call discoverObjectKinds (field registry) to avoid redundant work and meet cold ≤20s target.
 func determineCheckTarget(checkCtx *AsyncCheckContext, args []string) error {
 	// Fast iteration: validate only IDs listed in file (skips full discovery of other objects)
-	if path, _ := checkCtx.Cmd.Flags().GetString("ids-from-file"); path != emptyValue {
+	if path := flagutil.String(checkCtx.Cmd, "ids-from-file"); path != emptyValue {
 		ids, err := readIDsFromFile(path)
 		if err != nil {
 			return err
@@ -684,55 +669,55 @@ func discoverAndEnqueueObjects(checkCtx *AsyncCheckContext) error {
 	return st.err
 }
 
-func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
-	processDir, err := resolveProcessDirForAsyncCheck(checkCtx)
-	if err != nil {
-		return err
+func openAsyncCheckStorageProvider(checkCtx *AsyncCheckContext) (storagepkg.ObjectStorageProvider, func()) {
+	if checkCtx.StorageProvider != nil {
+		return checkCtx.StorageProvider, func() {}
 	}
-	objectIDCache := GetGlobalObjectIDCache()
-	useCacheDiscovery := objectIDCache.IsPopulatedForProject(checkCtx.ProjectRoot)
+	if checkCtx.ProjectRoot == emptyValue {
+		return nil, func() {}
+	}
+	factory, storageErr := wave3StorageFactoryProvider(pkgctx.NewSystemContext(), checkCtx.ProjectRoot)
+	if storageErr != nil || factory == nil {
+		return nil, func() {}
+	}
+	sp := factory.GetStorage()
+	return sp, func() {
+		if shutErr := sp.Shutdown(context.Background()); shutErr != nil && checkCtx.Logger != nil {
+			logging.Fluent(checkCtx.Logger).Debug("Failed to shut down temporary async-check storage provider").
+				WithError(shutErr).
+				Log()
+		}
+	}
+}
 
+func validateObjectIDCacheFreshness(checkCtx *AsyncCheckContext, objectIDCache *ObjectIDCache, storageProvider storagepkg.ObjectStorageProvider) bool {
+	if storageProvider == nil {
+		return true
+	}
+	validateCtx := checkCtx.Cmd.Context()
+	if validateCtx == nil {
+		validateCtx = pkgctx.NewSystemContext()
+	}
+	validateCtx, cancel := context.WithTimeout(validateCtx, 5*time.Second)
+	fresh := objectIDCache.ValidateCacheFreshnessAgainstStorage(validateCtx, checkCtx.ProjectRoot, storageProvider, 5)
+	cancel()
+	if !fresh {
+		if checkCtx.Logger != nil {
+			logging.Fluent(checkCtx.Logger).Info("Object ID cache count mismatch with storage; using storage discovery and triggering cache rebuild").
+				Log()
+		}
+		objectIDCache.ClearInMemoryCache(checkCtx.ProjectRoot)
+		TriggerBackgroundObjectIDCacheForceRebuild(checkCtx.ProjectRoot)
+	}
+	return fresh
+}
+
+func resolveDiscoveryKinds(checkCtx *AsyncCheckContext, processDir string, objectIDCache *ObjectIDCache, useCacheDiscovery bool) []string {
 	var kinds []string
-
-	// Use shared storage from run when set (discovery + ref validation share one); else create for this scope only.
-	storageProvider := checkCtx.StorageProvider
-	if storageProvider == nil && checkCtx.ProjectRoot != emptyValue {
-		factory, storageErr := storagepkg.NewStorageFactory(pkgctx.NewSystemContext(), checkCtx.ProjectRoot)
-		if storageErr == nil {
-			storageProvider = factory.GetStorage()
-			defer func() { _ = storageProvider.Shutdown(context.Background()) }() // Background: request-or-shutdown derived
-		}
-		if storageErr != nil {
-			storageProvider = nil
-		}
-	}
-
-	// Validate cache vs storage counts before picking kinds so we don't use a stale cache
-	// (e.g. loaded from disk when it was built before some objects existed).
-	// If counts don't match, fall back to storage discovery and trigger rebuild.
-	if useCacheDiscovery && storageProvider != nil {
-		validateCtx := checkCtx.Cmd.Context()
-		if validateCtx == nil {
-			validateCtx = pkgctx.NewSystemContext()
-		}
-		validateCtx, cancel := context.WithTimeout(validateCtx, 5*time.Second)
-		fresh := objectIDCache.ValidateCacheFreshnessAgainstStorage(validateCtx, checkCtx.ProjectRoot, storageProvider, 5)
-		cancel()
-		if !fresh {
-			useCacheDiscovery = false
-			if checkCtx.Logger != nil {
-				logging.Fluent(checkCtx.Logger).Info("Object ID cache count mismatch with storage; using storage discovery and triggering cache rebuild").
-					Log()
-			}
-			objectIDCache.ClearInMemoryCache(checkCtx.ProjectRoot)
-			TriggerBackgroundObjectIDCacheForceRebuild(checkCtx.ProjectRoot)
-		}
-	}
-
-	if checkCtx.TargetKind != emptyValue {
-		kinds = []string{checkCtx.TargetKind}
-	} else if len(checkCtx.TargetIDs) > 0 {
-		// When checking specific IDs, only discover kinds that can contain those IDs.
+	switch {
+	case checkCtx.TargetKind != emptyValue:
+		return []string{checkCtx.TargetKind}
+	case len(checkCtx.TargetIDs) > 0:
 		kindSet := make(map[string]bool)
 		for _, id := range checkCtx.TargetIDs {
 			if k := inferKindFromID(id); k != emptyValue {
@@ -744,166 +729,135 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 			for k := range kindSet {
 				kinds = append(kinds, k)
 			}
-		} else {
-			kinds = objectIDCache.GetKinds()
-			if len(kinds) == 0 {
-				kinds = discoverObjectKindsWithTimeout(checkCtx.Cmd.Context(), processDir, 30*time.Second, checkCtx.Logger)
-				if kinds == nil {
-					kinds = []string{}
-				}
-			}
+			return kinds
 		}
-	} else {
-		// When cache is populated, get kinds from cache (avoids field registry LoadFields + GetAllKinds).
+		kinds = objectIDCache.GetKinds()
+	default:
 		if useCacheDiscovery {
 			kinds = objectIDCache.GetKinds()
 		}
-		if len(kinds) == 0 {
-			kinds = discoverObjectKindsWithTimeout(checkCtx.Cmd.Context(), processDir, 30*time.Second, checkCtx.Logger)
-			if kinds == nil {
-				kinds = []string{}
-			}
+	}
+	if len(kinds) == 0 {
+		kinds = discoverObjectKindsWithTimeout(checkCtx.Cmd.Context(), processDir, 30*time.Second, checkCtx.Logger)
+		if kinds == nil {
+			kinds = []string{}
 		}
 	}
+	return kinds
+}
 
-	// Surface discovery phase via structured logging/coordination instead of
-	// writing directly to stderr by default. This keeps us aligned with the
-	// logging and notification framework while still giving early visibility.
-	if checkCtx.Logger != nil {
-		logging.Fluent(checkCtx.Logger).Info("Starting object discovery").
-			Int("kind_count", len(kinds)).
-			String("target_kind", checkCtx.TargetKind).
-			Log()
-	}
-
-	profile := systemProfileHuman // Default
-	if checkCtx.Ctx != nil && checkCtx.Ctx.Profile != emptyValue {
-		profile = checkCtx.Ctx.Profile
-	}
-
-	// Emit discovery start event via coordinator (using system_check operation ID for multi-agent coordination)
-	operationID := checkCtx.OperationID
-	if operationID == emptyValue {
-		// Fallback if operation ID not set (shouldn't happen in normal flow)
-		operationID = fmt.Sprintf("check_%d", time.Now().UnixNano())
-	}
-
-	// Emit discovery start event immediately (synchronously) so subscribers can catch it
-	// before discovery work begins
-	emitDiscoveryStartEventViaCoordinator(
-		checkCtx.Cmd.Context(),
-		checkCtx.ProjectRoot,
-		storageProvider,
-		operationID, // Use same operation ID as system_check for unified coordination
-		kinds,
-		checkCtx.TargetKind,
-		processDir,
-		profile,
-	)
-
-	// Discovery start message is emitted via emitDiscoveryStartEventViaCoordinator above;
-	// TerminalProgressSubscriber prints it (single source, avoids duplicate "Starting discovery across N kinds...").
-
-	enqueueStart := time.Now()
-
-	var filesStream <-chan []scannedFile
-	var collectFinalResults func() []scannedFile
-	// When checking specific IDs, use storage-based discovery so we find objects that exist on disk
-	// but may not be in the object ID cache yet (e.g. new or uncached criteria). Cache-based
-	// discovery only returns entries already in the cache, so "check CRIT-9005" would validate
-	// 0 objects if CRIT-9005 was never cached.
-	useStorageDiscoveryForTargetIDs := len(checkCtx.TargetIDs) > 0
-	// Prefer cache-based discovery when the requested IDs are already present in the object ID cache
-	// and the cached file paths exist on disk. This avoids the storage-based discovery path missing
-	// disk-only YAML objects when stream/CAS indexes lag behind.
-	if useCacheDiscovery && useStorageDiscoveryForTargetIDs && objectIDCache != nil && len(checkCtx.TargetIDs) > 0 {
-		allTargetsInCache := true
-		// For small ID sets (typical CLI usage), confirm cached file paths exist for determinism.
-		// For large sets, avoid per-ID fs stats and trust cache presence.
-		checkExistence := len(checkCtx.TargetIDs) <= 25
-		// Resolve once: resolveProcessDirForProject rebuilds the path cache (reads brand settings);
-		// doing that per ID would multiply file opens and work under ulimit.
-		var procBase string
-		var procResolveErr error
-		if checkExistence {
-			procBase, procResolveErr = resolveProcessDirForAsyncCheck(checkCtx)
+func cachedTargetEntryExistsOnDisk(checkCtx *AsyncCheckContext, entry *ObjectIDCacheEntry, procBase string, procResolveErr error) bool {
+	entryPath := entry.FilePath
+	var candidates []string
+	if filepath.IsAbs(entryPath) {
+		candidates = append(candidates, entryPath)
+	} else {
+		if procResolveErr != nil {
+			candidates = append(candidates,
+				filepath.Join(checkCtx.ProjectRoot, entryPath),
+				filepath.Join(datacell.ProcessPrimaryDir(checkCtx.ProjectRoot), entryPath),
+			)
+		} else {
+			candidates = append(candidates,
+				filepath.Join(checkCtx.ProjectRoot, entryPath),
+				filepath.Join(procBase, entryPath),
+			)
 		}
-		for _, id := range checkCtx.TargetIDs {
-			entry, ok := objectIDCache.Get(id)
-			if !ok {
-				allTargetsInCache = false
-				break
-			}
-			entry, ok = nildecode.DecodeNonNilPayload[*ObjectIDCacheEntry](entry)
-			if !ok || entry.FilePath == emptyValue {
-				allTargetsInCache = false
-				break
-			}
-			if checkExistence {
-				entryPath := entry.FilePath
-				candidates := []string{}
-				if filepath.IsAbs(entryPath) {
-					candidates = append(candidates, entryPath)
+		if entry.Kind != emptyValue {
+			if kindDir := objects.GetDirectoryFromKind(entry.Kind); kindDir != emptyValue {
+				if procResolveErr != nil {
+					candidates = append(candidates, filepath.Join(datacell.CellCASPrimaryDir(checkCtx.ProjectRoot, kindDir), entryPath))
 				} else {
-					// Best-effort: try common expansions. ObjectIDCacheEntry.FilePath is
-					// expected to be absolute, but if it isn't (e.g. cache metadata not
-					// loaded for the current process), these candidates keep discovery
-					// deterministic for on-disk YAML.
-					if procResolveErr != nil {
-						candidates = append(candidates,
-							filepath.Join(checkCtx.ProjectRoot, entryPath),
-							filepath.Join(datacell.ProcessPrimaryDir(checkCtx.ProjectRoot), entryPath),
-						)
-					} else {
-						candidates = append(candidates,
-							filepath.Join(checkCtx.ProjectRoot, entryPath),
-							filepath.Join(procBase, entryPath),
-						)
-					}
-					if entry.Kind != emptyValue {
-						if kindDir := objects.GetDirectoryFromKind(entry.Kind); kindDir != emptyValue {
-							if procResolveErr != nil {
-								candidates = append(candidates,
-									filepath.Join(datacell.CellCASPrimaryDir(checkCtx.ProjectRoot, kindDir), entryPath),
-								)
-							} else {
-								candidates = append(candidates,
-									filepath.Join(procBase, kindDir, entryPath),
-								)
-							}
-						}
-					}
+					candidates = append(candidates, filepath.Join(procBase, kindDir, entryPath))
 				}
-
-				found := false
-				for _, p := range candidates {
-					if _, err := fileutil.Stat(p); err == nil {
-						found = true
-						break
-					}
-				}
-				if !found {
-					allTargetsInCache = false
-					break
-				}
-			}
-		}
-
-		if allTargetsInCache {
-			useStorageDiscoveryForTargetIDs = false
-			if checkCtx.Logger != nil {
-				logging.Fluent(checkCtx.Logger).Info("Using object ID cache discovery for requested IDs").
-					Int("target_id_count", len(checkCtx.TargetIDs)).
-					Log()
 			}
 		}
 	}
-	useCacheForDiscovery := useCacheDiscovery && !useStorageDiscoveryForTargetIDs
+	for _, p := range candidates {
+		if _, err := fileutil.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func allTargetIDsPresentInCache(checkCtx *AsyncCheckContext, objectIDCache *ObjectIDCache) bool {
+	checkExistence := len(checkCtx.TargetIDs) <= 25
+	var procBase string
+	var procResolveErr error
+	if checkExistence {
+		procBase, procResolveErr = resolveProcessDirForAsyncCheck(checkCtx)
+	}
+	for _, id := range checkCtx.TargetIDs {
+		entry, ok := objectIDCache.Get(id)
+		if !ok {
+			return false
+		}
+		entry, ok = nildecode.DecodeNonNilPayload[*ObjectIDCacheEntry](entry)
+		if !ok || entry.FilePath == emptyValue {
+			return false
+		}
+		if checkExistence && !cachedTargetEntryExistsOnDisk(checkCtx, entry, procBase, procResolveErr) {
+			return false
+		}
+	}
+	return true
+}
+
+func streamAndAwaitDiscoveryEnqueue(checkCtx *AsyncCheckContext, filesStream <-chan []scannedFile) error {
+	enqueueDone := make(chan struct{})
+	var enqueueErr error
+	enqueueBuilder := goroutinelabels.NewGoroutine("discovery_enqueue_stream", "enqueuing files as they're discovered").
+		AsControlPlane().
+		WithContext(checkCtx.Cmd.Context()).
+		WithCleanup(func() {
+			close(enqueueDone)
+		})
+	enqueueBuilder.StartSimple(func() {
+		enqueueErr = enqueueFilesAsDiscovered(checkCtx, filesStream)
+	})
+
+	select {
+	case <-enqueueDone:
+	case <-checkCtx.Cmd.Context().Done():
+		logging.Fluent(checkCtx.Logger).Debug("Discovery enqueue cancelled").WithError(checkCtx.Cmd.Context().Err()).Log()
+	}
+	return enqueueErr
+}
+
+func shouldUseCacheForAsyncDiscovery(checkCtx *AsyncCheckContext, objectIDCache *ObjectIDCache, useCacheDiscovery bool) (useCacheForDiscovery, useStorageDiscoveryForTargetIDs bool) {
+	useStorageDiscoveryForTargetIDs = len(checkCtx.TargetIDs) > 0
+	if useCacheDiscovery && useStorageDiscoveryForTargetIDs && objectIDCache != nil && allTargetIDsPresentInCache(checkCtx, objectIDCache) {
+		useStorageDiscoveryForTargetIDs = false
+		if checkCtx.Logger != nil {
+			logging.Fluent(checkCtx.Logger).Info("Using object ID cache discovery for requested IDs").
+				Int("target_id_count", len(checkCtx.TargetIDs)).
+				Log()
+		}
+	}
+	useCacheForDiscovery = useCacheDiscovery && !useStorageDiscoveryForTargetIDs
 	if useCacheForDiscovery && checkCtx.TargetKind != emptyValue {
 		if storagepkg.IsHighVolumeKindForCache(checkCtx.TargetKind) || len(objectIDCache.GetEntriesByKind(checkCtx.TargetKind)) == 0 {
 			useCacheForDiscovery = false
 		}
 	}
+	return useCacheForDiscovery, useStorageDiscoveryForTargetIDs
+}
+
+func startAsyncCheckDiscoveryStream(
+	checkCtx *AsyncCheckContext,
+	storageProvider storagepkg.ObjectStorageProvider,
+	objectIDCache *ObjectIDCache,
+	useCacheDiscovery bool,
+	operationID string,
+	kinds []string,
+	supplementalKinds []string,
+	profile string,
+) (<-chan []scannedFile, func() []scannedFile) {
+	useCacheForDiscovery, useStorageDiscoveryForTargetIDs := shouldUseCacheForAsyncDiscovery(checkCtx, objectIDCache, useCacheDiscovery)
+
+	var filesStream <-chan []scannedFile
+	var collectFinalResults func() []scannedFile
 	if useCacheForDiscovery {
 		if checkCtx.Logger != nil {
 			logging.Fluent(checkCtx.Logger).Info("Using object ID cache for discovery (skipping storage list)").
@@ -921,37 +875,76 @@ func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
 		filesStream, collectFinalResults = discoverObjectsParallel(checkCtx.Cmd.Context(), checkCtx.ProjectRoot, operationID, kinds, checkCtx.TargetIDs, checkCtx.Logger, storageProvider, profile)
 	}
 
-	// Start enqueuing files as they're discovered (concurrent with discovery)
-	// This allows validation to start immediately instead of waiting for all discovery to complete
-	enqueueDone := make(chan struct{})
-	var enqueueErr error
-	enqueueBuilder := goroutinelabels.NewGoroutine("discovery_enqueue_stream", "enqueuing files as they're discovered").
-		AsControlPlane().
-		WithContext(checkCtx.Cmd.Context()).
-		WithCleanup(func() {
-			close(enqueueDone)
-		})
-	enqueueBuilder.StartSimple(func() {
-		enqueueErr = enqueueFilesAsDiscovered(checkCtx, filesStream)
-	})
+	supplementalFiles := discoverSupplementalSystemCheckObjects(checkCtx.Cmd.Context(), checkCtx, storageProvider, supplementalKinds)
+	return appendSupplementalDiscovery(checkCtx.Cmd.Context(), filesStream, supplementalFiles), collectFinalResults
+}
 
-	// Wait for enqueue to complete (or discovery to finish)
-	select {
-	case <-enqueueDone:
-		// Enqueue completed
-	case <-checkCtx.Cmd.Context().Done():
-		// Context cancelled
-		logging.Fluent(checkCtx.Logger).Debug("Discovery enqueue cancelled").WithError(checkCtx.Cmd.Context().Err()).Log()
+func discoverAndEnqueueObjectsImpl(checkCtx *AsyncCheckContext) error {
+	processDir, err := resolveProcessDirForAsyncCheck(checkCtx)
+	if err != nil {
+		return err
+	}
+	objectIDCache := GetGlobalObjectIDCache()
+	useCacheDiscovery := objectIDCache.IsPopulatedForProject(checkCtx.ProjectRoot)
+
+	storageProvider, cleanupStorage := openAsyncCheckStorageProvider(checkCtx)
+	defer cleanupStorage()
+
+	if useCacheDiscovery {
+		useCacheDiscovery = validateObjectIDCacheFreshness(checkCtx, objectIDCache, storageProvider)
 	}
 
-	if enqueueErr != nil {
+	kinds := resolveDiscoveryKinds(checkCtx, processDir, objectIDCache, useCacheDiscovery)
+	supplementalKinds := supplementalSystemCheckKinds(checkCtx)
+	kinds = includeSupplementalDiscoveryKinds(kinds, supplementalKinds)
+
+	if checkCtx.Logger != nil {
+		logging.Fluent(checkCtx.Logger).Info("Starting object discovery").
+			Int("kind_count", len(kinds)).
+			String("target_kind", checkCtx.TargetKind).
+			Log()
+	}
+
+	profile := systemProfileHuman
+	if checkCtx.Ctx != nil && checkCtx.Ctx.Profile != emptyValue {
+		profile = checkCtx.Ctx.Profile
+	}
+
+	operationID := checkCtx.OperationID
+	if operationID == emptyValue {
+		operationID = fmt.Sprintf("check_%d", time.Now().UnixNano())
+	}
+
+	emitDiscoveryStartEventViaCoordinator(
+		checkCtx.Cmd.Context(),
+		checkCtx.ProjectRoot,
+		storageProvider,
+		operationID,
+		kinds,
+		checkCtx.TargetKind,
+		processDir,
+		profile,
+	)
+
+	enqueueStart := time.Now()
+	filesStream, collectFinalResults := startAsyncCheckDiscoveryStream(
+		checkCtx,
+		storageProvider,
+		objectIDCache,
+		useCacheDiscovery,
+		operationID,
+		kinds,
+		supplementalKinds,
+		profile,
+	)
+
+	if enqueueErr := streamAndAwaitDiscoveryEnqueue(checkCtx, filesStream); enqueueErr != nil {
 		return enqueueErr
 	}
 
 	checkCtx.Metrics.RecordEnqueue(time.Since(enqueueStart))
 	checkCtx.Metrics.SetTotalObjects(checkCtx.TotalTasks)
 
-	// Collect final results for logging/diagnostics (files already enqueued via streaming)
 	allFiles := collectFinalResults()
 	if len(allFiles) > 0 {
 		logging.Fluent(checkCtx.Logger).Debug("Discovery completed").
@@ -999,10 +992,10 @@ func enqueueOrUseCache(
 	bypassCacheWithIssues := false
 	forceMiss := false
 	if checkCtx.Cmd != nil {
-		autoFix, _ := checkCtx.Cmd.Flags().GetBool("auto-fix")
-		force, _ := checkCtx.Cmd.Flags().GetBool("force")
-		clearCache, _ := checkCtx.Cmd.Flags().GetBool("clear-cache")
-		refreshCache, _ := checkCtx.Cmd.Flags().GetBool("refresh-cache")
+		autoFix := flagutil.Bool(checkCtx.Cmd, "auto-fix")
+		force := flagutil.Bool(checkCtx.Cmd, "force")
+		clearCache := flagutil.Bool(checkCtx.Cmd, "clear-cache")
+		refreshCache := flagutil.Bool(checkCtx.Cmd, "refresh-cache")
 		bypassCacheWithIssues = autoFix || force || refreshCache
 		// Explicit clear must revalidate even if Clear() raced with another writer
 		// that restored a poison on-disk snapshot.

@@ -16,7 +16,7 @@ func NewAgentCapStopCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Persists enabled=false to .zqk/state/cap_gate.json and removes .zqk/state/cap_loop_active.")
 	help.WithDescriptionLines("Use --operator-engaged to force active plans and Stop hooks to yield immediately to the human operator.")
 	help.AddExample("Stop CAP gate", "%s agent cap stop")
-	help.AddExample("Stop CAP gate and mark operator engaged", `%s agent cap stop --operator-engaged --by lance --reason "interactive session"`)
+	help.AddExample("Stop CAP gate and mark operator engaged", "%s agent cap stop --operator-engaged --by lance --reason \"interactive session\"")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("by", "", "operator", "Actor initiating the CAP gate stop")

@@ -76,131 +76,9 @@ func parseClaudeCodeTranscriptLines(lines []string) []TranscriptStep {
 		}
 		switch strings.ToLower(strings.TrimSpace(raw.Type)) {
 		case "assistant":
-			if raw.Message == nil {
-				continue
-			}
-			msgID := strings.TrimSpace(raw.Message.ID)
-			blocks := decodeCCContentBlocks(raw.Message.Content)
-			toolCalls, toolIDs, textContent, thinking := extractCCAssistantBlocks(blocks)
-
-			var inTok, outTok, cacheCreate, cacheRead int64
-			if raw.Message.Usage != nil {
-				inTok = raw.Message.Usage.InputTokens
-				outTok = raw.Message.Usage.OutputTokens
-				cacheCreate = raw.Message.Usage.CacheCreationInputTokens
-				cacheRead = raw.Message.Usage.CacheReadInputTokens
-			}
-
-			if msgID != "" {
-				if existing, ok := assistantByMsgID[msgID]; ok {
-					// Update token counts to the finalized chunk (higher output or total tokens).
-					existingTotal := existing.step.InputTokens + existing.step.OutputTokens + existing.step.CacheCreationTokens + existing.step.CacheReadTokens
-					candTotal := inTok + outTok + cacheCreate + cacheRead
-					if outTok > existing.step.OutputTokens || (outTok == existing.step.OutputTokens && candTotal >= existingTotal) {
-						existing.step.InputTokens = inTok
-						existing.step.OutputTokens = outTok
-						existing.step.CacheCreationTokens = cacheCreate
-						existing.step.CacheReadTokens = cacheRead
-					}
-					if existing.step.Model == "" && strings.TrimSpace(raw.Message.Model) != "" {
-						existing.step.Model = strings.TrimSpace(raw.Message.Model)
-					}
-					for i, tc := range toolCalls {
-						tid := toolIDs[i]
-						if tid != "" {
-							if _, dup := existing.toolUseIDs[tid]; dup {
-								continue
-							}
-							existing.toolUseIDs[tid] = struct{}{}
-						}
-						existing.step.ToolCalls = append(existing.step.ToolCalls, tc)
-					}
-					if textContent != "" && existing.step.Content == "" {
-						existing.step.Content = textContent
-					}
-					if thinking != "" && existing.step.Thinking == "" {
-						existing.step.Thinking = thinking
-					}
-					continue
-				}
-			}
-
-			seenIDs := make(map[string]struct{}, len(toolIDs))
-			for _, tid := range toolIDs {
-				if tid != "" {
-					seenIDs[tid] = struct{}{}
-				}
-			}
-			ev := &ccEvent{
-				kind:       "assistant",
-				messageID:  msgID,
-				toolUseIDs: seenIDs,
-				step: TranscriptStep{
-					Source:              "MODEL",
-					Type:                "PLANNER_RESPONSE",
-					Status:              "DONE",
-					CreatedAt:           strings.TrimSpace(raw.Timestamp),
-					Model:               strings.TrimSpace(raw.Message.Model),
-					InputTokens:         inTok,
-					OutputTokens:        outTok,
-					CacheCreationTokens: cacheCreate,
-					CacheReadTokens:     cacheRead,
-					Thinking:            thinking,
-					ToolCalls:           toolCalls,
-					Content:             textContent,
-				},
-			}
-			events = append(events, ev)
-			if msgID != "" {
-				assistantByMsgID[msgID] = ev
-			}
-
+			events = appendCCAssistantLine(raw, events, assistantByMsgID)
 		case "user":
-			if raw.Message == nil {
-				continue
-			}
-			blocks := decodeCCContentBlocks(raw.Message.Content)
-			emittedToolResult := false
-			for _, blk := range blocks {
-				if blk.Type != "tool_result" {
-					continue
-				}
-				emittedToolResult = true
-				contentStr := decodeCCRawContent(blk.Content)
-				status := "DONE"
-				errMsg := ""
-				if blk.IsError {
-					status = "ERROR"
-					errMsg = strings.TrimSpace(contentStr)
-					if errMsg == "" {
-						errMsg = "tool_result error"
-					}
-				}
-				events = append(events, &ccEvent{
-					kind: "tool_result",
-					step: TranscriptStep{
-						Source:    "MODEL",
-						Type:      "GENERIC",
-						Status:    status,
-						CreatedAt: strings.TrimSpace(raw.Timestamp),
-						Content:   contentStr,
-						Error:     errMsg,
-					},
-				})
-			}
-			if !emittedToolResult {
-				userText := decodeCCRawContent(raw.Message.Content)
-				events = append(events, &ccEvent{
-					kind: "user",
-					step: TranscriptStep{
-						Source:    "USER_EXPLICIT",
-						Type:      "USER_INPUT",
-						Status:    "DONE",
-						CreatedAt: strings.TrimSpace(raw.Timestamp),
-						Content:   userText,
-					},
-				})
-			}
+			events = appendCCUserLine(raw, events)
 		}
 	}
 
@@ -210,6 +88,138 @@ func parseClaudeCodeTranscriptLines(lines []string) []TranscriptStep {
 		steps = append(steps, ev.step)
 	}
 	return steps
+}
+
+func appendCCAssistantLine(raw ccLine, events []*ccEvent, assistantByMsgID map[string]*ccEvent) []*ccEvent {
+	if raw.Message == nil {
+		return events
+	}
+	msgID := strings.TrimSpace(raw.Message.ID)
+	blocks := decodeCCContentBlocks(raw.Message.Content)
+	toolCalls, toolIDs, textContent, thinking := extractCCAssistantBlocks(blocks)
+
+	var usage ccUsage
+	if raw.Message.Usage != nil {
+		usage = *raw.Message.Usage
+	}
+
+	if msgID != "" {
+		if existing, ok := assistantByMsgID[msgID]; ok {
+			mergeCCAssistantChunk(existing, raw.Message, usage, toolCalls, toolIDs, textContent, thinking)
+			return events
+		}
+	}
+
+	seenIDs := make(map[string]struct{}, len(toolIDs))
+	for _, tid := range toolIDs {
+		if tid != "" {
+			seenIDs[tid] = struct{}{}
+		}
+	}
+	ev := &ccEvent{
+		kind:       "assistant",
+		messageID:  msgID,
+		toolUseIDs: seenIDs,
+		step: TranscriptStep{
+			Source:              "MODEL",
+			Type:                "PLANNER_RESPONSE",
+			Status:              "DONE",
+			CreatedAt:           strings.TrimSpace(raw.Timestamp),
+			Model:               strings.TrimSpace(raw.Message.Model),
+			InputTokens:         usage.InputTokens,
+			OutputTokens:        usage.OutputTokens,
+			CacheCreationTokens: usage.CacheCreationInputTokens,
+			CacheReadTokens:     usage.CacheReadInputTokens,
+			Thinking:            thinking,
+			ToolCalls:           toolCalls,
+			Content:             textContent,
+		},
+	}
+	events = append(events, ev)
+	if msgID != "" {
+		assistantByMsgID[msgID] = ev
+	}
+	return events
+}
+
+func mergeCCAssistantChunk(existing *ccEvent, msg *ccMessage, usage ccUsage, toolCalls []ToolCall, toolIDs []string, textContent, thinking string) {
+	// Update token counts to the finalized chunk (higher output or total tokens).
+	existingTotal := existing.step.InputTokens + existing.step.OutputTokens + existing.step.CacheCreationTokens + existing.step.CacheReadTokens
+	candTotal := usage.InputTokens + usage.OutputTokens + usage.CacheCreationInputTokens + usage.CacheReadInputTokens
+	if usage.OutputTokens > existing.step.OutputTokens || (usage.OutputTokens == existing.step.OutputTokens && candTotal >= existingTotal) {
+		existing.step.InputTokens = usage.InputTokens
+		existing.step.OutputTokens = usage.OutputTokens
+		existing.step.CacheCreationTokens = usage.CacheCreationInputTokens
+		existing.step.CacheReadTokens = usage.CacheReadInputTokens
+	}
+	if existing.step.Model == "" && strings.TrimSpace(msg.Model) != "" {
+		existing.step.Model = strings.TrimSpace(msg.Model)
+	}
+	for i, tc := range toolCalls {
+		tid := toolIDs[i]
+		if tid != "" {
+			if _, dup := existing.toolUseIDs[tid]; dup {
+				continue
+			}
+			existing.toolUseIDs[tid] = struct{}{}
+		}
+		existing.step.ToolCalls = append(existing.step.ToolCalls, tc)
+	}
+	if textContent != "" && existing.step.Content == "" {
+		existing.step.Content = textContent
+	}
+	if thinking != "" && existing.step.Thinking == "" {
+		existing.step.Thinking = thinking
+	}
+}
+
+func appendCCUserLine(raw ccLine, events []*ccEvent) []*ccEvent {
+	if raw.Message == nil {
+		return events
+	}
+	blocks := decodeCCContentBlocks(raw.Message.Content)
+	emittedToolResult := false
+	for _, blk := range blocks {
+		if blk.Type != "tool_result" {
+			continue
+		}
+		emittedToolResult = true
+		contentStr := decodeCCRawContent(blk.Content)
+		status := "DONE"
+		errMsg := ""
+		if blk.IsError {
+			status = "ERROR"
+			errMsg = strings.TrimSpace(contentStr)
+			if errMsg == "" {
+				errMsg = "tool_result error"
+			}
+		}
+		events = append(events, &ccEvent{
+			kind: "tool_result",
+			step: TranscriptStep{
+				Source:    "MODEL",
+				Type:      "GENERIC",
+				Status:    status,
+				CreatedAt: strings.TrimSpace(raw.Timestamp),
+				Content:   contentStr,
+				Error:     errMsg,
+			},
+		})
+	}
+	if !emittedToolResult {
+		userText := decodeCCRawContent(raw.Message.Content)
+		events = append(events, &ccEvent{
+			kind: "user",
+			step: TranscriptStep{
+				Source:    "USER_EXPLICIT",
+				Type:      "USER_INPUT",
+				Status:    "DONE",
+				CreatedAt: strings.TrimSpace(raw.Timestamp),
+				Content:   userText,
+			},
+		})
+	}
+	return events
 }
 
 func decodeCCContentBlocks(raw json.RawMessage) []ccContentBlock {

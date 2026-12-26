@@ -19,6 +19,8 @@ import (
 	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -112,18 +114,16 @@ func ConstantTimeEqualMAC(expected, provided []byte) bool {
 
 func computeHMAC(hashFn func() hash.Hash, secret, payload []byte) []byte {
 	mac := hmac.New(hashFn, secret)
-	_, _ = mac.Write(payload)
+	if _, err := mac.Write(payload); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return mac.Sum(nil)
 }
 
 func verifyHexHMACSHA256(secret string, payload []byte, headerVal, prefix string) error {
-	trimmedSecret := strings.TrimSpace(secret)
-	if trimmedSecret == "" {
-		return ErrMissingSecret
-	}
-	trimmedHeader := strings.TrimSpace(headerVal)
-	if trimmedHeader == "" {
-		return ErrMissingSignature
+	trimmedSecret, trimmedHeader, err := trimHMACInputs(secret, headerVal)
+	if err != nil {
+		return err
 	}
 	if !strings.HasPrefix(trimmedHeader, prefix) {
 		return errfmt.Newf("expected signature prefix %q", prefix).Wrap(ErrInvalidSignature)
@@ -140,13 +140,9 @@ func verifyHexHMACSHA256(secret string, payload []byte, headerVal, prefix string
 }
 
 func verifyBase64HMACSHA1(secret string, payload []byte, headerVal string) error {
-	trimmedSecret := strings.TrimSpace(secret)
-	if trimmedSecret == "" {
-		return ErrMissingSecret
-	}
-	trimmedHeader := strings.TrimSpace(headerVal)
-	if trimmedHeader == "" {
-		return ErrMissingSignature
+	trimmedSecret, trimmedHeader, err := trimHMACInputs(secret, headerVal)
+	if err != nil {
+		return err
 	}
 	provided, err := base64.StdEncoding.DecodeString(trimmedHeader)
 	if err != nil {
@@ -391,11 +387,9 @@ func (g *SecurityGate) VerifySignature(input WebhookVerifyInput) error {
 		return ErrVerifierNotConfigured
 	}
 	ch := normalizeChannel(input.Channel)
-	g.mu.RLock()
-	verifier, ok := g.verifiers[ch]
-	g.mu.RUnlock()
-	if !ok || verifier == nil {
-		return errfmt.Newf("channel=%q", ch).Wrap(ErrVerifierNotConfigured)
+	verifier, _, err := g.lookupVerifier(ch)
+	if err != nil {
+		return err
 	}
 	return verifier.Verify(input)
 }
@@ -406,12 +400,9 @@ func (g *SecurityGate) Authorize(input WebhookVerifyInput) (IdentityBinding, err
 		return IdentityBinding{}, ErrVerifierNotConfigured
 	}
 	ch := normalizeChannel(input.Channel)
-	g.mu.RLock()
-	verifier, ok := g.verifiers[ch]
-	allowlist := g.allowlist
-	g.mu.RUnlock()
-	if !ok || verifier == nil {
-		return IdentityBinding{}, errfmt.Newf("channel=%q", ch).Wrap(ErrVerifierNotConfigured)
+	verifier, allowlist, err := g.lookupVerifier(ch)
+	if err != nil {
+		return IdentityBinding{}, err
 	}
 	if err := verifier.Verify(input); err != nil {
 		return IdentityBinding{}, err
@@ -528,11 +519,7 @@ func buildTwilioSigningPayload(fullURL string, params url.Values) []byte {
 	if len(params) == 0 {
 		return []byte(b.String())
 	}
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := strutil.SortedStringKeys(params)
 	for _, k := range keys {
 		for _, val := range params[k] {
 			b.WriteString(k)
@@ -540,4 +527,27 @@ func buildTwilioSigningPayload(fullURL string, params url.Values) []byte {
 		}
 	}
 	return []byte(b.String())
+}
+
+func trimHMACInputs(secret, headerVal string) (trimmedSecret, trimmedHeader string, err error) {
+	trimmedSecret = strings.TrimSpace(secret)
+	if trimmedSecret == "" {
+		return "", "", ErrMissingSecret
+	}
+	trimmedHeader = strings.TrimSpace(headerVal)
+	if trimmedHeader == "" {
+		return "", "", ErrMissingSignature
+	}
+	return trimmedSecret, trimmedHeader, nil
+}
+
+func (g *SecurityGate) lookupVerifier(ch Channel) (SignatureVerifier, *SenderAllowlist, error) {
+	g.mu.RLock()
+	verifier, ok := g.verifiers[ch]
+	allowlist := g.allowlist
+	g.mu.RUnlock()
+	if !ok || verifier == nil {
+		return nil, nil, errfmt.Newf("channel=%q", ch).Wrap(ErrVerifierNotConfigured)
+	}
+	return verifier, allowlist, nil
 }

@@ -7,8 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -45,7 +47,11 @@ func resolveTargetDirectory(targetDir string) string {
 	projectRoot := cli.ResolveProjectRoot(".")
 	if projectRoot == emptyValue {
 		// If no project root found, assume target is relative to current directory
-		wd, _ := fileutil.Getwd() //nolint:errcheck // Fallback to empty string if Getwd fails
+		wd, err := fileutil.Getwd()
+		if err != nil {
+			logging.LogSwallowedError(err)
+			wd = emptyValue
+		}
 		projectRoot = wd
 	}
 
@@ -60,6 +66,51 @@ func validateTargetDirectory(targetDir string) error {
 	return nil
 }
 
+func parseKindIntMapFlag(cmd *cobra.Command, flagName, label string) (map[string]int, error) {
+	rawMap, err := cmd.Flags().GetStringToString(flagName)
+	if err != nil {
+		return nil, errfmt.Newf("failed to parse --%s", flagName).Wrap(err)
+	}
+	parsed := make(map[string]int, len(rawMap))
+	for kind, rawVal := range rawMap {
+		var val int
+		if _, err := fmt.Sscanf(rawVal, "%d", &val); err != nil {
+			return nil, errfmt.Errorf("invalid %s for %s: %s", label, kind, rawVal)
+		}
+		parsed[kind] = val
+	}
+	return parsed, nil
+}
+
+func parseScenarioBuilderGenerationFlags(bag *clipkg.FlagBag, cmd *cobra.Command, flags *ScenarioBuilderFlags) {
+	flags.ScenarioID = bag.String(cmd, "scenario-id")
+	flags.ObjectIDs = bag.StringSlice(cmd, "object-ids")
+	flags.Kinds = bag.StringSlice(cmd, "kinds")
+	if flags.Kinds == nil {
+		flags.Kinds = []string{}
+	}
+	flags.DefaultCount = bag.Int(cmd, "default-count")
+	flags.DefaultDiversity = bag.Int(cmd, "default-diversity")
+	flags.LinkProb = bag.Float64(cmd, "link-probability")
+	flags.TimeRange = bag.Duration(cmd, "time-range")
+	flags.DryRun = bag.Bool(cmd, "dry-run")
+	flags.Force = bag.Bool(cmd, "force")
+	flags.DataFile = bag.String(cmd, "data-file")
+}
+
+func parseScenarioBuilderCopyFlags(bag *clipkg.FlagBag, cmd *cobra.Command, flags *ScenarioBuilderFlags) {
+	flags.SourceProject = bag.String(cmd, "source-project")
+	flags.IDPrefixOverride = bag.String(cmd, "id-prefix-override")
+	flags.NamespaceOverride = bag.String(cmd, "namespace-override")
+	flags.PreserveState = bag.Bool(cmd, "preserve-state")
+	flags.ChangePolicy = bag.StringTrimmedOrDefault(cmd, "change-policy", "include")
+
+	fieldOverrideMap := bag.StringToString(cmd, "field-override")
+	for k, v := range fieldOverrideMap {
+		flags.FieldOverrides[k] = v
+	}
+}
+
 // parseScenarioBuilderFlags parses all scenario-builder command flags
 func parseScenarioBuilderFlags(cmd *cobra.Command) (*ScenarioBuilderFlags, error) {
 	flags := &ScenarioBuilderFlags{
@@ -68,101 +119,30 @@ func parseScenarioBuilderFlags(cmd *cobra.Command) (*ScenarioBuilderFlags, error
 		FieldOverrides: make(map[string]any),
 	}
 
-	// Get target directory
 	targetDir, err := cmd.Flags().GetString("target")
 	if err != nil || targetDir == emptyValue {
 		return nil, errfmt.Errorf("--target is required")
 	}
 	flags.TargetDir = targetDir
 
-	// Get scenario ID
-	scenarioID, _ := cmd.Flags().GetString("scenario-id")
-	flags.ScenarioID = scenarioID
-
-	// Get object IDs
-	objectIDs, _ := cmd.Flags().GetStringSlice("object-ids")
-	flags.ObjectIDs = objectIDs
-
-	// Get kinds
-	kinds, err := cmd.Flags().GetStringSlice("kinds")
+	counts, err := parseKindIntMapFlag(cmd, "count", "count")
 	if err != nil {
-		kinds = []string{}
+		return nil, err
 	}
-	flags.Kinds = kinds
+	flags.Counts = counts
 
-	// Get counts
-	countMap, err := cmd.Flags().GetStringToString("count")
+	diversity, err := parseKindIntMapFlag(cmd, "diversity", "diversity")
 	if err != nil {
-		return nil, errfmt.Newf("failed to parse --count").Wrap(err)
+		return nil, err
 	}
-	for kind, countStr := range countMap {
-		var count int
-		if _, err := fmt.Sscanf(countStr, "%d", &count); err != nil {
-			return nil, errfmt.Errorf("invalid count for %s: %s", kind, countStr)
-		}
-		flags.Counts[kind] = count
+	flags.Diversity = diversity
+
+	var bag clipkg.FlagBag
+	parseScenarioBuilderGenerationFlags(&bag, cmd, flags)
+	parseScenarioBuilderCopyFlags(&bag, cmd, flags)
+	if err := bag.Err(); err != nil {
+		return nil, err
 	}
-
-	// Get diversity
-	diversityMap, err := cmd.Flags().GetStringToString("diversity")
-	if err != nil {
-		return nil, errfmt.Newf("failed to parse --diversity").Wrap(err)
-	}
-	for kind, divStr := range diversityMap {
-		var div int
-		if _, err := fmt.Sscanf(divStr, "%d", &div); err != nil {
-			return nil, errfmt.Errorf("invalid diversity for %s: %s", kind, divStr)
-		}
-		flags.Diversity[kind] = div
-	}
-
-	// Get other flags
-	defaultCount, _ := cmd.Flags().GetInt("default-count")
-	flags.DefaultCount = defaultCount
-
-	defaultDiversity, _ := cmd.Flags().GetInt("default-diversity")
-	flags.DefaultDiversity = defaultDiversity
-
-	linkProb, _ := cmd.Flags().GetFloat64("link-probability")
-	flags.LinkProb = linkProb
-
-	timeRange, _ := cmd.Flags().GetDuration("time-range")
-	flags.TimeRange = timeRange
-
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	flags.DryRun = dryRun
-
-	force, _ := cmd.Flags().GetBool("force")
-	flags.Force = force
-
-	// Copy-related flags
-	sourceProject, _ := cmd.Flags().GetString("source-project")
-	flags.SourceProject = sourceProject
-
-	idPrefixOverride, _ := cmd.Flags().GetString("id-prefix-override")
-	flags.IDPrefixOverride = idPrefixOverride
-
-	namespaceOverride, _ := cmd.Flags().GetString("namespace-override")
-	flags.NamespaceOverride = namespaceOverride
-
-	preserveState, _ := cmd.Flags().GetBool("preserve-state")
-	flags.PreserveState = preserveState
-
-	changePolicy, _ := cmd.Flags().GetString("change-policy")
-	if changePolicy == emptyValue {
-		changePolicy = "include" // Default: include current state
-	}
-	flags.ChangePolicy = changePolicy
-
-	// Parse field overrides
-	fieldOverrideMap, _ := cmd.Flags().GetStringToString("field-override")
-	for k, v := range fieldOverrideMap {
-		flags.FieldOverrides[k] = v
-	}
-
-	// Get data file
-	dataFile, _ := cmd.Flags().GetString("data-file")
-	flags.DataFile = dataFile
 
 	return flags, nil
 }

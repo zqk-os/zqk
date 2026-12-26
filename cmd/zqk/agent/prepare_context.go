@@ -1,6 +1,7 @@
 package agent
 
 import (
+	stdcontext "context"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -8,12 +9,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 func NewPrepareContextCmd() *cobra.Command {
@@ -44,11 +47,26 @@ func NewPrepareContextCmd() *cobra.Command {
 }
 
 func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-	ctx, sec, sp := procStorageTuple(proc)
-	if sp == nil {
-		return errfmt.Errorf("storage unavailable")
-	}
+	return withProcStorage(proc, func(ctx stdcontext.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) error {
+		input, err := parsePrepareContextInput(cmd, args, proc.ProjectRoot())
+		if err != nil {
+			return err
+		}
+		prepared, err := AssemblePreparedContext(ctx, sec, sp, input)
+		if err != nil {
+			return err
+		}
 
+		if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
+			return cli.WriteOutput(cmd, []byte(prepared.Prompt+"\n"))
+		}
+
+		payload := buildPrepareContextOutputPayload(proc.ProjectRoot(), prepared)
+		return cli.FormatOutput(cmd, payload)
+	})
+}
+
+func parsePrepareContextInput(cmd *cobra.Command, args []string, projectRoot string) (PreparedContextInput, error) {
 	var flags clipkg.FlagBag
 	personaRef := flags.String(cmd, "persona-ref")
 	taskDesc := flags.String(cmd, "description")
@@ -64,30 +82,57 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	templateFlag := flags.String(cmd, "template")
 	maxTokensFlag := flags.Int(cmd, "max-tokens")
 	if err := flags.Err(); err != nil {
-		return err
+		return PreparedContextInput{}, err
 	}
 	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
-		return err
+		return PreparedContextInput{}, err
 	}
 	if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
 		if _, ok := router.ParseModelTier(trimmedTier); !ok {
-			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+			return PreparedContextInput{}, errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
 		}
 	}
+	resolvedScope, err := resolvePrepareContextScope(scopeFlag, breadthFlag)
+	if err != nil {
+		return PreparedContextInput{}, err
+	}
+	taskID, err := resolvePrepareContextTaskID(args, taskFlag, taskIDFlag)
+	if err != nil {
+		return PreparedContextInput{}, err
+	}
+	return PreparedContextInput{
+		TaskID:      taskID,
+		Persona:     strings.TrimSpace(personaRef),
+		Description: strings.TrimSpace(taskDesc),
+		ProjectRoot: projectRoot,
+		Depth:       depth,
+		IncludeTDD:  includeTDD,
+		Host:        strings.TrimSpace(hostFlag),
+		Tier:        strings.TrimSpace(tierFlag),
+		Model:       strings.TrimSpace(modelFlag),
+		Scope:       resolvedScope,
+		TemplateID:  strings.TrimSpace(templateFlag),
+		MaxTokens:   maxTokensFlag,
+	}, nil
+}
+
+func resolvePrepareContextScope(scopeFlag, breadthFlag string) (agentprompt.ContextScope, error) {
 	scopeFlag = strings.TrimSpace(scopeFlag)
 	breadthFlag = strings.TrimSpace(breadthFlag)
 	if scopeFlag != "" && breadthFlag != "" && !strings.EqualFold(scopeFlag, breadthFlag) {
-		return errfmt.Errorf("conflicting flags: --scope=%q and --breadth=%q; specify only one breadth profile", scopeFlag, breadthFlag)
+		return "", errfmt.Errorf("conflicting flags: --scope=%q and --breadth=%q; specify only one breadth profile", scopeFlag, breadthFlag)
 	}
 	rawScope := scopeFlag
 	if rawScope == "" {
 		rawScope = breadthFlag
 	}
 	if err := agentprompt.ValidateContextScope(rawScope); err != nil {
-		return err
+		return "", err
 	}
-	resolvedScope := agentprompt.NormalizeContextScope(rawScope)
+	return agentprompt.NormalizeContextScope(rawScope), nil
+}
 
+func resolvePrepareContextTaskID(args []string, taskFlag, taskIDFlag string) (string, error) {
 	taskID := ""
 	if len(args) > 0 {
 		taskID = strings.TrimSpace(args[0])
@@ -97,18 +142,19 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 
 	// Negative adversarial boundary: detect conflicting flag invocations
 	if taskFlag != "" && taskIDFlag != "" && taskFlag != taskIDFlag {
-		return errfmt.Errorf("conflicting flags: --task=%q and --task-id=%q; specify only one task flag or supply a single positional argument", taskFlag, taskIDFlag)
+		return "", errfmt.Errorf("conflicting flags: --task=%q and --task-id=%q; specify only one task flag or supply a single positional argument", taskFlag, taskIDFlag)
 	}
 
 	// Negative adversarial boundary: reject malformed task identifiers across positional and flags
 	for _, flagVal := range []string{taskFlag, taskIDFlag, taskID} {
-		if flagVal != "" {
-			if strings.ContainsAny(flagVal, " \t\r\n") {
-				return errfmt.Errorf("malformed task identifier %q: must not contain whitespace", flagVal)
-			}
-			if strings.Contains(flagVal, "..") || strings.ContainsAny(flagVal, `/\"'<>|&;$`+"`") {
-				return errfmt.Errorf("malformed task identifier %q: contains invalid characters", flagVal)
-			}
+		if flagVal == "" {
+			continue
+		}
+		if strings.ContainsAny(flagVal, " \t\r\n") {
+			return "", errfmt.Errorf("malformed task identifier %q: must not contain whitespace", flagVal)
+		}
+		if strings.Contains(flagVal, "..") || strings.ContainsAny(flagVal, `/\"'<>|&;$`+"`") {
+			return "", errfmt.Errorf("malformed task identifier %q: contains invalid characters", flagVal)
 		}
 	}
 
@@ -120,29 +166,10 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 			taskID = taskIDFlag
 		}
 	}
-	prepared, err := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		TaskID:      taskID,
-		Persona:     strings.TrimSpace(personaRef),
-		Description: strings.TrimSpace(taskDesc),
-		ProjectRoot: proc.ProjectRoot(),
-		Depth:       depth,
-		IncludeTDD:  includeTDD,
-		Host:        strings.TrimSpace(hostFlag),
-		Tier:        strings.TrimSpace(tierFlag),
-		Model:       strings.TrimSpace(modelFlag),
-		Scope:       resolvedScope,
-		TemplateID:  strings.TrimSpace(templateFlag),
-		MaxTokens:   maxTokensFlag,
-	})
-	if err != nil {
-		return err
-	}
+	return taskID, nil
+}
 
-	if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
-		return cli.WriteOutput(cmd, []byte(prepared.Prompt+"\n"))
-	}
-
-	root := proc.ProjectRoot()
+func buildPrepareContextOutputPayload(root string, prepared PreparedContext) map[string]any {
 	sov := nodesovereignty.Assess(root)
 	payload := map[string]any{
 		"prompt":                   prepared.Prompt,
@@ -173,5 +200,5 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	if sov.Severity != nodesovereignty.SeverityOK && sov.ATTN != "" {
 		payload["hint"] = sov.ATTN + " — " + payload["hint"].(string)
 	}
-	return cli.FormatOutput(cmd, payload)
+	return payload
 }

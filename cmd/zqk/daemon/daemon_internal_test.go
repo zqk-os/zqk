@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -69,14 +70,7 @@ func setupRunningOverseer(t *testing.T, projectRoot string) (*overseer.IPCServer
 	t.Cleanup(func() { _ = server.Stop() })
 
 	client := overseer.NewIPCClient(sockPath)
-	// Wait briefly for server readiness
-	for i := 0; i < 20; i++ {
-		if client.IsRunning() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	require.True(t, client.IsRunning(), "IPC server must be responding")
+	testkit.Eventually(t, 2*time.Second, 10*time.Millisecond, client.IsRunning)
 
 	return server, sup
 }

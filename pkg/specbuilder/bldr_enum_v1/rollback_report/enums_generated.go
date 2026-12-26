@@ -5,7 +5,7 @@ package rollback_report
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_rollback_reportsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_rollback_reports"
+	domain_deliveryenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_delivery"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,15 +34,15 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_rollback_reportsenum.Status
+type Status = domain_deliveryenum.RollbackReportStatus
 
 const (
-	StatusApproved    Status = shared_rollback_reportsenum.StatusApproved
-	StatusArchived    Status = shared_rollback_reportsenum.StatusArchived
-	StatusConceptual  Status = shared_rollback_reportsenum.StatusConceptual
-	StatusError       Status = shared_rollback_reportsenum.StatusError
-	StatusImplemented Status = shared_rollback_reportsenum.StatusImplemented
-	StatusInProgress  Status = shared_rollback_reportsenum.StatusInProgress
-	StatusOriginated  Status = shared_rollback_reportsenum.StatusOriginated
-	StatusProposed    Status = shared_rollback_reportsenum.StatusProposed
+	StatusApproved    Status = domain_deliveryenum.RollbackReportStatusApproved
+	StatusArchived    Status = domain_deliveryenum.RollbackReportStatusArchived
+	StatusConceptual  Status = domain_deliveryenum.RollbackReportStatusConceptual
+	StatusError       Status = domain_deliveryenum.RollbackReportStatusError
+	StatusImplemented Status = domain_deliveryenum.RollbackReportStatusImplemented
+	StatusInProgress  Status = domain_deliveryenum.RollbackReportStatusInProgress
+	StatusOriginated  Status = domain_deliveryenum.RollbackReportStatusOriginated
+	StatusProposed    Status = domain_deliveryenum.RollbackReportStatusProposed
 )

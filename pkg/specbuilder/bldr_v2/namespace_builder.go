@@ -33,6 +33,13 @@ func NewNamespaceBuilder() *NamespaceBuilder {
 
 // addNamespaceFields adds the namespace fields
 func (b *NamespaceBuilder) addNamespaceFields() {
+	b.addNamespaceFieldsPart1()
+	b.addNamespaceFieldsPart2()
+	b.addNamespaceFieldsPart3()
+	b.addNamespaceFieldsPart4()
+}
+
+func (b *NamespaceBuilder) addNamespaceFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("applicability", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("namespace_owner").
@@ -90,6 +97,9 @@ func (b *NamespaceBuilder) addNamespaceFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("NS-003"))
+}
+
+func (b *NamespaceBuilder) addNamespaceFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("integration", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("namespace_owner").
@@ -146,6 +156,9 @@ func (b *NamespaceBuilder) addNamespaceFields() {
 		WithPermissions("rwx").
 		WithSemanticType("expression").
 		WithProfileCode("NS-007"))
+}
+
+func (b *NamespaceBuilder) addNamespaceFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("layer", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("namespace_owner").
@@ -209,6 +222,9 @@ func (b *NamespaceBuilder) addNamespaceFields() {
 		WithPermissions("r-x").
 		WithSemanticType("identifier").
 		WithProfileCode("NS-001"))
+}
+
+func (b *NamespaceBuilder) addNamespaceFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("origin", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("namespace_owner").

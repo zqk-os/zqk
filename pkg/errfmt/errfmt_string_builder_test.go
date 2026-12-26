@@ -5,6 +5,7 @@
 package errfmt
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -265,12 +266,7 @@ func TestErrorStringBuilder_StringAndError(t *testing.T) {
 	t.Run("single part builder", func(t *testing.T) {
 		b := Newf("standalone error context")
 		expected := "standalone error context"
-		if b.String() != expected {
-			t.Fatalf("expected %q, got %q", expected, b.String())
-		}
-		if b.Error() != expected {
-			t.Fatalf("expected %q, got %q", expected, b.Error())
-		}
+		assertBuilderStringAndError(t, b, expected)
 		var err error = b
 		if err.Error() != expected {
 			t.Fatalf("expected error interface %q, got %q", expected, err.Error())
@@ -279,14 +275,18 @@ func TestErrorStringBuilder_StringAndError(t *testing.T) {
 
 	t.Run("multiple parts builder", func(t *testing.T) {
 		b := Newf("service auth").With("token expired").With("realm %s", "core")
-		expected := "service auth: token expired: realm core"
-		if b.String() != expected {
-			t.Fatalf("expected %q, got %q", expected, b.String())
-		}
-		if b.Error() != expected {
-			t.Fatalf("expected %q, got %q", expected, b.Error())
-		}
+		assertBuilderStringAndError(t, b, "service auth: token expired: realm core")
 	})
+}
+
+func assertBuilderStringAndError(t *testing.T, b *ErrorStringBuilder, expected string) {
+	t.Helper()
+	if b.String() != expected {
+		t.Fatalf("expected %q, got %q", expected, b.String())
+	}
+	if b.Error() != expected {
+		t.Fatalf("expected %q, got %q", expected, b.Error())
+	}
 }
 
 type failingFmtState struct{}
@@ -381,9 +381,12 @@ func TestErrorStringBuilder_Wrap(t *testing.T) {
 	})
 }
 
-func runConcurrencyWorker(t *testing.T, wg *sync.WaitGroup, workerID, iterationCount int) {
+func runConcurrencyWorker(ctx context.Context, t *testing.T, wg *sync.WaitGroup, workerID, iterationCount int) {
 	defer wg.Done()
 	for j := 0; j < iterationCount; j++ {
+		if err := ctx.Err(); err != nil {
+			return
+		}
 		b := Newf("worker %d", workerID).
 			With("iter %d", j).
 			AndOrDefault("", "default").
@@ -412,11 +415,14 @@ func TestErrorStringBuilder_Concurrency(t *testing.T) {
 	const workerCount = 50
 	const iterationCount = 100
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	var wg sync.WaitGroup
 	wg.Add(workerCount)
 
 	for i := 0; i < workerCount; i++ {
-		go runConcurrencyWorker(t, &wg, i, iterationCount)
+		go runConcurrencyWorker(ctx, t, &wg, i, iterationCount)
 	}
 
 	wg.Wait()

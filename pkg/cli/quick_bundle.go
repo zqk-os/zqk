@@ -36,7 +36,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 	}
 
 	if out != nil {
-		_, _ = out.Write([]byte("Verifying bundle contents...\n"))
+		if _, writeErr := out.Write([]byte("Verifying bundle contents...\n")); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 
 	// Create BacklogItem
@@ -54,7 +56,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 		logging.FluentEvent(logger).Info("Backlog item created from bundle").ObjectID(bliID).Log()
 	}
 	if out != nil {
-		_, _ = out.Write([]byte(fmt.Sprintf("%s Backlog item created: %s\n", color.GreenString("✓"), bliID)))
+		if _, writeErr := fmt.Fprintf(out, "%s Backlog item created: %s\n", color.GreenString("✓"), bliID); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	}
 
 	// Create Criteria
@@ -78,7 +82,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 			logging.FluentEvent(logger).Info("Criteria created from bundle").ObjectID(critID).Log()
 		}
 		if out != nil {
-			_, _ = out.Write([]byte(fmt.Sprintf("%s Criteria created: %s\n", color.GreenString("✓"), critID)))
+			if _, writeErr := fmt.Fprintf(out, "%s Criteria created: %s\n", color.GreenString("✓"), critID); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
 
@@ -105,7 +111,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 			logging.FluentEvent(logger).Info("Agent task created from bundle").ObjectID(taskID).Log()
 		}
 		if out != nil {
-			_, _ = out.Write([]byte(fmt.Sprintf("%s Agent task created: %s\n", color.GreenString("✓"), taskID)))
+			if _, writeErr := fmt.Fprintf(out, "%s Agent task created: %s\n", color.GreenString("✓"), taskID); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
 

@@ -110,7 +110,9 @@ func (a *Adapter) Run(ctx context.Context) error {
 				if format == nil {
 					format = &mcp.MessageFormat{IsRawJSON: true}
 				}
-				_ = a.writeError(writer, format, nil, mcp.ParseError, "Parse error")
+				if werr := a.writeError(writer, format, nil, mcp.ParseError, "Parse error"); werr != nil {
+					logging.LogSwallowedError(werr)
+				}
 				continue
 			}
 			a.session.Close()
@@ -197,7 +199,9 @@ func (a *Adapter) handleIDEMessage(ctx context.Context, writer *bufio.Writer, ms
 	if len(req.ID) == 0 || string(req.ID) == "null" {
 		switch req.Method {
 		case methodInitializedNotification:
-			_ = a.session.EnsureConnected(ctx)
+			if err := a.session.EnsureConnected(ctx); err != nil {
+				logging.LogSwallowedError(err)
+			}
 			a.session.ensureSubscribe()
 		default:
 		}
@@ -225,7 +229,9 @@ func (a *Adapter) handleIDEMessage(ctx context.Context, writer *bufio.Writer, ms
 func (a *Adapter) handleInitialize(ctx context.Context, writer *bufio.Writer, format *mcp.MessageFormat, id json.RawMessage, params json.RawMessage) error {
 	// Ensure daemon is up; failures still return a clean IDE-facing initialize
 	// so the IDE stays green while reconnect/heartbeat recovers the seat.
-	_ = a.session.EnsureConnected(ctx)
+	if err := a.session.EnsureConnected(ctx); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	caps := map[string]any{
 		wireTools:     map[string]any{},
@@ -255,7 +261,9 @@ func (a *Adapter) handleInitialize(ctx context.Context, writer *bufio.Writer, fo
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
-		_ = json.Unmarshal(params, &p)
+		if err := json.Unmarshal(params, &p); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		if p.ProtocolVersion != "" {
 			result[wireProtocolVersion] = p.ProtocolVersion
 		}
@@ -306,12 +314,22 @@ func (a *Adapter) forwardRPC(ctx context.Context, writer *bufio.Writer, format *
 	return nil
 }
 
-func (a *Adapter) writeResult(writer *bufio.Writer, format *mcp.MessageFormat, id json.RawMessage, result any) error {
+func decodeJSONRPCID(id json.RawMessage) any {
+	if len(id) == 0 || string(id) == "null" {
+		return nil
+	}
 	var idVal any
-	_ = json.Unmarshal(id, &idVal)
+	if err := json.Unmarshal(id, &idVal); err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	return idVal
+}
+
+func (a *Adapter) writeResult(writer *bufio.Writer, format *mcp.MessageFormat, id json.RawMessage, result any) error {
 	payload := map[string]any{
 		rpcKeyJSONRPC:      mcp.JSONRPCVersion,
-		objects.FieldKeyID: idVal,
+		objects.FieldKeyID: decodeJSONRPCID(id),
 		rpcKeyResult:       result,
 	}
 	out, err := json.Marshal(payload)
@@ -324,16 +342,11 @@ func (a *Adapter) writeResult(writer *bufio.Writer, format *mcp.MessageFormat, i
 func (a *Adapter) writeError(writer *bufio.Writer, format *mcp.MessageFormat, id json.RawMessage, code int, message string) error {
 	payload := map[string]any{
 		rpcKeyJSONRPC:      mcp.JSONRPCVersion,
-		objects.FieldKeyID: nil,
+		objects.FieldKeyID: decodeJSONRPCID(id),
 		rpcKeyError: map[string]any{
 			rpcKeyCode:    code,
 			rpcKeyMessage: message,
 		},
-	}
-	if len(id) > 0 && string(id) != "null" {
-		var idVal any
-		_ = json.Unmarshal(id, &idVal)
-		payload[objects.FieldKeyID] = idVal
 	}
 	out, err := json.Marshal(payload)
 	if err != nil {

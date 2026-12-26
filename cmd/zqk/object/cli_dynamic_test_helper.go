@@ -23,7 +23,7 @@ func setupCLITestEnvironment(t *testing.T) (tmpDir, cliBinary string) {
 	return testEnv.GetTestRoot(), testEnv.CLIBinary
 }
 
-func readTestObjectWithRetry(storageProvider *storage.FileObjectStorage, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
+func readTestObjectWithRetry(storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
 	var (
 		obj map[string]any
 		err error

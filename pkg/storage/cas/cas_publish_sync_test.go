@@ -44,7 +44,11 @@ func TestCAS_WriteFileWithSync_CallsPublishSyncHooks(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-hook\n")
@@ -69,7 +73,11 @@ func TestCAS_WriteFileWithSync_FileSyncErrorFailsClosed(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-sync-fail\n")
@@ -94,7 +102,11 @@ func TestCAS_WriteFileWithSync_DirSyncErrorFailsClosed(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tmpDir, "scheduler_job", casQueue)
 
 	data := []byte("kind: scheduler_job\nid: SCH-dir-sync-fail\n")
@@ -130,17 +142,21 @@ func TestCAS_WriteFileWithSync_VisibleAfterChildKill(t *testing.T) {
 	}
 
 	ready := filepath.Join(dir, "ready")
-	deadline := time.Now().Add(15 * time.Second)
+	readyTimer := time.NewTimer(15 * time.Second)
+	defer readyTimer.Stop()
+	readyTicker := time.NewTicker(10 * time.Millisecond)
+	defer readyTicker.Stop()
 	for {
 		if _, err := fileutil.Stat(ready); err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-readyTimer.C:
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
 			t.Fatal("crash-kill child never published CAS object")
+		case <-readyTicker.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	if err := cmd.Process.Kill(); err != nil {

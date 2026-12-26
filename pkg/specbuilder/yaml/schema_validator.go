@@ -51,11 +51,11 @@ func (sv *SchemaValidator) ValidateYAML(yamlPath string, schemaPath string) erro
 
 	// Parse YAML to extract $schema reference if schemaPath is empty
 	if schemaPath == emptyValue {
-		var yamlDoc map[string]any
-		if err := yaml.Unmarshal(yamlData, &yamlDoc); err == nil {
-			if schemaRef, ok := yamlDoc["$schema"].(string); ok && schemaRef != emptyValue {
-				schemaPath = schemaRef
-			}
+		var yamlHeader struct {
+			Schema string `yaml:"$schema"`
+		}
+		if err := yaml.Unmarshal(yamlData, &yamlHeader); err == nil && yamlHeader.Schema != emptyValue {
+			schemaPath = yamlHeader.Schema
 		}
 	}
 

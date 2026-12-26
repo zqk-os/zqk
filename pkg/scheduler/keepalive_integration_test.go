@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -71,33 +72,15 @@ func TestKeepAliveHeartbeat_Integration(t *testing.T) {
 		startErr <- sched.Start(ctx)
 	})
 
-	// Wait for scheduler to be running (deterministic check with timeout)
-	startTimeout := time.After(2 * time.Second)
-	running := false
-	for !running {
-		select {
-		case <-startTimeout:
-			t.Fatal("timeout waiting for scheduler to start")
-		default:
-			running = sched.IsRunning()
-			if !running {
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-	}
+	// Wait for scheduler to be running with triggeredPool installed (deterministic poll with timeout)
+	waitForSchedulerReady(t, sched.(*Scheduler), 2*time.Second)
 
-	// Verify keep-alive file is created (heartbeat runs in a goroutine, so poll briefly)
+	// Verify keep-alive file is created (heartbeat runs in a goroutine, so poll deterministically)
 	keepAlivePath := getKeepAliveFilePath(testRoot)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := fileutil.Stat(keepAlivePath); err == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if _, err := fileutil.Stat(keepAlivePath); fileutil.IsNotExist(err) {
-		t.Fatal("Keep-alive file should be created when scheduler starts")
-	}
+	require.Eventually(t, func() bool {
+		_, err := fileutil.Stat(keepAlivePath)
+		return err == nil
+	}, 3*time.Second, 20*time.Millisecond, "Keep-alive file should be created when scheduler starts")
 
 	// Read initial timestamp
 	timestamp1, err := readKeepAlive(testRoot)
@@ -105,44 +88,37 @@ func TestKeepAliveHeartbeat_Integration(t *testing.T) {
 		t.Fatalf("Failed to read initial keep-alive: %v", err)
 	}
 
-	// Wait for keep-alive update (one ticker period + buffer per iteration).
+	// Wait for keep-alive update deterministically.
 	// writeKeepAlive uses RFC3339 without sub-second precision; multiple ticks in the same UTC second
-	// produce identical parsed timestamps, so poll until After(timestamp1) or deadline.
-	tickWait := testKeepAliveInterval + 300*time.Millisecond
+	// produce identical parsed timestamps, so poll until After(timestamp1).
 	var timestamp2 time.Time
-	var errRead error
-	updateDeadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(updateDeadline) {
-		time.Sleep(tickWait)
-		timestamp2, errRead = readKeepAlive(testRoot)
-		if errRead != nil {
-			continue
+	require.Eventually(t, func() bool {
+		ts, readErr := readKeepAlive(testRoot)
+		if readErr != nil {
+			return false
 		}
-		if timestamp2.After(timestamp1) {
-			break
+		if ts.After(timestamp1) {
+			timestamp2 = ts
+			return true
 		}
-	}
-	if errRead != nil {
-		t.Fatalf("Failed to read keep-alive while waiting for update: %v", errRead)
-	}
+		return false
+	}, 15*time.Second, 50*time.Millisecond, "Keep-alive should be updated past %v", timestamp1)
 	if !timestamp2.After(timestamp1) {
 		t.Errorf("Keep-alive should be updated: timestamp1 = %v, timestamp2 = %v", timestamp1, timestamp2)
 	}
 
-	// Verify IsSchedulerAlive detects it as alive (bounded poll to allow asynchronous keepalive writes under CI load)
+	// Verify IsSchedulerAlive detects it as alive (deterministic poll under CI load)
 	var isAlive bool
 	var lastKeepAlive time.Time
-	aliveDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(aliveDeadline) {
-		isAlive, lastKeepAlive, err = IsSchedulerAlive(testRoot)
-		if err == nil && isAlive && !lastKeepAlive.IsZero() {
-			break
+	require.Eventually(t, func() bool {
+		alive, ts, aliveErr := IsSchedulerAlive(testRoot)
+		if aliveErr == nil && alive && !ts.IsZero() {
+			isAlive = alive
+			lastKeepAlive = ts
+			return true
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatalf("IsSchedulerAlive() error = %v", err)
-	}
+		return false
+	}, 5*time.Second, 25*time.Millisecond, "IsSchedulerAlive() should return true for running scheduler with fresh keep-alive")
 
 	if !isAlive {
 		t.Error("IsSchedulerAlive() should return true for running scheduler with fresh keep-alive")
@@ -227,35 +203,15 @@ func TestKeepAliveHeartbeat_ContextCancellation(t *testing.T) {
 		startErr <- sched.Start(ctx)
 	})
 
-	// Wait for scheduler to be running (deterministic check with timeout)
-	startTimeout := time.After(2 * time.Second)
-	running := false
-	for !running {
-		select {
-		case <-startTimeout:
-			t.Fatal("timeout waiting for scheduler to start")
-		default:
-			running = sched.IsRunning()
-			if !running {
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-	}
+	// Wait for scheduler to be running with triggeredPool installed (deterministic poll with timeout)
+	waitForSchedulerReady(t, sched.(*Scheduler), 2*time.Second)
 
-	// Verify keep-alive file exists.
-	// Under load, the scheduler can report "running" before the heartbeat goroutine
-	// has written the keep-alive file, so poll briefly instead of a single check.
+	// Verify keep-alive file exists (poll deterministically while heartbeat goroutine writes)
 	keepAlivePath := getKeepAliveFilePath(testRoot)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := fileutil.Stat(keepAlivePath); err == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if _, err := fileutil.Stat(keepAlivePath); fileutil.IsNotExist(err) {
-		t.Error("Keep-alive file should exist")
-	}
+	require.Eventually(t, func() bool {
+		_, err := fileutil.Stat(keepAlivePath)
+		return err == nil
+	}, 3*time.Second, 20*time.Millisecond, "Keep-alive file should exist")
 
 	// Cancel context (simulating shutdown)
 	cancel()

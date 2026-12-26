@@ -208,12 +208,7 @@ func inferReferenceKind(fieldName string) string {
 
 // getStatusFromLifecycle extracts status value from lifecycle
 func getStatusFromLifecycle(lifecycle *objects.Lifecycle) string {
-	for _, status := range lifecycle.Statuses {
-		if status.Origin {
-			return status.Value
-		}
-	}
-	return lifecycle.Statuses[0].Value
+	return lifecycle.InitialStatus()
 }
 
 // getEnumValue extracts enum value from validation constraints
@@ -243,7 +238,7 @@ func getEnumValue(fieldValidation map[string]any, index int) any {
 // getSpecialFieldValue handles special field names with known values
 func getSpecialFieldValue(fieldName string) any {
 	if fieldName == "owner_ref" {
-		return ConstMiscAccountTestuser // Use valid username that matches validation pattern
+		return "ACC-SYSTEM" // Production owner validation rejects prototype/test account IDs
 	}
 	if fieldName == ConstMiscFlushInterval {
 		return "5m" // Valid duration format: ^\d+[smhd]|0$

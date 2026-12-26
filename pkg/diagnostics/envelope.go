@@ -3,8 +3,8 @@ package diagnostics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,30 +46,41 @@ type FailureEnvelope struct {
 // structural failure characteristics (category, exit code, normalized message,
 // sorted constraints, and executed action sequence), invariant to timestamp.
 func ComputeSignature(category string, exitCode int, errMsg string, constraints, actions []string) string {
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "category:%s\n", category)
-	_, _ = fmt.Fprintf(h, "exit_code:%d\n", exitCode)
+	var b strings.Builder
+	b.WriteString("category:")
+	b.WriteString(category)
+	b.WriteByte('\n')
+	b.WriteString("exit_code:")
+	b.WriteString(strconv.Itoa(exitCode))
+	b.WriteByte('\n')
 
 	normalizedMsg := strings.TrimSpace(errMsg)
 	if len(normalizedMsg) > DefaultMaxErrorLength {
 		normalizedMsg = normalizedMsg[:DefaultMaxErrorLength]
 	}
-	_, _ = fmt.Fprintf(h, "error:%s\n", normalizedMsg)
+	b.WriteString("error:")
+	b.WriteString(normalizedMsg)
+	b.WriteByte('\n')
 
 	// Sorted constraints for deterministic ordering
 	sortedConstraints := make([]string, len(constraints))
 	copy(sortedConstraints, constraints)
 	sort.Strings(sortedConstraints)
 	for _, c := range sortedConstraints {
-		_, _ = fmt.Fprintf(h, "constraint:%s\n", strings.TrimSpace(c))
+		b.WriteString("constraint:")
+		b.WriteString(strings.TrimSpace(c))
+		b.WriteByte('\n')
 	}
 
 	// Action sequence order is significant
 	for _, a := range actions {
-		_, _ = fmt.Fprintf(h, "action:%s\n", strings.TrimSpace(a))
+		b.WriteString("action:")
+		b.WriteString(strings.TrimSpace(a))
+		b.WriteByte('\n')
 	}
 
-	return hex.EncodeToString(h.Sum(nil))
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 // ClassifyError categorizes an error into a project-agnostic failure category.

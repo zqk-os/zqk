@@ -10,6 +10,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
@@ -50,7 +51,7 @@ func (s *ChangeJournalAggregationService) GetAggregationStats() (aggregationsRun
 func (s *ChangeJournalAggregationService) AggregateChangeJournalEntries(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
-	storageCtx *pkgctx.StorageContext,
+	storageCtx *StorageContext,
 	windowStart, windowEnd time.Time,
 ) (*ChangeJournalAggregationResult, error) {
 	s.aggregationsRunTotal.Add(1)
@@ -128,6 +129,7 @@ func (s *ChangeJournalAggregationService) AggregateChangeJournalEntries(
 	updatedCount, err := s.markEntriesAsAggregated(ctx, secCtx, entryIDs)
 	if err != nil {
 		// Log error but don't fail - metric was created successfully
+		logging.LogSwallowedError(err)
 	}
 	s.entriesAggregatedTotal.Add(int64(len(entryIDs)))
 
@@ -275,6 +277,7 @@ func (s *ChangeJournalAggregationService) createAggregationMetric(
 			metricID, err := s.createAggregationMetricSync(ctx, secCtx, metric)
 			if err != nil {
 				errChan <- err
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			metricIDChan <- metricID

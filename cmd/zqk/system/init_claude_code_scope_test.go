@@ -109,7 +109,7 @@ func TestAgentOnboard_RefreshesPortableMCPJSON_1509(t *testing.T) {
 	require.NoError(t, fileutil.WriteStandardFile(mcpPath, []byte(legacy)))
 
 	cmd := NewAgentOnboardCmd()
-	cmd.SetArgs([]string{"--vendors", "claude_code", "--skip-seat", "--format", "json"})
+	cmd.SetArgs([]string{"--apply", "--vendors", "claude_code", "--skip-seat", "--format", "json"})
 	require.NoError(t, cmd.Execute())
 
 	updatedBytes, err := fileutil.ReadFile(mcpPath)

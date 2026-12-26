@@ -13,7 +13,7 @@ import (
 
 // NewSteerCmd creates zqk feed steer.
 func NewSteerCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSteerCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedSteerCommandBuilder()
 	cmd.RunE = runFeedSteer
 	return cmd
 }
@@ -26,7 +26,7 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 		}
 
 		// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
-		if err := agentfeed.ValidateCallerAgentID(p.agentID); err != nil {
+		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
 			return err
 		}
 		if err := agentfeed.ValidateExpectedFeedID(root, p.feedID); err != nil {

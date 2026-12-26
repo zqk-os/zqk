@@ -9,6 +9,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func failCmd(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 	return execwrap.CommandContext(ctx, "false")
 }
@@ -47,7 +50,7 @@ func TestClipboardPasteAdapter_commandDefault(t *testing.T) {
 	if cmd := a.command(context.Background(), "true"); cmd == nil {
 		t.Fatal("context command")
 	}
-	if cmd := a.command(nil, "true"); cmd == nil {
+	if cmd := a.command(nilContext, "true"); cmd == nil {
 		t.Fatal("no-context command")
 	}
 	var n *ClipboardPasteAdapter

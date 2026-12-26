@@ -16,7 +16,7 @@ func TestExtended_PIDFile_DeepStatusAndSignals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("temp dir failed: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
 
 	// 1. IsSchedulerRunning when no PID file exists
 	running, pid, err := IsSchedulerRunning(tmpDir)

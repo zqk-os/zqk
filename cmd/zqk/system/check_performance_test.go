@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"testing"
 	"time"
@@ -80,20 +81,32 @@ created_by: ACC-TEST
 	}
 }
 
+// deterministicValidationWork performs repeatable CPU work to model validation without wall-clock sleeps.
+func deterministicValidationWork(data []byte) [sha256.Size]byte {
+	sum := sha256.Sum256(data)
+	for range 32 {
+		sum = sha256.Sum256(sum[:])
+	}
+	return sum
+}
+
 // testSyncValidation tests synchronous validation performance
 func testSyncValidation(t *testing.T, projectRoot string, objectIDs []string, filePaths map[string]string) time.Duration {
 	start := time.Now()
 
 	// Simulate sync validation (would call actual check command)
-	// For now, just simulate file reads
+	var digestAcc byte
 	for _, objectID := range objectIDs {
 		filePath := filePaths[objectID]
-		_, err := fileutil.ReadFile(filePath)
+		data, err := fileutil.ReadFile(filePath)
 		if err != nil {
 			t.Fatalf("failed to read file: %v", err)
 		}
-		// Simulate validation work
-		time.Sleep(1 * time.Millisecond)
+		sum := deterministicValidationWork(data)
+		digestAcc ^= sum[0]
+	}
+	if len(objectIDs) == 0 && digestAcc != 0 {
+		t.Fatalf("unexpected digest accumulator %d", digestAcc)
 	}
 
 	return time.Since(start)
@@ -105,8 +118,10 @@ func testAsyncValidation(t *testing.T, projectRoot string, objectIDs []string, f
 
 	// Set up validation function
 	validationFunc := func(ctx context.Context, objectID, objectKind, filePath string, content []byte) (*validation.ValidationState, error) {
-		// Simulate validation work
-		time.Sleep(1 * time.Millisecond)
+		sum := deterministicValidationWork(content)
+		if len(content) == 0 && sum == ([sha256.Size]byte{}) {
+			return nil, fmt.Errorf("unexpected zero digest")
+		}
 
 		return &validation.ValidationState{
 			ObjectID:      objectID,

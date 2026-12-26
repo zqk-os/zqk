@@ -13,7 +13,7 @@ import (
 
 var (
 	// ErrMissingDeliverables is returned when a deliverable-bearing object has no artifacts declared.
-	ErrMissingDeliverables = errors.New(ReasonMissingArtifacts)
+	ErrMissingDeliverables = errors.New(missingDeliverablesMessage())
 )
 
 // ExtractArtifactList parses an arbitrary value (string, []string, []any, map) into a cleaned slice of strings.
@@ -22,23 +22,26 @@ func ExtractArtifactList(value any) []string {
 	switch items := value.(type) {
 	case []any:
 		for _, item := range items {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				paths = append(paths, strings.TrimSpace(s))
-			} else if m, ok := item.(map[string]any); ok {
-				paths = append(paths, extractPathsFromMap(m)...)
-			} else if m, ok := item.(map[any]any); ok {
-				paths = append(paths, extractPathsFromUntypedMap(m)...)
+			switch item := item.(type) {
+			case string:
+				if trimmed := strings.TrimSpace(item); trimmed != "" {
+					paths = append(paths, trimmed)
+				}
+			case map[string]any:
+				paths = append(paths, extractPathsFromMap(item)...)
+			case map[any]any:
+				paths = append(paths, extractPathsFromUntypedMap(item)...)
 			}
 		}
 	case []string:
 		for _, s := range items {
-			if strings.TrimSpace(s) != "" {
-				paths = append(paths, strings.TrimSpace(s))
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				paths = append(paths, trimmed)
 			}
 		}
 	case string:
-		if strings.TrimSpace(items) != "" {
-			paths = append(paths, strings.TrimSpace(items))
+		if trimmed := strings.TrimSpace(items); trimmed != "" {
+			paths = append(paths, trimmed)
 		}
 	case map[string]any:
 		paths = append(paths, extractPathsFromMap(items)...)
@@ -54,8 +57,8 @@ func extractPathsFromMap(m map[string]any) []string {
 		paths = append(paths, ExtractArtifactList(cp)...)
 	}
 	for _, key := range []string{"path", "artifact", "file"} {
-		if p, ok := m[key].(string); ok && strings.TrimSpace(p) != "" {
-			paths = append(paths, strings.TrimSpace(p))
+		if trimmed := strings.TrimSpace(objects.GetString(m, key)); trimmed != "" {
+			paths = append(paths, trimmed)
 		}
 	}
 	return paths
@@ -166,4 +169,9 @@ func IsCompletedStatus(status string) bool {
 // HasStringEvidence reports whether the value contains at least one non-empty string reference.
 func HasStringEvidence(value any) bool {
 	return len(ExtractArtifactList(value)) > 0
+}
+
+func missingDeliverablesMessage() string {
+	message := ReasonMissingArtifacts
+	return message
 }

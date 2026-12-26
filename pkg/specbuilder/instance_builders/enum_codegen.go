@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
@@ -30,24 +31,155 @@ const (
 	enumCodegenFieldKeyEnum       = "enum"
 	enumCodegenFileExtYAML        = ".yaml"
 	enumCodegenFileExtYML         = ".yml"
+	specAncestorSearchMaxDepth    = 6
 )
 
 type enumSpec struct {
-	TypeName       string
-	FieldName      string
-	Values         []string
-	IsLifecycle    bool
-	AliasPackage   string
-	AliasTypeName  string
-	AliasImportAs  string
-	AliasImportPkg string
-	AliasValues    map[string]struct{}
+	TypeName         string
+	FieldName        string
+	Values           []string
+	IsLifecycle      bool
+	AliasPackage     string
+	AliasTypeName    string
+	AliasConstPrefix string
+	AliasImportAs    string
+	AliasImportPkg   string
+	AliasValues      map[string]struct{}
 }
 
 type sharedStatusPackage struct {
-	Alias     string
-	ImportPkg string
-	Values    map[string]struct{}
+	Alias       string
+	ImportPkg   string
+	TypeName    string
+	ConstPrefix string
+	Values      map[string]struct{}
+}
+
+type domainEnumOwner struct {
+	ImportAlias string
+	ImportPkg   string
+	TypeName    string
+	ConstPrefix string
+}
+
+func consolidatedSharedStatusOwner(outputDir, pkgSegment string) (domainEnumOwner, bool) {
+	if EnumImportBase(outputDir) != enumModuleBasePath {
+		return domainEnumOwner{}, false
+	}
+	if owner, ok := consolidatedInfraSharedStatusOwner(pkgSegment); ok {
+		return owner, true
+	}
+	kernelPkg := enumModuleBasePath + "/domain_kernel"
+	platformPkg := enumModuleBasePath + "/domain_platform"
+	agentPkg := enumModuleBasePath + "/domain_agent"
+	governancePkg := enumModuleBasePath + "/domain_governance"
+	orgPkg := enumModuleBasePath + "/domain_org"
+	deliveryPkg := enumModuleBasePath + "/domain_delivery"
+	owners := map[string]domainEnumOwner{
+		"shared_accounts":                      {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "AccountStatus", ConstPrefix: "AccountStatus"},
+		"shared_qa_success":                    {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "QASuccessStatus", ConstPrefix: "QASuccessStatus"},
+		"shared_zqk_sessions":                  {ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "ZqkSessionStatus", ConstPrefix: "SessionStatus"},
+		"shared_audit":                         {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "AuditStatus", ConstPrefix: "AuditStatus"},
+		"shared_policies":                      {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "PolicyStatus", ConstPrefix: "PolicyStatus"},
+		"shared_rules":                         {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "RuleStatus", ConstPrefix: "RuleStatus"},
+		"shared_scheduler_jobs":                {ImportAlias: "domain_platformenum", ImportPkg: platformPkg, TypeName: "SchedulerJobStatus", ConstPrefix: "SchedulerJobStatus"},
+		"shared_agent_architectures":           {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentArchitectureStatus", ConstPrefix: "AgentArchitectureStatus"},
+		"shared_agent_feeds":                   {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentFeedStatus", ConstPrefix: "AgentFeedStatus"},
+		"shared_agent_onboarding_preparations": {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentOnboardingPreparationStatus", ConstPrefix: "AgentOnboardingPreparationStatus"},
+		"shared_agent_skills":                  {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentSkillStatus", ConstPrefix: "AgentSkillStatus"},
+		"shared_agent_tasks":                   {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "AgentTaskStatus", ConstPrefix: "AgentTaskStatus"},
+		"shared_personas":                      {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "PersonaStatus", ConstPrefix: "PersonaStatus"},
+		"shared_prompt_templates":              {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "PromptTemplateStatus", ConstPrefix: "PromptTemplateStatus"},
+		"shared_roles":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "RoleStatus", ConstPrefix: "RoleStatus"},
+		"shared_team_configurations":           {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamConfigurationStatus", ConstPrefix: "TeamConfigurationStatus"},
+		"shared_teams":                         {ImportAlias: "domain_agentenum", ImportPkg: agentPkg, TypeName: "TeamStatus", ConstPrefix: "TeamStatus"},
+		"shared_auto_fix_rules":                {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "AutoFixRuleStatus", ConstPrefix: "AutoFixRuleStatus"},
+		"shared_decisions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DecisionStatus", ConstPrefix: "DecisionStatus"},
+		"shared_doc_entries":                   {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "DocEntryStatus", ConstPrefix: "DocEntryStatus"},
+		"shared_evolution_managements":         {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "EvolutionManagementStatus", ConstPrefix: "EvolutionManagementStatus"},
+		"shared_glossary_term_relations":       {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermRelationStatus", ConstPrefix: "GlossaryTermRelationStatus"},
+		"shared_glossary_terms":                {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "GlossaryTermStatus", ConstPrefix: "GlossaryTermStatus"},
+		"shared_impact_analyses":               {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "ImpactAnalysisStatus", ConstPrefix: "ImpactAnalysisStatus"},
+		"shared_lifecycles":                    {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "LifecycleStatus", ConstPrefix: "LifecycleStatus"},
+		"shared_maturation_reports":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "MaturationReportStatus", ConstPrefix: "MaturationReportStatus"},
+		"shared_questions":                     {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "QuestionStatus", ConstPrefix: "QuestionStatus"},
+		"shared_test_command_rules":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "TestCommandRuleStatus", ConstPrefix: "TestCommandRuleStatus"},
+		"shared_vocabulary_schemes":            {ImportAlias: "domain_governanceenum", ImportPkg: governancePkg, TypeName: "VocabularySchemeStatus", ConstPrefix: "VocabularySchemeStatus"},
+		"shared_corporate_initiatives":         {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "CorporateInitiativeStatus", ConstPrefix: "CorporateInitiativeStatus"},
+		"shared_departments":                   {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DepartmentStatus", ConstPrefix: "DepartmentStatus"},
+		"shared_divisions":                     {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DivisionStatus", ConstPrefix: "DivisionStatus"},
+		"shared_domain_registries":             {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "DomainRegistryStatus", ConstPrefix: "DomainRegistryStatus"},
+		"shared_important_dates":               {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "ImportantDateStatus", ConstPrefix: "ImportantDateStatus"},
+		"shared_organizational_changes":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationalChangeStatus", ConstPrefix: "OrganizationalChangeStatus"},
+		"shared_organizations":                 {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "OrganizationStatus", ConstPrefix: "OrganizationStatus"},
+		"shared_partnerships":                  {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "PartnershipStatus", ConstPrefix: "PartnershipStatus"},
+		"shared_stakeholder_profiles":          {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "StakeholderProfileStatus", ConstPrefix: "StakeholderProfileStatus"},
+		"shared_workstream_transitions":        {ImportAlias: "domain_orgenum", ImportPkg: orgPkg, TypeName: "WorkstreamTransitionStatus", ConstPrefix: "WorkstreamTransitionStatus"},
+		"shared_code_references":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "CodeReferenceStatus", ConstPrefix: "CodeReferenceStatus"},
+		"shared_components":                    {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ComponentStatus", ConstPrefix: "ComponentStatus"},
+		"shared_import_trackings":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ImportTrackingStatus", ConstPrefix: "ImportTrackingStatus"},
+		"shared_pipeline_definitions":          {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineDefinitionStatus", ConstPrefix: "PipelineDefinitionStatus"},
+		"shared_pipeline_executions":           {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineExecutionStatus", ConstPrefix: "PipelineExecutionStatus"},
+		"shared_pipelines":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "PipelineStatus", ConstPrefix: "PipelineStatus"},
+		"shared_releases":                      {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ReleaseStatus", ConstPrefix: "ReleaseStatus"},
+		"shared_rollback_reports":              {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "RollbackReportStatus", ConstPrefix: "RollbackReportStatus"},
+		"shared_scenarios":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "ScenarioStatus", ConstPrefix: "ScenarioStatus"},
+		"shared_technical_debts":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalDebtStatus", ConstPrefix: "TechnicalDebtStatus"},
+		"shared_technical_specs":               {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "TechnicalSpecStatus", ConstPrefix: "TechnicalSpecStatus"},
+		"shared_workflows":                     {ImportAlias: "domain_deliveryenum", ImportPkg: deliveryPkg, TypeName: "WorkflowStatus", ConstPrefix: "WorkflowStatus"},
+	}
+	owner, ok := owners[pkgSegment]
+	return owner, ok
+}
+
+func consolidatedInfraSharedStatusOwner(pkgSegment string) (domainEnumOwner, bool) {
+	infraPkg := enumModuleBasePath + "/domain_infra"
+	owners := map[string]domainEnumOwner{
+		"shared__internal_tde_envelopes":    {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "TDEEnvelopeStatus", ConstPrefix: "TDEEnvelopeStatus"},
+		"shared_audit_event_aggregations":   {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "AuditEventAggregationStatus", ConstPrefix: "AuditEventAggregationStatus"},
+		"shared_auth_strategies":            {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "AuthStrategyStatus", ConstPrefix: "AuthStrategyStatus"},
+		"shared_bucketing_strategies":       {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "BucketingStrategyStatus", ConstPrefix: "BucketingStrategyStatus"},
+		"shared_certificates":               {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "CertificateStatus", ConstPrefix: "CertificateStatus"},
+		"shared_change_journal_entries":     {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ChangeJournalEntryStatus", ConstPrefix: "ChangeJournalEntryStatus"},
+		"shared_context_refresh_schedules":  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ContextRefreshScheduleStatus", ConstPrefix: "ContextRefreshScheduleStatus"},
+		"shared_displays":                   {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "DisplayStatus", ConstPrefix: "DisplayStatus"},
+		"shared_extensible_objects":         {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ExtensibleObjectStatus", ConstPrefix: "ExtensibleObjectStatus"},
+		"shared_integrity_manifests":        {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "IntegrityManifestStatus", ConstPrefix: "IntegrityManifestStatus"},
+		"shared_keystore_entries":           {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "KeystoreEntryStatus", ConstPrefix: "KeystoreEntryStatus"},
+		"shared_kind_synonyms":              {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "KindSynonymStatus", ConstPrefix: "KindSynonymStatus"},
+		"shared_mcp_built_in_tools":         {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MCPBuiltInToolStatus", ConstPrefix: "MCPBuiltInToolStatus"},
+		"shared_mcp_specs":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MCPSpecStatus", ConstPrefix: "MCPSpecStatus"},
+		"shared_metadata_packages":          {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MetadataPackageStatus", ConstPrefix: "MetadataPackageStatus"},
+		"shared_metrics":                    {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "MetricStatus", ConstPrefix: "MetricStatus"},
+		"shared_namespace_registries":       {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "NamespaceRegistryStatus", ConstPrefix: "NamespaceRegistryStatus"},
+		"shared_namespaces":                 {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "NamespaceStatus", ConstPrefix: "NamespaceStatus"},
+		"shared_object_specs":               {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ObjectSpecStatus", ConstPrefix: "ObjectSpecStatus"},
+		"shared_remote_kernels":             {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "RemoteKernelStatus", ConstPrefix: "RemoteKernelStatus"},
+		"shared_resolvers":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "ResolverStatus", ConstPrefix: "ResolverStatus"},
+		"shared_risk_blockers":              {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "RiskBlockerStatus", ConstPrefix: "RiskBlockerStatus"},
+		"shared_scheduler_handler_bindings": {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "SchedulerHandlerBindingStatus", ConstPrefix: "SchedulerHandlerBindingStatus"},
+		"shared_templates":                  {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "TemplateStatus", ConstPrefix: "TemplateStatus"},
+		"shared_watchdog_registrations":     {ImportAlias: "domain_infraenum", ImportPkg: infraPkg, TypeName: "WatchdogRegistrationStatus", ConstPrefix: "WatchdogRegistrationStatus"},
+	}
+	owner, ok := owners[pkgSegment]
+	return owner, ok
+}
+
+func consolidatedBaseObjectFieldOwner(outputDir, ontology, fieldName string) (domainEnumOwner, bool) {
+	if ontology != "base_object" || EnumImportBase(outputDir) != enumModuleBasePath {
+		return domainEnumOwner{}, false
+	}
+	kernelPkg := enumModuleBasePath + "/domain_kernel"
+	switch fieldName {
+	case "plane":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "Plane", ConstPrefix: "Plane"}, true
+	case "priority_tier":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "PriorityTier", ConstPrefix: "PriorityTier"}, true
+	case "source_type":
+		return domainEnumOwner{ImportAlias: "domain_kernelenum", ImportPkg: kernelPkg, TypeName: "SourceType", ConstPrefix: "SourceType"}, true
+	default:
+		return domainEnumOwner{}, false
+	}
 }
 
 func generateEnumsForSpec(specPath, outputDir string) error {
@@ -118,38 +250,55 @@ func generateEnumsForSpec(specPath, outputDir string) error {
 	return nil
 }
 
+func collectLifecycleStatusEnumSpec(spec *objects.Spec, ontology string, sharedStatus *sharedStatusPackage, outputDir string) (enumSpec, bool) {
+	lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(ontology)
+	if err != nil || lifecycle == nil || len(lifecycle.Statuses) == 0 {
+		return enumSpec{}, false
+	}
+	values := make([]string, 0, len(lifecycle.Statuses))
+	for _, st := range lifecycle.Statuses {
+		if st.Value != emptyValue {
+			values = append(values, st.Value)
+		}
+	}
+	if len(values) == 0 {
+		return enumSpec{}, false
+	}
+	statusDef := enumSpec{
+		TypeName:    enumCodegenTypeNameStatus,
+		FieldName:   enumCodegenFieldNameStatus,
+		Values:      uniqueSorted(values),
+		IsLifecycle: true,
+	}
+	if sharedStatus != nil {
+		aliasTypeName := sharedStatus.TypeName
+		if aliasTypeName == emptyValue {
+			aliasTypeName = enumCodegenTypeNameStatus
+		}
+		aliasConstPrefix := sharedStatus.ConstPrefix
+		if aliasConstPrefix == emptyValue {
+			aliasConstPrefix = aliasTypeName
+		}
+		statusDef.AliasTypeName = aliasTypeName
+		statusDef.AliasConstPrefix = aliasConstPrefix
+		statusDef.AliasImportAs = sharedStatus.Alias
+		statusDef.AliasImportPkg = sharedStatus.ImportPkg
+		statusDef.AliasValues = sharedStatus.Values
+	} else if owner, ownerValues := findStatusAliasOwner(spec, ontology); owner != emptyValue && owner != ontology {
+		statusDef.AliasPackage = owner
+		statusDef.AliasTypeName = enumCodegenTypeNameStatus
+		statusDef.AliasImportAs = sanitizePackageName(owner) + "enum"
+		statusDef.AliasImportPkg = enumAliasImport(outputDir, owner)
+		statusDef.AliasValues = ownerValues
+	}
+	return statusDef, true
+}
+
 func collectEnumDefinitions(spec *objects.Spec, ontology string, enumOwners map[string]string, sharedStatus *sharedStatusPackage, outputDir string) []enumSpec {
 	defMap := map[string]enumSpec{}
 
-	lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(ontology)
-	if err == nil && lifecycle != nil && len(lifecycle.Statuses) > 0 {
-		values := make([]string, 0, len(lifecycle.Statuses))
-		for _, st := range lifecycle.Statuses {
-			if st.Value != emptyValue {
-				values = append(values, st.Value)
-			}
-		}
-		if len(values) > 0 {
-			statusDef := enumSpec{
-				TypeName:    enumCodegenTypeNameStatus,
-				FieldName:   enumCodegenFieldNameStatus,
-				Values:      uniqueSorted(values),
-				IsLifecycle: true,
-			}
-			if sharedStatus != nil {
-				statusDef.AliasTypeName = enumCodegenTypeNameStatus
-				statusDef.AliasImportAs = sharedStatus.Alias
-				statusDef.AliasImportPkg = sharedStatus.ImportPkg
-				statusDef.AliasValues = sharedStatus.Values
-			} else if owner, ownerValues := findStatusAliasOwner(spec, ontology); owner != emptyValue && owner != ontology {
-				statusDef.AliasPackage = owner
-				statusDef.AliasTypeName = enumCodegenTypeNameStatus
-				statusDef.AliasImportAs = sanitizePackageName(owner) + "enum"
-				statusDef.AliasImportPkg = enumAliasImport(outputDir, owner)
-				statusDef.AliasValues = ownerValues
-			}
-			defMap[enumCodegenTypeNameStatus] = statusDef
-		}
+	if statusDef, ok := collectLifecycleStatusEnumSpec(spec, ontology, sharedStatus, outputDir); ok {
+		defMap[enumCodegenTypeNameStatus] = statusDef
 	}
 
 	for fieldName, raw := range specFieldMap(spec) {
@@ -182,7 +331,18 @@ func collectEnumDefinitions(spec *objects.Spec, ontology string, enumOwners map[
 			FieldName: fieldName,
 			Values:    uniqueSorted(values),
 		}
-		if owner != emptyValue && owner != ontology {
+		if baseOwner, ok := consolidatedBaseObjectFieldOwner(outputDir, ontology, fieldName); ok {
+			valSet := make(map[string]struct{}, len(def.Values))
+			for _, v := range def.Values {
+				valSet[v] = struct{}{}
+			}
+			def.AliasPackage = "domain_kernel"
+			def.AliasTypeName = baseOwner.TypeName
+			def.AliasConstPrefix = baseOwner.ConstPrefix
+			def.AliasImportAs = baseOwner.ImportAlias
+			def.AliasImportPkg = baseOwner.ImportPkg
+			def.AliasValues = valSet
+		} else if owner != emptyValue && owner != ontology {
 			alias := sanitizePackageName(owner) + "enum"
 			def.AliasPackage = owner
 			def.AliasTypeName = typeName
@@ -240,7 +400,11 @@ func generateEnumPackageCode(ontology string, defs []enumSpec) string {
 		b.WriteString("const (\n")
 		for _, v := range def.Values {
 			if def.AliasImportAs != emptyValue && aliasHasValue(def.AliasValues, v) {
-				fmt.Fprintf(&b, "\t%s%s %s = %s.%s%s\n", def.TypeName, toConstToken(v), def.TypeName, def.AliasImportAs, def.TypeName, toConstToken(v))
+				aliasConstPrefix := def.AliasConstPrefix
+				if aliasConstPrefix == emptyValue {
+					aliasConstPrefix = def.TypeName
+				}
+				fmt.Fprintf(&b, "\t%s%s %s = %s.%s%s\n", def.TypeName, toConstToken(v), def.TypeName, def.AliasImportAs, aliasConstPrefix, toConstToken(v))
 			} else {
 				fmt.Fprintf(&b, "\t%s%s %s = %q\n", def.TypeName, toConstToken(v), def.TypeName, v)
 			}
@@ -274,6 +438,16 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 	}
 
 	pkgSegment := "shared_" + sanitizePackageName(domain)
+	if domainOwner, ok := consolidatedSharedStatusOwner(outputDir, pkgSegment); ok {
+		return &sharedStatusPackage{
+			Alias:       domainOwner.ImportAlias,
+			ImportPkg:   domainOwner.ImportPkg,
+			TypeName:    domainOwner.TypeName,
+			ConstPrefix: domainOwner.ConstPrefix,
+			Values:      statuses,
+		}, nil
+	}
+
 	file := NewGoFile("")
 	defs := file.WithDefinitions()
 	file.WithHeader(generatedHeaderLines("lifecycle YAML")...).WithPackage(pkgSegment)
@@ -307,9 +481,11 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 	}
 
 	return &sharedStatusPackage{
-		Alias:     pkgSegment + "enum",
-		ImportPkg: fmt.Sprintf("%s/%s", EnumImportBase(outputDir), pkgSegment),
-		Values:    statuses,
+		Alias:       pkgSegment + "enum",
+		ImportPkg:   fmt.Sprintf("%s/%s", EnumImportBase(outputDir), pkgSegment),
+		TypeName:    enumCodegenTypeNameStatus,
+		ConstPrefix: enumCodegenTypeNameStatus,
+		Values:      statuses,
 	}, nil
 }
 
@@ -344,6 +520,7 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 		}
 		err := filepath.WalkDir(clean, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil || d == nil {
+				logging.LogSwallowedError(walkErr)
 				return nil
 			}
 			if d.IsDir() {
@@ -357,10 +534,12 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 			}
 			data, err := fileutil.ReadFile(path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			var spec objects.Spec
 			if err := yaml.Unmarshal(data, &spec); err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if spec.Ontology == emptyValue {
@@ -371,6 +550,7 @@ func collectDomainStatuses(specPath, domain string) (map[string]struct{}, error)
 			}
 			lifecycle, err := objects.GetGlobalLifecycleLoader().LoadLifecycle(spec.Ontology)
 			if err != nil || lifecycle == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			for _, st := range lifecycle.Statuses {
@@ -498,19 +678,34 @@ func findSpecPath(currentDir, ontology string) string {
 			return hit
 		}
 	}
+	if hit, bounded := findSpecInAncestors(currentDir, filename); hit != "" {
+		return hit
+	} else if bounded {
+		return filepath.Join(currentDir, filename)
+	}
 	if specsDir := objects.FindSpecsDir(); specsDir != "" && specsDir != currentDir && specsDir != parentDir {
 		if hit := specInDir(specsDir, filename); hit != "" {
 			return hit
 		}
 	}
-	// Also search in modular packs: packs/*/specs/<filename>
-	dir := currentDir
-	for i := 0; i < 6; i++ {
-		candidate := filepath.Join(dir, "packs")
-		if info, err := fileutil.Stat(candidate); err == nil && info.IsDir() {
-			if matches, err := filepath.Glob(filepath.Join(candidate, "*", "specs", filename)); err == nil && len(matches) > 0 {
-				return matches[0]
-			}
+	return filepath.Join(currentDir, filename)
+}
+
+func findSpecInAncestors(startDir, filename string) (string, bool) {
+	dir := startDir
+	if absDir, err := filepath.Abs(startDir); err == nil {
+		dir = absDir
+	}
+	for i := 0; i < specAncestorSearchMaxDepth; i++ {
+		if hit := findPackSpecInDir(dir, filename); hit != "" {
+			return hit, true
+		}
+		specsDir := filepath.Join(dir, paths.ProcessInternalObjectSpecsDir)
+		if hit := specInDir(specsDir, filename); hit != "" {
+			return hit, true
+		}
+		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return "", true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -518,7 +713,20 @@ func findSpecPath(currentDir, ontology string) string {
 		}
 		dir = parent
 	}
-	return filepath.Join(currentDir, filename)
+	return "", false
+}
+
+func findPackSpecInDir(dir, filename string) string {
+	candidate := filepath.Join(dir, "packs")
+	info, err := fileutil.Stat(candidate)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	matches, err := filepath.Glob(filepath.Join(candidate, "*", "specs", filename))
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
 }
 
 func specInDir(dir, filename string) string {

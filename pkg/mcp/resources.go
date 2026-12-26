@@ -201,7 +201,8 @@ func DiscoverAdditionalResources(server *Server) {
 	err := filepath.Walk(archDir, func(filePath string, info fileutil.FileInfo, walkErr error) error {
 		// Handle walk errors gracefully - skip problematic entries
 		if walkErr != nil {
-			return nil //nolint:nilerr // skip unreadable files during resource discovery walk
+			logging.LogSwallowedError(walkErr)
+			return nil
 		}
 
 		// Process only regular files (skip directories)
@@ -309,13 +310,13 @@ func resolveResourceURI(server *Server, normalizedPath string) (uri, category st
 // hold resourcesMu like every other access to the map.
 func isResourceAlreadyRegistered(server *Server, uri string) bool {
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&server.resourcesMu, LockNameMcpServerGetResource, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			_, exists = server.resources[uri]
 			return nil
 		},
-	)
+	))
 	return exists
 }
 

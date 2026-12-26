@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -47,61 +48,98 @@ func CreateAuditEventWithBuilder(
 	failClosed := isFailClosedAuditEvent(options)
 
 	if projectRoot == emptyValue {
-		if failClosed {
-			err := fmt.Errorf("fail-closed audit event failed: project root is empty")
-			if options != nil && options.OnError != nil {
-				options.OnError(err)
-			}
-			return err
-		}
-		return nil // Best effort - can't create without project root
+		return failAuditEventIfClosed(options, failClosed, fmt.Errorf("fail-closed audit event failed: project root is empty"))
 	}
-
-	// Prevent cycles: don't create audit events during audit event creation
 	if audit.IsCreatingEventContext(ctx) {
-		return nil // Best effort - skip to prevent infinite recursion
+		return nil
 	}
 
 	audit.ApplySessionEnv(options)
-
 	defer audit.BeginEventCreation()()
 	ctx = audit.WithCreatingEvent(ctx)
 
-	// Get storage provider - use provided one, or get from cache (avoids expensive factory creation)
-	if storageProvider == nil {
-		// Get or create cached provider for this projectRoot (thread-safe using ResourceCache)
-		provider, err := cachedStorageProviders.GetOrCreate(ctx, projectRoot)
-		if err != nil {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Warn(LogEventStorageAuditStorageProviderUnavailable).
-				WithError(err).
-				Log()
-			if failClosed {
-				if options != nil && options.OnError != nil {
-					options.OnError(err)
-				}
-				return err
-			}
-			return nil // Best effort - return early if provider creation fails
-		}
-		storageProvider = provider
+	resolvedProvider, err := resolveAuditEventStorageProvider(ctx, projectRoot, storageProvider)
+	if err != nil {
+		return failAuditEventIfClosed(options, failClosed, err)
 	}
 
 	now := time.Now().UTC()
 	auditDir := audit.MonthlyDir(projectRoot, now)
 	if err := fileutil.MkdirAll(auditDir, paths.DirPerm755); err != nil {
-		if failClosed {
-			if options != nil && options.OnError != nil {
-				options.OnError(err)
-			}
-			return err
-		}
-		return nil // Best effort
+		return failAuditEventIfClosed(options, failClosed, err)
 	}
 
-	// Use thread-safe batch ID generator (no retry logic needed)
-	// The generator acquires IDs in batches to minimize lock contention
-	// Pass storageProvider to enable CAS-aware ID generation (finds existing IDs in CAS)
+	ids, auditID, builder, err := prepareAuditEventBuilder(ctx, auditDir, projectRoot, secCtx, resolvedProvider, now, options)
+	if err != nil {
+		return failAuditEventIfClosed(options, failClosed, err)
+	}
+
+	buf, usedCAS := prepareAuditEventBuffer(projectRoot, secCtx, resolvedProvider)
+	dispatched := audit.Dispatch(ctx, secCtx, builder, auditID, options, audit.DispatchDeps{
+		Store:   resolvedProvider,
+		Buffer:  buf,
+		IDs:     ids,
+		Metrics: GetGlobalAuditMetricsCollector(),
+		UsedCAS: usedCAS,
+		IsAlreadyExists: func(err error) bool {
+			return audit.IsAlreadyExists(err, ErrObjectExists, ConstAuditAlreadyExists)
+		},
+	})
+	if done, dispatchErr := handleAuditEventDispatchOutcome(auditID, options, failClosed, dispatched); done {
+		return dispatchErr
+	}
+
+	if dispatched.BufferAddErr != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageAuditBufferAddFailedImmediate).
+			String(logKeyAuditID, auditID).
+			WithError(dispatched.BufferAddErr).
+			Log()
+	}
+	if eventID := audit.CacheableEventID(dispatched); eventID != emptyValue {
+		updateHighVolumeEventCacheOnCreate(ctx, resolvedProvider, eventID, dispatched.Instance, options)
+	}
+
+	return handleAuditEventPersistOutcome(auditID, options, failClosed, dispatched)
+}
+
+func failAuditEventIfClosed(options *AuditEventOptions, failClosed bool, err error) error {
+	if !failClosed {
+		return nil
+	}
+	if options != nil && options.OnError != nil {
+		options.OnError(err)
+	}
+	return err
+}
+
+func resolveAuditEventStorageProvider(
+	ctx context.Context,
+	projectRoot string,
+	storageProvider ObjectStorageProvider,
+) (ObjectStorageProvider, error) {
+	if storageProvider != nil {
+		return storageProvider, nil
+	}
+	provider, err := cachedStorageProviders.GetOrCreate(ctx, projectRoot)
+	if err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageAuditStorageProviderUnavailable).
+			WithError(err).
+			Log()
+		return nil, err
+	}
+	return provider, nil
+}
+
+func prepareAuditEventBuilder(
+	ctx context.Context,
+	auditDir, projectRoot string,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider ObjectStorageProvider,
+	now time.Time,
+	options *AuditEventOptions,
+) (audit.IDAllocator, string, instance_builders.InstanceBuilder, error) {
 	var ids audit.IDAllocator = GetAuditIDGenerator(ctx, auditDir, storageProvider)
 	auditID, err := ids.GenerateNextID()
 	if err != nil {
@@ -110,18 +148,10 @@ func CreateAuditEventWithBuilder(
 			String(logKeyAuditDir, auditDir).
 			WithError(err).
 			Log()
-		if failClosed {
-			if options != nil && options.OnError != nil {
-				options.OnError(err)
-			}
-			return err
-		}
-		return nil // Best effort
+		return nil, "", nil, err
 	}
 
-	// Get actor from security context or options
 	actor := audit.ResolveActor(secCtx, options.CreatedBy)
-
 	eventType, metadata := NormalizeAuditEventType(options.EventType, options.Metadata)
 	options.EventType = eventType
 	options.Metadata = metadata
@@ -138,19 +168,18 @@ func CreateAuditEventWithBuilder(
 			String(logKeyAuditID, auditID).
 			WithError(err).
 			Log()
-		if failClosed {
-			if options != nil && options.OnError != nil {
-				options.OnError(err)
-			}
-			return err
-		}
-		return nil // Best effort
+		return nil, "", nil, err
 	}
 	audit.PopulateEvent(builder, auditID, projectRoot, actor, createdAt, options)
+	return ids, auditID, builder, nil
+}
 
-	// Get buffer and check if event should be aggregated
-	bufferRegistry := GetGlobalBufferRegistry()
-	buffer := bufferRegistry.GetOrCreate(projectRoot, secCtx)
+func prepareAuditEventBuffer(
+	projectRoot string,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider ObjectStorageProvider,
+) (audit.Buffer, bool) {
+	buffer := GetGlobalBufferRegistry().GetOrCreate(projectRoot, secCtx)
 	buffer.SetProjectRoot(projectRoot)
 	if secCtx != nil {
 		buffer.SetSecurityContext(secCtx)
@@ -162,28 +191,22 @@ func CreateAuditEventWithBuilder(
 		usedCAS = fileStorage.usesContentAddressableStorage(auditEventKind)
 	}
 
-	// Initialize buffer with config if not already initialized
 	if err := InitializeGlobalBufferWithConfig(projectRoot, secCtx); err != nil {
-		// Config load failed - log warning and continue with defaults (buffer already has defaults)
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageAuditBufferInitFailedContinueDefaults).
 			String(logKeyProjectRoot, projectRoot).
 			WithError(err).
 			Log()
 	}
+	return buffer, usedCAS
+}
 
-	var buf audit.Buffer = buffer
-
-	dispatched := audit.Dispatch(ctx, secCtx, builder, auditID, options, audit.DispatchDeps{
-		Store:   storageProvider,
-		Buffer:  buf,
-		IDs:     ids,
-		Metrics: GetGlobalAuditMetricsCollector(),
-		UsedCAS: usedCAS,
-		IsAlreadyExists: func(err error) bool {
-			return audit.IsAlreadyExists(err, ErrObjectExists, ConstAuditAlreadyExists)
-		},
-	})
+func handleAuditEventDispatchOutcome(
+	auditID string,
+	options *AuditEventOptions,
+	failClosed bool,
+	dispatched audit.DispatchResult,
+) (bool, error) {
 	switch audit.ClassifyDispatch(dispatched) {
 	case audit.DispatchBufferBuildFailed:
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -191,53 +214,31 @@ func CreateAuditEventWithBuilder(
 			String(logKeyAuditID, auditID).
 			WithError(dispatched.BufferBuildErr).
 			Log()
-		if failClosed {
-			if options != nil && options.OnError != nil {
-				options.OnError(dispatched.BufferBuildErr)
-			}
-			return dispatched.BufferBuildErr
-		}
-		return nil
+		return true, failAuditEventIfClosed(options, failClosed, dispatched.BufferBuildErr)
 	case audit.DispatchImmediateBuildFailed:
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageAuditBuildImmediateFailed).
 			String(logKeyAuditID, auditID).
 			WithError(dispatched.ImmediateBuildErr).
 			Log()
-		if failClosed {
-			if options != nil && options.OnError != nil {
-				options.OnError(dispatched.ImmediateBuildErr)
-			}
-			return dispatched.ImmediateBuildErr
-		}
-		return nil
-	case audit.DispatchBuffered:
-		return nil
-	case audit.DispatchRetrySucceeded:
-		return nil
+		return true, failAuditEventIfClosed(options, failClosed, dispatched.ImmediateBuildErr)
+	case audit.DispatchBuffered, audit.DispatchRetrySucceeded:
+		return true, nil
+	default:
+		return false, nil
 	}
+}
 
-	if dispatched.BufferAddErr != nil {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Warn(LogEventStorageAuditBufferAddFailedImmediate).
-			String(logKeyAuditID, auditID).
-			WithError(dispatched.BufferAddErr).
-			Log()
-	}
-
-	if eventID := audit.CacheableEventID(dispatched); eventID != emptyValue {
-		updateHighVolumeEventCacheOnCreate(ctx, storageProvider, eventID, dispatched.Instance, options)
-	}
-
+func handleAuditEventPersistOutcome(
+	auditID string,
+	options *AuditEventOptions,
+	failClosed bool,
+	dispatched audit.DispatchResult,
+) error {
 	createErr := dispatched.Persist.Err
 	switch audit.ClassifyPersistLog(dispatched) {
 	case audit.PersistLogDuplicate:
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		// Duplicate IDs are already treated as success. Do not List audit_event
-		// to increment occurrence_count: SortBy + Limit=1 still opens every
-		// stream segment (thousands of files / hundreds of MB) and pegs
-		// long-lived MCP/scheduler daemons at multi-core CPU.
-		// TRACK: follow-up in kernel backlog
 		StorageLog(logger).Debug(LogEventStorageAuditDuplicateMergeSkippedPerformance).
 			String(logKeyAuditID, auditID).
 			String(logKeyEventType, options.EventType).
@@ -256,14 +257,13 @@ func CreateAuditEventWithBuilder(
 			Log()
 	}
 	if createErr != nil {
-		if options.OnError != nil {
+		if options != nil && options.OnError != nil {
 			options.OnError(createErr)
 		}
 		if failClosed {
 			return createErr
 		}
 	}
-
 	return nil
 }
 

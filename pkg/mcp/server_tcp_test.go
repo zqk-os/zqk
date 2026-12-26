@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -59,23 +60,22 @@ func TestIsLoopbackAddr(t *testing.T) {
 }
 
 const (
-	tcpDialRetryAttempts = 50
-	tcpDialRetryBackoff  = 10 * time.Millisecond
+	tcpDialRetryTimeout = 2 * time.Second
+	tcpDialRetryBackoff = 10 * time.Millisecond
 )
 
 func dialLoopbackTCP(t *testing.T, addr string) net.Conn {
 	t.Helper()
-	var lastErr error
-	for i := 0; i < tcpDialRetryAttempts; i++ {
+	var conn net.Conn
+	testkit.Eventually(t, tcpDialRetryTimeout, tcpDialRetryBackoff, func() bool {
 		c, err := net.Dial("tcp", addr)
 		if err == nil {
-			return c
+			conn = c
+			return true
 		}
-		lastErr = err
-		time.Sleep(tcpDialRetryBackoff)
-	}
-	t.Fatalf("failed to dial loopback MCP TCP server on %s: %v", addr, lastErr)
-	return nil
+		return false
+	})
+	return conn
 }
 
 func TestServeTCP_RefusesNonLoopback(t *testing.T) {
@@ -958,7 +958,7 @@ func TestMultiClient_SecurityContextIsolation(t *testing.T) {
 	defer viewerConn.Close()
 
 	// Shared Server.secCtx must not have been overwritten by either connection.
-	if gotSec, _ := s.GetSecurityContext().(*pkgctx.SecurityContext); gotSec == nil || gotSec.AccountID != pkgctx.SystemAccountID {
+	if gotSec := s.GetSecurityContext(); gotSec == nil || gotSec.AccountID != pkgctx.SystemAccountID {
 		t.Fatalf("F-SEC-001: shared Server.secCtx was clobbered during multiClient initialize: %+v", gotSec)
 	}
 

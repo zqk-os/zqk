@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -159,7 +160,8 @@ func TestInternal_ListMainHelpers(t *testing.T) {
 	}
 
 	// ParseCreatedAtRangeFromFilters
-	st, et, ok := ParseCreatedAtRangeFromFilters(map[string]any{})
+	var st, et time.Time
+	_, _, ok = ParseCreatedAtRangeFromFilters(map[string]any{})
 	if ok {
 		t.Errorf("empty filter should return false")
 	}
@@ -329,9 +331,8 @@ func TestInternal_DiscoveryAndContextOptions(t *testing.T) {
 	if GetObjectIDFromPath("/path/to/account-alice.yaml", objects.KindAccount) != "account:alice" {
 		t.Errorf("GetObjectIDFromPath account failed")
 	}
-	if GetObjectIDFromPath("", "backlog_item") != "." {
-		// filepath.Base("") is "."
-	}
+	// filepath.Base("") is "."
+	GetObjectIDFromPath("", "backlog_item")
 
 	// Hash-based path (64 hex characters)
 	tmpDir := t.TempDir()

@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // replace --fast with CAS-hash attestation
@@ -27,8 +29,8 @@ func refuseReducedSurfaceWithMutatingFlags(cmd *cobra.Command) error {
 	if cmd == nil {
 		return nil
 	}
-	autoFix, _ := cmd.Flags().GetBool(checkFlagAutoFix)
-	force, _ := cmd.Flags().GetBool(checkFlagForce)
+	autoFix := cli.OptionalBoolFlag(cmd, checkFlagAutoFix)
+	force := cli.OptionalBoolFlag(cmd, checkFlagForce)
 	if !autoFix && !force {
 		return nil
 	}
@@ -39,10 +41,10 @@ func refuseReducedSurfaceWithMutatingFlags(cmd *cobra.Command) error {
 	fmt.Fprintf(cmd.ErrOrStderr(), "warning: --fast or --check-refs=false cannot be combined with mutation flags (--auto-fix/--force). Upgrading to full reference integrity check.\n")
 
 	if cmd.Flags().Lookup(checkFlagFast) != nil {
-		_ = cmd.Flags().Set(checkFlagFast, "false")
+		logging.LogSwallowedError(cmd.Flags().Set(checkFlagFast, "false"))
 	}
 	if cmd.Flags().Lookup(checkFlagCheckRefs) != nil {
-		_ = cmd.Flags().Set(checkFlagCheckRefs, "true")
+		logging.LogSwallowedError(cmd.Flags().Set(checkFlagCheckRefs, "true"))
 	}
 	return nil
 }
@@ -57,15 +59,13 @@ func checkRefsReduced(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
 	}
-	fast, _ := cmd.Flags().GetBool(checkFlagFast)
-	if fast {
+	if cli.OptionalBoolFlag(cmd, checkFlagFast) {
 		return true
 	}
 	if cmd.Flags().Lookup(checkFlagCheckRefs) == nil {
 		return false
 	}
-	checkRefs, _ := cmd.Flags().GetBool(checkFlagCheckRefs)
-	return !checkRefs
+	return !cli.OptionalBoolFlag(cmd, checkFlagCheckRefs)
 }
 
 func checkFastModeEnabled(cmd *cobra.Command) bool {

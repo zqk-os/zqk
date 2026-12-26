@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -123,63 +124,37 @@ func (f *FileObjectStorage) writeObjectToCAS(ctx context.Context, id, kind, file
 	casStart := time.Now()
 	cas, err := f.getContentAddressableStorage(kind)
 	if err != nil {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetContentAddressedStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(casStart), err); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetContentAddressedStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(casStart), err); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 		}
 		return errfmt.Newf(ErrMsgGetCAS).Wrap(err)
 	}
-	if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetContentAddressedStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(casStart), nil); err != nil && !IsExpectedMissingErr(err) {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Parse object data to determine bucket directory using bucket strategy
-			// This is robust and works with any bucket strategy (chronological, categorical, state-based, composite, etc.)
-			Error(ErrMsgSwallowedError, err).Log()
+	if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetContentAddressedStorage, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(casStart), nil); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 	}
 
+	bucketDir := f.resolveCASBucketDir(ctx, secCtx, id, kind, filePath, data)
+
+	if err := f.createCASObjectWithTracking(ctx, secCtx, cas, id, kind, data, bucketDir); err != nil {
+		return err
+	}
+
+	applyKeystoreCASPermissions(cas, id, kind)
+	f.registerCreatedObjectHash(ctx, id, kind, filePath, data)
+	return nil
+}
+
+func (f *FileObjectStorage) resolveCASBucketDir(ctx context.Context, secCtx *pkgctx.SecurityContext, id, kind, filePath string, data []byte) string {
 	var bucketDir string
 	var obj map[string]any
 	bucketStrategyStart := time.Now()
 	if err := yaml.Unmarshal(data, &obj); err == nil {
-		// Get bucket strategy for this kind
-		registryStart := time.Now()
-		registry := f.getBucketStrategyRegistry(ctx)
-		registryDuration := time.Since(registryStart)
-		if registryDuration > 100*time.Millisecond {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetBucketStrategyReg, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(registryDuration.Nanoseconds()) / 1e6}, registryDuration, nil); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-		if registry != nil {
-			strategyStart := time.Now()
-			strategy, err := registry.GetStrategyForKind(ctx, kind)
-			strategyDuration := time.Since(strategyStart)
-			if strategyDuration > 100*time.Millisecond {
-				if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetStrategyForKind, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(strategyDuration.Nanoseconds()) / 1e6}, strategyDuration, err); err != nil && !IsExpectedMissingErr(err) {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-				}
-			}
-			if err == nil && strategy != nil {
-				// Calculate bucket key from object data
-				bucketKey := strategy.GetBucketKey(obj, filePath)
-				if bucketKey != emptyValue {
-					// Get kind directory
-					kindDir := f.GetKindDir(kind)
-					if kindDir != "" {
-						// Use strategy to get bucket directory (handles nested structures, composite keys, etc.)
-						bucketDir = strategy.GetBucketDirectory(kindDir, bucketKey)
-					}
-				}
-			}
-		}
+		bucketDir = f.lookupBucketDirFromRegistry(ctx, secCtx, id, kind, filePath, obj)
 	}
 	bucketStrategyDuration := time.Since(bucketStrategyStart)
 	if bucketStrategyDuration > 100*time.Millisecond {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepBucketStrategyLookup, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(bucketStrategyDuration.Nanoseconds()) / 1e6, "bucket_dir": bucketDir}, bucketStrategyDuration, nil); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-				// Fallback: for chrono-bucketed kinds, if strategy returned no bucket (e.g. during registry init),
-				// derive bucket from created_at so we never write to the top-level kind dir (e.g. audit/).
-				Error(ErrMsgSwallowedError, err).Log()
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepBucketStrategyLookup, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(bucketStrategyDuration.Nanoseconds()) / 1e6, "bucket_dir": bucketDir}, bucketStrategyDuration, nil); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 		}
 	}
 
@@ -188,91 +163,125 @@ func (f *FileObjectStorage) writeObjectToCAS(ctx context.Context, id, kind, file
 			if createdAt, _ := obj[objects.FieldKeyCreatedAt].(string); createdAt != emptyValue {
 				if t, err := time.Parse(time.RFC3339, createdAt); err == nil {
 					month := t.Format("2006-01")
-					kindDir := f.GetKindDir(kind)
-					if kindDir != "" {
+					if kindDir := f.GetKindDir(kind); kindDir != "" {
 						bucketDir = filepath.Join(kindDir, month)
 					}
 				}
 			}
 		}
 	}
+	return bucketDir
+}
 
-	// Use content-addressable storage for Create, passing bucket directory if applicable
-	// CAS handles hash calculation, file writing, and index updates
+func (f *FileObjectStorage) lookupBucketDirFromRegistry(ctx context.Context, secCtx *pkgctx.SecurityContext, id, kind, filePath string, obj map[string]any) string {
+	registryStart := time.Now()
+	registry := f.getBucketStrategyRegistry(ctx)
+	registryDuration := time.Since(registryStart)
+	if registryDuration > 100*time.Millisecond {
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetBucketStrategyReg, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(registryDuration.Nanoseconds()) / 1e6}, registryDuration, nil); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
+		}
+	}
+	if registry == nil {
+		return emptyValue
+	}
+	strategyStart := time.Now()
+	strategy, err := registry.GetStrategyForKind(ctx, kind)
+	strategyDuration := time.Since(strategyStart)
+	if strategyDuration > 100*time.Millisecond {
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepGetStrategyForKind, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(strategyDuration.Nanoseconds()) / 1e6}, strategyDuration, err); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
+		}
+	}
+	if err != nil || strategy == nil {
+		return emptyValue
+	}
+	bucketKey := strategy.GetBucketKey(obj, filePath)
+	if bucketKey == emptyValue {
+		return emptyValue
+	}
+	kindDir := f.GetKindDir(kind)
+	if kindDir == "" {
+		return emptyValue
+	}
+	return strategy.GetBucketDirectory(kindDir, bucketKey)
+}
+
+func (f *FileObjectStorage) createCASObjectWithTracking(ctx context.Context, secCtx *pkgctx.SecurityContext, cas casPutProvider, id, kind string, data []byte, bucketDir string) error {
 	casCreateStart := time.Now()
+	var err error
+	var extra map[string]any
 	if bucketDir != emptyValue {
-		if err := cas.Create(id, data, bucketDir); err != nil {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepContentAddressedPut, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"bucket_dir": bucketDir}, time.Since(casCreateStart), err); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
-		}
+		extra = map[string]any{"bucket_dir": bucketDir}
+		err = cas.Create(id, data, bucketDir)
 	} else {
-		if err := cas.Create(id, data); err != nil {
-			if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepContentAddressedPut, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(casCreateStart), err); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
+		err = cas.Create(id, data)
+	}
+	if err != nil {
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepContentAddressedPut, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, extra, time.Since(casCreateStart), err); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 		}
+		return errfmt.Newf(ErrMsgCreateCAS).Wrap(err)
 	}
 	casCreateDuration := time.Since(casCreateStart)
 	if casCreateDuration > 100*time.Millisecond {
-		if err := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepContentAddressedPut, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(casCreateDuration.Nanoseconds()) / 1e6, "bucket_dir": bucketDir}, casCreateDuration, nil); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-				// For keystore entries, set file permissions to restrictive after CAS creates the file
-				Error(ErrMsgSwallowedError, err).Log()
+		if trackErr := f.trackPersistenceStep(ctx, secCtx, OpWriteContentAddressed, PersistenceStepContentAddressedPut, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, map[string]any{"duration_ms": float64(casCreateDuration.Nanoseconds()) / 1e6, "bucket_dir": bucketDir}, casCreateDuration, nil); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 		}
 	}
+	return nil
+}
 
+type casPutProvider interface {
+	Create(id string, data []byte, bucketDir ...string) error
+	GetFilePathForID(id string) (string, error)
+}
+
+func applyKeystoreCASPermissions(cas casPutProvider, id, kind string) {
 	config := GetStorageConfig()
 	keystoreDir := objects.GetDirectoryFromKind(objects.KindKeystoreEntry)
-	if keystoreDir != emptyValue && objects.GetDirectoryFromKind(kind) == keystoreDir {
-		hashFilePath, err := cas.GetFilePathForID(id)
-		if err == nil {
-			// Set restrictive permissions for keystore files
-			if err := fileutil.Chmod(hashFilePath, config.KeystoreFilePerm); err != nil {
-				// Log but don't fail - best effort
-			}
-		}
+	if keystoreDir == emptyValue || objects.GetDirectoryFromKind(kind) != keystoreDir {
+		return
 	}
-
-	// Register hash in the hash registry for integrity-check compatibility.
-	// The CAS write above already succeeded; the object is visible via List().
-	// If the hash registry save fails (e.g. transient I/O error), log a warning and
-	// continue — the object IS created. `system check --auto-fix` repairs the missing
-	// hash entry on the next run. Do NOT roll back the create here.
-	if !StreamStorageEnabledForKind(kind) {
-		hash := CalculateSHA256Hash(data)
-		kindDir := f.GetKindDir(kind)
-		if kindDir != "" {
-			hashRegistry := f.newHashRegistry(ctx, kind, kindDir)
-			if hashRegistry != nil {
-				// Load existing registry (ignore error if file doesn't exist yet)
-				if err := hashRegistry.Load(); err != nil && !IsExpectedMissingErr(err) {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-						Error(ErrMsgSwallowedError, err).Log()
-				}
-
-				filename := filepath.Base(filePath)
-				hashRegistry.SetHash(filename, hash)
-				if err := f.saveHashRegistryWithRetry(hashRegistry, id, filename, hash); err != nil {
-					logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-					StorageLog(logger).Warn(LogEventStorageObjectCreateHashRegistrySaveRetryExceeded).
-						WithError(err).
-						Kind(kind).
-						ObjectID(id).
-						Log()
-					// Do not return error: CAS create succeeded; hash entry will be repaired by system check.
-				}
-			}
-		}
+	hashFilePath, err := cas.GetFilePathForID(id)
+	if err != nil {
+		return
 	}
+	if err := fileutil.Chmod(hashFilePath, config.KeystoreFilePerm); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
 
-	// Audit event is created in finalizeObjectCreation (single place for both sync and write-behind apply).
-	// Do not call createCreateAuditEvent here or we double-count (every create would emit two audit events).
-
-	return nil
+func (f *FileObjectStorage) registerCreatedObjectHash(ctx context.Context, id, kind, filePath string, data []byte) {
+	if StreamStorageEnabledForKind(kind) {
+		return
+	}
+	kindDir := f.GetKindDir(kind)
+	if kindDir == "" {
+		return
+	}
+	hashRegistry := f.newHashRegistry(ctx, kind, kindDir)
+	if hashRegistry == nil {
+		return
+	}
+	if err := hashRegistry.Load(); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	hash := CalculateSHA256Hash(data)
+	filename := filepath.Base(filePath)
+	hashRegistry.SetHash(filename, hash)
+	if crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
+		hashRegistry.SaveAsync()
+		return
+	}
+	if err := f.saveHashRegistryWithRetry(hashRegistry, id, filename, hash); err != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageObjectCreateHashRegistrySaveRetryExceeded).
+			WithError(err).
+			Kind(kind).
+			ObjectID(id).
+			Log()
+	}
 }
 
 // writeObjectToFile writes object to file-based storage
@@ -331,7 +340,7 @@ func (f *FileObjectStorage) finalizeObjectCreation(ctx context.Context, id, kind
 	// Draft-plane CAS kinds never hit PostSync; the id still belongs in object-id-cache.
 	if f.objectDraftPlaneExists(kind, id) {
 		if err := coupleObjectIDCacheLivePath(id, kind, f.objectDraftPlanePath(kind, id)); err != nil {
-			_ = f.deleteObjectDraftPlane(kind, id)
+			logging.LogSwallowedError(f.deleteObjectDraftPlane(kind, id))
 			return err
 		}
 	} else if !f.usesContentAddressableStorage(kind) {
@@ -345,14 +354,17 @@ func (f *FileObjectStorage) finalizeObjectCreation(ctx context.Context, id, kind
 		}
 	}
 
-	// Touch process directory to ensure cache staleness detection works
-	if err := f.touchProcessDirectory(); err != nil {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		StorageLog(logger).Debug(LogEventStorageObjectCreateTouchProcessDirFailed).
-			ObjectID(id).
-			Kind(kind).
-			WithError(err).
-			Log()
+	// Touch process directory to ensure cache staleness detection works.
+	// During bulk defer-flush seeding, skip per-object directory utimes churn.
+	if !crud.DeferListingIndexFlushForBulkCreate(ctx, kind) {
+		if err := f.touchProcessDirectory(); err != nil {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			StorageLog(logger).Debug(LogEventStorageObjectCreateTouchProcessDirFailed).
+				ObjectID(id).
+				Kind(kind).
+				WithError(err).
+				Log()
+		}
 	}
 
 	// Validate workflow constraints for workstream creation (after ID is known)
@@ -410,6 +422,7 @@ func (f *FileObjectStorage) applyCreateFromBuffer(ctx context.Context, id, kind 
 			// In write-behind apply: if CAS already maps this id, the object was already materialized
 			// to CAS (or promoted). The write-behind draft create is superseded by CAS reality;
 			// mark as complete rather than stalling write-behind replay.
+			logging.LogSwallowedError(err)
 			return nil
 		}
 	}

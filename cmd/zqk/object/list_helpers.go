@@ -6,12 +6,14 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // ListFlags is an alias for the shared QueryFlags for backward compatibility
@@ -76,25 +78,7 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 // --status flag values, trimming whitespace, ignoring empty segments, and deduplicating
 // while preserving order.
 func parseStatusFilterValues(raw []string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out []string
-	seen := make(map[string]struct{}, len(raw))
-	for _, entry := range raw {
-		for _, part := range strings.Split(entry, ",") {
-			trimmed := strings.TrimSpace(part)
-			if trimmed == "" {
-				continue
-			}
-			if _, ok := seen[trimmed]; ok {
-				continue
-			}
-			seen[trimmed] = struct{}{}
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	return strutil.SplitCommaFilterValues(raw, false)
 }
 
 // applyStatusFilterFlag translates --status shorthand values into filters["status"],
@@ -335,11 +319,18 @@ func applySortDescFlag(cmd *cobra.Command, flags *ListFlags) error {
 	return nil
 }
 
+func maxPageSizeFromContext(storageCtx pkgctx.ChainableContext) int {
+	if sc, ok := storageCtx.(*storage.StorageContext); ok && sc != nil {
+		return sc.MaxPageSize
+	}
+	return 0
+}
+
 // buildListFilter builds a ListFilter from flags and kind using shared utilities.
 // When the user omits --limit (flags.Limit == 0), we force filter.Limit to 0 so storage returns the full list
 // regardless of storage context (MaxPageSize/DefaultPageSize).
-func buildListFilter(kind string, flags *ListFlags, storageCtx *storage.StorageContext) storage.ListFilter {
-	filterData := clipkg.BuildListFilterData(kind, flags, storageCtx.MaxPageSize)
+func buildListFilter(kind string, flags *ListFlags, storageCtx pkgctx.ChainableContext) storage.ListFilter {
+	filterData := clipkg.BuildListFilterData(kind, flags, maxPageSizeFromContext(storageCtx))
 	limit := filterData["limit"].(int)
 	if flags.Limit == 0 {
 		limit = 0
@@ -370,11 +361,11 @@ func listTableFieldOrder(flags *ListFlags) []string {
 
 // calculateEffectiveLimitFromContext calculates effective limit for list commands.
 // When the user omits --limit (flagLimit 0), returns 0 so cacheable lists get the full cached set.
-func calculateEffectiveLimitFromContext(flagLimit int, storageCtx *storage.StorageContext) int {
+func calculateEffectiveLimitFromContext(flagLimit int, storageCtx pkgctx.ChainableContext) int {
 	if flagLimit == 0 {
 		return 0
 	}
-	return clipkg.BuildListFilterData("", &clipkg.QueryFlags{Limit: flagLimit}, storageCtx.MaxPageSize)["limit"].(int)
+	return clipkg.BuildListFilterData("", &clipkg.QueryFlags{Limit: flagLimit}, maxPageSizeFromContext(storageCtx))["limit"].(int)
 }
 
 // outputListResults outputs list results based on format.

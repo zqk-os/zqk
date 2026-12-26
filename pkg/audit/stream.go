@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"sync"
 
@@ -25,6 +26,7 @@ type AuditRecord struct {
 
 type AuditStream struct {
 	mu          sync.RWMutex
+	walMu       sync.Mutex
 	subscribers map[chan AuditRecord]context.CancelFunc
 	projectRoot string // absolute project root; WAL writes go here instead of CWD
 }
@@ -58,7 +60,7 @@ func (a *AuditStream) Subscribe(ctx context.Context) <-chan AuditRecord {
 		a.subscribers = make(map[chan AuditRecord]context.CancelFunc)
 	}
 	ch := make(chan AuditRecord, 100)
-	ctx, cancel := context.WithCancel(ctx) //nolint:gosec
+	ctx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel func is stored in a.subscribers and invoked on unsubscribe/shutdown
 	a.subscribers[ch] = cancel
 
 	goroutinelabels.StartNamedGoroutine("audit-stream-worker", "stream audit logs", func() {
@@ -81,28 +83,32 @@ func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
 	if a == nil {
 		return
 	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	// Phase 3: Write to JSONL WAL with restrictive 0600 permissions.
+	// Persist the WAL outside the subscriber lock so disk I/O does not block subscribers.
+	a.walMu.Lock()
 	b, err := json.Marshal(record)
 	if err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error("Failed to marshal audit record", err).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to marshal audit record", err).Log()
 	} else {
 		walDir := filepath.Join(a.projectRoot, paths.ProjectDataDir, paths.LogsDir, "audit")
 		if err := fileutil.EnsureDir(walDir); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error("Failed to create audit WAL directory", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to create audit WAL directory", err).Log()
 		} else {
 			if f, err := fileutil.OpenFile(filepath.Join(walDir, "wal.jsonl"), fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600); err == nil {
 				if _, err := f.Write(append(b, '\n')); err != nil {
-					logging.FluentEvent(logging.GetLogger()).Error("Failed to write to audit WAL", err).Log()
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to write to audit WAL", err).Log()
 				}
-				_ = f.Close()
+				if err := f.Close(); err != nil {
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to close audit WAL", err).Log()
+				}
 			} else {
-				logging.FluentEvent(logging.GetLogger()).Error("Failed to open audit WAL file", err).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Failed to open audit WAL file", err).Log()
 			}
 		}
 	}
+	a.walMu.Unlock()
+
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 
 	for ch, cancel := range a.subscribers {
 		select {
@@ -112,7 +118,7 @@ func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
 			cancel()
 			// We don't delete from map here because RLock is held.
 			// The goroutine waiting on ctx.Done() will handle cleanup.
-			logging.FluentEvent(logging.GetLogger()).Warn("Dropped slow audit subscriber").Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn("Dropped slow audit subscriber").Log()
 		}
 	}
 }

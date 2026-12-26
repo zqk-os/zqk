@@ -10,7 +10,7 @@ const emptyValue = ""
 
 // RegisterTempProjectTeardown registers t.Cleanup using [TempProjectTeardown] (strip, scrub, CAS/WAL, 45s timeouts).
 // For audit-buffer teardown or other overrides, build [TeardownOptions] with [TempProjectTeardown] and call [RegisterStandardTeardown].
-func RegisterTempProjectTeardown(t testing.TB, projectRoot string, fileStorage *storage.FileObjectStorage) {
+func RegisterTempProjectTeardown(t testing.TB, projectRoot string, fileStorage storage.ObjectStorageProvider) {
 	t.Helper()
 	if projectRoot == emptyValue {
 		return

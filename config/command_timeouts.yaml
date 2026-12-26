@@ -27,6 +27,18 @@ rules:
     timeout: 60s
     idle_shutdown_duration: 60s
 
+  # Object read commands (get, show alias, list): fast nominal reads otherwise cause the
+  # metrics baseline to clamp them to the 10s floor and cancel under cold cache or contention.
+  - pattern: "object get"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+  - pattern: "object show"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+  - pattern: "object list"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+
   # Object update: --override TTY confirmation can take >10s; default idle watchdog would
   # cancel OperationContext mid-phrase (context canceled after "Confirmation accepted").
   # TRACK: PRI-STABILIZE-FAILCLOSED-READS-001
@@ -352,9 +364,24 @@ rules:
     timeout: 5m
     idle_shutdown_duration: 5m
 
+  # Plan prune (plan prune): sweeps merged agent worktrees; allow 5m default and honor
+  # explicit --timeout past the 2m non-zqk parent childMaxTimeout cap when cleaning 10+ worktrees.
+  - pattern: "plan prune"
+    timeout: 5m
+    child_max_timeout_exempt_if_explicit: true
+    idle_shutdown_duration: 5m
+
   # LLM local serving launcher (llm serve): cold model loads can take several minutes.
   - pattern: "llm serve"
     timeout: 10m
     idle_shutdown_duration: 10m
+
+  # Feed HTTP API server (feed serve): long-lived HTTP server; runs until stopped by default
+  # and honors explicit --timeout past the 2m non-zqk parent childMaxTimeout cap.
+  - pattern: "feed serve"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
 
 

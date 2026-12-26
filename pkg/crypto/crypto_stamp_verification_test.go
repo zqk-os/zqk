@@ -18,6 +18,25 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+type testEd25519Keypair struct {
+	pubHex  string
+	privHex string
+	priv    ed25519.PrivateKey
+}
+
+func generateTestEd25519HexKeys(t *testing.T) testEd25519Keypair {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("failed to generate ed25519 key: %v", err)
+	}
+	return testEd25519Keypair{
+		pubHex:  hex.EncodeToString(pub),
+		privHex: hex.EncodeToString(priv),
+		priv:    priv,
+	}
+}
+
 func TestGenerateStamp_InvalidPrivateKeyHex(t *testing.T) {
 	t.Parallel()
 
@@ -84,18 +103,12 @@ func TestGenerateStamp_InvalidPrivateKeyLength(t *testing.T) {
 func TestGenerateStamp_ValidGeneration(t *testing.T) {
 	t.Parallel()
 
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("failed to generate ed25519 key: %v", err)
-	}
-
-	privHex := hex.EncodeToString(priv)
-	pubHex := hex.EncodeToString(pub)
+	kp := generateTestEd25519HexKeys(t)
 	commit := "9f8e7d6c5b4a3f2e1d0c"
 	agentID := "agent-autonomous-185"
 
 	beforeTime := time.Now().Add(-1 * time.Second)
-	stamp, err := GenerateStamp(commit, agentID, privHex)
+	stamp, err := GenerateStamp(commit, agentID, kp.privHex)
 	if err != nil {
 		t.Fatalf("failed to generate stamp: %v", err)
 	}
@@ -106,7 +119,7 @@ func TestGenerateStamp_ValidGeneration(t *testing.T) {
 		t.Fatalf("expected 3 parts in JWT stamp, got %d", len(parts))
 	}
 
-	claims, err := VerifyStamp(stamp, pubHex)
+	claims, err := VerifyStamp(stamp, kp.pubHex)
 	if err != nil {
 		t.Fatalf("failed to verify freshly generated stamp: %v", err)
 	}
@@ -129,14 +142,14 @@ func assertStampClaimsValid(t *testing.T, claims *StampClaims, commit, agentID s
 	if claims.IssuedAt == nil {
 		t.Fatalf("issuedAt claim is nil")
 	}
-	if claims.IssuedAt.Time.Before(before) || claims.IssuedAt.Time.After(after) {
+	if claims.IssuedAt.Before(before) || claims.IssuedAt.After(after) {
 		t.Errorf("issuedAt %v outside expected range [%v, %v]", claims.IssuedAt.Time, before, after)
 	}
 	if claims.ExpiresAt == nil {
 		t.Fatalf("expiresAt claim is nil")
 	}
-	expectedExpiry := claims.IssuedAt.Time.Add(24 * time.Hour)
-	diff := claims.ExpiresAt.Time.Sub(expectedExpiry)
+	expectedExpiry := claims.IssuedAt.Add(24 * time.Hour)
+	diff := claims.ExpiresAt.Sub(expectedExpiry)
 	if diff < -time.Second || diff > time.Second {
 		t.Errorf("expiresAt unexpected: got %v, expected near %v", claims.ExpiresAt.Time, expectedExpiry)
 	}
@@ -207,11 +220,7 @@ func TestVerifyStamp_InvalidPublicKeyLength(t *testing.T) {
 func TestVerifyStamp_CorruptedTokenEnvelope(t *testing.T) {
 	t.Parallel()
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
-	pubHex := hex.EncodeToString(pub)
+	pubHex := generateTestEd25519HexKeys(t).pubHex
 
 	corruptTokens := []struct {
 		name  string
@@ -243,11 +252,8 @@ func TestVerifyStamp_CorruptedTokenEnvelope(t *testing.T) {
 func TestVerifyStamp_ExpiredTokenRejection(t *testing.T) {
 	t.Parallel()
 
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
-	pubHex := hex.EncodeToString(pub)
+	kp := generateTestEd25519HexKeys(t)
+	pubHex, priv := kp.pubHex, kp.priv
 
 	pastExpiry := time.Now().Add(-2 * time.Hour)
 	pastIssued := time.Now().Add(-26 * time.Hour)
@@ -283,11 +289,7 @@ func TestVerifyStamp_ExpiredTokenRejection(t *testing.T) {
 func TestVerifyStamp_UnsupportedSigningMethodInjection(t *testing.T) {
 	t.Parallel()
 
-	pub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
-	pubHex := hex.EncodeToString(pub)
+	pubHex := generateTestEd25519HexKeys(t).pubHex
 
 	testClaims := StampClaims{
 		Commit:  "forged-commit",
@@ -335,14 +337,8 @@ func TestVerifyStamp_UnsupportedSigningMethodInjection(t *testing.T) {
 func TestVerifyStamp_TamperedPayloadAndSignature(t *testing.T) {
 	t.Parallel()
 
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("failed to generate key: %v", err)
-	}
-	privHex := hex.EncodeToString(priv)
-	pubHex := hex.EncodeToString(pub)
-
-	stamp, err := GenerateStamp("initial-commit-val", "legit-agent", privHex)
+	kp := generateTestEd25519HexKeys(t)
+	stamp, err := GenerateStamp("initial-commit-val", "legit-agent", kp.privHex)
 	if err != nil {
 		t.Fatalf("failed to generate valid stamp: %v", err)
 	}
@@ -356,7 +352,7 @@ func TestVerifyStamp_TamperedPayloadAndSignature(t *testing.T) {
 		tamperedPayload := tamperBase64Segment(parts[1])
 		tamperedStamp := parts[0] + "." + tamperedPayload + "." + parts[2]
 
-		claims, verifyErr := VerifyStamp(tamperedStamp, pubHex)
+		claims, verifyErr := VerifyStamp(tamperedStamp, kp.pubHex)
 		if verifyErr == nil {
 			t.Fatalf("expected verification failure for tampered payload, got %+v", claims)
 		}
@@ -369,7 +365,7 @@ func TestVerifyStamp_TamperedPayloadAndSignature(t *testing.T) {
 		tamperedSig := tamperBase64Segment(parts[2])
 		tamperedStamp := parts[0] + "." + parts[1] + "." + tamperedSig
 
-		claims, verifyErr := VerifyStamp(tamperedStamp, pubHex)
+		claims, verifyErr := VerifyStamp(tamperedStamp, kp.pubHex)
 		if verifyErr == nil {
 			t.Fatalf("expected verification failure for tampered signature, got %+v", claims)
 		}

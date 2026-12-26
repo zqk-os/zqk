@@ -11,8 +11,12 @@ import (
 // RegisterGraphTools registers graph traversal tools with the MCP server
 func RegisterGraphTools(server *Server) {
 	graphEnabledHint := fmt.Sprintf("%s=true", brand.EnvVar("GRAPH_ENABLED"))
+	registerGraphTraversalTool(server, graphEnabledHint)
+	registerResolveReferencesTool(server, graphEnabledHint)
+	registerStateAwareQueryTool(server, graphEnabledHint)
+}
 
-	// Graph traversal tool
+func registerGraphTraversalTool(server *Server, graphEnabledHint string) {
 	server.RegisterTool(
 		GetToolName("graph_traversal"),
 		"Perform multi-hop graph traversal starting from a node and following relationships. Use this to explore object relationships, find connected items, or trace dependencies. Requires graph backend to be enabled ("+graphEnabledHint+"). Example: "+GetToolName("graph_traversal")+" with start_node_id='BLI-010', max_depth=2.",
@@ -59,8 +63,9 @@ func RegisterGraphTools(server *Server) {
 		},
 		nil, // Handler is registered in handleToolCall
 	)
+}
 
-	// Resolve references tool
+func registerResolveReferencesTool(server *Server, graphEnabledHint string) {
 	server.RegisterTool(
 		GetToolName("resolve_references"),
 		"Resolve object references (e.g., \"goal:GOAL-123\", \"milestone:MIL-456\") to actual objects. Use this to expand reference strings found in object fields into full object data. Useful for understanding relationships and dependencies. Requires graph backend to be enabled ("+graphEnabledHint+"). Example: "+GetToolName("resolve_references")+" with references=['goal:GOAL-001', 'milestone:MIL-022'].",
@@ -90,8 +95,9 @@ func RegisterGraphTools(server *Server) {
 		},
 		nil,
 	)
+}
 
-	// State-aware query tool
+func registerStateAwareQueryTool(server *Server, graphEnabledHint string) {
 	server.RegisterTool(
 		GetToolName("state_aware_query"),
 		"Perform queries that are aware of object lifecycle states and relationships. Use this to find active items, blocked items, dependencies, or track progress. Query types: active_items, blocked_items, dependencies, progress. Requires graph backend to be enabled ("+graphEnabledHint+"). Example: "+GetToolName("state_aware_query")+" with query_type='active_items', format='json'.",

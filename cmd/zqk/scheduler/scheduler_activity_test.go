@@ -13,6 +13,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -134,12 +135,11 @@ func TestLoadJobData_Success(t *testing.T) {
 	}
 
 	if actCtx.JobResult == nil || len(actCtx.JobResult.Objects) == 0 {
-		t.Skip("No scheduler jobs in storage (createTestSchedulerJob may have failed in this environment); skipping job/audit assertions")
+		t.Fatalf("expected scheduler jobs in storage after createTestSchedulerJob, got none")
 	}
 
-	// Verify audit events were loaded when present (CreateAuditEventWithBuilder may not persist in all test envs)
 	if actCtx.AuditResult == nil || len(actCtx.AuditResult.Objects) == 0 {
-		t.Skip("No audit events in storage (CreateAuditEventWithBuilder may not persist in this test environment); skipping audit event assertions")
+		t.Fatalf("expected audit events in storage after createTestAuditEventActivity, got none")
 	}
 
 	// Verify all events are scheduler job events
@@ -185,26 +185,23 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 	allEvents, err := storageProvider.List(pkgctx.NewSystemContext(), secCtx, storageCtx, storagepkg.ListFilter{
 		Kind: "audit_event",
 	})
-	if err == nil {
-		t.Logf("Total audit events in storage: %d", len(allEvents.Objects))
-		for i, event := range allEvents.Objects {
-			fields := ExtractAuditEventFields(event)
-			t.Logf("Raw event %d: TargetKind=%s, EventType=%s, TargetID=%s", i, fields.TargetKind, fields.EventType, fields.TargetID)
-		}
-	} else {
-		t.Logf("Failed to query all events: %v", err)
+	if err != nil {
+		t.Fatalf("Failed to query all events: %v", err)
+	}
+	t.Logf("Total audit events in storage: %d", len(allEvents.Objects))
+	for i, event := range allEvents.Objects {
+		fields := ExtractAuditEventFields(event)
+		t.Logf("Raw event %d: TargetKind=%s, EventType=%s, TargetID=%s", i, fields.TargetKind, fields.EventType, fields.TargetID)
 	}
 
 	if len(allEvents.Objects) == 0 {
-		t.Skip("No audit events were created (CreateAuditEventWithBuilder may not persist in this test environment); skipping stuck-job assertions")
+		t.Fatalf("expected audit events in storage after createTestAuditEventActivity, got 0")
 	}
 	// The fixture requires:
 	// - jobStuck started (stuck candidate)
 	// - jobDone started and completed (non-stuck control)
 	// Match buildActivityEvents: same target_kind as scheduler_job (otherwise events are ignored downstream).
 	sk := getSchedulerJobKind()
-	// In some environments CreateAuditEventWithBuilder is best-effort and scheduler/system events may dominate.
-	// Skip instead of failing when required fixture events are not all visible.
 	var haveStuckStarted, haveDoneStarted, haveDoneCompleted bool
 	for _, event := range allEvents.Objects {
 		fields := ExtractAuditEventFields(event)
@@ -221,8 +218,8 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 		}
 	}
 	if !haveStuckStarted || !haveDoneStarted || !haveDoneCompleted {
-		t.Skipf(
-			"incomplete activity fixture in storage; skipping stuck-job assertions (stuck started=%t, done started=%t, done completed=%t)",
+		t.Fatalf(
+			"incomplete activity fixture in storage (stuck started=%t, done started=%t, done completed=%t)",
 			haveStuckStarted, haveDoneStarted, haveDoneCompleted,
 		)
 	}
@@ -255,7 +252,7 @@ func TestBuildActivityEvents_IdentifiesStuckJobs(t *testing.T) {
 	}
 
 	if len(actCtx.AuditResult.Objects) == 0 {
-		t.Skip("No audit events were loaded (CreateAuditEventWithBuilder may not persist in this test environment); skipping stuck-job assertions")
+		t.Fatalf("expected audit events loaded by loadJobData, got 0")
 	}
 
 	// Build activity events
@@ -365,17 +362,21 @@ func TestShowJobActivity_WithLimit(t *testing.T) {
 		createTestAuditEventActivity(t, testRoot, storageProvider, "scheduler_job_completed", "SCH-001", true, now.Add(-time.Duration(i)*time.Minute))
 	}
 
-	// CRITICAL: Wait for write-behind operations to complete before querying
-	// The test creates 30 events rapidly, and write-behind worker needs time to persist them
-	// Flush CAS index write queue to ensure events are visible
+	// Wait deterministically for write-behind/CAS listing persistence to make all 30 events visible.
 	queue := caspkg.GetGlobalListingIndexWriteQueue()
-	if flushErr := queue.FlushKind("audit_event", 5*time.Second); flushErr != nil {
-		t.Logf("Warning: Failed to flush CAS index write queue (non-fatal): %v", flushErr)
-	}
-
-	// Give write-behind worker time to process (if enabled)
-	// Use a short delay to allow background operations to complete
-	time.Sleep(500 * time.Millisecond)
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.NewStorageContext()
+	bypassCtx := pkgctx.WithBypassCache(pkgctx.NewSystemContext())
+	require.Eventually(t, func() bool {
+		if flushErr := queue.FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("Warning: Failed to flush CAS index write queue (retrying): %v", flushErr)
+		}
+		res, listErr := storageProvider.List(bypassCtx, secCtx, storageCtx, storagepkg.ListFilter{
+			Kind:  "audit_event",
+			Limit: 50,
+		})
+		return listErr == nil && res != nil && len(res.Objects) >= 30
+	}, 5*time.Second, 20*time.Millisecond, "expected 30 audit_event objects to become visible")
 
 	// Set limit
 	cmd.Flags().Int("limit", 10, "Maximum number of events")

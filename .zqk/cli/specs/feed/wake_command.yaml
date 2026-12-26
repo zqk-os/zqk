@@ -6,6 +6,12 @@ description: |
   Appends a typed wake event to the agent chat feed to wake a peer doer
   without requiring planner steering permissions.
 
+  For container-to-host or remote setups sharing project files, set --tcp
+  (or ZQK_MCP_TCP) together with --tls-cert, --tls-key, and --tls-ca
+  (or ZQK_MCP_TLS_CERT, ZQK_MCP_TLS_KEY, ZQK_MCP_TLS_CA) to notify a remote
+  mTLS MCP daemon authenticated by the client certificate's kernel account.
+  Non-loopback --tcp targets fail closed unless full mTLS credentials are set.
+
 flags:
   - name: "message"
     shorthand: "m"
@@ -37,6 +43,22 @@ flags:
     type: "string"
     default: ""
     description: "Assert append to specific feed stream"
+  - name: "tcp"
+    type: "string"
+    default: ""
+    description: "MCP daemon TCP address (env: ZQK_MCP_TCP; defaults to 127.0.0.1:8443)"
+  - name: "tls-cert"
+    type: "string"
+    default: ""
+    description: "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)"
+  - name: "tls-key"
+    type: "string"
+    default: ""
+    description: "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)"
+  - name: "tls-ca"
+    type: "string"
+    default: ""
+    description: "Path to CA certificate PEM file for verifying the MCP daemon (env: ZQK_MCP_TLS_CA)"
 
 args:
   type: "no_args"
@@ -49,9 +71,14 @@ help:
       command: "%s feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --no-wake --message \"ATTN peer: feed stamp\""
     - comment: "Broadcast wake without targeting a specific peer"
       command: "%s feed wake --message \"ATTN: wake for check\""
+    - comment: "Container-to-host remote mTLS wake (or export ZQK_MCP_TCP and ZQK_MCP_TLS_*)"
+      command: "%s feed wake --tcp host.docker.internal:8443 --tls-cert /certs/client.crt --tls-key /certs/client.key --tls-ca /certs/ca.crt --message \"ATTN host: task ready\""
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"
 
 run_e: "runFeedWake"
 common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

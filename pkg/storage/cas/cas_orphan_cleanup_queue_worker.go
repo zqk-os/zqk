@@ -3,6 +3,7 @@ package cas
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -17,118 +18,136 @@ import (
 //   - Batch size reaches casOrphanCleanupBatchSize (50 requests), or
 //   - casOrphanCleanupBatchTimeout (2s) elapses since last enqueue (partial batch)
 func (q *CASOrphanCleanupQueue) startWorker() {
+	if q.closed.Load() || (q.ctx != nil && q.ctx.Err() != nil) {
+		return
+	}
 	if !atomic.CompareAndSwapInt32(&q.workerRunning, 0, 1) {
-
 		return
 	}
 
 	StorageLog(q.logger).Info(LogEventStorageCASOrphanWorkerStarting).Log()
-
 	q.emitWorkerLifecycleEvent("start", ConstStreamWorkerStarted, 0, 0, 0, 0, nil)
 
 	wg := q.wgManager.CreateGroupForGoroutine(ConstStreamCasOrphanCleanupWorker, ConstStreamCasOrphanCleanupWorker)
-	runWorker := func(ctx context.Context) error {
-		defer func() {
-			atomic.StoreInt32(&q.workerRunning, 0)
-			StorageLog(q.logger).Info(LogEventStorageCASOrphanWorkerStoppedIdle).Log()
+	goroutinelabels.NewGoroutine(ConstStreamCasOrphanCleanupWorker, ConstStreamProcessingOrphanedHashFileCleanupOperations).
+		WithWaitGroup(wg).
+		StartSimple(func() {
+			if err := q.runOrphanWorkerLoop(q.ctx); err != nil && !errors.Is(err, context.Canceled) {
+				StorageLog(q.logger).Warn(LogEventStorageCASOrphanWorkerStoppedIdle).WithError(err).Log()
+			}
+		})
+}
 
-			q.emitWorkerLifecycleEvent("complete", ConstStreamWorkerStopped, 0, 0, 0, 0, nil)
-		}()
+func (q *CASOrphanCleanupQueue) runOrphanWorkerLoop(ctx context.Context) error {
+	defer func() {
+		atomic.StoreInt32(&q.workerRunning, 0)
+		StorageLog(q.logger).Info(LogEventStorageCASOrphanWorkerStoppedIdle).Log()
+		q.emitWorkerLifecycleEvent("complete", ConstStreamWorkerStopped, 0, 0, 0, 0, nil)
+	}()
 
-		batch := make([]*orphanCleanupRequest, 0, casOrphanCleanupBatchSize)
-		batchTicker := time.NewTicker(casOrphanCleanupBatchTimeout)
-		defer batchTicker.Stop()
+	batch := make([]*orphanCleanupRequest, 0, casOrphanCleanupBatchSize)
+	batchTicker := time.NewTicker(casOrphanCleanupBatchTimeout)
+	defer batchTicker.Stop()
 
-		var idleTicker *time.Ticker
-		var idleTickerC <-chan time.Time
-		if casOrphanCleanupIdleTimeout > 0 {
-			idleTicker = time.NewTicker(casOrphanCleanupIdleTimeout)
-			defer idleTicker.Stop()
-			idleTickerC = idleTicker.C
+	var idleTicker *time.Ticker
+	var idleTickerC <-chan time.Time
+	if casOrphanCleanupIdleTimeout > 0 {
+		idleTicker = time.NewTicker(casOrphanCleanupIdleTimeout)
+		defer idleTicker.Stop()
+		idleTickerC = idleTicker.C
+	}
+
+	lastWorkTime := time.Now()
+	for {
+		if casOrphanCleanupIdleTimeout == 0 && len(q.queue) == 0 && len(batch) == 0 {
+			StorageLog(q.logger).Debug(LogEventStorageCASOrphanWorkerIdleShutdown).
+				IdleDuration("0s").
+				Log()
+			return nil
 		}
 
-		lastWorkTime := time.Now()
-
-		for {
-
-			if casOrphanCleanupIdleTimeout == 0 && len(q.queue) == 0 && len(batch) == 0 {
-				StorageLog(q.logger).Debug(LogEventStorageCASOrphanWorkerIdleShutdown).
-					IdleDuration("0s").
-					Log()
-				return nil
+		select {
+		case <-ctx.Done():
+			q.flushRemainingOrphanBatches(q.drainRemainingOrphanRequests(batch))
+			return ctx.Err()
+		case req := <-q.queue:
+			lastWorkTime = time.Now()
+			if idleTicker != nil {
+				idleTicker.Reset(casOrphanCleanupIdleTimeout)
 			}
-
-			select {
-			case <-ctx.Done():
-
-				if len(batch) > 0 {
-					q.processBatch(batch)
-				}
-				return ctx.Err()
-			case req := <-q.queue:
-
+			batch = q.drainAndMaybeFlushOrphanBatch(append(batch, req), batchTicker)
+		case <-batchTicker.C:
+			if len(batch) > 0 {
 				lastWorkTime = time.Now()
-				if idleTicker != nil {
-					idleTicker.Reset(casOrphanCleanupIdleTimeout)
-				}
-
-				batch = append(batch, req)
-
-			drainLoop:
-				for len(batch) < casOrphanCleanupBatchSize {
-					select {
-					case next := <-q.queue:
-						batch = append(batch, next)
-					default:
-						break drainLoop
-					}
-				}
-				if len(batch) >= casOrphanCleanupBatchSize {
-
-					q.processBatch(batch)
-					batch = batch[:0]
-					batchTicker.Reset(casOrphanCleanupBatchTimeout)
-				} else {
-
-					batchTicker.Reset(casOrphanCleanupBatchTimeout)
-				}
-			case <-batchTicker.C:
-
-				if len(batch) > 0 {
-					lastWorkTime = time.Now()
-					q.processBatch(batch)
-					batch = batch[:0]
-				}
-			case <-idleTickerC:
-
-				queueSize := len(q.queue)
-				if queueSize == 0 && len(batch) == 0 {
-
-					idleDuration := time.Since(lastWorkTime)
-					if idleDuration >= casOrphanCleanupIdleTimeout {
-
-						StorageLog(q.logger).Debug(LogEventStorageCASOrphanWorkerIdleShutdown).
-							IdleDuration(idleDuration.String()).
-							Log()
-						return nil
-					}
-
-					if idleTicker != nil {
-						idleTicker.Reset(casOrphanCleanupIdleTimeout - idleDuration)
-					}
-				} else {
-
-					lastWorkTime = time.Now()
-					if idleTicker != nil {
-						idleTicker.Reset(casOrphanCleanupIdleTimeout)
-					}
-				}
+				q.processBatch(batch)
+				batch = batch[:0]
+			}
+		case <-idleTickerC:
+			if q.handleOrphanWorkerIdleTick(len(batch), &lastWorkTime, idleTicker) {
+				return nil
 			}
 		}
 	}
-	goroutinelabels.NewGoroutine(ConstStreamCasOrphanCleanupWorker, ConstStreamProcessingOrphanedHashFileCleanupOperations).
-		WithWaitGroup(wg).
-		StartWithContext(q.ctx, runWorker)
+}
+
+func (q *CASOrphanCleanupQueue) drainAndMaybeFlushOrphanBatch(batch []*orphanCleanupRequest, batchTicker *time.Ticker) []*orphanCleanupRequest {
+drainLoop:
+	for len(batch) < casOrphanCleanupBatchSize {
+		select {
+		case next := <-q.queue:
+			batch = append(batch, next)
+		default:
+			break drainLoop
+		}
+	}
+	if len(batch) >= casOrphanCleanupBatchSize {
+		q.processBatch(batch)
+		batch = batch[:0]
+	}
+	batchTicker.Reset(casOrphanCleanupBatchTimeout)
+	return batch
+}
+
+func (q *CASOrphanCleanupQueue) drainRemainingOrphanRequests(batch []*orphanCleanupRequest) []*orphanCleanupRequest {
+	for {
+		select {
+		case req := <-q.queue:
+			batch = append(batch, req)
+		default:
+			return batch
+		}
+	}
+}
+
+func (q *CASOrphanCleanupQueue) flushRemainingOrphanBatches(batch []*orphanCleanupRequest) {
+	for start := 0; start < len(batch); start += casOrphanCleanupBatchSize {
+		end := start + casOrphanCleanupBatchSize
+		if end > len(batch) {
+			end = len(batch)
+		}
+		q.processBatch(batch[start:end])
+	}
+}
+
+func (q *CASOrphanCleanupQueue) handleOrphanWorkerIdleTick(batchLen int, lastWorkTime *time.Time, idleTicker *time.Ticker) bool {
+	if len(q.queue) == 0 && batchLen == 0 {
+		idleDuration := time.Since(*lastWorkTime)
+		if idleDuration >= casOrphanCleanupIdleTimeout {
+			StorageLog(q.logger).Debug(LogEventStorageCASOrphanWorkerIdleShutdown).
+				IdleDuration(idleDuration.String()).
+				Log()
+			return true
+		}
+		if idleTicker != nil {
+			idleTicker.Reset(casOrphanCleanupIdleTimeout - idleDuration)
+		}
+		return false
+	}
+	*lastWorkTime = time.Now()
+	if idleTicker != nil {
+		idleTicker.Reset(casOrphanCleanupIdleTimeout)
+	}
+	return false
 }
 
 // processBatch processes a batch of cleanup requests
@@ -165,46 +184,7 @@ func (q *CASOrphanCleanupQueue) processBatch(batch []*orphanCleanupRequest) {
 		}
 	}
 
-	if len(retryQueue) > 0 {
-		retryCount := len(retryQueue)
-		retryConfig := &RetryConfig{
-			InitialDelay:  1 * time.Second,
-			MaxDelay:      10 * time.Second,
-			BackoffFactor: 2.0,
-		}
-
-		backoffDelay := retryConfig.InitialDelay
-
-		maxRetryCountForDelay := 4
-		if retryCount > maxRetryCountForDelay {
-			retryCount = maxRetryCountForDelay
-		}
-		for i := 1; i < retryCount; i++ {
-			backoffDelay = time.Duration(float64(backoffDelay) * retryConfig.BackoffFactor)
-			if backoffDelay > retryConfig.MaxDelay {
-				backoffDelay = retryConfig.MaxDelay
-				break
-			}
-		}
-
-		goroutinelabels.NewGoroutine(ConstStreamCasOrphanCleanupRetry, fmt.Sprintf(ConstStreamRetryingIntFailedCleanupOperations, len(retryQueue))).
-			StartSimple(func() {
-				time.Sleep(backoffDelay)
-				for _, req := range retryQueue {
-					if err := q.EnqueueCleanup(req.filePath); err != nil {
-
-						StorageLog(q.logger).Warn(LogEventStorageCASOrphanRequeueFailed).
-							Path(req.filePath).
-							WithError(err).
-							Log()
-					}
-				}
-				StorageLog(q.logger).Debug(LogEventStorageCASOrphanRequeuedForRetry).
-					Int("retry_count", len(retryQueue)).
-					String("backoff_delay", backoffDelay.String()).
-					Log()
-			})
-	}
+	q.scheduleOrphanRetry(retryQueue)
 
 	duration := time.Since(start)
 
@@ -217,6 +197,44 @@ func (q *CASOrphanCleanupQueue) processBatch(batch []*orphanCleanupRequest) {
 	} else {
 		q.createCleanupBatchAuditEvent(len(batch), successCount, failureCount, duration, failedFiles)
 	}
+}
+
+func (q *CASOrphanCleanupQueue) scheduleOrphanRetry(retryQueue []*orphanCleanupRequest) {
+	if len(retryQueue) == 0 || q.closed.Load() || (q.ctx != nil && q.ctx.Err() != nil) {
+		return
+	}
+	retryCount := min(len(retryQueue), 4)
+	backoffDelay := time.Second
+	for i := 1; i < retryCount; i++ {
+		backoffDelay = min(backoffDelay*2, 10*time.Second)
+	}
+
+	goroutinelabels.NewGoroutine(ConstStreamCasOrphanCleanupRetry, fmt.Sprintf(ConstStreamRetryingIntFailedCleanupOperations, len(retryQueue))).
+		StartSimple(func() {
+			timer := time.NewTimer(backoffDelay)
+			defer timer.Stop()
+			if q.ctx != nil {
+				select {
+				case <-q.ctx.Done():
+					return
+				case <-timer.C:
+				}
+			} else {
+				<-timer.C
+			}
+			for _, req := range retryQueue {
+				if err := q.EnqueueCleanup(req.filePath); err != nil {
+					StorageLog(q.logger).Warn(LogEventStorageCASOrphanRequeueFailed).
+						Path(req.filePath).
+						WithError(err).
+						Log()
+				}
+			}
+			StorageLog(q.logger).Debug(LogEventStorageCASOrphanRequeuedForRetry).
+				Int("retry_count", len(retryQueue)).
+				String("backoff_delay", backoffDelay.String()).
+				Log()
+		})
 }
 
 func (q *CASOrphanCleanupQueue) emitCleanupCoordinatorEvent(

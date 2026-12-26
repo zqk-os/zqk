@@ -70,36 +70,17 @@ func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, erro
 	idsFlag = strings.TrimSpace(idsFlag)
 	filePath = strings.TrimSpace(filePath)
 
+	if idsFlag == emptyValue && filePath == emptyValue {
+		return nil, errfmt.Errorf("either --ids or --file must be provided")
+	}
+
 	if idsFlag != emptyValue {
 		ids = ExpandCommaSeparatedIDs(idsFlag)
-	} else if filePath != emptyValue {
-		// Read from file
-		data, err := fileutil.ReadFile(filePath)
-		if err != nil {
-			if logger != nil {
-				if r, ok := logging.TryFluentEvent(logger); ok {
-					r.Error("Failed to read file", err).File(filePath).Log()
-				} else {
-					logger.LogError("Failed to read file", err, logging.String("file", filePath))
-				}
-			}
-			return nil, errfmt.Newf("failed to read file").Wrap(err)
-		}
-
-		var rawIDs []string
-		if err := yaml.Unmarshal(data, &rawIDs); err != nil {
-			if logger != nil {
-				if r, ok := logging.TryFluentEvent(logger); ok {
-					r.Error("Failed to parse YAML", err).Log()
-				} else {
-					logger.LogError("Failed to parse YAML", err)
-				}
-			}
-			return nil, errfmt.Newf("failed to parse YAML").Wrap(err)
-		}
-		ids = ExpandCommaSeparatedIDs(rawIDs...)
 	} else {
-		return nil, errfmt.Errorf("either --ids or --file must be provided")
+		ids, err = loadIDsFromFile(filePath, logger)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if len(ids) == 0 {
@@ -107,4 +88,31 @@ func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, erro
 	}
 
 	return ids, nil
+}
+
+func loadIDsFromFile(filePath string, logger IDLoaderLogger) ([]string, error) {
+	data, err := fileutil.ReadFile(filePath)
+	if err != nil {
+		if logger != nil {
+			if r, ok := logging.TryFluentEvent(logger); ok {
+				r.Error("Failed to read file", err).File(filePath).Log()
+			} else {
+				logger.LogError("Failed to read file", err, logging.String("file", filePath))
+			}
+		}
+		return nil, errfmt.Newf("failed to read file").Wrap(err)
+	}
+
+	var rawIDs []string
+	if err := yaml.Unmarshal(data, &rawIDs); err != nil {
+		if logger != nil {
+			if r, ok := logging.TryFluentEvent(logger); ok {
+				r.Error("Failed to parse YAML", err).Log()
+			} else {
+				logger.LogError("Failed to parse YAML", err)
+			}
+		}
+		return nil, errfmt.Newf("failed to parse YAML").Wrap(err)
+	}
+	return ExpandCommaSeparatedIDs(rawIDs...), nil
 }

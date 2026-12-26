@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/idebridge"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -152,6 +153,99 @@ func resolveFromAgentID(opts WakePeerOptions) string {
 	return FromAgentID
 }
 
+func wakePeerNonInterrupting(root, from, msg string, opts WakePeerOptions) PeerWakeResult {
+	res := PeerWakeResult{
+		Attempted:       true,
+		InReplyTo:       strings.TrimSpace(opts.InReplyTo),
+		Transport:       TransportNonInterrupting,
+		Live:            true,
+		NonInterrupting: true,
+		InFlightRePrime: opts.InFlightRePrime,
+	}
+	if ir := strings.TrimSpace(opts.InReplyTo); ir != "" {
+		author := strings.TrimSpace(opts.FromAgentID)
+		if author == "" {
+			author = from
+		}
+		summary := "DELIVERY_RECEIPT — non-interrupting in-flight steering delivered for " + ir
+		dr, derr := AppendDeliveryReceipt(root, author, ir, summary)
+		if derr == nil {
+			res.DeliveryReceipt = true
+			res.DeliveryEventID = dr.EventID
+		}
+	}
+	if to := strings.TrimSpace(opts.ToAgentID); to != "" {
+		if err := RecordInFlightSteering(root, to, InFlightSteering{
+			EventID:         res.InReplyTo,
+			FromAgentID:     from,
+			ToAgentID:       to,
+			Message:         msg,
+			NonInterrupting: true,
+			InFlightRePrime: opts.InFlightRePrime,
+		}); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+	return res
+}
+
+func resolveWakeTargetInfo(root, toAgentID string, pid int) (int, string) {
+	if pid <= 0 {
+		if p, err := ResolvePeerPID(root, toAgentID); err == nil && p > 0 {
+			pid = p
+		}
+	}
+	var conversation string
+	if to := strings.TrimSpace(toAgentID); to != "" {
+		if seats, err := LoadPeerSeats(root); err == nil {
+			if rec, ok := seats.Seats[to]; ok {
+				conversation = strings.TrimSpace(rec.Conversation)
+			}
+		}
+	}
+	return pid, conversation
+}
+
+func finalizePeerWakeResult(root, msg string, opts WakePeerOptions, res *PeerWakeResult) {
+	if res.Live && res.Transport == TransportMCPActionRequired {
+		// Queue zqk.wake.attn so the IDE bridge injects into the existing
+		// Composer (toast/ActionRequired never starts a Cursor turn).
+		if idebridge.QueueWakeAttn(root, msg) {
+			res.IdeBridgeQueued = true
+		}
+	} else if res.Live && (res.Transport == TransportAgentAPINotify || res.Transport == TransportAGYNotify) {
+		// Human-facing proof-of-life pulse (status bar + toast) — not chat inject.
+		if idebridge.QueueProofOfLife(root, msg) {
+			res.IdeBridgeQueued = true
+		}
+	}
+
+	// Stamp delivery_receipt in-process (avoid double-stamp from shell when MESH_IN_REPLY_TO is set).
+	ir := strings.TrimSpace(opts.InReplyTo)
+	if ir == "" {
+		return
+	}
+	if !res.Live {
+		// Fail-closed when delivery_receipt without seat interrupt; ambient metric
+		res.Error = "FAIL-CLOSED: delivery_receipt requires a live seat interrupt (live=false)"
+		return
+	}
+
+	from := strings.TrimSpace(opts.FromAgentID)
+	if from == "" {
+		from = "wake"
+	}
+	summary := ""
+	if res.Transport == TransportMCPActionRequired {
+		summary = "DELIVERY_RECEIPT — MCP ActionRequired delivered to IDE subscriber(s) for " + ir
+	}
+	dr, derr := AppendDeliveryReceipt(root, from, ir, summary)
+	if derr == nil {
+		res.DeliveryReceipt = true
+		res.DeliveryEventID = dr.EventID
+	}
+}
+
 // WakePeerOpts wakes the peer via PeerWakeAdapter and, on success with InReplyTo set,
 // appends delivery_receipt. Destination seat kind (worker vs coordinator) is resolved
 // from ToAgentID; the adapter chooses the concrete transport.
@@ -174,37 +268,7 @@ func WakePeerOpts(ctx context.Context, opts WakePeerOptions) PeerWakeResult {
 		return PeerWakeResult{Skipped: "empty_project_root"}
 	}
 	if opts.NonInterrupting {
-		res := PeerWakeResult{
-			Attempted:       true,
-			InReplyTo:       strings.TrimSpace(opts.InReplyTo),
-			Transport:       TransportNonInterrupting,
-			Live:            true,
-			NonInterrupting: true,
-			InFlightRePrime: opts.InFlightRePrime,
-		}
-		if ir := strings.TrimSpace(opts.InReplyTo); ir != "" {
-			author := strings.TrimSpace(opts.FromAgentID)
-			if author == "" {
-				author = from
-			}
-			summary := "DELIVERY_RECEIPT — non-interrupting in-flight steering delivered for " + ir
-			dr, derr := AppendDeliveryReceipt(root, author, ir, summary)
-			if derr == nil {
-				res.DeliveryReceipt = true
-				res.DeliveryEventID = dr.EventID
-			}
-		}
-		if to := strings.TrimSpace(opts.ToAgentID); to != "" {
-			_ = RecordInFlightSteering(root, to, InFlightSteering{
-				EventID:         res.InReplyTo,
-				FromAgentID:     from,
-				ToAgentID:       to,
-				Message:         msg,
-				NonInterrupting: true,
-				InFlightRePrime: opts.InFlightRePrime,
-			})
-		}
-		return res
+		return wakePeerNonInterrupting(root, from, msg, opts)
 	}
 	if ctx == nil {
 		var cancel context.CancelFunc
@@ -215,20 +279,7 @@ func WakePeerOpts(ctx context.Context, opts WakePeerOptions) PeerWakeResult {
 	membrane := ResolveWakeMembrane(root, opts.ToAgentID)
 	seatKind := SeatKindForWakeMembrane(membrane)
 	paste := ResolveWakePasteTextIn(root, seatKind, opts.InReplyTo, msg, opts.ToAgentID)
-	pid := opts.PeerPID
-	var conversation string
-	if pid <= 0 {
-		if p, err := ResolvePeerPID(root, opts.ToAgentID); err == nil && p > 0 {
-			pid = p
-		}
-	}
-	if to := strings.TrimSpace(opts.ToAgentID); to != "" {
-		if seats, err := LoadPeerSeats(root); err == nil {
-			if rec, ok := seats.Seats[to]; ok {
-				conversation = strings.TrimSpace(rec.Conversation)
-			}
-		}
-	}
+	pid, conversation := resolveWakeTargetInfo(root, opts.ToAgentID, opts.PeerPID)
 
 	adapter := opts.Adapter
 	if adapter == nil {
@@ -262,52 +313,17 @@ func WakePeerOpts(ctx context.Context, opts WakePeerOptions) PeerWakeResult {
 		}
 		// MCP ActionRequired can still salvage a live wake when the shell membrane fails or is missing.
 		ApplyMCPLiveInterrupt(&res, membrane, mode, opts.MCPIPCDelivered, opts.MCPSubscriberCount, opts.MCPSubscribersProbed)
-		if res.Live || res.Transport == TransportMCPNoSubscriber {
-			res.Skipped = ""
-			res.Error = ""
-			res.Attempted = true
-		} else {
+		if !res.Live && res.Transport != TransportMCPNoSubscriber {
 			return res
 		}
+		res.Skipped = ""
+		res.Error = ""
+		res.Attempted = true
 	} else {
 		ApplyMCPLiveInterrupt(&res, membrane, mode, opts.MCPIPCDelivered, opts.MCPSubscriberCount, opts.MCPSubscribersProbed)
 	}
 
-	if res.Live && res.Transport == TransportMCPActionRequired {
-		// Queue zqk.wake.attn so the IDE bridge injects into the existing
-		// Composer (toast/ActionRequired never starts a Cursor turn).
-		if idebridge.QueueWakeAttn(root, msg) {
-			res.IdeBridgeQueued = true
-		}
-	} else if res.Live && (res.Transport == TransportAgentAPINotify || res.Transport == TransportAGYNotify) {
-		// Human-facing proof-of-life pulse (status bar + toast) — not chat inject.
-		if idebridge.QueueProofOfLife(root, msg) {
-			res.IdeBridgeQueued = true
-		}
-	}
-
-	// Stamp delivery_receipt in-process (avoid double-stamp from shell when MESH_IN_REPLY_TO is set).
-	if ir := strings.TrimSpace(opts.InReplyTo); ir != "" {
-		if !res.Live {
-			// Fail-closed when delivery_receipt without seat interrupt; ambient metric
-			res.Error = "FAIL-CLOSED: delivery_receipt requires a live seat interrupt (live=false)"
-			return res
-		}
-
-		from := strings.TrimSpace(opts.FromAgentID)
-		if from == "" {
-			from = "wake"
-		}
-		summary := ""
-		if res.Transport == TransportMCPActionRequired {
-			summary = "DELIVERY_RECEIPT — MCP ActionRequired delivered to IDE subscriber(s) for " + ir
-		}
-		dr, derr := AppendDeliveryReceipt(root, from, ir, summary)
-		if derr == nil {
-			res.DeliveryReceipt = true
-			res.DeliveryEventID = dr.EventID
-		}
-	}
+	finalizePeerWakeResult(root, msg, opts, &res)
 	return res
 }
 

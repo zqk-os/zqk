@@ -318,7 +318,7 @@ func TestExtended_RunWrapperExecutionAndRetries(t *testing.T) {
 	if cmd != "go test ./..." || target != "/tmp/out.log" {
 		t.Fatalf("unexpected strip output for >>: cmd=%q, target=%q", cmd, target)
 	}
-	cmd, target = stripShellOutputRedirect("no redirect command")
+	_, target = stripShellOutputRedirect("no redirect command")
 	if target != "" {
 		t.Fatal("expected empty target for no redirect")
 	}

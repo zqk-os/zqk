@@ -11,10 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -29,6 +30,7 @@ const (
 )
 
 var (
+	waitFileObjectStorageProvider = storagepkg.NewFileObjectStorage
 	// ErrWaitTimeout is returned when waiting for job completion exceeds the configured timeout.
 	ErrWaitTimeout = errfmt.Errorf("scheduler wait: timed out waiting for job completion")
 	// ErrJobNotFound is returned when an invalid or empty job ID is provided.
@@ -134,10 +136,11 @@ func verifySchedulerJobExists(ctx context.Context, cmd *cobra.Command, projectRo
 		sp = proc.Storage()
 		secCtx = proc.SecurityContext()
 	} else {
-		store, err := storagepkg.NewFileObjectStorage(projectRoot, &storagepkg.FileObjectStorageOptions{
+		store, err := waitFileObjectStorageProvider(projectRoot, &storagepkg.FileObjectStorageOptions{
 			SkipGlobalWiring: true,
 		})
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		sp = store

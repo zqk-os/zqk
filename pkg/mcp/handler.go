@@ -91,103 +91,105 @@ type TraceWriterFunc func() io.Writer
 // TraceMiddleware creates a middleware that logs requests/responses
 // It accepts either a static io.Writer or a TraceWriterFunc for dynamic trace writers
 func TraceMiddleware(traceWriterOrFunc any) Middleware {
-	var getTraceWriter func() io.Writer
-
-	// Determine if we have a static writer or a function
-	switch v := traceWriterOrFunc.(type) {
-	case io.Writer:
-		// Static writer - create a function that always returns it
-		traceWriter := v
-		getTraceWriter = func() io.Writer { return traceWriter }
-	case TraceWriterFunc:
-		// Dynamic function - use it directly
-		getTraceWriter = v
-	case func() io.Writer:
-		// Also accept plain function type
-		getTraceWriter = v
-	default:
-		// Invalid type - no tracing
-		getTraceWriter = func() io.Writer { return nil }
-	}
+	getTraceWriter := resolveTraceWriterFunc(traceWriterOrFunc)
 
 	return func(next Handler) Handler {
 		return HandlerFunc(func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 			startTime := time.Now()
-			traceWriter := getTraceWriter()
+			requestID := extractTraceRequestID(ctx, params)
 
-			// Extract request ID from params if available (for correlation)
-			var requestID any
-			var paramsMap map[string]any
-			if err := json.Unmarshal(params, &paramsMap); err == nil {
-				if id, ok := paramsMap[objects.FieldKeyID]; ok {
-					requestID = id
-				}
-			}
-
-			if traceWriter != nil {
-				logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
-				if requestID != nil {
-					logging.Fluent(logger).Debug("MCP TRACE → Request").
-						EmitComponent("mcp_handler").
-						TraceMarker().
-						RPCMethod(method).
-						RequestID(fmt.Sprintf("%v", requestID)).
-						Log()
-				} else {
-					logging.Fluent(logger).Debug("MCP TRACE → Request (notification)").
-						EmitComponent("mcp_handler").
-						TraceMarker().
-						RPCMethod(method).
-						RPCMessageType("notification").
-						Log()
-				}
-
+			if getTraceWriter() != nil {
+				logTraceRequest(method, requestID)
 			}
 
 			result, err := next.Handle(ctx, method, params)
 			duration := time.Since(startTime)
 
-			traceWriter = getTraceWriter() // Get fresh writer in case it changed
-			if traceWriter != nil {
-				logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
-				// Check if this is a notification sentinel (no response should be sent)
-				notificationSentinel := &NotificationSentinel{}
-				if errors.As(err, &notificationSentinel) {
-					// Notifications are fire-and-forget per JSON-RPC 2.0 spec
-					// No response is sent for notifications (requests without 'id' field)
-					entry := logging.Fluent(logger).Debug("MCP TRACE ← Notification processed (no response sent per JSON-RPC 2.0 spec)").
-						EmitComponent("mcp_handler").
-						TraceMarker().
-						RPCMethod(method).
-						ElapsedString(duration.String())
-					if requestID != nil {
-						entry = entry.RequestID(fmt.Sprintf("%v", requestID))
-					}
-					entry.RPCMessageType("notification").Log()
-				} else if err != nil {
-					entry := logging.Fluent(logger).Debug("MCP TRACE ← Response (error)").
-						EmitComponent("mcp_handler").
-						TraceMarker().
-						RPCMethod(method).
-						ElapsedString(duration.String())
-					if requestID != nil {
-						entry = entry.RequestID(fmt.Sprintf("%v", requestID))
-					}
-					entry.WithError(err).Log()
-				} else {
-					success := logging.Fluent(logger).Debug("MCP TRACE ← Response (success)").
-						EmitComponent("mcp_handler").
-						TraceMarker().
-						RPCMethod(method).
-						ElapsedString(duration.String())
-					if requestID != nil {
-						success = success.RequestID(fmt.Sprintf("%v", requestID))
-					}
-					success.Log()
-				}
+			if getTraceWriter() != nil {
+				logTraceResponse(method, requestID, duration, err)
 			}
 
 			return result, err
 		})
 	}
+}
+
+func resolveTraceWriterFunc(traceWriterOrFunc any) func() io.Writer {
+	switch v := traceWriterOrFunc.(type) {
+	case io.Writer:
+		traceWriter := v
+		return func() io.Writer { return traceWriter }
+	case TraceWriterFunc:
+		return v
+	case func() io.Writer:
+		return v
+	default:
+		return func() io.Writer { return nil }
+	}
+}
+
+func extractTraceRequestID(ctx context.Context, params json.RawMessage) any {
+	if requestID := ctx.Value(mcpRequestIDKey{}); requestID != nil {
+		return requestID
+	}
+	var paramsMap map[string]any
+	if err := json.Unmarshal(params, &paramsMap); err == nil {
+		if id, ok := paramsMap[objects.FieldKeyID]; ok {
+			return id
+		}
+	}
+	return nil
+}
+
+func logTraceRequest(method string, requestID any) {
+	logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+	if requestID != nil {
+		logging.Fluent(logger).Debug("MCP TRACE → Request").
+			EmitComponent("mcp_handler").
+			TraceMarker().
+			RPCMethod(method).
+			RequestID(fmt.Sprintf("%v", requestID)).
+			Log()
+		return
+	}
+	logging.Fluent(logger).Debug("MCP TRACE → Request (notification)").
+		EmitComponent("mcp_handler").
+		TraceMarker().
+		RPCMethod(method).
+		RPCMessageType("notification").
+		Log()
+}
+
+func logTraceResponse(method string, requestID any, duration time.Duration, err error) {
+	logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+	notificationSentinel := &NotificationSentinel{}
+	if errors.As(err, &notificationSentinel) {
+		entry := logging.Fluent(logger).Debug("MCP TRACE ← Notification processed (no response sent per JSON-RPC 2.0 spec)").
+			EmitComponent("mcp_handler").
+			TraceMarker().
+			RPCMethod(method).
+			ElapsedString(duration.String())
+		if requestID != nil {
+			entry = entry.RequestID(fmt.Sprintf("%v", requestID))
+		}
+		entry.RPCMessageType("notification").Log()
+		return
+	}
+
+	msg := "MCP TRACE ← Response (success)"
+	if err != nil {
+		msg = "MCP TRACE ← Response (error)"
+	}
+	entry := logging.Fluent(logger).Debug(msg).
+		EmitComponent("mcp_handler").
+		TraceMarker().
+		RPCMethod(method).
+		ElapsedString(duration.String())
+	if requestID != nil {
+		entry = entry.RequestID(fmt.Sprintf("%v", requestID))
+	}
+	if err != nil {
+		entry = entry.WithError(err)
+	}
+	entry.Log()
 }

@@ -12,10 +12,11 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/when"
 
@@ -61,7 +62,6 @@ func outputListStructured(cmd *cobra.Command, result *storage.QueryResult) error
 	return nil
 }
 
-//nolint:gocyclo // Function orchestrates table output; complexity reduced via helper functions
 func outputListTable(cmd *cobra.Command, result *storage.QueryResult, kind, groupBy string, tableFieldOrder []string) error {
 	cli.ClearSpinner()
 	out := cmd.OutOrStdout()
@@ -93,8 +93,6 @@ func loadSpecForKind(kind string) *objects.Spec {
 
 // outputGroupedTable outputs a table for grouped results.
 // POL-CODE-007: we build into buf then write to cmd stream via WriteString(Sprintf).
-//
-//nolint:gocritic // preferFprint
 func outputGroupedTable(out io.Writer, cmd *cobra.Command, result *storage.QueryResult, kind, groupBy string, spec *objects.Spec, tableFieldOrder []string) {
 	when.When(func() bool { return kind != emptyValue }).Then(func() {
 		if groupBy != "" {
@@ -141,17 +139,11 @@ func outputGroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Query
 	writeHiddenOutsideScopeFooter(out, result.Meta)
 }
 
-// defaultMaxTableRows caps table output to avoid very slow terminal rendering (e.g. 772 rows ~300s).
-// Override with ZQK_TABLE_MAX_ROWS (0 = no cap). Full data via --format json.
-const defaultMaxTableRows = 100
-
 func getMaxTableRows() int {
 	return config.StorageTableMaxRows().OrDefault(100)
 }
 
 // outputUngroupedTable outputs a table for ungrouped results.
-//
-//nolint:gocritic // preferFprint
 func outputUngroupedTable(out io.Writer, cmd *cobra.Command, result *storage.QueryResult, kind string, spec *objects.Spec, tableFieldOrder []string) {
 	cli.ClearLineIfInteractive(out)
 	fmt.Fprint(out, color.New(color.FgCyan, color.Bold).Sprintf("Objects of kind %s:\n", kind))
@@ -198,8 +190,6 @@ func writeHiddenOutsideScopeFooter(out io.Writer, meta map[string]any) {
 }
 
 // outputGroupHeader outputs the header for a group.
-//
-//nolint:gocritic // preferFprint
 func outputGroupHeader(out io.Writer, result *storage.QueryResult, groupKey string, shownCount int) {
 	totalInGroup := shownCount
 	if groupMeta, ok := result.Meta["group_"+groupKey+"_total"].(int); ok {
@@ -208,15 +198,13 @@ func outputGroupHeader(out io.Writer, result *storage.QueryResult, groupKey stri
 
 	header := color.New(color.FgCyan, color.Bold).Sprintf("Group: %s", groupKey)
 	when.When(func() bool { return totalInGroup > shownCount }).Then(func() {
-		fmt.Fprint(out, fmt.Sprintf("%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d shown of %d total)", shownCount, totalInGroup)))
+		fmt.Fprintf(out, "%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d shown of %d total)", shownCount, totalInGroup))
 	}).OrElse(func() {
-		fmt.Fprint(out, fmt.Sprintf("%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d items)", shownCount)))
+		fmt.Fprintf(out, "%s %s\n", header, color.New(color.FgHiBlack).Sprintf("(%d items)", shownCount))
 	}).Run()
 }
 
 // outputGroupFooter outputs the footer for a group.
-//
-//nolint:gocritic // preferFprint
 func outputGroupFooter(out io.Writer, result *storage.QueryResult, groupKey string, shownCount int) {
 	totalInGroup := shownCount
 	if groupMeta, ok := result.Meta["group_"+groupKey+"_total"].(int); ok {
@@ -248,7 +236,9 @@ func outputTableForObjects(out io.Writer, cmd *cobra.Command, objectList []map[s
 			}
 		})
 
-	_ = clipkg.StreamTable(out, "", columnHeaders, columnWidths, rowChan)
+	if streamErr := clipkg.StreamTable(out, "", columnHeaders, columnWidths, rowChan); streamErr != nil {
+		logging.LogSwallowedError(streamErr)
+	}
 	fmt.Fprint(out, "\n")
 }
 
@@ -314,7 +304,15 @@ func idColumnWidthExplicit(cmd *cobra.Command, spec *objects.Spec) bool {
 }
 
 func parseTableColumns(cmd *cobra.Command, spec *objects.Spec, tableFieldOrder []string) (fields []string, widths []int, headers []string) {
-	columnsStr, _ := cmd.Flags().GetString("columns") //nolint:errcheck // Flag parsing errors are non-critical
+	var columnsStr string
+	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("columns") != nil {
+		var err error
+		columnsStr, err = cmd.Flags().GetString("columns")
+		if err != nil {
+			logging.LogSwallowedError(err)
+			columnsStr = emptyValue
+		}
+	}
 
 	if len(tableFieldOrder) > 0 {
 		return projectionTableColumns(cmd, spec, tableFieldOrder)
@@ -424,8 +422,6 @@ func getDefaultColumns(cmd *cobra.Command, spec *objects.Spec) (fields []string,
 }
 
 // outputListTableGroupedByKind outputs a table grouped by kind (for list with no kind argument).
-//
-//nolint:gocritic // preferFprint
 func outputListTableGroupedByKind(cmd *cobra.Command, result *storage.QueryResult, tableFieldOrder []string) error {
 	out := cmd.OutOrStdout()
 

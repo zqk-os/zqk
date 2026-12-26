@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 )
 
@@ -102,10 +104,10 @@ func (d *DigestBuffer) Clear() {
 	if d == nil {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.events = d.events[:0]
-	d.dropped = 0
+	concurrency.DoLocked(&d.mu, func() {
+		d.events = d.events[:0]
+		d.dropped = 0
+	})
 }
 
 // FormatDigestMessage builds a concise, human-readable bridge.EgressMessage for a batch of events.

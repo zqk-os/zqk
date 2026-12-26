@@ -47,6 +47,11 @@ func executeDiffCmd(projectRoot string, args ...string) (string, error) {
 	if projectRoot != "" {
 		cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
 	}
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return buf.String(), err
@@ -66,7 +71,7 @@ func TestStateDiff_NegativeAdversarialBoundary_InvalidSnapshots(t *testing.T) {
 	tmpDir := setupDiffTest(t)
 
 	// Case 1: Non-existent snapshot A
-	_, err := executeDiffCmd("", filepath.Join(tmpDir, "non_existent_a.csnap"))
+	_, err := executeDiffCmd(tmpDir, filepath.Join(tmpDir, "non_existent_a.csnap"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read snapshot A")
 
@@ -74,14 +79,14 @@ func TestStateDiff_NegativeAdversarialBoundary_InvalidSnapshots(t *testing.T) {
 	validA := writeTestCSnap(t, tmpDir, "valid_a.csnap", []map[string]any{
 		{"id": "GOAL-1", "kind": "goal", "title": "Goal 1"},
 	})
-	_, err2 := executeDiffCmd("", validA, filepath.Join(tmpDir, "non_existent_b.csnap"))
+	_, err2 := executeDiffCmd(tmpDir, validA, filepath.Join(tmpDir, "non_existent_b.csnap"))
 	require.Error(t, err2)
 	assert.Contains(t, err2.Error(), "failed to read snapshot B")
 
 	// Case 3: Corrupted snapshot file
 	corruptFile := filepath.Join(tmpDir, "corrupted.csnap")
 	require.NoError(t, fileutil.WriteFile(corruptFile, []byte("NOT_A_VALID_GZIP_OR_CSNAP"), paths.FilePerm644))
-	_, err3 := executeDiffCmd("", corruptFile)
+	_, err3 := executeDiffCmd(tmpDir, corruptFile)
 	require.Error(t, err3)
 	assert.Contains(t, err3.Error(), "failed to read snapshot A")
 }
@@ -101,7 +106,7 @@ func TestStateDiff_OperationalDynamicProof_TwoSnapshots(t *testing.T) {
 	snapA := writeTestCSnap(t, tmpDir, "snapshot_a.csnap", objsA)
 	snapB := writeTestCSnap(t, tmpDir, "snapshot_b.csnap", objsB)
 
-	output, err := executeDiffCmd("", snapA, snapB)
+	output, err := executeDiffCmd(tmpDir, snapA, snapB)
 	require.NoError(t, err)
 
 	assert.Contains(t, output, "Summary: 1 added, 1 removed, 1 modified")
@@ -126,7 +131,7 @@ func TestStateDiff_OperationalDynamicProof_BriefFlag(t *testing.T) {
 	snapA := writeTestCSnap(t, tmpDir, "snap_a.csnap", objsA)
 	snapB := writeTestCSnap(t, tmpDir, "snap_b.csnap", objsB)
 
-	output, err := executeDiffCmd("", "--brief", snapA, snapB)
+	output, err := executeDiffCmd(tmpDir, "--brief", snapA, snapB)
 	require.NoError(t, err)
 
 	assert.Contains(t, output, "Summary: 1 added, 1 removed, 0 modified")
@@ -144,7 +149,7 @@ func TestStateDiff_OperationalDynamicProof_IdenticalSnapshots(t *testing.T) {
 
 	snap := writeTestCSnap(t, tmpDir, "identical.csnap", objs)
 
-	output, err := executeDiffCmd("", snap, snap)
+	output, err := executeDiffCmd(tmpDir, snap, snap)
 	require.NoError(t, err)
 
 	assert.Contains(t, output, "Summary: 0 added, 0 removed, 0 modified")

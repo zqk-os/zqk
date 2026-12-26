@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -14,12 +15,20 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+var defaultDSIAStoreProvider = func(baseDir string) DSIAObjectStore {
+	return storage.NewDSIAStorageProvider(baseDir)
+}
+
 func (m *DSIAMigrationUtility) MigrateObjectToDSIA(ctx context.Context, secCtx *pkgctx.SecurityContext, kind, hash, filePath string, removeOldFile bool) error {
 	obj, err := storage.ReadYAMLMapFile(filePath)
 	if err != nil {
 		return err
 	}
-	dsia := storage.NewDSIAStorageProvider(m.facade.GetProcessDir())
+	provider := m.dsiaProvider
+	if provider == nil {
+		provider = defaultDSIAStoreProvider
+	}
+	dsia := provider(m.facade.GetProcessDir())
 
 	// Create might fail if object exists, but we can try Update as fallback
 	if err := dsia.Create(ctx, secCtx, obj); err != nil {
@@ -37,7 +46,7 @@ func (m *DSIAMigrationUtility) MigrateObjectToDSIA(ctx context.Context, secCtx *
 	}
 
 	if removeOldFile {
-		_ = fileutil.Remove(filePath)
+		logging.LogSwallowedError(fileutil.Remove(filePath))
 	}
 	return nil
 }
@@ -68,8 +77,9 @@ var dsiaHashYAMLRe = regexp.MustCompile(`^[a-f0-9]{64}\.yaml$`)
 func (m *DSIAMigrationUtility) scanHashBasedFilesRecursive(kindDir, kind string) map[string]string {
 	hashToPath := make(map[string]string)
 
-	_ = filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
+	logging.LogSwallowedError(filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil || !info.Mode().IsRegular() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if dsiaHashYAMLRe.MatchString(filepath.Base(path)) {
@@ -77,7 +87,7 @@ func (m *DSIAMigrationUtility) scanHashBasedFilesRecursive(kindDir, kind string)
 			hashToPath[hash] = path
 		}
 		return nil
-	})
+	}))
 	return hashToPath
 }
 

@@ -16,17 +16,25 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 type cycle209Node struct {
 	mu          sync.Mutex
 	deliverErr  error
 	delay       time.Duration
+	started     chan struct{}
 	lastPayload any
 	lastTiers   TierMask
 }
 
 func (n *cycle209Node) Deliver(ctx context.Context, payload any, tiers TierMask) (any, error) {
+	if n.started != nil {
+		select {
+		case n.started <- struct{}{}:
+		default:
+		}
+	}
 	if n.delay > 0 {
 		select {
 		case <-ctx.Done():
@@ -189,13 +197,20 @@ func TestCycle209_Dispatcher_RoutesFiltering_ZeroResults(t *testing.T) {
 	}
 }
 
-func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
-	disp := NewGatewayDispatcher(logging.GetLoggerFromProfile("system"), 4)
+func startCycle209Dispatcher(t *testing.T, logger logging.Logger, workers int) (*GatewayDispatcher, context.Context) {
+	t.Helper()
+	disp := NewGatewayDispatcher(logger, workers)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	disp.Start(ctx)
-	defer disp.Stop()
+	t.Cleanup(func() {
+		disp.Stop()
+		cancel()
+	})
+	return disp, ctx
+}
+
+func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
+	disp, ctx := startCycle209Dispatcher(t, logging.GetLoggerFromProfile("system"), 4)
 
 	n1 := &cycle209Node{}
 	n2 := &cycle209Node{}
@@ -240,12 +255,7 @@ func TestCycle209_Dispatcher_TiersParsingAndDefaults(t *testing.T) {
 }
 
 func TestCycle209_Dispatcher_ReduceStrategy_TimeoutsAndRequireAll(t *testing.T) {
-	disp := NewGatewayDispatcher(nil, 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	disp.Start(ctx)
-	defer disp.Stop()
+	disp, ctx := startCycle209Dispatcher(t, nil, 4)
 
 	slowNode := &cycle209Node{delay: 200 * time.Millisecond}
 	disp.RegisterNode("slow-node", slowNode)
@@ -291,12 +301,7 @@ func TestCycle209_Dispatcher_ReduceStrategy_TimeoutsAndRequireAll(t *testing.T) 
 }
 
 func TestCycle209_Dispatcher_ReduceStrategy_NodeFailureBranching(t *testing.T) {
-	disp := NewGatewayDispatcher(logging.GetLoggerFromProfile("system"), 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	disp.Start(ctx)
-	defer disp.Stop()
+	disp, ctx := startCycle209Dispatcher(t, logging.GetLoggerFromProfile("system"), 4)
 
 	errNode := &cycle209Node{deliverErr: errors.New("simulated delivery crash")}
 	okNode := &cycle209Node{}
@@ -349,7 +354,8 @@ func TestCycle209_Dispatcher_ContextCancellationDuringDispatch(t *testing.T) {
 	disp.Start(ctx)
 	defer disp.Stop()
 
-	slowNode := &cycle209Node{delay: 500 * time.Millisecond}
+	slowStarted := make(chan struct{}, 1)
+	slowNode := &cycle209Node{delay: 500 * time.Millisecond, started: slowStarted}
 	disp.RegisterNode("slow-node", slowNode)
 
 	routerObj := map[string]any{
@@ -368,7 +374,11 @@ func TestCycle209_Dispatcher_ContextCancellationDuringDispatch(t *testing.T) {
 		close(done)
 	})
 
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-slowStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for slow node to begin delivery")
+	}
 	cancel()
 	<-done
 
@@ -440,8 +450,13 @@ func TestCycle209_Pipeline_EmptyPatternDefaultsToWildcard(t *testing.T) {
 	})
 
 	var received atomic.Int32
+	delivered := make(chan struct{}, 1)
 	sub := p.Subscribe("", func(evt ShockwaveEvent) {
 		received.Add(1)
+		select {
+		case delivered <- struct{}{}:
+		default:
+		}
 	})
 	defer sub.Unsubscribe()
 
@@ -454,7 +469,11 @@ func TestCycle209_Pipeline_EmptyPatternDefaultsToWildcard(t *testing.T) {
 		t.Fatal("publish should succeed")
 	}
 
-	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-delivered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for wildcard delivery")
+	}
 	if received.Load() != 1 {
 		t.Fatalf("expected 1 delivery with empty pattern subscribing as *, got %d", received.Load())
 	}
@@ -699,8 +718,10 @@ func TestCycle209_ShockwaveAccumulator_BatchThresholdAndFlushTimer(t *testing.T)
 
 	accumulator := newCycle209Accumulator(5, 50*time.Millisecond)
 	accCtx, cancelAcc := context.WithCancel(context.Background())
+	accDone := make(chan struct{})
 
 	goroutinelabels.NewGoroutine("test.accumulator", "run accumulator lifecycle").StartSimple(func() {
+		defer close(accDone)
 		accumulator.Start(accCtx)
 	})
 
@@ -763,7 +784,11 @@ func TestCycle209_ShockwaveAccumulator_BatchThresholdAndFlushTimer(t *testing.T)
 	}
 
 	cancelAcc()
-	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-accDone:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for accumulator shutdown")
+	}
 
 	finalBatches := accumulator.Batches()
 	if len(finalBatches) < 2 {
@@ -863,8 +888,10 @@ func TestCycle209_Neuron_OutboxCapacityDropWithAndWithoutHandlers(t *testing.T) 
 			continue
 		}
 	}
-	// Give worker time to process and trigger outbox full drop branch
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically until worker fills the 10-slot outbox (triggering drop branch on excess).
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return len(nWithHandler.Receive()) == 10
+	})
 
 	// Case 2: without handler, outbox buffer = 10, submit 25 items without reading Receive()
 	nNoHandler := NewNeuron(PropagationRules{MaxWorkers: 1}, logger)
@@ -876,7 +903,9 @@ func TestCycle209_Neuron_OutboxCapacityDropWithAndWithoutHandlers(t *testing.T) 
 			continue
 		}
 	}
-	time.Sleep(50 * time.Millisecond)
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return len(nNoHandler.Receive()) == 10
+	})
 }
 
 func TestCycle209_Dispatcher_NeuronSendFailure(t *testing.T) {

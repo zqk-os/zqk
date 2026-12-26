@@ -235,7 +235,7 @@ func (g *RoleGuidanceGenerator) extractResponsibilities(ctx context.Context, sec
 
 	// Fallback: Parse from description if structured field not available
 	// This maintains backward compatibility
-	if desc, ok := roleObj[objects.FieldKeyDescription].(string); ok && desc != emptyValue {
+	if desc := objects.GetString(roleObj, objects.FieldKeyDescription); desc != emptyValue {
 		// For now, create a single responsibility from description
 		// In the future, role objects should have structured responsibilities field
 		responsibilities = append(responsibilities, RoleResponsibility{
@@ -317,7 +317,7 @@ func (g *RoleGuidanceGenerator) extractAccessUpgradeSteps(roleObj map[string]any
 	}
 
 	// Fallback: Try access_upgrade_instructions field (alternative name)
-	if instructions, ok := roleObj["access_upgrade_instructions"].(string); ok && instructions != emptyValue {
+	if instructions := objects.GetString(roleObj, "access_upgrade_instructions"); instructions != emptyValue {
 		// Split by newlines if it's a multi-line string
 		for line := range strings.SplitSeq(instructions, "\n") {
 			line = strings.TrimSpace(line)
@@ -373,7 +373,7 @@ func (g *RoleGuidanceGenerator) extractPromptTemplates(roleObj map[string]any) m
 	}
 	for _, promptName := range promptFields {
 		fieldName := fmt.Sprintf("prompt_%s", promptName)
-		if content, ok := roleObj[fieldName].(string); ok && content != emptyValue {
+		if content := objects.GetString(roleObj, fieldName); content != emptyValue {
 			templates[promptName] = RolePromptTemplate{
 				Name:    promptName,
 				Content: content,
@@ -459,7 +459,7 @@ func (l *storageRoleLoader) LoadRole(ctx context.Context, secCtx *pkgctx.Securit
 		return nil, errfmt.Errorf("storage provider not available")
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// Query by role_id field
 	// Filter format matches storage.ListFilter structure
@@ -509,7 +509,7 @@ func (l *storageCriteriaLoader) LoadCriteria(ctx context.Context, secCtx *pkgctx
 		return nil, errfmt.Errorf("storage provider not available")
 	}
 
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	filter := map[string]any{
 		objects.FieldKeyKind: objects.KindCriteria,

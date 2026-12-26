@@ -1,6 +1,7 @@
 package distribution
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ func TestCommunityDocumentationHonesty(t *testing.T) {
 
 	// Verify COMMUNITY_FIRST_RUN.md
 	firstRunPath := filepath.Join(repoRoot, "docs", "onboarding", "COMMUNITY_FIRST_RUN.md")
-	firstRunBytes, err := os.ReadFile(firstRunPath)
+	firstRunBytes, err := fileutil.ReadFile(firstRunPath)
 	if err != nil {
 		t.Fatalf("failed to read COMMUNITY_FIRST_RUN.md: %v", err)
 	}
@@ -33,7 +34,7 @@ func TestCommunityDocumentationHonesty(t *testing.T) {
 
 	// Verify README.md
 	readmePath := filepath.Join(repoRoot, "README.md")
-	readmeBytes, err := os.ReadFile(readmePath)
+	readmeBytes, err := fileutil.ReadFile(readmePath)
 	if err != nil {
 		t.Fatalf("failed to read README.md: %v", err)
 	}

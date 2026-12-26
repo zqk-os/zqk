@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -23,7 +22,7 @@ func NewUpdateMutationMetricsCmd() *cobra.Command {
 		AddExample("Reset counters after reading", "%s system update-mutation-metrics --reset").
 		ExcludeCommonFlagsWithout("format")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemUpdateMutationMetricsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("update-mutation-metrics").WithShort("Show storage update mutation-class counters").Build(), &cobra.Command{
 		Use:   "update-mutation-metrics",
 		Short: "Show storage update mutation-class counters",
 		RunE:  runUpdateMutationMetrics,
@@ -36,7 +35,7 @@ func NewUpdateMutationMetricsCmd() *cobra.Command {
 
 func runUpdateMutationMetrics(cmd *cobra.Command, _ []string) error {
 	snapshot := storage.GetUpdateMutationClassSnapshot()
-	reset, _ := cmd.Flags().GetBool("reset") //nolint:errcheck
+	reset := cli.OptionalBoolFlag(cmd, "reset")
 
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:

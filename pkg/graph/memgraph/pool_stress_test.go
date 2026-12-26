@@ -3,6 +3,8 @@ package memgraph
 import (
 	"context"
 	"errors"
+	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -177,8 +179,8 @@ func TestMemGraphConnectionPool_ConcurrentAccess(t *testing.T) {
 						continue
 					}
 
-					// Simulate some work
-					time.Sleep(1 * time.Millisecond)
+					// Yield to increase concurrency interleaving
+					runtime.Gosched()
 
 					if err := pool.ReturnConnection(conn); err != nil {
 						errors <- err
@@ -297,11 +299,14 @@ func TestMemGraphConnectionPool_HangingConnection(t *testing.T) {
 		t.Fatalf("GetConnection failed: %v", err)
 	}
 
-	// Start a goroutine that will hold the connection for a while
+	// Start a goroutine that holds the connection until deterministically released
+	releaseConn1 := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseConn1) }) })
 	done := make(chan struct{})
 	goroutinelabels.StartTestGoroutine("test_connection_holder", "holding connection in pool stress test", func() {
 		defer close(done)
-		time.Sleep(200 * time.Millisecond)
+		<-releaseConn1
 		//nolint:errcheck // Test cleanup - errors are acceptable
 		_ = pool.ReturnConnection(conn1)
 	})
@@ -315,24 +320,21 @@ func TestMemGraphConnectionPool_HangingConnection(t *testing.T) {
 	_ = pool.ReturnConnection(conn2)
 
 	// Now try to get a connection while conn1 is still held
-	// Should timeout since pool is exhausted (conn1 is held, conn2 was returned)
 	ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 50*time.Millisecond)
 	defer cancel()
 
-	_, err = pool.GetConnection(ctx)
-	// May or may not timeout depending on timing - conn1 might be returned by now
-	// Just verify we don't get a connection immediately if pool is exhausted
+	gotConn, err := pool.GetConnection(ctx)
 	if err == nil {
-		// Got a connection - verify it's valid
 		//nolint:errcheck // Test cleanup - errors are acceptable
-		_ = pool.ReturnConnection(conn2)
+		_ = pool.ReturnConnection(gotConn)
 	}
 
-	// Wait for hanging connection to be returned
+	// Release the hanging connection and wait for it to be returned
+	releaseOnce.Do(func() { close(releaseConn1) })
 	select {
 	case <-done:
 		// Connection returned
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		t.Error("Hanging connection was not returned in time")
 	}
 
@@ -346,10 +348,21 @@ func TestMemGraphConnectionPool_HangingConnection(t *testing.T) {
 	}
 }
 
+func isMemGraphReachable(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	return conn.Close() == nil
+}
+
 // TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction tests that
 // connections with open transactions are properly handled
 func TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction(t *testing.T) {
 	t.Parallel()
+	if !isMemGraphReachable("localhost:7687") {
+		t.Skip("MemGraph server not listening on localhost:7687")
+	}
 	config := MemGraphConfig{
 		Host:     "localhost",
 		Port:     7687,
@@ -366,23 +379,13 @@ func TestMemGraphConnectionPool_ReturnConnectionWithOpenTransaction(t *testing.T
 
 	conn, err := pool.GetConnection(ctx)
 	if err != nil {
-		t.Skip("Skipping test - connection creation not yet implemented")
-		return
+		t.Fatalf("GetConnection failed: %v", err)
 	}
 
 	// Start a transaction (if supported)
 	tx, err := conn.BeginTransaction(ctx)
 	if err != nil {
-		// Skip if connection/session not properly initialized (expected when MemGraph not running)
-		if err.Error() == "bolt client not initialized" ||
-			err.Error() == "bolt driver not initialized" ||
-			err.Error() == "session is nil - connection not properly initialized" ||
-			err.Error() == "failed to create session - driver returned nil" {
-			t.Skip("Skipping test - MemGraph not running or connection not initialized")
-			return
-		}
-		t.Skipf("Skipping test - transaction support not yet implemented: %v", err)
-		return
+		t.Fatalf("BeginTransaction failed: %v", err)
 	}
 
 	// Return connection with open transaction

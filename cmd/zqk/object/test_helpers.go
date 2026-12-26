@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	_ "github.com/zqk-os/zqk/pkg/specbuilder/bldr_v2" // Register spec builders (was via pkg/testing)
@@ -38,7 +39,9 @@ var (
 // that invoke SetupTestEnvironment so shared ~75 MB test binaries are not leaked in TMPDIR.
 func CleanupSharedCLIBinary() {
 	if sharedCLIBinDir != "" {
-		_ = fileutil.RemoveAll(sharedCLIBinDir)
+		if err := fileutil.RemoveAll(sharedCLIBinDir); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		sharedCLIBinDir = ""
 	}
 }
@@ -68,7 +71,9 @@ func getSharedCLIBinary(t *testing.T, projectRoot string) string {
 		buildCmd.Env = os.Environ()
 		output, err := buildCmd.CombinedOutput()
 		if err != nil {
-			_ = fileutil.RemoveAll(tmpBinDir)
+			if rmErr := fileutil.RemoveAll(tmpBinDir); rmErr != nil {
+				logging.LogSwallowedError(rmErr)
+			}
 			sharedCLIBinary = ""
 			sharedCLIBuildErr = fmt.Errorf("failed to build CLI: %v\n%s", err, string(output))
 			return
@@ -121,158 +126,18 @@ func SetupTestEnvironment(t *testing.T) *TestEnvironment {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
 
-	// Set ZQK_TEST_ROOT environment variable for test isolation
-	// This ensures the CLI uses test data instead of project data
-	_ = zqkenv.TestRoot().Set(tmpDir)
-	originalMockGraph := zqkenv.RawMockGraph().Get()
-	originalMockGraphAdmin := zqkenv.AdminMockGraph().Get()
-	originalMockGraphLegacy := zqkenv.RawMockGraph().Get()
-	originalGraphEnabled := zqkenv.RawGraphEnabled().Get()
-	originalGraphEnabledAdmin := zqkenv.AdminGraphEnabled().Get()
-	_ = zqkenv.RawMockGraph().Set("false")
-	_ = zqkenv.AdminMockGraph().Set("false")
-	_ = zqkenv.RawMockGraph().Set("false")
-	_ = zqkenv.RawGraphEnabled().Set("false")
-	_ = zqkenv.AdminGraphEnabled().Set("false")
+	isolateTestEnvVars(t, tmpDir)
 	t.Cleanup(func() {
-		if originalMockGraph != "" {
-			_ = zqkenv.RawMockGraph().Set(originalMockGraph)
-		} else {
-			_ = zqkenv.RawMockGraph().Unset()
-		}
-		if originalMockGraphAdmin != "" {
-			_ = zqkenv.AdminMockGraph().Set(originalMockGraphAdmin)
-		} else {
-			_ = zqkenv.AdminMockGraph().Unset()
-		}
-		if originalMockGraphLegacy != "" {
-			_ = zqkenv.RawMockGraph().Set(originalMockGraphLegacy)
-		} else {
-			os.Unsetenv("MOCK_GRAPH")
-		}
-		if originalGraphEnabled != "" {
-			_ = zqkenv.RawGraphEnabled().Set(originalGraphEnabled)
-		} else {
-			_ = zqkenv.RawGraphEnabled().Unset()
-		}
-		if originalGraphEnabledAdmin != "" {
-			_ = zqkenv.AdminGraphEnabled().Set(originalGraphEnabledAdmin)
-		} else {
-			_ = zqkenv.AdminGraphEnabled().Unset()
-		}
-		if cliBinary := zqkenv.TestCLIBinary().Get(); cliBinary != "" {
-			stopCmd := execwrap.Command(cliBinary, "scheduler", "stop", "--force")
-			zqkenv.WireExecForIsolatedProject(stopCmd, tmpDir)
-			_ = stopCmd.Run()
-		} else if sharedCLIBinary != "" {
-			stopCmd := execwrap.Command(sharedCLIBinary, "scheduler", "stop", "--force")
-			zqkenv.WireExecForIsolatedProject(stopCmd, tmpDir)
-			_ = stopCmd.Run()
-		}
-		if err := testkit.RunStandardTeardown(testkit.TempProjectTeardown(tmpDir, nil)); err != nil {
-			t.Logf("testkit storage teardown: %v", err)
-		}
-		_ = fileutil.RemoveAll(tmpDir)
+		cleanupTestEnvironmentRoot(t, tmpDir)
 	})
 
 	if _, err := setupObjectTestEnvironmentRoot(tmpDir); err != nil {
 		t.Fatalf("failed to setup test environment: %v", err)
 	}
 
-	// Create object_specs under process internal layout and copy spec files (see pkg/paths constants).
-	specsDir := filepath.Join(tmpDir, paths.ProcessInternalObjectSpecsDir)
-	if err := fileutil.EnsureDir(specsDir); err != nil {
-		t.Fatalf("failed to create specs dir: %v", err)
-	}
-
-	// Copy spec files from project root
 	projectRoot := findProjectRoot(t)
-	sourceSpecsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
-	if err := copySpecFiles(sourceSpecsDir, specsDir); err != nil {
-		t.Fatalf("failed to copy spec files: %v", err)
-	}
-
-	// Copy required internal configs (e.g. id_prefixes_config.yaml) into the temp root.
-	// These configs affect validation and kind/storage directory mappings.
-	configsDir := filepath.Join(tmpDir, paths.ProcessInternalConfigsDir)
-	if err := fileutil.EnsureDir(configsDir); err != nil {
-		t.Fatalf("failed to create configs dir: %v", err)
-	}
-	sourceConfigsDir := filepath.Join(projectRoot, paths.ProcessInternalConfigsDir)
-	if err := copySpecFiles(sourceConfigsDir, configsDir); err != nil {
-		t.Fatalf("failed to copy config files: %v", err)
-	}
-
-	// Copy lifecycles directory
-	lifecyclesDir := filepath.Join(tmpDir, paths.ProcessInternalLifecyclesDir)
-	if err := fileutil.EnsureDir(lifecyclesDir); err != nil {
-		t.Fatalf("failed to create lifecycles dir: %v", err)
-	}
-	sourceLifecyclesDir := filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir)
-	if err := copySpecFiles(sourceLifecyclesDir, lifecyclesDir); err != nil {
-		t.Fatalf("failed to copy lifecycle files: %v", err)
-	}
-	_ = copySpecFiles(filepath.Join(projectRoot, paths.ProjectDataDir, "specs", "lifecycles"), lifecyclesDir)
-	packsDir := filepath.Join(projectRoot, "packs")
-	if packEntries, err := fileutil.ReadDir(packsDir); err == nil {
-		for _, pe := range packEntries {
-			if pe.IsDir() {
-				_ = copySpecFiles(filepath.Join(packsDir, pe.Name(), "lifecycles"), lifecyclesDir)
-				_ = copySpecFiles(filepath.Join(packsDir, pe.Name(), "specs"), specsDir)
-			}
-		}
-	}
-
-	sourceCLISpecs := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
-	targetCLISpecs := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CLISpecsDir)
-	if err := copyCliSpecsTree(sourceCLISpecs, targetCLISpecs); err != nil {
-		t.Fatalf("failed to copy CLI specs tree: %v", err)
-	}
-
-	// Copy spec_index.json and internal YAML configurations from .zqk/specs
-	sourceProcessInternalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
-	targetProcessInternalDir := filepath.Join(tmpDir, paths.ProcessInternalDir)
-	_ = copySpecFiles(sourceProcessInternalDir, targetProcessInternalDir)
-	sourceSpecIndex := filepath.Join(sourceProcessInternalDir, "spec_index.json")
-	targetSpecIndex := filepath.Join(targetProcessInternalDir, "spec_index.json")
-	if data, err := fileutil.ReadFile(sourceSpecIndex); err == nil {
-		_ = fileutil.EnsureDir(targetProcessInternalDir)
-		_ = fileutil.WriteStandardFile(targetSpecIndex, data)
-	}
-
-	// Dynamically pre-create directories for all known kinds in the registry
-	// to ensure the kind mapper successfully registers them at startup.
-	fieldRegistry := objects.GetGlobalFieldRegistry()
-	_ = fieldRegistry.LoadFields() // Best effort loading
-	if kinds, err := fieldRegistry.GetAllKinds(); err == nil {
-		for _, kind := range kinds {
-			dirName := objects.GetDirectoryFromKind(kind)
-			if dirName != "" {
-				kindDir := datacell.CellCASPrimaryDir(tmpDir, dirName)
-				if err := fileutil.EnsureDir(kindDir); err != nil {
-					t.Fatalf("failed to create kind dir %s for kind %s: %v", kindDir, kind, err)
-				}
-			}
-		}
-	} else {
-		// Fallback to legacyDirs if field registry load fails
-		legacyDirs := []string{
-			"backlog", "goals", "milestones", "workstreams", "priority_plans",
-			objects.KindCriteria, "requirements", "components", "accounts", "decisions",
-			"audit", "change_journal", "metrics", "kind_synonyms", "code_references",
-			"command_metrics", "context_refresh_policies", "corporate_initiatives",
-			"displays", "doc_entries", "extensible_objects", "integrity_manifests",
-			"metadata_packages", "personas", "releases", "resolvers", "risk_blockers",
-			"roles", "rollback_reports", "rules", "scenarios", "scheduler_jobs",
-			"templates", "questions", "technical_debt", "field_registry",
-		}
-		for _, dirName := range legacyDirs {
-			kindDir := datacell.CellCASPrimaryDir(tmpDir, dirName)
-			if err := fileutil.EnsureDir(kindDir); err != nil {
-				t.Fatalf("failed to create legacy kind dir %s: %v", kindDir, err)
-			}
-		}
-	}
+	copyTestEnvironmentSpecs(t, projectRoot, tmpDir)
+	ensureTestEnvironmentKindDirs(t, tmpDir)
 
 	// Always build/link CLI from projectRoot. Scheduler-injected ZQK_TEST_CLI_BINARY can point at a
 	// daemon binary that predates the Local CI workdir checkout (e.g. template --output - semantics).
@@ -291,6 +156,163 @@ func SetupTestEnvironment(t *testing.T) *TestEnvironment {
 		TestRoot:    tmpDir,
 		CLIBinary:   cliBinary,
 		ProjectRoot: projectRoot,
+	}
+}
+
+type testEnvOverride struct {
+	envVar  zqkenv.EnvVar
+	val     string
+	orig    string
+	hadOrig bool
+}
+
+func isolateTestEnvVars(t *testing.T, tmpDir string) {
+	t.Helper()
+	overrides := []testEnvOverride{
+		{envVar: zqkenv.TestRoot(), val: tmpDir},
+		{envVar: zqkenv.RawMockGraph(), val: "false"},
+		{envVar: zqkenv.AdminMockGraph(), val: "false"},
+		{envVar: zqkenv.RawGraphEnabled(), val: "false"},
+		{envVar: zqkenv.AdminGraphEnabled(), val: "false"},
+	}
+	for i := range overrides {
+		orig, had := os.LookupEnv(overrides[i].envVar.Name())
+		overrides[i].orig = orig
+		overrides[i].hadOrig = had
+		if err := overrides[i].envVar.Set(overrides[i].val); err != nil {
+			t.Fatalf("failed to set %s: %v", overrides[i].envVar.Name(), err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, ov := range overrides {
+			if ov.hadOrig {
+				if err := ov.envVar.Set(ov.orig); err != nil {
+					t.Logf("failed to restore %s: %v", ov.envVar.Name(), err)
+				}
+			} else if err := ov.envVar.Unset(); err != nil {
+				t.Logf("failed to unset %s: %v", ov.envVar.Name(), err)
+			}
+		}
+	})
+}
+
+func cleanupTestEnvironmentRoot(t *testing.T, tmpDir string) {
+	t.Helper()
+	cliBinary := zqkenv.TestCLIBinary().Get()
+	if cliBinary == "" {
+		cliBinary = sharedCLIBinary
+	}
+	if cliBinary != "" {
+		stopCmd := execwrap.Command(cliBinary, "scheduler", "stop", "--force")
+		zqkenv.WireExecForIsolatedProject(stopCmd, tmpDir)
+		if err := stopCmd.Run(); err != nil {
+			t.Logf("best-effort scheduler stop during test cleanup: %v", err)
+		}
+	}
+	if err := testkit.RunStandardTeardown(testkit.TempProjectTeardown(tmpDir, nil)); err != nil {
+		t.Logf("testkit storage teardown: %v", err)
+	}
+	if err := fileutil.RemoveAll(tmpDir); err != nil {
+		t.Logf("failed to remove test temp dir %s: %v", tmpDir, err)
+	}
+}
+
+func copyTestEnvironmentSpecs(t *testing.T, projectRoot, tmpDir string) {
+	t.Helper()
+	requiredDirs := []struct {
+		rel   string
+		label string
+	}{
+		{rel: paths.ProcessInternalObjectSpecsDir, label: "specs"},
+		{rel: paths.ProcessInternalConfigsDir, label: "config"},
+		{rel: paths.ProcessInternalLifecyclesDir, label: "lifecycle"},
+	}
+	for _, dir := range requiredDirs {
+		targetDir := filepath.Join(tmpDir, dir.rel)
+		if err := fileutil.EnsureDir(targetDir); err != nil {
+			t.Fatalf("failed to create %s dir: %v", dir.label, err)
+		}
+		if err := copySpecFiles(filepath.Join(projectRoot, dir.rel), targetDir); err != nil {
+			t.Fatalf("failed to copy %s files: %v", dir.label, err)
+		}
+	}
+
+	specsDir := filepath.Join(tmpDir, paths.ProcessInternalObjectSpecsDir)
+	lifecyclesDir := filepath.Join(tmpDir, paths.ProcessInternalLifecyclesDir)
+	copyOptionalSpecDir(t, filepath.Join(projectRoot, paths.ProjectDataDir, "specs", "lifecycles"), lifecyclesDir)
+
+	packsDir := filepath.Join(projectRoot, "packs")
+	if packEntries, err := fileutil.ReadDir(packsDir); err == nil {
+		for _, pe := range packEntries {
+			if pe.IsDir() {
+				copyOptionalSpecDir(t, filepath.Join(packsDir, pe.Name(), "lifecycles"), lifecyclesDir)
+				copyOptionalSpecDir(t, filepath.Join(packsDir, pe.Name(), "specs"), specsDir)
+			}
+		}
+	}
+
+	sourceCLISpecs := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
+	targetCLISpecs := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CLISpecsDir)
+	if err := copyCliSpecsTree(sourceCLISpecs, targetCLISpecs); err != nil {
+		t.Fatalf("failed to copy CLI specs tree: %v", err)
+	}
+
+	sourceProcessInternalDir := filepath.Join(projectRoot, paths.ProcessInternalDir)
+	targetProcessInternalDir := filepath.Join(tmpDir, paths.ProcessInternalDir)
+	copyOptionalSpecDir(t, sourceProcessInternalDir, targetProcessInternalDir)
+
+	sourceSpecIndex := filepath.Join(sourceProcessInternalDir, "spec_index.json")
+	targetSpecIndex := filepath.Join(targetProcessInternalDir, "spec_index.json")
+	if data, err := fileutil.ReadFile(sourceSpecIndex); err == nil {
+		if ensureErr := fileutil.EnsureDir(targetProcessInternalDir); ensureErr != nil {
+			t.Logf("failed to ensure process internal dir: %v", ensureErr)
+		} else if writeErr := fileutil.WriteStandardFile(targetSpecIndex, data); writeErr != nil {
+			t.Logf("failed to write spec_index.json: %v", writeErr)
+		}
+	}
+}
+
+func copyOptionalSpecDir(t *testing.T, sourceDir, targetDir string) {
+	t.Helper()
+	if err := copySpecFiles(sourceDir, targetDir); err != nil {
+		t.Logf("optional spec copy from %s failed: %v", sourceDir, err)
+	}
+}
+
+func ensureTestEnvironmentKindDirs(t *testing.T, tmpDir string) {
+	t.Helper()
+	fieldRegistry := objects.GetGlobalFieldRegistry()
+	if err := fieldRegistry.LoadFields(); err != nil {
+		t.Logf("best-effort field registry load: %v", err)
+	}
+	if kinds, err := fieldRegistry.GetAllKinds(); err == nil {
+		for _, kind := range kinds {
+			dirName := objects.GetDirectoryFromKind(kind)
+			if dirName != "" {
+				kindDir := datacell.CellCASPrimaryDir(tmpDir, dirName)
+				if err := fileutil.EnsureDir(kindDir); err != nil {
+					t.Fatalf("failed to create kind dir %s for kind %s: %v", kindDir, kind, err)
+				}
+			}
+		}
+		return
+	}
+
+	legacyDirs := []string{
+		"backlog", "goals", "milestones", "workstreams", "priority_plans",
+		objects.KindCriteria, "requirements", "components", "accounts", "decisions",
+		"audit", "change_journal", "metrics", "kind_synonyms", "code_references",
+		"command_metrics", "context_refresh_policies", "corporate_initiatives",
+		"displays", "doc_entries", "extensible_objects", "integrity_manifests",
+		"metadata_packages", "personas", "releases", "resolvers", "risk_blockers",
+		"roles", "rollback_reports", "rules", "scenarios", "scheduler_jobs",
+		"templates", "questions", "technical_debt", "field_registry",
+	}
+	for _, dirName := range legacyDirs {
+		kindDir := datacell.CellCASPrimaryDir(tmpDir, dirName)
+		if err := fileutil.EnsureDir(kindDir); err != nil {
+			t.Fatalf("failed to create legacy kind dir %s: %v", kindDir, err)
+		}
 	}
 }
 
@@ -419,11 +441,13 @@ func copyCliSpecsTree(srcRoot, dstRoot string) error {
 		if d.Type()&fs.ModeSymlink != 0 {
 			target, readlinkErr := os.Readlink(path)
 			if readlinkErr == nil {
-				_ = fileutil.Remove(out)
+				if rmErr := fileutil.Remove(out); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+					return rmErr
+				}
 				if err := fileutil.EnsureDir(filepath.Dir(out)); err != nil {
 					return err
 				}
-				return os.Symlink(target, out) //nolint:gosec
+				return os.Symlink(target, out) //nolint:gosec // G122: test fixture copy helper preserving symlinks inside isolated temp directory
 			}
 			info, statErr := fileutil.Stat(path)
 			if statErr == nil && info.IsDir() {

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // Standard probe targets for local LLM engines.
@@ -64,13 +66,17 @@ func (h *LocalEngineHarvester) Discover(ctx context.Context) ([]EndpointProfile,
 		latency := time.Since(start).Milliseconds()
 
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			continue
 		}
 
 		const maxDiscoveryResponseBytes = 4 << 20 // 4 MiB
 		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryResponseBytes))
-		resp.Body.Close()
+		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
 		if err != nil {
 			continue
 		}

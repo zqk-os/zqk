@@ -46,24 +46,12 @@ func getSeqFileMutex(path string) *sync.Mutex {
 // current from existing data. Returns IDs in the form prefix-N (e.g. AUD-1, AUD-2) with optional
 // zero-padding when minDigits > 0. startAt is the minimum first sequence (e.g. 1).
 func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, seedMax func() (int, error)) ([]string, error) {
-	dir = strings.TrimSpace(dir)
-	if dir == emptyValue {
-		return nil, errfmt.Errorf(ConstSequenceFileDirIsEmpty)
-	}
 	if count <= 0 {
 		count = 1
 	}
-	// Safe filename: reject traversal or path separators in prefix, then strip dashes.
-	if strings.Contains(prefix, "..") || strings.ContainsAny(prefix, "/\\\x00") {
-		return nil, errfmt.Errorf("invalid sequence prefix: must not contain path separators or traversal segments")
-	}
-	safePrefix := strings.ReplaceAll(strings.TrimSpace(prefix), "-", "")
-	if safePrefix == emptyValue {
-		safePrefix = "seq"
-	}
-	seqPath, err := safepath.JoinUnderRoot(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	seqPath, err := resolveSequenceFilePath(dir, prefix)
 	if err != nil {
-		return nil, errfmt.Newf(ConstOpenSequenceFile).Wrap(err)
+		return nil, err
 	}
 	procMu := getSeqFileMutex(seqPath)
 	procMu.Lock()
@@ -73,54 +61,20 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	if err != nil {
 		return nil, errfmt.Newf(ConstOpenSequenceFile).Wrap(err)
 	}
-	defer file.Close()
+	defer func() {
+		logging.LogSwallowedError(file.Close())
+	}()
 
-	deadline := time.Now().Add(5 * time.Second)
-	backoff := 5 * time.Millisecond
-	for {
-		flockErr := syscallutil.FileFlock(file, syscallutil.LockEx|syscallutil.LockNB)
-		if flockErr == nil {
-			break
-		}
-		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
-			return nil, errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
-		}
-		if time.Now().After(deadline) {
-			return nil, errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
-		}
-		time.Sleep(backoff)
-		if backoff < 100*time.Millisecond {
-			backoff *= 2
-		}
+	if err := acquireSequenceFlock(file); err != nil {
+		return nil, err
 	}
 	defer func() {
 		logging.LogSwallowedError(syscallutil.FileFlock(file, syscallutil.LockUn))
 	}()
 
-	var current int
-	scanner := bufio.NewScanner(file)
-	if scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != emptyValue {
-			var err_swallow_6 error
-			current, err_swallow_6 = strconv.Atoi(line)
-			if err_swallow_6 != nil {
-				logging.LogSwallowedError(err_swallow_6)
-			}
-			if current < 0 {
-				current = 0
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, errfmt.Newf(ConstReadSequenceFile).Wrap(err)
-	}
-
-	if current == 0 && seedMax != nil {
-		seed, err := seedMax()
-		if err == nil && seed >= 0 {
-			current = seed
-		}
+	current, err := readCurrentSequence(file, seedMax)
+	if err != nil {
+		return nil, err
 	}
 
 	nextStart := current + 1
@@ -129,19 +83,99 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	}
 	nextEnd := nextStart + count - 1
 
-	if err := file.Truncate(0); err != nil {
-		return nil, errfmt.Newf(ConstTruncateSequenceFile).Wrap(err)
-	}
-	if _, err := file.Seek(0, 0); err != nil {
-		return nil, errfmt.Newf(ConstSeekSequenceFile).Wrap(err)
-	}
-	if _, err := fmt.Fprintf(file, "%d\n", nextEnd); err != nil {
-		return nil, errfmt.Newf(ConstWriteSequenceFile).Wrap(err)
-	}
-	if err := file.Sync(); err != nil {
-		return nil, errfmt.Newf(ConstSyncSequenceFile).Wrap(err)
+	if err := writeNextSequence(file, nextEnd); err != nil {
+		return nil, err
 	}
 
+	return formatSequenceIDs(prefix, minDigits, nextStart, count), nil
+}
+
+func resolveSequenceFilePath(dir, prefix string) (string, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == emptyValue {
+		return "", errfmt.Errorf(ConstSequenceFileDirIsEmpty)
+	}
+	// Safe filename: reject traversal or path separators in prefix, then strip dashes.
+	if strings.Contains(prefix, "..") || strings.ContainsAny(prefix, "/\\\x00") {
+		return "", errfmt.Errorf("invalid sequence prefix: must not contain path separators or traversal segments")
+	}
+	safePrefix := strings.ReplaceAll(strings.TrimSpace(prefix), "-", "")
+	if safePrefix == emptyValue {
+		safePrefix = "seq"
+	}
+	seqPath, err := safepath.JoinUnderRoot(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	if err != nil {
+		return "", errfmt.Newf(ConstOpenSequenceFile).Wrap(err)
+	}
+	return seqPath, nil
+}
+
+func acquireSequenceFlock(file *fileutil.File) error {
+	deadline := time.Now().Add(5 * time.Second)
+	backoff := 5 * time.Millisecond
+	for {
+		flockErr := syscallutil.FileFlock(file, syscallutil.LockEx|syscallutil.LockNB)
+		if flockErr == nil {
+			return nil
+		}
+		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
+			return errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
+		}
+		if time.Now().After(deadline) {
+			return errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
+		}
+		time.Sleep(backoff)
+		if backoff < 100*time.Millisecond {
+			backoff *= 2
+		}
+	}
+}
+
+func readCurrentSequence(file *fileutil.File, seedMax func() (int, error)) (int, error) {
+	var current int
+	scanner := bufio.NewScanner(file)
+	if scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line != emptyValue {
+			parsed, parseErr := strconv.Atoi(line)
+			if parseErr != nil {
+				logging.LogSwallowedError(parseErr)
+			}
+			if parsed > 0 {
+				current = parsed
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, errfmt.Newf(ConstReadSequenceFile).Wrap(err)
+	}
+
+	if current == 0 && seedMax != nil {
+		seed, err := seedMax()
+		if err == nil && seed >= 0 {
+			current = seed
+		}
+	}
+	return current, nil
+}
+
+func writeNextSequence(file *fileutil.File, nextEnd int) error {
+	if err := file.Truncate(0); err != nil {
+		return errfmt.Newf(ConstTruncateSequenceFile).Wrap(err)
+	}
+	if _, err := file.Seek(0, 0); err != nil {
+		return errfmt.Newf(ConstSeekSequenceFile).Wrap(err)
+	}
+	if _, err := fmt.Fprintf(file, "%d\n", nextEnd); err != nil {
+		return errfmt.Newf(ConstWriteSequenceFile).Wrap(err)
+	}
+	if err := file.Sync(); err != nil {
+		return errfmt.Newf(ConstSyncSequenceFile).Wrap(err)
+	}
+	return nil
+}
+
+func formatSequenceIDs(prefix string, minDigits, nextStart, count int) []string {
 	prefixWithDash := prefix
 	if prefixWithDash != emptyValue && prefixWithDash[len(prefixWithDash)-1] != '-' {
 		prefixWithDash += "-"
@@ -156,5 +190,5 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 		id := fmt.Sprintf(formatStr, prefixWithDash, seq)
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids
 }

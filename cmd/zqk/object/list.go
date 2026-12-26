@@ -31,11 +31,11 @@ func NewListCmd() *cobra.Command {
 	cmd.ValidArgsFunction = kindCompletion
 
 	// Field-aware flag completions (kind-specific when a kind is present).
-	_ = cmd.RegisterFlagCompletionFunc("group-by", completeGroupBy)
-	_ = cmd.RegisterFlagCompletionFunc("sort-by", completeSortBy)
-	_ = cmd.RegisterFlagCompletionFunc("filter", completeFilterField)
-	_ = cmd.RegisterFlagCompletionFunc("fields", completeListProjectFields)
-	_ = cmd.RegisterFlagCompletionFunc("kind", kindCompletion)
+	wave2RegisterFlagCompletion(cmd, "group-by", completeGroupBy)
+	wave2RegisterFlagCompletion(cmd, "sort-by", completeSortBy)
+	wave2RegisterFlagCompletion(cmd, "filter", completeFilterField)
+	wave2RegisterFlagCompletion(cmd, "fields", completeListProjectFields)
+	wave2RegisterFlagCompletion(cmd, "kind", kindCompletion)
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidatePositional0Opt
@@ -173,7 +173,7 @@ func runListAllKinds(cmd *cobra.Command, proc *cli.Processor) error {
 }
 
 // handleListAllKindsWithFieldGrouping handles listing all kinds grouped by a specific field
-func handleListAllKindsWithFieldGrouping(cmd *cobra.Command, proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *storage.StorageContext, nsScope NamespaceQueryScope) error {
+func handleListAllKindsWithFieldGrouping(cmd *cobra.Command, proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *wave2StorageContext, nsScope NamespaceQueryScope) error {
 	elevated := ElevatedInternalRequested(cmd)
 	// Collect all objects from all kinds
 	allObjects := collectObjectsFromAllKinds(proc, kinds, flags, storageCtx, elevated)
@@ -195,7 +195,7 @@ func handleListAllKindsWithFieldGrouping(cmd *cobra.Command, proc *cli.Processor
 }
 
 // handleListAllKindsByKind handles listing all kinds grouped by kind
-func handleListAllKindsByKind(cmd *cobra.Command, proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *storage.StorageContext, nsScope NamespaceQueryScope) error {
+func handleListAllKindsByKind(cmd *cobra.Command, proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *wave2StorageContext, nsScope NamespaceQueryScope) error {
 	elevated := ElevatedInternalRequested(cmd)
 	allGroups, totalCount := collectObjectsGroupedByKind(proc, kinds, flags, storageCtx, elevated)
 
@@ -229,8 +229,6 @@ func handleListAllKindsByKind(cmd *cobra.Command, proc *cli.Processor, kinds []s
 
 // runListSingleKind handles listing objects of a specific kind
 func runListSingleKind(cmd *cobra.Command, proc *cli.Processor, kind string) error {
-
-	// Parse flags
 	flags, nsScope, err := parseListFlags(cmd, proc)
 	if err != nil {
 		return cli.Guard(cmd).Err(err).Return()
@@ -243,61 +241,18 @@ func runListSingleKind(cmd *cobra.Command, proc *cli.Processor, kind string) err
 		return cli.Guard(cmd).Err(err).Return()
 	}
 
-	profile := proc.Context().Profile
-	if profile == emptyValue {
-		profile = string(pkgctx.ProfileSystem)
-	}
-	emitObjectListDebugViaCoordinator(
-		proc.OperationContext(),
-		proc.ProjectRoot(),
-		proc.Storage(),
-		"list_objects",
-		kind,
-		profile,
-		map[string]any{
-			"filter_count": len(flags.Filters),
-			"sort_by":      flags.SortBy,
-			"sort_asc":     fmt.Sprintf("%v", flags.SortAsc),
-			"offset":       flags.Offset,
-			"limit":        flags.Limit,
-			"group_by":     flags.GroupBy,
-		},
-	)
+	profile := resolveListProfile(proc)
+	emitListSingleKindDebug(proc, kind, profile, flags)
 
-	// Build storage context
-	storageCtx := proc.StorageContext()
-	if flags.GroupBy != emptyValue {
-		storageCtx.EnableGrouping = true
-	}
-	if flags.GroupLimit > 0 {
-		storageCtx.MaxGroupSize = flags.GroupLimit
-	}
-
-	// Build list filter
+	storageCtx := buildSingleKindStorageContext(proc, flags)
 	listFilter := buildListFilter(kind, flags, storageCtx)
 
-	// Optimization: If only counting, use storage.Count directly
-	// This avoids loading all objects into memory, which causes hangs for high-volume streams.
 	if flags.CountOnly {
-		count, err := proc.Storage().Count(proc.OperationContext(), proc.SecurityContext(), listFilter)
-		if err != nil {
-			return cli.Guard(cmd).Err(err).Wrapf("failed to count objects: %w").Return()
-		}
-		enrichHiddenOutsideScope(proc, kind, flags.Filters, count, &nsScope)
-		result := &storage.QueryResult{
-			Objects: []map[string]any{},
-			Meta:    attachNamespaceScopeMeta(map[string]any{"total_count": count}, nsScope),
-		}
-		return cli.EnhanceError(cmd, outputListResults(cmd, proc, result, kind, flags.GroupBy, true, listTableFieldOrder(flags)))
+		return runListSingleKindCountOnly(cmd, proc, kind, flags, listFilter, nsScope)
 	}
 
-	// List objects
 	result, err := proc.Storage().List(proc.OperationContext(), proc.SecurityContext(), storageCtx, listFilter)
 	if err != nil {
-		profile := proc.Context().Profile
-		if profile == emptyValue {
-			profile = string(pkgctx.ProfileSystem)
-		}
 		emitObjectListErrorViaCoordinator(
 			proc.OperationContext(),
 			proc.ProjectRoot(),
@@ -317,7 +272,6 @@ func runListSingleKind(cmd *cobra.Command, proc *cli.Processor, kind string) err
 	}
 	result.Meta = attachNamespaceScopeMeta(result.Meta, nsScope)
 
-	// Reuse profile from error handling above
 	emitObjectListDebugViaCoordinator(
 		proc.OperationContext(),
 		proc.ProjectRoot(),
@@ -331,12 +285,62 @@ func runListSingleKind(cmd *cobra.Command, proc *cli.Processor, kind string) err
 		},
 	)
 
-	// Output results
 	return cli.EnhanceError(cmd, outputListResults(cmd, proc, result, kind, flags.GroupBy, flags.CountOnly, listTableFieldOrder(flags)))
 }
 
+func resolveListProfile(proc *cli.Processor) string {
+	profile := proc.Context().Profile
+	if profile == emptyValue {
+		return string(pkgctx.ProfileSystem)
+	}
+	return profile
+}
+
+func emitListSingleKindDebug(proc *cli.Processor, kind, profile string, flags *ListFlags) {
+	emitObjectListDebugViaCoordinator(
+		proc.OperationContext(),
+		proc.ProjectRoot(),
+		proc.Storage(),
+		"list_objects",
+		kind,
+		profile,
+		map[string]any{
+			"filter_count": len(flags.Filters),
+			"sort_by":      flags.SortBy,
+			"sort_asc":     fmt.Sprintf("%v", flags.SortAsc),
+			"offset":       flags.Offset,
+			"limit":        flags.Limit,
+			"group_by":     flags.GroupBy,
+		},
+	)
+}
+
+func buildSingleKindStorageContext(proc *cli.Processor, flags *ListFlags) *wave2StorageContext {
+	storageCtx := proc.StorageContext()
+	if flags.GroupBy != emptyValue {
+		storageCtx.EnableGrouping = true
+	}
+	if flags.GroupLimit > 0 {
+		storageCtx.MaxGroupSize = flags.GroupLimit
+	}
+	return storageCtx
+}
+
+func runListSingleKindCountOnly(cmd *cobra.Command, proc *cli.Processor, kind string, flags *ListFlags, listFilter storage.ListFilter, nsScope NamespaceQueryScope) error {
+	count, err := proc.Storage().Count(proc.OperationContext(), proc.SecurityContext(), listFilter)
+	if err != nil {
+		return cli.Guard(cmd).Err(err).Wrapf("failed to count objects: %w").Return()
+	}
+	enrichHiddenOutsideScope(proc, kind, flags.Filters, count, &nsScope)
+	result := &storage.QueryResult{
+		Objects: []map[string]any{},
+		Meta:    attachNamespaceScopeMeta(map[string]any{"total_count": count}, nsScope),
+	}
+	return cli.EnhanceError(cmd, outputListResults(cmd, proc, result, kind, flags.GroupBy, true, listTableFieldOrder(flags)))
+}
+
 // collectObjectsFromAllKinds collects objects from all kinds
-func collectObjectsFromAllKinds(proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *storage.StorageContext, elevated bool) []map[string]any {
+func collectObjectsFromAllKinds(proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *wave2StorageContext, elevated bool) []map[string]any {
 	allObjects := make([]map[string]any, 0)
 
 	for _, kind := range kinds {
@@ -440,7 +444,7 @@ func buildGroupedResult(grouped map[string][]map[string]any, allObjects []map[st
 }
 
 // collectObjectsGroupedByKind collects objects from all kinds, grouped by kind
-func collectObjectsGroupedByKind(proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *storage.StorageContext, elevated bool) (groups map[string][]map[string]any, totalCount int) {
+func collectObjectsGroupedByKind(proc *cli.Processor, kinds []string, flags *ListFlags, storageCtx *wave2StorageContext, elevated bool) (groups map[string][]map[string]any, totalCount int) {
 	allGroups := make(map[string][]map[string]any)
 	totalCount = 0
 	effectiveLimit := calculateEffectiveLimitFromContext(flags.Limit, storageCtx)
@@ -579,12 +583,10 @@ func resolveDynamicSynonym(field, value string, cmdCtx context.Context, storageP
 	return value, nil
 }
 
-// resolveCurrentPriorityPlanID finds the current priority plan ID
-//
-//nolint:gocyclo // Function orchestrates priority plan resolution; complexity reduced via helper functions
+// resolveCurrentPriorityPlanID finds the current priority plan ID.
 func resolveCurrentPriorityPlanID(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider) (string, error) {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// First, try to find in_progress plan
 	if planID, err := findInProgressPriorityPlan(cmdCtx, storageProvider, secCtx, storageCtx); err == nil && planID != emptyValue {
@@ -596,7 +598,7 @@ func resolveCurrentPriorityPlanID(cmdCtx context.Context, storageProvider storag
 }
 
 // findInProgressPriorityPlan finds an in_progress priority plan
-func findInProgressPriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext) (string, error) {
+func findInProgressPriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *wave2StorageContext) (string, error) {
 	filter := storage.ListFilter{
 		Kind:    objectKindPriorityPlan,
 		Filters: map[string]any{pplanFieldStatus: objectStatusInProgress},
@@ -621,7 +623,7 @@ func findInProgressPriorityPlan(cmdCtx context.Context, storageProvider storage.
 }
 
 // findActivePriorityPlan finds the best active priority plan
-func findActivePriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext) (string, error) {
+func findActivePriorityPlan(cmdCtx context.Context, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *wave2StorageContext) (string, error) {
 	filter := storage.ListFilter{
 		Kind:    objectKindPriorityPlan,
 		Filters: map[string]any{pplanFieldStatus: objectStatusActive},
@@ -689,13 +691,14 @@ func extractActiveOrder(obj map[string]any) *int {
 
 // comparePriorityPlanOrder compares two PriorityPlanInfo items by active_order (lower first), then plan_date (desc).
 func comparePriorityPlanOrder(a, b PriorityPlanInfo) bool {
-	if a.ActiveOrder != nil && b.ActiveOrder != nil {
+	switch {
+	case a.ActiveOrder != nil && b.ActiveOrder != nil:
 		if *a.ActiveOrder != *b.ActiveOrder {
 			return *a.ActiveOrder < *b.ActiveOrder
 		}
-	} else if a.ActiveOrder != nil {
+	case a.ActiveOrder != nil:
 		return true
-	} else if b.ActiveOrder != nil {
+	case b.ActiveOrder != nil:
 		return false
 	}
 	return a.PlanDate > b.PlanDate

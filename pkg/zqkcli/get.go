@@ -12,10 +12,8 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -81,24 +79,9 @@ func runInternalGet(cmd *cobra.Command, args []string) error {
 	return cli.FormatOutput(cmd, obj)
 }
 
-// getStorageProviderForGet returns the appropriate storage provider (file or graph)
-// This is a local version to avoid import cycles
+// getStorageProviderForGet returns the appropriate storage provider (file or graph).
 func getStorageProviderForGet(projectRoot string) (storage.ObjectStorageProvider, error) {
-	graphManager := mcp.GetGraphConnectionManager()
-	if graphManager.IsEnabled() {
-		// Get connection pool from graph manager
-		ctx := pkgctx.NewSystemContext()
-		pool, err := graphManager.GetPool(ctx)
-		if err != nil {
-			// If graph connection fails, fall back to file storage
-			return storage.NewFileObjectStorage(projectRoot)
-		}
-
-		// Return pool-aware graph storage wrapper
-		return storage.NewPoolAwareGraphStorage(pool, projectRoot), nil
-	}
-	// Use file-based storage
-	return storage.NewFileObjectStorage(projectRoot)
+	return getStorageProvider(projectRoot)
 }
 
 // getLifecycleDefinition retrieves a lifecycle definition by ID
@@ -272,15 +255,7 @@ func getObjectSpec(cmd *cobra.Command, proc *cli.Processor, projectRoot string, 
 		obj[objects.FieldKeyVisibility] = visibility
 	}
 
-	// Check if this is a built-in spec
-	isBuiltIn := strings.Contains(specPath, "/built-in/")
-	if isBuiltIn {
-		obj[objects.FieldKeySourceType] = internalSourceBuiltIn
-	} else if visibility, ok := specDef[objects.FieldKeyVisibility].(string); ok && visibility == internalSourceInternal {
-		obj[objects.FieldKeySourceType] = internalSourceInternal
-	} else {
-		obj[objects.FieldKeySourceType] = internalSourcePublic
-	}
+	obj[objects.FieldKeySourceType] = resolveObjectSpecSourceType(specPath, specDef)
 
 	// Include the full spec definition
 	obj["spec_definition"] = specDef

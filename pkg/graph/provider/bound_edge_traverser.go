@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -186,15 +188,64 @@ func (t *BoundEdgeTraverser) RemoveEdge(fromID, toID, edgeType string) {
 	if t == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	concurrency.DoLocked(&t.mu, func() {
 
-	removeFromRelMap(t.outEdges, fromID, edgeType, func(e *Edge) bool {
-		return e == nil || e.ToID == toID
+		removeFromRelMap(t.outEdges, fromID, edgeType, func(e *Edge) bool {
+			return e == nil || e.ToID == toID
+		})
+		removeFromRelMap(t.inEdges, toID, edgeType, func(e *Edge) bool {
+			return e == nil || e.FromID == fromID
+		})
 	})
-	removeFromRelMap(t.inEdges, toID, edgeType, func(e *Edge) bool {
-		return e == nil || e.FromID == fromID
-	})
+}
+
+func collectDirectionEdges(adj map[string]map[string][]*Edge, startNodeID, rel string) []*Edge {
+	relMap, exists := adj[startNodeID]
+	if !exists {
+		return nil
+	}
+	if rel != "" {
+		return append([]*Edge(nil), relMap[rel]...)
+	}
+	relTypes := make([]string, 0, len(relMap))
+	for relType := range relMap {
+		relTypes = append(relTypes, relType)
+	}
+	slices.Sort(relTypes)
+	var collected []*Edge
+	for _, relType := range relTypes {
+		collected = append(collected, relMap[relType]...)
+	}
+	return collected
+}
+
+func nodeMatchesTraversalFilter(node *Node, nodeFound bool, filter NodeFilter) bool {
+	if len(filter.Labels) > 0 {
+		if !nodeFound {
+			return false
+		}
+		labelMatch := false
+		for _, requiredLabel := range filter.Labels {
+			if slices.Contains(node.Labels, requiredLabel) {
+				labelMatch = true
+				break
+			}
+		}
+		if !labelMatch {
+			return false
+		}
+	}
+	if len(filter.Properties) > 0 {
+		if !nodeFound {
+			return false
+		}
+		for k, v := range filter.Properties {
+			if actualVal, ok := node.Properties[k]; !ok || actualVal != v {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Traverse1Hop executes a bounded 1-hop edge traversal from StartNodeID.
@@ -214,7 +265,6 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 		return nil, errfmt.Errorf("start node ID cannot be empty for 1-hop traversal")
 	}
 
-	// Apply default timeout if context does not have a deadline
 	var cancel context.CancelFunc
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		ctx, cancel = context.WithTimeout(ctx, t.defaultTimeout)
@@ -232,41 +282,11 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 	defer t.mu.RUnlock()
 
 	var candidateEdges []*Edge
-
-	// Collect outgoing edges
 	if query.Direction == DirectionOutgoing || query.Direction == DirectionBoth || query.Direction == "" {
-		if outRelMap, exists := t.outEdges[query.StartNodeID]; exists {
-			if query.Relationship != "" {
-				candidateEdges = append(candidateEdges, outRelMap[query.Relationship]...)
-			} else {
-				relTypes := make([]string, 0, len(outRelMap))
-				for relType := range outRelMap {
-					relTypes = append(relTypes, relType)
-				}
-				slices.Sort(relTypes)
-				for _, relType := range relTypes {
-					candidateEdges = append(candidateEdges, outRelMap[relType]...)
-				}
-			}
-		}
+		candidateEdges = append(candidateEdges, collectDirectionEdges(t.outEdges, query.StartNodeID, query.Relationship)...)
 	}
-
-	// Collect incoming edges
 	if query.Direction == DirectionIncoming || query.Direction == DirectionBoth {
-		if inRelMap, exists := t.inEdges[query.StartNodeID]; exists {
-			if query.Relationship != "" {
-				candidateEdges = append(candidateEdges, inRelMap[query.Relationship]...)
-			} else {
-				relTypes := make([]string, 0, len(inRelMap))
-				for relType := range inRelMap {
-					relTypes = append(relTypes, relType)
-				}
-				slices.Sort(relTypes)
-				for _, relType := range relTypes {
-					candidateEdges = append(candidateEdges, inRelMap[relType]...)
-				}
-			}
-		}
+		candidateEdges = append(candidateEdges, collectDirectionEdges(t.inEdges, query.StartNodeID, query.Relationship)...)
 	}
 
 	matchedNodes := make([]*Node, 0, len(candidateEdges))
@@ -284,44 +304,8 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 		}
 
 		targetNode, nodeFound := t.nodes[targetID]
-
-		// Filter by labels if specified
-		if len(query.Filter.Labels) > 0 {
-			if !nodeFound {
-				continue
-			}
-			labelMatch := false
-			for _, requiredLabel := range query.Filter.Labels {
-				for _, nodeLabel := range targetNode.Labels {
-					if nodeLabel == requiredLabel {
-						labelMatch = true
-						break
-					}
-				}
-				if labelMatch {
-					break
-				}
-			}
-			if !labelMatch {
-				continue
-			}
-		}
-
-		// Filter by node properties if specified
-		if len(query.Filter.Properties) > 0 {
-			if !nodeFound {
-				continue
-			}
-			propMatch := true
-			for k, v := range query.Filter.Properties {
-				if actualVal, ok := targetNode.Properties[k]; !ok || actualVal != v {
-					propMatch = false
-					break
-				}
-			}
-			if !propMatch {
-				continue
-			}
+		if !nodeMatchesTraversalFilter(targetNode, nodeFound, query.Filter) {
+			continue
 		}
 
 		matchedEdges = append(matchedEdges, edge)

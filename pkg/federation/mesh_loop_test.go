@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"os"
 	"sync"
 	"testing"
@@ -19,6 +20,16 @@ type inMemSpine struct {
 	handlers map[string][]infrastructure.Handler
 }
 
+func (s *inMemSpine) handlerCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	total := 0
+	for _, list := range s.handlers {
+		total += len(list)
+	}
+	return total
+}
+
 func (s *inMemSpine) Publish(ctx context.Context, event infrastructure.Event) error {
 	s.mu.RLock()
 	handlers := s.handlers[event.Kind]
@@ -26,9 +37,10 @@ func (s *inMemSpine) Publish(ctx context.Context, event infrastructure.Event) er
 
 	for _, h := range handlers {
 		// Run in goroutine to simulate async nature
-		go func(handler infrastructure.Handler, ev infrastructure.Event) { //nolint:gosec
+		handler, ev := h, event
+		goroutinelabels.NewGoroutine("federation_mesh_loop_test", "deliver in-memory spine event asynchronously").StartSimple(func() {
 			_ = handler(context.Background(), ev)
-		}(h, event)
+		})
 	}
 	return nil
 }
@@ -72,7 +84,7 @@ func TestFederatedMeshLoop(t *testing.T) {
 	// 1. Shared Infrastructure
 	baseSpine := &inMemSpine{}
 	bufferedSpine := infrastructure.NewBufferedSpine(baseSpine, 100)
-	defer bufferedSpine.Close()
+	defer func() { _ = bufferedSpine.Close() }()
 
 	// 2. Kernel-001 (Source)
 	signer1, _ := crypto.GenerateKeypair()
@@ -88,8 +100,18 @@ func TestFederatedMeshLoop(t *testing.T) {
 		t.Fatalf("failed to start engine2: %v", err)
 	}
 
-	// Wait a bit for subscriptions to settle
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for both engines to register spine subscriptions.
+	subTicker := time.NewTicker(5 * time.Millisecond)
+	defer subTicker.Stop()
+	subDeadline := time.NewTimer(2 * time.Second)
+	defer subDeadline.Stop()
+	for baseSpine.handlerCount() < 2 {
+		select {
+		case <-subTicker.C:
+		case <-subDeadline.C:
+			t.Fatalf("timed out waiting for spine subscriptions (got %d)", baseSpine.handlerCount())
+		}
+	}
 
 	// 4. Kernel-001 routes a query
 	query := "How do I optimize cross-kernel graph traversal?"
@@ -123,7 +145,7 @@ func TestFederatedMeshLoop(t *testing.T) {
 		t.Errorf("expected response from kernel-002 (%s), got %s", signer2.PublicKey(), resp.PublicKey)
 	}
 
-	fmt.Fprintf(os.Stdout, "✅ Received valid federated response: %s\n", msg)
+	_, _ = fmt.Fprintf(os.Stdout, "✅ Received valid federated response: %s\n", msg)
 }
 
 func validResponseSignature(resp *QueryResponse) bool {

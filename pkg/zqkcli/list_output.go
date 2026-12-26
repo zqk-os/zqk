@@ -11,6 +11,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -34,17 +35,27 @@ var defaultTableColumnHeaders = []string{"ID", "Title", "Status"}
 
 var defaultTableColumnFallbackWidths = []int{15, 50, 10}
 
-func outputAllInternalTable(cmd *cobra.Command, allResults []map[string]any, kindCounts map[string]int, kindTruncated map[string]bool, builtInOnly, internalOnly, allObjects bool) {
-	var filterDesc string
-	if builtInOnly {
-		filterDesc = internalSourceBuiltIn
-	} else if internalOnly {
-		filterDesc = internalSourceInternal
-	} else if allObjects {
-		filterDesc = "all"
-	} else {
-		filterDesc = internalSourceBuiltIn + " and " + internalSourceInternal
+func internalListFilterDescription(builtInOnly, internalOnly, allObjects bool) string {
+	switch {
+	case builtInOnly:
+		return internalSourceBuiltIn
+	case internalOnly:
+		return internalSourceInternal
+	case allObjects:
+		return "all"
+	default:
+		return internalSourceBuiltIn + " and " + internalSourceInternal
 	}
+}
+
+func writeBestEffortListOutput(cmd *cobra.Command, data []byte) {
+	if err := cli.WriteOutput(cmd, data); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func outputAllInternalTable(cmd *cobra.Command, allResults []map[string]any, kindCounts map[string]int, kindTruncated map[string]bool, builtInOnly, internalOnly, allObjects bool) {
+	filterDesc := internalListFilterDescription(builtInOnly, internalOnly, allObjects)
 
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "All %s objects:\n", filterDesc)
@@ -95,8 +106,7 @@ func outputAllInternalTable(cmd *cobra.Command, allResults []map[string]any, kin
 			fmt.Fprintf(&buf, "%s (%d items, none displayed)\n\n", kind, totalCount)
 		}
 	}
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, buf.Bytes())
+	writeBestEffortListOutput(cmd, buf.Bytes())
 }
 
 func outputList(cmd *cobra.Command, result *storage.QueryResult, format cli.OutputFormat, kind string, idsOnly bool) {
@@ -118,18 +128,10 @@ func outputListIDsOnly(cmd *cobra.Command, result *storage.QueryResult, format c
 
 	if len(result.Groups) > 0 {
 		for _, groupObjs := range result.Groups {
-			for _, obj := range groupObjs {
-				if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
-					ids = append(ids, id)
-				}
-			}
+			ids = objects.AppendNonEmptyObjectIDs(ids, groupObjs)
 		}
 	} else {
-		for _, obj := range result.Objects {
-			if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
-				ids = append(ids, id)
-			}
-		}
+		ids = objects.AppendNonEmptyObjectIDs(ids, result.Objects)
 	}
 
 	sort.Strings(ids)
@@ -152,8 +154,7 @@ func outputListIDsOnly(cmd *cobra.Command, result *storage.QueryResult, format c
 		for _, id := range ids {
 			buf.WriteString(id + "\n")
 		}
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, buf.Bytes())
+		writeBestEffortListOutput(cmd, buf.Bytes())
 	}
 }
 
@@ -252,8 +253,7 @@ func outputListTable(cmd *cobra.Command, result *storage.QueryResult, kind strin
 			buf.WriteString("\n")
 		}
 	}
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, buf.Bytes())
+	writeBestEffortListOutput(cmd, buf.Bytes())
 }
 
 func resolveInternalTableColumns(cmd *cobra.Command, spec *objects.Spec) ([]string, []int, []string) {
@@ -334,10 +334,8 @@ func outputObjectLine(buf *bytes.Buffer, obj map[string]any) {
 	}
 
 	if status != emptyValue {
-		//nolint:gocritic // preferFprint: Using WriteString with fmt.Sprintf to comply with POL-CODE-007
 		fmt.Fprintf(buf, "  %s: %s [%s]%s\n", id, title, status, builtInMarker)
 	} else {
-		//nolint:gocritic // preferFprint: Using WriteString with fmt.Sprintf to comply with POL-CODE-007
 		fmt.Fprintf(buf, "  %s: %s%s\n", id, title, builtInMarker)
 	}
 }

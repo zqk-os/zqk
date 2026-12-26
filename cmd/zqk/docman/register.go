@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -68,9 +68,13 @@ func NewRegisterCmd() *cobra.Command {
 
 func runRegister(cmd *cobra.Command, env *docmanEnv) error {
 
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	updateExisting, _ := cmd.Flags().GetBool("update-existing")
-	format, _ := cmd.Flags().GetString("format")
+	var flags clipkg.FlagBag
+	dryRun := readOptionalBoolFlag(&flags, cmd, "dry-run")
+	updateExisting := readOptionalBoolFlag(&flags, cmd, "update-existing")
+	format := readOptionalStringFlag(&flags, cmd, "format")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	pathFilters, err := cmd.Flags().GetStringArray("path")
 	if err != nil {
 		return errfmt.Newf("failed to get path flag").Wrap(err)
@@ -115,8 +119,9 @@ func runRegister(cmd *cobra.Command, env *docmanEnv) error {
 	if err != nil {
 		if !dryRun && created > 0 {
 			msg := fmt.Sprintf("Created %d doc_entry objects before interruption\nSkipped %d files (already registered)\n", created, skipped)
-			//nolint:errcheck // Output errors are non-critical
-			_ = cli.WriteOutput(cmd, []byte(msg))
+			if writeErr := cli.WriteOutput(cmd, []byte(msg)); writeErr != nil {
+				logging.Fluent(env.logger).Warn("Failed to write partial registration summary").String("error", writeErr.Error()).Log()
+			}
 		}
 		return errfmt.Newf("failed to register documentation (created %d, skipped %d)", created, skipped).Wrap(err)
 	}
@@ -137,31 +142,25 @@ func renderRegisterOutput(cmd *cobra.Command, format string, res RegisterResult,
 		if err != nil {
 			return errfmt.Newf("failed to marshal registration result as json").Wrap(err)
 		}
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, append(raw, '\n'))
-		return nil
+		return cli.WriteOutput(cmd, append(raw, '\n'))
 	case "yaml":
 		raw, err := yaml.Marshal(res)
 		if err != nil {
 			return errfmt.Newf("failed to marshal registration result as yaml").Wrap(err)
 		}
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, raw)
-		return nil
+		return cli.WriteOutput(cmd, raw)
 	}
 
 	var sb strings.Builder
 	if res.Updated > 0 || updateOnly {
-		sb.WriteString(fmt.Sprintf("Updated %d doc_entry objects with missing reference fields (content hashes unchanged; run `%s` to re-seal edited docs)\n", res.Updated, paths.CLIUsage("docman", "verify", "--auto-seal")))
+		fmt.Fprintf(&sb, "Updated %d doc_entry objects with missing reference fields (content hashes unchanged; run `%s` to re-seal edited docs)\n", res.Updated, paths.CLIUsage("docman", "verify", "--auto-seal"))
 	}
 	if !updateOnly {
 		if res.DryRun {
-			sb.WriteString(fmt.Sprintf("Would create %d doc_entry objects\nWould skip %d files (already registered)\n", res.Created, res.Skipped))
+			fmt.Fprintf(&sb, "Would create %d doc_entry objects\nWould skip %d files (already registered)\n", res.Created, res.Skipped)
 		} else {
-			sb.WriteString(fmt.Sprintf("Created %d doc_entry objects\nSkipped %d files (already registered)\n", res.Created, res.Skipped))
+			fmt.Fprintf(&sb, "Created %d doc_entry objects\nSkipped %d files (already registered)\n", res.Created, res.Skipped)
 		}
 	}
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, []byte(sb.String()))
-	return nil
+	return cli.WriteOutput(cmd, []byte(sb.String()))
 }

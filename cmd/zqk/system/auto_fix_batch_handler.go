@@ -2,6 +2,8 @@ package system
 
 import (
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -20,7 +22,7 @@ func handleAutoFixBatching(ctx *cli.Context, cmd *cobra.Command, projectRoot str
 	logger := logging.GetLoggerFromProfile(ctx.Profile)
 
 	// Check if scheduler batching is enabled (default: true for large batches)
-	useScheduler, _ := cmd.Flags().GetBool("auto-fix-scheduler")
+	useScheduler := wave6ReadFlag(cmd.Flags().GetBool, "auto-fix-scheduler")
 	if !useScheduler {
 		// Check if we should use scheduler based on issue count (same predicate as CollectAutoFixableIssues)
 		autoFixableCount := 0
@@ -96,15 +98,19 @@ func handleAutoFixBatching(ctx *cli.Context, cmd *cobra.Command, projectRoot str
 
 	// Inform user: apply the autofixes (scheduler will process; no manual step needed)
 	out := cli.CommandOutputWriter(cmd, nil)
-	_, _ = fmt.Fprintf(out, "\n✅ Apply the autofixes: %d batch(es) submitted (%d issues total).\n", len(batches), len(batchIssues))
-	_, _ = fmt.Fprintf(out, "   Scheduler will process shortly (triggered). No manual step needed.\n")
-	_, _ = fmt.Fprintf(out, "   Job IDs: %s", jobIDs[0])
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n✅ Apply the autofixes: %d batch(es) submitted (%d issues total).\n", len(batches), len(batchIssues))
+	b.WriteString("   Scheduler will process shortly (triggered). No manual step needed.\n")
+	fmt.Fprintf(&b, "   Job IDs: %s", jobIDs[0])
 	if len(jobIDs) > 1 {
-		_, _ = fmt.Fprintf(out, " and %d more", len(jobIDs)-1)
+		fmt.Fprintf(&b, " and %d more", len(jobIDs)-1)
 	}
-	_, _ = fmt.Fprintf(out, "\n")
-	_, _ = fmt.Fprintf(out, "%s", paths.RewriteCanonicalCLIInvocations("   Monitor: zqk scheduler activity\n"))
-	_, _ = fmt.Fprintf(out, "%s", paths.RewriteCanonicalCLIInvocations("   History: zqk scheduler history\n\n"))
+	b.WriteString("\n")
+	b.WriteString(paths.RewriteCanonicalCLIInvocations("   Monitor: zqk scheduler activity\n"))
+	b.WriteString(paths.RewriteCanonicalCLIInvocations("   History: zqk scheduler history\n\n"))
+	if _, writeErr := io.WriteString(out, b.String()); writeErr != nil {
+		logging.Fluent(logger).Debug("Failed to write auto-fix batch summary").WithError(writeErr).Log()
+	}
 
 	return nil
 }

@@ -19,6 +19,9 @@ const (
 	AdversarialResolutionRetract = "retract"
 
 	cefFindingsGateExitCode = 1
+
+	cefFindingsInitialScanBufBytes = 64 * 1024
+	cefFindingsMaxScanLineBytes    = 1024 * 1024
 )
 
 // CEFFinding is the minimal projection of a CEF findings.jsonl row needed for
@@ -131,7 +134,7 @@ func ParseCEFFindingsJSONL(r io.Reader) ([]CEFFinding, error) {
 	var out []CEFFinding
 	scanner := bufio.NewScanner(r)
 	// CEF finding rows can carry citations/evidence; allow larger lines.
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, cefFindingsInitialScanBufBytes), cefFindingsMaxScanLineBytes)
 
 	lineNo := 0
 	for scanner.Scan() {

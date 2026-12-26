@@ -32,7 +32,8 @@ type Event struct {
 
 // CoordinationChannel provides a minimal file-based publish/watch mechanism.
 type CoordinationChannel struct {
-	eventLog string
+	eventLog     string
+	onWatchReady func()
 
 	mu          sync.RWMutex
 	subscribers []chan Event
@@ -76,6 +77,7 @@ func migrateLegacyEventLog(legacyPath, newPath string) error {
 	}
 	if info, err := fileutil.Stat(legacyPath); err != nil {
 		_ = info // Acknowledged
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if info, err := fileutil.Stat(newPath); err == nil {
@@ -160,6 +162,7 @@ func (cc *CoordinationChannel) buildWatchEventsPipeline(logger logging.Logger) *
 
 			var ev Event
 			if err := json.Unmarshal(line, &ev); err != nil {
+				logging.LogSwallowedError(err)
 				return nil, nil
 			}
 			return ev, nil
@@ -235,8 +238,16 @@ func (cc *CoordinationChannel) WatchEvents(ctx context.Context) error {
 			fsEvents = watcher.Events
 			fsErrs = watcher.Errors
 		} else {
-			_ = watcher.Close()
+			if closeErr := watcher.Close(); closeErr != nil {
+				SLog(logger).Debug("Failed to close fsnotify watcher after add error").WithError(closeErr).Log()
+			}
 		}
+	}
+	cc.mu.RLock()
+	onReady := cc.onWatchReady
+	cc.mu.RUnlock()
+	if onReady != nil {
+		onReady()
 	}
 
 	reader := bufio.NewReader(f)

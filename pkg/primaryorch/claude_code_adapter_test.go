@@ -136,20 +136,49 @@ func TestClaudeCodeAdapter_DefaultAgentFeedMode(t *testing.T) {
 	}
 }
 
+type recordedClaudeCall struct {
+	root string
+	bin  string
+	args []string
+}
+
+func newRecordingClaudeAdapter(output string) (*recordedClaudeCall, ClaudeCodeAdapter) {
+	rec := &recordedClaudeCall{}
+	return rec, ClaudeCodeAdapter{
+		Runner: func(_ context.Context, projectRoot, binary string, args []string) ([]byte, error) {
+			rec.root = projectRoot
+			rec.bin = binary
+			rec.args = append([]string(nil), args...)
+			return []byte(output), nil
+		},
+	}
+}
+
+func assertClaudeWakeRejectedWithoutRunner(t *testing.T, root string, b Binding, wantErrSubstr string) {
+	t.Helper()
+	runnerCalled := false
+	adapter := ClaudeCodeAdapter{
+		Runner: func(_ context.Context, _, _ string, _ []string) ([]byte, error) {
+			runnerCalled = true
+			return nil, nil
+		},
+	}
+	_, err := adapter.Wake(context.Background(), root, b, WakeRequest{Message: "wake"})
+	if err == nil {
+		t.Fatalf("expected error containing %q, got nil", wantErrSubstr)
+	}
+	if !strings.Contains(err.Error(), wantErrSubstr) {
+		t.Errorf("error = %q, want to mention %q", err.Error(), wantErrSubstr)
+	}
+	if runnerCalled {
+		t.Errorf("runner MUST NOT be invoked when wake fails closed (%s)", wantErrSubstr)
+	}
+}
+
 func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-
-	var gotRoot, gotBin string
-	var gotArgs []string
-	adapter := ClaudeCodeAdapter{
-		Runner: func(_ context.Context, projectRoot, binary string, args []string) ([]byte, error) {
-			gotRoot = projectRoot
-			gotBin = binary
-			gotArgs = append([]string(nil), args...)
-			return []byte("ok"), nil
-		},
-	}
+	rec, adapter := newRecordingClaudeAdapter("ok")
 
 	b := Binding{
 		AgentID:      "claude-tpm-01",
@@ -166,14 +195,8 @@ func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 	}
 
 	wantArgs := []string{"-p", "--permission-mode", "plan", "--resume", "sess-xyz-789", "check blocked BLIs"}
-	if gotRoot != root {
-		t.Errorf("projectRoot = %q, want %q", gotRoot, root)
-	}
-	if gotBin != "/custom/claude" {
-		t.Errorf("binary = %q, want %q", gotBin, "/custom/claude")
-	}
-	if !reflect.DeepEqual(gotArgs, wantArgs) {
-		t.Errorf("args = %#v, want %#v", gotArgs, wantArgs)
+	if rec.root != root || rec.bin != "/custom/claude" || !reflect.DeepEqual(rec.args, wantArgs) {
+		t.Errorf("recorded call = (%q, %q, %#v), want (%q, %q, %#v)", rec.root, rec.bin, rec.args, root, "/custom/claude", wantArgs)
 	}
 	if res.AgentID != "claude-tpm-01" || res.Adapter != AdapterClaudeCode {
 		t.Errorf("unexpected result metadata: %+v", res)
@@ -189,17 +212,7 @@ func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 func TestClaudeCodeAdapter_HeadlessWithoutSessionID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-
-	var gotRoot, gotBin string
-	var gotArgs []string
-	adapter := ClaudeCodeAdapter{
-		Runner: func(_ context.Context, projectRoot, binary string, args []string) ([]byte, error) {
-			gotRoot = projectRoot
-			gotBin = binary
-			gotArgs = append([]string(nil), args...)
-			return []byte("continued"), nil
-		},
-	}
+	rec, adapter := newRecordingClaudeAdapter("continued")
 
 	b := Binding{
 		AgentID:      "claude-tpm-01",
@@ -214,14 +227,8 @@ func TestClaudeCodeAdapter_HeadlessWithoutSessionID(t *testing.T) {
 	}
 
 	wantArgs := []string{"--continue", "-p", "--permission-mode", "plan", "continue autonomous loop"}
-	if gotRoot != root {
-		t.Errorf("projectRoot = %q, want %q", gotRoot, root)
-	}
-	if gotBin != DefaultClaudeBinary {
-		t.Errorf("binary = %q, want %q", gotBin, DefaultClaudeBinary)
-	}
-	if !reflect.DeepEqual(gotArgs, wantArgs) {
-		t.Errorf("args = %#v, want %#v", gotArgs, wantArgs)
+	if rec.root != root || rec.bin != DefaultClaudeBinary || !reflect.DeepEqual(rec.args, wantArgs) {
+		t.Errorf("recorded call = (%q, %q, %#v), want (%q, %q, %#v)", rec.root, rec.bin, rec.args, root, DefaultClaudeBinary, wantArgs)
 	}
 	if res.DeliveredTo != claudeDeliveredContinueTarget {
 		t.Errorf("DeliveredTo = %q, want %q", res.DeliveredTo, claudeDeliveredContinueTarget)
@@ -233,30 +240,11 @@ func TestClaudeCodeAdapter_HeadlessWithoutSessionID(t *testing.T) {
 
 func TestClaudeCodeAdapter_InvalidDispatchModeFailsClosed(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-
-	runnerCalled := false
-	adapter := ClaudeCodeAdapter{
-		Runner: func(_ context.Context, _, _ string, _ []string) ([]byte, error) {
-			runnerCalled = true
-			return nil, nil
-		},
-	}
-
-	_, err := adapter.Wake(context.Background(), root, Binding{
+	assertClaudeWakeRejectedWithoutRunner(t, t.TempDir(), Binding{
 		AgentID:      "claude-tpm-01",
 		Adapter:      AdapterClaudeCode,
 		DispatchMode: "telepathy",
-	}, WakeRequest{Message: "wake"})
-	if err == nil {
-		t.Fatal("expected error for invalid dispatch_mode, got nil")
-	}
-	if !strings.Contains(err.Error(), "invalid dispatch_mode") {
-		t.Errorf("error = %q, want to mention invalid dispatch_mode", err.Error())
-	}
-	if runnerCalled {
-		t.Error("runner should not be invoked for invalid dispatch_mode")
-	}
+	}, "invalid dispatch_mode")
 }
 
 func TestClaudeCodeAdapter_HeadlessRunnerErrorPropagates(t *testing.T) {
@@ -388,30 +376,13 @@ func TestClaudeCodeAdapter_RefusesPermissionBypassFailClosed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runnerCalled := false
-			adapter := ClaudeCodeAdapter{
-				Runner: func(_ context.Context, _, _ string, _ []string) ([]byte, error) {
-					runnerCalled = true
-					return nil, nil
-				},
-			}
-
-			_, err := adapter.Wake(context.Background(), root, Binding{
+			assertClaudeWakeRejectedWithoutRunner(t, root, Binding{
 				AgentID:        "claude-tpm-01",
 				Adapter:        AdapterClaudeCode,
 				DispatchMode:   ClaudeDispatchModeHeadless,
 				PermissionMode: tc.permissionMode,
 				AllowedTools:   tc.allowedTools,
-			}, WakeRequest{Message: "wake"})
-			if err == nil {
-				t.Fatalf("expected fail-closed error for %s, got nil", tc.name)
-			}
-			if !strings.Contains(err.Error(), "fail-closed") {
-				t.Errorf("error = %q, want to mention fail-closed", err.Error())
-			}
-			if runnerCalled {
-				t.Error("runner MUST NOT be invoked when permission bypass is attempted")
-			}
+			}, "fail-closed")
 		})
 	}
 }

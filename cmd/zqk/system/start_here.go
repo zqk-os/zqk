@@ -8,11 +8,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // NewStartHereCmd creates the start-here command for onboarding.
 func NewStartHereCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewStartHereCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewSystemStartHereCommandBuilder()
 	cli.RequireSession(cmd, false)
 	cli.RequireStorage(cmd, false)
 	cli.BindAsyncProgress(cmd, runStartHere)
@@ -25,7 +26,9 @@ func runStartHere(cmd *cobra.Command, _ []string) error {
 	exe := brand.ExecutableName()
 
 	write := func(format string, args ...any) {
-		_, _ = fmt.Fprintf(out, format+"\n", args...)
+		if _, err := fmt.Fprintf(out, format+"\n", args...); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 
 	write("%s", green(fmt.Sprintf("=== %s Community Edition Onboarding ===", brand.ProductName())))

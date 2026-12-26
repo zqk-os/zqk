@@ -18,6 +18,7 @@ import (
 
 	pkgbroker "github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/broker/container"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -79,7 +80,7 @@ func executeServeCmd(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		trustedKeyPaths, err := cmd.Flags().GetStringArray("trusted-key")
+		trustedKeyPaths, err := clipkg.GetStringList(cmd, "trusted-key")
 		if err != nil {
 			return err
 		}

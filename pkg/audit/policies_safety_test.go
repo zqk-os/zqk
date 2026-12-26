@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 type noopPolicy struct{}
 
 func (noopPolicy) Name() string                                      { return "noop" }
@@ -27,7 +30,7 @@ func TestPolicyEngineConcurrencyAndNilGuards(t *testing.T) {
 
 	engine := NewPolicyEngine()
 	engine.RegisterPolicy(nil)
-	if err := engine.Validate(nil, AuditRecord{ID: "r2"}); err != nil {
+	if err := engine.Validate(nilContext, AuditRecord{ID: "r2"}); err != nil {
 		t.Fatalf("Validate with nil policy and nil ctx error: %v", err)
 	}
 
@@ -42,7 +45,9 @@ func TestPolicyEngineConcurrencyAndNilGuards(t *testing.T) {
 		goroutinelabels.NewGoroutine("test_policy_validate", "concurrent policy validation").
 			WithWaitGroup(&wg).
 			StartSimple(func() {
-				_ = engine.Validate(context.Background(), AuditRecord{ID: "r3"})
+				if err := engine.Validate(context.Background(), AuditRecord{ID: "r3"}); err != nil {
+					t.Errorf("concurrent Validate failed: %v", err)
+				}
 			})
 	}
 	wg.Wait()

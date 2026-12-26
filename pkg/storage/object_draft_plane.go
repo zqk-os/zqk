@@ -75,8 +75,9 @@ func InventoryObjectDraftPlane(projectRoot string) ObjectDraftPlaneInventory {
 		}
 		inv.ByKind[kind] = len(ids)
 		inv.Total += len(ids)
+		casStore := openCASForDraftKind(projectRoot, kind)
 		for _, id := range ids {
-			if casBackedObjectID(projectRoot, kind, id) {
+			if casStoreHasLiveObject(casStore, id) {
 				inv.DualPlaneIDs = append(inv.DualPlaneIDs, id)
 			}
 		}
@@ -584,9 +585,9 @@ func (f *FileObjectStorage) deleteObjectDraftPlane(kind, id string) error {
 	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
 		return errfmt.Newf("object draft plane: delete %s", id).Wrap(err)
 	}
-	// Best-effort prune empty shard / kind dirs (ignore errors).
+	// Best-effort prune empty shard / kind dirs.
 	shardDir := filepath.Dir(path)
-	_ = fileutil.Remove(shardDir)
-	_ = fileutil.Remove(filepath.Dir(shardDir))
+	wave5PruneEmptyDir(shardDir)
+	wave5PruneEmptyDir(filepath.Dir(shardDir))
 	return nil
 }

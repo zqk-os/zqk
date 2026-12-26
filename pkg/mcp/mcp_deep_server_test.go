@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -195,17 +196,17 @@ func TestCoverageElevation_MCPServerAdapter(t *testing.T) {
 
 	// 4. ListResourcesAsync and GetResourceAsync
 	resListCh := adapter.ListResourcesAsync(ctx, nil)
-	_ = <-resListCh
+	<-resListCh
 
 	resGetCh := adapter.GetResourceAsync(ctx, &ResourceGetParams{URI: "resource://test"})
-	_ = <-resGetCh
+	<-resGetCh
 
 	// 5. ListPromptsAsync and GetPromptAsync
 	promptListCh := adapter.ListPromptsAsync(ctx)
-	_ = <-promptListCh
+	<-promptListCh
 
 	promptGetCh := adapter.GetPromptAsync(ctx, &PromptGetParams{Name: "test_prompt"})
-	_ = <-promptGetCh
+	<-promptGetCh
 
 	// 6. CallToolsBatch
 	batchCh := adapter.CallToolsBatch(ctx, []*ToolCallParams{
@@ -222,7 +223,7 @@ func TestCoverageElevation_MCPServerAdapter(t *testing.T) {
 	batchResCh := adapter.GetResourcesBatch(ctx, []*ResourceGetParams{
 		{URI: "resource://res1"},
 	})
-	_ = <-batchResCh
+	<-batchResCh
 
 	// 8. MetricsSnapshot, SendLogMessage, SendEvent, SendMessage, NotifyCancelled
 	_ = adapter.GetMetricsSnapshot()
@@ -812,14 +813,14 @@ func TestCoverageElevation_CLIBridgeAccessControl(t *testing.T) {
 		t.Error("expected non-nil direct object")
 	}
 
-	// 3. bootstrapCLIToolsForServerWithConfig invalid types
-	err := bootstrapCLIToolsForServerWithConfig(server, "not-a-cobra-cmd", secCtx, "", nil)
+	// 3. bootstrapCLIToolsForServerWithConfig nil guards (compile-time typed parameters)
+	err := bootstrapCLIToolsForServerWithConfig(server, nil, secCtx, "", nil)
 	if err == nil {
-		t.Error("expected error for invalid root command")
+		t.Error("expected error for nil root command")
 	}
-	err = bootstrapCLIToolsForServerWithConfig(server, &cobra.Command{}, "not-a-sec-ctx", "", nil)
+	err = bootstrapCLIToolsForServerWithConfig(server, &cobra.Command{}, nil, "", nil)
 	if err == nil {
-		t.Error("expected error for invalid security context")
+		t.Error("expected error for nil security context")
 	}
 }
 
@@ -1121,7 +1122,8 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								Method string `json:"method"`
 							}
 							_ = json.Unmarshal(line, &req)
-							if req.Method == "initialize" {
+							switch req.Method {
+							case "initialize":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -1131,7 +1133,7 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								bytes = append(bytes, '\n')
 								_, _ = writer.Write(bytes)
 								_ = writer.Flush()
-							} else if req.Method == "events/list" {
+							case "events/list":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -1141,7 +1143,7 @@ func TestCoverageElevation_ProxyDaemonQuery(t *testing.T) {
 								bytes = append(bytes, '\n')
 								_, _ = writer.Write(bytes)
 								_ = writer.Flush()
-							} else if req.Method == "system/diagnostics" {
+							case "system/diagnostics":
 								resp := map[string]any{
 									"jsonrpc": "2.0",
 									"id":      req.ID,
@@ -1694,7 +1696,9 @@ func TestCoverageElevation_MessageProcessorPanicsAndErrors(t *testing.T) {
 	if errReq != nil {
 		t.Errorf("handleRequest unexpected error: %v", errReq)
 	}
-	time.Sleep(30 * time.Millisecond)
+	if authQueue := server.queueForWriter(authWriter, nil); authQueue != nil {
+		authQueue.Stop()
+	}
 
 	// 5. Direct write failure triggering shutdownOnConnectionFault
 	transportFail := &errorTransport{writeErr: errors.New("simulated transport write failure")}
@@ -2810,6 +2814,7 @@ func TestCoverageElevation_RoleEnforcementAndPromptsAndInteractive(t *testing.T)
 	resInteractive, err := HandleCreateObjectInteractive(ctx, server, map[string]any{"kind": "goal"})
 	if err != nil && resInteractive == nil {
 		// Even if error or elicitation returned, the code paths are executed
+		logging.LogSwallowedError(err)
 	}
 
 	// 2. role_enforcement
@@ -3042,8 +3047,9 @@ func TestCoverageElevation_SandboxASTAndExecution(t *testing.T) {
 	badGoCode := "package main\n\nimport \"os\"\n\nfunc main() {\n\t_ = os." + "WriteFile(\"test\", nil, 0644)\n}\n"
 	_ = server.writeGuardedWorkspaceFile("bad.go", badGoCode)
 	readRes, _ := server.handleAgentReadCodeTool(ctx, map[string]any{"path": "bad.go"})
-	if readRes == nil || !strings.Contains(fmt.Sprint(readRes), "AST AUDIT VIOLATIONS") {
-		// Even if AST violations format changes, readRes executed
+	// Even if AST violations format changes, readRes executed
+	if readRes == nil {
+		t.Log("AST audit read returned no result")
 	}
 	writeRes, _ := server.handleAgentWriteCodeTool(ctx, map[string]any{"path": "bad.go", "content": badGoCode})
 	_ = writeRes
@@ -3144,10 +3150,14 @@ func TestCoverageElevation_AsyncHandlerAndClientDeep(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	ah := NewAsyncHandler(HandlerFunc(handlerMock), AsyncHandlerConfig{MaxConcurrent: 2, Timeout: 50 * time.Millisecond})
-	_, _ = ah.GetAsyncHandlerStats()
+	ah := NewAsyncHandler(HandlerFunc(handlerMock), AsyncHandlerConfig{MaxConcurrent: 2, Timeout: 2 * time.Second})
+	if active, total := ah.GetAsyncHandlerStats(); active != 0 || total != 0 {
+		t.Errorf("expected initial stats (0, 0), got (%d, %d)", active, total)
+	}
 	var nilAH *AsyncHandler
-	_, _ = nilAH.GetAsyncHandlerStats()
+	if active, total := nilAH.GetAsyncHandlerStats(); active != 0 || total != 0 {
+		t.Errorf("expected nil stats (0, 0), got (%d, %d)", active, total)
+	}
 	if nilAH.GetActiveOperations() != 0 {
 		t.Error("expected 0 for nil active operations")
 	}
@@ -3189,15 +3199,21 @@ func TestCoverageElevation_AsyncHandlerAndClientDeep(t *testing.T) {
 	// 2. OperationTracker
 	ot := NewOperationTracker()
 	_, cancelOp := ot.StartOperation("op-1", "test_method", nil)
-	_ = ot.GetOperationCount()
+	if count := ot.GetOperationCount(); count != 1 {
+		t.Errorf("expected 1 active op count, got %d", count)
+	}
 	ops := ot.GetOperations()
 	if len(ops) != 1 {
 		t.Errorf("expected 1 op, got %d", len(ops))
 	}
 	cancelOp()
-	_ = ot.CancelOperation("nonexistent")
+	if ot.CancelOperation("nonexistent") {
+		t.Error("expected CancelOperation(nonexistent) to return false")
+	}
 	_, cancelOp2 := ot.StartOperation("op-2", "test_method2", nil)
-	_ = ot.CancelOperation("op-2")
+	if !ot.CancelOperation("op-2") {
+		t.Error("expected CancelOperation(op-2) to return true")
+	}
 	cancelOp2()
 
 	// 3. Client sandbox log
@@ -3293,17 +3309,10 @@ func TestCoverageElevation_SchemaAndPromptsGetFinal(t *testing.T) {
 
 	// 5. Default schema handlers
 	// schema://cli when rootCommand is nil
-	server.rootCommand = nil
+	server.SetRootCommand(nil)
 	_, err = server.handleSchemaResource("schema://cli")
 	if err == nil {
 		t.Error("expected error when rootCommand is nil")
-	}
-
-	// schema://cli when rootCommand is not cobra
-	server.rootCommand = "not-a-cobra-command"
-	_, err = server.handleSchemaResource("schema://cli")
-	if err == nil {
-		t.Error("expected error when rootCommand is not cobra.Command")
 	}
 
 	// schema://cli when rootCommand is cobra.Command

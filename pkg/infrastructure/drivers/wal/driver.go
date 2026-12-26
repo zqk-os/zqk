@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/infrastructure"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -60,7 +62,7 @@ func NewWALSpine(ctx context.Context, endpoint string, creds string) (infrastruc
 	// Initialize nextSeq by scanning the file for the last sequence number.
 	lastSeq, err := s.readLastSeq()
 	if err != nil {
-		f.Close() //nolint:gosec
+		f.Close() //nolint:gosec // G104: best-effort WAL file close on initialization error path
 		return nil, errfmt.Newf("read last sequence from WAL").Wrap(err)
 	}
 	s.nextSeq = lastSeq + 1
@@ -166,23 +168,23 @@ func (s *WALSpine) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	var flushErr error
-	if s.bw != nil {
-		flushErr = s.bw.Flush()
-		s.bw = nil
-	}
-	var closeErr error
-	if s.file != nil {
-		closeErr = s.file.Close() //nolint:gosec
-		s.file = nil
-	}
-	s.closed = true
-	return errors.Join(flushErr, closeErr)
+	return concurrency.WithLocked(&s.mu, func() error {
+		if s.closed {
+			return nil
+		}
+		var flushErr error
+		if s.bw != nil {
+			flushErr = s.bw.Flush()
+			s.bw = nil
+		}
+		var closeErr error
+		if s.file != nil {
+			closeErr = s.file.Close()
+			s.file = nil
+		}
+		s.closed = true
+		return errors.Join(flushErr, closeErr)
+	})
 }
 
 func init() {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -178,6 +179,7 @@ func BuildPackageDAG(ctx context.Context, projectRoot string) (*PackageDAG, erro
 
 	err = filepath.Walk(root, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		select {
@@ -202,6 +204,7 @@ func BuildPackageDAG(ctx context.Context, projectRoot string) (*PackageDAG, erro
 
 		relPath, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		relPath = filepath.ToSlash(relPath)
@@ -216,6 +219,7 @@ func BuildPackageDAG(ctx context.Context, projectRoot string) (*PackageDAG, erro
 
 		content, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 

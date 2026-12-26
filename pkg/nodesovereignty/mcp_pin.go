@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -113,14 +115,14 @@ func ReadGlobalMCPPin(configPath string, adapter ...IDEPinAdapter) string {
 			sort.Strings(envKeys)
 			for _, k := range envKeys {
 				if strings.EqualFold(k, "ZQK_PROJECT_ROOT") || strings.EqualFold(k, zqkenv.ProjectRoot().Name()) {
-					if s, ok := env[k].(string); ok && strings.TrimSpace(s) != "" {
-						return strings.TrimSpace(s)
+					if s := strings.TrimSpace(objects.GetString(env, k)); s != "" {
+						return s
 					}
 				}
 			}
 		}
-		if cwd, ok := cfg["cwd"].(string); ok && looksLikeZqkRoot(cwd) {
-			return strings.TrimSpace(cwd)
+		if cwd := strings.TrimSpace(objects.GetString(cfg, "cwd")); looksLikeZqkRoot(cwd) {
+			return cwd
 		}
 	}
 	return ""
@@ -165,6 +167,7 @@ func RefuseGlobalMCPPinRewrite(projectRoot, configPath string, adapter ...IDEPin
 	}
 	existAbs, err := filepath.Abs(existing)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	existAbs = filepath.Clean(existAbs)

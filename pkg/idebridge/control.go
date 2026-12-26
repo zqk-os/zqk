@@ -6,6 +6,7 @@ package idebridge
 
 import (
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -45,6 +46,18 @@ func ControlJSONLPath(projectRoot string) string {
 // AppendRequest validates and appends one zqk_ide_bridge_v1 event.
 // command must start with StableCommandPrefix (e.g. zqk.mcp.reloadClient).
 func AppendRequest(projectRoot, command, requestID string, args []any) (string, error) {
+	return appendRequestWithOpener(projectRoot, command, requestID, args, openControlFile)
+}
+
+func openControlFile(path string) (io.WriteCloser, error) {
+	return fileutil.OpenFile(path, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
+}
+
+func appendRequestWithOpener(
+	projectRoot, command, requestID string,
+	args []any,
+	opener func(string) (io.WriteCloser, error),
+) (string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return "", errfmt.Errorf("idebridge: command is required")
@@ -78,12 +91,14 @@ func AppendRequest(projectRoot, command, requestID string, args []any) (string, 
 	}
 	line = append(line, '\n')
 
-	f, err := fileutil.OpenFile(path, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
+	f, err := opener(path)
 	if err != nil {
 		return "", errfmt.Errorf("idebridge: open control jsonl: %w", err)
 	}
 	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			return "", errfmt.Errorf("idebridge: write control jsonl: %w (close failed: %v)", err, closeErr)
+		}
 		return "", errfmt.Errorf("idebridge: write control jsonl: %w", err)
 	}
 	if err := f.Close(); err != nil {

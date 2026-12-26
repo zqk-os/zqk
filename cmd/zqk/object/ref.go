@@ -18,6 +18,26 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+type refAddOptions struct {
+	explicitField string
+	override      bool
+	reasonCode    string
+}
+
+type refRemoveOptions struct {
+	allFlag       bool
+	kindFlag      string
+	explicitField string
+	parkFlag      bool
+}
+
+type refSourceState struct {
+	id   string
+	kind string
+	spec *objects.Spec
+	obj  map[string]any
+}
+
 // NewRefCmd creates the top-level 'object ref' command.
 func NewRefCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectRefCommandBuilder()
@@ -33,9 +53,71 @@ func NewRefAddCmd() *cobra.Command {
 	return cmd
 }
 
+func readStringFlagOrDefault(cmd *cobra.Command, name string) string {
+	val, err := cmd.Flags().GetString(name)
+	if err != nil {
+		return ""
+	}
+	return val
+}
+
+func readRefAddOptions(cmd *cobra.Command) refAddOptions {
+	override := cli.OptionalBoolFlag(cmd, "override")
+	if cli.OptionalBoolFlag(cmd, "force") {
+		override = true
+	}
+	return refAddOptions{
+		explicitField: readStringFlagOrDefault(cmd, "field"),
+		override:      override,
+		reasonCode:    readStringFlagOrDefault(cmd, "reason-code"),
+	}
+}
+
+func readRefRemoveOptions(cmd *cobra.Command) refRemoveOptions {
+	return refRemoveOptions{
+		allFlag:       cli.OptionalBoolFlag(cmd, "all"),
+		kindFlag:      readStringFlagOrDefault(cmd, "kind"),
+		explicitField: readStringFlagOrDefault(cmd, "field"),
+		parkFlag:      cli.OptionalBoolFlag(cmd, "park"),
+	}
+}
+
+func buildRefUpdateContext(cmd *cobra.Command, proc *cli.Processor, objID, objKind string, override bool, reasonCode string) (context.Context, error) {
+	updateCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), objID, objKind, "")
+	if !override {
+		return updateCtx, nil
+	}
+	rc := reasonCode
+	if rc == "" {
+		rc = "cli object ref add --override"
+	}
+	updateCtx = pkgctx.WithLifecycleBreakGlass(updateCtx, rc)
+	if storage.IsCoreKernelKind(objKind) {
+		coreCtx, coreErr := withCoreDeleteReasonFromFlags(cmd, updateCtx)
+		if coreErr != nil {
+			return nil, coreErr
+		}
+		updateCtx = coreCtx
+	}
+	return updateCtx, nil
+}
+
+func flushRefMutationVisibility(proc *cli.Processor, op string, affectedKinds []string) {
+	if len(affectedKinds) == 0 {
+		if err := storage.FlushPendingReverseReferenceIndexPersistForProject(proc.ProjectRoot()); err != nil {
+			logging.FluentEvent(proc.Logger()).Warn(op + ": reverse-reference index flush failed").
+				WithError(err).
+				Log()
+		}
+		return
+	}
+	flushObjectMutationVisibility(proc, op, affectedKinds)
+}
+
 func runRefAdd(cmd *cobra.Command, args []string) error {
 	sourceRawIDs := strings.Split(args[0], ",")
 	targetRawIDs := args[1:]
+	opts := readRefAddOptions(cmd)
 
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		for _, sourceRawID := range sourceRawIDs {
@@ -43,267 +125,281 @@ func runRefAdd(cmd *cobra.Command, args []string) error {
 			if sourceRawID == "" {
 				continue
 			}
-			sourceID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", sourceRawID)
-			if err != nil {
-				return cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve source ID %s: %w", sourceRawID, err)).Return()
+			if err := runRefAddForSource(cmd, proc, sourceRawID, targetRawIDs, opts); err != nil {
+				return err
 			}
-
-			sourceObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), sourceID)
-			if err != nil {
-				return cli.Guard(cmd).Err(errfmt.Errorf("source object %s not found: %w", sourceID, err)).Return()
-			}
-
-			sourceKind, _ := sourceObj[objects.FieldKeyKind].(string)
-			sourceSpec := loadSpecForKind(sourceKind)
-
-			explicitField, _ := cmd.Flags().GetString("field")
-			override, _ := cmd.Flags().GetBool("override")
-			force, _ := cmd.Flags().GetBool("force")
-			if force {
-				override = true
-			}
-			reasonCode, _ := cmd.Flags().GetString("reason-code")
-
-			updates := make(map[string]any)
-			var associatedLivePlanID string
-
-			for _, rawTarget := range targetRawIDs {
-				targetID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", rawTarget)
-				if err != nil {
-					return cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve target ID %s: %w", rawTarget, err)).Return()
-				}
-
-				// Self-reference check
-				if sourceID == targetID {
-					return cli.Guard(cmd).Err(errfmt.Errorf("cannot reference self (%s)", sourceID)).Return()
-				}
-
-				// Read target object to verify existence and kind
-				targetObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), targetID)
-				if err != nil {
-					return cli.Guard(cmd).Err(errfmt.Errorf("target object %s not found: %w", targetID, err)).Return()
-				}
-				targetKind, _ := targetObj[objects.FieldKeyKind].(string)
-
-				// Check if this is an inverted relationship where target owns ref to source
-				// e.g. source is priority_plan, target is backlog_item (which has priority_plan_ref)
-				if explicitField == "" && !hasSpecificRefField(sourceSpec, sourceObj, targetKind) {
-					targetSpec := loadSpecForKind(targetKind)
-					if hasSpecificRefField(targetSpec, targetObj, sourceKind) {
-						invField, invIsSlice := resolveSpecificRefField(targetSpec, targetObj, sourceKind)
-
-						// Cross-plane validation: CAS target cannot reference draft-plane source
-						targetIsDraftOnly := storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID)
-						sourceIsDraftOnly := storage.IsDraftPlaneOnly(proc.ProjectRoot(), sourceKind, sourceID)
-						if !targetIsDraftOnly && sourceIsDraftOnly {
-							return cli.Guard(cmd).Err(errfmt.Errorf("association denied: CAS object %s (%s) cannot reference draft-plane object %s (%s); cross-plane references prohibited", targetID, targetKind, sourceID, sourceKind)).Return()
-						}
-
-						// Scope-lock and terminal checks on source (plan)
-						statusRole := objects.GetGlobalStatusChecker()
-						targetStatus, _ := targetObj[objects.FieldKeyStatus].(string)
-						if statusRole.Role(targetKind, targetStatus) == objects.LifecycleRoleTerminal {
-							return cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", targetKind, targetID, targetStatus)).Return()
-						}
-						sourceStatus, _ := sourceObj[objects.FieldKeyStatus].(string)
-						if statusRole.Role(sourceKind, sourceStatus) == objects.LifecycleRoleTerminal {
-							return cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", sourceKind, sourceID, sourceStatus)).Return()
-						}
-						if sourceKind == objects.KindPriorityPlan && (sourceStatus == objects.ObjectStatusInProgress || sourceStatus == objects.ObjectStatusActive) {
-							if !override {
-								return cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is '%s' (sealed / execution-facing); open a grooming plan for new work instead of stuffing the locked column", sourceID, sourceStatus)).Return()
-							}
-							if reasonCode == "" {
-								return cli.Guard(cmd).Require(false, "--reason-code is required when using --override on sealed priority plans").Return()
-							}
-							associatedLivePlanID = sourceID
-						}
-
-						targetUpdates := make(map[string]any)
-						if invIsSlice {
-							currentSlice := getRefSlice(targetObj, nil, invField)
-							alreadyPresent := false
-							for _, item := range currentSlice {
-								if item == sourceID {
-									alreadyPresent = true
-									break
-								}
-							}
-							if !alreadyPresent {
-								currentSlice = append(currentSlice, sourceID)
-								targetUpdates[invField] = stringSliceToAny(currentSlice)
-							}
-						} else {
-							currentVal := getRefScalar(targetObj, nil, invField)
-							if currentVal != "" && currentVal != sourceID {
-								return cli.Guard(cmd).Err(errfmt.Errorf("cannot overwrite scalar reference '%s' on %s (currently pointing to %s); remove existing reference first", invField, targetID, currentVal)).Return()
-							}
-							targetUpdates[invField] = sourceID
-						}
-
-						if len(targetUpdates) > 0 {
-							cleanLegacyKeys(targetObj, targetUpdates)
-							updateCtx := proc.OperationContext()
-							if override {
-								rc := reasonCode
-								if rc == "" {
-									rc = "cli object ref add --override"
-								}
-								updateCtx = pkgctx.WithLifecycleBreakGlass(updateCtx, rc)
-								if storage.IsCoreKernelKind(targetKind) {
-									coreCtx, coreErr := withCoreDeleteReasonFromFlags(cmd, updateCtx)
-									if coreErr != nil {
-										return cli.Guard(cmd).Err(coreErr).Return()
-									}
-									updateCtx = coreCtx
-								}
-							}
-							if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), targetID, targetUpdates); err != nil {
-								return cli.Guard(cmd).Err(errfmt.Errorf("failed to link %s to %s: %w", targetID, sourceID, err)).Return()
-							}
-							if sourceKind == objects.KindPriorityPlan {
-								lifecycle.NoteOpenCountableMemberEntered(proc.OperationContext(), proc.Storage(), sourceID)
-							}
-							_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), targetKind)
-							_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), sourceKind)
-							proc.TriggerCacheFreshnessCheck("ref_add", []string{targetKind, sourceKind})
-
-							msg := fmt.Sprintf("✓ Successfully linked %s %s to %s %s", targetKind, targetID, sourceKind, sourceID)
-							logging.FluentEvent(proc.Logger()).Info(msg).Log()
-							cmd.Println(msg)
-						} else {
-							cmd.Printf("Reference %s -> %s is already up to date (idempotent).\n", targetID, sourceID)
-						}
-						continue
-					}
-				}
-
-				// Resolve reference field and whether it is a slice or scalar
-				targetField := explicitField
-				isSlice := false
-				if targetField != "" {
-					isSlice = isSliceField(sourceSpec, sourceObj, targetField)
-				} else {
-					var resolveErr error
-					targetField, isSlice, resolveErr = resolveRefFieldForTarget(sourceSpec, sourceObj, targetKind, targetID)
-					if resolveErr != nil {
-						return cli.Guard(cmd).Err(resolveErr).Return()
-					}
-				}
-
-				// Cross-plane validation: CAS source cannot reference draft-plane target
-				sourceIsDraftOnly := storage.IsDraftPlaneOnly(proc.ProjectRoot(), sourceKind, sourceID)
-				targetIsDraftOnly := storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID)
-				if !sourceIsDraftOnly && targetIsDraftOnly {
-					return cli.Guard(cmd).Err(errfmt.Errorf("association denied: CAS object %s (%s) cannot reference draft-plane object %s (%s); cross-plane references prohibited", sourceID, sourceKind, targetID, targetKind)).Return()
-				}
-
-				// Sealed Priority Plan Scope-Lock Gate
-				if targetField == objects.FieldKeyPriorityPlanRef || targetKind == objects.KindPriorityPlan {
-					statusRole := objects.GetGlobalStatusChecker()
-					sourceStatus, _ := sourceObj[objects.FieldKeyStatus].(string)
-					if statusRole.Role(sourceKind, sourceStatus) == objects.LifecycleRoleTerminal {
-						return cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", sourceKind, sourceID, sourceStatus)).Return()
-					}
-					targetStatus, _ := targetObj[objects.FieldKeyStatus].(string)
-					if statusRole.Role(objects.KindPriorityPlan, targetStatus) == objects.LifecycleRoleTerminal {
-						return cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is in terminal status %s", targetID, targetStatus)).Return()
-					}
-					if targetStatus == objects.ObjectStatusInProgress || targetStatus == objects.ObjectStatusActive {
-						if !override {
-							return cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is '%s' (sealed / execution-facing); open a grooming plan for new work instead of stuffing the locked column", targetID, targetStatus)).Return()
-						}
-						if reasonCode == "" {
-							return cli.Guard(cmd).Require(false, "--reason-code is required when using --override on sealed priority plans").Return()
-						}
-						associatedLivePlanID = targetID
-					}
-				}
-
-				// Traversal and Cycle Prevention for related_object_refs
-				if targetField == objects.FieldKeyRelatedObjectRefs {
-					// 1. Redundancy check: target must not already be present in typed reference fields
-					if typedField := findInTypedRefFields(sourceObj, updates, targetID); typedField != "" {
-						return cli.Guard(cmd).Err(errfmt.Errorf("association denied: target %s is already referenced in typed field '%s'; redundant reference in related_object_refs prohibited", targetID, typedField)).Return()
-					}
-
-					// 2. Direct cycle check: target must not already reference source
-					if targetRelated, ok := targetObj[objects.FieldKeyRelatedObjectRefs].([]any); ok {
-						for _, r := range targetRelated {
-							if rs, ok := r.(string); ok && rs == sourceID {
-								return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: target %s already references %s in related_object_refs; bidirectional cycle prohibited", targetID, sourceID)).Return()
-							}
-						}
-					}
-
-					// 3. Transitive cycle detection up to depth 5
-					if hasTransitiveCycle(proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, sourceID, 5) {
-						return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: adding %s to %s.related_object_refs creates a cycle across transitive links", targetID, sourceID)).Return()
-					}
-				}
-
-				// Apply reference
-				if isSlice {
-					currentSlice := getRefSlice(sourceObj, updates, targetField)
-					alreadyPresent := false
-					for _, item := range currentSlice {
-						if item == targetID {
-							alreadyPresent = true
-							break
-						}
-					}
-					if !alreadyPresent {
-						currentSlice = append(currentSlice, targetID)
-						updates[targetField] = stringSliceToAny(currentSlice)
-					}
-				} else {
-					currentVal := getRefScalar(sourceObj, updates, targetField)
-					if currentVal != "" && currentVal != targetID {
-						return cli.Guard(cmd).Err(errfmt.Errorf("cannot overwrite scalar reference '%s' (currently pointing to %s); remove existing reference first", targetField, currentVal)).Return()
-					}
-					updates[targetField] = targetID
-				}
-			}
-
-			if len(updates) == 0 {
-				cmd.Println("No reference changes required (idempotent).")
-				continue
-			}
-
-			cleanLegacyKeys(sourceObj, updates)
-			updateCtx := proc.OperationContext()
-			if override {
-				rc := reasonCode
-				if rc == "" {
-					rc = "cli object ref add --override"
-				}
-				updateCtx = pkgctx.WithLifecycleBreakGlass(updateCtx, rc)
-				if storage.IsCoreKernelKind(sourceKind) {
-					coreCtx, coreErr := withCoreDeleteReasonFromFlags(cmd, updateCtx)
-					if coreErr != nil {
-						return cli.Guard(cmd).Err(coreErr).Return()
-					}
-					updateCtx = coreCtx
-				}
-			}
-			err = proc.Storage().Update(updateCtx, proc.SecurityContext(), sourceID, updates)
-			if err != nil {
-				return cli.Guard(cmd).Err(errfmt.Errorf("failed to update references on %s: %w", sourceID, err)).Return()
-			}
-
-			if associatedLivePlanID != "" {
-				lifecycle.NoteOpenCountableMemberEntered(context.WithoutCancel(proc.OperationContext()), proc.Storage(), associatedLivePlanID)
-			}
-
-			msg := fmt.Sprintf("✓ Successfully added reference(s) to %s", sourceID)
-			logging.FluentEvent(proc.Logger()).Info(msg).Log()
-			cmd.Println(msg)
-			// Ensure post-print processor cleanup/close cannot turn a committed,
-			// printed success into a timeout exit code (GH-1370).
-			process.MarkCommandCommitted()
 		}
 		return nil
 	})(cmd, args)
+}
+
+func finishRefMutationSuccess(cmd *cobra.Command, proc *cli.Processor, op string, affectedKinds []string, msg string) {
+	flushRefMutationVisibility(proc, op, affectedKinds)
+	logging.FluentEvent(proc.Logger()).Info(msg).Log()
+	cmd.Println(msg)
+	// Ensure post-print processor cleanup/close cannot turn a committed,
+	// printed success into a timeout exit code (GH-1370).
+	process.MarkCommandCommitted()
+}
+
+func loadRefSourceState(cmd *cobra.Command, proc *cli.Processor, sourceRawID string) (refSourceState, error) {
+	sourceID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", sourceRawID)
+	if err != nil {
+		return refSourceState{}, cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve source ID %s: %w", sourceRawID, err)).Return()
+	}
+	sourceObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), sourceID)
+	if err != nil {
+		return refSourceState{}, cli.Guard(cmd).Err(errfmt.Errorf("source object %s not found: %w", sourceID, err)).Return()
+	}
+	sourceKind := objects.GetString(sourceObj, objects.FieldKeyKind)
+	return refSourceState{
+		id:   sourceID,
+		kind: sourceKind,
+		spec: loadSpecForKind(sourceKind),
+		obj:  sourceObj,
+	}, nil
+}
+
+func resolveInvertedRefField(source refSourceState, targetKind string, targetObj map[string]any, explicitField string) (string, bool, bool) {
+	if explicitField != "" || hasSpecificRefField(source.spec, source.obj, targetKind) {
+		return "", false, false
+	}
+	targetSpec := loadSpecForKind(targetKind)
+	if !hasSpecificRefField(targetSpec, targetObj, source.kind) {
+		return "", false, false
+	}
+	invField, invIsSlice := resolveSpecificRefField(targetSpec, targetObj, source.kind)
+	if invField == "" {
+		return "", false, false
+	}
+	return invField, invIsSlice, true
+}
+
+func runRefAddForSource(cmd *cobra.Command, proc *cli.Processor, sourceRawID string, targetRawIDs []string, opts refAddOptions) error {
+	source, err := loadRefSourceState(cmd, proc, sourceRawID)
+	if err != nil {
+		return err
+	}
+
+	updates := make(map[string]any)
+	kinds := newFlushKindTracker(len(targetRawIDs) + 1)
+	kinds.add(source.kind)
+	var associatedLivePlanID string
+	invertedHandled := false
+
+	for _, rawTarget := range targetRawIDs {
+		targetID, targetKind, targetObj, readErr := resolveAndReadRefTarget(cmd, proc, source.id, rawTarget)
+		if readErr != nil {
+			return readErr
+		}
+		handled, invErr := tryAddInvertedRef(cmd, proc, source, targetID, targetKind, targetObj, opts)
+		if invErr != nil {
+			return invErr
+		}
+		if handled {
+			invertedHandled = true
+			continue
+		}
+		livePlanID, applyErr := applyDirectRefTarget(cmd, proc, source, targetID, targetKind, targetObj, opts, updates)
+		if applyErr != nil {
+			return applyErr
+		}
+		if livePlanID != "" {
+			associatedLivePlanID = livePlanID
+		}
+		kinds.add(targetKind)
+	}
+
+	if len(updates) == 0 {
+		if !invertedHandled {
+			cmd.Println("No reference changes required (idempotent).")
+		}
+		return nil
+	}
+
+	cleanLegacyKeys(source.obj, updates)
+	updateCtx, ctxErr := buildRefUpdateContext(cmd, proc, source.id, source.kind, opts.override, opts.reasonCode)
+	if ctxErr != nil {
+		return cli.Guard(cmd).Err(ctxErr).Return()
+	}
+	if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), source.id, updates); err != nil {
+		return cli.Guard(cmd).Err(errfmt.Errorf("failed to update references on %s: %w", source.id, err)).Return()
+	}
+	if associatedLivePlanID != "" {
+		lifecycle.NoteOpenCountableMemberEntered(context.WithoutCancel(proc.OperationContext()), proc.Storage(), associatedLivePlanID)
+	}
+
+	msg := fmt.Sprintf("✓ Successfully added reference(s) to %s", source.id)
+	finishRefMutationSuccess(cmd, proc, "ref_add", kinds.kinds(), msg)
+	return nil
+}
+
+func resolveAndReadRefTarget(cmd *cobra.Command, proc *cli.Processor, sourceID, rawTarget string) (string, string, map[string]any, error) {
+	targetID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", rawTarget)
+	if err != nil {
+		return "", "", nil, cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve target ID %s: %w", rawTarget, err)).Return()
+	}
+	if sourceID == targetID {
+		return "", "", nil, cli.Guard(cmd).Err(errfmt.Errorf("cannot reference self (%s)", sourceID)).Return()
+	}
+	targetObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), targetID)
+	if err != nil {
+		return "", "", nil, cli.Guard(cmd).Err(errfmt.Errorf("target object %s not found: %w", targetID, err)).Return()
+	}
+	return targetID, objects.GetString(targetObj, objects.FieldKeyKind), targetObj, nil
+}
+
+func validatePlanAssociationGate(cmd *cobra.Command, childKind, childID, childStatus, planID, planStatus string, opts refAddOptions) (string, error) {
+	statusRole := objects.GetGlobalStatusChecker()
+	if statusRole.Role(childKind, childStatus) == objects.LifecycleRoleTerminal {
+		return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", childKind, childID, childStatus)).Return()
+	}
+	if statusRole.Role(objects.KindPriorityPlan, planStatus) == objects.LifecycleRoleTerminal {
+		return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is in terminal status %s", planID, planStatus)).Return()
+	}
+	if planStatus == objects.ObjectStatusInProgress || planStatus == objects.ObjectStatusActive {
+		if !opts.override {
+			return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is '%s' (sealed / execution-facing); open a grooming plan for new work instead of stuffing the locked column", planID, planStatus)).Return()
+		}
+		if opts.reasonCode == "" {
+			return "", cli.Guard(cmd).Require(false, "--reason-code is required when using --override on sealed priority plans").Return()
+		}
+		return planID, nil
+	}
+	return "", nil
+}
+
+func tryAddInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSourceState, targetID, targetKind string, targetObj map[string]any, opts refAddOptions) (bool, error) {
+	invField, invIsSlice, ok := resolveInvertedRefField(source, targetKind, targetObj, opts.explicitField)
+	if !ok {
+		return false, nil
+	}
+	if !storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID) && storage.IsDraftPlaneOnly(proc.ProjectRoot(), source.kind, source.id) {
+		return true, cli.Guard(cmd).Err(formatCrossPlaneRefError(targetID, targetKind, source.id, source.kind, source.obj)).Return()
+	}
+
+	statusRole := objects.GetGlobalStatusChecker()
+	targetStatus := objects.GetString(targetObj, objects.FieldKeyStatus)
+	sourceStatus := objects.GetString(source.obj, objects.FieldKeyStatus)
+	if source.kind == objects.KindPriorityPlan {
+		if _, err := validatePlanAssociationGate(cmd, targetKind, targetID, targetStatus, source.id, sourceStatus, opts); err != nil {
+			return true, err
+		}
+	} else {
+		if statusRole.Role(targetKind, targetStatus) == objects.LifecycleRoleTerminal {
+			return true, cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", targetKind, targetID, targetStatus)).Return()
+		}
+		if statusRole.Role(source.kind, sourceStatus) == objects.LifecycleRoleTerminal {
+			return true, cli.Guard(cmd).Err(errfmt.Errorf("association denied: %s %s is in terminal status %s", source.kind, source.id, sourceStatus)).Return()
+		}
+	}
+
+	targetUpdates := make(map[string]any)
+	if err := applyRefValue(cmd, targetObj, targetUpdates, targetID, invField, invIsSlice, source.id, true); err != nil {
+		return true, err
+	}
+	if len(targetUpdates) == 0 {
+		cmd.Printf("Reference %s -> %s is already up to date (idempotent).\n", targetID, source.id)
+		return true, nil
+	}
+
+	cleanLegacyKeys(targetObj, targetUpdates)
+	updateCtx, ctxErr := buildRefUpdateContext(cmd, proc, targetID, targetKind, opts.override, opts.reasonCode)
+	if ctxErr != nil {
+		return true, cli.Guard(cmd).Err(ctxErr).Return()
+	}
+	if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), targetID, targetUpdates); err != nil {
+		return true, cli.Guard(cmd).Err(errfmt.Errorf("failed to link %s to %s: %w", targetID, source.id, err)).Return()
+	}
+	if source.kind == objects.KindPriorityPlan {
+		lifecycle.NoteOpenCountableMemberEntered(proc.OperationContext(), proc.Storage(), source.id)
+	}
+	msg := fmt.Sprintf("✓ Successfully linked %s %s to %s %s", targetKind, targetID, source.kind, source.id)
+	finishRefMutationSuccess(cmd, proc, "ref_add", []string{targetKind, source.kind}, msg)
+	return true, nil
+}
+
+func applyDirectRefTarget(cmd *cobra.Command, proc *cli.Processor, source refSourceState, targetID, targetKind string, targetObj map[string]any, opts refAddOptions, updates map[string]any) (string, error) {
+	targetField := opts.explicitField
+	isSlice := false
+	if targetField != "" {
+		isSlice = isSliceField(source.spec, source.obj, targetField)
+	} else {
+		var resolveErr error
+		targetField, isSlice, resolveErr = resolveRefFieldForTarget(source.spec, source.obj, targetKind, targetID)
+		if resolveErr != nil {
+			return "", cli.Guard(cmd).Err(resolveErr).Return()
+		}
+	}
+
+	if !storage.IsDraftPlaneOnly(proc.ProjectRoot(), source.kind, source.id) && storage.IsDraftPlaneOnly(proc.ProjectRoot(), targetKind, targetID) {
+		return "", cli.Guard(cmd).Err(formatCrossPlaneRefError(source.id, source.kind, targetID, targetKind, targetObj)).Return()
+	}
+
+	var associatedLivePlanID string
+	if targetField == objects.FieldKeyPriorityPlanRef || targetKind == objects.KindPriorityPlan {
+		sourceStatus := objects.GetString(source.obj, objects.FieldKeyStatus)
+		targetStatus := objects.GetString(targetObj, objects.FieldKeyStatus)
+		livePlanID, err := validatePlanAssociationGate(cmd, source.kind, source.id, sourceStatus, targetID, targetStatus, opts)
+		if err != nil {
+			return "", err
+		}
+		associatedLivePlanID = livePlanID
+	}
+
+	if targetField == objects.FieldKeyRelatedObjectRefs {
+		if err := validateRelatedObjectRef(cmd, proc, source.id, source.obj, updates, targetID, targetObj); err != nil {
+			return "", err
+		}
+	}
+
+	if err := applyRefValue(cmd, source.obj, updates, source.id, targetField, isSlice, targetID, false); err != nil {
+		return "", err
+	}
+	return associatedLivePlanID, nil
+}
+
+func validateRelatedObjectRef(cmd *cobra.Command, proc *cli.Processor, sourceID string, sourceObj, updates map[string]any, targetID string, targetObj map[string]any) error {
+	if sourceID != "" && sourceID == targetID {
+		return cli.Guard(cmd).Err(errfmt.Errorf("cannot reference self (%s)", sourceID)).Return()
+	}
+	if typedField := findInTypedRefFields(sourceObj, updates, targetID); typedField != "" {
+		return cli.Guard(cmd).Err(errfmt.Errorf("association denied: target %s is already referenced in typed field '%s'; redundant reference in related_object_refs prohibited", targetID, typedField)).Return()
+	}
+	for _, rs := range getRefSlice(targetObj, nil, objects.FieldKeyRelatedObjectRefs) {
+		if sourceID != "" && refIDFromRef(rs) == sourceID {
+			return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: target %s already references %s in related_object_refs; bidirectional cycle prohibited", targetID, sourceID)).Return()
+		}
+	}
+	if sourceID != "" && hasTransitiveCycle(proc.OperationContext(), proc.SecurityContext(), proc.Storage(), targetID, sourceID, 5) {
+		return cli.Guard(cmd).Err(errfmt.Errorf("cycle detected: adding %s to %s.related_object_refs creates a cycle across transitive links", targetID, sourceID)).Return()
+	}
+	return nil
+}
+
+func applyRefValue(cmd *cobra.Command, ownerObj, updates map[string]any, ownerID, field string, isSlice bool, refID string, includeOwnerInErr bool) error {
+	if isSlice {
+		currentSlice := getRefSlice(ownerObj, updates, field)
+		for _, item := range currentSlice {
+			if item == refID {
+				return nil
+			}
+		}
+		updates[field] = stringSliceToAny(append(currentSlice, refID))
+		return nil
+	}
+	currentVal := getRefScalar(ownerObj, updates, field)
+	if currentVal != "" && currentVal != refID {
+		if includeOwnerInErr {
+			return cli.Guard(cmd).Err(errfmt.Errorf("cannot overwrite scalar reference '%s' on %s (currently pointing to %s); remove existing reference first", field, ownerID, currentVal)).Return()
+		}
+		return cli.Guard(cmd).Err(errfmt.Errorf("cannot overwrite scalar reference '%s' (currently pointing to %s); remove existing reference first", field, currentVal)).Return()
+	}
+	if currentVal == refID {
+		return nil
+	}
+	updates[field] = refID
+	return nil
 }
 
 // NewRefRemoveCmd creates the 'object ref remove' subcommand.
@@ -316,268 +412,289 @@ func NewRefRemoveCmd() *cobra.Command {
 func runRefRemove(cmd *cobra.Command, args []string) error {
 	sourceRawID := args[0]
 	targetRawIDs := args[1:]
+	opts := readRefRemoveOptions(cmd)
 
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		allFlag, _ := cmd.Flags().GetBool("all")
-		kindFlag, _ := cmd.Flags().GetString("kind")
-		explicitField, _ := cmd.Flags().GetString("field")
-		parkFlag, _ := cmd.Flags().GetBool("park")
-
-		if !allFlag && kindFlag == "" && explicitField == "" && len(targetRawIDs) == 0 {
+		if !opts.allFlag && opts.kindFlag == "" && opts.explicitField == "" && len(targetRawIDs) == 0 {
 			return cli.Guard(cmd).Err(errfmt.Errorf("must specify target ID(s), --kind, --field, or --all to remove references")).Return()
 		}
 
-		sourceID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", sourceRawID)
+		source, err := loadRefSourceState(cmd, proc, sourceRawID)
 		if err != nil {
-			return cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve source ID %s: %w", sourceRawID, err)).Return()
+			return err
 		}
 
-		sourceObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), sourceID)
-		if err != nil {
-			return cli.Guard(cmd).Err(errfmt.Errorf("source object %s not found: %w", sourceID, err)).Return()
+		updates, clearedPlanRef, earlyDone, err := collectRefRemoveUpdates(cmd, proc, source, targetRawIDs, opts)
+		if err != nil || earlyDone {
+			return err
 		}
-
-		sourceKind, _ := sourceObj[objects.FieldKeyKind].(string)
-		sourceSpec := loadSpecForKind(sourceKind)
-
-		updates := make(map[string]any)
-		clearedPlanRef := ""
-
-		if allFlag {
-			for k, v := range sourceObj {
-				if strings.HasSuffix(k, "_refs") || (strings.HasSuffix(k, "_ref") && k != objects.FieldKeyID) {
-					if explicitField != "" && k != explicitField {
-						continue
-					}
-					if isSliceVal(v) {
-						updates[k] = []any{}
-					} else {
-						if k == objects.FieldKeyPriorityPlanRef {
-							if oldPlan, ok := v.(string); ok && oldPlan != "" {
-								clearedPlanRef = oldPlan
-							}
-						}
-						updates[k] = storage.FieldUnset
-					}
-				}
-			}
-		} else if kindFlag != "" {
-			targetKindCanonical := strings.ToLower(strings.TrimSpace(kindFlag))
-			for k, v := range sourceObj {
-				if !strings.HasSuffix(k, "_ref") && !strings.HasSuffix(k, "_refs") {
-					continue
-				}
-				if explicitField != "" && k != explicitField {
-					continue
-				}
-				// Kind-specific match
-				if strings.HasPrefix(k, targetKindCanonical+"_") || strings.Contains(k, targetKindCanonical) {
-					if isSliceVal(v) {
-						updates[k] = []any{}
-					} else {
-						if k == objects.FieldKeyPriorityPlanRef {
-							if oldPlan, ok := v.(string); ok && oldPlan != "" {
-								clearedPlanRef = oldPlan
-							}
-						}
-						updates[k] = storage.FieldUnset
-					}
-				} else if k == objects.FieldKeyRelatedObjectRefs {
-					// In related_object_refs, inspect target objects and filter matching kind
-					slice := getRefSlice(sourceObj, nil, k)
-					var kept []string
-					for _, itemID := range slice {
-						if obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), itemID); err == nil {
-							if knd, _ := obj[objects.FieldKeyKind].(string); strings.EqualFold(knd, targetKindCanonical) {
-								continue
-							}
-						}
-						kept = append(kept, itemID)
-					}
-					updates[k] = stringSliceToAny(kept)
-				}
-			}
-		} else if explicitField != "" && len(targetRawIDs) == 0 {
-			v, exists := sourceObj[explicitField]
-			if exists {
-				if isSliceVal(v) {
-					updates[explicitField] = []any{}
-				} else {
-					if explicitField == objects.FieldKeyPriorityPlanRef {
-						if oldPlan, ok := v.(string); ok && oldPlan != "" {
-							clearedPlanRef = oldPlan
-						}
-					}
-					updates[explicitField] = storage.FieldUnset
-				}
-			}
-		} else {
-			// Specific target IDs provided
-			targetIDs := make([]string, 0, len(targetRawIDs))
-			for _, raw := range targetRawIDs {
-				resolved, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", raw)
-				if err != nil {
-					return cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve target ID %s: %w", raw, err)).Return()
-				}
-				targetIDs = append(targetIDs, resolved)
-			}
-
-			// Check for inverted target relationships:
-			// e.g. source is priority_plan, target is backlog_item pointing to source
-			var directTargetIDs []string
-			for _, tid := range targetIDs {
-				targetObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), tid)
-				if err != nil {
-					directTargetIDs = append(directTargetIDs, tid)
-					continue
-				}
-				targetKind, _ := targetObj[objects.FieldKeyKind].(string)
-				if explicitField == "" && !hasSpecificRefField(sourceSpec, sourceObj, targetKind) {
-					targetSpec := loadSpecForKind(targetKind)
-					if hasSpecificRefField(targetSpec, targetObj, sourceKind) {
-						invField, invIsSlice := resolveSpecificRefField(targetSpec, targetObj, sourceKind)
-						if invField != "" {
-							isReferenced := false
-							targetUpdates := make(map[string]any)
-							if invIsSlice {
-								slice := getRefSlice(targetObj, nil, invField)
-								var kept []string
-								for _, item := range slice {
-									if item != sourceID {
-										kept = append(kept, item)
-									} else {
-										isReferenced = true
-									}
-								}
-								if isReferenced {
-									targetUpdates[invField] = stringSliceToAny(kept)
-								}
-							} else {
-								currentVal := getRefScalar(targetObj, nil, invField)
-								if currentVal == sourceID {
-									isReferenced = true
-									targetUpdates[invField] = storage.FieldUnset
-								}
-							}
-
-							if isReferenced {
-								statusChecker := objects.GetGlobalStatusChecker()
-								targetStatus, _ := targetObj[objects.FieldKeyStatus].(string)
-								if statusChecker.Role(targetKind, targetStatus) == objects.LifecycleRoleShovelReady {
-									targetUpdates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(targetKind, targetStatus)
-								}
-								updateCtx := proc.OperationContext()
-								if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), tid, targetUpdates); err != nil {
-									return cli.Guard(cmd).Err(errfmt.Errorf("failed to unlink %s from %s: %w", tid, sourceID, err)).Return()
-								}
-								if invField == objects.FieldKeyPriorityPlanRef || sourceKind == objects.KindPriorityPlan {
-									lifecycle.ApplyPlanChildMembershipRemoved(
-										proc.OperationContext(),
-										proc.Logger(),
-										proc.Storage(),
-										proc.ProjectRoot(),
-										sourceID,
-										tid,
-										lifecycle.WithPark(parkFlag),
-									)
-								}
-								_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), targetKind)
-								_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), sourceKind)
-								proc.TriggerCacheFreshnessCheck("ref_remove", []string{targetKind, sourceKind})
-
-								msg := fmt.Sprintf("✓ Successfully removed %s %s association from %s %s", targetKind, tid, sourceKind, sourceID)
-								logging.FluentEvent(proc.Logger()).Info(msg).Log()
-								cmd.Println(msg)
-								continue
-							}
-						}
-					}
-				}
-				directTargetIDs = append(directTargetIDs, tid)
-			}
-
-			if len(directTargetIDs) == 0 {
-				return nil
-			}
-
-			targetSet := make(map[string]bool, len(directTargetIDs))
-			for _, tid := range directTargetIDs {
-				targetSet[tid] = true
-			}
-
-			for k, v := range sourceObj {
-				if !strings.HasSuffix(k, "_ref") && !strings.HasSuffix(k, "_refs") {
-					continue
-				}
-				if explicitField != "" && k != explicitField {
-					continue
-				}
-
-				if isSliceVal(v) {
-					slice := getRefSlice(sourceObj, nil, k)
-					var kept []string
-					for _, itemID := range slice {
-						if !targetSet[itemID] {
-							kept = append(kept, itemID)
-						}
-					}
-					if len(kept) != len(slice) {
-						if len(kept) == 0 {
-							updates[k] = storage.FieldUnset
-						} else {
-							updates[k] = stringSliceToAny(kept)
-						}
-					}
-				} else {
-					if scalarVal, ok := v.(string); ok && (targetSet[scalarVal] || (scalarVal == "" && explicitField == k)) {
-						if k == objects.FieldKeyPriorityPlanRef {
-							clearedPlanRef = scalarVal
-						}
-						updates[k] = storage.FieldUnset
-					}
-				}
-			}
-		}
-
 		if len(updates) == 0 {
 			cmd.Println("No matching references found to remove.")
 			return nil
 		}
 
-		if clearedPlanRef != "" {
-			statusChecker := objects.GetGlobalStatusChecker()
-			sourceStatus, _ := sourceObj[objects.FieldKeyStatus].(string)
-			if statusChecker.Role(sourceKind, sourceStatus) == objects.LifecycleRoleShovelReady {
-				updates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(sourceKind, sourceStatus)
+		return commitDirectRefRemove(cmd, proc, source, updates, clearedPlanRef, opts.parkFlag)
+	})(cmd, args)
+}
+
+func collectRefRemoveUpdates(cmd *cobra.Command, proc *cli.Processor, source refSourceState, targetRawIDs []string, opts refRemoveOptions) (map[string]any, string, bool, error) {
+	switch {
+	case opts.allFlag:
+		updates, cleared := collectRefRemoveAll(source.obj, opts.explicitField)
+		return updates, cleared, false, nil
+	case opts.kindFlag != "":
+		updates, cleared := collectRefRemoveByKind(proc, source.obj, opts.kindFlag, opts.explicitField)
+		return updates, cleared, false, nil
+	case opts.explicitField != "" && len(targetRawIDs) == 0:
+		updates, cleared := collectRefRemoveByField(source.obj, opts.explicitField)
+		return updates, cleared, false, nil
+	default:
+		return collectRefRemoveByTargets(cmd, proc, source, targetRawIDs, opts)
+	}
+}
+
+func unsetRefField(updates map[string]any, key string, val any) string {
+	if isSliceVal(val) {
+		updates[key] = []any{}
+		return ""
+	}
+	clearedPlan := ""
+	if key == objects.FieldKeyPriorityPlanRef {
+		if oldPlan, ok := val.(string); ok && oldPlan != "" {
+			clearedPlan = oldPlan
+		}
+	}
+	updates[key] = storage.FieldUnset
+	return clearedPlan
+}
+
+func collectRefRemoveAll(sourceObj map[string]any, explicitField string) (map[string]any, string) {
+	updates := make(map[string]any)
+	clearedPlanRef := ""
+	for k, v := range sourceObj {
+		if !strings.HasSuffix(k, "_refs") && (!strings.HasSuffix(k, "_ref") || k == objects.FieldKeyID) {
+			continue
+		}
+		if explicitField != "" && k != explicitField {
+			continue
+		}
+		if cleared := unsetRefField(updates, k, v); cleared != "" {
+			clearedPlanRef = cleared
+		}
+	}
+	return updates, clearedPlanRef
+}
+
+func collectRefRemoveByKind(proc *cli.Processor, sourceObj map[string]any, kindFlag, explicitField string) (map[string]any, string) {
+	updates := make(map[string]any)
+	clearedPlanRef := ""
+	targetKindCanonical := strings.ToLower(strings.TrimSpace(kindFlag))
+	for k, v := range sourceObj {
+		if !strings.HasSuffix(k, "_ref") && !strings.HasSuffix(k, "_refs") {
+			continue
+		}
+		if explicitField != "" && k != explicitField {
+			continue
+		}
+		if strings.HasPrefix(k, targetKindCanonical+"_") || strings.Contains(k, targetKindCanonical) {
+			if cleared := unsetRefField(updates, k, v); cleared != "" {
+				clearedPlanRef = cleared
+			}
+		} else if k == objects.FieldKeyRelatedObjectRefs {
+			updates[k] = filterRelatedRefsExcludingKind(proc, sourceObj, k, targetKindCanonical)
+		}
+	}
+	return updates, clearedPlanRef
+}
+
+func filterRelatedRefsExcludingKind(proc *cli.Processor, sourceObj map[string]any, field, targetKindCanonical string) []any {
+	slice := getRefSlice(sourceObj, nil, field)
+	var kept []string
+	for _, itemID := range slice {
+		if obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), itemID); err == nil {
+			if strings.EqualFold(objects.GetString(obj, objects.FieldKeyKind), targetKindCanonical) {
+				continue
 			}
 		}
+		kept = append(kept, itemID)
+	}
+	return stringSliceToAny(kept)
+}
 
-		updateCtx := proc.OperationContext()
-		err = proc.Storage().Update(updateCtx, proc.SecurityContext(), sourceID, updates)
+func collectRefRemoveByField(sourceObj map[string]any, explicitField string) (map[string]any, string) {
+	updates := make(map[string]any)
+	v, exists := sourceObj[explicitField]
+	if !exists {
+		return updates, ""
+	}
+	return updates, unsetRefField(updates, explicitField, v)
+}
+
+func collectRefRemoveByTargets(cmd *cobra.Command, proc *cli.Processor, source refSourceState, targetRawIDs []string, opts refRemoveOptions) (map[string]any, string, bool, error) {
+	targetIDs := make([]string, 0, len(targetRawIDs))
+	for _, raw := range targetRawIDs {
+		resolved, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", raw)
 		if err != nil {
-			return cli.Guard(cmd).Err(errfmt.Errorf("failed to remove references on %s: %w", sourceID, err)).Return()
+			return nil, "", false, cli.Guard(cmd).Err(errfmt.Errorf("failed to resolve target ID %s: %w", raw, err)).Return()
 		}
+		targetIDs = append(targetIDs, resolved)
+	}
 
-		if clearedPlanRef != "" {
-			lifecycle.ApplyPlanChildMembershipRemoved(
-				proc.OperationContext(),
-				proc.Logger(),
-				proc.Storage(),
-				proc.ProjectRoot(),
-				clearedPlanRef,
-				sourceID,
-				lifecycle.WithPark(parkFlag),
-			)
-			_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), objects.KindPriorityPlan)
-			_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), sourceKind)
-			proc.TriggerCacheFreshnessCheck("ref_remove", []string{sourceKind, objects.KindPriorityPlan})
+	var directTargetIDs []string
+	for _, tid := range targetIDs {
+		handled, err := tryRemoveInvertedRef(cmd, proc, source, tid, opts)
+		if err != nil {
+			return nil, "", false, err
 		}
+		if !handled {
+			directTargetIDs = append(directTargetIDs, tid)
+		}
+	}
+	if len(directTargetIDs) == 0 {
+		return nil, "", true, nil
+	}
 
-		msg := fmt.Sprintf("✓ Successfully removed reference(s) from %s", sourceID)
-		logging.FluentEvent(proc.Logger()).Info(msg).Log()
-		cmd.Println(msg)
-		return nil
-	})(cmd, args)
+	updates, clearedPlanRef := filterSourceRefsRemovingTargets(source.obj, directTargetIDs, opts.explicitField)
+	return updates, clearedPlanRef, false, nil
+}
+
+func tryRemoveInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSourceState, tid string, opts refRemoveOptions) (bool, error) {
+	targetObj, readErr := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), tid)
+	if readErr != nil {
+		//nolint:nilerr // unreadable target falls back to direct reference removal on source
+		return false, nil
+	}
+	targetKind := objects.GetString(targetObj, objects.FieldKeyKind)
+	invField, invIsSlice, ok := resolveInvertedRefField(source, targetKind, targetObj, opts.explicitField)
+	if !ok {
+		return false, nil
+	}
+
+	targetUpdates, isReferenced := buildInvertedRemovalUpdates(targetObj, invField, invIsSlice, source.id)
+	if !isReferenced {
+		return false, nil
+	}
+
+	statusChecker := objects.GetGlobalStatusChecker()
+	targetStatus := objects.GetString(targetObj, objects.FieldKeyStatus)
+	if statusChecker.Role(targetKind, targetStatus) == objects.LifecycleRoleShovelReady {
+		targetUpdates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(targetKind, targetStatus)
+	}
+	updateCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), tid, targetKind, "")
+	if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), tid, targetUpdates); err != nil {
+		return true, cli.Guard(cmd).Err(errfmt.Errorf("failed to unlink %s from %s: %w", tid, source.id, err)).Return()
+	}
+	if invField == objects.FieldKeyPriorityPlanRef || source.kind == objects.KindPriorityPlan {
+		lifecycle.ApplyPlanChildMembershipRemoved(
+			proc.OperationContext(),
+			proc.Logger(),
+			proc.Storage(),
+			proc.ProjectRoot(),
+			source.id,
+			tid,
+			lifecycle.WithPark(opts.parkFlag),
+		)
+	}
+	msg := fmt.Sprintf("✓ Successfully removed %s %s association from %s %s", targetKind, tid, source.kind, source.id)
+	finishRefMutationSuccess(cmd, proc, "ref_remove", []string{targetKind, source.kind}, msg)
+	return true, nil
+}
+
+func buildInvertedRemovalUpdates(targetObj map[string]any, invField string, invIsSlice bool, sourceID string) (map[string]any, bool) {
+	targetUpdates := make(map[string]any)
+	if invIsSlice {
+		slice := getRefSlice(targetObj, nil, invField)
+		var kept []string
+		found := false
+		for _, item := range slice {
+			if item != sourceID {
+				kept = append(kept, item)
+			} else {
+				found = true
+			}
+		}
+		if found {
+			targetUpdates[invField] = stringSliceToAny(kept)
+		}
+		return targetUpdates, found
+	}
+	if getRefScalar(targetObj, nil, invField) == sourceID {
+		targetUpdates[invField] = storage.FieldUnset
+		return targetUpdates, true
+	}
+	return targetUpdates, false
+}
+
+func filterSourceRefsRemovingTargets(sourceObj map[string]any, directTargetIDs []string, explicitField string) (map[string]any, string) {
+	targetSet := make(map[string]bool, len(directTargetIDs))
+	for _, tid := range directTargetIDs {
+		targetSet[tid] = true
+	}
+
+	updates := make(map[string]any)
+	clearedPlanRef := ""
+	for k, v := range sourceObj {
+		if !strings.HasSuffix(k, "_ref") && !strings.HasSuffix(k, "_refs") {
+			continue
+		}
+		if explicitField != "" && k != explicitField {
+			continue
+		}
+		if isSliceVal(v) {
+			slice := getRefSlice(sourceObj, nil, k)
+			var kept []string
+			for _, itemID := range slice {
+				if !targetSet[itemID] {
+					kept = append(kept, itemID)
+				}
+			}
+			if len(kept) != len(slice) {
+				if len(kept) == 0 {
+					updates[k] = storage.FieldUnset
+				} else {
+					updates[k] = stringSliceToAny(kept)
+				}
+			}
+		} else if scalarVal, ok := v.(string); ok && (targetSet[scalarVal] || (scalarVal == "" && explicitField == k)) {
+			if k == objects.FieldKeyPriorityPlanRef {
+				clearedPlanRef = scalarVal
+			}
+			updates[k] = storage.FieldUnset
+		}
+	}
+	return updates, clearedPlanRef
+}
+
+func commitDirectRefRemove(cmd *cobra.Command, proc *cli.Processor, source refSourceState, updates map[string]any, clearedPlanRef string, parkFlag bool) error {
+	if clearedPlanRef != "" {
+		statusChecker := objects.GetGlobalStatusChecker()
+		sourceStatus := objects.GetString(source.obj, objects.FieldKeyStatus)
+		if statusChecker.Role(source.kind, sourceStatus) == objects.LifecycleRoleShovelReady {
+			updates[objects.FieldKeyStatus] = demoteUnlinkedChildStatus(source.kind, sourceStatus)
+		}
+	}
+
+	updateCtx := pkgctx.WithCacheUpdate(proc.OperationContext(), source.id, source.kind, "")
+	if err := proc.Storage().Update(updateCtx, proc.SecurityContext(), source.id, updates); err != nil {
+		return cli.Guard(cmd).Err(errfmt.Errorf("failed to remove references on %s: %w", source.id, err)).Return()
+	}
+
+	affectedKinds := []string{source.kind}
+	if clearedPlanRef != "" {
+		lifecycle.ApplyPlanChildMembershipRemoved(
+			proc.OperationContext(),
+			proc.Logger(),
+			proc.Storage(),
+			proc.ProjectRoot(),
+			clearedPlanRef,
+			source.id,
+			lifecycle.WithPark(parkFlag),
+		)
+		affectedKinds = append(affectedKinds, objects.KindPriorityPlan)
+	}
+	msg := fmt.Sprintf("✓ Successfully removed reference(s) from %s", source.id)
+	finishRefMutationSuccess(cmd, proc, "ref_remove", affectedKinds, msg)
+	return nil
 }
 
 // demoteUnlinkedChildStatus finds the demoted status when an unlinked child leaves shovel_ready.
@@ -612,6 +729,25 @@ func demoteUnlinkedChildStatus(childKind, currentStatus string) string {
 	return "grooming"
 }
 
+func specOrObjectHasField(spec *objects.Spec, sourceObj map[string]any, name string) bool {
+	if spec != nil {
+		if spec.ResolvedFields != nil {
+			if _, ok := spec.ResolvedFields[name]; ok {
+				return true
+			}
+		}
+		if spec.Fields != nil {
+			if _, ok := spec.Fields[name]; ok {
+				return true
+			}
+		}
+	}
+	if _, ok := sourceObj[name]; ok {
+		return true
+	}
+	return false
+}
+
 // hasSpecificRefField reports whether kind/obj contains a typed reference field for targetKind
 // (i.e. not the generic related_object_refs).
 func hasSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targetKind string) bool {
@@ -623,34 +759,15 @@ func hasSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targetKin
 func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targetKind string) (string, bool) {
 	kindClean := strings.ToLower(strings.TrimSpace(targetKind))
 
-	hasField := func(name string) bool {
-		if spec != nil {
-			if spec.ResolvedFields != nil {
-				if _, ok := spec.ResolvedFields[name]; ok {
-					return true
-				}
-			}
-			if spec.Fields != nil {
-				if _, ok := spec.Fields[name]; ok {
-					return true
-				}
-			}
-		}
-		if _, ok := sourceObj[name]; ok {
-			return true
-		}
-		return false
-	}
-
 	// 1. Exact typed slice: <target_kind>_refs
 	pluralField := kindClean + "_refs"
-	if hasField(pluralField) {
+	if specOrObjectHasField(spec, sourceObj, pluralField) {
 		return pluralField, true
 	}
 
 	// 2. Exact typed scalar: <target_kind>_ref
 	singularField := kindClean + "_ref"
-	if hasField(singularField) {
+	if specOrObjectHasField(spec, sourceObj, singularField) {
 		return singularField, false
 	}
 
@@ -706,7 +823,7 @@ func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targe
 
 	if syns, ok := synonymMap[kindClean]; ok {
 		for _, s := range syns {
-			if hasField(s.field) {
+			if specOrObjectHasField(spec, sourceObj, s.field) {
 				return s.field, s.isSlice
 			}
 		}
@@ -717,59 +834,40 @@ func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targe
 
 // resolveRefFieldForTarget determines the appropriate reference field on source for targetKind.
 func resolveRefFieldForTarget(spec *objects.Spec, sourceObj map[string]any, targetKind, targetID string) (field string, isSlice bool, err error) {
-	if f, isSlice := resolveSpecificRefField(spec, sourceObj, targetKind); f != "" {
-		return f, isSlice, nil
+	if f, slice := resolveSpecificRefField(spec, sourceObj, targetKind); f != "" {
+		return f, slice, nil
 	}
 
-	// Fallback to generic related_object_refs
-	hasField := func(name string) bool {
-		if spec != nil {
-			if spec.ResolvedFields != nil {
-				if _, ok := spec.ResolvedFields[name]; ok {
-					return true
-				}
-			}
-			if spec.Fields != nil {
-				if _, ok := spec.Fields[name]; ok {
-					return true
-				}
-			}
-		}
-		if _, ok := sourceObj[name]; ok {
-			return true
-		}
-		return false
-	}
-
-	if hasField(objects.FieldKeyRelatedObjectRefs) {
+	if specOrObjectHasField(spec, sourceObj, objects.FieldKeyRelatedObjectRefs) {
 		return objects.FieldKeyRelatedObjectRefs, true, nil
 	}
 
-	sourceKind, _ := sourceObj[objects.FieldKeyKind].(string)
+	sourceKind := objects.GetString(sourceObj, objects.FieldKeyKind)
 	return "", false, errfmt.Errorf("no compatible reference field found on %s (kind: %s) for target %s (kind: %s)", sourceObj[objects.FieldKeyID], sourceKind, targetID, targetKind)
 }
 
 func isSliceField(spec *objects.Spec, sourceObj map[string]any, field string) bool {
 	if spec != nil {
-		if spec.ResolvedFields != nil {
-			if fDef, ok := spec.ResolvedFields[field].(map[string]any); ok {
-				if typeVal, ok := fDef["type"].(string); ok && (typeVal == "list" || typeVal == "array") {
-					return true
-				}
-			}
-		}
-		if spec.Fields != nil {
-			if fDef, ok := spec.Fields[field].(map[string]any); ok {
-				if typeVal, ok := fDef["type"].(string); ok && (typeVal == "list" || typeVal == "array") {
-					return true
-				}
-			}
+		if fieldDefTypeIsSlice(spec.ResolvedFields, field) || fieldDefTypeIsSlice(spec.Fields, field) {
+			return true
 		}
 	}
 	if v, ok := sourceObj[field]; ok {
 		return isSliceVal(v)
 	}
 	return strings.HasSuffix(field, "_refs")
+}
+
+func fieldDefTypeIsSlice(fields map[string]any, field string) bool {
+	if fields == nil {
+		return false
+	}
+	fDef, ok := fields[field].(map[string]any)
+	if !ok {
+		return false
+	}
+	typeVal := objects.GetString(fDef, "type")
+	return typeVal == "list" || typeVal == "array"
 }
 
 func isSliceVal(v any) bool {
@@ -879,11 +977,10 @@ func hasTransitiveCycle(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 			if err != nil {
 				continue
 			}
-			if related, ok := obj[objects.FieldKeyRelatedObjectRefs].([]any); ok {
-				for _, r := range related {
-					if rs, ok := r.(string); ok && !visited[rs] {
-						queue = append(queue, rs)
-					}
+			for _, rs := range getRefSlice(obj, nil, objects.FieldKeyRelatedObjectRefs) {
+				nextID := refIDFromRef(rs)
+				if nextID != "" && !visited[nextID] {
+					queue = append(queue, nextID)
 				}
 			}
 		}
@@ -893,7 +990,7 @@ func hasTransitiveCycle(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 }
 
 func cleanLegacyKeys(existingObj map[string]any, updates map[string]any) {
-	kind, _ := existingObj[objects.FieldKeyKind].(string)
+	kind := objects.GetString(existingObj, objects.FieldKeyKind)
 	legacyFields := []string{
 		"phase", "date_captured", "group", "origin_project", "origin_system",
 		"spec_adherence", "date", "spec_refs",
@@ -902,39 +999,9 @@ func cleanLegacyKeys(existingObj map[string]any, updates map[string]any) {
 		"metric_type", "missed_triggers", "recovered_jobs", "event_type",
 	}
 
-	reg := objects.GetGlobalFieldRegistry()
-	var kindFields *objects.KindFields
-	if reg != nil && kind != "" {
-		kindFields, _ = reg.GetFieldsForKindIfLoaded(kind)
-		if kindFields == nil {
-			kindFields, _ = reg.GetFieldsForKind(kind)
-		}
-	}
-
-	isSchemaField := func(fieldName string) bool {
-		if kindFields == nil {
-			return false
-		}
-		for _, f := range kindFields.AllFields {
-			if f.Name == fieldName {
-				return true
-			}
-		}
-		for _, f := range kindFields.CommonFields {
-			if f.Name == fieldName {
-				return true
-			}
-		}
-		for _, f := range kindFields.SpecializedFields {
-			if f.Name == fieldName {
-				return true
-			}
-		}
-		return false
-	}
-
+	kindFields := loadKindFieldsForLegacyCleanup(kind)
 	for _, f := range legacyFields {
-		if isSchemaField(f) {
+		if kindFieldsContains(kindFields, f) {
 			continue
 		}
 		if _, ok := existingObj[f]; ok {
@@ -943,8 +1010,45 @@ func cleanLegacyKeys(existingObj map[string]any, updates map[string]any) {
 	}
 
 	if _, ok := existingObj["category"]; ok {
-		if !isSchemaField("category") && kind != objects.KindCriteria {
+		if !kindFieldsContains(kindFields, "category") && kind != objects.KindCriteria {
 			updates["category"] = storage.FieldUnset
 		}
 	}
+}
+
+func loadKindFieldsForLegacyCleanup(kind string) *objects.KindFields {
+	reg := objects.GetGlobalFieldRegistry()
+	if reg == nil || kind == "" {
+		return nil
+	}
+	if kf, loaded := reg.GetFieldsForKindIfLoaded(kind); loaded && kf != nil {
+		return kf
+	}
+	kf, err := reg.GetFieldsForKind(kind)
+	if err != nil {
+		return nil
+	}
+	return kf
+}
+
+func kindFieldsContains(kindFields *objects.KindFields, fieldName string) bool {
+	if kindFields == nil {
+		return false
+	}
+	for _, f := range kindFields.AllFields {
+		if f.Name == fieldName {
+			return true
+		}
+	}
+	for _, f := range kindFields.CommonFields {
+		if f.Name == fieldName {
+			return true
+		}
+	}
+	for _, f := range kindFields.SpecializedFields {
+		if f.Name == fieldName {
+			return true
+		}
+	}
+	return false
 }

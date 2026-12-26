@@ -14,6 +14,10 @@ Examples:
   zqk object park BLI-… --to roadmap
   # Archive cluster (history) from any status
   zqk object park CRIT-… --to archived
+  # Preview shockwaved cluster park without mutating storage
+  zqk object park BLI-… --to deferred --dry-run
+  # Archive with an audited provenance reason
+  zqk object park CRIT-… --to archived --reason "Superseded by newer decision"
   # Park many (comma-separated seeds; one unioned tree)
   zqk object park BLI-001,BLI-002 --to deferred
 
@@ -22,11 +26,13 @@ Usage:
 
 Flags:
       --columns string                       Override column widths for table output (format: field:width)
+      --dry-run[=true|false]                 Preview the shockwaved cluster park plan without mutating storage
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ids string                           Comma-separated list of object IDs (same as positional multi-ID / comma lists)
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
   -o, --output string                        Write output to file
   -q, --quiet[=true|false]                   Suppress non-essential output
+      --reason string                        Optional audited reason recorded when parking objects
       --timeout duration                     Timeout for command execution (0 = auto-calculate)
       --to string                            Park target: deferred | roadmap | archived (required)
   -v, --verbose[=true|false]                 Verbose output

@@ -132,12 +132,18 @@ func TestExtraBreedListener(t *testing.T) {
 	listener.Start(ctx)
 	router.Publish(events.Shape{Type: events.EventTypeObjectMutated, Kind: objects.KindAgentSkill, TargetID: "skip"})
 	router.Publish(events.Shape{Type: events.EventTypeObjectMutated, Kind: objects.MaturationReport, TargetID: "r"})
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for {
 		if store.createdCount() > 0 {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("listener did not trigger breed")
+		}
 	}
-	t.Fatal("listener did not trigger breed")
 }

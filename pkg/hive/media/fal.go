@@ -2,17 +2,17 @@ package media
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/big"
 	"net/http"
 	"time"
 
 	"github.com/zqk-os/zqk/packs/interface/bldr_v2"
 	"github.com/zqk-os/zqk/pkg/circuitbreaker"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 	"github.com/zqk-os/zqk/pkg/specbuilder/api_builders"
@@ -40,20 +40,10 @@ func NewFalGenerator(apiKey, baseURL, modelPath string) (*FalGenerator, error) {
 		modelPath = "/fal-ai/minimax-video"
 	}
 
-	spec := specbuilder.APISpec{
-		Name:    "FAL AI",
-		BaseURL: "https://fal.run",
-		Timeout: 30 * time.Second,
-		RetryPolicy: specbuilder.RetryPolicy{
-			MaxRetries: 3,
-			Backoff:    2 * time.Second,
-		},
+	apiClient, err := buildMediaSpecClient("FAL AI", "https://fal.run")
+	if err != nil {
+		return nil, err
 	}
-	apiClient, _ := specbuilder.NewBuilder().
-		WithSpec(spec).
-		WithTelemetry(true).
-		WithResiliency(true).
-		Build()
 
 	return &FalGenerator{
 		apiKey:    apiKey,
@@ -69,13 +59,10 @@ func (v *FalGenerator) GenerateAudio(ctx context.Context, req AudioRequest) (str
 	return "", fmt.Errorf("fal generator does not support audio-only generation in this context")
 }
 
-// GenerateVideo creates a new video asset using Fal.ai async queue.
-func (v *FalGenerator) GenerateVideo(ctx context.Context, req VideoRequest) (string, error) {
-	// Construct the payload. Fal.ai models vary, but standard Luma/Runway inputs accept prompt and image_url.
+func buildFalVideoPayload(endpoint string, req VideoRequest) ([]byte, error) {
 	payload := map[string]any{
 		"prompt": req.Prompt,
 	}
-
 	if req.ImageURL != "" {
 		payload["image_url"] = req.ImageURL
 	}
@@ -85,47 +72,53 @@ func (v *FalGenerator) GenerateVideo(ctx context.Context, req VideoRequest) (str
 	if req.Duration != "" {
 		payload["duration"] = req.Duration
 	}
-
-	// If there's audio to sync
 	if req.AudioURL != "" {
 		payload["audio_url"] = req.AudioURL
 	}
 
-	body, err := json.Marshal(payload)
+	schema := map[string]any{
+		"prompt":       "string",
+		"image_url":    "string",
+		"aspect_ratio": "string",
+		"duration":     "string",
+		"audio_url":    "string",
+	}
+	if err := validateMediaPayloadSchema("fal", endpoint, payload, schema); err != nil {
+		return nil, err
+	}
+	return json.Marshal(payload)
+}
+
+func decodeFalVideoRequestID(resp *http.Response) (string, error) {
+	if resp.StatusCode >= 400 {
+		err := fmt.Errorf("API returned %d: %s", resp.StatusCode, readMediaErrorBodyString(resp.Body))
+		return "", fmt.Errorf("%w: %v", ErrGenerationFailed, err)
+	}
+
+	var result struct {
+		RequestID string `json:"request_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("failed to decode veed/fal response: %v", err)
+	}
+	if result.RequestID == "" {
+		return "", fmt.Errorf("%w: no request_id returned", ErrGenerationFailed)
+	}
+	return result.RequestID, nil
+}
+
+// GenerateVideo creates a new video asset using Fal.ai async queue.
+func (v *FalGenerator) GenerateVideo(ctx context.Context, req VideoRequest) (string, error) {
+	url := v.baseURL + v.modelPath
+	body, err := buildFalVideoPayload(url, req)
 	if err != nil {
 		return "", err
-	}
-
-	// Pointing to a standard Fal.ai text/image to video model (e.g. luma or minimax)
-	// For VEED fabric specifically, you'd use their exact model path here.
-	modelPath := v.modelPath
-	url := v.baseURL + modelPath
-
-	apiSpec := map[string]any{
-		objects.FieldKeyKind:             bldr_v2.NewAPISpecBuilder().GetOntology(),
-		bldr_v2.APISpecFieldTargetSystem: "fal",
-		bldr_v2.APISpecFieldEndpoint:     url,
-		bldr_v2.APISpecFieldMethod:       http.MethodPost,
-		bldr_v2.APISpecFieldPayloadSchema: map[string]any{
-			"prompt":       "string",
-			"image_url":    "string",
-			"aspect_ratio": "string",
-			"duration":     "string",
-			"audio_url":    "string",
-		},
-	}
-
-	schema := apiSpec[bldr_v2.APISpecFieldPayloadSchema].(map[string]any)
-	for k := range payload {
-		if _, ok := schema[k]; !ok {
-			return "", fmt.Errorf("payload contains unknown field %s", k)
-		}
 	}
 
 	logger := logging.GetLoggerFromContext(ctx)
 	logging.FluentEvent(logger).Info("fal_generate_video_start").URL(url).Log()
 
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "fal",
 		bldr_v2.APISpecFieldEndpoint:     url,
@@ -149,42 +142,39 @@ func (v *FalGenerator) GenerateVideo(ctx context.Context, req VideoRequest) (str
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		respBytes, err := readBoundedErrorBody(resp.Body)
-		if err != nil {
-			respBytes = []byte(fmt.Sprintf("failed to read body: %v", err))
-		}
-		err = fmt.Errorf("API returned %d: %s", resp.StatusCode, string(respBytes))
+	requestID, err := decodeFalVideoRequestID(resp)
+	if err != nil {
 		logging.FluentEvent(logger).Error("fal_generate_video_failure", err).Log()
-		return "", fmt.Errorf("%w: %v", ErrGenerationFailed, err)
+		return "", err
 	}
 
-	var result struct {
-		RequestID string `json:"request_id"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		logging.FluentEvent(logger).Error("fal_generate_video_failure", err).Log()
-		return "", fmt.Errorf("failed to decode veed/fal response: %v", err)
-	}
-
-	if result.RequestID == "" {
-		err := fmt.Errorf("no request_id returned")
-		logging.FluentEvent(logger).Error("fal_generate_video_failure", err).Log()
-		return "", fmt.Errorf("%w: %v", ErrGenerationFailed, err)
-	}
-
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "fal",
 		bldr_v2.APISpecFieldEndpoint:     url,
 		"action":                         "generate_video",
 		objects.FieldKeyStatus:           "success",
-		"job_id":                         result.RequestID,
+		"job_id":                         requestID,
 	})
 
 	logging.FluentEvent(logger).Info("fal_generate_video_success").Log()
-	return result.RequestID, nil
+	return requestID, nil
+}
+
+func (v *FalGenerator) executeAuthorizedGet(ctx context.Context, logger *logging.EventLogger, url, failureEvent string) (*http.Response, error) {
+	builder := api_builders.NewBuilder().
+		SetURL(url).
+		SetMethod(http.MethodGet).
+		AddHeader("Authorization", "Key "+v.apiKey).
+		SetClient(v.client).
+		SetLogger(logger)
+
+	resp, err := v.executeWithResilience(ctx, builder)
+	if err != nil {
+		logging.FluentEvent(logger).Error(failureEvent, err).Log()
+		return nil, err
+	}
+	return resp, nil
 }
 
 func (v *FalGenerator) PollStatus(ctx context.Context, jobID string) (string, error) {
@@ -195,16 +185,8 @@ func (v *FalGenerator) PollStatus(ctx context.Context, jobID string) (string, er
 	logger := logging.GetLoggerFromContext(ctx)
 	logging.FluentEvent(logger).Info("fal_poll_status_start").URL(url).Log()
 
-	builder := api_builders.NewBuilder().
-		SetURL(url).
-		SetMethod(http.MethodGet).
-		AddHeader("Authorization", "Key "+v.apiKey).
-		SetClient(v.client).
-		SetLogger(logger)
-
-	resp, err := v.executeWithResilience(ctx, builder)
+	resp, err := v.executeAuthorizedGet(ctx, logger, url, "fal_poll_status_failure")
 	if err != nil {
-		logging.FluentEvent(logger).Error("fal_poll_status_failure", err).Log()
 		return "", err
 	}
 	defer resp.Body.Close()
@@ -260,16 +242,8 @@ func (v *FalGenerator) fetchFinalResult(ctx context.Context, modelPath, jobID st
 	logger := logging.GetLoggerFromContext(ctx)
 	logging.FluentEvent(logger).Info("fal_fetch_final_result_start").URL(url).Log()
 
-	builder := api_builders.NewBuilder().
-		SetURL(url).
-		SetMethod(http.MethodGet).
-		AddHeader("Authorization", "Key "+v.apiKey).
-		SetClient(v.client).
-		SetLogger(logger)
-
-	resp, err := v.executeWithResilience(ctx, builder)
+	resp, err := v.executeAuthorizedGet(ctx, logger, url, "fal_fetch_final_result_failure")
 	if err != nil {
-		logging.FluentEvent(logger).Error("fal_fetch_final_result_failure", err).Log()
 		return "", err
 	}
 	defer resp.Body.Close()
@@ -295,65 +269,75 @@ func (v *FalGenerator) fetchFinalResult(ctx context.Context, modelPath, jobID st
 	return "", err
 }
 
+const falRetryMaxJitterMillis = 1000
+
+func cryptoRetryJitter(maxMillis int64) time.Duration {
+	if maxMillis <= 0 {
+		return 0
+	}
+	n, err := cryptorand.Int(cryptorand.Reader, big.NewInt(maxMillis))
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return 0
+	}
+	return time.Duration(n.Int64()) * time.Millisecond
+}
+
+func waitForRetryBackoff(ctx context.Context, backoff time.Duration) error {
+	jitter := cryptoRetryJitter(falRetryMaxJitterMillis)
+	retryTimer := time.NewTimer(backoff + jitter)
+	select {
+	case <-ctx.Done():
+		if !retryTimer.Stop() {
+			select {
+			case <-retryTimer.C:
+			default:
+			}
+		}
+		return ctx.Err()
+	case <-retryTimer.C:
+		return nil
+	}
+}
+
 func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_builders.APIBuilder) (*http.Response, error) {
 	if err := v.cb.AllowRequest(); err != nil {
 		return nil, err
 	}
 
-	maxRetries := 3
-	backoff := 2 * time.Second
+	maxRetries := defaultMediaMaxRetries
+	backoff := defaultMediaRetryBackoff
 
 	for i := 0; i < maxRetries; i++ {
 		resp, err := builder.Build(ctx)
-
 		if err != nil {
 			if i == maxRetries-1 {
 				v.cb.RecordFailure()
 				return nil, err
 			}
-			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
-			retryTimer := time.NewTimer(backoff + jitter)
-			select {
-			case <-ctx.Done():
-				if !retryTimer.Stop() {
-					select {
-					case <-retryTimer.C:
-					default:
-					}
-				}
+			if waitErr := waitForRetryBackoff(ctx, backoff); waitErr != nil {
 				v.cb.RecordFailure()
-				return nil, ctx.Err()
-			case <-retryTimer.C:
+				return nil, waitErr
 			}
 			backoff *= 2
 			continue
 		}
 
 		if resp.StatusCode >= 500 || resp.StatusCode == 429 {
-			_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxMediaErrorBodyBytes))
-			if readErr != nil {
+			if _, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxMediaErrorBodyBytes)); readErr != nil {
 				logger := logging.GetLoggerFromContext(ctx)
 				logging.FluentEvent(logger).Error("fal_resilience_read_body_error", readErr).Log()
 			}
-			_ = resp.Body.Close()
-
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			if i == maxRetries-1 {
 				v.cb.RecordFailure()
 				return resp, nil
 			}
-			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
-			retryTimer := time.NewTimer(backoff + jitter)
-			select {
-			case <-ctx.Done():
-				if !retryTimer.Stop() {
-					select {
-					case <-retryTimer.C:
-					default:
-					}
-				}
+			if waitErr := waitForRetryBackoff(ctx, backoff); waitErr != nil {
 				v.cb.RecordFailure()
-				return nil, ctx.Err()
-			case <-retryTimer.C:
+				return nil, waitErr
 			}
 			backoff *= 2
 			continue

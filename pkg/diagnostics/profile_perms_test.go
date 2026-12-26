@@ -16,7 +16,7 @@ func TestWithCreatedFileEnforcesOwnerOnly0600Permissions(t *testing.T) {
 	}
 	dir := t.TempDir()
 	outPath := filepath.Join(dir, "heap_dump.prof")
-	if err := withCreatedFile(outPath, func(f *os.File) error {
+	if err := withCreatedFile(outPath, func(f *os.File, writer *diagnosticWriter) error {
 		_, err := f.WriteString("profile-data")
 		return err
 	}); err != nil {

@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // DefaultMaxCLISchedulerDaemonLifetime is the hard wall-clock ceiling for a
@@ -77,7 +79,7 @@ func StartBoundCLIScheduler(t testing.TB, opts BoundCLISchedulerOpts) *BoundCLIS
 		cancelBound: cancelBound,
 	}
 
-	startCmd := exec.Command(opts.CLIBinary, "scheduler", "start", "--test-id="+testID) //nolint:gosec // test binary path from caller
+	startCmd := execwrap.Command(opts.CLIBinary, "scheduler", "start", "--test-id="+testID)
 	WireCLISubprocessForIsolatedProject(startCmd, opts.ProjectRoot)
 	if opts.Env != nil {
 		startCmd.Env = opts.Env
@@ -105,7 +107,9 @@ func StartBoundCLIScheduler(t testing.TB, opts BoundCLISchedulerOpts) *BoundCLIS
 				return
 			}
 			stopCmd := buildSchedulerStopCmd(opts, testID)
-			_ = stopCmd.Run() //nolint:errcheck // best-effort orphan prevention
+			if stopErr := stopCmd.Run(); stopErr != nil {
+				logging.LogSwallowedError(stopErr)
+			}
 		}()
 	})
 
@@ -113,7 +117,7 @@ func StartBoundCLIScheduler(t testing.TB, opts BoundCLISchedulerOpts) *BoundCLIS
 }
 
 func buildSchedulerStopCmd(opts BoundCLISchedulerOpts, testID string) *exec.Cmd {
-	stopCmd := exec.Command(opts.CLIBinary, "scheduler", "stop", "--test-id="+testID, "--force") //nolint:gosec // test binary path from caller
+	stopCmd := execwrap.Command(opts.CLIBinary, "scheduler", "stop", "--test-id="+testID, "--force")
 	WireCLISubprocessForIsolatedProject(stopCmd, opts.ProjectRoot)
 	if opts.Env != nil {
 		stopCmd.Env = opts.Env

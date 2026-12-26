@@ -276,7 +276,11 @@ func TestCASPendingVisibility_UncleanShutdownWALReconcile(t *testing.T) {
 
 	// 2. Simulate process 2 restart: Reconcile WAL + pending visibility cache into durable indexes
 	casQueue := caspkg.NewListingIndexWriteQueueForTest()
-	defer casQueue.Shutdown()
+	defer func() {
+		if err := casQueue.Shutdown(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	cas := filecas.NewContentAddressableStorage(tempDir, "audit_event", casQueue)
 
 	if err := pendingCache.DumpPendingToDurableIndexes(func(kind string) (*filecas.ContentAddressableStorage, error) {

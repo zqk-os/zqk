@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -27,47 +27,22 @@ func NewVerifyCmd() *cobra.Command {
 }
 
 func runVerify(cmd *cobra.Command, env *docmanEnv) error {
-
-	rawIDs, err := cmd.Flags().GetStringArray("ids")
+	opts, format, err := parseVerifyOptions(cmd, env)
 	if err != nil {
-		return errfmt.Newf("failed to get ids flag").Wrap(err)
+		return err
 	}
-	rawPaths, err := cmd.Flags().GetStringArray(flagDocmanVerifyPath)
-	if err != nil {
-		return errfmt.Newf("failed to get path flag").Wrap(err)
-	}
-	ids := clipkg.ExpandCommaSeparatedIDs(rawIDs...)
-	targetPaths := clipkg.ExpandCommaSeparatedIDs(rawPaths...)
-	autoSeal, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal)
-	strict, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyStrict)
-	includeArchived, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived)
-	archiveMissing, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyArchiveMissing)
-	dryRun, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyDryRun)
-	format, _ := cmd.Flags().GetString("format")
 
 	verifier := docman.NewVerifier(env.storageProvider, env.projectRoot)
 
-	opts := docman.VerifyOptions{
-		IDs:             ids,
-		Paths:           targetPaths,
-		Subtrees:        env.subtrees,
-		ShippedOnly:     env.shippedOnly,
-		AutoSeal:        autoSeal,
-		Strict:          strict,
-		IncludeArchived: includeArchived,
-		ArchiveMissing:  archiveMissing,
-		DryRun:          dryRun,
-	}
-
 	logging.Fluent(env.logger).Info("Running doc_entry cryptographic verification").
-		Int("ids_count", len(ids)).
-		Int("paths_count", len(targetPaths)).
+		Int("ids_count", len(opts.IDs)).
+		Int("paths_count", len(opts.Paths)).
 		Int("subtrees_count", len(env.subtrees)).
 		Bool("shipped_only", env.shippedOnly).
-		Bool("auto_seal", autoSeal).
-		Bool("include_archived", includeArchived).
-		Bool("archive_missing", archiveMissing).
-		Bool("dry_run", dryRun).
+		Bool("auto_seal", opts.AutoSeal).
+		Bool("include_archived", opts.IncludeArchived).
+		Bool("archive_missing", opts.ArchiveMissing).
+		Bool("dry_run", opts.DryRun).
 		Log()
 
 	res, err := verifier.Verify(env.ctx, env.profile, opts)
@@ -75,79 +50,107 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 		return errfmt.Newf("verification failed").Wrap(err)
 	}
 
+	return renderVerifyOutput(cmd, format, opts, res)
+}
+
+func parseVerifyOptions(cmd *cobra.Command, env *docmanEnv) (docman.VerifyOptions, string, error) {
+	rawIDs, err := clipkg.GetStringList(cmd, "ids")
+	if err != nil {
+		return docman.VerifyOptions{}, emptyValue, errfmt.Newf("failed to get ids flag").Wrap(err)
+	}
+	rawPaths, err := clipkg.GetStringList(cmd, flagDocmanVerifyPath)
+	if err != nil {
+		return docman.VerifyOptions{}, emptyValue, errfmt.Newf("failed to get path flag").Wrap(err)
+	}
+
+	var flags clipkg.FlagBag
+	opts := docman.VerifyOptions{
+		IDs:             clipkg.ExpandCommaSeparatedIDs(rawIDs...),
+		Paths:           clipkg.ExpandCommaSeparatedIDs(rawPaths...),
+		Subtrees:        env.subtrees,
+		ShippedOnly:     env.shippedOnly,
+		AutoSeal:        readOptionalBoolFlag(&flags, cmd, bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal),
+		Strict:          readOptionalBoolFlag(&flags, cmd, bldr_cli_cmd_v1.FlagDocmanVerifyStrict),
+		IncludeArchived: readOptionalBoolFlag(&flags, cmd, bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived),
+		ArchiveMissing:  readOptionalBoolFlag(&flags, cmd, bldr_cli_cmd_v1.FlagDocmanVerifyArchiveMissing),
+		DryRun:          readOptionalBoolFlag(&flags, cmd, bldr_cli_cmd_v1.FlagDocmanVerifyDryRun),
+	}
+	format := readOptionalStringFlag(&flags, cmd, "format")
+	if err := flags.Err(); err != nil {
+		return docman.VerifyOptions{}, emptyValue, err
+	}
+	return opts, format, nil
+}
+
+func renderVerifyOutput(cmd *cobra.Command, format string, opts docman.VerifyOptions, res *docman.VerificationResult) error {
+	var payload []byte
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
 		raw, marshalErr := json.MarshalIndent(res, "", "  ")
 		if marshalErr != nil {
 			return errfmt.Newf("failed to marshal verification result as json").Wrap(marshalErr)
 		}
-		_ = cli.WriteOutput(cmd, append(raw, '\n'))
-		if strict && len(res.Violations) > 0 {
-			return errfmt.Errorf("doc_entry verification failed: %d violation(s) detected", len(res.Violations))
-		}
-		return nil
+		payload = append(raw, '\n')
 	case "yaml":
 		raw, marshalErr := yaml.Marshal(res)
 		if marshalErr != nil {
 			return errfmt.Newf("failed to marshal verification result as yaml").Wrap(marshalErr)
 		}
-		_ = cli.WriteOutput(cmd, raw)
-		if strict && len(res.Violations) > 0 {
-			return errfmt.Errorf("doc_entry verification failed: %d violation(s) detected", len(res.Violations))
-		}
-		return nil
+		payload = raw
+	default:
+		payload = []byte(formatVerifySummary(opts, res))
 	}
 
+	if err := cli.WriteOutput(cmd, payload); err != nil {
+		return err
+	}
+	if opts.Strict && len(res.Violations) > 0 {
+		return errfmt.Errorf("doc_entry verification failed: %d violation(s) detected", len(res.Violations))
+	}
+	return nil
+}
+
+func formatVerifySummary(opts docman.VerifyOptions, res *docman.VerificationResult) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Scanned %d doc_entry object(s):\n", res.TotalChecked))
-	sb.WriteString(fmt.Sprintf("  - Passed: %d\n", res.Passed))
-	sb.WriteString(fmt.Sprintf("  - Drifted: %d\n", res.Drifted))
-	sb.WriteString(fmt.Sprintf("  - Unsealed: %d\n", res.Unsealed))
-	sb.WriteString(fmt.Sprintf("  - Missing target: %d\n", res.Missing))
+	fmt.Fprintf(&sb, "Scanned %d doc_entry object(s):\n", res.TotalChecked)
+	fmt.Fprintf(&sb, "  - Passed: %d\n", res.Passed)
+	fmt.Fprintf(&sb, "  - Drifted: %d\n", res.Drifted)
+	fmt.Fprintf(&sb, "  - Unsealed: %d\n", res.Unsealed)
+	fmt.Fprintf(&sb, "  - Missing target: %d\n", res.Missing)
 	if res.SkippedArchived > 0 {
-		sb.WriteString(fmt.Sprintf("  - Skipped (archived): %d\n", res.SkippedArchived))
+		fmt.Fprintf(&sb, "  - Skipped (archived): %d\n", res.SkippedArchived)
 	}
-	if autoSeal {
-		sb.WriteString(fmt.Sprintf("  - Auto-sealed: %d\n", res.AutoSealed))
+	if opts.AutoSeal {
+		fmt.Fprintf(&sb, "  - Auto-sealed: %d\n", res.AutoSealed)
 	}
-	if archiveMissing {
-		if dryRun {
-			sb.WriteString(fmt.Sprintf("  - Would archive (missing, dry-run): %d\n", len(res.DryRunArchiveIDs)))
+	if opts.ArchiveMissing {
+		if opts.DryRun {
+			fmt.Fprintf(&sb, "  - Would archive (missing, dry-run): %d\n", len(res.DryRunArchiveIDs))
 		} else {
-			sb.WriteString(fmt.Sprintf("  - Archived (missing): %d\n", res.ArchivedMissing))
+			fmt.Fprintf(&sb, "  - Archived (missing): %d\n", res.ArchivedMissing)
 		}
 	}
 
-	if len(res.DryRunArchiveIDs) > 0 {
-		sb.WriteString("\nDry-run archive candidates (no changes made):\n")
-		for _, id := range res.DryRunArchiveIDs {
-			sb.WriteString(fmt.Sprintf("  - %s\n", id))
-		}
-	}
-
-	if len(res.ArchivedMissingIDs) > 0 {
-		sb.WriteString("\nArchived missing doc_entry object(s):\n")
-		for _, id := range res.ArchivedMissingIDs {
-			sb.WriteString(fmt.Sprintf("  - %s\n", id))
-		}
-	}
+	appendIDSection(&sb, "\nDry-run archive candidates (no changes made):\n", res.DryRunArchiveIDs)
+	appendIDSection(&sb, "\nArchived missing doc_entry object(s):\n", res.ArchivedMissingIDs)
 
 	if len(res.Violations) > 0 {
 		sb.WriteString("\nViolations:\n")
 		for _, v := range res.Violations {
-			sb.WriteString(fmt.Sprintf("  [%s] %s (%s): %s\n", v.Severity, v.ObjectID, v.Path, v.Message))
+			fmt.Fprintf(&sb, "  [%s] %s (%s): %s\n", v.Severity, v.ObjectID, v.Path, v.Message)
 		}
+	} else {
+		sb.WriteString("\n✓ All checked doc_entry objects cryptographically verified with 0 drift violations.\n")
 	}
+	return sb.String()
+}
 
-	_ = cli.WriteOutput(cmd, []byte(sb.String()))
-
-	if strict && len(res.Violations) > 0 {
-		return errfmt.Errorf("doc_entry verification failed: %d violation(s) detected", len(res.Violations))
+func appendIDSection(sb *strings.Builder, header string, ids []string) {
+	if len(ids) == 0 {
+		return
 	}
-
-	if len(res.Violations) == 0 {
-		_ = cli.WriteOutput(cmd, []byte("\n✓ All checked doc_entry objects cryptographically verified with 0 drift violations.\n"))
+	sb.WriteString(header)
+	for _, id := range ids {
+		fmt.Fprintf(sb, "  - %s\n", id)
 	}
-
-	return nil
 }

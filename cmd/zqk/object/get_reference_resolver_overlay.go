@@ -110,37 +110,7 @@ func resolveReferenceResolverOverlayRecursive(
 		return
 	}
 
-	// Collect candidate reference fields from keys.
-	refFieldIDs := make(map[string][]string)
-	for k, v := range obj {
-		if !isReferenceFieldKey(k) {
-			continue
-		}
-		if resolveSet != nil {
-			if _, ok := resolveSet[k]; !ok {
-				continue
-			}
-		}
-
-		ids := extractReferenceIDs(v)
-		if len(ids) == 0 {
-			continue
-		}
-
-		// Exclude empty strings defensively.
-		filtered := ids[:0]
-		for _, id := range ids {
-			if id != "" {
-				filtered = append(filtered, id)
-			}
-		}
-		if len(filtered) == 0 {
-			continue
-		}
-
-		refFieldIDs[k] = filtered
-	}
-
+	refFieldIDs := collectOverlayReferenceFieldIDs(obj, resolveSet)
 	if len(refFieldIDs) == 0 {
 		return
 	}
@@ -150,103 +120,16 @@ func resolveReferenceResolverOverlayRecursive(
 		stats.maxDepthReached = true
 	}
 
-	// De-duplicate referenced IDs across all fields for this layer.
-	uniqueIDs := make([]string, 0)
-	seen := make(map[string]struct{}, len(refFieldIDs))
-	for _, ids := range refFieldIDs {
-		for _, id := range ids {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			uniqueIDs = append(uniqueIDs, id)
-		}
+	uniqueIDs := collectOverlayUniqueIDs(refFieldIDs, stats)
+	if !fetchOverlayReferencedObjects(proc, obj, uniqueIDs, visited, idMemo, stats, maxTotalUniqueIDs) {
+		return
 	}
 
-	// Avoid unbounded work even in the recursive case.
-	// This keeps a single object get fast even if a single object has huge lists.
-	if len(uniqueIDs) > maxReferenceResolverOverlayReads {
-		uniqueIDs = uniqueIDs[:maxReferenceResolverOverlayReads]
-		stats.cappedAnything = true
-	}
-
-	// Bulk fetch referenced objects (memoized per request).
-	ctx := proc.OperationContext()
-	secCtx := proc.SecurityContext()
-
-	toFetch := make([]string, 0)
-	for _, id := range uniqueIDs {
-		if _, ok := idMemo[id]; ok {
-			continue
-		}
-		toFetch = append(toFetch, id)
-	}
-
-	// Apply global unique-id cap for worst-case safety.
-	if maxTotalUniqueIDs > 0 && len(visited)+len(toFetch) > maxTotalUniqueIDs {
-		stats.maxTotalUniqueIDsReached = true
-		stats.cappedAnything = true
-		allowed := maxTotalUniqueIDs - len(visited)
-		if allowed < 0 {
-			allowed = 0
-		}
-		if allowed < len(toFetch) {
-			toFetch = toFetch[:allowed]
-		}
-	}
-
-	if len(toFetch) > 0 {
-		bulk, err := proc.Storage().BulkGet(ctx, secCtx, toFetch)
-		if err != nil {
-			// Best-effort: don't break `object get` if resolution fails.
-			obj["reference_resolver_overlay_error"] = fmt.Sprintf("%v", err)
-			return
-		}
-
-		for _, entry := range bulk.Results {
-			refID, _ := entry[objects.FieldKeyID].(string)
-			if refID == "" {
-				continue
-			}
-			idMemo[refID] = entry
-			visited[refID] = struct{}{}
-		}
-	}
-
-	// Inject resolved slices for each reference field.
-	entriesCreated := 0
 	for fieldName, ids := range refFieldIDs {
 		resolvedKey := "resolved_" + fieldName
 		resolved := make([]map[string]any, 0, len(ids))
-
 		for _, id := range ids {
-			embed := make(map[string]any, 4)
-			embed[objects.FieldKeyID] = id
-
-			refObj := idMemo[id]
-			if refObj != nil {
-				embed[objects.FieldKeyKind] = refObj[objects.FieldKeyKind]
-				embed[objects.FieldKeyTitle] = refObj[objects.FieldKeyTitle]
-				embed[objects.FieldKeyStatus] = refObj[objects.FieldKeyStatus]
-			}
-
-			// For deeper resolution we need the raw reference fields on the referenced object.
-			// Copy only when we still have remaining depth budget.
-			if refObj != nil && depthRemaining > 1 {
-				for k, v := range refObj {
-					if !isReferenceFieldKey(k) {
-						continue
-					}
-					if resolveSet != nil {
-						if _, ok := resolveSet[k]; !ok {
-							continue
-						}
-					}
-					embed[k] = v
-				}
-			}
-
-			// Attempt deeper resolution for this referenced object.
+			embed := buildOverlayEmbeddedEntry(id, idMemo[id], depthRemaining, resolveSet)
 			if depthRemaining > 1 && !stats.maxTotalResolvedEntryReached && !stats.maxTotalUniqueIDsReached {
 				if _, done := processed[id]; !done {
 					processed[id] = struct{}{}
@@ -264,16 +147,134 @@ func resolveReferenceResolverOverlayRecursive(
 					)
 				}
 			}
-
 			resolved = append(resolved, embed)
-			entriesCreated++
 			stats.totalResolvedEntries++
 			if maxTotalResolvedEntry > 0 && stats.totalResolvedEntries >= maxTotalResolvedEntry {
 				stats.maxTotalResolvedEntryReached = true
 				stats.cappedAnything = true
 			}
 		}
-
 		obj[resolvedKey] = resolved
 	}
+}
+
+func collectOverlayReferenceFieldIDs(obj map[string]any, resolveSet map[string]struct{}) map[string][]string {
+	refFieldIDs := make(map[string][]string)
+	for k, v := range obj {
+		if !isReferenceFieldKey(k) {
+			continue
+		}
+		if resolveSet != nil {
+			if _, ok := resolveSet[k]; !ok {
+				continue
+			}
+		}
+		ids := extractReferenceIDs(v)
+		if len(ids) == 0 {
+			continue
+		}
+		filtered := ids[:0]
+		for _, id := range ids {
+			if id != "" {
+				filtered = append(filtered, id)
+			}
+		}
+		if len(filtered) > 0 {
+			refFieldIDs[k] = filtered
+		}
+	}
+	return refFieldIDs
+}
+
+func collectOverlayUniqueIDs(refFieldIDs map[string][]string, stats *referenceResolverOverlayStats) []string {
+	uniqueIDs := make([]string, 0)
+	seen := make(map[string]struct{}, len(refFieldIDs))
+	for _, ids := range refFieldIDs {
+		for _, id := range ids {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			uniqueIDs = append(uniqueIDs, id)
+		}
+	}
+	// Avoid unbounded work even in the recursive case.
+	if len(uniqueIDs) > maxReferenceResolverOverlayReads {
+		uniqueIDs = uniqueIDs[:maxReferenceResolverOverlayReads]
+		stats.cappedAnything = true
+	}
+	return uniqueIDs
+}
+
+func fetchOverlayReferencedObjects(
+	proc *cli.Processor,
+	obj map[string]any,
+	uniqueIDs []string,
+	visited map[string]struct{},
+	idMemo map[string]map[string]any,
+	stats *referenceResolverOverlayStats,
+	maxTotalUniqueIDs int,
+) bool {
+	toFetch := make([]string, 0)
+	for _, id := range uniqueIDs {
+		if _, ok := idMemo[id]; ok {
+			continue
+		}
+		toFetch = append(toFetch, id)
+	}
+	if maxTotalUniqueIDs > 0 && len(visited)+len(toFetch) > maxTotalUniqueIDs {
+		stats.maxTotalUniqueIDsReached = true
+		stats.cappedAnything = true
+		allowed := maxTotalUniqueIDs - len(visited)
+		if allowed < 0 {
+			allowed = 0
+		}
+		if allowed < len(toFetch) {
+			toFetch = toFetch[:allowed]
+		}
+	}
+	if len(toFetch) == 0 {
+		return true
+	}
+	bulk, err := proc.Storage().BulkGet(proc.OperationContext(), proc.SecurityContext(), toFetch)
+	if err != nil {
+		// Best-effort: don't break `object get` if resolution fails.
+		obj["reference_resolver_overlay_error"] = fmt.Sprintf("%v", err)
+		return false
+	}
+	for _, entry := range bulk.Results {
+		refID, _ := entry[objects.FieldKeyID].(string)
+		if refID == "" {
+			continue
+		}
+		idMemo[refID] = entry
+		visited[refID] = struct{}{}
+	}
+	return true
+}
+
+func buildOverlayEmbeddedEntry(id string, refObj map[string]any, depthRemaining int, resolveSet map[string]struct{}) map[string]any {
+	embed := make(map[string]any, 4)
+	embed[objects.FieldKeyID] = id
+	if refObj == nil {
+		return embed
+	}
+	embed[objects.FieldKeyKind] = refObj[objects.FieldKeyKind]
+	embed[objects.FieldKeyTitle] = refObj[objects.FieldKeyTitle]
+	embed[objects.FieldKeyStatus] = refObj[objects.FieldKeyStatus]
+
+	if depthRemaining > 1 {
+		for k, v := range refObj {
+			if !isReferenceFieldKey(k) {
+				continue
+			}
+			if resolveSet != nil {
+				if _, ok := resolveSet[k]; !ok {
+					continue
+				}
+			}
+			embed[k] = v
+		}
+	}
+	return embed
 }

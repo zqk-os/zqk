@@ -7,15 +7,14 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/config"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
-
 	"github.com/zqk-os/zqk/packs/interface/bldr_v2"
+	"github.com/zqk-os/zqk/pkg/config"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 	"github.com/zqk-os/zqk/pkg/specbuilder/api_builders"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // MubertGenerator implements the MediaGenerator interface for the Mubert API.
@@ -40,27 +39,17 @@ func NewMubertGenerator(ctx context.Context) (*MubertGenerator, error) {
 
 	baseURL := config.LLMMubertBaseURL().OrDefault("https://music-api.mubert.com/api/v3")
 
-	spec := specbuilder.APISpec{
-		Name:    "Mubert AI",
-		BaseURL: baseURL,
-		Timeout: 30 * time.Second,
-		RetryPolicy: specbuilder.RetryPolicy{
-			MaxRetries: 3,
-			Backoff:    2 * time.Second,
-		},
+	apiClient, err := buildMediaSpecClient("Mubert AI", baseURL)
+	if err != nil {
+		return nil, err
 	}
-	apiClient, _ := specbuilder.NewBuilder().
-		WithSpec(spec).
-		WithTelemetry(true).
-		WithResiliency(true).
-		Build()
 
 	gen := &MubertGenerator{
 		companyID:  companyID,
 		licenseTok: licenseTok,
 		baseURL:    baseURL,
 		client:     apiClient,
-		logger:     logging.GetLogger(),
+		logger:     logging.NewEventLogger(pkgctx.NewSystemContext()),
 	}
 
 	authCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -74,42 +63,34 @@ func NewMubertGenerator(ctx context.Context) (*MubertGenerator, error) {
 }
 
 func (m *MubertGenerator) authenticate(ctx context.Context) error {
-	payload := map[string]string{
+	endpoint := m.baseURL + "/service/customers"
+	payload := map[string]any{
 		"custom_id": "zqk_marketing_agent",
 	}
-	body, _ := json.Marshal(payload)
+	if err := validateMediaPayloadSchema("mubert", endpoint, payload, map[string]any{
+		"custom_id": "string",
+	}); err != nil {
+		return err
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 
 	if m.logger != nil {
 		logging.FluentEvent(m.logger).Info("Mubert authentication started").Log()
 	}
 
-	apiSpec := map[string]any{
-		objects.FieldKeyKind:             bldr_v2.NewAPISpecBuilder().GetOntology(),
-		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/service/customers",
-		bldr_v2.APISpecFieldMethod:       http.MethodPost,
-		bldr_v2.APISpecFieldPayloadSchema: map[string]any{
-			"custom_id": "string",
-		},
-	}
-
-	schema := apiSpec[bldr_v2.APISpecFieldPayloadSchema].(map[string]any)
-	for k := range payload {
-		if _, ok := schema[k]; !ok {
-			return fmt.Errorf("payload contains unknown field %s", k)
-		}
-	}
-
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/service/customers",
+		bldr_v2.APISpecFieldEndpoint:     endpoint,
 		"action":                         "authenticate",
 		objects.FieldKeyStatus:           "started",
 	})
 
 	resp, err := api_builders.NewBuilder().
-		SetURL(m.baseURL+"/service/customers").
+		SetURL(endpoint).
 		SetMethod(http.MethodPost).
 		SetBody(body).
 		AddHeader("Content-Type", "application/json").
@@ -128,8 +109,7 @@ func (m *MubertGenerator) authenticate(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, _ := readBoundedErrorBody(resp.Body)
-		err := fmt.Errorf("auth error %d: %s", resp.StatusCode, string(respBytes))
+		err := fmt.Errorf("auth error %d: %s", resp.StatusCode, readMediaErrorBodyString(resp.Body))
 		if m.logger != nil {
 			logging.FluentEvent(m.logger).Error("Mubert authentication failed", err).Log()
 		}
@@ -159,15 +139,57 @@ func (m *MubertGenerator) authenticate(ctx context.Context) error {
 		logging.FluentEvent(m.logger).Info("Mubert authentication completed").Log()
 	}
 
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/service/customers",
+		bldr_v2.APISpecFieldEndpoint:     endpoint,
 		"action":                         "authenticate",
 		objects.FieldKeyStatus:           "success",
 	})
 
 	return nil
+}
+
+func buildMubertTrackPayload(endpoint, prompt string) ([]byte, error) {
+	payload := map[string]any{
+		"mode":                 "track",
+		"duration":             15,
+		"bitrate":              128,
+		objects.FieldKeyFormat: "mp3",
+		"intensity":            "medium",
+		"prompt":               prompt,
+	}
+	schema := map[string]any{
+		"mode":                 "string",
+		"duration":             "integer",
+		"bitrate":              "integer",
+		objects.FieldKeyFormat: "string",
+		"intensity":            "string",
+		"prompt":               "string",
+	}
+	if err := validateMediaPayloadSchema("mubert", endpoint, payload, schema); err != nil {
+		return nil, err
+	}
+	return json.Marshal(payload)
+}
+
+func decodeMubertTrackID(resp *http.Response) (string, error) {
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("%w: API returned %d: %s", ErrGenerationFailed, resp.StatusCode, readMediaErrorBodyString(resp.Body))
+	}
+
+	var result struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("failed to decode mubert response: %v", err)
+	}
+	if result.Data.ID == "" {
+		return "", fmt.Errorf("%w: no track id returned", ErrGenerationFailed)
+	}
+	return result.Data.ID, nil
 }
 
 // GenerateAudio creates a new background track using Mubert's generation API.
@@ -176,16 +198,8 @@ func (m *MubertGenerator) GenerateAudio(ctx context.Context, req AudioRequest) (
 		logging.FluentEvent(m.logger).Info("Mubert GenerateAudio task started").Log()
 	}
 
-	payload := map[string]any{
-		"mode":                 "track",
-		"duration":             15,
-		"bitrate":              128,
-		objects.FieldKeyFormat: "mp3",
-		"intensity":            "medium",
-		"prompt":               req.Prompt,
-	}
-
-	body, err := json.Marshal(payload)
+	endpoint := m.baseURL + "/public/tracks"
+	body, err := buildMubertTrackPayload(endpoint, req.Prompt)
 	if err != nil {
 		if m.logger != nil {
 			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", err).Log()
@@ -193,38 +207,16 @@ func (m *MubertGenerator) GenerateAudio(ctx context.Context, req AudioRequest) (
 		return "", err
 	}
 
-	apiSpec := map[string]any{
-		objects.FieldKeyKind:             bldr_v2.NewAPISpecBuilder().GetOntology(),
-		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/public/tracks",
-		bldr_v2.APISpecFieldMethod:       http.MethodPost,
-		bldr_v2.APISpecFieldPayloadSchema: map[string]any{
-			"mode":                 "string",
-			"duration":             "integer",
-			"bitrate":              "integer",
-			objects.FieldKeyFormat: "string",
-			"intensity":            "string",
-			"prompt":               "string",
-		},
-	}
-
-	schema := apiSpec[bldr_v2.APISpecFieldPayloadSchema].(map[string]any)
-	for k := range payload {
-		if _, ok := schema[k]; !ok {
-			return "", fmt.Errorf("payload contains unknown field %s", k)
-		}
-	}
-
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/public/tracks",
+		bldr_v2.APISpecFieldEndpoint:     endpoint,
 		"action":                         "generate_audio",
 		objects.FieldKeyStatus:           "started",
 	})
 
 	resp, err := api_builders.NewBuilder().
-		SetURL(m.baseURL+"/public/tracks").
+		SetURL(endpoint).
 		SetMethod(http.MethodPost).
 		SetBody(body).
 		AddHeader("Content-Type", "application/json").
@@ -243,51 +235,28 @@ func (m *MubertGenerator) GenerateAudio(ctx context.Context, req AudioRequest) (
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		respBytes, _ := readBoundedErrorBody(resp.Body)
-		wrappedErr := fmt.Errorf("%w: API returned %d: %s", ErrGenerationFailed, resp.StatusCode, string(respBytes))
+	trackID, err := decodeMubertTrackID(resp)
+	if err != nil {
 		if m.logger != nil {
-			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", wrappedErr).Log()
+			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", err).Log()
 		}
-		return "", wrappedErr
-	}
-
-	var result struct {
-		Data struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		decodeErr := fmt.Errorf("failed to decode mubert response: %v", err)
-		if m.logger != nil {
-			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", decodeErr).Log()
-		}
-		return "", decodeErr
-	}
-
-	if result.Data.ID == "" {
-		emptyIDErr := fmt.Errorf("%w: no track id returned", ErrGenerationFailed)
-		if m.logger != nil {
-			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", emptyIDErr).Log()
-		}
-		return "", emptyIDErr
+		return "", err
 	}
 
 	if m.logger != nil {
-		logging.FluentEvent(m.logger).Info("Mubert GenerateAudio task completed").JobID(result.Data.ID).Log()
+		logging.FluentEvent(m.logger).Info("Mubert GenerateAudio task completed").JobID(trackID).Log()
 	}
 
-	_, _ = metrics.MetricPipelineForProject(nil, "").Sample(map[string]any{
+	sampleMediaMetric(map[string]any{
 		objects.FieldKeyKind:             "ai_interaction",
 		bldr_v2.APISpecFieldTargetSystem: "mubert",
-		bldr_v2.APISpecFieldEndpoint:     m.baseURL + "/public/tracks",
+		bldr_v2.APISpecFieldEndpoint:     endpoint,
 		"action":                         "generate_audio",
 		objects.FieldKeyStatus:           "success",
-		"job_id":                         result.Data.ID,
+		"job_id":                         trackID,
 	})
 
-	return result.Data.ID, nil
+	return trackID, nil
 }
 
 // GenerateVideo is not supported by Mubert.

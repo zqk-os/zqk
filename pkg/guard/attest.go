@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/precommit"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -209,7 +210,14 @@ func defaultTestCaseRunner(ctx context.Context, sp storage.ObjectStorageProvider
 			RunAt:      zqktime.NowRFC3339UTC(),
 		}, err
 	}
-	raw, _ := json.Marshal(res)
+	raw, marshalErr := json.Marshal(res)
+	if marshalErr != nil {
+		return TestEvidence{
+			TestCaseID: testCaseID,
+			Status:     "error",
+			RunAt:      zqktime.NowRFC3339UTC(),
+		}, errfmt.Newf("marshal test evidence for %s", testCaseID).Wrap(marshalErr)
+	}
 	sum := sha256.Sum256(raw)
 	status := "failed"
 	if res != nil && strings.EqualFold(res.Status, "passed") {
@@ -221,6 +229,78 @@ func defaultTestCaseRunner(ctx context.Context, sp storage.ObjectStorageProvider
 		EvidenceHash: hex.EncodeToString(sum[:]),
 		RunAt:        zqktime.NowRFC3339UTC(),
 	}, nil
+}
+
+func filterProtectedFiles(files, protectedPatterns []string) []string {
+	var protectedFiles []string
+	for _, f := range files {
+		if matched, pat := MatchProtectedPath(f, protectedPatterns); matched && pat != emptyValue {
+			protectedFiles = append(protectedFiles, f)
+		}
+	}
+	return protectedFiles
+}
+
+func runAttestationProtectedTests(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	projectRoot string,
+	protectedInAttest []string,
+	req RecordAttestationRequest,
+) ([]TestEvidence, string, error) {
+	if len(protectedInAttest) == 0 {
+		return nil, emptyValue, nil
+	}
+	requiredTests, reqErr := FindRequiredTestsForPaths(projectRoot, protectedInAttest, req.Identity.AccountID, req.Identity.SessionID)
+	if reqErr != nil {
+		return nil, emptyValue, errfmt.Newf("fail-closed: cannot inspect grant test requirements").Wrap(reqErr)
+	}
+	if len(requiredTests) == 0 {
+		return nil, emptyValue, nil
+	}
+	runner := req.TestRunner
+	if runner == nil {
+		runner = defaultTestCaseRunner
+	}
+	var testResults []TestEvidence
+	var failed []string
+	for _, tcID := range requiredTests {
+		ev, runErr := runner(ctx, sp, projectRoot, tcID)
+		if runErr != nil {
+			ev.TestCaseID = tcID
+			if ev.Status == emptyValue {
+				ev.Status = "error"
+			}
+			testResults = append(testResults, ev)
+			failed = append(failed, fmt.Sprintf("%s (%v)", tcID, runErr))
+			continue
+		}
+		testResults = append(testResults, ev)
+		if !strings.EqualFold(ev.Status, "passed") {
+			failed = append(failed, fmt.Sprintf("%s (status=%s)", tcID, ev.Status))
+		}
+	}
+	if len(failed) > 0 {
+		return nil, emptyValue, errfmt.Errorf("protected-path attestation rejected: required test_case(s) failed: %s (pass all required tests or obtain a signed override)", strings.Join(failed, ", "))
+	}
+	rawEvidence, marshalErr := json.Marshal(testResults)
+	if marshalErr != nil {
+		return nil, emptyValue, errfmt.Newf("marshal attestation test evidence").Wrap(marshalErr)
+	}
+	sum := sha256.Sum256(rawEvidence)
+	return testResults, hex.EncodeToString(sum[:]), nil
+}
+
+func hashAttestedFiles(projectRoot string, files []string) (map[string]string, error) {
+	fileHashes := make(map[string]string, len(files))
+	for _, f := range files {
+		h, hashErr := FileSHA256(filepath.Join(projectRoot, filepath.FromSlash(f)))
+		if hashErr != nil {
+			return nil, errfmt.Newf("hash attested file %s", f).Wrap(hashErr)
+		}
+		fileHashes[f] = h
+	}
+	return fileHashes, nil
 }
 
 // RecordAttestation creates and persists a change attestation, enforcing any required test_case
@@ -247,69 +327,24 @@ func RecordAttestation(ctx context.Context, sp storage.ObjectStorageProvider, pr
 		return nil, errfmt.Newf("fail-closed: cannot load protected paths").Wrap(err)
 	}
 
-	var protectedInAttest []string
-	for _, f := range normFiles {
-		if matched, _ := MatchProtectedPath(f, protectedPatterns); matched {
-			protectedInAttest = append(protectedInAttest, f)
-		}
-	}
+	protectedInAttest := filterProtectedFiles(normFiles, protectedPatterns)
 
 	// Capability 6: run required test_case IDs declared on grants covering protected paths.
-	var testResults []TestEvidence
-	var aggregateEvidenceHash string
-	if len(protectedInAttest) > 0 {
-		requiredTests, reqErr := FindRequiredTestsForPaths(projectRoot, protectedInAttest, req.Identity.AccountID, req.Identity.SessionID)
-		if reqErr != nil {
-			return nil, errfmt.Newf("fail-closed: cannot inspect grant test requirements").Wrap(reqErr)
-		}
-		if len(requiredTests) > 0 {
-			runner := req.TestRunner
-			if runner == nil {
-				runner = defaultTestCaseRunner
-			}
-			var failed []string
-			for _, tcID := range requiredTests {
-				ev, runErr := runner(ctx, sp, projectRoot, tcID)
-				if runErr != nil {
-					ev.TestCaseID = tcID
-					if ev.Status == emptyValue {
-						ev.Status = "error"
-					}
-					testResults = append(testResults, ev)
-					failed = append(failed, fmt.Sprintf("%s (%v)", tcID, runErr))
-					continue
-				}
-				testResults = append(testResults, ev)
-				if !strings.EqualFold(ev.Status, "passed") {
-					failed = append(failed, fmt.Sprintf("%s (status=%s)", tcID, ev.Status))
-				}
-			}
-			if len(failed) > 0 {
-				return nil, errfmt.Errorf("protected-path attestation rejected: required test_case(s) failed: %s (pass all required tests or obtain a signed override)", strings.Join(failed, ", "))
-			}
-			rawEvidence, _ := json.Marshal(testResults)
-			sum := sha256.Sum256(rawEvidence)
-			aggregateEvidenceHash = hex.EncodeToString(sum[:])
-		}
+	testResults, aggregateEvidenceHash, err := runAttestationProtectedTests(ctx, sp, projectRoot, protectedInAttest, req)
+	if err != nil {
+		return nil, err
 	}
 
-	fileHashes := make(map[string]string, len(normFiles))
-	for _, f := range normFiles {
-		h, hashErr := FileSHA256(filepath.Join(projectRoot, filepath.FromSlash(f)))
-		if hashErr != nil {
-			return nil, errfmt.Newf("hash attested file %s", f).Wrap(hashErr)
-		}
-		fileHashes[f] = h
+	fileHashes, err := hashAttestedFiles(projectRoot, normFiles)
+	if err != nil {
+		return nil, err
 	}
 
 	attestID, err := generateGuardID("ATT")
 	if err != nil {
 		return nil, err
 	}
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	now := guardTimeOrNow(req.Now)
 
 	att := &Attestation{
 		ID:           attestID,
@@ -385,16 +420,23 @@ func LoadAttestation(projectRoot, id string) (*Attestation, error) {
 	return &att, nil
 }
 
+func gitDiffNameOnlyArgs(projectRoot string, staged bool, commitRange string) ([]string, error) {
+	args := []string{"-C", projectRoot, "diff", "--name-only"}
+	if trimmed := strings.TrimSpace(commitRange); trimmed != emptyValue {
+		return append(args, trimmed), nil
+	}
+	if staged {
+		return append(args, "--cached"), nil
+	}
+	return nil, errfmt.Errorf("specify either --staged or --range <a>..<b>")
+}
+
 // ResolveGitChangedFiles returns the normalized sorted list of changed files from either
 // staged changes (`--staged`) or a commit range (`--range <a>..<b>`).
 func ResolveGitChangedFiles(ctx context.Context, projectRoot string, staged bool, commitRange string) ([]string, error) {
-	args := []string{"-C", projectRoot, "diff", "--name-only"}
-	if strings.TrimSpace(commitRange) != emptyValue {
-		args = append(args, strings.TrimSpace(commitRange))
-	} else if staged {
-		args = append(args, "--cached")
-	} else {
-		return nil, errfmt.Errorf("specify either --staged or --range <a>..<b>")
+	args, err := gitDiffNameOnlyArgs(projectRoot, staged, commitRange)
+	if err != nil {
+		return nil, err
 	}
 	cmd := execwrap.CommandContext(ctx, "git", args...)
 	out, err := cmd.CombinedOutput()
@@ -576,6 +618,81 @@ func ApproveDisparity(ctx context.Context, store storage.ObjectStorageProvider, 
 	return token, nil
 }
 
+func finalizeAttestationVerification(
+	projectRoot string,
+	writePreCommit bool,
+	res *VerifyAttestationResult,
+	err error,
+) (*VerifyAttestationResult, error) {
+	if writePreCommit {
+		if writeErr := WritePreCommitAttestationResult(projectRoot, res); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+	}
+	return res, err
+}
+
+func verifyAttestationDisparity(
+	ctx context.Context,
+	projectRoot string,
+	req VerifyAttestationRequest,
+	att *Attestation,
+	declaredFiles, actualFiles, unattested, missing []string,
+	now time.Time,
+) (*VerifyAttestationResult, error) {
+	token, tokErr := loadOverrideToken(projectRoot, req.OverridePath, att.ID)
+	if tokErr == nil && token != nil {
+		if applyErr := verifyAndApplyOverride(ctx, projectRoot, att, token, actualFiles, req.PubKeyRef, now); applyErr != nil {
+			res := &VerifyAttestationResult{
+				Valid:           false,
+				AttestationID:   att.ID,
+				DeclaredFiles:   declaredFiles,
+				ActualFiles:     actualFiles,
+				UnattestedFiles: unattested,
+				MissingFiles:    missing,
+				Reason:          fmt.Sprintf("signed override %s rejected: %v", token.DisparityID, applyErr),
+				Remediation: []string{
+					"Generate a fresh disparity request: zqk attest disparity --staged",
+					"Have an authorized approver sign it with an external key: zqk gate approve <DSP-ID> --key <external-key>",
+				},
+			}
+			return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, errfmt.Errorf("%s", res.Reason))
+		}
+		res := &VerifyAttestationResult{
+			Valid:             true,
+			AttestationID:     att.ID,
+			DeclaredFiles:     actualFiles,
+			ActualFiles:       actualFiles,
+			AmendedByOverride: true,
+			OverrideID:        token.DisparityID,
+			Reason:            fmt.Sprintf("attestation %s amended by signed override %s", att.ID, token.DisparityID),
+		}
+		return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, nil)
+	}
+
+	var diffParts []string
+	if len(unattested) > 0 {
+		diffParts = append(diffParts, fmt.Sprintf("unattested files in change (%d): %s", len(unattested), strings.Join(unattested, ", ")))
+	}
+	if len(missing) > 0 {
+		diffParts = append(diffParts, fmt.Sprintf("attested files missing from change (%d): %s", len(missing), strings.Join(missing, ", ")))
+	}
+	res := &VerifyAttestationResult{
+		Valid:           false,
+		AttestationID:   att.ID,
+		DeclaredFiles:   declaredFiles,
+		ActualFiles:     actualFiles,
+		UnattestedFiles: unattested,
+		MissingFiles:    missing,
+		Reason:          fmt.Sprintf("attestation %s mismatch: %s", att.ID, strings.Join(diffParts, "; ")),
+		Remediation: []string{
+			fmt.Sprintf("Re-record attestation for the exact files: zqk attest record --files %s --reason \"<reason>\"", strings.Join(actualFiles, ",")),
+			"Or request a human-signed override: zqk attest disparity --staged && zqk gate approve <DSP-ID> --key <external-key>",
+		},
+	}
+	return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, errfmt.Errorf("%s", res.Reason))
+}
+
 // VerifyAttestation verifies that staged or range-committed files match the recorded attestation.
 // On disparity, if a valid SignedOverrideToken is present, it amends the attestation, journals
 // the override preserving both original and added files, and marks the nonce spent.
@@ -583,10 +700,7 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 	if strings.TrimSpace(projectRoot) == emptyValue {
 		return nil, errfmt.Errorf("project root is required")
 	}
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
+	now := guardTimeOrNow(req.Now)
 
 	var actualFiles []string
 	var err error
@@ -610,10 +724,7 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 				"Record an attestation covering the exact changed files: zqk attest record --files <paths> --reason \"<reason>\"",
 			},
 		}
-		if req.WritePreCommit {
-			_ = WritePreCommitAttestationResult(projectRoot, res)
-		}
-		return res, errfmt.Errorf("%s", res.Reason)
+		return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, errfmt.Errorf("%s", res.Reason))
 	}
 
 	// Load protected paths from trusted ref if provided (Capability 7), else local.
@@ -624,10 +735,7 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 			AttestationID: att.ID,
 			Reason:        fmt.Sprintf("fail-closed: unable to load protected paths: %v", err),
 		}
-		if req.WritePreCommit {
-			_ = WritePreCommitAttestationResult(projectRoot, res)
-		}
-		return res, errfmt.Errorf("%s", res.Reason)
+		return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, errfmt.Errorf("%s", res.Reason))
 	}
 
 	declaredFiles := normalizeAndSortPaths(att.Files)
@@ -646,10 +754,7 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 					"Run required test_case objects and re-record attestation: zqk attest record --files <paths> --reason \"<reason>\"",
 				},
 			}
-			if req.WritePreCommit {
-				_ = WritePreCommitAttestationResult(projectRoot, res)
-			}
-			return res, testErr
+			return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, testErr)
 		}
 		res := &VerifyAttestationResult{
 			Valid:         true,
@@ -658,82 +763,14 @@ func VerifyAttestation(ctx context.Context, projectRoot string, req VerifyAttest
 			ActualFiles:   actualFiles,
 			Reason:        "staged/committed files match attestation exactly",
 		}
-		if req.WritePreCommit {
-			_ = WritePreCommitAttestationResult(projectRoot, res)
-		}
-		return res, nil
+		return finalizeAttestationVerification(projectRoot, req.WritePreCommit, res, nil)
 	}
 
-	// Disparity exists: attempt to apply a signed override token if present.
-	token, tokErr := loadOverrideToken(projectRoot, req.OverridePath, att.ID)
-	if tokErr == nil && token != nil {
-		if applyErr := verifyAndApplyOverride(ctx, projectRoot, att, token, actualFiles, req.PubKeyRef, now); applyErr != nil {
-			res := &VerifyAttestationResult{
-				Valid:           false,
-				AttestationID:   att.ID,
-				DeclaredFiles:   declaredFiles,
-				ActualFiles:     actualFiles,
-				UnattestedFiles: unattested,
-				MissingFiles:    missing,
-				Reason:          fmt.Sprintf("signed override %s rejected: %v", token.DisparityID, applyErr),
-				Remediation: []string{
-					"Generate a fresh disparity request: zqk attest disparity --staged",
-					"Have an authorized approver sign it with an external key: zqk gate approve <DSP-ID> --key <external-key>",
-				},
-			}
-			if req.WritePreCommit {
-				_ = WritePreCommitAttestationResult(projectRoot, res)
-			}
-			return res, errfmt.Errorf("%s", res.Reason)
-		}
-		res := &VerifyAttestationResult{
-			Valid:             true,
-			AttestationID:     att.ID,
-			DeclaredFiles:     actualFiles,
-			ActualFiles:       actualFiles,
-			AmendedByOverride: true,
-			OverrideID:        token.DisparityID,
-			Reason:            fmt.Sprintf("attestation %s amended by signed override %s", att.ID, token.DisparityID),
-		}
-		if req.WritePreCommit {
-			_ = WritePreCommitAttestationResult(projectRoot, res)
-		}
-		return res, nil
-	}
-
-	var diffParts []string
-	if len(unattested) > 0 {
-		diffParts = append(diffParts, fmt.Sprintf("unattested files in change (%d): %s", len(unattested), strings.Join(unattested, ", ")))
-	}
-	if len(missing) > 0 {
-		diffParts = append(diffParts, fmt.Sprintf("attested files missing from change (%d): %s", len(missing), strings.Join(missing, ", ")))
-	}
-	res := &VerifyAttestationResult{
-		Valid:           false,
-		AttestationID:   att.ID,
-		DeclaredFiles:   declaredFiles,
-		ActualFiles:     actualFiles,
-		UnattestedFiles: unattested,
-		MissingFiles:    missing,
-		Reason:          fmt.Sprintf("attestation %s mismatch: %s", att.ID, strings.Join(diffParts, "; ")),
-		Remediation: []string{
-			fmt.Sprintf("Re-record attestation for the exact files: zqk attest record --files %s --reason \"<reason>\"", strings.Join(actualFiles, ",")),
-			"Or request a human-signed override: zqk attest disparity --staged && zqk gate approve <DSP-ID> --key <external-key>",
-		},
-	}
-	if req.WritePreCommit {
-		_ = WritePreCommitAttestationResult(projectRoot, res)
-	}
-	return res, errfmt.Errorf("%s", res.Reason)
+	return verifyAttestationDisparity(ctx, projectRoot, req, att, declaredFiles, actualFiles, unattested, missing, now)
 }
 
 func verifyProtectedTestEvidence(projectRoot string, files []string, protectedPatterns []string, att *Attestation) error {
-	var protectedFiles []string
-	for _, f := range files {
-		if matched, _ := MatchProtectedPath(f, protectedPatterns); matched {
-			protectedFiles = append(protectedFiles, f)
-		}
-	}
+	protectedFiles := filterProtectedFiles(files, protectedPatterns)
 	if len(protectedFiles) == 0 {
 		return nil
 	}
@@ -811,40 +848,24 @@ func loadOverrideToken(projectRoot, overridePath, attestationID string) (*Signed
 	return matches[0], nil
 }
 
-func verifyAndApplyOverride(
-	ctx context.Context,
-	projectRoot string,
-	att *Attestation,
-	token *SignedOverrideToken,
-	actualFiles []string,
-	pubKeyRef string,
-	now time.Time,
-) error {
-	// 1. Resolve trusted public keys (from --pub-key-ref if provided, else local).
+func verifyOverrideTokenSignature(ctx context.Context, projectRoot string, token *SignedOverrideToken, pubKeyRef string) error {
 	trustedKeys, err := ResolveTrustedPublicKeys(ctx, projectRoot, pubKeyRef)
 	if err != nil {
 		return errfmt.Newf("trusted approver keys unavailable").Wrap(err)
 	}
-
-	// 2. Verify cryptographic signature against a trusted approver key.
 	signable, err := token.signableBytes()
 	if err != nil {
 		return errfmt.Newf("marshal override token").Wrap(err)
 	}
-	sigVerified := false
 	for _, pub := range trustedKeys {
 		if VerifyPayloadSignature(pub, signable, token.Signature) == nil {
-			sigVerified = true
-			break
+			return nil
 		}
 	}
-	if !sigVerified {
-		return errfmt.Errorf("signature verification failed (wrong key or tampered token)")
-	}
+	return errfmt.Errorf("signature verification failed (wrong key or tampered token)")
+}
 
-	disp := token.Disparity
-
-	// 3. Verify expiry.
+func verifyOverrideTokenFreshness(projectRoot string, disp DisparityRequest, now time.Time) error {
 	exp, err := time.Parse(time.RFC3339, disp.ExpiresAt)
 	if err != nil {
 		return errfmt.Errorf("invalid expiry timestamp %q", disp.ExpiresAt)
@@ -852,8 +873,6 @@ func verifyAndApplyOverride(
 	if now.After(exp) {
 		return errfmt.Errorf("override token expired at %s", disp.ExpiresAt)
 	}
-
-	// 4. Verify nonce not already spent.
 	if strings.TrimSpace(disp.Nonce) == emptyValue {
 		return errfmt.Errorf("override token missing nonce")
 	}
@@ -864,8 +883,10 @@ func verifyAndApplyOverride(
 	if spent {
 		return errfmt.Errorf("override nonce %s has already been spent (replay rejected)", shortHex(disp.Nonce))
 	}
+	return nil
+}
 
-	// 5. Verify all bound fields match current state.
+func verifyOverrideBindings(projectRoot string, att *Attestation, disp DisparityRequest, declaredNorm, actualFiles []string) error {
 	if disp.AttestationID != att.ID {
 		return errfmt.Errorf("bound attestation_id mismatch: token=%s, current=%s", disp.AttestationID, att.ID)
 	}
@@ -879,16 +900,12 @@ func verifyAndApplyOverride(
 	if disp.Requester != att.Identity {
 		return errfmt.Errorf("bound requester identity mismatch: token=%+v, attestation=%+v", disp.Requester, att.Identity)
 	}
-
-	declaredNorm := normalizeAndSortPaths(att.Files)
 	if !equalStringSlices(normalizeAndSortPaths(disp.DeclaredFiles), declaredNorm) {
 		return errfmt.Errorf("bound declared_files mismatch")
 	}
 	if !equalStringSlices(normalizeAndSortPaths(disp.ActualFiles), actualFiles) {
 		return errfmt.Errorf("bound actual_files mismatch")
 	}
-
-	// Verify before/after hashes for all differing files.
 	for pathKey, expectedBefore := range disp.BeforeHashes {
 		attHash := AbsentFileHash
 		if h, ok := att.FileHashes[pathKey]; ok && h != emptyValue {
@@ -907,8 +924,11 @@ func verifyAndApplyOverride(
 			return errfmt.Errorf("bound after_hash mismatch for %s (file modified after disparity)", pathKey)
 		}
 	}
+	return nil
+}
 
-	// 6. All checks passed: mark nonce spent, amend attestation, and journal override.
+func applyOverrideAmendment(projectRoot string, att *Attestation, token *SignedOverrideToken, declaredNorm, actualFiles []string) error {
+	disp := token.Disparity
 	if err := markNonceSpent(projectRoot, disp.Nonce, token.DisparityID); err != nil {
 		return errfmt.Newf("mark nonce spent").Wrap(err)
 	}
@@ -948,8 +968,29 @@ func verifyAndApplyOverride(
 	}); jErr != nil {
 		return errfmt.Newf("journal override").Wrap(jErr)
 	}
-
 	return nil
+}
+
+func verifyAndApplyOverride(
+	ctx context.Context,
+	projectRoot string,
+	att *Attestation,
+	token *SignedOverrideToken,
+	actualFiles []string,
+	pubKeyRef string,
+	now time.Time,
+) error {
+	if err := verifyOverrideTokenSignature(ctx, projectRoot, token, pubKeyRef); err != nil {
+		return err
+	}
+	if err := verifyOverrideTokenFreshness(projectRoot, token.Disparity, now); err != nil {
+		return err
+	}
+	declaredNorm := normalizeAndSortPaths(att.Files)
+	if err := verifyOverrideBindings(projectRoot, att, token.Disparity, declaredNorm, actualFiles); err != nil {
+		return err
+	}
+	return applyOverrideAmendment(projectRoot, att, token, declaredNorm, actualFiles)
 }
 
 func isNonceSpent(projectRoot, nonce string) (bool, error) {

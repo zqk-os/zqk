@@ -59,6 +59,19 @@ func findObjectFilePathByID(kindDir, objectID string) (string, error) {
 	return found, nil
 }
 
+func waitForObjectFilePathByID(kindDir, objectID string, timeout time.Duration) string {
+	var objectFile string
+	waitForConditionWithTimeoutSystem(pkgctx.NewSystemContext(), func() bool {
+		path, findErr := findObjectFilePathByID(kindDir, objectID)
+		if findErr == nil && path != emptyValue {
+			objectFile = path
+			return true
+		}
+		return false
+	}, timeout, 20*time.Millisecond)
+	return objectFile
+}
+
 // TestViolationResolution_Lifecycle_InvalidStatus tests lifecycle violation: invalid status
 // Resolution: Update status to valid value for the kind
 // Do not use t.Parallel(): ZQK_TEST_ROOT and CAS queue factory are process-global.
@@ -120,20 +133,9 @@ func TestViolationResolution_Lifecycle_InvalidStatus(t *testing.T) {
 	// Flush CAS so the file is on disk before we walk (async write-behind under bundler)
 	_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 
-	// Discover object file path (works for ID-based and CAS hash-based filenames).
-	// Retry a few times to allow async write-behind to complete.
+	// Discover object file path (works for ID-based and CAS hash-based filenames) using deterministic polling.
 	backlogDir := filepath.Join(testRoot, paths.ProcessBacklogDir)
-	var objectFile string
-	for i := 0; i < 20; i++ {
-		var findErr error
-		objectFile, findErr = findObjectFilePathByID(backlogDir, "BLI-304")
-		if findErr == nil && objectFile != emptyValue {
-			break
-		}
-		if i < 19 {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
+	objectFile := waitForObjectFilePathByID(backlogDir, "BLI-304", 2*time.Second)
 	if objectFile == emptyValue {
 		t.Skipf("Object file for BLI-304 not found after create (async or bundler env)")
 	}
@@ -216,18 +218,8 @@ func TestViolationResolution_Lifecycle_InvalidStatus(t *testing.T) {
 	objectIDCache := NewObjectIDCache()
 	_ = autoFixIssues(checkCtx, dummyCmd, parsedObj, objectFile, "backlog_item", issuesForFix, registry, nil, objectIDCache, nil)
 
-	// Re-discover object file path (autoFixIssues may have renamed to hash-based filename). Retry for async.
-	objectFile = ""
-	for i := 0; i < 20; i++ {
-		var findErr error
-		objectFile, findErr = findObjectFilePathByID(backlogDir, "BLI-304")
-		if findErr == nil && objectFile != emptyValue {
-			break
-		}
-		if i < 19 {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
+	// Re-discover object file path (autoFixIssues may have renamed to hash-based filename).
+	objectFile = waitForObjectFilePathByID(backlogDir, "BLI-304", 2*time.Second)
 	if objectFile == emptyValue {
 		t.Skipf("Object file for BLI-304 not found after autoFix (async or bundler env)")
 	}

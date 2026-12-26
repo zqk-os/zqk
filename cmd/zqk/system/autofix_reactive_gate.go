@@ -24,7 +24,8 @@ func canSkipAutofixRun(cmd *cobra.Command, args []string) bool {
 	if cmd == nil {
 		return false
 	}
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
+	getBool := cmd.Flags().GetBool
+	autoFix := wave6ReadFlag(getBool, "auto-fix")
 	if !autoFix {
 		return false
 	}
@@ -35,17 +36,17 @@ func canSkipAutofixRun(cmd *cobra.Command, args []string) bool {
 	}
 
 	// Explicit override/invalidation flags must bypass this gate.
-	force, _ := cmd.Flags().GetBool("force")
-	clearCache, _ := cmd.Flags().GetBool("clear-cache")
-	refreshCache, _ := cmd.Flags().GetBool("refresh-cache")
+	force := wave6ReadFlag(getBool, "force")
+	clearCache := wave6ReadFlag(getBool, "clear-cache")
+	refreshCache := wave6ReadFlag(getBool, "refresh-cache")
 	if force || clearCache || refreshCache {
 		return false
 	}
 
 	// Gate applies to background/scheduler sweeps and explicit scheduler batching.
 	isSchedulerJob := zqkenv.JobID().Get() != emptyValue
-	autoFixScheduler, _ := cmd.Flags().GetBool("auto-fix-scheduler")
-	skipIfLocked, _ := cmd.Flags().GetBool("skip-if-locked")
+	autoFixScheduler := wave6ReadFlag(getBool, "auto-fix-scheduler")
+	skipIfLocked := wave6ReadFlag(getBool, "skip-if-locked")
 	if !isSchedulerJob && !autoFixScheduler && !skipIfLocked {
 		return false
 	}
@@ -70,8 +71,13 @@ func canSkipAutofixRun(cmd *cobra.Command, args []string) bool {
 	if cache == nil {
 		return false
 	}
-	_ = cache.Load()
-	total, stale, _ := cache.Count()
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if loadErr := cache.Load(); loadErr != nil {
+		logging.Fluent(logger).Debug("Validation state cache load returned error during reactive gate check").
+			WithError(loadErr).
+			Log()
+	}
+	total, stale, withIssues := cache.Count()
 	if total == 0 || stale > 0 {
 		return false
 	}
@@ -90,10 +96,10 @@ func canSkipAutofixRun(cmd *cobra.Command, args []string) bool {
 		return false
 	}
 
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	logging.Fluent(logger).Info("Zero auto-fixable issues detected in clean kernel; skipping redundant validation scan").
 		String("job_id", zqkenv.JobID().Get()).
 		Int("clean_cached_objects", total).
+		Int("with_issues", withIssues).
 		Log()
 
 	return true

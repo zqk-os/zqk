@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -106,16 +107,13 @@ func sendStreamChunk(ctx context.Context, ch chan<- StreamChunk, chunk StreamChu
 	}
 }
 
-// StreamChatCompletion streams SSE deltas from an OpenAI-compatible /chat/completions endpoint.
-// Cancelling ctx immediately terminates the HTTP stream, closes the response body, and exits the worker goroutine.
-func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatCompletionRequest) (<-chan StreamChunk, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+func sendStreamChunkBestEffort(ctx context.Context, ch chan<- StreamChunk, chunk StreamChunk) {
+	if !sendStreamChunk(ctx, ch, chunk) {
+		return
 	}
-	if c.shouldMock() {
-		return nil, errfmt.Errorf("APIKey missing for %s; cannot stream chat completion", c.config.BaseURL)
-	}
+}
 
+func (c *OpenAIClient) buildOpenAIStreamRequest(ctx context.Context, req ChatCompletionRequest) (*http.Request, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = c.config.ChatModel
@@ -178,6 +176,70 @@ func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatComplet
 	if c.config.APIKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.config.APIKey)
 	}
+	return httpReq, nil
+}
+
+func streamOpenAISSE(ctx context.Context, resp *http.Response, ch chan<- StreamChunk) {
+	defer close(ch)
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}()
+
+	scanErr := forEachSSEDataLine(ctx, resp.Body, false, func(raw string) bool {
+		if raw == "" {
+			return true
+		}
+		if raw == "[DONE]" {
+			sendStreamChunkBestEffort(ctx, ch, StreamChunk{Done: true})
+			return false
+		}
+		var chunkPayload struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage *TokenUsage `json:"usage,omitempty"`
+		}
+		if err := json.Unmarshal([]byte(raw), &chunkPayload); err != nil {
+			return true
+		}
+		if len(chunkPayload.Choices) > 0 {
+			delta := chunkPayload.Choices[0].Delta.Content
+			if delta != "" || chunkPayload.Usage != nil {
+				if !sendStreamChunk(ctx, ch, StreamChunk{
+					Delta: delta,
+					Usage: chunkPayload.Usage,
+				}) {
+					return false
+				}
+			}
+		}
+		return true
+	})
+
+	if scanErr != nil && ctx.Err() == nil {
+		sendStreamChunkBestEffort(ctx, ch, StreamChunk{Err: scanErr, Done: true})
+	}
+}
+
+// StreamChatCompletion streams SSE deltas from an OpenAI-compatible /chat/completions endpoint.
+// Cancelling ctx immediately terminates the HTTP stream, closes the response body, and exits the worker goroutine.
+func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatCompletionRequest) (<-chan StreamChunk, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.shouldMock() {
+		return nil, errfmt.Errorf("APIKey missing for %s; cannot stream chat completion", c.config.BaseURL)
+	}
+
+	httpReq, err := c.buildOpenAIStreamRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
 	streamHTTP := &http.Client{Timeout: llmHTTPTimeout(c.config.Timeout)}
 	resp, err := streamHTTP.Do(httpReq)
@@ -186,60 +248,13 @@ func (c *OpenAIClient) StreamChatCompletion(ctx context.Context, req ChatComplet
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, newHTTPStatusError(resp.StatusCode, string(respBody), parseRetryAfter(resp.Header.Get("Retry-After")))
+		bodyText := readBoundedHTTPErrorBody(resp.Body)
+		return nil, newHTTPStatusError(resp.StatusCode, bodyText, parseRetryAfter(resp.Header.Get("Retry-After")))
 	}
 
 	ch := make(chan StreamChunk, sseStreamChannelCap)
 	goroutinelabels.NewGoroutine("llm_openai_stream", "stream openai-compatible SSE chunks").StartSimple(func() {
-		defer close(ch)
-		defer resp.Body.Close()
-
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, sseScannerInitBufBytes), sseScannerMaxBufBytes)
-		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return
-			}
-			line := strings.TrimSpace(scanner.Text())
-			if !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if raw == "" {
-				continue
-			}
-			if raw == "[DONE]" {
-				_ = sendStreamChunk(ctx, ch, StreamChunk{Done: true})
-				return
-			}
-			var chunkPayload struct {
-				Choices []struct {
-					Delta struct {
-						Content string `json:"content"`
-					} `json:"delta"`
-					FinishReason string `json:"finish_reason"`
-				} `json:"choices"`
-				Usage *TokenUsage `json:"usage,omitempty"`
-			}
-			if err := json.Unmarshal([]byte(raw), &chunkPayload); err != nil {
-				continue
-			}
-			if len(chunkPayload.Choices) > 0 {
-				delta := chunkPayload.Choices[0].Delta.Content
-				if delta != "" || chunkPayload.Usage != nil {
-					if !sendStreamChunk(ctx, ch, StreamChunk{
-						Delta: delta,
-						Usage: chunkPayload.Usage,
-					}) {
-						return
-					}
-				}
-			}
-		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			_ = sendStreamChunk(ctx, ch, StreamChunk{Err: err, Done: true})
-		}
+		streamOpenAISSE(ctx, resp, ch)
 	})
 
 	return ch, nil
@@ -348,4 +363,28 @@ func submitAsyncWithClient(parentCtx context.Context, client Client, provider, m
 	})
 
 	return handle, nil
+}
+
+// forEachSSEDataLine scans SSE data lines from body and calls handle for each non-empty payload.
+// Scanning stops when ctx is canceled, the stream ends, or handle returns false.
+func forEachSSEDataLine(ctx context.Context, body io.Reader, skipDone bool, handle func(raw string) bool) error {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, sseScannerInitBufBytes), sseScannerMaxBufBytes)
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if raw == "" || (skipDone && raw == "[DONE]") {
+			continue
+		}
+		if !handle(raw) {
+			return scanner.Err()
+		}
+	}
+	return scanner.Err()
 }

@@ -17,7 +17,10 @@ func TestBacklogItem_GetID(t *testing.T) {
 	}
 
 	// From URN
-	u, _ := dna.NewURN("pm", "backlog_item", "BLI-102")
+	u, err := dna.NewURN("pm", "backlog_item", "BLI-102")
+	if err != nil {
+		t.Fatalf("dna.NewURN: %v", err)
+	}
 	b2 := &BacklogItem{
 		BaseObject: dna.BaseObject{URN: u},
 	}
@@ -72,10 +75,6 @@ func TestInvariantGates_FullCoverage(t *testing.T) {
 		t.Errorf("expected error on non-provGetter")
 	}
 
-	// Missing fields
-	type mockProv struct {
-		prov dna.Provenance
-	}
 	// Missing hash
 	m := &mockAuditable{prov: dna.Provenance{}}
 	if err := pGate.Evaluate(ctx, m); err == nil {
@@ -125,7 +124,10 @@ func TestEpic_Methods(t *testing.T) {
 
 	// AddMemberWorkUnit
 	epic.AddMemberWorkUnit(nil) // safe no-op
-	bli, _ := NewBacklogItem("BLI-1", "Task 1", "Desc 1")
+	bli, err := NewBacklogItem("BLI-1", "Task 1", "Desc 1")
+	if err != nil {
+		t.Fatalf("NewBacklogItem: %v", err)
+	}
 	epic.AddMemberWorkUnit(bli)
 	// Duplicate add
 	epic.AddMemberWorkUnit(bli)
@@ -149,7 +151,10 @@ func TestEpic_Methods(t *testing.T) {
 
 	// CanPromote checks
 	// Referenced but not loaded
-	epic2, _ := NewEpic("epic-2", "Epic 2", "desc")
+	epic2, err := NewEpic("epic-2", "Epic 2", "desc")
+	if err != nil {
+		t.Fatalf("NewEpic: %v", err)
+	}
 	epic2.BacklogItemRefs = []string{"BLI-999"}
 	if err := epic2.CanPromote(ctx); err == nil {
 		t.Errorf("expected error on referenced but not loaded")
@@ -194,9 +199,11 @@ func TestADR_Methods(t *testing.T) {
 
 	// Superseded transition invariant gate
 	// Step through states to reach accepted
-	_ = adr.Transition(ctx, adr, "originated")
-	_ = adr.Transition(ctx, adr, "proposed")
-	_ = adr.Transition(ctx, adr, "accepted")
+	for _, state := range []string{"originated", "proposed", "accepted"} {
+		if err := adr.Transition(ctx, adr, state); err != nil {
+			t.Fatalf("transition to %s failed: %v", state, err)
+		}
+	}
 
 	// Attempt superseded without SupersededByRef
 	if err := adr.Transition(ctx, adr, "superseded"); err == nil {

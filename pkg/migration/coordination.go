@@ -10,6 +10,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -132,10 +133,78 @@ func createContextWithLoggingProfile(ctx context.Context, profile string) contex
 	return pkgctx.WithLoggingContext(ctx, loggingCtx)
 }
 
-// emitMigrationEventViaCoordinator emits migration events via the coordination system
-// This provides unified event routing for migration operations
-//
-//nolint:unparam // Keep profile parameter for future call sites; currently always defaults to "human".
+// buildMigrationCoordinator wires an ephemeral coordinator with storage audit, metrics,
+// logging, and operational routers for migration event emission.
+func buildMigrationCoordinator(projectRoot string, storageProvider storage.ObjectStorageProvider) *coordination.Coordinator {
+	auditRouter := coordination.StorageAuditRouterForProject(projectRoot, storageProvider)
+
+	var metricsRouter coordination.MetricsRouter
+	if storageProvider != nil {
+		metricsPipeline := metrics.MetricPipelineForProject(storageProvider, projectRoot)
+		metricsRouter = coordination.NewMetricPipelineRouter(metricsPipeline)
+	}
+
+	return coordination.NewCoordinator(coordination.CoordinatorConfig{
+		LoggingRouter:     &coordination.DefaultLoggingRouter{},
+		AuditRouter:       auditRouter,
+		MetricsRouter:     metricsRouter,
+		OperationalRouter: &coordination.DefaultOperationalRouter{},
+	})
+}
+
+func migrationEventSeverity(status string) string {
+	switch status {
+	case objects.ObjectStatusError, objects.ObjectStatusFailed:
+		return "high"
+	case objects.ObjectStatusCompleted:
+		return "medium"
+	default:
+		return "low"
+	}
+}
+
+// buildMigrationEventData constructs logging, audit, and metrics payloads for a migration event.
+func buildMigrationEventData(operationType, status, migrationID string, metadata map[string]any, duration time.Duration) *coordination.EventData {
+	auditMetadata := map[string]any{
+		objects.FieldKeyEventType:  fmt.Sprintf("migration_%s", status),
+		objects.FieldKeyOperation:  fmt.Sprintf("Migration: %s", operationType),
+		objects.FieldKeyTargetKind: "migration",
+		"migration_id":             migrationID,
+		objects.FieldKeySeverity:   migrationEventSeverity(status),
+	}
+	for k, v := range metadata {
+		auditMetadata[k] = v
+	}
+
+	loggingFields := []coordination.LoggingField{
+		{Key: "migration_id", Value: migrationID},
+		{Key: "operation_type", Value: operationType},
+		{Key: "status", Value: status},
+	}
+	if duration > 0 {
+		loggingFields = append(loggingFields, coordination.LoggingField{Key: "duration_seconds", Value: duration.Seconds()})
+	}
+
+	metricsData := map[string]any{
+		"migration_id":   migrationID,
+		"operation_type": operationType,
+	}
+	if duration > 0 {
+		metricsData[objects.FieldKeyDurationSeconds] = duration.Seconds()
+	}
+	for k, v := range metadata {
+		metricsData[k] = v
+	}
+
+	return &coordination.EventData{
+		LoggingFields: loggingFields,
+		AuditMetadata: auditMetadata,
+		MetricsData:   metricsData,
+	}
+}
+
+// emitMigrationEventViaCoordinator emits migration events via the coordination system.
+// This provides unified event routing for migration operations.
 func emitMigrationEventViaCoordinator(
 	ctx context.Context,
 	projectRoot string,
@@ -156,76 +225,8 @@ func emitMigrationEventViaCoordinator(
 
 	// Embed LoggingContext in context so coordinator logging respects --context profile
 	ctx = createContextWithLoggingProfile(ctx, profile)
-
-	// Create routers for coordinator
-	auditRouter := coordination.NewStorageAuditRouter(projectRoot, storageProvider)
-
-	// Create metrics pipeline for metrics router (if storage provider available)
-	var metricsRouter coordination.MetricsRouter
-	if storageProvider != nil {
-		metricsPipeline := metrics.MetricPipelineForProject(storageProvider, projectRoot)
-		metricsRouter = coordination.NewMetricPipelineRouter(metricsPipeline)
-	}
-
-	// Create coordinator with routers
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		AuditRouter:       auditRouter,
-		MetricsRouter:     metricsRouter,
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	// Build audit metadata
-	auditMetadata := make(map[string]any)
-	auditMetadata[objects.FieldKeyEventType] = fmt.Sprintf("migration_%s", status)
-	auditMetadata[objects.FieldKeyOperation] = fmt.Sprintf("Migration: %s", operationType)
-	auditMetadata[objects.FieldKeyTargetKind] = "migration"
-	auditMetadata["migration_id"] = migrationID
-
-	// Add metadata fields
-	for k, v := range metadata {
-		auditMetadata[k] = v
-	}
-
-	// Determine severity
-	severity := "low"
-	switch status {
-	case objects.ObjectStatusError, objects.ObjectStatusFailed:
-		severity = "high"
-	case objects.ObjectStatusCompleted:
-		severity = "medium"
-	}
-	auditMetadata[objects.FieldKeySeverity] = severity
-
-	// Build logging fields
-	loggingFields := []coordination.LoggingField{
-		{Key: "migration_id", Value: migrationID},
-		{Key: "operation_type", Value: operationType},
-		{Key: "status", Value: status},
-	}
-	if duration > 0 {
-		loggingFields = append(loggingFields, coordination.LoggingField{Key: "duration_seconds", Value: duration.Seconds()})
-	}
-
-	// Build metrics data
-	metricsData := make(map[string]any)
-	metricsData["migration_id"] = migrationID
-	metricsData["operation_type"] = operationType
-	if duration > 0 {
-		metricsData[objects.FieldKeyDurationSeconds] = duration.Seconds()
-	}
-
-	// Add metadata to metrics
-	for k, v := range metadata {
-		metricsData[k] = v
-	}
-
-	// Create event data
-	eventData := &coordination.EventData{
-		LoggingFields: loggingFields,
-		AuditMetadata: auditMetadata,
-		MetricsData:   metricsData,
-	}
+	coordinator := buildMigrationCoordinator(projectRoot, storageProvider)
+	eventData := buildMigrationEventData(operationType, status, migrationID, metadata, duration)
 
 	// Create event context (enable all channels for migrations)
 	eventCtx := coordination.NewEventContext(operationID, operationType, status).
@@ -236,7 +237,6 @@ func emitMigrationEventViaCoordinator(
 	if err != nil {
 		eventCtx = eventCtx.WithError(err)
 	}
-
 	if duration > 0 {
 		eventCtx = eventCtx.WithDuration(duration)
 	}
@@ -249,7 +249,9 @@ func emitMigrationEventViaCoordinator(
 	goroutinelabels.NewGoroutine("migration_event_emitter", "emitting migration event").
 		StartSimple(func() {
 			defer migrationEvents.done(projectRoot)
-			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			if emitErr := coordinator.Emit(ctx, eventCtx); emitErr != nil {
+				logging.LogSwallowedError(emitErr)
+			}
 			coordinator.Wait()
 		})
 }

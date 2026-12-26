@@ -377,15 +377,18 @@ func TestReportsROI_BenchmarkAndMultiRepoFleet(t *testing.T) {
 		assert.Contains(t, md1, "### Fleet Token-Savings Scorecard")
 		assert.Contains(t, md1, "| alpha-lite | `active` | 2 | 1 | 1 | 50.0% | 10000 |")
 		assert.Contains(t, md1, "| beta-lite | `active` | 1 | 1 | 0 | 100.0% | 20000 |")
-		// Strip Generated At line before comparing determinism across clock ticks.
-		assert.Equal(t, stripGeneratedAtLine(md1), stripGeneratedAtLine(md2))
+		// Normalize wall-clock derived timestamp lines (Window Start (UTC) and Generated At (UTC)) across clock ticks.
+		assert.Equal(t, stripVolatileROITimestampLines(md1), stripVolatileROITimestampLines(md2))
 
 		tbl, err := executeROICmd(t, repoAlpha, "--repos", repoAlpha+","+repoBeta, "--format", "table")
+		require.NoError(t, err)
+		tbl2, err := executeROICmd(t, repoAlpha, "--repos", repoAlpha+","+repoBeta, "--format", "table")
 		require.NoError(t, err)
 		assert.Contains(t, tbl, "Fleet Token-Savings Scorecard")
 		assert.Contains(t, tbl, "Fleet Tokens Saved:           30000")
 		assert.Contains(t, tbl, "alpha-lite")
 		assert.Contains(t, tbl, "beta-lite")
+		assert.Equal(t, stripVolatileROITimestampLines(tbl), stripVolatileROITimestampLines(tbl2))
 	})
 
 	t.Run("single_repo_benchmark", func(t *testing.T) {
@@ -400,16 +403,162 @@ func TestReportsROI_BenchmarkAndMultiRepoFleet(t *testing.T) {
 	})
 }
 
-func stripGeneratedAtLine(s string) string {
+const normalizedROITimestamp = "<UTC_TIMESTAMP>"
+
+type roiTimestampLineRule struct {
+	prefix     string
+	normalized string
+}
+
+var roiTimestampLineRules = []roiTimestampLineRule{
+	{prefix: "- **Window Start (UTC):**", normalized: "- **Window Start (UTC):** `" + normalizedROITimestamp + "`"},
+	{prefix: "- **Generated At (UTC):**", normalized: "- **Generated At (UTC):** `" + normalizedROITimestamp + "`"},
+	{prefix: "Window Start (UTC):", normalized: "Window Start (UTC):           " + normalizedROITimestamp},
+	{prefix: "Generated At (UTC):", normalized: "Generated At (UTC):           " + normalizedROITimestamp},
+}
+
+// stripVolatileROITimestampLines normalizes wall-clock derived ROI timestamp
+// header lines (Window Start (UTC) and Generated At (UTC) in markdown and table
+// outputs) without masking report metrics, section headers, or fleet table rows.
+func stripVolatileROITimestampLines(s string) string {
 	lines := strings.Split(s, "\n")
-	filtered := make([]string, 0, len(lines))
+	normalized := make([]string, 0, len(lines))
 	for _, line := range lines {
-		if strings.Contains(line, "Generated At (UTC)") {
-			continue
+		replaced := line
+		for _, rule := range roiTimestampLineRules {
+			if strings.HasPrefix(line, rule.prefix) {
+				replaced = rule.normalized
+				break
+			}
 		}
-		filtered = append(filtered, line)
+		normalized = append(normalized, replaced)
 	}
-	return strings.Join(filtered, "\n")
+	return strings.Join(normalized, "\n")
+}
+
+func stripGeneratedAtLine(s string) string {
+	return stripVolatileROITimestampLines(s)
+}
+
+func newTestROIBenchmarkReport(sinceUTC, generatedAt string) ROISummaryReport {
+	return ROISummaryReport{
+		ReportType:      "roi",
+		TelemetryStatus: roiStatusActive,
+		SinceWindow:     "30d",
+		SinceUTC:        sinceUTC,
+		GeneratedAt:     generatedAt,
+		VerifiedClosures: ROIVerifiedClosures{
+			BacklogItemsComplete:        2,
+			BacklogItemsTotal:           3,
+			BacklogItemsCompleteInRange: 2,
+			ASTVerifiedClosures:         2,
+			ClosureVerificationRatePct:  100.0,
+			PriorityPlansComplete:       1,
+			PriorityPlansTotal:          2,
+			CriteriaValidated:           4,
+			CriteriaTotal:               5,
+		},
+		DefectPrevention: ROIDefectPrevention{
+			TechnicalDebtResolved:   1,
+			TechnicalDebtTotal:      2,
+			ActivePolicies:          3,
+			ActiveValidationRules:   4,
+			CommandInvocationsTotal: 10,
+			CommandFailuresCaught:   1,
+		},
+		TokenSavings: ROITokenSavings{
+			TelemetryAvailable:         true,
+			TotalSearchInvocations:     3,
+			ZgrepCompliantCount:        2,
+			RawSearchNonCompliantCount: 1,
+			ComplianceRatioPct:         66.7,
+			EstimatedTokensSaved:       30000,
+		},
+		Benchmark: &ROIBenchmarkScorecard{
+			BenchmarkMode:              true,
+			ReposTotal:                 2,
+			ReposWithTelemetry:         2,
+			TotalSearchInvocations:     3,
+			ZgrepCompliantCount:        2,
+			RawSearchNonCompliantCount: 1,
+			ComplianceRatioPct:         66.7,
+			EstimatedTokensSaved:       30000,
+			EstimatedCostSavedUSD:      0.0900,
+			Repos: []ROIRepoScorecard{
+				{
+					RepoName:        "alpha-lite",
+					TelemetryStatus: roiStatusActive,
+					TokenSavings: ROITokenSavings{
+						TelemetryAvailable:         true,
+						TotalSearchInvocations:     2,
+						ZgrepCompliantCount:        1,
+						RawSearchNonCompliantCount: 1,
+						ComplianceRatioPct:         50.0,
+						EstimatedTokensSaved:       10000,
+					},
+				},
+				{
+					RepoName:        "beta-lite",
+					TelemetryStatus: roiStatusActive,
+					TokenSavings: ROITokenSavings{
+						TelemetryAvailable:     true,
+						TotalSearchInvocations: 1,
+						ZgrepCompliantCount:    1,
+						ComplianceRatioPct:     100.0,
+						EstimatedTokensSaved:   20000,
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestROIMarkdownTimestampNormalization_ClockSkewBoundary(t *testing.T) {
+	t.Parallel()
+
+	base := newTestROIBenchmarkReport("2026-10-25T23:01:37Z", "2026-11-24T23:01:37Z")
+	skewed := newTestROIBenchmarkReport("2026-10-25T23:01:38Z", "2026-11-24T23:01:38Z")
+
+	mdBase := formatROIMarkdown(base)
+	mdSkewed := formatROIMarkdown(skewed)
+	assert.NotEqual(t, mdBase, mdSkewed)
+	assert.Equal(t, stripVolatileROITimestampLines(mdBase), stripVolatileROITimestampLines(mdSkewed))
+	assert.Equal(t, stripGeneratedAtLine(mdBase), stripGeneratedAtLine(mdSkewed))
+
+	tblBase := formatROITable(base)
+	tblSkewed := formatROITable(skewed)
+	assert.NotEqual(t, tblBase, tblSkewed)
+	assert.Equal(t, stripVolatileROITimestampLines(tblBase), stripVolatileROITimestampLines(tblSkewed))
+
+	mutations := map[string]func(*ROISummaryReport){
+		"tokens_saved_metric": func(r *ROISummaryReport) {
+			r.TokenSavings.EstimatedTokensSaved = 30001
+		},
+		"compliance_ratio_metric": func(r *ROISummaryReport) {
+			r.TokenSavings.ComplianceRatioPct = 75.0
+		},
+		"fleet_repo_tokens_saved": func(r *ROISummaryReport) {
+			r.Benchmark.Repos[0].TokenSavings.EstimatedTokensSaved = 10001
+		},
+		"fleet_repo_compliance_pct": func(r *ROISummaryReport) {
+			r.Benchmark.Repos[1].TokenSavings.ComplianceRatioPct = 90.0
+		},
+		"missing_window_start": func(r *ROISummaryReport) {
+			r.SinceUTC = ""
+		},
+	}
+
+	normalizedBaseMD := stripVolatileROITimestampLines(mdBase)
+	normalizedBaseTbl := stripVolatileROITimestampLines(tblBase)
+	for name, mutate := range mutations {
+		t.Run("preserves_real_diff_"+name, func(t *testing.T) {
+			t.Parallel()
+			changed := newTestROIBenchmarkReport("2026-10-25T23:01:38Z", "2026-11-24T23:01:38Z")
+			mutate(&changed)
+			assert.NotEqual(t, normalizedBaseMD, stripVolatileROITimestampLines(formatROIMarkdown(changed)))
+			assert.NotEqual(t, normalizedBaseTbl, stripVolatileROITimestampLines(formatROITable(changed)))
+		})
+	}
 }
 
 func TestReportsROI_ReposNegativeBoundaries(t *testing.T) {

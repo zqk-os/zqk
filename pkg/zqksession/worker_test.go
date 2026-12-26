@@ -2,6 +2,7 @@ package zqksession
 
 import (
 	"context"
+
 	"github.com/zqk-os/zqk/pkg/config"
 
 	"errors"
@@ -133,6 +134,22 @@ func TestStartWorkerSessionCreatesFreshTypedSession(t *testing.T) {
 	}
 }
 
+func mustStartWorkerSessionWithParent(t *testing.T, sp storage.ObjectStorageProvider, parentID string) string {
+	t.Helper()
+	id, err := StartWorkerSession(context.Background(), WorkerSessionInput{
+		ProjectRoot:     t.TempDir(),
+		AgentID:         "agent-seat-1",
+		ParentSessionID: parentID,
+	}, sp)
+	if err != nil {
+		t.Fatalf("StartWorkerSession: %v", err)
+	}
+	if id == EmptyValue {
+		t.Fatal("expected worker session id")
+	}
+	return id
+}
+
 func TestStartWorkerSessionAttachesFileBackedParent(t *testing.T) {
 	cfg := config.Get()
 	orig := cfg.System.StreamStorageEnabled
@@ -147,17 +164,7 @@ func TestStartWorkerSessionAttachesFileBackedParent(t *testing.T) {
 			"ZQK-parent": {objects.FieldKeyID: "ZQK-parent"},
 		},
 	}
-	id, err := StartWorkerSession(context.Background(), WorkerSessionInput{
-		ProjectRoot:     t.TempDir(),
-		AgentID:         "agent-seat-1",
-		ParentSessionID: "ZQK-parent",
-	}, sp)
-	if err != nil {
-		t.Fatalf("StartWorkerSession: %v", err)
-	}
-	if id == EmptyValue {
-		t.Fatal("expected worker session id")
-	}
+	mustStartWorkerSessionWithParent(t, sp, "ZQK-parent")
 	if got, _ := sp.created[0][objects.FieldKeyParentSessionRef].(string); got != "ZQK-parent" {
 		t.Fatalf("parent_session_ref = %q, want ZQK-parent when session kind is file/CAS", got)
 	}
@@ -173,17 +180,7 @@ func TestStartWorkerSessionOmitsStreamBackedReadableParent(t *testing.T) {
 			"ZQK-stream-parent": {objects.FieldKeyID: "ZQK-stream-parent"},
 		},
 	}
-	id, err := StartWorkerSession(context.Background(), WorkerSessionInput{
-		ProjectRoot:     t.TempDir(),
-		AgentID:         "agent-seat-1",
-		ParentSessionID: "ZQK-stream-parent",
-	}, sp)
-	if err != nil {
-		t.Fatalf("StartWorkerSession: %v", err)
-	}
-	if id == EmptyValue {
-		t.Fatal("expected worker session id")
-	}
+	mustStartWorkerSessionWithParent(t, sp, "ZQK-stream-parent")
 	if _, ok := sp.created[0][objects.FieldKeyParentSessionRef]; ok {
 		t.Fatalf("parent_session_ref should be omitted for stream-backed parents, got %#v", sp.created[0][objects.FieldKeyParentSessionRef])
 	}
@@ -193,17 +190,7 @@ func TestStartWorkerSessionOmitsUnreadableParent(t *testing.T) {
 	t.Parallel()
 
 	sp := &captureStorage{}
-	id, err := StartWorkerSession(context.Background(), WorkerSessionInput{
-		ProjectRoot:     t.TempDir(),
-		AgentID:         "agent-seat-1",
-		ParentSessionID: "ZQK-ghost-stream",
-	}, sp)
-	if err != nil {
-		t.Fatalf("StartWorkerSession: %v", err)
-	}
-	if id == EmptyValue {
-		t.Fatal("expected worker session id")
-	}
+	mustStartWorkerSessionWithParent(t, sp, "ZQK-ghost-stream")
 	if len(sp.created) != 1 {
 		t.Fatalf("created %d sessions, want 1", len(sp.created))
 	}

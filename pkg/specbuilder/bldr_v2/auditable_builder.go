@@ -33,6 +33,14 @@ func NewAuditableBuilder() *AuditableBuilder {
 
 // addAuditableFields adds the auditable fields
 func (b *AuditableBuilder) addAuditableFields() {
+	b.addAuditableFieldsPart1()
+	b.addAuditableFieldsPart2()
+	b.addAuditableFieldsPart3()
+	b.addAuditableFieldsPart4()
+	b.addAuditableFieldsPart5()
+}
+
+func (b *AuditableBuilder) addAuditableFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("archived_at", "datetime").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("role with archive permission.").
@@ -90,6 +98,9 @@ func (b *AuditableBuilder) addAuditableFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUD-008"))
+}
+
+func (b *AuditableBuilder) addAuditableFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("change_log", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -144,6 +155,9 @@ func (b *AuditableBuilder) addAuditableFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUD-001"))
+}
+
+func (b *AuditableBuilder) addAuditableFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("created_by", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -201,6 +215,9 @@ func (b *AuditableBuilder) addAuditableFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUD-006"))
+}
+
+func (b *AuditableBuilder) addAuditableFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("origin_system", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation/importer").
@@ -258,6 +275,9 @@ func (b *AuditableBuilder) addAuditableFields() {
 		WithPermissions("r-x").
 		WithSemanticType("expression").
 		WithProfileCode("AUD-010"))
+}
+
+func (b *AuditableBuilder) addAuditableFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("updated_at", "datetime").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").

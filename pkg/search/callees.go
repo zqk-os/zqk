@@ -86,17 +86,31 @@ func FindCallees(opts CalleeOptions) (*CalleeResult, error) {
 		return nil, fmt.Errorf("symbol name is required for callee lookup")
 	}
 
+	callerLocs, callees := collectUniqueCallees(root, files, targetRecv, targetName)
 	result := &CalleeResult{
-		Symbol:  symbol,
-		Callees: []CalleeEntry{},
+		Symbol:          symbol,
+		CallerLocations: callerLocs,
+		Callees:         callees,
+	}
+	sortCalleeResult(result)
+
+	if opts.MaxResults > 0 && len(result.Callees) > opts.MaxResults {
+		result.Callees = result.Callees[:opts.MaxResults]
+		result.Truncated = true
 	}
 
+	return result, nil
+}
+
+func collectUniqueCallees(root string, files []string, targetRecv, targetName string) ([]CalleeDefinition, []CalleeEntry) {
 	type calleeDedupKey struct {
 		file       string
 		line       int
 		calleeName string
 	}
 	seen := make(map[calleeDedupKey]bool)
+	var callerLocs []CalleeDefinition
+	callees := []CalleeEntry{}
 
 	for _, absPath := range files {
 		data, readErr := fileutil.ReadFile(absPath)
@@ -124,7 +138,7 @@ func FindCallees(opts CalleeOptions) (*CalleeResult, error) {
 		}
 
 		if len(defs) > 0 {
-			result.CallerLocations = append(result.CallerLocations, defs...)
+			callerLocs = append(callerLocs, defs...)
 		}
 		for _, entry := range entries {
 			key := calleeDedupKey{
@@ -136,41 +150,41 @@ func FindCallees(opts CalleeOptions) (*CalleeResult, error) {
 				continue
 			}
 			seen[key] = true
-			result.Callees = append(result.Callees, entry)
+			callees = append(callees, entry)
 		}
 	}
+	return callerLocs, callees
+}
 
+func compareCalleeFileAndLine(fileA string, lineA int, fileB string, lineB int) (bool, bool) {
+	if fileA != fileB {
+		return true, fileA < fileB
+	}
+	if lineA != lineB {
+		return true, lineA < lineB
+	}
+	return false, false
+}
+
+func sortCalleeResult(result *CalleeResult) {
 	sort.SliceStable(result.CallerLocations, func(i, j int) bool {
 		a, b := result.CallerLocations[i], result.CallerLocations[j]
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
+		if decided, less := compareCalleeFileAndLine(a.File, a.Line, b.File, b.Line); decided {
+			return less
 		}
 		return a.EndLine < b.EndLine
 	})
 
 	sort.SliceStable(result.Callees, func(i, j int) bool {
 		a, b := result.Callees[i], result.Callees[j]
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
+		if decided, less := compareCalleeFileAndLine(a.File, a.Line, b.File, b.Line); decided {
+			return less
 		}
 		if a.CalleeName != b.CalleeName {
 			return a.CalleeName < b.CalleeName
 		}
 		return a.Column < b.Column
 	})
-
-	if opts.MaxResults > 0 && len(result.Callees) > opts.MaxResults {
-		result.Callees = result.Callees[:opts.MaxResults]
-		result.Truncated = true
-	}
-
-	return result, nil
 }
 
 func calleeCollectFiles(root string, paths []string, exts []string) ([]string, error) {
@@ -679,6 +693,5 @@ func isPrecededByDeclKeyword(segment []byte, identStart int) bool {
 	for k >= 0 && isCalleeIdentPart(segment[k]) {
 		k--
 	}
-	prev := string(segment[k+1 : end])
-	return calleeDeclIntroKeywords[prev]
+	return calleeDeclIntroKeywords[string(segment[k+1:end])]
 }

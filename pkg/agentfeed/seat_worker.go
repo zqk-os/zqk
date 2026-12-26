@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -489,11 +490,14 @@ func handleCommsChallenge(ctx context.Context, opts SeatWorkerOptions, chal Comm
 	if opts.SkipWake {
 		return nil
 	}
-	_ = WakePeerOpts(ctx, WakePeerOptions{
+	wakeRes := WakePeerOpts(ctx, WakePeerOptions{
 		ProjectRoot: root,
 		Message:     workMsg,
 		ToAgentID:   replyTo,
 		InReplyTo:   res.EventID,
 	})
+	if wakeRes.Error != "" {
+		logging.LogSwallowedError(errfmt.Errorf("COMMS work wake: %s", wakeRes.Error))
+	}
 	return nil
 }

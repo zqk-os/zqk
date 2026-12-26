@@ -2,9 +2,7 @@ package vet
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,6 +15,10 @@ import (
 
 // CheckCLINames scans Go files in projectRoot for hardcoded canonical CLI invocations.
 func CheckCLINames(projectRoot string, files []string, cfg *GatesConfig) ([]Finding, error) {
+	return checkCLINamesWithCache(projectRoot, files, cfg, nil)
+}
+
+func checkCLINamesWithCache(projectRoot string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -24,7 +26,7 @@ func CheckCLINames(projectRoot string, files []string, cfg *GatesConfig) ([]Find
 
 	if len(files) == 0 {
 		var err error
-		files, err = collectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs)
+		files, err = cachedCollectGoFiles(projectRoot, cfg.Hygiene.GoScanDirs, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -46,11 +48,7 @@ func CheckCLINames(projectRoot string, files []string, cfg *GatesConfig) ([]Find
 		if isPathExempt(rel, cfg.Hygiene.CLIExemptFiles) || isPathExempt(rel, cfg.Hygiene.Exemptions) {
 			continue
 		}
-		abs := rel
-		if !filepath.IsAbs(rel) {
-			abs = filepath.Join(projectRoot, rel)
-		}
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(projectRoot, rel, cache)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				continue
@@ -61,8 +59,7 @@ func CheckCLINames(projectRoot string, files []string, cfg *GatesConfig) ([]Find
 			continue
 		}
 
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+		fset, f, _, err := cachedParseGoFile(projectRoot, rel, 0, cache)
 		if err != nil {
 			continue
 		}
@@ -114,8 +111,8 @@ func firstCanonicalCLIHit(s string) (bool, string) {
 			return false, ""
 		}
 		if i > 0 {
-			prev, _ := utf8.DecodeLastRuneInString(rest[:i])
-			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-' {
+			prev, size := utf8.DecodeLastRuneInString(rest[:i])
+			if size > 0 && (unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-') {
 				rest = rest[i+len(needle):]
 				continue
 			}

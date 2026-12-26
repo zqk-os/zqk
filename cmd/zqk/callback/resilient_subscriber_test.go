@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,8 @@ func TestResilientSubscriber_ConcurrencyLimiting(t *testing.T) {
 	maxConcurrent := 3
 	var currentActive atomic.Int64
 	var peakActive atomic.Int64
+	allSlotsFilled := make(chan struct{})
+	var filledOnce sync.Once
 
 	inner := NewFuncSubscriber("concurrent_probe", func(ctx context.Context, entry *CallbackEntry) error {
 		active := currentActive.Add(1)
@@ -29,7 +32,14 @@ func TestResilientSubscriber_ConcurrencyLimiting(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		if active == int64(maxConcurrent) {
+			filledOnce.Do(func() { close(allSlotsFilled) })
+		}
+		select {
+		case <-allSlotsFilled:
+		case <-ctx.Done():
+		}
+		runtime.Gosched()
 		currentActive.Add(-1)
 		return nil
 	})
@@ -77,7 +87,9 @@ func TestResilientSubscriber_AdaptiveBackpressureDrop(t *testing.T) {
 	t.Parallel()
 
 	blocker := make(chan struct{})
+	entered := make(chan struct{}, 2)
 	inner := NewFuncSubscriber("slow_subscriber", func(ctx context.Context, entry *CallbackEntry) error {
+		entered <- struct{}{}
 		<-blocker
 		return nil
 	})
@@ -98,7 +110,11 @@ func TestResilientSubscriber_AdaptiveBackpressureDrop(t *testing.T) {
 		}
 	})
 
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for silent slot occupier")
+	}
 
 	// Second request should be dropped silently
 	err := resilientSilent.Notify(context.Background(), &CallbackEntry{Timestamp: time.Now()})
@@ -125,7 +141,11 @@ func TestResilientSubscriber_AdaptiveBackpressureDrop(t *testing.T) {
 		}
 	})
 
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for error slot occupier")
+	}
 
 	// Second request should return explicit backpressure error
 	err = resilientErr.Notify(context.Background(), &CallbackEntry{Timestamp: time.Now()})

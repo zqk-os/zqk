@@ -5,7 +5,7 @@ package bldr_cli_cmd_v1
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewAuthRebindCommandBuilder creates a new auth_rebind command
@@ -18,6 +18,14 @@ func NewAuthRebindCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("Preserves kernel object history, requires explicit operator confirmation (interactive")
 	help.WithDescriptionLines("prompt or --confirm / -y), records an audit event, and never prints key material.")
+	help.WithDescriptionLines("")
+	help.WithDescriptionLines("Rebinding rewrites the shared .zqk/credentials and signs it with the signing key of")
+	help.WithDescriptionLines("the host that runs it. Other hosts that verify the shared file with a different")
+	help.WithDescriptionLines("signing key, including the host that owns the kernel, can no longer verify it.")
+	help.WithDescriptionLines("--reissue-keystore also replaces ~/.zqk/keystore/cred_signing.key, which invalidates")
+	help.WithDescriptionLines("signed credentials of other repositories on this workstation that used the previous key.")
+	help.WithDescriptionLines("To give a second host or container access to this kernel, issue a per-seat API key")
+	help.WithDescriptionLines("instead; see docs/guides/AUTHENTICATION_CREDENTIAL_AND_SEAT_SECURITY_GUIDE.md.")
 	help.AddExample("Preview what would change without modifying files", "%s auth rebind --dry-run")
 	help.AddExample("Rebind credentials non-interactively (automation/agents)", "%s auth rebind --confirm")
 	help.AddExample("Reissue out-of-tree signing key after lost keystore", "%s auth rebind --reissue-keystore --confirm")

@@ -14,10 +14,12 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/kindnames"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/traversal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -55,60 +57,101 @@ func readBoundedQueryInput(r io.Reader, source string) (string, error) {
 	return string(b), nil
 }
 
-func runQuery(cmd *cobra.Command, args []string) error {
-	filePath, _ := cmd.Flags().GetString("file")
-	format, _ := cmd.Flags().GetString("format")
-	interactive, _ := cmd.Flags().GetBool("interactive")
-	visualize, _ := cmd.Flags().GetBool("visualize")
-	explain, _ := cmd.Flags().GetBool("explain")
-	analyze, _ := cmd.Flags().GetBool("explain-analyze")
+type queryRunOptions struct {
+	filePath    string
+	format      string
+	interactive bool
+	visualize   bool
+	explain     bool
+	analyze     bool
+}
 
-	if err := validateExplainFlagCombo(explain, analyze, interactive, visualize, format); err != nil {
+func parseQueryRunOptions(cmd *cobra.Command) (queryRunOptions, error) {
+	var flags clipkg.FlagBag
+	opts := queryRunOptions{
+		filePath:    readOptionalQueryString(&flags, cmd, "file"),
+		format:      readOptionalQueryString(&flags, cmd, "format"),
+		interactive: readOptionalQueryBool(&flags, cmd, "interactive"),
+		visualize:   readOptionalQueryBool(&flags, cmd, "visualize"),
+		explain:     readOptionalQueryBool(&flags, cmd, "explain"),
+		analyze:     readOptionalQueryBool(&flags, cmd, "explain-analyze"),
+	}
+	if err := flags.Err(); err != nil {
+		return queryRunOptions{}, err
+	}
+	return opts, nil
+}
+
+func readOptionalQueryString(flags *clipkg.FlagBag, cmd *cobra.Command, name string) string {
+	if cmd.Flags().Lookup(name) == nil {
+		return ""
+	}
+	return flags.String(cmd, name)
+}
+
+func readOptionalQueryBool(flags *clipkg.FlagBag, cmd *cobra.Command, name string) bool {
+	if cmd.Flags().Lookup(name) == nil {
+		return false
+	}
+	return flags.Bool(cmd, name)
+}
+
+func resolveQueryInput(cmd *cobra.Command, filePath string, args []string) (string, error) {
+	if filePath != "" {
+		return readQueryFromFileOrStdin(cmd, filePath)
+	}
+	if len(args) > 0 {
+		if args[0] == "-" {
+			return readBoundedQueryInput(cmd.InOrStdin(), "stdin")
+		}
+		return args[0], nil
+	}
+	return "", fmt.Errorf("query string required as argument or via --file (or pass -i / --interactive for console)")
+}
+
+func readQueryFromFileOrStdin(cmd *cobra.Command, filePath string) (string, error) {
+	if filePath == "-" {
+		return readBoundedQueryInput(cmd.InOrStdin(), "stdin")
+	}
+	if strings.ContainsRune(filePath, '\x00') {
+		return "", fmt.Errorf("invalid query file path: contains NUL byte")
+	}
+	f, err := fileutil.Open(filePath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read query file: %w", err)
+	}
+	queryStr, readErr := readBoundedQueryInput(f, "file")
+	closeErr := f.Close()
+	if readErr != nil {
+		return "", readErr
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("failed to close query file: %w", closeErr)
+	}
+	return queryStr, nil
+}
+
+func runQuery(cmd *cobra.Command, args []string) error {
+	opts, err := parseQueryRunOptions(cmd)
+	if err != nil {
 		return err
 	}
 
-	if interactive || (len(args) > 0 && args[0] == "repl") {
+	if err := validateExplainFlagCombo(opts.explain, opts.analyze, opts.interactive, opts.visualize, opts.format); err != nil {
+		return err
+	}
+
+	if opts.interactive || (len(args) > 0 && args[0] == "repl") {
 		proc, err := cli.NewProcessor(cmd)
 		if err != nil {
 			return fmt.Errorf("failed to initialize processor for interactive query: %w", err)
 		}
-		return RunInteractiveREPL(cmd, proc, visualize)
+		return RunInteractiveREPL(cmd, proc, opts.visualize)
 	}
 
-	var queryStr string
-	var readErr error
-
-	if filePath != "" {
-		if filePath == "-" {
-			queryStr, readErr = readBoundedQueryInput(cmd.InOrStdin(), "stdin")
-			if readErr != nil {
-				return readErr
-			}
-		} else {
-			if strings.ContainsRune(filePath, '\x00') {
-				return fmt.Errorf("invalid query file path: contains NUL byte")
-			}
-			f, err := fileutil.Open(filePath)
-			if err != nil {
-				return fmt.Errorf("failed to read query file: %w", err)
-			}
-			queryStr, readErr = readBoundedQueryInput(f, "file")
-			_ = f.Close()
-			if readErr != nil {
-				return readErr
-			}
-		}
-	} else if len(args) > 0 {
-		if args[0] == "-" {
-			queryStr, readErr = readBoundedQueryInput(cmd.InOrStdin(), "stdin")
-			if readErr != nil {
-				return readErr
-			}
-		} else {
-			queryStr = args[0]
-		}
-	} else {
-		return fmt.Errorf("query string required as argument or via --file (or pass -i / --interactive for console)")
+	queryStr, err := resolveQueryInput(cmd, opts.filePath, args)
+	if err != nil {
+		return err
 	}
 
 	ast, err := traversal.ParseZPARQL(queryStr)
@@ -120,29 +163,19 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	// Build graph index from kernel storage
 	idx := traversal.NewGraphIndex()
 	targetKinds := extractTargetKinds(ast)
 	if proc, procErr := cli.NewProcessor(cmd); procErr == nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
+		idx = loadQueryIndex(ctx, proc, ast, targetKinds)
 	}
 
 	out := cmd.OutOrStdout()
-	normFormat := strings.ToLower(strings.TrimSpace(format))
-	if explain {
-		plan, planErr := PlanIndexedQuery(idx, ast)
-		if planErr != nil {
-			return planErr
-		}
-		if isPortableStreamFormat(normFormat) {
-			return writeStreamExplainPlan(ctx, out, queryStr, ast, plan)
-		}
-		return writeExplainPlan(out, plan, format)
+	normFormat := strings.ToLower(strings.TrimSpace(opts.format))
+	if opts.explain {
+		return writeQueryExplainOutput(ctx, out, idx, ast, queryStr, opts.format, normFormat)
 	}
 
 	execStart := time.Now()
@@ -152,18 +185,37 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("query execution failed: %w", err)
 	}
 
-	if analyze {
-		rows := 0
-		if result != nil {
-			rows = len(result.Rows)
-		}
-		if isPortableStreamFormat(normFormat) {
-			report := newExplainAnalyzeReport(plan, rows, elapsedMs)
-			return StreamQueryResultAnalyze(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, report)
-		}
-		return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
+	if opts.analyze {
+		return writeQueryAnalyzeOutput(ctx, out, queryStr, result, plan, elapsedMs, opts.format, normFormat)
 	}
 
+	return writeFormattedQueryOutput(ctx, out, queryStr, result, ast, opts.format, normFormat, opts.visualize)
+}
+
+func writeQueryExplainOutput(ctx context.Context, out io.Writer, idx *traversal.GraphIndex, ast *traversal.QueryAST, queryStr, format, normFormat string) error {
+	plan, planErr := PlanIndexedQuery(idx, ast)
+	if planErr != nil {
+		return planErr
+	}
+	if isPortableStreamFormat(normFormat) {
+		return writeStreamExplainPlan(ctx, out, queryStr, ast, plan)
+	}
+	return writeExplainPlan(out, plan, format)
+}
+
+func writeQueryAnalyzeOutput(ctx context.Context, out io.Writer, queryStr string, result *traversal.QueryResult, plan *traversal.PhysicalPlan, elapsedMs float64, format, normFormat string) error {
+	rows := 0
+	if result != nil {
+		rows = len(result.Rows)
+	}
+	if isPortableStreamFormat(normFormat) {
+		report := newExplainAnalyzeReport(plan, rows, elapsedMs)
+		return StreamQueryResultAnalyze(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, report)
+	}
+	return writeExplainAnalyze(out, plan, rows, elapsedMs, format)
+}
+
+func writeFormattedQueryOutput(ctx context.Context, out io.Writer, queryStr string, result *traversal.QueryResult, ast *traversal.QueryAST, format, normFormat string, visualize bool) error {
 	switch normFormat {
 	case "", "table":
 		// handled below
@@ -192,13 +244,16 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Table / human-readable output
+	writeTableQueryResult(out, result)
+	return nil
+}
+
+func writeTableQueryResult(out io.Writer, result *traversal.QueryResult) {
 	if len(result.Rows) == 0 {
 		fmt.Fprintln(out, "No matches found.")
-		return nil
+		return
 	}
 
-	// Print header
 	headerLine := strings.Join(result.Headers, "\t| ")
 	fmt.Fprintln(out, headerLine)
 	fmt.Fprintln(out, strings.Repeat("-", len(headerLine)+10))
@@ -212,7 +267,6 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Fprintf(out, "\n(%d rows)\n", len(result.Rows))
-	return nil
 }
 
 func collectPatternKinds(patterns []traversal.PathPattern, kindsSet map[string]struct{}) bool {
@@ -235,12 +289,7 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	if !collectQueryKinds(ast, kindsSet) {
 		return nil // Wildcard match requires scanning all kinds
 	}
-	var res []string
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, true)
 }
 
 func collectQueryKinds(ast *traversal.QueryAST, kindsSet map[string]struct{}) bool {
@@ -305,12 +354,7 @@ func extractExplicitKinds(ast *traversal.QueryAST) []string {
 	if len(kindsSet) == 0 {
 		return nil
 	}
-	res := make([]string, 0, len(kindsSet))
-	for k := range kindsSet {
-		res = append(res, k)
-	}
-	slices.Sort(res)
-	return res
+	return strutil.SortedMapKeys(kindsSet, false)
 }
 
 func validateQueryKinds(kinds []string) error {
@@ -318,21 +362,39 @@ func validateQueryKinds(kinds []string) error {
 		return nil
 	}
 	registry := objects.GetGlobalFieldRegistry()
-	_ = registry.LoadFields()
-	allKinds, err := registry.GetAllKinds()
-	if err != nil || len(allKinds) == 0 {
-		allKinds = defaultQueryKinds
-	}
-	known := make(map[string]struct{}, len(allKinds))
-	for _, k := range allKinds {
-		known[k] = struct{}{}
-	}
+	fallback := false
 	for _, kind := range kinds {
-		if _, ok := known[kind]; !ok {
-			return fmt.Errorf("unknown object kind: %s", kind)
+		if queryKindKnown(registry, kind) {
+			continue
 		}
+		if !fallback {
+			// Preserve the previous fallback: when the field registry cannot
+			// enumerate kinds, the built-in query kinds remain accepted.
+			allKinds, err := registry.GetAllKinds()
+			if err != nil || len(allKinds) == 0 {
+				fallback = true
+				if slices.Contains(defaultQueryKinds, kind) {
+					continue
+				}
+			} else if slices.Contains(allKinds, kind) {
+				continue
+			}
+		} else if slices.Contains(defaultQueryKinds, kind) {
+			continue
+		}
+		return fmt.Errorf("unknown object kind: %s", kind)
 	}
 	return nil
+}
+
+// queryKindKnown checks one kind by loading only that kind's spec. The full
+// field registry is loaded only when the per-kind lookup cannot decide.
+func queryKindKnown(registry *objects.FieldRegistry, kind string) bool {
+	if registry == nil || kind == "" {
+		return false
+	}
+	fields, err := registry.GetFieldsForKind(kind)
+	return err == nil && fields != nil && fields.Kind == kind
 }
 
 // PopulateIndexFromStorage scans known object kinds and indexes nodes and relationships.
@@ -344,13 +406,7 @@ func PopulateIndexFromStorage(ctx context.Context, proc *cli.Processor, idx *tra
 	if len(targetKinds) > 0 {
 		kinds = targetKinds
 	} else {
-		registry := objects.GetGlobalFieldRegistry()
-		_ = registry.LoadFields()
-		var err error
-		kinds, err = registry.GetAllKinds()
-		if err != nil || len(kinds) == 0 {
-			kinds = defaultQueryKinds
-		}
+		kinds = allQueryIndexKinds()
 	}
 
 	storageCtx := proc.StorageContext()
@@ -368,25 +424,29 @@ func PopulateIndexFromStorage(ctx context.Context, proc *cli.Processor, idx *tra
 			idx.AddNode(id, kind, obj)
 
 			for fieldName, fieldVal := range obj {
-				if fieldName == "depends_on" {
-					addEdges(idx, id, "depends_on", fieldVal)
-				} else if strings.HasSuffix(fieldName, "_refs") {
-					addEdges(idx, id, fieldName, fieldVal)
-					shortRel := strings.TrimSuffix(fieldName, "_refs")
-					if shortRel != fieldName {
-						addEdges(idx, id, shortRel, fieldVal)
-					}
-				} else if strings.HasSuffix(fieldName, "_ref") {
-					addEdges(idx, id, fieldName, fieldVal)
-					shortRel := strings.TrimSuffix(fieldName, "_ref")
-					if shortRel != fieldName {
-						addEdges(idx, id, shortRel, fieldVal)
-					}
-				}
+				addFieldEdges(idx, id, fieldName, fieldVal)
 			}
 		}
 	}
 	return nil
+}
+
+func addFieldEdges(idx *traversal.GraphIndex, id, fieldName string, fieldVal any) {
+	switch {
+	case fieldName == "depends_on":
+		addEdges(idx, id, "depends_on", fieldVal)
+	case strings.HasSuffix(fieldName, "_refs"):
+		addSuffixedEdges(idx, id, fieldName, "_refs", fieldVal)
+	case strings.HasSuffix(fieldName, "_ref"):
+		addSuffixedEdges(idx, id, fieldName, "_ref", fieldVal)
+	}
+}
+
+func addSuffixedEdges(idx *traversal.GraphIndex, id, fieldName, suffix string, fieldVal any) {
+	addEdges(idx, id, fieldName, fieldVal)
+	if shortRel := strings.TrimSuffix(fieldName, suffix); shortRel != fieldName {
+		addEdges(idx, id, shortRel, fieldVal)
+	}
 }
 
 func addEdges(idx *traversal.GraphIndex, sourceID, relation string, val any) {

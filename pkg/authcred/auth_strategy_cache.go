@@ -3,6 +3,7 @@ package authcred
 import (
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"gopkg.in/yaml.v3"
@@ -26,7 +27,7 @@ func ListAuthStrategyRecords(projectRoot string) []AuthStrategyRecord {
 		return nil
 	}
 	dir := paths.AuthStrategiesDirPath(projectRoot)
-	recs, _ := authStrategyRecords.Load(projectRoot, stampmemo.Of(dir), func() ([]AuthStrategyRecord, error) {
+	recs, err := authStrategyRecords.Load(projectRoot, stampmemo.Of(dir), func() ([]AuthStrategyRecord, error) {
 		var out []AuthStrategyRecord
 		err := forEachYAMLFile(dir, func(_ string, data []byte) {
 			var strategy struct {
@@ -46,9 +47,13 @@ func ListAuthStrategyRecords(projectRoot string) []AuthStrategyRecord {
 			})
 		})
 		if err != nil {
-			return nil, nil
+			return nil, err
 		}
 		return out, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return recs
 }

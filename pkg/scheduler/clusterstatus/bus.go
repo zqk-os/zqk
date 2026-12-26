@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -153,7 +154,11 @@ type DependentDecision struct {
 
 // Decide returns whether a dependent may advance given a watch.
 func (b *Bus) Decide(w Watch) DependentDecision {
-	e, phase, _ := b.Latest(w)
+	e, phase, err := b.Latest(w)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return DependentDecision{AllowForward: false, Reason: "peer status error (fail closed)", Phase: phase}
+	}
 	switch phase {
 	case PhaseSucceeded:
 		return DependentDecision{AllowForward: true, Reason: "peer succeeded", Phase: phase}

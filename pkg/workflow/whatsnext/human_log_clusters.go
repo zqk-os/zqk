@@ -165,7 +165,7 @@ func isLogKeyWord(w string) bool {
 	}
 	key := w[:eq]
 	for _, ch := range key {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
+		if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' && ch != '-' {
 			return false
 		}
 	}
@@ -218,7 +218,7 @@ func formatClusterSide(label string, clusters []IssueCluster) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(fmt.Sprintf("%s (%d)", c.Message, c.Count))
+		fmt.Fprintf(&b, "%s (%d)", c.Message, c.Count)
 	}
 	return b.String()
 }

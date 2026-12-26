@@ -30,6 +30,9 @@ func InferKindFromObjectID(projectRoot, id string) string {
 		v = validation.GetIDValidator()
 	}
 
-	_ = v.LoadPatterns()
+	if err := v.LoadPatterns(); err != nil {
+		// Specs may be absent in minimal/temp layouts; fall back to built-in prefix patterns.
+		return v.InferKindFromID(id)
+	}
 	return v.InferKindFromID(id)
 }

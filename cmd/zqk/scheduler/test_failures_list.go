@@ -11,7 +11,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/gotestparse"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -24,118 +23,107 @@ func listTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 		return err
 	}
 
-	limit, _ := cmd.Flags().GetInt("limit")
+	var flags optionalFlagBag
+	limit := flags.Int(cmd, "limit")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	// Find callback log files AND scheduler execution logs
 	callbackLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, "callbacks")
 	schedulerLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerJobLogsSubdir)
 	testBundlesEventsPath := filepath.Join(schedpkg.JobLogsTestBundlesDir(cfg.ProjectRoot), "health.jsonl")
 
-	hasCallbackLogs := false
-	hasSchedulerLogs := false
-	hasTestBundlesEvents := false
-
-	if _, err := fileutil.Stat(callbackLogsDir); err == nil {
-		hasCallbackLogs = true
-	}
-	if _, err := fileutil.Stat(schedulerLogsDir); err == nil {
-		hasSchedulerLogs = true
-	}
-	if _, err := fileutil.Stat(testBundlesEventsPath); err == nil {
-		hasTestBundlesEvents = true
-	}
+	_, errCb := fileutil.Stat(callbackLogsDir)
+	_, errSched := fileutil.Stat(schedulerLogsDir)
+	_, errBundle := fileutil.Stat(testBundlesEventsPath)
+	hasCallbackLogs := errCb == nil
+	hasSchedulerLogs := errSched == nil
+	hasTestBundlesEvents := errBundle == nil
 
 	if !hasCallbackLogs && !hasSchedulerLogs && !hasTestBundlesEvents {
-		msg := "No test logs found. Run some tests first.\n"
-		if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
+		if err := cli.WriteOutput(cmd, []byte("No test logs found. Run some tests first.\n")); err != nil {
 			return errfmt.Newf("failed to write output").Wrap(err)
 		}
 		return nil
 	}
 
-	// Collect all failures
 	failuresByPackage := make(map[string][]string)
 	totalFailures := 0
 
-	// Process callback logs (contains parsed test_failures from callbacks)
 	if hasCallbackLogs {
-		err = walkLogFileLines(callbackLogsDir, cfg.CutoffTime, []string{".log", ".jsonl"}, func(line string) {
-			var entry map[string]any
-			if err := json.Unmarshal([]byte(line), &entry); err != nil {
-				return
-			}
-
-			parseCallbackTestFailures(entry, cfg.PackageFilter, func(pkg, testName string) {
-				fullTestName := fmt.Sprintf("%s.%s", pkg, testName)
-				failuresByPackage[pkg] = append(failuresByPackage[pkg], fullTestName)
-				totalFailures++
-			})
-		})
+		n, err := collectCallbackLogFailures(callbackLogsDir, cfg, failuresByPackage)
 		if err != nil {
-			return errfmt.Newf("failed to scan callback logs").Wrap(err)
+			return err
 		}
+		totalFailures += n
 	}
-
-	// Process scheduler execution logs (.zqk/logs/scheduler/SCH-XXX/SCH-XXX.log)
-	// These contain execution history with stdout/stderr that may have test failure info
 	if hasSchedulerLogs {
-		err = walkLogFileLines(schedulerLogsDir, cfg.CutoffTime, []string{".log"}, func(line string) {
-			var entry map[string]any
-			if err := json.Unmarshal([]byte(line), &entry); err != nil {
-				return
-			}
-
-			// Check if this is a failed test execution
-			eventType, _ := entry[objects.FieldKeyEventType].(string)
-			if eventType != schedulerStateFailed {
-				return
-			}
-
-			// Extract command to check if it's a test command
-			command, _ := entry[objects.FieldKeyCommand].(string)
-			if !strings.Contains(command, "go test") {
-				return
-			}
-
-			// Extract stderr which may contain test failure details
-			stderr, _ := entry["stderr"].(string)
-			if stderr != emptyValue {
-				// Try to parse test failures from stderr using test parser
-				if summary, err := gotestparse.ParseGoTestOutput(stderr); err == nil && summary.FailedCount > 0 {
-					for _, test := range summary.FailedTestList {
-						pkg := test.PackagePath
-						testName := test.TestName
-
-						// Apply package filter if specified
-						if cfg.PackageFilter != emptyValue && !strings.Contains(pkg, cfg.PackageFilter) {
-							continue
-						}
-
-						// Normalize package path
-						pkg = strings.TrimPrefix(pkg, "github.com/zqk-os/zqk/")
-						if !strings.HasPrefix(pkg, "./") {
-							pkg = "./" + pkg
-						}
-
-						fullTestName := fmt.Sprintf("%s.%s", pkg, testName)
-						failuresByPackage[pkg] = append(failuresByPackage[pkg], fullTestName)
-						totalFailures++
-					}
-				}
-			}
-		})
+		n, err := collectSchedulerExecutionLogFailures(schedulerLogsDir, cfg, failuresByPackage)
 		if err != nil {
-			return errfmt.Newf("failed to scan scheduler logs").Wrap(err)
+			return err
 		}
+		totalFailures += n
 	}
-
 	if hasTestBundlesEvents {
 		if err := mergeTestBundleEventFailures(cfg.ProjectRoot, cfg.CutoffTime, cfg.PackageFilter, failuresByPackage, &totalFailures); err != nil {
 			return err
 		}
 	}
 
-	// Display results
+	return writeTestFailuresSummary(cmd, failuresByPackage, totalFailures, limit)
+}
+
+func collectCallbackLogFailures(callbackLogsDir string, cfg *testFailuresFilterConfig, failuresByPackage map[string][]string) (int, error) {
+	added := 0
+	err := walkLogFileLines(callbackLogsDir, cfg.CutoffTime, []string{".log", ".jsonl"}, func(line string) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return
+		}
+		parseCallbackTestFailures(entry, cfg.PackageFilter, func(pkg, testName string) {
+			fullTestName := fmt.Sprintf("%s.%s", pkg, testName)
+			failuresByPackage[pkg] = append(failuresByPackage[pkg], fullTestName)
+			added++
+		})
+	})
+	if err != nil {
+		return 0, errfmt.Newf("failed to scan callback logs").Wrap(err)
+	}
+	return added, nil
+}
+
+func collectSchedulerExecutionLogFailures(schedulerLogsDir string, cfg *testFailuresFilterConfig, failuresByPackage map[string][]string) (int, error) {
+	added := 0
+	err := walkLogFileLines(schedulerLogsDir, cfg.CutoffTime, []string{".log"}, func(line string) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return
+		}
+		if objects.GetString(entry, objects.FieldKeyEventType) != schedulerStateFailed {
+			return
+		}
+		for _, test := range parseGoTestFailuresFromExecLogEntry(entry) {
+			pkg := test.PackagePath
+			if cfg.PackageFilter != emptyValue && !strings.Contains(pkg, cfg.PackageFilter) {
+				continue
+			}
+			pkg = strings.TrimPrefix(pkg, "github.com/zqk-os/zqk/")
+			if !strings.HasPrefix(pkg, "./") {
+				pkg = "./" + pkg
+			}
+			fullTestName := fmt.Sprintf("%s.%s", pkg, test.TestName)
+			failuresByPackage[pkg] = append(failuresByPackage[pkg], fullTestName)
+			added++
+		}
+	})
+	if err != nil {
+		return 0, errfmt.Newf("failed to scan scheduler logs").Wrap(err)
+	}
+	return added, nil
+}
+
+func writeTestFailuresSummary(cmd *cobra.Command, failuresByPackage map[string][]string, totalFailures, limit int) error {
 	var buf strings.Builder
 	if totalFailures == 0 {
 		buf.WriteString("✅ No test failures found in recent runs.\n")
@@ -144,7 +132,6 @@ func listTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 
 	fmt.Fprintf(&buf, "Found %d failing test(s) in %d package(s):\n\n", totalFailures, len(failuresByPackage))
 
-	// Sort packages for consistent output
 	packages := make([]string, 0, len(failuresByPackage))
 	for pkg := range failuresByPackage {
 		packages = append(packages, pkg)

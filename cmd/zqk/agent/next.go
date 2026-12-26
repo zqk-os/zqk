@@ -15,9 +15,10 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -71,34 +72,64 @@ func runNext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	}
 
 	// Release work claim after worker advances.
-	_ = releaseTaskAfterNext(proc, id, "")
-
-	// Emit verification_signal to health.jsonl
-	testPattern := ""
-	if tp, ok := task["test_pattern"].(string); ok {
-		testPattern = tp
-	} else if tc, ok := task["test_command"].(string); ok {
-		testPattern = tc
-	} else {
-		testPattern = fmt.Sprintf("heuristic-task-%s", id)
+	if relErr := releaseTaskAfterNext(proc, id, ""); relErr != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("agent next release claim failed").
+			WithError(relErr).
+			String("task_id", id).
+			Log()
 	}
 
+	// Emit verification_signal to health.jsonl
+	emitVerificationSignal(proc.ProjectRoot(), id, task)
+
+	if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully transitioned task %s to status: pending_verification\n", id))); err != nil {
+		return err
+	}
+
+	return registerValidationFailureCallback(ctx, secCtx, cmd, proc, id)
+}
+
+func resolveNextTestPattern(id string, task map[string]any) string {
+	if tp := objects.GetString(task, "test_pattern"); tp != "" {
+		return tp
+	}
+	if tc := objects.GetString(task, "test_command"); tc != "" {
+		return tc
+	}
+	return fmt.Sprintf("heuristic-task-%s", id)
+}
+
+func emitVerificationSignal(projectRoot, id string, task map[string]any) {
 	verificationEvent := map[string]any{
 		"timestamp":               zqktime.NowRFC3339UTC(),
 		objects.FieldKeyEventType: "verification_signal",
 		"task_id":                 id,
-		"test_pattern":            testPattern,
+		"test_pattern":            resolveNextTestPattern(id, task),
 		objects.FieldKeyStatus:    objects.ObjectStatusPendingVerification,
 		"result":                  objects.ObjectStatusPendingVerification,
 	}
-	schedulerpkg.AppendTestBundleHealthEvent(proc.ProjectRoot(), id, verificationEvent)
+	schedulerpkg.AppendTestBundleHealthEvent(projectRoot, id, verificationEvent)
+}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully transitioned task %s to status: pending_verification\n", id)))
-
+func registerValidationFailureCallback(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	id string,
+) error {
 	// Workers must register wake-on-validation-failure.
 	// Default to wake so omitting the flag is not fire-and-forget.
 	// none/off is refused — no env privilege override.
-	onValidationFailure, _ := cmd.Flags().GetString("on-validation-failure")
+	var onValidationFailure string
+	if cmd.Flags().Lookup("on-validation-failure") != nil {
+		val, err := cmd.Flags().GetString("on-validation-failure")
+		if err != nil {
+			return err
+		}
+		onValidationFailure = val
+	}
 	onVF := strings.TrimSpace(onValidationFailure)
 	if onVF == "" {
 		onVF = "wake"
@@ -108,33 +139,27 @@ func runNext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 			"agent next requires --on-validation-failure wake (none/off refused; no env override)",
 		)
 	}
-	if onVF != "" {
-		// Register a callback via a scheduler_job
-		jobID := fmt.Sprintf("SCH-%s-cb-%d", id, time.Now().Unix())
-		job := map[string]any{
-			objects.FieldKeyID:               jobID,
-			objects.FieldKeyKind:             objects.KindSchedulerJob,
-			objects.FieldKeyStatus:           objects.ObjectStatusPending,
-			objects.FieldKeyTitle:            fmt.Sprintf("Wake agent for %s verification failure", id),
-			objects.FieldKeyJobType:          "callback_listener",
-			objects.FieldKeyTriggerType:      "event",
-			objects.FieldKeyCallbackOnStatus: objects.ObjectStatusError, // Wake on error/failure
-			objects.FieldKeyMetadata: map[string]any{
-				"target_ref": id,
-				"action":     onVF,
-			},
-		}
-
-		// Create the scheduler job outside the membrane if needed
-		err = proc.Storage().Create(ctx, secCtx, job)
-		if err != nil {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Warning: failed to register validation failure callback: %v\n", err)))
-		} else {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Registered wake callback %s for validation failures.\n", jobID)))
-		}
+	// Register a callback via a scheduler_job
+	jobID := fmt.Sprintf("SCH-%s-cb-%d", id, time.Now().Unix())
+	job := map[string]any{
+		objects.FieldKeyID:               jobID,
+		objects.FieldKeyKind:             objects.KindSchedulerJob,
+		objects.FieldKeyStatus:           objects.ObjectStatusPending,
+		objects.FieldKeyTitle:            fmt.Sprintf("Wake agent for %s verification failure", id),
+		objects.FieldKeyJobType:          "callback_listener",
+		objects.FieldKeyTriggerType:      "event",
+		objects.FieldKeyCallbackOnStatus: objects.ObjectStatusError, // Wake on error/failure
+		objects.FieldKeyMetadata: map[string]any{
+			"target_ref": id,
+			"action":     onVF,
+		},
 	}
 
-	return nil
+	// Create the scheduler job outside the membrane if needed
+	if err := proc.Storage().Create(ctx, secCtx, job); err != nil {
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Warning: failed to register validation failure callback: %v\n", err)))
+	}
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Registered wake callback %s for validation failures.\n", jobID)))
 }
 
 func verifyAgentNextEvidence(ctx context.Context, projectRoot, taskID string, task map[string]any, workClass agentprompt.WorkClass) error {

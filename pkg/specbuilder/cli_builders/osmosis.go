@@ -3,6 +3,7 @@ package cli_builders
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"regexp"
 	"strings"
 	"sync"
@@ -77,7 +78,7 @@ func (ka *KnowledgeAggregator) Stop() {
 }
 
 func (ka *KnowledgeAggregator) processEvent(event OsmosisEvent) {
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 
 	// Simplistic parsing for the demo: look for flags in help output
 	if strings.Contains(strings.ToLower(event.Output), "help") || strings.Contains(event.Output, "--") {
@@ -132,7 +133,7 @@ func OsmosisInterceptor() Interceptor {
 					Output:  execCtx.Stdout.String(),
 				}:
 				default:
-					logging.FluentEvent(logging.GetLogger()).
+					logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
 						Warn("KnowledgeAggregator events channel full, dropping osmosis event").
 						String("command", execCtx.Spec.Command).
 						Log()

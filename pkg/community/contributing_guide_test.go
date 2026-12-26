@@ -1,38 +1,38 @@
 package community
 
 import (
-	"os"
 	"strings"
 	"testing"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// TestContributingGuide_FunctionalAcceptance verifies that CONTRIBUTING.md exists,
-// covers knowledge kernel primacy, TDD requirements, and clean pre-commit verification gates (CRIT-1789705709989743000-87aa81ca).
+// TestContributingGuide_FunctionalAcceptance verifies that CONTRIBUTING.md exists and
+// covers kernel membrane boundaries, traceability, and verification gates.
 func TestContributingGuide_FunctionalAcceptance(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
 	content := string(data)
 
 	expectedPhrases := []string{
-		"Knowledge Kernel Primacy",
+		"Cellular Membrane Boundary",
 		"Traceability",
-		"Test-Driven Development",
-		"pre-commit-gates.sh",
+		"Verification & Testing Gates",
+		"test-public-release-gates.sh",
 	}
 
 	for _, phrase := range expectedPhrases {
 		if !strings.Contains(content, phrase) {
-			t.Skipf("CONTRIBUTING.md missing studio section %q (open-core edition)", phrase)
+			t.Errorf("CONTRIBUTING.md missing required section/phrase %q", phrase)
 		}
 	}
 }
 
-// TestContributingGuide_BoundaryAndErrorHandling verifies non-empty guidelines and prerequisite details
-// (CRIT-1789705709989744000-d9f3e049).
+// TestContributingGuide_BoundaryAndErrorHandling verifies non-empty guidelines and prerequisite details.
 func TestContributingGuide_BoundaryAndErrorHandling(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
@@ -41,21 +41,25 @@ func TestContributingGuide_BoundaryAndErrorHandling(t *testing.T) {
 		t.Errorf("CONTRIBUTING.md appears suspiciously truncated (%d bytes)", len(data))
 	}
 
-	if !strings.Contains(string(data), "POL-CODE-007") {
-		t.Skip("CONTRIBUTING.md missing structured logging standard reference (POL-CODE-007)")
+	content := string(data)
+	for _, req := range []string{"Prerequisites & Environment Setup", "Environment Hygiene", "go test ./..."} {
+		if !strings.Contains(content, req) {
+			t.Errorf("CONTRIBUTING.md missing required boundary guidance %q", req)
+		}
 	}
 }
 
-// TestContributingGuide_IntegrationAndConformance verifies PR template reference and developer DCO / pull request process
-// (CRIT-1789705709989745000-3f87bc71).
+// TestContributingGuide_IntegrationAndConformance verifies PR template reference and pull request lifecycle guidance.
 func TestContributingGuide_IntegrationAndConformance(t *testing.T) {
-	data, err := os.ReadFile("../../CONTRIBUTING.md")
+	data, err := fileutil.ReadFile("../../CONTRIBUTING.md")
 	if err != nil {
 		t.Fatalf("failed to read CONTRIBUTING.md: %v", err)
 	}
 
 	content := string(data)
-	if !strings.Contains(content, "Submitting Pull Requests") {
-		t.Skip("CONTRIBUTING.md missing studio pull request submission workflow")
+	for _, req := range []string{"Pull Request Lifecycle", "PULL_REQUEST_TEMPLATE.md", "Pre-Commit Compliance"} {
+		if !strings.Contains(content, req) {
+			t.Errorf("CONTRIBUTING.md missing required pull request guidance %q", req)
+		}
 	}
 }

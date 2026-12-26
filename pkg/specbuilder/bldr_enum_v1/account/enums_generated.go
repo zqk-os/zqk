@@ -5,7 +5,7 @@ package account
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_accountsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_accounts"
+	domain_kernelenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_kernel"
 )
 
 type Plane = base_objectenum.Plane
@@ -34,12 +34,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_accountsenum.Status
+type Status = domain_kernelenum.AccountStatus
 
 const (
-	StatusActive     Status = shared_accountsenum.StatusActive
-	StatusConceptual Status = shared_accountsenum.StatusConceptual
-	StatusInactive   Status = shared_accountsenum.StatusInactive
-	StatusOriginated Status = shared_accountsenum.StatusOriginated
-	StatusSuspended  Status = shared_accountsenum.StatusSuspended
+	StatusActive     Status = domain_kernelenum.AccountStatusActive
+	StatusConceptual Status = domain_kernelenum.AccountStatusConceptual
+	StatusInactive   Status = domain_kernelenum.AccountStatusInactive
+	StatusOriginated Status = domain_kernelenum.AccountStatusOriginated
+	StatusSuspended  Status = domain_kernelenum.AccountStatusSuspended
 )

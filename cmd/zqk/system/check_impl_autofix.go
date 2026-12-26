@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/fitness"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -32,7 +32,6 @@ func executeAutoFixIssuesCore(ctx *cli.Context, cmd *cobra.Command, obj *parser.
 	originalProps := make(map[string]any, len(obj.Properties))
 	maps.Copy(originalProps, obj.Properties)
 
-	// Log only when there are issues to avoid flooding log-events-*.log when check runs over thousands of objects with issues_count=0
 	if len(issues) > 0 {
 		logging.Fluent(fixCtx.Logger).Debug("Auto-fix called").
 			String("object_id", obj.ID).
@@ -47,8 +46,6 @@ func executeAutoFixIssuesCore(ctx *cli.Context, cmd *cobra.Command, obj *parser.
 		return []string{}
 	}
 
-	// Efficiency improvement: Check if object has already been processed
-	// Only check if ProcessedObjects map is initialized (shared state)
 	if fixCtx.ProcessedObjects != nil {
 		if fixCtx.ProcessedObjects[obj.ID] {
 			logging.Fluent(fixCtx.Logger).Debug("Skipping already-processed object").
@@ -56,22 +53,46 @@ func executeAutoFixIssuesCore(ctx *cli.Context, cmd *cobra.Command, obj *parser.
 				Log()
 			return []string{}
 		}
-		// Initialize map if it's nil but we want to track
 	} else {
-		// Initialize for this object's processing (local tracking)
 		fixCtx.ProcessedObjects = make(map[string]bool)
 	}
 
-	// Sort issues by dependency hierarchy (top-level first, then by Tier)
-	// This ensures we fix issues with fewer dependencies first
-	// (e.g., goal_refs before milestone_refs before backlog_item_refs)
 	sortedIssues := sortIssuesByDependency(issues)
+	hashMismatchIssues, otherIssues := wave5PartitionAutoFixIssues(sortedIssues, fixCtx, filePath)
 
-	// Efficiency improvement: Batch process hash mismatches first
-	// Collect all hash mismatch issues for batch processing
-	hashMismatchIssues := make([]Issue, 0)
-	otherIssues := make([]Issue, 0)
+	if len(hashMismatchIssues) > 0 {
+		batchFixed := batchFixHashMismatches(fixCtx, hashMismatchIssues, registry)
+		if len(batchFixed) > 0 {
+			logging.Fluent(fixCtx.Logger).Info("Batch fixed hash mismatches").
+				String("object_id", obj.ID).
+				Int("fixed_count", len(batchFixed)).
+				Log()
+		}
+	}
 
+	specFixer := NewSpecBasedAutoFixer(ctx, fixCtx.Logger)
+	if storageProvider == nil {
+		storageProvider = createStorageProviderForAutoFix(ctx)
+	}
+
+	fixed := wave5ProcessAutoFixIssuesLoop(fixCtx, obj, otherIssues, registry, specFixer, storageProvider)
+	if currentStatus := objects.GetString(fixCtx.Obj.Properties, objects.FieldKeyStatus); currentStatus != emptyValue {
+		if shouldDemoteStatusToErrorForUnresolvedIssues(kind, currentStatus, sortedIssues) {
+			reason := demoteReasonFromIssues(sortedIssues)
+			fixCtx.Obj.Properties[objects.FieldKeyStatus] = "error"
+			fixCtx.Obj.Status = "error"
+			recordAutofixDemoteReason(fixCtx.Obj.Properties, reason)
+			fixed = append(fixed, fmt.Sprintf("Demoted status from %q to \"error\" (%s)", currentStatus, reason))
+		}
+	}
+
+	if fixCtx.ProcessedObjects != nil {
+		fixCtx.ProcessedObjects[obj.ID] = true
+	}
+	return wave5PersistOrLogDryRunAutoFix(ctx, fixCtx, obj, kind, originalProps, fixed, objectIDCache, storageProvider)
+}
+
+func wave5PartitionAutoFixIssues(sortedIssues []Issue, fixCtx *AutoFixContext, filePath string) (hashMismatchIssues, otherIssues []Issue) {
 	for _, issue := range sortedIssues {
 		if !shouldProcessIssue(issue, fixCtx) {
 			continue
@@ -89,126 +110,106 @@ func executeAutoFixIssuesCore(ctx *cli.Context, cmd *cobra.Command, obj *parser.
 			otherIssues = append(otherIssues, issue)
 		}
 	}
+	return hashMismatchIssues, otherIssues
+}
 
-	// Batch fix all hash mismatches first
-	if len(hashMismatchIssues) > 0 {
-		batchFixed := batchFixHashMismatches(fixCtx, hashMismatchIssues, registry)
-		if len(batchFixed) > 0 {
-			logging.Fluent(fixCtx.Logger).Info("Batch fixed hash mismatches").
-				String("object_id", obj.ID).
-				Int("fixed_count", len(batchFixed)).
-				Log()
-		}
-	}
-
-	// Create SpecBasedAutoFixer once per object (not per issue) - optimization
-	specFixer := NewSpecBasedAutoFixer(ctx, fixCtx.Logger)
-
-	// Reuse shared storage when provided (async check); otherwise create once per object (tests, legacy path)
-	if storageProvider == nil {
-		storageProvider = createStorageProviderForAutoFix(ctx)
-	}
-
+func wave5ProcessAutoFixIssuesLoop(
+	fixCtx *AutoFixContext,
+	obj *parser.ParsedObject,
+	otherIssues []Issue,
+	registry storage.HashRegistryProvider,
+	specFixer *SpecBasedAutoFixer,
+	storageProvider storage.ObjectStorageProvider,
+) []string {
 	var fixed []string
-	// Process other issues (non-hash-mismatch) after batch fixing hash mismatches
 	for i, issue := range otherIssues {
 		if !shouldProcessIssue(issue, fixCtx) {
 			logSkippedIssue(fixCtx, obj.ID, i, issue)
 			continue
 		}
-
 		logProcessingIssue(fixCtx, obj.ID, i, issue)
 		msg := processIssueForAutoFix(fixCtx, issue, registry, specFixer, storageProvider)
 		if msg != emptyValue {
 			fixed = append(fixed, msg)
-			// Do not log "Auto-fix applied" here yet; we must wait for persistence
-		} else {
-			// Don't warn for instance_validation + pattern: we attempt normalization (schema_version, datetime);
-			// if we still can't fix, it's not actionable to the user—avoid noisy "fix may have failed" logs.
-			isPatternMismatch := issue.Category == "instance_validation" && (strings.Contains(issue.Message, "does not match pattern") || strings.Contains(issue.Message, "does not match ID pattern"))
-			if isPatternMismatch {
-				logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for pattern mismatch (value may need manual correction)").
-					String("object_id", obj.ID).
-					String("issue_category", issue.Category).
-					String("issue_message", issue.Message).
-					Log()
-			} else if issue.Category == "instance_validation" && strings.Contains(issue.Message, "invalid datatype") {
-				// Datatype mismatches are often produced by string-encoded JSON/object payloads.
-				// If we still can't coerce, the user-facing warning becomes noisy/repetitive, so keep it at Debug.
-				logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for invalid datatype (value may be non-coercible)").
-					String("object_id", obj.ID).
-					String("issue_category", issue.Category).
-					String("issue_message", issue.Message).
-					Log()
-			} else if issue.AutoFixable {
-				logging.Fluent(fixCtx.Logger).Warn("Auto-fix returned empty message (fix may have failed)").
-					String("object_id", obj.ID).
-					String("issue_category", issue.Category).
-					String("issue_message", issue.Message).
-					String("issue_auto_fixable", fmt.Sprintf("%v", issue.AutoFixable)).
-					Log()
-			} else {
-				logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for non-auto-fixable issue").
-					String("object_id", obj.ID).
-					String("issue_category", issue.Category).
-					String("issue_message", issue.Message).
-					Log()
-			}
+			continue
 		}
+		wave5LogNoOpAutoFixIssue(fixCtx, obj.ID, issue)
 	}
+	return fixed
+}
 
-	// Demote to error only for issue_class=process_failure (illegal lifecycle / status
-	// preconditions), and only when kind family allows autofix demote. Completeness /
-	// employment / referential findings must not yank process position.
-	if currentStatus, ok := fixCtx.Obj.Properties[objects.FieldKeyStatus].(string); ok {
-		if shouldDemoteStatusToErrorForUnresolvedIssues(kind, currentStatus, sortedIssues) {
-			reason := demoteReasonFromIssues(sortedIssues)
-			fixCtx.Obj.Properties[objects.FieldKeyStatus] = "error"
-			fixCtx.Obj.Status = "error"
-			recordAutofixDemoteReason(fixCtx.Obj.Properties, reason)
-			fixed = append(fixed, fmt.Sprintf("Demoted status from %q to \"error\" (%s)", currentStatus, reason))
-		}
-	}
+func wave5LogNoOpAutoFixIssue(fixCtx *AutoFixContext, objectID string, issue Issue) {
+	isPatternMismatch := issue.Category == "instance_validation" &&
+		(strings.Contains(issue.Message, "does not match pattern") || strings.Contains(issue.Message, "does not match ID pattern"))
+	isInvalidDatatype := issue.Category == "instance_validation" &&
+		strings.Contains(issue.Message, "invalid datatype")
 
-	// Mark object as processed (if tracking is enabled)
-	if fixCtx.ProcessedObjects != nil {
-		fixCtx.ProcessedObjects[obj.ID] = true
+	switch {
+	case isPatternMismatch:
+		logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for pattern mismatch (value may need manual correction)").
+			String("object_id", objectID).
+			String("issue_category", issue.Category).
+			String("issue_message", issue.Message).
+			Log()
+	case isInvalidDatatype:
+		logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for invalid datatype (value may be non-coercible)").
+			String("object_id", objectID).
+			String("issue_category", issue.Category).
+			String("issue_message", issue.Message).
+			Log()
+	case issue.AutoFixable:
+		logging.Fluent(fixCtx.Logger).Warn("Auto-fix returned empty message (fix may have failed)").
+			String("object_id", objectID).
+			String("issue_category", issue.Category).
+			String("issue_message", issue.Message).
+			String("issue_auto_fixable", fmt.Sprintf("%v", issue.AutoFixable)).
+			Log()
+	default:
+		logging.Fluent(fixCtx.Logger).Debug("Auto-fix produced no change for non-auto-fixable issue").
+			String("object_id", objectID).
+			String("issue_category", issue.Category).
+			String("issue_message", issue.Message).
+			Log()
 	}
+}
+
+func wave5PersistOrLogDryRunAutoFix(
+	ctx *cli.Context,
+	fixCtx *AutoFixContext,
+	obj *parser.ParsedObject,
+	kind string,
+	originalProps map[string]any,
+	fixed []string,
+	objectIDCache *ObjectIDCache,
+	storageProvider storage.ObjectStorageProvider,
+) []string {
 	if storageProvider != nil && !reflect.DeepEqual(originalProps, fixCtx.Obj.Properties) {
-		if applySpecFix(fixCtx, originalProps, fixCtx.Obj.Properties, storageProvider) {
-			logging.Fluent(fixCtx.Logger).Info("Persisted cumulative auto-fix changes for object").
-				String("object_id", obj.ID).
-				Int("applied_fix_count", len(fixed)).
-				Log()
-
-			// Log the individual applied fixes only after successful persistence
-			for _, msg := range fixed {
-				logging.Fluent(fixCtx.Logger).Info("Auto-fix applied").
-					String("object_id", obj.ID).
-					String("fix_message", msg).
-					Log()
-			}
-
-			// Since the file might have been written to a new path (for CAS kinds),
-			// update the objectIDCache to point to the new path and save the cache on disk.
-			if fileStorage := extractFileStorage(storageProvider); fileStorage != nil {
-				if newPath, err := fileStorage.GetFilePathForObject(obj.ID, kind); err == nil {
-					if objectIDCache != nil {
-						_ = objectIDCache.Update(obj.ID, kind, newPath)
-						_ = objectIDCache.SaveCache(ProjectRootOrResolve(ctx.ProjectRoot))
-					}
-				}
-			}
-		} else {
+		if !applySpecFix(fixCtx, originalProps, fixCtx.Obj.Properties, storageProvider) {
 			logging.Fluent(fixCtx.Logger).Warn("Cumulative auto-fix changes not persisted (object still invalid after staged fixes)").
 				String("object_id", obj.ID).
 				Int("staged_fix_count", len(fixed)).
 				Log()
-			// Fail-closed: if we didn't persist, we must not return them as fixed
-			fixed = nil
+			return nil
 		}
-	} else if storageProvider == nil && len(fixed) > 0 {
-		// Dry run or no storage provider: log what would be applied
+		logging.Fluent(fixCtx.Logger).Info("Persisted cumulative auto-fix changes for object").
+			String("object_id", obj.ID).
+			Int("applied_fix_count", len(fixed)).
+			Log()
+		for _, msg := range fixed {
+			logging.Fluent(fixCtx.Logger).Info("Auto-fix applied").
+				String("object_id", obj.ID).
+				String("fix_message", msg).
+				Log()
+		}
+		if fileStorage := extractFileStorage(storageProvider); fileStorage != nil {
+			if newPath, err := fileStorage.GetFilePathForObject(obj.ID, kind); err == nil && objectIDCache != nil {
+				logging.LogSwallowedError(objectIDCache.Update(obj.ID, kind, newPath))
+				logging.LogSwallowedError(objectIDCache.SaveCache(ProjectRootOrResolve(ctx.ProjectRoot)))
+			}
+		}
+		return fixed
+	}
+	if storageProvider == nil && len(fixed) > 0 {
 		for _, msg := range fixed {
 			logging.Fluent(fixCtx.Logger).Info("Auto-fix planned (dry-run)").
 				String("object_id", obj.ID).
@@ -216,7 +217,6 @@ func executeAutoFixIssuesCore(ctx *cli.Context, cmd *cobra.Command, obj *parser.
 				Log()
 		}
 	}
-
 	return fixed
 }
 
@@ -341,7 +341,7 @@ func processReferenceIssue(fixCtx *AutoFixContext, issue Issue) string {
 	filePath := findObjectFile(projectRoot, refID, refKind)
 	if filePath != emptyValue {
 		// Object exists on disk but not in cache — reindex into object-id cache.
-		if !issue.AutoFixable && !(fixCtx.AutoFix || fixCtx.Force) {
+		if !issue.AutoFixable && (!fixCtx.AutoFix && !fixCtx.Force) {
 			return ""
 		}
 		if refKind == emptyValue {
@@ -387,7 +387,9 @@ func parseReferenceIssueMessage(message string) (refID, refKind, fieldName strin
 		return "", "", ""
 	}
 	rest := strings.TrimSpace(parts[1])
-	if idx := strings.Index(rest, " (kind:"); idx > 0 {
+	switch {
+	case strings.Index(rest, " (kind:") > 0:
+		idx := strings.Index(rest, " (kind:")
 		refID = strings.TrimSpace(rest[:idx])
 		kindPart := rest[idx:]
 		if kindIdx := strings.Index(kindPart, "kind: "); kindIdx >= 0 {
@@ -396,9 +398,11 @@ func parseReferenceIssueMessage(message string) (refID, refKind, fieldName strin
 				refKind = strings.TrimSpace(kindPart[kindStart : kindStart+kindEnd])
 			}
 		}
-	} else if fieldIdx := strings.Index(rest, " in field"); fieldIdx > 0 {
+	case strings.Index(rest, " in field") > 0:
+		fieldIdx := strings.Index(rest, " in field")
 		refID = strings.TrimSpace(rest[:fieldIdx])
-	} else if spaceIdx := strings.Index(rest, " "); spaceIdx > 0 {
+	case strings.Index(rest, " ") > 0:
+		spaceIdx := strings.Index(rest, " ")
 		refID = strings.TrimSpace(rest[:spaceIdx])
 	}
 	if fieldIdx := strings.Index(rest, " in field "); fieldIdx >= 0 {
@@ -462,7 +466,7 @@ func processDocumentationPolicyIssue(fixCtx *AutoFixContext, issue Issue) string
 
 // processEmptyReferenceFieldIssue unsets empty *_ref / *_refs left after prior coerce/unlink.
 func processEmptyReferenceFieldIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
+	if (!fixCtx.AutoFix && !fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
 		return ""
 	}
 	field := strings.TrimSpace(strings.Split(issue.Message, ":")[0])
@@ -499,7 +503,7 @@ func processEmptyReferenceFieldIssue(fixCtx *AutoFixContext, issue Issue) string
 // shockwave demote muddying — invalid statuses
 // must not linger as fake terminals (e.g. agent_task status=complete).
 func processInvalidLifecycleStatusIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) {
+	if !fixCtx.AutoFix && !fixCtx.Force {
 		return ""
 	}
 	if !strings.Contains(issue.Message, "Invalid lifecycle status") && issue.Category != objects.KindLifecycle {
@@ -510,12 +514,14 @@ func processInvalidLifecycleStatusIssue(fixCtx *AutoFixContext, issue Issue) str
 		kind = fixCtx.Obj.Kind
 	}
 	prev, _ := fixCtx.Obj.Properties[objects.FieldKeyStatus].(string)
-	// Stale-batch guard: if status is already lifecycle-valid, the snapshotted issue is resolved.
-	if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(kind, prev); err == nil && valid {
+	// Stale-batch & fail-closed guard: resolve against current project root and refuse
+	// to rewrite when status is already lifecycle-valid or lifecycle state cannot be verified.
+	lcLoader := objects.NewLifecycleLoader("")
+	if valid, err := lcLoader.IsValidStatus(kind, prev); err != nil || valid {
 		return ""
 	}
 	target := "error"
-	if valid, err := objects.GetGlobalLifecycleLoader().IsValidStatus(kind, target); err != nil || !valid {
+	if valid, err := lcLoader.IsValidStatus(kind, target); err != nil || !valid {
 		target = lifecycleOriginStatus(kind)
 		if target == emptyValue || target == prev {
 			return ""
@@ -550,7 +556,7 @@ func recordAutofixDemoteReason(props map[string]any, reason string) {
 			return
 		}
 	}
-	if notes, ok := props[objects.FieldKeyNotes].(string); ok && notes != emptyValue {
+	if notes := objects.GetString(props, objects.FieldKeyNotes); notes != emptyValue {
 		props[objects.FieldKeyNotes] = notes + "\n" + line
 		return
 	}
@@ -567,7 +573,7 @@ var (
 // For cross-field duplicates, it removes the reference from the less specific / redundant field.
 // For within-field duplicates, it deduplicates the list preserving the first occurrence.
 func processDuplicateReferenceIssue(fixCtx *AutoFixContext, issue Issue) string {
-	if !(fixCtx.AutoFix || fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
+	if (!fixCtx.AutoFix && !fixCtx.Force) || fixCtx.Obj == nil || fixCtx.Obj.Properties == nil {
 		return ""
 	}
 
@@ -921,7 +927,9 @@ func markAllInternalObjectsAsRecentlyUpdated(ctx *cli.Context) {
 			}
 			// Extract ID from filename (e.g., "CHA-004.yaml" -> "CHA-004")
 			// Note: Hash integrity is now checked LAST, so no need to track recently updated objects
-			_ = strings.TrimSuffix(entry.Name(), ".yaml")
+			if strings.TrimSuffix(entry.Name(), ".yaml") == emptyValue {
+				continue
+			}
 		}
 	}
 
@@ -937,7 +945,9 @@ func markAllInternalObjectsAsRecentlyUpdated(ctx *cli.Context) {
 			}
 			// Extract ID from filename (e.g., "AUD-33.yaml" -> "AUD-33")
 			// Note: Hash integrity is now checked LAST, so no need to track recently updated objects
-			_ = strings.TrimSuffix(entry.Name(), ".yaml")
+			if strings.TrimSuffix(entry.Name(), ".yaml") == emptyValue {
+				continue
+			}
 		}
 	}
 }

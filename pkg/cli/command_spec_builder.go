@@ -42,54 +42,73 @@ type ProcessorProvider interface {
 	OperationContext() context.Context
 }
 
-// CommandSpecBuilder builds a cobra.Command from a CommandSpec
-// This bridges the declarative spec to the programmatic builder
-type CommandSpecBuilder struct {
-	spec         *CommandSpec
+type specBuilderCommon struct {
 	runERegistry map[string]func(*cobra.Command, []string) error // Registry for RunE functions
 	processor    ProcessorProvider                               // Optional processor for context-constrained loading
 	specsDir     string                                          // Base directory for resolving spec references
-	visitedSpecs map[string]bool                                 // Active ancestor spec paths for cycle detection
+}
+
+func newSpecBuilderCommon() specBuilderCommon {
+	return specBuilderCommon{
+		runERegistry: make(map[string]func(*cobra.Command, []string) error),
+	}
+}
+
+func (c *specBuilderCommon) setProcessor(processor ProcessorProvider) {
+	c.processor = processor
+}
+
+func (c *specBuilderCommon) setSpecsDir(specsDir string) {
+	c.specsDir = specsDir
+}
+
+func (c *specBuilderCommon) registerRunE(name string, runE func(*cobra.Command, []string) error) {
+	if c.runERegistry == nil {
+		c.runERegistry = make(map[string]func(*cobra.Command, []string) error)
+	}
+	c.runERegistry[name] = runE
+}
+
+// CommandSpecBuilder builds a cobra.Command from a CommandSpec
+// This bridges the declarative spec to the programmatic builder
+type CommandSpecBuilder struct {
+	spec *CommandSpec
+	specBuilderCommon
+	visitedSpecs map[string]bool // Active ancestor spec paths for cycle detection
 }
 
 // NewCommandSpecBuilder creates a new command spec builder
 func NewCommandSpecBuilder(spec *CommandSpec) *CommandSpecBuilder {
 	return &CommandSpecBuilder{
-		spec:         spec,
-		runERegistry: make(map[string]func(*cobra.Command, []string) error),
+		spec:              spec,
+		specBuilderCommon: newSpecBuilderCommon(),
 	}
 }
 
 // WithProcessor sets the processor provider for context-constrained resource loading
 // This enables loading external spec references with proper project root resolution
 func (b *CommandSpecBuilder) WithProcessor(processor ProcessorProvider) *CommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.setProcessor(processor)
 	}
-	b.processor = processor
 	return b
 }
 
 // WithSpecsDir sets the base directory for resolving spec references
 // If not set, will use project root from processor if available
 func (b *CommandSpecBuilder) WithSpecsDir(specsDir string) *CommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.setSpecsDir(specsDir)
 	}
-	b.specsDir = specsDir
 	return b
 }
 
 // RegisterRunE registers a RunE function by name
 // This allows specs to reference RunE functions by name
 func (b *CommandSpecBuilder) RegisterRunE(name string, runE func(*cobra.Command, []string) error) *CommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.registerRunE(name, runE)
 	}
-	if b.runERegistry == nil {
-		b.runERegistry = make(map[string]func(*cobra.Command, []string) error)
-	}
-	b.runERegistry[name] = runE
 	return b
 }
 
@@ -265,61 +284,53 @@ func (b *CommandSpecBuilder) buildHelpBuilder() *HelpBuilder {
 	return helpBuilder
 }
 
+func (b *CommandSpecBuilder) configureSubBuilder(subBuilder *CommandSpecBuilder) {
+	for k, v := range b.runERegistry {
+		subBuilder.RegisterRunE(k, v)
+	}
+	if b.processor != nil {
+		subBuilder.WithProcessor(b.processor)
+	}
+	if b.specsDir != emptyValue {
+		subBuilder.WithSpecsDir(b.specsDir)
+	}
+}
+
 // buildSubcommand builds a subcommand from SubcommandSpec
 func (b *CommandSpecBuilder) buildSubcommand(spec SubcommandSpec) (*cobra.Command, error) {
 	if spec.Spec != nil {
-		// Inline spec
 		subBuilder := NewCommandSpecBuilder(spec.Spec)
-		// Copy runE registry and processor
-		for k, v := range b.runERegistry {
-			subBuilder.RegisterRunE(k, v)
-		}
-		if b.processor != nil {
-			subBuilder.WithProcessor(b.processor)
-		}
-		if b.specsDir != emptyValue {
-			subBuilder.WithSpecsDir(b.specsDir)
-		}
+		b.configureSubBuilder(subBuilder)
 		return subBuilder.Build()
-	} else if spec.SpecRef != emptyValue {
-		// External spec reference - load from file using coordinator pattern
-		// Resolve path relative to project root (from processor) or specsDir
-		specPath, err := b.resolveSpecPath(spec.SpecRef)
-		if err != nil {
-			return nil, errfmt.Errorf("failed to resolve spec path for %s: %w", spec.SpecRef, err)
-		}
-
-		cleanPath := filepath.Clean(specPath)
-		if b.visitedSpecs[cleanPath] {
-			return nil, errfmt.Errorf("circular spec_ref detected: %s", cleanPath)
-		}
-
-		// Load spec from file
-		loadedSpec, err := b.loadSpecFromFile(specPath)
-		if err != nil {
-			return nil, errfmt.Errorf("failed to load spec from %s: %w", specPath, err)
-		}
-
-		// Build subcommand from loaded spec
-		subBuilder := NewCommandSpecBuilder(loadedSpec)
-		subBuilder.visitedSpecs = make(map[string]bool, len(b.visitedSpecs))
-		maps.Copy(subBuilder.visitedSpecs, b.visitedSpecs)
-		subBuilder.visitedSpecs[cleanPath] = true
-		// Copy runE registry and processor
-		for k, v := range b.runERegistry {
-			subBuilder.RegisterRunE(k, v)
-		}
-		if b.processor != nil {
-			subBuilder.WithProcessor(b.processor)
-		}
-		if b.specsDir != emptyValue {
-			subBuilder.WithSpecsDir(b.specsDir)
-		}
-		return subBuilder.Build()
-	} else {
-		// Simple subcommand with just a name
-		return &cobra.Command{Use: spec.Name}, nil
 	}
+	if spec.SpecRef != emptyValue {
+		return b.buildExternalSubcommand(spec.SpecRef)
+	}
+	return &cobra.Command{Use: spec.Name}, nil
+}
+
+func (b *CommandSpecBuilder) buildExternalSubcommand(specRef string) (*cobra.Command, error) {
+	specPath, err := b.resolveSpecPath(specRef)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to resolve spec path for %s: %w", specRef, err)
+	}
+
+	cleanPath := filepath.Clean(specPath)
+	if b.visitedSpecs[cleanPath] {
+		return nil, errfmt.Errorf("circular spec_ref detected: %s", cleanPath)
+	}
+
+	loadedSpec, err := b.loadSpecFromFile(specPath)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to load spec from %s: %w", specPath, err)
+	}
+
+	subBuilder := NewCommandSpecBuilder(loadedSpec)
+	subBuilder.visitedSpecs = make(map[string]bool, len(b.visitedSpecs))
+	maps.Copy(subBuilder.visitedSpecs, b.visitedSpecs)
+	subBuilder.visitedSpecs[cleanPath] = true
+	b.configureSubBuilder(subBuilder)
+	return subBuilder.Build()
 }
 
 // resolveSpecPath resolves a spec reference to an absolute file path
@@ -419,47 +430,39 @@ func (b *CommandSpecBuilder) loadSpecFromFile(filePath string) (*CommandSpec, er
 
 // CRUDCommandSpecBuilder builds a cobra.Command from a CRUDCommandSpec
 type CRUDCommandSpecBuilder struct {
-	spec         *CRUDCommandSpec
-	runERegistry map[string]func(*cobra.Command, []string) error
-	processor    ProcessorProvider
-	specsDir     string
+	spec *CRUDCommandSpec
+	specBuilderCommon
 }
 
 // NewCRUDCommandSpecBuilder creates a new CRUD command spec builder
 func NewCRUDCommandSpecBuilder(spec *CRUDCommandSpec) *CRUDCommandSpecBuilder {
 	return &CRUDCommandSpecBuilder{
-		spec:         spec,
-		runERegistry: make(map[string]func(*cobra.Command, []string) error),
+		spec:              spec,
+		specBuilderCommon: newSpecBuilderCommon(),
 	}
 }
 
 // WithProcessor sets the processor provider for context-constrained resource loading
 func (b *CRUDCommandSpecBuilder) WithProcessor(processor ProcessorProvider) *CRUDCommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.setProcessor(processor)
 	}
-	b.processor = processor
 	return b
 }
 
 // WithSpecsDir sets the base directory for resolving spec references
 func (b *CRUDCommandSpecBuilder) WithSpecsDir(specsDir string) *CRUDCommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.setSpecsDir(specsDir)
 	}
-	b.specsDir = specsDir
 	return b
 }
 
 // RegisterRunE registers a RunE function by name
 func (b *CRUDCommandSpecBuilder) RegisterRunE(name string, runE func(*cobra.Command, []string) error) *CRUDCommandSpecBuilder {
-	if b == nil {
-		return nil
+	if b != nil {
+		b.registerRunE(name, runE)
 	}
-	if b.runERegistry == nil {
-		b.runERegistry = make(map[string]func(*cobra.Command, []string) error)
-	}
-	b.runERegistry[name] = runE
 	return b
 }
 

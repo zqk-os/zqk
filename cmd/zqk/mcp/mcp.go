@@ -15,7 +15,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -31,6 +31,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
+
+// mcpStorageFactoryProvider is the DI provider used to construct StorageFactory during MCP serve bootstrap.
+var mcpStorageFactoryProvider = storage.NewStorageFactory
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 // specLoaderAdapter adapts objects.SpecLoader to mcp.SpecLoader interface
 type specLoaderAdapter struct {
@@ -123,95 +129,93 @@ func NewServeCmd() *cobra.Command {
 	return cmd
 }
 
-func runServe(cmd *cobra.Command, args []string) error {
-	// Initialize CLI context - bundles all initialization state
-	// No more one-off conditional checks - context always provides valid values
-	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
-
-	// Create MCP server
+func prepareMCPServeServer(cmd *cobra.Command, initCtx *pkgctx.CliInitializationContext) (*mcp.Server, logging.Logger, error) {
 	server := mcp.NewServer()
 
 	// NOTE: Tools are registered during initialize handler, not at startup.
 	// This avoids blocking startup with slow resource discovery (240+ markdown files).
 	// tools/list gracefully handles empty tools if called before initialize.
-
-	// Get root command from the command's context
-	// We need to access the root command to bootstrap CLI tools
 	rootCmd := cmd.Root()
-
-	// Set root command for CLI tool discovery
 	server.SetRootCommand(rootCmd)
+
 	// In-process CLI execution: use dispatch pool so multiple tool calls can run concurrently (pool cap);
 	// rootCmd is shared so we serialize actual CLI execution with a mutex.
 	cliExecMu := &sync.Mutex{}
 	server.SetInProcessCLIRunner(newInProcessCLIRunner(rootCmd, initCtx.GetProjectRoot(), cliExecMu))
-	// Start global dispatch pool for concurrent tool execution; stop when serve exits.
-	dispatch.StartGlobalPool(context.Background()) // Background: request-or-shutdown derived
-	defer func() {
-		dispatch.StopGlobalPool()
-		dispatch.ClearInstanceContext()
-	}()
 
-	// Create security context (system context for MCP server)
 	secCtx := pkgctx.GetSecurityContext(cmd.Context())
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 	server.SetSecurityContext(secCtx)
-
-	// Set CLI initialization context (always valid, no conditional check needed)
 	server.SetCliInitializationContext(initCtx)
 
-	// CRITICAL: Load config BEFORE bootstrapping CLI tools
-	// This ensures tools are filtered by config security settings from the start
-	// Without this, all commands would be registered when config is nil
-	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // Ignore errors - use defaults if config missing
+	// CRITICAL: Load config BEFORE bootstrapping CLI tools so security filters apply from the start.
+	config, cfgErr := mcp.LoadMCPConfig(initCtx.GetProjectRoot())
+	if cfgErr != nil {
+		return nil, nil, cfgErr
+	}
+	if err := mcp.ValidateIdleTimeout(config); err != nil {
+		return nil, nil, err
+	}
 	server.SetConfig(config)
 	if _, err := mcp.ResolveToolProfile(serveProfile, config); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if serveProfile != "" {
 		if err := server.SetToolProfile(serveProfile); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 
-	// Bootstrap CLI tools is intentionally deferred to the Initialize handler
-	// where it respects the register_cli_tools configuration flag.
-
-	// Initialize logger for error reporting (before using it)
-	// Use MCP-aware logging profile that automatically writes to stderr
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP))
-
-	// Initialize permission cache for spec-based access control
-	// Create spec loader and adapter to avoid import cycles
-	specLoader := objects.NewSpecLoader("")
-	specLoaderAdapter := &specLoaderAdapter{loader: specLoader}
-
-	// Create logger adapter for debug logging in permission system
+	specLoaderAdapter := &specLoaderAdapter{loader: objects.NewSpecLoader("")}
 	loggerAdapter := &loggerAdapter{logger: logger}
-
 	permissionCache, specAccessControl, err := mcp.InitializePermissionCache(server, initCtx, specLoaderAdapter, loggerAdapter)
 	if err != nil {
-		// Log error but don't fail - permission cache will be built lazily
 		logging.Fluent(logger).Warn("Failed to initialize permission cache").
 			WithError(err).
 			Log()
 	} else {
-		// Store permission cache and spec access control on server for format permission checking
-		// These will be used to create MCPPermissionCheckerAdapter when needed
-		_ = permissionCache   // Will be stored via SetPermissionCache
-		_ = specAccessControl // Will be stored on server for format permission checking
+		_ = permissionCache
+		_ = specAccessControl
 	}
+	return server, logger, nil
+}
 
-	// Bootstrap storage (and optionally configs) once via the dispatcher so one instance serves all
-	// tool calls and in-process CLI; register in CLI cache so GetObjectStorageForCommand reuses it.
-	projectRoot := initCtx.GetProjectRoot()
+func subscribeSynthesisRequiredEvents(server *mcp.Server, storageProvider storage.ObjectStorageProvider, projectRoot string, logger logging.Logger) {
+	metricPipeline := metrics.MetricPipelineForProject(storageProvider, projectRoot)
+	metricPipeline.AddSubscriber(func(event map[string]any) {
+		eventKind := objects.GetString(event, "event_kind")
+		if eventKind != "synthesis_required" {
+			return
+		}
+		sessionId := objects.GetString(event, objects.FieldKeySessionID)
+		rollupStatus := objects.GetString(event, "rollup_status")
+
+		if eventEmitter := server.GetEventEmitter(); eventEmitter != nil {
+			delivered := eventEmitter.Emit(&mcp.Event{
+				Type:     mcp.EventTypeActionRequired,
+				Message:  fmt.Sprintf("Synthesis required for session %s (status: %s)", sessionId, rollupStatus),
+				Severity: "info",
+				Fields: map[string]any{
+					"synthesis_required":      true,
+					objects.FieldKeySessionID: sessionId,
+					"rollup_status":           rollupStatus,
+				},
+			})
+			logging.Fluent(logger).Debug("emitted synthesis_required MCP notification").
+				Int("delivered", delivered).
+				String(objects.FieldKeySessionID, sessionId).
+				Log()
+		}
+	})
+}
+
+func bootstrapMCPServeStorage(server *mcp.Server, projectRoot string, logger logging.Logger) storage.ObjectStorageProvider {
 	var storageProvider storage.ObjectStorageProvider
 	if projectRoot != emptyValue {
-		// Bound only the bootstrap Run — do NOT retain a deadline context for the
-		// daemon lifetime (WithTimeout+defer cancel in runServe poisoned later ops).
-		// InitContext is cleared after FileObjectStorage init; use Background-class base.
+		// Bound only the bootstrap Run — do NOT retain a deadline context for the daemon lifetime.
 		bootstrapBase := pkgctx.NewSystemContext()
 		item := &dispatch.WorkItem{
 			OperationID:   "bootstrap_storage_" + fmt.Sprintf("%d", time.Now().UnixNano()),
@@ -220,7 +224,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			Profile:       string(pkgctx.ProfileMCP),
 		}
 		runner := func(ctx context.Context) error {
-			factory, err := storage.NewStorageFactory(ctx, projectRoot)
+			factory, err := mcpStorageFactoryProvider(ctx, projectRoot)
 			if err != nil {
 				return err
 			}
@@ -244,37 +248,12 @@ func runServe(cmd *cobra.Command, args []string) error {
 		server.SetStorageProvider(NewStorageProviderAdapter(storageProvider))
 		SetupMCPCoordinatorIntegration(server, projectRoot, storageProvider)
 		mcp.RegisterAgentConnectionAccountCreation(server)
-
-		// Subscribe to telemetry/metrics pipeline for synthesis_required events
-		metricPipeline := metrics.MetricPipelineForProject(storageProvider, projectRoot)
-		metricPipeline.AddSubscriber(func(event map[string]any) {
-			eventKind, _ := event["event_kind"].(string)
-			if eventKind == "synthesis_required" {
-				sessionId, _ := event[objects.FieldKeySessionID].(string)
-				rollupStatus, _ := event["rollup_status"].(string)
-
-				// Broadcast via MCP notification
-				if eventEmitter := server.GetEventEmitter(); eventEmitter != nil {
-					_ = eventEmitter.Emit(&mcp.Event{
-						Type:     mcp.EventTypeActionRequired,
-						Message:  fmt.Sprintf("Synthesis required for session %s (status: %s)", sessionId, rollupStatus),
-						Severity: "info",
-						Fields: map[string]any{
-							"synthesis_required":      true,
-							objects.FieldKeySessionID: sessionId,
-							"rollup_status":           rollupStatus,
-						},
-					})
-				}
-			}
-		})
+		subscribeSynthesisRequiredEvents(server, storageProvider, projectRoot, logger)
 	}
+	return storageProvider
+}
 
-	// Attach Zero-Idle JobWakerRegistry and LifecycleEventWAL event streamer to MCP notifications
-	mcp.AttachZeroIdleWakerStream(server, projectRoot)
-
-	// One-stop-shop for expensive components: set instance context so handlers and in-process CLI
-	// can access storage and registries from the same container (application container).
+func setupMCPServeInstanceContext(storageProvider storage.ObjectStorageProvider, projectRoot string) {
 	ic := &dispatch.InstanceContext{
 		Storage:     storageProvider,
 		ProjectRoot: projectRoot,
@@ -289,24 +268,45 @@ func runServe(cmd *cobra.Command, args []string) error {
 		ic.SetRegistry(dispatch.KeyFieldRegistry, objects.GetGlobalFieldRegistry())
 	}
 	dispatch.SetInstanceContext(ic)
+}
 
-	// Start serving (reads from stdin, writes to stdout)
-	// Note: No startup logging to match legacy behavior (completely silent startup)
-	// Optional: at debug level, log PID/PPID once so operators can correlate with ps output (see runbook).
+func isGracefulServeExitError(err error, initCtx *pkgctx.CliInitializationContext, logger logging.Logger) bool {
+	if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF") {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		strings.Contains(err.Error(), "context canceled") ||
+		strings.Contains(err.Error(), "context deadline exceeded") ||
+		strings.Contains(err.Error(), "context cancelled") ||
+		strings.Contains(err.Error(), "deadline exceeded") {
+		logging.Fluent(logger).Info("MCP server graceful shutdown: idle timeout detected in runServe").
+			String("error", err.Error()).
+			String("project_root", initCtx.GetProjectRoot()).
+			Log()
+		return true
+	}
+	return false
+}
+
+func executeMCPServeLifecycle(server *mcp.Server, initCtx *pkgctx.CliInitializationContext, logger logging.Logger) error {
+	// Start global dispatch pool for concurrent tool execution; stop when serve exits.
+	dispatch.StartGlobalPool(context.Background()) // Background: request-or-shutdown derived
+	defer func() {
+		dispatch.StopGlobalPool()
+		dispatch.ClearInstanceContext()
+	}()
+
+	projectRoot := initCtx.GetProjectRoot()
+	storageProvider := bootstrapMCPServeStorage(server, projectRoot, logger)
+	mcp.AttachZeroIdleWakerStream(server, projectRoot)
+	setupMCPServeInstanceContext(storageProvider, projectRoot)
+
 	logging.Fluent(logger).Debug("MCP server process started").
 		Int("pid", os.Getpid()).
 		Int("ppid", os.Getppid()).
 		Log()
-	// IMPORTANT: Use explicit "mcp" profile, not environment-based detection.
-	// The MCP server process itself should NOT have ZQK_MCP_ACCOUNT_ID set,
-	// as that would cause environment variable pollution. Only subprocesses
-	// spawned by ExecuteCLICommandViaMCP should have it set.
-	//
-	// The logging framework will automatically detect when we're actively serving
-	// (via pkg/mcp.IsMCPServerServing()) and suppress all output during serving
-	// to prevent stdout pollution (IDE may merge stderr into stdout for stdio-based MCP).
 
-	// Set up OS signal handling for graceful shutdown
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	goroutinelabels.NewGoroutine("mcp_signal_handler", "handling os signals for graceful shutdown").StartSimple(func() {
@@ -314,62 +314,39 @@ func runServe(cmd *cobra.Command, args []string) error {
 		logging.Fluent(logger).Info("Received OS signal, initiating graceful shutdown").
 			String("signal", sig.String()).
 			Log()
-		// Process-wide: must use RequestProcessShutdown so multi-client TCP daemons
-		// still exit on SIGTERM (client RequestShutdown is intentionally a no-op there).
 		server.RequestProcessShutdown(fmt.Sprintf("received OS signal: %v", sig))
 	})
 
-	// Wrap Serve() with panic recovery to prevent crashes from polluting stdout
+	// Wrap Serve() with panic recovery to prevent crashes from polluting stdout.
 	defer func() {
 		if r := recover(); r != nil {
-			// Log panic to stderr (not stdout)
 			logging.Fluent(logger).Error("MCP server panic", errfmt.Errorf("panic: %v", r)).
 				String("project_root", initCtx.GetProjectRoot()).
 				Log()
-			// Don't re-panic - let the server exit gracefully
-			// The error will be returned and handled by cobra
 		}
 	}()
 
 	if err := runServerMethod(server, initCtx, logger); err != nil {
-		// In stdio MCP, EOF and normal disconnections are expected
-		// Only exit with error code for truly unrecoverable errors
-		// Most errors (EOF, connection closed, context cancellation) should exit cleanly (code 0)
-		// This prevents IDE from thinking the server crashed
-
-		// Check if this is a normal disconnect (EOF)
-		if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF") {
-			// Normal disconnect - exit cleanly without logging as error
-			// This is expected behavior in stdio MCP when client disconnects
+		if isGracefulServeExitError(err, initCtx, logger) {
 			return nil
 		}
+		return err
+	}
+	return nil
+}
 
-		// Check if this is a context cancellation (idle timeout) - treat as graceful shutdown
-		// Check both error type and error message to catch all variations
-		if errors.Is(err, context.DeadlineExceeded) ||
-			errors.Is(err, context.Canceled) ||
-			strings.Contains(err.Error(), "context canceled") ||
-			strings.Contains(err.Error(), "context deadline exceeded") ||
-			strings.Contains(err.Error(), "context cancelled") ||
-			strings.Contains(err.Error(), "deadline exceeded") {
-			// Idle timeout or context cancellation - graceful shutdown, exit cleanly
-			// Log to file (not stdout/stderr) - logging framework automatically routes to file during MCP serving
-			logging.Fluent(logger).Info("MCP server graceful shutdown: idle timeout detected in runServe").
-				String("error", err.Error()).
-				String("project_root", initCtx.GetProjectRoot()).
-				Log()
-			return nil
-		}
-
-		// This is a real error, not just a normal disconnect or timeout
-		// Log to stderr (not stdout) and exit with error code
+func runServe(cmd *cobra.Command, _ []string) error {
+	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
+	server, logger, err := prepareMCPServeServer(cmd, initCtx)
+	if err != nil {
+		return err
+	}
+	if err := executeMCPServeLifecycle(server, initCtx, logger); err != nil {
 		logging.Fluent(logger).Error("MCP server error", err).
 			String("project_root", initCtx.GetProjectRoot()).
 			Log()
-		// Note: os.Exit bypasses defer, but this is intentional for fatal errors
-		os.Exit(1) //nolint:gocritic // exitAfterDefer - intentional for fatal errors
+		os.Exit(1)
 	}
-
 	return nil
 }
 
@@ -403,7 +380,7 @@ func clearCobraCommandContexts(cmd *cobra.Command) {
 	if cmd == nil {
 		return
 	}
-	cmd.SetContext(nil)
+	cmd.SetContext(nilContext)
 	for _, child := range cmd.Commands() {
 		clearCobraCommandContexts(child)
 	}
@@ -421,15 +398,23 @@ func resetFlagSet(fs *pflag.FlagSet) {
 		if !f.Changed {
 			return
 		}
+		var resetErr error
 		if sv, ok := f.Value.(pflag.SliceValue); ok {
 			trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(f.DefValue, "["), "]"))
 			if trimmed == "" {
-				_ = sv.Replace(nil)
+				resetErr = sv.Replace(nil)
 			} else {
-				_ = sv.Replace(strings.Split(trimmed, ","))
+				resetErr = sv.Replace(strings.Split(trimmed, ","))
 			}
 		} else {
-			_ = f.Value.Set(f.DefValue)
+			resetErr = f.Value.Set(f.DefValue)
+		}
+		if resetErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP))).
+				Debug("failed to reset cobra flag default").
+				WithError(resetErr).
+				String("flag", f.Name).
+				Log()
 		}
 		f.Changed = false
 	})
@@ -444,6 +429,22 @@ func resetCobraCommandFlags(cmd *cobra.Command) {
 	resetFlagSet(cmd.PersistentFlags())
 	for _, child := range cmd.Commands() {
 		resetCobraCommandFlags(child)
+	}
+}
+
+func setOrUnsetEnvVar(envVar zqkenv.EnvVar, val string, shouldSet bool) {
+	var err error
+	if shouldSet {
+		err = envVar.Set(val)
+	} else {
+		err = envVar.Unset()
+	}
+	if err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP))).
+			Debug("failed to update MCP process env var").
+			WithError(err).
+			String("env", envVar.Name()).
+			Log()
 	}
 }
 
@@ -463,13 +464,20 @@ func newInProcessCLIRunner(rootCmd *cobra.Command, projectRoot string, cliExecMu
 
 		// Detach from MCP request ctx: canceled parents left on rootCmd / timeout hooks
 		// poisoned the 2nd+ in-process tools/call with "context canceled".
+		// Preserve verified SecurityContext so AuthMiddleware enforces session RBAC.
 		// Honor caller's remaining deadline only when still valid; else 120s cap.
-		runCtx, runCancel := context.WithTimeout(pkgctx.NewSystemContext(), 120*time.Second)
+		runBase := pkgctx.NewSystemContext()
+		if pkgctx.HasDelegatedSecurityContext(ctx) {
+			if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil && strings.TrimSpace(secCtx.AccountID) != emptyValue {
+				runBase = pkgctx.WithDelegatedSecurityContext(runBase, secCtx)
+			}
+		}
+		runCtx, runCancel := context.WithTimeout(runBase, 120*time.Second)
 		if ctx != nil && ctx.Err() == nil {
 			if deadline, ok := ctx.Deadline(); ok {
 				if remain := time.Until(deadline); remain > 0 && remain < 120*time.Second {
 					runCancel()
-					runCtx, runCancel = context.WithDeadline(pkgctx.NewSystemContext(), deadline)
+					runCtx, runCancel = context.WithDeadline(runBase, deadline)
 				}
 			}
 		}
@@ -477,24 +485,16 @@ func newInProcessCLIRunner(rootCmd *cobra.Command, projectRoot string, cliExecMu
 		// heuristics that assume a short-lived MCP tool subprocess.
 		prevParentZqk, hadParentZqk := os.LookupEnv(zqkenv.IsParentZqk().Name())
 		prevParentPID, hadParentPID := os.LookupEnv(zqkenv.ParentPID().Name())
-		_ = zqkenv.IsParentZqk().Set("1")
-		_ = zqkenv.ParentPID().Unset()
+		setOrUnsetEnvVar(zqkenv.IsParentZqk(), "1", true)
+		setOrUnsetEnvVar(zqkenv.ParentPID(), emptyValue, false)
 		defer func() {
 			runCancel()
 			// Leaf commands keep a sticky ctx from PreRun (WithTracker/storage); after
 			// runCancel that sticky ctx is Done and shadows the next ExecuteContext root.
 			clearCobraCommandContexts(rootCmd)
 			resetCobraCommandFlags(rootCmd)
-			if hadParentZqk {
-				_ = zqkenv.IsParentZqk().Set(prevParentZqk)
-			} else {
-				_ = zqkenv.IsParentZqk().Unset()
-			}
-			if hadParentPID {
-				_ = zqkenv.ParentPID().Set(prevParentPID)
-			} else {
-				_ = zqkenv.ParentPID().Unset()
-			}
+			setOrUnsetEnvVar(zqkenv.IsParentZqk(), prevParentZqk, hadParentZqk)
+			setOrUnsetEnvVar(zqkenv.ParentPID(), prevParentPID, hadParentPID)
 		}()
 
 		opType := strings.ReplaceAll(strings.TrimSpace(commandPath), " ", "_")

@@ -6,11 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // MCPEventSubscriber is an EventSubscriber that sends events via MCP notifications
@@ -69,13 +64,9 @@ func (s *MCPEventSubscriber) ID() string {
 // EventTypes returns the event types this subscriber is interested in
 func (s *MCPEventSubscriber) EventTypes() []EventType {
 	var eventTypes []EventType
-	_ = concurrency.RunInRLockWithLogger(
-		&s.mu, LockNameMcpEventSubscriberGetTypes, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			eventTypes = s.eventTypes
-			return nil
-		},
-	)
+	withWave4SystemRLock(&s.mu, LockNameMcpEventSubscriberGetTypes, func() {
+		eventTypes = s.eventTypes
+	})
 	return eventTypes
 }
 
@@ -89,15 +80,11 @@ func (s *MCPEventSubscriber) SendEvent(event *Event) bool {
 	var maxIdle time.Duration
 	var writeFunc func([]byte) error
 	var lastActivity time.Time
-	_ = concurrency.RunInLockWithLogger(
-		&s.mu, LockNameMcpEventSubscriberSendCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			maxIdle = s.maxIdle
-			writeFunc = s.writeFunc
-			lastActivity = s.lastActivity
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.mu, LockNameMcpEventSubscriberSendCheck, func() {
+		maxIdle = s.maxIdle
+		writeFunc = s.writeFunc
+		lastActivity = s.lastActivity
+	})
 
 	// Check if subscriber is idle (outside lock)
 	if time.Since(lastActivity) > maxIdle {
@@ -132,13 +119,9 @@ func (s *MCPEventSubscriber) SendEvent(event *Event) bool {
 	s.eventsSentTotal.Add(1)
 
 	// Update last activity (re-acquire lock)
-	_ = concurrency.RunInLockWithLogger(
-		&s.mu, LockNameMcpEventSubscriberSendUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.lastActivity = time.Now()
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.mu, LockNameMcpEventSubscriberSendUpdate, func() {
+		s.lastActivity = time.Now()
+	})
 	return true
 }
 
@@ -146,14 +129,10 @@ func (s *MCPEventSubscriber) SendEvent(event *Event) bool {
 func (s *MCPEventSubscriber) IsActive() bool {
 	var lastActivity time.Time
 	var maxIdle time.Duration
-	_ = concurrency.RunInRLockWithLogger(
-		&s.mu, LockNameMcpEventSubscriberIsActive, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			lastActivity = s.lastActivity
-			maxIdle = s.maxIdle
-			return nil
-		},
-	)
+	withWave4SystemRLock(&s.mu, LockNameMcpEventSubscriberIsActive, func() {
+		lastActivity = s.lastActivity
+		maxIdle = s.maxIdle
+	})
 	return s.active.Load() && time.Since(lastActivity) <= maxIdle
 }
 
@@ -164,12 +143,8 @@ func (s *MCPEventSubscriber) Deactivate() {
 
 // UpdateEventTypes updates the event types this subscriber is interested in
 func (s *MCPEventSubscriber) UpdateEventTypes(eventTypes []EventType) {
-	_ = concurrency.RunInLockWithLogger(
-		&s.mu, LockNameMcpEventSubscriberUpdateTypes, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.eventTypes = eventTypes
-			s.lastActivity = time.Now()
-			return nil
-		},
-	)
+	withWave4SystemLock(&s.mu, LockNameMcpEventSubscriberUpdateTypes, func() {
+		s.eventTypes = eventTypes
+		s.lastActivity = time.Now()
+	})
 }

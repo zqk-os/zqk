@@ -54,8 +54,14 @@ BINARIES=(
 echo "🔨 Building ZQK Community Edition ${VERSION} (commit ${GIT_COMMIT})"
 echo ""
 
-# Ensure bootstrap archive is built if script exists
-if [ -f "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" ]; then
+# Ensure bootstrap archive is built if script exists (unless explicitly skipped in hermetic tests)
+if [ "${ZQK_SKIP_BOOTSTRAP_ARCHIVE:-0}" = "1" ]; then
+  if [ ! -f "${REPO_ROOT}/pkg/bootstrap/archive/bootstrap.tar.gz" ]; then
+    echo "Error: ZQK_SKIP_BOOTSTRAP_ARCHIVE=1 requires existing ${REPO_ROOT}/pkg/bootstrap/archive/bootstrap.tar.gz" >&2
+    exit 1
+  fi
+  echo "  📦 Skipping bootstrap archive rebuild (ZQK_SKIP_BOOTSTRAP_ARCHIVE=1; using existing archive)"
+elif [ -f "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" ]; then
   echo "  📦 Generating bootstrap archive..."
   bash "${REPO_ROOT}/scripts/build-bootstrap-archive.sh" "${REPO_ROOT}"
 fi
@@ -181,16 +187,16 @@ if command -v cosign >/dev/null 2>&1; then
   echo ""
   echo "  🔒 Signing release manifest with cosign"
   if [ -n "${COSIGN_KEY:-}" ] || [ -f "${COSIGN_KEY_FILE:-}" ]; then
-    cosign_args=(sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig)
+    cosign_args=(sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig --output-certificate checksums.txt.pem)
     if [ -n "${COSIGN_KEY_FILE:-}" ]; then
       cosign_args+=(--key "${COSIGN_KEY_FILE}")
     fi
     cosign_args+=(checksums.txt)
     (cd "$DIST_DIR" && cosign "${cosign_args[@]}")
   elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
-    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig checksums.txt)
+    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig --output-certificate checksums.txt.pem checksums.txt)
   else
-    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig checksums.txt 2>/dev/null || true)
+    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig --output-certificate checksums.txt.pem checksums.txt 2>/dev/null || true)
   fi
 elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
   echo "Error: cosign command required for release signing but cosign is not installed" >&2
@@ -210,10 +216,10 @@ extract_sha256() {
 # Generate Homebrew tap formula
 echo ""
 echo "  🍺 Generating Homebrew formula"
-DARWIN_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_arm64.tar.gz")"
-DARWIN_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_amd64.tar.gz")"
-LINUX_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_arm64.tar.gz")"
-LINUX_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_amd64.tar.gz")"
+DARWIN_ARM64_SHA="$(extract_sha256 "zqk_${VER_NUM}_darwin_arm64.tar.gz")"
+DARWIN_AMD64_SHA="$(extract_sha256 "zqk_${VER_NUM}_darwin_amd64.tar.gz")"
+LINUX_ARM64_SHA="$(extract_sha256 "zqk_${VER_NUM}_linux_arm64.tar.gz")"
+LINUX_AMD64_SHA="$(extract_sha256 "zqk_${VER_NUM}_linux_amd64.tar.gz")"
 
 for sha_val in "$DARWIN_ARM64_SHA" "$DARWIN_AMD64_SHA" "$LINUX_ARM64_SHA" "$LINUX_AMD64_SHA"; do
   if [[ ! "$sha_val" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -232,20 +238,20 @@ class Zqk < Formula
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk-community_#{version}_darwin_arm64.tar.gz"
+      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk_#{version}_darwin_arm64.tar.gz"
       sha256 "${DARWIN_ARM64_SHA}"
     else
-      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk-community_#{version}_darwin_amd64.tar.gz"
+      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk_#{version}_darwin_amd64.tar.gz"
       sha256 "${DARWIN_AMD64_SHA}"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk-community_#{version}_linux_arm64.tar.gz"
+      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk_#{version}_linux_arm64.tar.gz"
       sha256 "${LINUX_ARM64_SHA}"
     else
-      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk-community_#{version}_linux_amd64.tar.gz"
+      url "https://github.com/zqk-os/zqk/releases/download/v#{version}/zqk_#{version}_linux_amd64.tar.gz"
       sha256 "${LINUX_AMD64_SHA}"
     end
   end

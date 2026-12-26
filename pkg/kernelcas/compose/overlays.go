@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -77,7 +78,10 @@ func kindOverlayRulesWithLoaders(objectKind, intent string, specLoader *objects.
 	}
 
 	if intent == IntentTransition {
-		if has, _ := objects.KindHasTrait(objectKind, objects.TraitOccupiable); has {
+		has, err := objects.KindHasTrait(objectKind, objects.TraitOccupiable)
+		if err != nil {
+			logging.LogSwallowedError(err)
+		} else if has {
 			rules = append(rules, occupiableTransitionOverlay()...)
 		}
 	}
@@ -830,10 +834,6 @@ func occupiableTransitionOverlay() []Rule {
 			},
 		},
 	}
-}
-
-func traitOverlayRules(objectKind, intent string) []Rule {
-	return traitOverlayRulesWithLoaders(objectKind, intent, nil, nil)
 }
 
 func traitOverlayRulesWithLoaders(objectKind, intent string, loader *objects.SpecLoader, lcLoader *objects.LifecycleLoader) []Rule {

@@ -156,10 +156,10 @@ func generateIntegerBoundaryValues(validation map[string]any, required bool) []a
 		// Only max specified
 		values = append(values, maxVal, maxVal-1, maxVal/2)
 	}
-	if maxVal <= 0 && minVal < 0 {
-		// No constraints
+	if maxVal <= 0 && minVal <= 0 {
+		// No constraints (prefer positive value first to satisfy positive-integer rules)
 		if !required {
-			values = append(values, 0, 1, 42, 100) // Zero, small positive, typical, larger
+			values = append(values, 1, 0, 42, 100) // Small positive, zero, typical, larger
 		} else {
 			values = append(values, 1, 42, 100) // Small positive, typical, larger
 		}
@@ -201,12 +201,12 @@ func generateNumberBoundaryValues(validation map[string]any, required bool) []an
 		// Only max specified
 		values = append(values, maxVal, maxVal-1.0, maxVal/2.0)
 	}
-	if maxVal <= 0 && minVal < 0 {
-		// No constraints
+	if maxVal <= 0 && minVal <= 0 {
+		// No constraints (prefer non-integer float first for unambiguous YAML round-trip)
 		if !required {
-			values = append(values, 0.0, 1.0, 42.0, 100.0) // Zero, small positive, typical, larger
+			values = append(values, 1.5, 0.0, 42.5, 100.0) // Small positive, zero, typical, larger
 		} else {
-			values = append(values, 1.0, 42.0, 100.0) // Small positive, typical, larger
+			values = append(values, 1.5, 42.5, 100.0) // Small positive, typical, larger
 		}
 	}
 

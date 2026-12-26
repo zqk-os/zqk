@@ -37,7 +37,7 @@ func TestCollectCVSTreeBFS_ErrorsAndValidation(t *testing.T) {
 
 	// 4. nodeFor returns error on root
 	errBoom := errors.New("boom root")
-	nodes, err = CollectCVSTreeBFS("CVS-root", 3, func(id string) ([]string, string, string, error) {
+	_, err = CollectCVSTreeBFS("CVS-root", 3, func(id string) ([]string, string, string, error) {
 		return nil, "", "", errBoom
 	})
 	if err == nil || !strings.Contains(err.Error(), "boom root") {
@@ -46,7 +46,7 @@ func TestCollectCVSTreeBFS_ErrorsAndValidation(t *testing.T) {
 
 	// 5. nodeFor returns error on child
 	errChildBoom := errors.New("boom child")
-	nodes, err = CollectCVSTreeBFS("CVS-root", 3, func(id string) ([]string, string, string, error) {
+	_, err = CollectCVSTreeBFS("CVS-root", 3, func(id string) ([]string, string, string, error) {
 		if id == "CVS-root" {
 			return []string{"CVS-child1"}, "active", "c1", nil
 		}
@@ -191,7 +191,7 @@ func TestNestStatus_Elevation(t *testing.T) {
 
 	// 3. loader error returns error
 	boomErr := errors.New("loader boom")
-	res, err = NestStatus("CVS-p", 2, func(id string) ([]string, string, string, error) {
+	_, err = NestStatus("CVS-p", 2, func(id string) ([]string, string, string, error) {
 		return nil, "", "", boomErr
 	})
 	if err == nil || !strings.Contains(err.Error(), "loader boom") {
@@ -326,7 +326,7 @@ func TestRollupStatus_ElevationEdgeCases(t *testing.T) {
 	children := []ChildSessionInput{
 		{ID: "CVS-child-err", Status: objects.ObjectStatusError, Blockers: []string{"generic error"}},
 	}
-	status, blockers, ready, _ = ComputeRollupStatus(tbNormal, 0, 0, nil, "", children)
+	status, _, ready, _ = ComputeRollupStatus(tbNormal, 0, 0, nil, "", children)
 	if status != RollupStatusBlocked || ready {
 		t.Fatalf("expected RollupStatusBlocked for child status error, got %v", status)
 	}
@@ -335,7 +335,7 @@ func TestRollupStatus_ElevationEdgeCases(t *testing.T) {
 	childrenNotCVS := []ChildSessionInput{
 		{ID: "CVS-child-not", Status: objects.ObjectStatusActive, Blockers: []string{"target is not_convergence_session object"}},
 	}
-	status, blockers, ready, _ = ComputeRollupStatus(tbNormal, 0, 0, nil, "", childrenNotCVS)
+	status, _, ready, _ = ComputeRollupStatus(tbNormal, 0, 0, nil, "", childrenNotCVS)
 	if status != RollupStatusBlocked || ready {
 		t.Fatalf("expected RollupStatusBlocked for not_convergence_session blocker, got %v", status)
 	}

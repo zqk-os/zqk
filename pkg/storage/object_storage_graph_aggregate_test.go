@@ -122,6 +122,10 @@ func (m *mockGraphConnectionForAggregate) Close() error {
 	return nil
 }
 
+func (m *mockGraphConnectionForAggregate) CloseConnection() error {
+	return nil
+}
+
 func (m *mockGraphConnectionForAggregate) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {
 	return nil, nil
 }

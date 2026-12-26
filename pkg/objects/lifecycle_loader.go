@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/loader"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -35,6 +36,20 @@ type Lifecycle struct {
 	PercentComplete PercentCompleteConfig `yaml:"percent_complete"`
 	// Location is set by the loader to a path reference (prefix:relPath or abs:absolutePath) for the backing YAML file.
 	Location string `yaml:"-"`
+}
+
+// InitialStatus returns the origin status value for this lifecycle, falling back to
+// the first declared status when no explicit origin is marked, or empty string if none exist.
+func (lc *Lifecycle) InitialStatus() string {
+	if lc == nil || len(lc.Statuses) == 0 {
+		return emptyValue
+	}
+	for _, status := range lc.Statuses {
+		if status.Origin {
+			return status.Value
+		}
+	}
+	return lc.Statuses[0].Value
 }
 
 // LoadLifecycleFile reads and parses a lifecycle YAML file from disk.
@@ -198,7 +213,9 @@ func (ll *LifecycleLoader) EnsureReady(ctx context.Context) error {
 // configs) so smashed files Warn at CLI init instead of only in contract tests.
 func (ll *LifecycleLoader) doEnsureReady(ctx context.Context) error { //nolint:unparam // ctx for LoadFn signature
 	dir := ll.getLifecyclesDir()
-	_, _ = ll.LoadLifecycle(KindBaseObject)
+	if _, baseErr := ll.LoadLifecycle(KindBaseObject); baseErr != nil {
+		logging.LogSwallowedError(baseErr)
+	}
 
 	lcIssues, err := ParseLifecycleYAMLDir(dir)
 	if err != nil {
@@ -229,13 +246,19 @@ func (ll *LifecycleLoader) doEnsureReady(ctx context.Context) error { //nolint:u
 	return FormatLifecycleYAMLIssues(all)
 }
 
-// findLifecyclePath resolves the path to {kind}_lifecycle.yaml directly or in subdirectories
+// findLifecyclePath resolves the path to {kind}_lifecycle.yaml directly or in subdirectories.
+// Checks the tree-stamped YAML index first so kinds that fall back to base_object_lifecycle.yaml
+// avoid repeated multi-bucket os.Stat misses while preserving flat-over-domain precedence on hits.
 func (ll *LifecycleLoader) findLifecyclePath(currentDir, kind string) string {
 	lifecycleFile := fmt.Sprintf("%s_lifecycle.yaml", kind)
-	if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
-		return hit
-	}
-	if hit := ll.indexedYAML(currentDir)[lifecycleFile]; hit != "" {
+	if idx := ll.indexedYAML(currentDir); idx != nil {
+		if indexedHit := idx[lifecycleFile]; indexedHit != "" {
+			if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
+				return hit
+			}
+			return indexedHit
+		}
+	} else if hit := paths.FindLifecycleFile(currentDir, kind); hit != "" {
 		return hit
 	}
 	for _, root := range ExtraLifecycleRoots() {
@@ -250,10 +273,9 @@ func (ll *LifecycleLoader) indexedYAML(dir string) map[string]string {
 	if ll == nil || dir == emptyValue {
 		return nil
 	}
-	idx, _ := ll.yamlIndex.Load(dir, paths.DomainTreeStamp(dir), func() (map[string]string, error) {
+	return loadCachedStringMap(&ll.yamlIndex, dir, paths.DomainTreeStamp(dir), func() (map[string]string, error) {
 		return paths.IndexYAMLNames(dir), nil
 	})
-	return idx
 }
 
 // LoadLifecycle loads a lifecycle definition for a given object kind
@@ -789,14 +811,7 @@ func (ll *LifecycleLoader) loadLifecycleWithExtends(lifecycleName string, visite
 	// - "base_lifecycle" -> "base_object_lifecycle.yaml" (maps to actual file name)
 	// - "parent_lifecycle" -> "parent_lifecycle.yaml"
 	// - "parent" -> "parent_lifecycle.yaml"
-	var kind string
-	if lifecycleName == "base_lifecycle" || lifecycleName == "base_object_lifecycle" {
-		kind = KindBaseObject
-	} else if strings.HasSuffix(lifecycleName, "_lifecycle") {
-		kind = strings.TrimSuffix(lifecycleName, "_lifecycle")
-	} else {
-		kind = lifecycleName
-	}
+	kind := resolveLifecycleKindName(lifecycleName)
 
 	lifecyclePath := ll.findLifecyclePath(ll.getLifecyclesDir(), kind)
 	lifecycle, err := parseLifecycleFile(lifecyclePath)
@@ -818,43 +833,61 @@ func (ll *LifecycleLoader) loadLifecycleWithExtends(lifecycleName string, visite
 	return lifecycle, nil
 }
 
+func resolveLifecycleKindName(lifecycleName string) string {
+	switch {
+	case lifecycleName == "base_lifecycle" || lifecycleName == "base_object_lifecycle":
+		return KindBaseObject
+	case strings.HasSuffix(lifecycleName, "_lifecycle"):
+		return strings.TrimSuffix(lifecycleName, "_lifecycle")
+	default:
+		return lifecycleName
+	}
+}
+
 // mergeLifecycles merges a parent lifecycle into a child lifecycle
 // Child statuses and transitions override parent ones
 // Status mapping is applied to map internal (parent) statuses to external (child) statuses
 func (ll *LifecycleLoader) mergeLifecycles(parent, child *Lifecycle) Lifecycle {
-	merged := Lifecycle{
-		ObjectType:      child.ObjectType,
-		StatusMapping:   make(map[string]string),
-		Statuses:        make([]Status, 0),
-		Transitions:     make([]Transition, 0),
-		PercentComplete: child.PercentComplete,
-	}
+	statusMapping := buildMergedStatusMapping(parent, child)
+	mapInheritedStatus := buildInheritedStatusMapper(statusMapping, child.Statuses)
 
-	// Copy child's status mapping, or create identity mapping if none exists
+	return Lifecycle{
+		ObjectType:      child.ObjectType,
+		StatusMapping:   statusMapping,
+		Statuses:        mergeLifecycleStatuses(parent.Statuses, child.Statuses, mapInheritedStatus),
+		Transitions:     mergeLifecycleTransitions(parent.Transitions, child.Transitions, mapInheritedStatus),
+		PercentComplete: mergeLifecyclePercentComplete(parent.PercentComplete, child.PercentComplete),
+	}
+}
+
+func buildMergedStatusMapping(parent, child *Lifecycle) map[string]string {
+	statusMapping := make(map[string]string)
 	if len(child.StatusMapping) > 0 {
 		for k, v := range child.StatusMapping {
-			merged.StatusMapping[k] = v
+			statusMapping[k] = v
 		}
-	} else {
-		// Create identity mapping for all parent statuses
-		for _, status := range parent.Statuses {
-			merged.StatusMapping[status.Value] = status.Value
-		}
+		return statusMapping
 	}
+	for _, status := range parent.Statuses {
+		statusMapping[status.Value] = status.Value
+	}
+	return statusMapping
+}
 
+func buildInheritedStatusMapper(statusMapping map[string]string, childStatuses []Status) func(string) string {
 	// Child-declared status values (siblings). status_mapping must not collapse
 	// two names that both exist on the child (e.g. agent_task approved≠in_progress).
-	childStatusSet := make(map[string]bool, len(child.Statuses))
-	for _, status := range child.Statuses {
+	childStatusSet := make(map[string]bool, len(childStatuses))
+	for _, status := range childStatuses {
 		if status.Value != emptyValue {
 			childStatusSet[status.Value] = true
 		}
 	}
-	mapInheritedStatus := func(internal string) string {
+	return func(internal string) string {
 		if internal == emptyValue || internal == "*" {
 			return internal
 		}
-		external := merged.StatusMapping[internal]
+		external := statusMapping[internal]
 		if external == emptyValue {
 			return internal
 		}
@@ -864,42 +897,44 @@ func (ll *LifecycleLoader) mergeLifecycles(parent, child *Lifecycle) Lifecycle {
 		}
 		return external
 	}
+}
 
-	// Start with parent statuses, then add/override with child statuses
-	statusMap := make(map[string]Status)
-	for _, status := range parent.Statuses {
+func mergeLifecycleStatuses(parentStatuses, childStatuses []Status, mapInheritedStatus func(string) string) []Status {
+	statusMap := make(map[string]Status, len(parentStatuses))
+	for _, status := range parentStatuses {
 		externalValue := mapInheritedStatus(status.Value)
 		status.Value = externalValue
 		statusMap[externalValue] = status
 	}
-
 	// Override/add child statuses (shockwave inherits when the child omits it)
-	for _, status := range child.Statuses {
+	for _, status := range childStatuses {
 		if prev, ok := statusMap[status.Value]; ok {
 			status.Shockwave = MergeShockwavePolicy(prev.Shockwave, status.Shockwave)
 		}
 		statusMap[status.Value] = status
 	}
 
-	// Convert map to slice
+	merged := make([]Status, 0, len(statusMap))
 	for _, status := range statusMap {
-		merged.Statuses = append(merged.Statuses, status)
+		merged = append(merged, status)
 	}
+	return merged
+}
 
+func mergeLifecycleTransitions(parentTransitions, childTransitions []Transition, mapInheritedStatus func(string) string) []Transition {
 	// Child-owned from-statuses already declare their own hops. A rewritten
 	// parent edge must not invent a second hop (priority_plan maps approved
 	// onto grooming, so approved→in_progress became grooming→in_progress and
 	// skipped shovel-ready).
-	childOwnsFrom := make(map[string]bool, len(child.Transitions))
-	for _, transition := range child.Transitions {
+	childOwnsFrom := make(map[string]bool, len(childTransitions))
+	for _, transition := range childTransitions {
 		if transition.From != emptyValue {
 			childOwnsFrom[transition.From] = true
 		}
 	}
 
-	// Start with parent transitions, then add/override with child transitions
 	transitionMap := make(map[string]Transition) // key: "from->to"
-	for _, transition := range parent.Transitions {
+	for _, transition := range parentTransitions {
 		from := transition.From
 		to := transition.To
 		mappedFrom := from
@@ -924,7 +959,7 @@ func (ll *LifecycleLoader) mergeLifecycles(parent, child *Lifecycle) Lifecycle {
 	}
 
 	// Override/add child transitions (shockwave inherits when the child omits it)
-	for _, transition := range child.Transitions {
+	for _, transition := range childTransitions {
 		key := fmt.Sprintf("%s->%s", transition.From, transition.To)
 		if prev, ok := transitionMap[key]; ok {
 			transition.Shockwave = MergeShockwavePolicy(prev.Shockwave, transition.Shockwave)
@@ -938,21 +973,24 @@ func (ll *LifecycleLoader) mergeLifecycles(parent, child *Lifecycle) Lifecycle {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	merged := make([]Transition, 0, len(keys))
 	for _, k := range keys {
-		merged.Transitions = append(merged.Transitions, transitionMap[k])
+		merged = append(merged, transitionMap[k])
 	}
+	return merged
+}
 
-	// Merge percent_complete defaults (child overrides parent)
-	if merged.PercentComplete.DefaultByStatus == nil {
-		merged.PercentComplete.DefaultByStatus = make(map[string]any)
+func mergeLifecyclePercentComplete(parent, child PercentCompleteConfig) PercentCompleteConfig {
+	merged := child
+	if merged.DefaultByStatus == nil {
+		merged.DefaultByStatus = make(map[string]any)
 	}
-	if parent.PercentComplete.DefaultByStatus != nil {
-		for k, v := range parent.PercentComplete.DefaultByStatus {
-			if _, exists := merged.PercentComplete.DefaultByStatus[k]; !exists {
-				merged.PercentComplete.DefaultByStatus[k] = v
+	if parent.DefaultByStatus != nil {
+		for k, v := range parent.DefaultByStatus {
+			if _, exists := merged.DefaultByStatus[k]; !exists {
+				merged.DefaultByStatus[k] = v
 			}
 		}
 	}
-
 	return merged
 }

@@ -10,13 +10,13 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-
-	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // ReferenceCheckContext groups state for reference checking
@@ -157,11 +157,10 @@ var wellKnownAccountRefs = map[string]bool{
 	authcred.DefaultSwarmWorkerAccount: true, // account:swarm_worker (migrated)
 }
 
-// validateReferenceWithCache validates a reference using the cache
-func validateReferenceWithCache(refCtx *ReferenceCheckContext, refID, fieldName string, objectIDCache *ObjectIDCache) []Issue {
+func parseReferenceKindOrIssue(refID, fieldName string) (string, string, []Issue) {
 	refKind, actualRefID := parseReferenceID(refID)
 	if refKind == emptyValue {
-		return []Issue{
+		return "", "", []Issue{
 			{
 				Tier:     2,
 				Category: "reference",
@@ -169,11 +168,32 @@ func validateReferenceWithCache(refCtx *ReferenceCheckContext, refID, fieldName 
 			},
 		}
 	}
+	return refKind, actualRefID, nil
+}
+
+func checkReferenceKindMismatch(refID, fieldName, expectedKind, foundKind string) []Issue {
+	if foundKind == expectedKind {
+		return nil
+	}
+	return []Issue{
+		{
+			Tier:     2,
+			Category: "reference",
+			Message:  fmt.Sprintf("Reference %s in field %s: inferred kind %s but found as %s", refID, fieldName, expectedKind, foundKind),
+		},
+	}
+}
+
+// validateReferenceWithCache validates a reference using the cache
+func validateReferenceWithCache(refCtx *ReferenceCheckContext, refID, fieldName string, objectIDCache *ObjectIDCache) []Issue {
+	refKind, actualRefID, parseIssues := parseReferenceKindOrIssue(refID, fieldName)
+	if len(parseIssues) > 0 {
+		return parseIssues
+	}
 
 	projectRoot := ProjectRootOrResolve(refCtx.Ctx.ProjectRoot)
 
-	// Canonicalize retired account:username → ACC-* so cache keys match object-id-cache.
-	// Cache key used: account:swarm_worker was a false miss.
+	// Canonicalize retired account:username -> ACC-* so cache keys match object-id-cache.
 	lookupRef := refID
 	if refKind == objects.KindAccount {
 		if canon := authcred.CanonicalAccountID(projectRoot, refID); canon != "" {
@@ -206,81 +226,11 @@ func validateReferenceWithCache(refCtx *ReferenceCheckContext, refID, fieldName 
 
 	entry, exists := objectIDCache.Get(cacheKey)
 	if !exists {
-		// Track cache miss via coordinator (best effort)
-		// Get storage provider for coordinator events and existence fallback
-		storageProvider := refCtx.StorageProvider
-		if storageProvider == nil {
-			// Fallback: try to get storage provider
-			stdctx := pkgctx.NewSystemContext()
-			storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
-			if err == nil && storageFactory != nil {
-				storageProvider = storageFactory.GetStorage()
-			}
-		}
-
-		// Fallback: object-id cache may have dropped entries whose file paths were stale
-		// (e.g. CAS paths changed). Storage (CAS index) is source of truth for existence.
-		if storageProvider != nil {
-			stdctx := pkgctx.NewSystemContext()
-			secCtx := pkgctx.NewSystemSecurityContext()
-			existsInStorage, err := storageProvider.Exists(stdctx, secCtx, cacheKey)
-			if err == nil && existsInStorage {
-				// High-volume kinds (scheduler_job, audit_event, metrics, …) are intentionally
-				// omitted from object-id-cache; Exists+miss is expected, not CacheLag.
-				// honest GhostRef vs CacheLag remediation.
-				if storage.IsHighVolumeKindForCache(refKind) {
-					return nil
-				}
-				// Reference is valid; cache was stale, not the reference
-				return []Issue{
-					{
-						Tier:     3,
-						Category: categoryCacheLag,
-						Message: fmt.Sprintf(
-							"CacheLag: Referenced object %s exists in storage but is missing from object-id-cache. Re-run with --refresh-cache.",
-							refID,
-						),
-					},
-				}
-			}
-		}
-
-		if storageProvider != nil {
-			entryCount := objectIDCache.GetEntryCount()
-
-			emitCacheAvailabilityEventViaCoordinator(
-				pkgctx.NewSystemContext(),
-				projectRoot,
-				storageProvider,
-				false, // Cache miss indicates unavailability for this reference
-				entryCount,
-				fmt.Sprintf("reference_check_%s", refID),
-				refCtx.Ctx.Profile,
-			)
-		}
-
-		// Not AutoFixable: --auto-fix / SCH-AUTOFIX must not unlink or delete.
-		// Close the graph with explicit `zqk system kernel-integrity heal-dangling --apply`
-		// after restoring or intentionally dropping the target.
-		// honest GhostRef vs CacheLag remediation.
-		return []Issue{
-			{
-				Tier:        1,
-				Category:    "GhostRef",
-				Message:     buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey),
-				AutoFixable: false,
-			},
-		}
+		return handleReferenceCacheMiss(refCtx, projectRoot, refID, refKind, fieldName, cacheKey, objectIDCache)
 	}
 
-	if entry.Kind != refKind {
-		return []Issue{
-			{
-				Tier:     2,
-				Category: "reference",
-				Message:  fmt.Sprintf("Reference %s in field %s: inferred kind %s but found as %s", refID, fieldName, refKind, entry.Kind),
-			},
-		}
+	if mismatch := checkReferenceKindMismatch(refID, fieldName, refKind, entry.Kind); len(mismatch) > 0 {
+		return mismatch
 	}
 
 	// Cache hit but path still names a deleted CAS blob while live resolve works — lag, not dangling.
@@ -302,19 +252,70 @@ func validateReferenceWithCache(refCtx *ReferenceCheckContext, refID, fieldName 
 	return nil
 }
 
+func handleReferenceCacheMiss(
+	refCtx *ReferenceCheckContext,
+	projectRoot, refID, refKind, fieldName, cacheKey string,
+	objectIDCache *ObjectIDCache,
+) []Issue {
+	storageProvider := refCtx.StorageProvider
+	if storageProvider == nil {
+		stdctx := pkgctx.NewSystemContext()
+		storageFactory, err := wave8StorageFactoryProvider(stdctx, projectRoot)
+		if err == nil && storageFactory != nil {
+			storageProvider = storageFactory.GetStorage()
+		}
+	}
+
+	// Fallback: object-id cache may have dropped entries whose file paths were stale
+	// (e.g. CAS paths changed). Storage (CAS index) is source of truth for existence.
+	if storageProvider != nil {
+		stdctx := pkgctx.NewSystemContext()
+		secCtx := pkgctx.NewSystemSecurityContext()
+		existsInStorage, err := storageProvider.Exists(stdctx, secCtx, cacheKey)
+		if err == nil && existsInStorage {
+			if storage.IsHighVolumeKindForCache(refKind) {
+				return nil
+			}
+			return []Issue{
+				{
+					Tier:     3,
+					Category: categoryCacheLag,
+					Message: fmt.Sprintf(
+						"CacheLag: Referenced object %s exists in storage but is missing from object-id-cache. Re-run with --refresh-cache.",
+						refID,
+					),
+				},
+			}
+		}
+
+		emitCacheAvailabilityEventViaCoordinator(
+			pkgctx.NewSystemContext(),
+			projectRoot,
+			storageProvider,
+			false,
+			objectIDCache.GetEntryCount(),
+			fmt.Sprintf("reference_check_%s", refID),
+			refCtx.Ctx.Profile,
+		)
+	}
+
+	return []Issue{
+		{
+			Tier:        1,
+			Category:    "GhostRef",
+			Message:     buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey),
+			AutoFixable: false,
+		},
+	}
+}
+
 // validateReferenceWithFileSystem validates a reference using file system lookup
 func validateReferenceWithFileSystem(refCtx *ReferenceCheckContext, refID, fieldName string) []Issue {
 	projectRoot := ProjectRootOrResolve(refCtx.Ctx.ProjectRoot)
 
-	refKind, actualRefID := parseReferenceID(refID)
-	if refKind == emptyValue {
-		return []Issue{
-			{
-				Tier:     2,
-				Category: "reference",
-				Message:  fmt.Sprintf("Cannot determine object kind for reference %s in field %s", refID, fieldName),
-			},
-		}
+	refKind, actualRefID, parseIssues := parseReferenceKindOrIssue(refID, fieldName)
+	if len(parseIssues) > 0 {
+		return parseIssues
 	}
 
 	lookupID := getCacheKeyForReference(refID, actualRefID)
@@ -330,17 +331,7 @@ func validateReferenceWithFileSystem(refCtx *ReferenceCheckContext, refID, field
 		}
 	}
 
-	if foundKind != refKind {
-		return []Issue{
-			{
-				Tier:     2,
-				Category: "reference",
-				Message:  fmt.Sprintf("Reference %s in field %s: inferred kind %s but found as %s", refID, fieldName, refKind, foundKind),
-			},
-		}
-	}
-
-	return nil
+	return checkReferenceKindMismatch(refID, fieldName, refKind, foundKind)
 }
 
 // buildGhostRefDiagnostic builds a Tier-1 message after object-id cache miss and storage Exists false.
@@ -357,12 +348,6 @@ func buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey string) string 
 	fmt.Fprintf(&msg, "\n    - Then refresh: %s system check --refresh-cache", paths.CLICommandName)
 	msg.WriteString("\n  Architecture: docs/architecture/KERNEL_COHERENCE_AND_REF_GRAPH.md")
 	return msg.String()
-}
-
-// buildCacheMissDiagnostic is retained for tests/callers that still match the legacy phrase.
-// Prefer buildGhostRefDiagnostic on the production miss path after Exists false.
-func buildCacheMissDiagnostic(refID, refKind, fieldName, cacheKey string) string {
-	return buildGhostRefDiagnostic(refID, refKind, fieldName, cacheKey)
 }
 
 // buildFileSystemMissDiagnostic builds a diagnostic message for file system misses
@@ -487,13 +472,13 @@ func findObjectFile(projectRoot, objectID, kind string) string {
 		}
 
 		var foundPath string
-		_ = walkYAMLFiles(dir, func(path string, info fileutil.FileInfo) error {
+		logging.LogSwallowedError(walkYAMLFiles(dir, func(path string, info fileutil.FileInfo) error {
 			if filepath.Base(path) == objectID+".yaml" {
 				foundPath = path
 				return filepath.SkipAll // Stop walking once found
 			}
 			return nil
-		})
+		}))
 
 		if foundPath != emptyValue {
 			return foundPath

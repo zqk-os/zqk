@@ -243,23 +243,20 @@ func GenerateInstanceBuilderFromSpec(specPath, outputDir string, schemaVersion s
 // buildFieldOrder creates the canonical field order for sequence format
 // System fields first, then spec-defined fields
 func buildFieldOrder(spec *objects.Spec) []string {
-	fields := specFieldMap(spec)
-
 	// Start with system fields (constant order)
 	order := slices.Clone(systemFieldOrder())
+	return append(order, sortedNonSystemFieldNames(specFieldMap(spec))...)
+}
 
-	// Add spec-defined fields in sorted order
+func sortedNonSystemFieldNames(fields map[string]any) []string {
 	fieldNames := make([]string, 0, len(fields))
 	for fieldName := range fields {
-		// Skip system fields that are already in order
 		if !isSystemField(fieldName) {
 			fieldNames = append(fieldNames, fieldName)
 		}
 	}
 	sort.Strings(fieldNames)
-	order = append(order, fieldNames...)
-
-	return order
+	return fieldNames
 }
 
 type goImport struct {
@@ -508,13 +505,7 @@ func generateInstanceBuilderCode(spec *objects.Spec, ontology string, fieldOrder
 	fields := specFieldMap(spec)
 
 	// Generate methods for all spec fields (excluding system fields)
-	fieldNames := make([]string, 0, len(fields))
-	for fieldName := range fields {
-		if !isSystemField(fieldName) {
-			fieldNames = append(fieldNames, fieldName)
-		}
-	}
-	sort.Strings(fieldNames)
+	fieldNames := sortedNonSystemFieldNames(fields)
 
 	for _, fieldName := range fieldNames {
 		methodName := toCamelCase(fieldName)

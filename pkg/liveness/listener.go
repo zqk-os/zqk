@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -273,6 +274,7 @@ func (pl *PulseListener) Start(ctx context.Context) error {
 	// Set socket file permissions
 	if chErr := fileutil.Chmod(pl.socketPath, paths.SocketPerm666); chErr != nil {
 		// Non-fatal if environment denies chmod
+		logging.LogSwallowedError(chErr)
 	}
 
 	pl.conn = conn
@@ -312,6 +314,7 @@ func (pl *PulseListener) Stop() error {
 	if conn != nil {
 		if closeErr := conn.Close(); closeErr != nil {
 			// Best-effort socket close.
+			logging.LogSwallowedError(closeErr)
 		}
 	}
 	if started {
@@ -319,6 +322,7 @@ func (pl *PulseListener) Stop() error {
 		if info, statErr := fileutil.Lstat(pl.socketPath); statErr == nil && info.Mode()&os.ModeSocket != 0 {
 			if rmErr := fileutil.Remove(pl.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 				// Cleanup is best-effort.
+				logging.LogSwallowedError(rmErr)
 			}
 		}
 	}

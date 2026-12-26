@@ -3,6 +3,8 @@ package events
 import (
 	"slices"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 type EventType uint64
@@ -65,12 +67,12 @@ func (r *Router) Subscribe(inspector Inspector, ch chan<- Shape) {
 	if r == nil || inspector == nil || ch == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.subscribers == nil {
-		r.subscribers = make(map[Inspector][]chan<- Shape)
-	}
-	r.subscribers[inspector] = append(r.subscribers[inspector], ch)
+	concurrency.DoLocked(&r.mu, func() {
+		if r.subscribers == nil {
+			r.subscribers = make(map[Inspector][]chan<- Shape)
+		}
+		r.subscribers[inspector] = append(r.subscribers[inspector], ch)
+	})
 }
 
 // Publish delivers the shape to all matching subscribers and runs cascading policy inspectors.
@@ -111,22 +113,22 @@ func (r *Router) Unsubscribe(inspector Inspector, ch chan<- Shape) {
 	if r == nil || inspector == nil || ch == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	channels := r.subscribers[inspector]
-	for i, c := range channels {
-		if c == ch {
-			copy(channels[i:], channels[i+1:])
-			channels[len(channels)-1] = nil
-			channels = channels[:len(channels)-1]
-			if len(channels) == 0 {
-				delete(r.subscribers, inspector)
-			} else {
-				r.subscribers[inspector] = channels
+	concurrency.DoLocked(&r.mu, func() {
+		channels := r.subscribers[inspector]
+		for i, c := range channels {
+			if c == ch {
+				copy(channels[i:], channels[i+1:])
+				channels[len(channels)-1] = nil
+				channels = channels[:len(channels)-1]
+				if len(channels) == 0 {
+					delete(r.subscribers, inspector)
+				} else {
+					r.subscribers[inspector] = channels
+				}
+				return
 			}
-			return
 		}
-	}
+	})
 }
 
 // CascadePublisher is implemented by any type that can receive and re-publish shapes.

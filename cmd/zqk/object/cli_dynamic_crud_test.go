@@ -3,6 +3,7 @@ package object
 // BLI-177483 inventory: SetupTestEnvironment / setupCLITestEnvironment → testkit.RunStandardTeardown (TempProjectTeardown) in test_helpers.go.
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"gopkg.in/yaml.v3"
@@ -504,9 +506,9 @@ func TestDynamicCLIListWithFilter(t *testing.T) {
 		t.Fatalf("expected 'objects' array in output, got %T", result["objects"])
 	}
 
-	// Should have at least one object with status=validated; skip if 0 (CAS/list timing in parallel)
+	// Should have at least one object with status=validated
 	if len(objectList) == 0 {
-		t.Skipf("filter returned 0 objects (created 2 with status=%s; possible CAS/list timing)", objectStatusValidated)
+		t.Fatalf("filter returned 0 objects (created 2 with status=%s)", objectStatusValidated)
 	}
 
 	// Verify all returned objects have status=validated
@@ -573,15 +575,15 @@ func TestDynamicCLIDelete(t *testing.T) {
 	}
 
 	// Verify deletion via CLI polling to avoid in-process CAS snapshot/caching artifacts.
-	deadline := time.Now().Add(45 * time.Second)
-	for attempt := 0; time.Now().Before(deadline); attempt++ {
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer pollCancel()
+	if err := testkit.EventuallyWithContext(pollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 		getCmd := execwrap.Command(cliBinary, "object", "get", testID, "--format", objectFormatYAML)
 		wireExecForTest(getCmd, tmpDir)
 		_, getErr := getCmd.CombinedOutput()
-		if getErr != nil {
-			return // Not readable via CLI => deleted.
-		}
-		time.Sleep(50 * time.Millisecond) // retry backoff until delete is visible
+		return getErr != nil, nil // Not readable via CLI => deleted.
+	}); err == nil {
+		return
 	}
 	t.Error("object should have been deleted")
 }

@@ -202,7 +202,7 @@ func (s *Server) ApplyToolProfile(profile string) {
 		return
 	}
 
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.toolsMu, LockNameMcpServerApplyToolProfile, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			for name := range s.tools {
@@ -213,7 +213,7 @@ func (s *Server) ApplyToolProfile(profile string) {
 			s.toolsCache.Store(mapValues(s.tools))
 			return nil
 		},
-	)
+	))
 }
 
 // applyEffectiveToolProfile applies the resolved tool profile unless an explicit

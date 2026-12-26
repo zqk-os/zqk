@@ -1,6 +1,7 @@
 package zqkenv
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,7 +27,11 @@ type EnvSetter func(key, value string)
 
 // OSEnvSetter adapts [os.Setenv] to [EnvSetter] for init/TestMain call sites, where no *testing.T
 // exists and process env is the only scope available.
-func OSEnvSetter(key, value string) { _ = os.Setenv(key, value) }
+func OSEnvSetter(key, value string) {
+	if err := os.Setenv(key, value); err != nil {
+		slog.Warn("zqkenv: os.Setenv failed", "key", key, "err", err)
+	}
+}
 
 // ApplyIsolatedStorageEnv points the privileged-writer socket at a path no daemon listens on so
 // tests do not dial a developer's live PW. CAS fallthrough is enabled only when [TestRoot] is

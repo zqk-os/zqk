@@ -158,7 +158,7 @@ func TestMutationHelpersAndPreflightNil(t *testing.T) {
 	}
 
 	// AST marker methods (compile + coverage)
-	var exprs []ZQLExpression = []ZQLExpression{
+	var exprs = []ZQLExpression{
 		LiteralExpr{},
 		VariableRefExpr{},
 		ObjectLiteralExpr{},

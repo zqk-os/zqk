@@ -29,7 +29,7 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/community"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -123,7 +123,7 @@ func runCAPWait(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	defer reconnect()
 
 	var flags clipkg.FlagBag
-	timeout := defaultCAPWaitTimeout
+	var timeout time.Duration
 	if cmd.Flags().Changed(capFlagTimeout) {
 		timeout = flags.Duration(cmd, capFlagTimeout)
 	} else {
@@ -272,13 +272,21 @@ func countNonEmptyLines(path string) int {
 	return len(readNonEmptyLines(path))
 }
 
-func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPayload, bool) {
-	lines := readNonEmptyLines(chatPath)
+func readUnseenLines(path string, cursor *int) ([]string, bool) {
+	lines := readNonEmptyLines(path)
 	if len(lines) < *cursor {
 		// File was truncated or rotated; reset cursor so new lines are observed.
 		*cursor = 0
 	}
 	if len(lines) == *cursor {
+		return nil, false
+	}
+	return lines, true
+}
+
+func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPayload, bool) {
+	lines, hasNew := readUnseenLines(chatPath, cursor)
+	if !hasNew {
 		return capWaitPayload{}, false
 	}
 
@@ -299,11 +307,8 @@ func pollChatChannelSince(projectRoot, chatPath string, cursor *int) (capWaitPay
 }
 
 func pollAdvanceJournalSince(projectRoot, journalPath string, cursor *int) (capWaitPayload, bool) {
-	lines := readNonEmptyLines(journalPath)
-	if len(lines) < *cursor {
-		*cursor = 0
-	}
-	if len(lines) == *cursor {
+	lines, hasNew := readUnseenLines(journalPath, cursor)
+	if !hasNew {
 		return capWaitPayload{}, false
 	}
 

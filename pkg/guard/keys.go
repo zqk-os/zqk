@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
@@ -110,10 +109,11 @@ func GenerateExternalKeyPair(privKeyPath string) (*ecdsa.PrivateKey, string, err
 
 // PublicKeyHex encodes an ECDSA P-256 public key as 128 lowercase hex characters (X||Y).
 func PublicKeyHex(pub *ecdsa.PublicKey) string {
-	if pub == nil || pub.X == nil || pub.Y == nil {
+	encoded, ok := ecdsaPublicKeyCoordinatesHex(pub)
+	if !ok {
 		return emptyValue
 	}
-	return fmt.Sprintf("%064x%064x", pub.X, pub.Y)
+	return encoded
 }
 
 // LoadPrivateKeyStrict loads an existing ECDSA P-256 private key from keyPath without
@@ -127,7 +127,7 @@ func LoadPrivateKeyStrict(keyPath string) (*ecdsa.PrivateKey, string, error) {
 	if err != nil {
 		return nil, emptyValue, errfmt.Newf("read private key %s", resolved).Wrap(err)
 	}
-	block, _ := pem.Decode(data)
+	block := decodeFirstPEMBlock(data)
 	if block == nil {
 		return nil, emptyValue, errfmt.Errorf("invalid private key %s: no PEM block found", resolved)
 	}
@@ -386,8 +386,8 @@ func lookupAccountRolesFromDisk(projectRoot, accountID string) []string {
 func extractRolesFromObject(obj map[string]any) []string {
 	var roles []string
 	for _, key := range []string{"role", "role_id"} {
-		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != emptyValue {
-			roles = append(roles, strings.TrimSpace(s))
+		if s := strings.TrimSpace(objects.StringField(obj, key)); s != emptyValue {
+			roles = append(roles, s)
 		}
 	}
 	for _, key := range []string{"roles", "role_ids"} {
@@ -420,17 +420,8 @@ func ResolveTrustedPublicKeys(ctx context.Context, projectRoot, gitRef string) (
 }
 
 func loadLocalTrustedPublicKeys(projectRoot string) ([]string, error) {
-	var keys []string
-	seen := make(map[string]struct{})
-	addKey := func(k string) {
-		k = strings.ToLower(strings.TrimSpace(k))
-		if len(k) == 128 {
-			if _, ok := seen[k]; !ok {
-				seen[k] = struct{}{}
-				keys = append(keys, k)
-			}
-		}
-	}
+	collector := newTrustedPublicKeyCollector()
+	addKey := collector.add
 
 	bindings, err := LoadApproversConfig(projectRoot)
 	if err != nil {
@@ -453,10 +444,10 @@ func loadLocalTrustedPublicKeys(projectRoot string) ([]string, error) {
 		}
 	}
 
-	if len(keys) == 0 {
+	if len(collector.keys) == 0 {
 		return nil, errfmt.Errorf("no trusted approver public keys found in %s or %s", ApproversConfigRelPath(), AuditorPubKeyRelPath())
 	}
-	return keys, nil
+	return collector.keys, nil
 }
 
 func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef string) ([]string, error) {
@@ -465,17 +456,8 @@ func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef st
 		return nil, errfmt.Errorf("trusted public key: invalid git ref %q: %s", gitRef, strings.TrimSpace(string(out)))
 	}
 
-	var keys []string
-	seen := make(map[string]struct{})
-	addKey := func(k string) {
-		k = strings.ToLower(strings.TrimSpace(k))
-		if len(k) == 128 {
-			if _, ok := seen[k]; !ok {
-				seen[k] = struct{}{}
-				keys = append(keys, k)
-			}
-		}
-	}
+	collector := newTrustedPublicKeyCollector()
+	addKey := collector.add
 
 	// Try approvers.yaml from gitRef
 	appSpec := gitRef + ":" + ApproversConfigRelPath()
@@ -499,14 +481,22 @@ func loadTrustedPublicKeysFromGitRef(ctx context.Context, projectRoot, gitRef st
 		}
 	}
 
-	if len(keys) == 0 {
+	if len(collector.keys) == 0 {
 		return nil, errfmt.Errorf("no trusted public keys found at git ref %q (%s or %s)", gitRef, ApproversConfigRelPath(), AuditorPubKeyRelPath())
 	}
-	return keys, nil
+	return collector.keys, nil
+}
+
+func decodeFirstPEMBlock(data []byte) *pem.Block {
+	block, rest := pem.Decode(data)
+	if block == nil || len(rest) == len(data) {
+		return nil
+	}
+	return block
 }
 
 func parsePublicKeyBytes(data []byte) (string, error) {
-	block, _ := pem.Decode(data)
+	block := decodeFirstPEMBlock(data)
 	if block != nil && block.Type == "PUBLIC KEY" {
 		pubInterface, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
@@ -530,4 +520,43 @@ func shortHex(h string) string {
 		return h
 	}
 	return h[:12]
+}
+
+// ecdsaPublicKeyCoordinatesHex encodes an ECDSA public key as lowercase hex of X followed by Y.
+// The encoding uses the uncompressed SEC 1 representation, whose coordinates are padded to the curve size.
+func ecdsaPublicKeyCoordinatesHex(pub *ecdsa.PublicKey) (string, bool) {
+	if pub == nil {
+		return "", false
+	}
+	encoded, err := pub.Bytes()
+	if err != nil || len(encoded) < 1 || encoded[0] != 0x04 || (len(encoded)-1)%2 != 0 {
+		return "", false
+	}
+	return hex.EncodeToString(encoded[1:]), true
+}
+
+const trustedPublicKeyHexLength = 128
+
+func appendTrustedPublicKey(keys []string, seen map[string]struct{}, k string) []string {
+	k = strings.ToLower(strings.TrimSpace(k))
+	if len(k) == trustedPublicKeyHexLength {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+type trustedPublicKeyCollector struct {
+	keys []string
+	seen map[string]struct{}
+}
+
+func newTrustedPublicKeyCollector() *trustedPublicKeyCollector {
+	return &trustedPublicKeyCollector{seen: make(map[string]struct{})}
+}
+
+func (c *trustedPublicKeyCollector) add(k string) {
+	c.keys = appendTrustedPublicKey(c.keys, c.seen, k)
 }

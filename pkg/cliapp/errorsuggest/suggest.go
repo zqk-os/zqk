@@ -64,6 +64,8 @@ func (s *defaultService) Suggest(err error, opts Options) Suggestion {
 		out.Hint = suggestProjectRootNotFound(opts)
 	case strings.Contains(msgLower, "not found") || strings.Contains(msgLower, "no such"):
 		out.Hint = suggestNotFound(opts)
+	case isCrossPlanePromoteError(msgLower, opts):
+		out.Hint = suggestCrossPlanePromote()
 	case strings.Contains(msgLower, "invalid") || strings.Contains(msgLower, "validation"):
 		out.Hint = suggestValidation(msgLower, opts)
 	case strings.Contains(msgLower, "permission") || strings.Contains(msgLower, "denied") || strings.Contains(msgLower, "not allowed"):
@@ -98,6 +100,15 @@ func suggestNotFound(opts Options) string {
 		return paths.RewriteCanonicalCLIInvocations("Check the object ID or path. Use list to see available items (e.g. zqk object list <kind>).")
 	}
 	return "Check ID or path; use list to see available items."
+}
+
+func isCrossPlanePromoteError(msgLower string, opts Options) bool {
+	return strings.Contains(opts.CommandPath, "promote") &&
+		(strings.Contains(msgLower, "no_draft_plane_refs_from_cas") || strings.Contains(msgLower, "cross-plane reference prohibited"))
+}
+
+func suggestCrossPlanePromote() string {
+	return paths.RewriteCanonicalCLIInvocations("Promote draft dep first, pass --cascade, or run 'zqk object ref remove'.")
 }
 
 func suggestValidation(msgLower string, opts Options) string {

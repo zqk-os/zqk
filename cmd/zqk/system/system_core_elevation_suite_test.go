@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -15,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestRepairYAMLPipeline_Scenarios(t *testing.T) {
@@ -413,6 +415,10 @@ func TestFeatureFlagsAndCliHooks_Governance(t *testing.T) {
 
 	cmdFlags := NewFeatureFlagsCmd()
 	assert.NotNil(t, cmdFlags)
+	// The asynchronous audit event writes to the resolved project root. Keep
+	// that root in the temporary project rather than the linked main checkout.
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
 
 	ff := featureflags.GetGlobalFeatureFlags(tmpDir)
 	assert.NoError(t, setFeatureFlag(cmdFlags, ff, "test_flag", true))
@@ -436,6 +442,9 @@ func TestPolicyInterrupts_ListAndAck(t *testing.T) {
 	require.NoError(t, os.Chdir(tmpDir))
 
 	cmd := NewPolicyInterruptsCmd()
+	// Bind the command to the temporary project. Otherwise root resolution can
+	// fall back to ZQK_TEST_ROOT, which points at the linked main checkout.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(tmpDir))
 
 	// List in empty project directly calling runPolicyInterruptsList
 	err = runPolicyInterruptsList(cmd, nil)
@@ -449,6 +458,9 @@ func TestPolicyInterrupts_ListAndAck(t *testing.T) {
 func TestEvolve_DryRun(t *testing.T) {
 	tmpDir := t.TempDir()
 	cmd := NewEvolveCmd()
+	// Bind the command to the temporary project so the scan and storage
+	// initialization stay out of the linked main checkout.
+	cli.SetContext(cmd, cli.ContextForProjectRoot(tmpDir))
 
 	opts := &EvolveOptions{
 		DryRun:     true,

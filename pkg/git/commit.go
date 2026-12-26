@@ -464,78 +464,99 @@ func (ca *CommitAnalyzer) getFileChanges(ctx context.Context, hash string, commi
 		path := strings.TrimSpace(parts[0])
 		stats := strings.TrimSpace(parts[1])
 
-		// Determine status
-		status := "modified"
-		added := 0
-		removed := 0
-
 		if strings.Contains(stats, "Bin") {
-			// Binary file - parse "Bin 100 -> 200 bytes"
-			// status already set to "modified" above
-		} else {
-			// Parse additions/deletions from format like "10 +5 -3" or "10 +" or "10 -"
-			// First number is total changes, then +N for additions, -M for deletions
-			var total int
-			if n, err := fmt.Sscanf(stats, "%d", &total); n == 1 && err == nil {
-				// Try to parse "+N -M" format
-				if strings.Contains(stats, "+") && strings.Contains(stats, "-") {
-					_, _ = fmt.Sscanf(stats, "%d +%d -%d", &total, &added, &removed)
-				} else if strings.Contains(stats, "+") {
-					_, _ = fmt.Sscanf(stats, "%d +%d", &total, &added)
-				} else if strings.Contains(stats, "-") {
-					_, _ = fmt.Sscanf(stats, "%d -%d", &total, &removed)
-				}
-			}
-
-			// Determine status - check if file was added or deleted
-			// Use git diff --name-status to get accurate status
-			statusCmd := execwrap.CommandContext(ctx, "git", "diff-tree", "--no-commit-id", "--name-status", "-r", hash)
-			statusCmd.Dir = ca.repoPath
-			statusOutput, err := statusCmd.Output()
-			if err == nil {
-				// Parse status lines (format: "A\tfile.go" or "M\tfile.go" or "D\tfile.go")
-				for statusLine := range strings.SplitSeq(string(statusOutput), "\n") {
-					if strings.HasPrefix(statusLine, "A\t") && strings.TrimPrefix(statusLine, "A\t") == path {
-						status = "added"
-						commit.FilesAdded++
-						break
-					} else if strings.HasPrefix(statusLine, "D\t") && strings.TrimPrefix(statusLine, "D\t") == path {
-						status = "deleted"
-						commit.FilesRemoved++
-						break
-					} else if strings.HasPrefix(statusLine, "M\t") && strings.TrimPrefix(statusLine, "M\t") == path {
-						status = "modified"
-						commit.FilesModified++
-						break
-					}
-				}
-			} else {
-				// Fallback: guess based on lines
-				if added > 0 && removed == 0 {
-					status = "added"
-					commit.FilesAdded++
-				} else if removed > 0 && added == 0 {
-					status = "deleted"
-					commit.FilesRemoved++
-				} else {
-					status = "modified"
-					commit.FilesModified++
-				}
-			}
-
-			commit.LinesAdded += added
-			commit.LinesRemoved += removed
-
-			commit.FilesChanged = append(commit.FilesChanged, FileChange{
-				Path:         path,
-				Status:       status,
-				LinesAdded:   added,
-				LinesRemoved: removed,
-			})
+			// Binary file - stat line is "Bin 100 -> 200 bytes"
+			continue
 		}
+
+		added, removed := parseGitStatCounts(stats)
+		status := ca.resolveCommitFileStatus(ctx, hash, path, added, removed, commit)
+
+		commit.LinesAdded += added
+		commit.LinesRemoved += removed
+
+		commit.FilesChanged = append(commit.FilesChanged, FileChange{
+			Path:         path,
+			Status:       status,
+			LinesAdded:   added,
+			LinesRemoved: removed,
+		})
 	}
 
 	return nil
+}
+
+// parseGitStatCounts parses additions and deletions from git --stat tokens such as "10 +5 -3".
+func parseGitStatCounts(stats string) (added, removed int) {
+	var total int
+	if n, err := fmt.Sscanf(stats, "%d", &total); n != 1 || err != nil {
+		return 0, 0
+	}
+	hasPlus := strings.Contains(stats, "+")
+	hasMinus := strings.Contains(stats, "-")
+	switch {
+	case hasPlus && hasMinus:
+		if _, err := fmt.Sscanf(stats, "%d +%d -%d", &total, &added, &removed); err != nil {
+			return added, removed
+		}
+	case hasPlus:
+		if _, err := fmt.Sscanf(stats, "%d +%d", &total, &added); err != nil {
+			return added, removed
+		}
+	case hasMinus:
+		if _, err := fmt.Sscanf(stats, "%d -%d", &total, &removed); err != nil {
+			return added, removed
+		}
+	}
+	return added, removed
+}
+
+func (ca *CommitAnalyzer) resolveCommitFileStatus(
+	ctx context.Context,
+	hash, path string,
+	added, removed int,
+	commit *Commit,
+) string {
+	statusCmd := execwrap.CommandContext(ctx, "git", "diff-tree", "--no-commit-id", "--name-status", "-r", hash)
+	statusCmd.Dir = ca.repoPath
+	statusOutput, err := statusCmd.Output()
+	if err == nil {
+		status := "modified"
+		for statusLine := range strings.SplitSeq(string(statusOutput), "\n") {
+			code, statusPath, ok := strings.Cut(statusLine, "\t")
+			if !ok || statusPath != path {
+				continue
+			}
+			switch code {
+			case "A":
+				status = "added"
+				commit.FilesAdded++
+			case "D":
+				status = "deleted"
+				commit.FilesRemoved++
+			case "M":
+				status = "modified"
+				commit.FilesModified++
+			default:
+				continue
+			}
+			break
+		}
+		return status
+	}
+
+	// Fallback: guess based on lines
+	switch {
+	case added > 0 && removed == 0:
+		commit.FilesAdded++
+		return "added"
+	case removed > 0 && added == 0:
+		commit.FilesRemoved++
+		return "deleted"
+	default:
+		commit.FilesModified++
+		return "modified"
+	}
 }
 
 // uniqueStrings returns unique strings from a slice

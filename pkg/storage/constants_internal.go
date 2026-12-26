@@ -447,7 +447,7 @@ const (
 	LogMsgAuditAggregation    = "⚠️ [STORAGE-AUDIT] Failed to list CAS IDs during pre-aggregate check: %v\n"
 	LogMsgCasIndexPopulated   = "⚠️ [STORAGE-AUDIT] Failed to ensure CAS index populated: %v\n"
 	LogMsgCacheBuildFailed    = "⚠️ [STORAGE-AUDIT] High-volume event cache build failed: %v\n"
-	LogMsgLintSkipped         = "Lint checks bypassed with --no-verify flag" //nolint:gosec
+	LogMsgLintSkipped         = "Lint checks bypassed with --no-verify flag"
 	LogFmtLintSkipped         = "Lint checks bypassed: %s"
 	LogFmtCreatedObject       = "Created object %s"
 	LogFmtUpdatedObject       = "Updated object %s"
@@ -477,20 +477,7 @@ const (
 )
 
 // Internal temporary constants to fix compilation
-const (
-	aggEventTypeCountKeyAggregated = audit.EventTypeCountKeyAggregated
-	aggMergeKeyEventCount          = audit.MergeKeyEventCount
-	aggMergeKeyEventTypeCounts     = audit.MergeKeyEventTypeCounts
-	aggMergeKeyStatusCounts        = audit.MergeKeyStatusCounts
-	aggMergeKeyObjectKindCounts    = audit.MergeKeyObjectKindCounts
-	aggMergeKeyOperationCounts     = audit.MergeKeyOperationCounts
-	aggMergeKeyAggregatedEventIDs  = audit.MergeKeyAggregatedEventIDs
-	aggMergeKeyCollectionCount     = audit.MergeKeyCollectionCount
-	aggMergeKeyLastSeen            = audit.MergeKeyLastSeen
-	aggMergeKeyErrorEventCount     = audit.MergeKeyErrorEventCount
-	aggMergeKeyErrorRate           = audit.MergeKeyErrorRate
-	aggMergeKeyTitle               = audit.MergeKeyTitle
-)
+const ()
 
 // Hash Registry Magic Strings
 const (

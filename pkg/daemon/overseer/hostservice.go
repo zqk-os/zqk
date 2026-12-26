@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/service"
@@ -28,11 +29,12 @@ func OverseerServiceSpec(absRoot, binaryPath string) service.ServiceSpec {
 	if envPath == "" {
 		envPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	}
-	home, _ := fileutil.UserHomeDir()
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
 
-	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
-	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
-	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
+	stdoutLog, stderrLog := overseerLaunchdLogPaths(absRoot)
 
 	unitID := OverseerLaunchAgentLabel
 	if strings.TrimSpace(absRoot) != "" {
@@ -47,11 +49,10 @@ func OverseerServiceSpec(absRoot, binaryPath string) service.ServiceSpec {
 		Arguments:   []string{"daemon", "run", "--timeout", "0"},
 		WorkingDir:  absRoot,
 		Environment: map[string]string{
-			"HOME":             home,
-			"PATH":             envPath,
-			"ZQK_PROJECT_ROOT": absRoot,
-			"ZQK_IS_DAEMON":    "1",
-			"ZQK_API_KEY":      "ACC-SYSTEM",
+			"HOME":                      home,
+			"PATH":                      envPath,
+			zqkenv.ProjectRoot().Name(): absRoot,
+			zqkenv.IsDaemon().Name():    "1",
 		},
 		StandardOutPath:   stdoutLog,
 		StandardErrorPath: stderrLog,
@@ -158,7 +159,9 @@ func ShouldCleanLegacyPlistForRoot(label, plistWorkingDir, targetAbsRoot string)
 
 func escapePlistText(s string) string {
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return b.String()
 }
 
@@ -179,7 +182,10 @@ func GenerateLaunchdPlist(absRoot, exePath string) string {
 	label := OverseerUnitLabel(absRoot)
 	stdout := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stdout.log")
 	stderr := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stderr.log")
-	home, _ := fileutil.UserHomeDir()
+	home, homeErr := fileutil.UserHomeDir()
+	if homeErr != nil {
+		logging.LogSwallowedError(homeErr)
+	}
 
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -243,4 +249,9 @@ Environment=%s
 [Install]
 WantedBy=default.target
 `, cleanRoot, cleanRoot, quoteSystemdArg(exePath), stdout, stderr, envVal)
+}
+
+func overseerLaunchdLogPaths(absRoot string) (stdoutLog, stderrLog string) {
+	logsDir := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir)
+	return filepath.Join(logsDir, "overseer.launchd.out"), filepath.Join(logsDir, "overseer.launchd.err")
 }

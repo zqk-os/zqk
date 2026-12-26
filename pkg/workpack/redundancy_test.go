@@ -3,11 +3,12 @@
 package workpack
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // Message and fixture constants for the redundancy audit tests.
@@ -81,7 +82,7 @@ func TestAuditSpecFlagsRedundantBaseFields(t *testing.T) {
 		t.Fatalf(msgRedundantWant, report.Redundant, want)
 	}
 	if report.Clean() {
-		t.Fatalf(msgRedundantCleanFail)
+		t.Fatal(msgRedundantCleanFail)
 	}
 }
 
@@ -138,7 +139,7 @@ fields:
     type: timestamp
 `
 	redPath := filepath.Join(dir, msgGoalYAML)
-	if err := os.WriteFile(redPath, []byte(redundant), 0o600); err != nil {
+	if err := fileutil.WriteFile(redPath, []byte(redundant), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	report, err := AuditSpecFile(redPath)
@@ -155,7 +156,7 @@ fields:
     type: string
 `
 	cleanPath := filepath.Join(dir, msgGoalCleanYAML)
-	if err := os.WriteFile(cleanPath, []byte(clean), 0o600); err != nil {
+	if err := fileutil.WriteFile(cleanPath, []byte(clean), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cleanReport, err := AuditSpecFile(cleanPath)

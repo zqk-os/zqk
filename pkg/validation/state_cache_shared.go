@@ -72,8 +72,7 @@ func EnsureValidationCacheReady(projectRoot string) error {
 	if cache == nil {
 		return nil
 	}
-	total, _, _ := cache.Count()
-	if total == 0 {
+	if cache.entryCount() == 0 {
 		return nil
 	}
 	return cache.Save()
@@ -105,7 +104,7 @@ func getSharedValidationCache(projectRoot string) *sharedValidationCache {
 		// Proceed with empty in-memory cache; save path will create a fresh file.
 	}
 
-	flushCtx, flushCancel := context.WithCancel(context.Background())
+	flushCtx, flushCancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 	sc := &sharedValidationCache{
 		cache:       cache,
 		projectRoot: projectRoot,

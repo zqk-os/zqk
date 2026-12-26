@@ -54,23 +54,8 @@ func ValidateDocumentationPolicy(projectRoot string) ([]DocumentationPolicyViola
 
 	// Walk through all markdown files
 	err := walkMarkdownFiles(projectRoot, exclusions, func(path, relPath string) error {
-		// Check if file is in allowed location
-		inAllowedLocation := false
-		for _, prefix := range allowedPrefixes {
-			if strings.HasPrefix(path, prefix) {
-				inAllowedLocation = true
-				break
-			}
-		}
-
-		// Check if file is in code directory
-		inCodeDir := false
-		for _, codeDir := range codeDirs {
-			if strings.HasPrefix(path, codeDir) {
-				inCodeDir = true
-				break
-			}
-		}
+		inAllowedLocation := hasAnyPathPrefix(path, allowedPrefixes)
+		inCodeDir := hasAnyPathPrefix(path, codeDirs)
 
 		// Rule 1: Documentation must be in docs/ tree (except code READMEs)
 		if !inAllowedLocation && !inCodeDir {
@@ -111,13 +96,9 @@ func ValidateDocumentationPolicy(projectRoot string) ([]DocumentationPolicyViola
 
 		// Rule 3: Check if markdown file is registered as doc_entry
 		// This is checked separately via docman-sync, but we can warn about it here
-		if inAllowedLocation && !strings.Contains(relPath, "_internal") {
-			// Check if file should be registered (not in _internal or other system dirs)
-			if !strings.Contains(relPath, "doc_entries") {
-				// This is informational - actual registration check is done by docman-sync
-				// We'll just note it for now
-			}
-		}
+		// Check if file should be registered (not in _internal or other system dirs)
+		// This is informational - actual registration check is done by docman-sync
+		// We'll just note it for now
 
 		return nil
 	})
@@ -141,6 +122,7 @@ func ValidateDocumentationPolicyForFile(projectRoot, filePath string) ([]Documen
 
 	relPath, err := filepath.Rel(projectRoot, filePath)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return violations, nil
 	}
 
@@ -236,6 +218,7 @@ func ValidateDocumentationPolicyForFile(projectRoot, filePath string) ([]Documen
 func checkReadmeIsIndexOnly(filePath string) error {
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil // Can't read, skip check
 	}
 
@@ -295,16 +278,7 @@ func FindUnregisteredDocumentation(projectRoot string, existingDocEntries map[st
 	}
 
 	err := walkMarkdownFiles(projectRoot, exclusions, func(path, relPath string) error {
-		// Check if in allowed location
-		inAllowedLocation := false
-		for _, prefix := range allowedPrefixes {
-			if strings.HasPrefix(path, prefix) {
-				inAllowedLocation = true
-				break
-			}
-		}
-
-		if !inAllowedLocation {
+		if !hasAnyPathPrefix(path, allowedPrefixes) {
 			return nil
 		}
 
@@ -319,11 +293,21 @@ func FindUnregisteredDocumentation(projectRoot string, existingDocEntries map[st
 	return unregistered, err
 }
 
+func hasAnyPathPrefix(path string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // walkMarkdownFiles walks projectRoot skipping ignored directories and AppleDouble files,
 // applying exclusions to relative paths, and calling visit on every markdown file.
 func walkMarkdownFiles(projectRoot string, exclusions []string, visit func(path, relPath string) error) error {
 	return filepath.Walk(projectRoot, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 
@@ -341,6 +325,7 @@ func walkMarkdownFiles(projectRoot string, exclusions []string, visit func(path,
 
 		relPath, err := filepath.Rel(projectRoot, path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 

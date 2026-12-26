@@ -34,6 +34,19 @@ func NewConvergenceSessionBuilder() *ConvergenceSessionBuilder {
 
 // addConvergenceSessionFields adds the convergence_session fields
 func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
+	b.addConvergenceSessionFieldsPart1()
+	b.addConvergenceSessionFieldsPart2()
+	b.addConvergenceSessionFieldsPart3()
+	b.addConvergenceSessionFieldsPart4()
+	b.addConvergenceSessionFieldsPart5()
+	b.addConvergenceSessionFieldsPart6()
+	b.addConvergenceSessionFieldsPart7()
+	b.addConvergenceSessionFieldsPart8()
+	b.addConvergenceSessionFieldsPart9()
+	b.addConvergenceSessionFieldsPart10()
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("activity_log", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation.").
@@ -90,6 +103,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-004"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("automation_hooks", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -143,6 +159,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-003"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("current_phase", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation.").
@@ -208,6 +227,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-021"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("delta_assessment", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation.").
@@ -267,6 +289,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-007"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("flow_variant", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -320,6 +345,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("reference").
 		WithProfileCode("CVS-001"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("hypothesis", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -373,6 +401,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-008"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("last_measurement_at", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").
@@ -425,6 +456,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-009"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart8() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("outcome_character", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation.").
@@ -485,6 +519,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-016"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart9() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("requirement_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -537,6 +574,9 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CVS-018"))
+}
+
+func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart10() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("status", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/automation.").

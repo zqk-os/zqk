@@ -22,7 +22,7 @@ func maybeNotifySystemCheckWake(cmd *cobra.Command, projectRoot string, results 
 	if f == nil || !f.Changed {
 		return
 	}
-	flagVal, _ := cmd.Flags().GetString("notify")
+	flagVal := wave10OptionalFlagString(cmd, "notify")
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	if ctx := cli.GetContext(cmd); ctx != nil && ctx.Profile != "" {
 		logger = logging.GetLoggerFromProfile(ctx.Profile)
@@ -43,7 +43,7 @@ func maybeNotifySystemCheckWake(cmd *cobra.Command, projectRoot string, results 
 		cfg = systemcheckwake.DefaultConfig()
 	}
 	sum := buildSystemCheckWakeSummary(projectRoot, results)
-	_ = systemcheckwake.Notify(systemcheckwake.NotifyOpts{
+	notifyRes := systemcheckwake.Notify(systemcheckwake.NotifyOpts{
 		ProjectRoot: projectRoot,
 		ToAgentID:   toAgent,
 		Summary:     sum,
@@ -51,6 +51,11 @@ func maybeNotifySystemCheckWake(cmd *cobra.Command, projectRoot string, results 
 		Logger:      logger,
 		Context:     context.Background(), // Background: request-or-shutdown derived
 	})
+	if notifyRes.Error != "" {
+		logging.Fluent(logger).Warn("system check --notify: wake dispatch failed").
+			String("error", notifyRes.Error).
+			Log()
+	}
 }
 
 func buildSystemCheckWakeSummary(projectRoot string, results []CheckResult) systemcheckwake.Summary {

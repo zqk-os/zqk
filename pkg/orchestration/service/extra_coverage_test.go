@@ -1,9 +1,9 @@
-// BLI-1797207355113662000-79a83850 coverage elevation past 90%.
 package service
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -17,9 +17,17 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-type errOrchestrator struct{}
+type errOrchestrator struct {
+	called chan struct{}
+}
 
 func (m *errOrchestrator) ProcessIntent(ctx context.Context, intent orchestration.RawIntent) (orchestration.CapabilityRef, error) {
+	if m.called != nil {
+		select {
+		case m.called <- struct{}{}:
+		default:
+		}
+	}
 	return orchestration.CapabilityRef{}, errors.New("process intent failed")
 }
 
@@ -36,16 +44,77 @@ func (m *blockingOrchestrator) ProcessIntent(ctx context.Context, intent orchest
 	return orchestration.CapabilityRef{}, ctx.Err()
 }
 
+func newTestWAL(t *testing.T) (*lifecycle.LifecycleEventWAL, string) {
+	t.Helper()
+	root := t.TempDir()
+	wal, err := lifecycle.NewLifecycleEventWAL(root)
+	if err != nil {
+		t.Fatalf("NewLifecycleEventWAL: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := wal.Close(); closeErr != nil {
+			t.Errorf("wal.Close: %v", closeErr)
+		}
+	})
+	return wal, root
+}
+
+func seedWALEvents(t *testing.T, wal *lifecycle.LifecycleEventWAL, events ...*lifecycle.LifecycleEvent) {
+	t.Helper()
+	for _, ev := range events {
+		if err := wal.Append(ev); err != nil {
+			t.Fatalf("wal.Append(%s): %v", ev.ID, err)
+		}
+	}
+	if err := wal.Sync(); err != nil {
+		t.Fatalf("wal.Sync: %v", err)
+	}
+}
+
 func startServiceRun(errCh chan<- error, svc *SynthesisService, ctx context.Context, purpose string) {
 	goroutinelabels.NewGoroutine("test.synthesis_service", purpose).StartSimple(func() {
 		errCh <- svc.Run(ctx)
 	})
 }
 
+func awaitServiceStop(t *testing.T, errCh <-chan error, timeout time.Duration, expected ...error) {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		for _, want := range expected {
+			if errors.Is(err, want) {
+				return
+			}
+		}
+		t.Fatalf("Run returned %v, want one of %v", err, expected)
+	case <-time.After(timeout):
+		t.Fatal("timeout waiting for SynthesisService.Run to stop")
+	}
+}
+
+func startCancelableService(t *testing.T, svc *SynthesisService, purpose string) (context.CancelFunc, <-chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	errCh := make(chan error, 1)
+	startServiceRun(errCh, svc, ctx, purpose)
+	return cancel, errCh
+}
+
+func runServiceUntilTimeout(t *testing.T, svc *SynthesisService, runDuration time.Duration, purpose string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), runDuration)
+	defer cancel()
+	errCh := make(chan error, 1)
+	startServiceRun(errCh, svc, ctx, purpose)
+	awaitServiceStop(t, errCh, 3*time.Second, context.Canceled, context.DeadlineExceeded)
+}
+
 func TestSynthesisIntentWorkersCapsAtEight(t *testing.T) {
-	t.Parallel()
+	// Intentionally serial: mutates process-wide GOMAXPROCS, which must not race
+	// with parallel tests that size worker pools via synthesisIntentWorkers().
 	prev := runtime.GOMAXPROCS(16)
-	t.Cleanup(func() { runtime.GOMAXPROCS(prev) })
+	defer runtime.GOMAXPROCS(prev)
 	if got := synthesisIntentWorkers(); got != 8 {
 		t.Fatalf("synthesisIntentWorkers()=%d want 8 with GOMAXPROCS=16", got)
 	}
@@ -53,154 +122,98 @@ func TestSynthesisIntentWorkersCapsAtEight(t *testing.T) {
 
 func TestSynthesisService_NonIntentAndErrorPaths(t *testing.T) {
 	t.Parallel()
-	wal, err := lifecycle.NewLifecycleEventWAL(t.TempDir())
-	if err != nil {
-		t.Fatalf("wal: %v", err)
-	}
+	wal, _ := newTestWAL(t)
 	tck := ticker.NewActivityTicker()
-	svc := NewSynthesisService(wal, &errOrchestrator{}, tck)
+	orch := &errOrchestrator{called: make(chan struct{}, 1)}
+	svc := NewSynthesisService(wal, orch, tck)
 
-	if err := wal.Append(&lifecycle.LifecycleEvent{
-		EventType: "unrelated_noise",
-		ID:        "NOISE-1",
-	}); err != nil {
-		t.Fatalf("append noise: %v", err)
-	}
-	if err := wal.Append(&lifecycle.LifecycleEvent{
-		EventType: orchestration.LogKeyIntentSubmission,
-		ID:        "INTENT-ERR-1",
-		Scope:     map[string]string{"k": "test-scope"},
-	}); err != nil {
-		t.Fatalf("append intent: %v", err)
-	}
-	if err := wal.Sync(); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	seedWALEvents(t, wal,
+		&lifecycle.LifecycleEvent{
+			EventType: "unrelated_noise",
+			ID:        "NOISE-1",
+		},
+		&lifecycle.LifecycleEvent{
+			EventType: orchestration.LogKeyIntentSubmission,
+			ID:        "INTENT-ERR-1",
+			Scope:     map[string]string{"k": "test-scope"},
+		},
+	)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	errCh := make(chan error, 1)
-	startServiceRun(errCh, svc, ctx, "non-intent-error-paths")
-
-	time.Sleep(200 * time.Millisecond)
-	cancel()
+	cancel, errCh := startCancelableService(t, svc, "non-intent-error-paths")
 
 	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run: %v", err)
-		}
+	case <-orch.called:
 	case <-time.After(3 * time.Second):
-		t.Fatal("timeout waiting for Run cancel")
+		t.Fatal("timeout waiting for error intent to be processed")
 	}
+	cancel()
+
+	awaitServiceStop(t, errCh, 3*time.Second, context.Canceled)
 }
 
 func TestSynthesisService_IdleBackoffThenCancel(t *testing.T) {
 	t.Parallel()
-	wal, err := lifecycle.NewLifecycleEventWAL(t.TempDir())
-	if err != nil {
-		t.Fatalf("wal: %v", err)
-	}
+	wal, _ := newTestWAL(t)
 	svc := NewSynthesisService(wal, &mockOrchestrator{}, nil)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	errCh := make(chan error, 1)
-	startServiceRun(errCh, svc, ctx, "idle-backoff-cancel")
-
-	time.Sleep(80 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timeout waiting for Run cancel")
-	}
+	runServiceUntilTimeout(t, svc, 80*time.Millisecond, "idle-backoff-cancel")
 }
 
 func TestSynthesisService_CancelWhileIntentQueued(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	wal, err := lifecycle.NewLifecycleEventWAL(root)
-	if err != nil {
-		t.Fatalf("wal: %v", err)
+	wal, _ := newTestWAL(t)
+
+	// Seed enough intents before starting Run so replay saturates workers and
+	// the bounded intent channel deterministically on the first tick.
+	events := make([]*lifecycle.LifecycleEvent, 64)
+	for i := range events {
+		events[i] = &lifecycle.LifecycleEvent{
+			EventType: orchestration.LogKeyIntentSubmission,
+			ID:        fmt.Sprintf("INTENT-BLOCK-%02d", i),
+		}
 	}
-	blocker := &blockingOrchestrator{started: make(chan struct{}, 8)}
+	seedWALEvents(t, wal, events...)
+
+	workers := synthesisIntentWorkers()
+	blocker := &blockingOrchestrator{started: make(chan struct{}, workers)}
 	svc := NewSynthesisService(wal, blocker, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	cancel, errCh := startCancelableService(t, svc, "cancel-while-queued")
 
-	errCh := make(chan error, 1)
-	startServiceRun(errCh, svc, ctx, "cancel-while-queued")
-
-	// Seed enough intents to fill the worker channel once workers block.
-	for i := 0; i < 64; i++ {
-		if err := wal.Append(&lifecycle.LifecycleEvent{
-			EventType: orchestration.LogKeyIntentSubmission,
-			ID:        "INTENT-BLOCK-" + string(rune('A'+i%26)) + string(rune('0'+i/26)),
-		}); err != nil {
-			t.Fatalf("append: %v", err)
+	for i := 0; i < workers; i++ {
+		select {
+		case <-blocker.started:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("worker %d never started ProcessIntent", i)
 		}
 	}
-	_ = wal.Sync()
 
-	select {
-	case <-blocker.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("workers never started ProcessIntent")
+	// Wait deterministically for the intent channel to saturate, then cancel to hit ctx.Done branch.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for svc.intentCh == nil || len(svc.intentCh) < cap(svc.intentCh) {
+		select {
+		case <-deadline.C:
+			t.Fatal("intent channel did not saturate before timeout")
+		case <-poll.C:
+		}
 	}
-
-	// Allow replay loop to attempt a blocked send, then cancel to hit ctx.Done branch.
-	time.Sleep(150 * time.Millisecond)
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timeout waiting for Run cancel")
-	}
+	awaitServiceStop(t, errCh, 3*time.Second, context.Canceled)
 }
 
 func TestSynthesisService_ReplayErrorPath(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	wal, err := lifecycle.NewLifecycleEventWAL(root)
-	if err != nil {
-		t.Fatalf("wal: %v", err)
-	}
+	wal, root := newTestWAL(t)
 	svc := NewSynthesisService(wal, &mockOrchestrator{}, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	errCh := make(chan error, 1)
-	startServiceRun(errCh, svc, ctx, "replay-error-path")
-
-	// Corrupt the WAL file so ReplayFromCursor fails and hits the error log branch.
+	// Corrupt the WAL file before starting Run so ReplayFromCursor fails on the first tick.
 	walPath := filepath.Join(root, paths.ProjectDataDir, paths.WalDir, "lifecycle_events.wal")
 	if err := fileutil.WriteFile(walPath, []byte("{not-json\n"), paths.FilePerm600); err != nil {
-		dir := filepath.Join(root, paths.ProjectDataDir, paths.WalDir)
-		entries, _ := fileutil.ReadDir(dir)
-		for _, e := range entries {
-			_ = fileutil.RemoveAll(filepath.Join(dir, e.Name()))
-		}
+		t.Fatalf("corrupt wal: %v", err)
 	}
 
-	time.Sleep(120 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timeout waiting for Run cancel")
-	}
+	runServiceUntilTimeout(t, svc, 120*time.Millisecond, "replay-error-path")
 }

@@ -86,6 +86,56 @@ func TestCypherTranslator_EdgeCasesAndComprehensive(t *testing.T) {
 	})
 }
 
+type expectedSpecMeta struct {
+	title any
+	desc  any
+}
+
+func mustTranslate(t *testing.T, tr Translator, raw []byte, opts *TranslateOptions) *TranslateResult {
+	t.Helper()
+	res, err := tr.Translate(raw, opts)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return res
+}
+
+func assertEmptyTranslation(t *testing.T, tr Translator, raw []byte, opts *TranslateOptions) {
+	t.Helper()
+	res := mustTranslate(t, tr, raw, opts)
+	if len(res.Objects) != 0 {
+		t.Fatalf("expected 0 objects, got %d", len(res.Objects))
+	}
+}
+
+func assertTranslatedRegistryAndSpecs(t *testing.T, tr Translator, raw []byte, opts *TranslateOptions, wantCount int) *TranslateResult {
+	t.Helper()
+	res := mustTranslate(t, tr, raw, opts)
+	if len(res.Objects) != 1 {
+		t.Fatalf("expected 1 registry object, got %d", len(res.Objects))
+	}
+	if len(res.Specs) != wantCount {
+		t.Fatalf("expected %d specs, got %d", wantCount, len(res.Specs))
+	}
+	return res
+}
+
+func verifyExpectedSpecMetadata(t *testing.T, specs []map[string]any, expected map[string]expectedSpecMeta) {
+	t.Helper()
+	specsByOntology := make(map[string]map[string]any, len(specs))
+	for _, s := range specs {
+		if ont, ok := s[KeyOntology].(string); ok {
+			specsByOntology[ont] = s
+		}
+	}
+	for ont, want := range expected {
+		spec := specsByOntology[ont]
+		if spec[KeyTitle] != want.title || spec[KeyDescription] != want.desc {
+			t.Fatalf("%s spec mismatch: title=%v (want %v) desc=%v (want %v)", ont, spec[KeyTitle], want.title, spec[KeyDescription], want.desc)
+		}
+	}
+}
+
 func TestJSONSchemaTranslator_EdgeCasesAndMetadata(t *testing.T) {
 	t.Parallel()
 
@@ -97,40 +147,13 @@ func TestJSONSchemaTranslator_EdgeCasesAndMetadata(t *testing.T) {
 	opts := &TranslateOptions{SourceFile: "schema.json"}
 
 	t.Run("empty_and_invalid", func(t *testing.T) {
-		res, err := tr.Translate(nil, opts)
-		if err != nil {
-			t.Fatalf("unexpected error on nil: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-
-		res, err = tr.Translate([]byte("not valid json"), opts)
-		if err != nil {
-			t.Fatalf("unexpected error on invalid json: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-
-		res, err = tr.Translate([]byte(`{"$schema": "draft-07"}`), opts)
-		if err != nil {
-			t.Fatalf("unexpected error on missing definitions: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
+		assertEmptyTranslation(t, tr, nil, opts)
+		assertEmptyTranslation(t, tr, []byte("not valid json"), opts)
+		assertEmptyTranslation(t, tr, []byte(`{"$schema": "draft-07"}`), opts)
 	})
 
 	t.Run("whitespace_definitions", func(t *testing.T) {
-		raw := []byte(`{"definitions": {"   ": {"type": "object"}}}`)
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error on whitespace def: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
+		assertEmptyTranslation(t, tr, []byte(`{"definitions": {"   ": {"type": "object"}}}`), opts)
 	})
 
 	t.Run("rich_metadata_matrix", func(t *testing.T) {
@@ -139,57 +162,23 @@ func TestJSONSchemaTranslator_EdgeCasesAndMetadata(t *testing.T) {
 				"FullMeta": {"type": "object", "title": "Full Title", "description": "Full Desc"},
 				"TitleOnly": {"type": "object", "title": "Title Only"},
 				"DescOnly": {"type": "object", "description": "Desc Only"},
-				"BareNode": {"type": "object"}
+				"BareNode": {"type": "object"},
+				"NonObjectNode": "scalar-definition"
 			}
 		}`)
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 1 {
-			t.Fatalf("expected 1 registry object, got %d", len(res.Objects))
-		}
+		res := assertTranslatedRegistryAndSpecs(t, tr, raw, opts, 5)
 		domains, ok := res.Objects[0].Data[KeyDomains].([]map[string]any)
-		if !ok || len(domains) != 4 {
-			t.Fatalf("expected 4 domains, got %d", len(domains))
+		if !ok || len(domains) != 5 {
+			t.Fatalf("expected 5 domains, got %d", len(domains))
 		}
-		if len(res.Specs) != 4 {
-			t.Fatalf("expected 4 specs, got %d", len(res.Specs))
-		}
-
-		verifyJSONSchemaSpecs(t, res.Specs)
+		verifyExpectedSpecMetadata(t, res.Specs, map[string]expectedSpecMeta{
+			"FullMeta":      {title: "Full Title", desc: "Full Desc"},
+			"TitleOnly":     {title: "Title Only", desc: nil},
+			"DescOnly":      {title: nil, desc: "Desc Only"},
+			"BareNode":      {title: nil, desc: nil},
+			"NonObjectNode": {title: nil, desc: nil},
+		})
 	})
-}
-
-func verifyJSONSchemaSpecs(t *testing.T, specs []map[string]any) {
-	t.Helper()
-	specsByOntology := make(map[string]map[string]any)
-	for _, s := range specs {
-		ont, ok := s[KeyOntology].(string)
-		if ok {
-			specsByOntology[ont] = s
-		}
-	}
-
-	full := specsByOntology["FullMeta"]
-	if full[KeyTitle] != "Full Title" || full[KeyDescription] != "Full Desc" {
-		t.Fatalf("FullMeta spec mismatch: title=%v desc=%v", full[KeyTitle], full[KeyDescription])
-	}
-
-	titleOnly := specsByOntology["TitleOnly"]
-	if titleOnly[KeyTitle] != "Title Only" || titleOnly[KeyDescription] != nil {
-		t.Fatalf("TitleOnly spec mismatch: title=%v desc=%v", titleOnly[KeyTitle], titleOnly[KeyDescription])
-	}
-
-	descOnly := specsByOntology["DescOnly"]
-	if descOnly[KeyTitle] != nil || descOnly[KeyDescription] != "Desc Only" {
-		t.Fatalf("DescOnly spec mismatch: title=%v desc=%v", descOnly[KeyTitle], descOnly[KeyDescription])
-	}
-
-	bare := specsByOntology["BareNode"]
-	if bare[KeyTitle] != nil || bare[KeyDescription] != nil {
-		t.Fatalf("BareNode spec mismatch: title=%v desc=%v", bare[KeyTitle], bare[KeyDescription])
-	}
 }
 
 func TestJSONLD_ParserBoundariesAndSubClassDerivation(t *testing.T) {
@@ -411,37 +400,19 @@ func TestOpenAPITranslator_FullBranchCoverage(t *testing.T) {
 
 	opts := &TranslateOptions{SourceFile: "api.yaml"}
 
-	t.Run("nil_and_empty", func(t *testing.T) {
-		res, err := tr.Translate(nil, opts)
-		if err != nil {
-			t.Fatalf("unexpected error on nil: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("empty_schemas_and_definitions", func(t *testing.T) {
-		raw := []byte("openapi: 3.1.0\ninfo:\n  title: API\n")
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects when schemas/definitions absent, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("whitespace_only_schema_names", func(t *testing.T) {
-		raw := []byte("openapi: 3.0.0\ncomponents:\n  schemas:\n    '   ':\n      type: object\n")
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects for whitespace schema names, got %d", len(res.Objects))
-		}
-	})
+	emptyCases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"nil_and_empty", nil},
+		{"empty_schemas_and_definitions", []byte("openapi: 3.1.0\ninfo:\n  title: API\n")},
+		{"whitespace_only_schema_names", []byte("openapi: 3.0.0\ncomponents:\n  schemas:\n    '   ':\n      type: object\n")},
+	}
+	for _, tc := range emptyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertEmptyTranslation(t, tr, tc.raw, opts)
+		})
+	}
 
 	t.Run("yaml_definitions_fallback_and_metadata_variations", func(t *testing.T) {
 		raw := []byte(`
@@ -458,45 +429,13 @@ definitions:
     type: object
     description: Should Not Be In Meta
 `)
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 1 {
-			t.Fatalf("expected 1 registry object, got %d", len(res.Objects))
-		}
-		if len(res.Specs) != 3 {
-			t.Fatalf("expected 3 specs, got %d", len(res.Specs))
-		}
-
-		verifyOpenAPISpecs(t, res.Specs)
+		res := assertTranslatedRegistryAndSpecs(t, tr, raw, opts, 3)
+		verifyExpectedSpecMetadata(t, res.Specs, map[string]expectedSpecMeta{
+			"FullMeta":  {title: "Full Title", desc: "Full Desc"},
+			"TitleOnly": {title: "Title Only", desc: nil},
+			"NoTitle":   {title: nil, desc: nil},
+		})
 	})
-}
-
-func verifyOpenAPISpecs(t *testing.T, specs []map[string]any) {
-	t.Helper()
-	specsByOntology := make(map[string]map[string]any)
-	for _, s := range specs {
-		ont, ok := s[KeyOntology].(string)
-		if ok {
-			specsByOntology[ont] = s
-		}
-	}
-
-	full := specsByOntology["FullMeta"]
-	if full[KeyTitle] != "Full Title" || full[KeyDescription] != "Full Desc" {
-		t.Fatalf("FullMeta spec mismatch: title=%v desc=%v", full[KeyTitle], full[KeyDescription])
-	}
-
-	titleOnly := specsByOntology["TitleOnly"]
-	if titleOnly[KeyTitle] != "Title Only" || titleOnly[KeyDescription] != nil {
-		t.Fatalf("TitleOnly spec mismatch: title=%v desc=%v", titleOnly[KeyTitle], titleOnly[KeyDescription])
-	}
-
-	noTitle := specsByOntology["NoTitle"]
-	if noTitle[KeyTitle] != nil || noTitle[KeyDescription] != nil {
-		t.Fatalf("NoTitle spec mismatch (title must be present for meta): title=%v desc=%v", noTitle[KeyTitle], noTitle[KeyDescription])
-	}
 }
 
 func TestRDFOWLTranslator_ComprehensiveBranches(t *testing.T) {
@@ -505,79 +444,38 @@ func TestRDFOWLTranslator_ComprehensiveBranches(t *testing.T) {
 	tr := NewRDFOWLTranslator()
 	opts := &TranslateOptions{SourceFile: "ontology.owl"}
 
-	t.Run("nil_and_empty", func(t *testing.T) {
-		res, err := tr.Translate(nil, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-	})
+	emptyCases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"nil_and_empty", nil},
+		{"unrecognized_syntax", []byte("completely plain text with no markers")},
+		{
+			"json_array_jsonld",
+			[]byte(`[
+				{"@id": "ex:ClassOne", "@type": "owl:Class", "rdfs:label": "Class One"},
+				{"@id": "ex:ClassTwo", "@type": "owl:Class", "rdfs:label": "Class Two"}
+			]`),
+		},
+		{"turtle_markers_present_but_no_class", []byte("rdfs:label \"Lonely label with no subject or class\" .")},
+		{"rdf_xml_markers_present_but_no_class", []byte("<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"></rdf:RDF>")},
+		{
+			"classes_with_blank_local_name",
+			[]byte(`
+				<rdf:RDF xmlns:owl="http://www.w3.org/2002/07/owl#">
+					<owl:Class rdf:about="   ">
+						<rdfs:label>Empty Local</rdfs:label>
+					</owl:Class>
+				</rdf:RDF>
+			`),
+		},
+	}
 
-	t.Run("unrecognized_syntax", func(t *testing.T) {
-		res, err := tr.Translate([]byte("completely plain text with no markers"), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects for plain text, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("json_array_jsonld", func(t *testing.T) {
-		raw := []byte(`[
-			{"@id": "ex:ClassOne", "@type": "owl:Class", "rdfs:label": "Class One"},
-			{"@id": "ex:ClassTwo", "@type": "owl:Class", "rdfs:label": "Class Two"}
-		]`)
-		// json array is not a top-level map, parseJSONLDClasses fails json.Unmarshal, falls back cleanly
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects when unmarshal fails, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("turtle_markers_present_but_no_class", func(t *testing.T) {
-		raw := []byte("rdfs:label \"Lonely label with no subject or class\" .")
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("rdf_xml_markers_present_but_no_class", func(t *testing.T) {
-		raw := []byte("<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"></rdf:RDF>")
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects, got %d", len(res.Objects))
-		}
-	})
-
-	t.Run("classes_with_blank_local_name", func(t *testing.T) {
-		raw := []byte(`
-			<rdf:RDF xmlns:owl="http://www.w3.org/2002/07/owl#">
-				<owl:Class rdf:about="   ">
-					<rdfs:label>Empty Local</rdfs:label>
-				</owl:Class>
-			</rdf:RDF>
-		`)
-		res, err := tr.Translate(raw, opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(res.Objects) != 0 {
-			t.Fatalf("expected 0 objects when all classes have blank localName, got %d", len(res.Objects))
-		}
-	})
+	for _, tc := range emptyCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertEmptyTranslation(t, tr, tc.raw, opts)
+		})
+	}
 }
 
 func TestRDFXML_ParserDetailedBranches(t *testing.T) {

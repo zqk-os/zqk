@@ -33,6 +33,17 @@ func NewPolicyBuilder() *PolicyBuilder {
 
 // addPolicyFields adds the policy fields
 func (b *PolicyBuilder) addPolicyFields() {
+	b.addPolicyFieldsPart1()
+	b.addPolicyFieldsPart2()
+	b.addPolicyFieldsPart3()
+	b.addPolicyFieldsPart4()
+	b.addPolicyFieldsPart5()
+	b.addPolicyFieldsPart6()
+	b.addPolicyFieldsPart7()
+	b.addPolicyFieldsPart8()
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("applicability", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -95,6 +106,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-003"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("category", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive.").
@@ -153,6 +167,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-009"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("enforcement", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/executive.").
@@ -214,6 +231,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-004"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("goal_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -271,6 +291,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("POL-000"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("milestone_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -333,6 +356,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-002"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("related_patterns", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -390,6 +416,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-010"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("validation_overlays", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner/architect.").
@@ -447,6 +476,9 @@ func (b *PolicyBuilder) addPolicyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("POL-008"))
+}
+
+func (b *PolicyBuilder) addPolicyFieldsPart8() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("workstream_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").

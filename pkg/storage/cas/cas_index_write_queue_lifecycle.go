@@ -84,12 +84,17 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 		return nil // nothing to flush
 	}
 
+	if queue.pendingItems.Load() > 0 {
+		queue.wakeWorkerIfNeeded()
+		queue.requestFlush()
+	}
+
 	deadline := time.Now().Add(timeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
 	}
 
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(2 * time.Millisecond)
 	defer ticker.Stop()
 
 	deadlineTimer := time.NewTimer(time.Until(deadline))
@@ -111,6 +116,8 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 				return nil
 			}
 			// If worker is processing, wait for it to finish (loop will block on ticker)
+		} else {
+			queue.requestFlush()
 		}
 
 		select {
@@ -134,20 +141,6 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 		return err
 	}
 	return errfmt.Errorf(ConstStreamTimeoutWaitingForQueueToFlushForKindStrPendingInt, kind, queueLen)
-}
-
-func (q *ListingIndexWriteQueue) sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return errfmt.Errorf(ConstStreamWaitingForListingIndexQueueErr, context.Cause(ctx))
-	}
 }
 
 // FlushAll waits for all pending updates across all kinds to be processed.

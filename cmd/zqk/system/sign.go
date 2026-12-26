@@ -5,7 +5,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -27,7 +26,7 @@ func NewSignCmd() *cobra.Command {
 	).
 		AddExample("Sign an event", "%s system sign AUD-123 --signature \"my-crypto-sig\"")
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSignCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("sign <event-id>").WithShort("Sign a proposed event (Governor Pattern)").Build(), &cobra.Command{
 		Use:   "sign <event-id>",
 		Short: "Sign a proposed event (Governor Pattern)",
 		Args:  cobra.ExactArgs(1),
@@ -40,7 +39,9 @@ func NewSignCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 
 	cmd.Flags().StringVarP(&signature, "signature", "s", "", "Cryptographic signature or approval token (required)")
-	_ = cmd.MarkFlagRequired("signature")
+	if err := cmd.MarkFlagRequired("signature"); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	return cmd
 }
@@ -114,6 +115,5 @@ func runSign(cmd *cobra.Command, eventID, signature string) error {
 		return errfmt.Newf("failed to create APPROVED edge in graph").Wrap(err)
 	}
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully signed event %s. The blocked operation may now proceed.\n", eventID)))
-	return nil
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully signed event %s. The blocked operation may now proceed.\n", eventID)))
 }

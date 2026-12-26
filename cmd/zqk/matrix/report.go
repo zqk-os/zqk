@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/quality"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -14,7 +15,10 @@ import (
 func runMatrixReport(cmd *cobra.Command, _ []string) error {
 	_, resolved, err := resolveMatrixFromCmd(cmd)
 	if err != nil {
-		name, _ := cmd.Flags().GetString("name")
+		name, nameErr := cmd.Flags().GetString("name")
+		if nameErr != nil {
+			logging.LogSwallowedError(nameErr)
+		}
 		trimmedName := strings.TrimSpace(name)
 		if trimmedName == "" && (errors.Is(err, quality.ErrNoMatricesConfigured) || errors.Is(err, quality.ErrNoDefaultMatrix)) {
 			cmd.PrintErrf("Warning: %v\n", err)
@@ -31,7 +35,10 @@ func runMatrixReport(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	goOnly, _ := cmd.Flags().GetBool("go-only")
+	goOnly, err := cmd.Flags().GetBool("go-only")
+	if err != nil {
+		return err
+	}
 
 	sum, err := quality.SummarizeMatrixFromPaths(resolved.CSVPath, resolved.ProfilePath, goOnly, resolved.SessionRefColumn)
 	if err != nil {

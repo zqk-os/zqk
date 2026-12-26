@@ -8,7 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // TxnState represents the discrete lifecycle states of an ACID transaction.
@@ -373,15 +375,15 @@ func (e *TransactionEngine) Get(ctx context.Context, id string) (map[string]any,
 	if e == nil {
 		return nil, false
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
+	return concurrency.WithRLocked2(&e.mu, func() (map[string]any, bool) {
 
-	item, exists := e.store[id]
-	if !exists {
-		return nil, false
-	}
-	// Return a deep copy to prevent data races
-	return deepCopyMap(item), true
+		item, exists := e.store[id]
+		if !exists {
+			return nil, false
+		}
+		// Return a deep copy to prevent data races
+		return deepCopyMap(item), true
+	})
 }
 
 // Count returns the number of committed records in the store.
@@ -389,9 +391,9 @@ func (e *TransactionEngine) Count(ctx context.Context) int {
 	if e == nil {
 		return 0
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return len(e.store)
+	return concurrency.WithRLocked(&e.mu, func() int {
+		return len(e.store)
+	})
 }
 
 // Seed populates an initial node in the engine store (e.g. from an external resolver for updates).
@@ -399,12 +401,12 @@ func (e *TransactionEngine) Seed(id string, data map[string]any) {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.store == nil {
-		e.store = make(map[string]map[string]any)
-	}
-	e.store[id] = deepCopyMap(data)
+	concurrency.DoLocked(&e.mu, func() {
+		if e.store == nil {
+			e.store = make(map[string]map[string]any)
+		}
+		e.store[id] = deepCopyMap(data)
+	})
 }
 
 // ExecuteTransaction executes a transaction against the engine with full ACID and isolation guarantees.
@@ -429,112 +431,129 @@ func (e *TransactionEngine) ExecuteTransactionWithValidator(ctx context.Context,
 		}
 	}
 
-	// Pre-check phase
-	if tx.State() == StateStage {
-		if err := tx.PreCheck(ctx, func(ctx context.Context, idx int, mut *Mutation) error {
-			if mut.TargetKind == "" {
-				return errors.New("target_kind cannot be empty")
-			}
-			if validator != nil {
-				receipt, valErr := validator.Validate(ctx, mut)
-				if valErr != nil {
-					return valErr
-				}
-				if !receipt.Valid {
-					var msgs []string
-					for _, v := range receipt.Violations {
-						msgs = append(msgs, fmt.Sprintf("%s (%s: %s)", v.FieldPath, v.FailingConstraint, v.Actual))
-					}
-					return fmt.Errorf("%w: %s", ErrValidationFailed, strings.Join(msgs, "; "))
-				}
-			}
-			return nil
-		}); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
+	if err := runTransactionPreCheck(ctx, tx, validator); err != nil {
+		return err
 	}
 
 	// Commit phase under write lock to guarantee atomicity and write isolation
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	return tx.Commit(ctx, func(ctx context.Context, idx int, mut *Mutation) (func(context.Context) error, error) {
-		id := mut.TargetID
-		if id == "" {
-			return nil, errors.New("target_id is required for execution")
-		}
-
-		nowStr := time.Now().UTC().Format(time.RFC3339)
-		actor := pkgctx.ActorIDForAttribution("")
-
-		switch mut.Action {
-		case ActionCreateNode:
-			if fail, ok := mut.Fields["fail_trigger"].(bool); ok && fail {
-				return nil, fmt.Errorf("injected constraint failure on node %s", id)
-			}
-			if _, exists := e.store[id]; exists {
-				return nil, fmt.Errorf("node %s already exists", id)
-			}
-			nodeData := make(map[string]any)
-			for k, v := range mut.Fields {
-				nodeData[k] = v
-			}
-			nodeData["id"] = id
-			nodeData["kind"] = mut.TargetKind
-			if nodeData["created_at"] == nil {
-				nodeData["created_at"] = nowStr
-			}
-			if nodeData["created_by"] == nil {
-				nodeData["created_by"] = actor
-			}
-			if nodeData["updated_at"] == nil {
-				nodeData["updated_at"] = nowStr
-			}
-			if nodeData["updated_by"] == nil {
-				nodeData["updated_by"] = actor
-			}
-			e.store[id] = nodeData
-
-			undo := func(ctx context.Context) error {
-				delete(e.store, id)
-				return nil
-			}
-			return undo, nil
-
-		case ActionUpdateNode:
-			prevData, exists := e.store[id]
-			if !exists {
-				return nil, fmt.Errorf("node %s not found for update", id)
-			}
-			// Save copy for undo
-			savedCopy := make(map[string]any, len(prevData))
-			for k, v := range prevData {
-				savedCopy[k] = v
-			}
-			for k, v := range mut.Fields {
-				prevData[k] = v
-			}
-			if !pkgctx.IsLifecycleBreakGlass(ctx) || prevData["updated_at"] == nil {
-				prevData["updated_at"] = nowStr
-			}
-			if !pkgctx.IsLifecycleBreakGlass(ctx) || prevData["updated_by"] == nil {
-				prevData["updated_by"] = actor
-			}
-			e.store[id] = prevData
-
-			undo := func(ctx context.Context) error {
-				e.store[id] = savedCopy
-				return nil
-			}
-			return undo, nil
-
-		case ActionRemoveEdge, ActionAddEdge:
-			// Edge mutation simulation
-			return func(ctx context.Context) error { return nil }, nil
-
-		default:
-			return nil, fmt.Errorf("unsupported action %s", mut.Action)
-		}
+	return tx.Commit(ctx, func(ctx context.Context, _ int, mut *Mutation) (func(context.Context) error, error) {
+		return e.applyCommittedMutation(ctx, mut)
 	})
+}
+
+func runTransactionPreCheck(ctx context.Context, tx *Transaction, validator PreflightValidator) error {
+	if tx.State() != StateStage {
+		return nil
+	}
+	err := tx.PreCheck(ctx, func(ctx context.Context, _ int, mut *Mutation) error {
+		if mut.TargetKind == "" {
+			return errors.New("target_kind cannot be empty")
+		}
+		if validator == nil {
+			return nil
+		}
+		receipt, valErr := validator.Validate(ctx, mut)
+		if valErr != nil {
+			return valErr
+		}
+		if !receipt.Valid {
+			msgs := make([]string, 0, len(receipt.Violations))
+			for _, v := range receipt.Violations {
+				msgs = append(msgs, fmt.Sprintf("%s (%s: %s)", v.FieldPath, v.FailingConstraint, v.Actual))
+			}
+			return fmt.Errorf("%w: %s", ErrValidationFailed, strings.Join(msgs, "; "))
+		}
+		return nil
+	})
+	if err != nil {
+		if rbErr := tx.Rollback(ctx); rbErr != nil {
+			logging.LogSwallowedError(rbErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func (e *TransactionEngine) applyCommittedMutation(ctx context.Context, mut *Mutation) (func(context.Context) error, error) {
+	id := mut.TargetID
+	if id == "" {
+		return nil, errors.New("target_id is required for execution")
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	actor := pkgctx.ActorIDForAttribution("")
+
+	switch mut.Action {
+	case ActionCreateNode:
+		return e.commitCreateNode(id, mut, nowStr, actor)
+	case ActionUpdateNode:
+		return e.commitUpdateNode(ctx, id, mut, nowStr, actor)
+	case ActionRemoveEdge, ActionAddEdge:
+		// Edge mutation simulation
+		return func(context.Context) error { return nil }, nil
+	default:
+		return nil, fmt.Errorf("unsupported action %s", mut.Action)
+	}
+}
+
+func (e *TransactionEngine) commitCreateNode(id string, mut *Mutation, nowStr, actor string) (func(context.Context) error, error) {
+	if fail, ok := mut.Fields["fail_trigger"].(bool); ok && fail {
+		return nil, fmt.Errorf("injected constraint failure on node %s", id)
+	}
+	if _, exists := e.store[id]; exists {
+		return nil, fmt.Errorf("node %s already exists", id)
+	}
+	nodeData := make(map[string]any)
+	for k, v := range mut.Fields {
+		nodeData[k] = v
+	}
+	nodeData["id"] = id
+	nodeData["kind"] = mut.TargetKind
+	if nodeData["created_at"] == nil {
+		nodeData["created_at"] = nowStr
+	}
+	if nodeData["created_by"] == nil {
+		nodeData["created_by"] = actor
+	}
+	if nodeData["updated_at"] == nil {
+		nodeData["updated_at"] = nowStr
+	}
+	if nodeData["updated_by"] == nil {
+		nodeData["updated_by"] = actor
+	}
+	e.store[id] = nodeData
+
+	return func(context.Context) error {
+		delete(e.store, id)
+		return nil
+	}, nil
+}
+
+func (e *TransactionEngine) commitUpdateNode(ctx context.Context, id string, mut *Mutation, nowStr, actor string) (func(context.Context) error, error) {
+	prevData, exists := e.store[id]
+	if !exists {
+		return nil, fmt.Errorf("node %s not found for update", id)
+	}
+	savedCopy := make(map[string]any, len(prevData))
+	for k, v := range prevData {
+		savedCopy[k] = v
+	}
+	for k, v := range mut.Fields {
+		prevData[k] = v
+	}
+	if !pkgctx.IsLifecycleBreakGlass(ctx) || prevData["updated_at"] == nil {
+		prevData["updated_at"] = nowStr
+	}
+	if !pkgctx.IsLifecycleBreakGlass(ctx) || prevData["updated_by"] == nil {
+		prevData["updated_by"] = actor
+	}
+	e.store[id] = prevData
+
+	return func(context.Context) error {
+		e.store[id] = savedCopy
+		return nil
+	}, nil
 }

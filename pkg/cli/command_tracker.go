@@ -65,19 +65,43 @@ func NewCommandExecutionTracker() *CommandExecutionTracker {
 	}
 }
 
+func runInSystemLock(mu sync.Locker, operation string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		mu,
+		operation,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func runInSystemRLock(mu *sync.RWMutex, operation string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		mu,
+		operation,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // SetCommand sets the command information
 func (t *CommandExecutionTracker) SetCommand(command string, args []string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetCommand, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.Command = command
-			t.Args = slices.Clone(args)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetCommand, func() {
+		t.Command = command
+		t.Args = slices.Clone(args)
+	})
 }
 
 // SetNormalizedCommand sets the normalized command
@@ -85,13 +109,9 @@ func (t *CommandExecutionTracker) SetNormalizedCommand(normalizedCmd string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetNormalized, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.NormalizedCmd = normalizedCmd
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetNormalized, func() {
+		t.NormalizedCmd = normalizedCmd
+	})
 }
 
 // SetContext sets the execution context
@@ -99,15 +119,11 @@ func (t *CommandExecutionTracker) SetContext(priorityPlan, workstream, milestone
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.PriorityPlan = priorityPlan
-			t.Workstream = workstream
-			t.Milestone = milestone
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetContext, func() {
+		t.PriorityPlan = priorityPlan
+		t.Workstream = workstream
+		t.Milestone = milestone
+	})
 }
 
 // SetActor sets the actor information
@@ -115,14 +131,10 @@ func (t *CommandExecutionTracker) SetActor(actorID string, roles []string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetActor, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.ActorID = actorID
-			t.ActorRoles = slices.Clone(roles)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetActor, func() {
+		t.ActorID = actorID
+		t.ActorRoles = slices.Clone(roles)
+	})
 }
 
 // SetFlags sets the command flags
@@ -130,13 +142,9 @@ func (t *CommandExecutionTracker) SetFlags(flags map[string]any) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetFlags, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.Flags = maps.Clone(flags)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetFlags, func() {
+		t.Flags = maps.Clone(flags)
+	})
 }
 
 // RecordObjectCreated records an object creation
@@ -144,13 +152,9 @@ func (t *CommandExecutionTracker) RecordObjectCreated(objectID string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerRecordCreated, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.ObjectsCreated = append(t.ObjectsCreated, objectID)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerRecordCreated, func() {
+		t.ObjectsCreated = append(t.ObjectsCreated, objectID)
+	})
 }
 
 // RecordObjectUpdated records an object update
@@ -158,13 +162,9 @@ func (t *CommandExecutionTracker) RecordObjectUpdated(objectID string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerRecordUpdated, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.ObjectsUpdated = append(t.ObjectsUpdated, objectID)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerRecordUpdated, func() {
+		t.ObjectsUpdated = append(t.ObjectsUpdated, objectID)
+	})
 }
 
 // RecordObjectDeleted records an object deletion
@@ -172,13 +172,9 @@ func (t *CommandExecutionTracker) RecordObjectDeleted(objectID string) {
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerRecordDeleted, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.ObjectsDeleted = append(t.ObjectsDeleted, objectID)
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerRecordDeleted, func() {
+		t.ObjectsDeleted = append(t.ObjectsDeleted, objectID)
+	})
 }
 
 // SetOutcome sets the command execution outcome
@@ -186,19 +182,15 @@ func (t *CommandExecutionTracker) SetOutcome(success bool, exitCode int, err err
 	if t == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&t.mu, LockNameCommandTrackerSetOutcome, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			t.EndTime = time.Now()
-			t.Success = success
-			t.ExitCode = exitCode
-			if err != nil {
-				t.Error = err.Error()
-			}
-			t.TimedOut = timedOut
-			return nil
-		},
-	)
+	runInSystemLock(&t.mu, LockNameCommandTrackerSetOutcome, func() {
+		t.EndTime = time.Now()
+		t.Success = success
+		t.ExitCode = exitCode
+		if err != nil {
+			t.Error = err.Error()
+		}
+		t.TimedOut = timedOut
+	})
 }
 
 // ToCommandMetric converts the tracker to a CommandMetric
@@ -214,35 +206,31 @@ func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
 	var startTime, endTime time.Time
 	var args []string
 	var flags map[string]any
-	_ = concurrency.RunInRLockWithLogger(
-		&t.mu, LockNameCommandTrackerToMetric, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Copy slices to avoid race conditions
-			objectsCreated = make([]string, len(t.ObjectsCreated))
-			copy(objectsCreated, t.ObjectsCreated)
-			objectsUpdated = make([]string, len(t.ObjectsUpdated))
-			copy(objectsUpdated, t.ObjectsUpdated)
-			objectsDeleted = make([]string, len(t.ObjectsDeleted))
-			copy(objectsDeleted, t.ObjectsDeleted)
-			actorRoles = make([]string, len(t.ActorRoles))
-			copy(actorRoles, t.ActorRoles)
-			command = t.Command
-			normalizedCmd = t.NormalizedCmd
-			priorityPlan = t.PriorityPlan
-			workstream = t.Workstream
-			milestone = t.Milestone
-			actorID = t.ActorID
-			success = t.Success
-			exitCode = t.ExitCode
-			errorStr = t.Error
-			timedOut = t.TimedOut
-			startTime = t.StartTime
-			endTime = t.EndTime
-			args = slices.Clone(t.Args)
-			flags = maps.Clone(t.Flags)
-			return nil
-		},
-	)
+	runInSystemRLock(&t.mu, LockNameCommandTrackerToMetric, func() {
+		// Copy slices to avoid race conditions
+		objectsCreated = make([]string, len(t.ObjectsCreated))
+		copy(objectsCreated, t.ObjectsCreated)
+		objectsUpdated = make([]string, len(t.ObjectsUpdated))
+		copy(objectsUpdated, t.ObjectsUpdated)
+		objectsDeleted = make([]string, len(t.ObjectsDeleted))
+		copy(objectsDeleted, t.ObjectsDeleted)
+		actorRoles = make([]string, len(t.ActorRoles))
+		copy(actorRoles, t.ActorRoles)
+		command = t.Command
+		normalizedCmd = t.NormalizedCmd
+		priorityPlan = t.PriorityPlan
+		workstream = t.Workstream
+		milestone = t.Milestone
+		actorID = t.ActorID
+		success = t.Success
+		exitCode = t.ExitCode
+		errorStr = t.Error
+		timedOut = t.TimedOut
+		startTime = t.StartTime
+		endTime = t.EndTime
+		args = slices.Clone(t.Args)
+		flags = maps.Clone(t.Flags)
+	})
 
 	return &CommandMetric{
 		Command:        command,

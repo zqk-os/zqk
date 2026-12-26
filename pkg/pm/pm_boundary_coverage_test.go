@@ -57,8 +57,8 @@ func TestMigrateAndConvertLegacyBacklogItem_Boundaries(t *testing.T) {
 	if item.Provenance.AgentID != "ACC-UPDATER" {
 		t.Fatalf("expected AgentID fallback to UpdatedBy, got %q", item.Provenance.AgentID)
 	}
-	if item.Lifecycle.Status != "planned" {
-		t.Fatalf("expected default status planned, got %q", item.Lifecycle.Status)
+	if item.Status != "planned" {
+		t.Fatalf("expected default status planned, got %q", item.Status)
 	}
 	if !item.CreatedAt.Equal(ts) || !item.UpdatedAt.Equal(ts) {
 		t.Fatalf("expected preserved timestamps, got created=%v updated=%v", item.CreatedAt, item.UpdatedAt)
@@ -81,7 +81,7 @@ func TestMigrateAndConvertLegacyBacklogItem_Boundaries(t *testing.T) {
 	}
 }
 
-func TestConstructorsAndTransitions_ErrorAndEdgeBoundaries(t *testing.T) {
+func TestConstructorsAndTransitions_BacklogItemAndGateBoundaries(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := NewBacklogItem("", "t", "d"); err == nil {
@@ -117,6 +117,10 @@ func TestConstructorsAndTransitions_ErrorAndEdgeBoundaries(t *testing.T) {
 	if _, err := NewProvenanceInvariantGate("", "k", "s"); err == nil {
 		t.Fatal("expected error propagating from NewInvariantGate")
 	}
+}
+
+func TestConstructorsAndTransitions_EpicAndADRBoundaries(t *testing.T) {
+	ctx := context.Background()
 
 	if _, err := NewEpic("", "title", "desc"); err == nil {
 		t.Fatal("expected error for empty epic ID")
@@ -161,7 +165,10 @@ func TestConstructorsAndTransitions_ErrorAndEdgeBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEpic failed: %v", err)
 	}
-	u2, _ := NewBacklogItem("BLI-NOT-PROMOTED", "Not promoted", "Desc")
+	u2, err := NewBacklogItem("BLI-NOT-PROMOTED", "Not promoted", "Desc")
+	if err != nil {
+		t.Fatalf("NewBacklogItem failed: %v", err)
+	}
 	u2.ID = ""
 	u2.Status = "complete"
 	u2.Plane = dna.PlaneStaged

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -65,24 +66,25 @@ func TestSchedulerJobLifecycle_NotAggregatedWhenTargetIDSet(t *testing.T) {
 		t.Fatalf("failed to create completed audit event: %v", err)
 	}
 
-	// 3. List by target_id (with convergence poll and continuous CAS write queue flush)
+	// 3. List by target_id (with deterministic convergence poll and CAS write queue flush)
 	storageCtx := pkgctx.NewStorageContext()
 	bypassCtx := pkgctx.WithBypassCache(ctx)
 	var res *storagepkg.QueryResult
-	for i := 0; i < 30; i++ {
-		_ = caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", 1*time.Second)
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", 1*time.Second)
+	require.Eventually(t, func() bool {
+		if flushErr := caspkg.FlushKindListingIndexForProjectRootWithTimeout(testRoot, "audit_event", time.Second); flushErr != nil {
+			t.Logf("flush audit_event index (retrying): %v", flushErr)
+		}
+		if flushErr := caspkg.GetGlobalListingIndexWriteQueue().FlushKind("audit_event", time.Second); flushErr != nil {
+			t.Logf("flush global audit_event queue (retrying): %v", flushErr)
+		}
 		res, err = storageProvider.List(bypassCtx, secCtx, storageCtx, storagepkg.ListFilter{
 			Kind: "audit_event",
 			Filters: map[string]any{
 				"target_id": jobID,
 			},
 		})
-		if err == nil && res != nil && len(res.Objects) == 2 {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		return err == nil && res != nil && len(res.Objects) == 2
+	}, 5*time.Second, 20*time.Millisecond, "expected 2 audit events for target_id %s", jobID)
 	if err != nil {
 		t.Fatalf("failed to list audit events by target_id: %v", err)
 	}

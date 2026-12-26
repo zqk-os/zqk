@@ -45,6 +45,7 @@ func (c *HighVolumeEventCache) LoadCache(projectRoot string) (bool, error) {
 		Buckets  highVolumeEventCacheV2Buckets         `json:"buckets"`
 	}
 	if err := json.Unmarshal(data, &cacheData); err != nil {
+		logging.LogSwallowedError(err)
 		return false, nil
 	}
 
@@ -156,6 +157,8 @@ func (c *HighVolumeEventCache) bucketsFromCache() highVolumeEventCacheV2Buckets 
 // Follows established pattern: minimize lock hold time, especially during I/O
 // Pattern: RLock to read count → I/O operations → Lock to prepare data → I/O operations
 func (c *HighVolumeEventCache) SaveCache(projectRoot string) error {
+	highVolumeEventSaveMu.RLock()
+	defer highVolumeEventSaveMu.RUnlock()
 	if projectRoot == emptyValue || isTestProjectRootUnbound(projectRoot) {
 		return nil
 	}

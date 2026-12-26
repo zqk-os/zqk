@@ -78,7 +78,7 @@ func (f *FileObjectStorage) GetWriteBufferObjectPending(kind, id string) (string
 }
 
 func (f *FileObjectStorage) StreamStorageEnabledForKind(kind string) bool {
-	return StreamStorageEnabledForKind(kind)
+	return StreamStorageEnabledForKindInProject(f.projectRoot, kind)
 }
 
 func (f *FileObjectStorage) RuntimeDeltaEnabledForKind(projectRoot, kind string) bool {
@@ -171,6 +171,7 @@ var IsExpectedMissingErr = crud.IsExpectedMissingErr
 var ErrObjectNotFound = crud.ErrObjectNotFound
 
 var WithBulkCreateDeferFlush = crud.WithBulkCreateDeferFlush
+var WithBulkCreateDeferFlushAll = crud.WithBulkCreateDeferFlushAll
 var DeferListingIndexFlushForBulkCreate = crud.DeferListingIndexFlushForBulkCreate
 var WithSyncCreateForSchedulerJob = crud.WithSyncCreateForSchedulerJob
 var WithSyncCreateForKind = crud.WithSyncCreateForKind
@@ -206,8 +207,6 @@ var ArrayContainsAll = crud.ArrayContainsAll
 var ArrayContainsAny = crud.ArrayContainsAny
 var ParseTimestampForFilter = crud.ParseTimestampForFilter
 var IsDateSemanticType = crud.IsDateSemanticType
-var parseTimestampForFilter = crud.ParseTimestampForFilter
-var isDateSemanticType = crud.IsDateSemanticType
 var SortParsedObjectsSlice = crud.SortParsedObjectsSlice
 var SortObjects = crud.SortObjects
 var GroupObjects = crud.GroupObjects
@@ -229,6 +228,7 @@ var NewContentAddressableStorage = crud.NewContentAddressableStorage
 var OpenContentAddressableStorage = crud.NewContentAddressableStorage
 var NewContentAddressableStorageWithIndex = crud.NewContentAddressableStorageWithIndex
 var SetSkipIndexUpdateWait = crud.SetSkipIndexUpdateWait
+var AcquireSkipIndexUpdateWait = crud.AcquireSkipIndexUpdateWait
 var removeOrphanCASFilesForObjectID = crud.RemoveOrphanCASFilesForObjectID
 var removeOrphanCASFilesForObjectIDs = crud.RemoveOrphanCASFilesForObjectIDs
 var ComputeUpdatesMap = crud.ComputeUpdatesMap
@@ -238,4 +238,3 @@ var ShockwaveRouterIsArmed = crud.ShockwaveRouterIsArmed
 var computeUpdatesMap = crud.ComputeUpdatesMap
 var effectiveUpdateFieldsForClassification = crud.EffectiveUpdateFieldsForClassification
 var classifyUpdateMutation = crud.ClassifyUpdateMutation
-var shockwaveRouterIsArmed = crud.ShockwaveRouterIsArmed

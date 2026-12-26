@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // DesiredState represents whether an operator/system wants the daemon running.
@@ -77,23 +79,25 @@ type DaemonSpec struct {
 
 // DaemonStatus captures real-time runtime state.
 type DaemonStatus struct {
-	Name          string       `json:"name"`
-	DesiredState  DesiredState `json:"desired_state"`
-	ActualState   ActualState  `json:"actual_state"`
-	PID           int          `json:"pid"`
-	PGID          int          `json:"pgid"`
-	Supervised    bool         `json:"supervised"`
-	RestartCount  int          `json:"restart_count"`
-	StartedAt     time.Time    `json:"started_at,omitempty"`
-	ExitedAt      time.Time    `json:"exited_at,omitempty"`
-	LastError     string       `json:"last_error,omitempty"`
-	BackoffUntil  time.Time    `json:"backoff_until,omitempty"`
-	BinaryPath    string       `json:"binary_path,omitempty"`
-	BinaryMtime   int64        `json:"binary_mtime,omitempty"`
-	BinaryVersion string       `json:"binary_version,omitempty"`
-	BinarySHA256  string       `json:"binary_sha256,omitempty"`
-	StaleBinary   bool         `json:"stale_binary,omitempty"`
-	Hint          string       `json:"hint,omitempty"`
+	Name               string       `json:"name"`
+	DesiredState       DesiredState `json:"desired_state"`
+	ActualState        ActualState  `json:"actual_state"`
+	PID                int          `json:"pid"`
+	PGID               int          `json:"pgid"`
+	Supervised         bool         `json:"supervised"`
+	RestartCount       int          `json:"restart_count"`
+	HealthState        HealthState  `json:"health_state,omitempty"`
+	HealthFailureCount int          `json:"health_failure_count,omitempty"`
+	StartedAt          time.Time    `json:"started_at,omitempty"`
+	ExitedAt           time.Time    `json:"exited_at,omitempty"`
+	LastError          string       `json:"last_error,omitempty"`
+	BackoffUntil       time.Time    `json:"backoff_until,omitempty"`
+	BinaryPath         string       `json:"binary_path,omitempty"`
+	BinaryMtime        int64        `json:"binary_mtime,omitempty"`
+	BinaryVersion      string       `json:"binary_version,omitempty"`
+	BinarySHA256       string       `json:"binary_sha256,omitempty"`
+	StaleBinary        bool         `json:"stale_binary,omitempty"`
+	Hint               string       `json:"hint,omitempty"`
 }
 
 // DefaultDaemonSpecs returns the built-in system daemon specifications.
@@ -130,7 +134,6 @@ func DefaultDaemonSpecs() []*DaemonSpec {
 			BackoffMax:    30 * time.Second,
 			Env: map[string]string{
 				"ZQK_IS_DAEMON": "1",
-				"ZQK_API_KEY":   "ACC-SYSTEM",
 			},
 		},
 		{
@@ -260,6 +263,10 @@ func (r *Registry) Load() error {
 		}
 	}
 
+	if dropBareAccountAPIKeysFromDaemonSpecs(r.Daemons) {
+		changed = true
+	}
+
 	// Dynamically seed seat workers declared in peer_seats.json
 	projectRoot := projectRootFromRegistryPath(r.filePath)
 	if projectRoot != "" {
@@ -381,4 +388,27 @@ func (r *Registry) Delete(name string) error {
 	}
 	delete(r.Daemons, name)
 	return r.saveLocked()
+}
+
+// dropBareAccountAPIKeysFromDaemonSpecs removes stored ZQK_API_KEY values that
+// are bare ACC-* account IDs. Registry.Load seeds missing daemons only, so a
+// previously persisted writer env would otherwise keep injecting a rejected key.
+func dropBareAccountAPIKeysFromDaemonSpecs(daemons map[string]*DaemonSpec) bool {
+	changed := false
+	apiKeyName := zqkenv.APIKey().Name()
+	for _, spec := range daemons {
+		if spec == nil || spec.Env == nil {
+			continue
+		}
+		value, ok := spec.Env[apiKeyName]
+		if !ok || !authcred.IsBareAccountToken(value) {
+			continue
+		}
+		delete(spec.Env, apiKeyName)
+		if len(spec.Env) == 0 {
+			spec.Env = nil
+		}
+		changed = true
+	}
+	return changed
 }

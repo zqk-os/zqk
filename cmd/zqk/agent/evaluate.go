@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	audit_event "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
@@ -14,7 +14,10 @@ import (
 func NewEvaluateCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentEvaluateRunCommandBuilder()
 	cmd.RunE = cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		sessionID, _ := cmd.Flags().GetString("session-id")
+		sessionID, err := cmd.Flags().GetString("session-id")
+		if err != nil {
+			return err
+		}
 		if sessionID == "" {
 			return errfmt.Errorf("requires --session-id")
 		}

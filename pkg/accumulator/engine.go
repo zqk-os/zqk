@@ -27,6 +27,7 @@ type Engine[T any] struct {
 	spec          AccumulatorSpec
 	acc           Accumulator[T]
 	mu            sync.RWMutex
+	walWG         sync.WaitGroup
 	isReconciling uint32
 	lastUpdated   time.Time
 }
@@ -137,7 +138,9 @@ func (e *Engine[T]) writeEnvelope(envelope *Envelope[T]) error {
 	}
 
 	if err := fileutil.Rename(tmpFile, targetPath); err != nil {
-		_ = fileutil.Remove(tmpFile)
+		if rmErr := fileutil.Remove(tmpFile); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
 		return fmt.Errorf("rename lite file: %w", err)
 	}
 
@@ -182,7 +185,9 @@ func LoadEnvelopeFromLiteFile[T any](targetPath, defaultSchemaVer string) (*Enve
 
 	var schemaVer string
 	if rawVer, ok := rawMap[objects.FieldKeySchemaVersion]; ok {
-		_ = json.Unmarshal(rawVer, &schemaVer)
+		if unmarshalErr := json.Unmarshal(rawVer, &schemaVer); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
+		}
 	}
 	if schemaVer == "" {
 		schemaVer = defaultSchemaVer
@@ -190,7 +195,9 @@ func LoadEnvelopeFromLiteFile[T any](targetPath, defaultSchemaVer string) (*Enve
 
 	var matAt time.Time
 	if rawMat, ok := rawMap["materialized_at"]; ok {
-		_ = json.Unmarshal(rawMat, &matAt)
+		if unmarshalErr := json.Unmarshal(rawMat, &matAt); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
+		}
 	}
 	if matAt.IsZero() {
 		if fi, err := fileutil.Stat(targetPath); err == nil {
@@ -244,6 +251,7 @@ func (e *Engine[T]) GetOrRecoverPayload(ctx context.Context, sp storage.ObjectSt
 			Payload:        e.acc.DefaultPayload(),
 		}
 		e.TriggerAsyncRebuild(sp)
+		logging.LogSwallowedError(err)
 		return skeleton, nil
 	}
 
@@ -259,7 +267,9 @@ func (e *Engine[T]) GetOrRecoverPayload(ctx context.Context, sp storage.ObjectSt
 			envelope.Stale = false
 			envelope.Recovering = false
 			envelope.DegradedReason = ""
-			_ = e.writeEnvelope(envelope)
+			if writeErr := e.writeEnvelope(envelope); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 			return envelope, nil
 		}
 
@@ -341,7 +351,7 @@ func (e *Engine[T]) WaitUntilIdle(timeout time.Duration) bool {
 
 // SubscribeWAL starts an incremental background listener on lifecycle_events.wal.
 func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) {
-	if e.spec.ProjectRoot == "" {
+	if e == nil || e.spec.ProjectRoot == "" || ctx == nil || ctx.Err() != nil {
 		return
 	}
 
@@ -350,31 +360,8 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 		return
 	}
 
-	checkpointPath := ""
-	if e.spec.StoragePath != "" {
-		checkpointPath = e.spec.StoragePath + ".cursor"
-	}
-	saveCheckpoint := func(c walutil.ReplayCursor) {
-		if checkpointPath != "" {
-			_ = fileutil.WriteFile(checkpointPath, walutil.FormatReplayCursorCheckpoint(c), paths.FilePerm644)
-		}
-	}
-	loadCheckpoint := func() walutil.ReplayCursor {
-		if checkpointPath == "" {
-			return walutil.ReplayCursor{}
-		}
-		data, readErr := fileutil.ReadFile(checkpointPath)
-		if readErr != nil {
-			return walutil.ReplayCursor{}
-		}
-		parsed, parseErr := walutil.ParseReplayCursorCheckpoint(data)
-		if parseErr != nil {
-			return walutil.ReplayCursor{}
-		}
-		return parsed
-	}
-
-	cursor := loadCheckpoint()
+	checkpointPath := e.walCheckpointPath()
+	cursor := e.loadWALCheckpoint(checkpointPath)
 	heartbeatInterval := e.spec.StalenessTolerance / 2
 	if heartbeatInterval <= 0 {
 		heartbeatInterval = time.Minute
@@ -388,91 +375,160 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 	}()
 
 	for {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		default:
 		}
 
-		newEvents := 0
-		mutated := false
-
-		newCursor, err := wal.ReplayFromCursor(cursor, func(ev *lifecycle.LifecycleEvent) error {
-			if ev == nil {
-				return nil
-			}
-			newEvents++
-			e.mu.Lock()
-			if e.acc.ApplyEvent(ev) {
-				mutated = true
-			}
-			e.mu.Unlock()
-			return nil
-		})
-
-		if err == nil {
+		newCursor, newEvents, mutated, replayErr := e.replayWALBatch(wal, cursor)
+		if replayErr == nil {
 			cursor = newCursor
 			if newEvents > 0 {
-				saveCheckpoint(cursor)
+				e.saveWALCheckpoint(checkpointPath, cursor)
 			}
 		}
 
 		now := time.Now()
 		if mutated {
-			e.SetLastUpdated(now)
-			_ = e.SaveToLiteFile()
+			e.flushWALMutation(now, checkpointPath, cursor, updateCh)
 			lastHeartbeat = now
-			saveCheckpoint(cursor)
-			if updateCh != nil {
-				select {
-				case updateCh <- struct{}{}:
-				default:
-				}
-			}
 		} else if now.Sub(lastHeartbeat) >= heartbeatInterval {
-			// Inactivity-resilient watermark touch:
-			// If WAL has been fully replayed and no new mutating events arrived,
-			// touch the existing lite file's watermark without clobbering a projection
-			// populated by another process (e.g., CLI --sync-sweep).
-			if existing, loadErr := e.LoadFromLiteFile(); loadErr == nil && existing != nil {
-				existing.MaterializedAt = now
-				existing.Stale = false
-				existing.Recovering = false
-				existing.DegradedReason = ""
-				_ = e.writeEnvelope(existing)
-			} else {
-				e.SetLastUpdated(now)
-				_ = e.SaveToLiteFile()
-			}
+			e.persistWALHeartbeat(now)
 			lastHeartbeat = now
-			saveCheckpoint(cursor)
+			e.saveWALCheckpoint(checkpointPath, cursor)
 		}
 
-		if pollTimer == nil {
-			pollTimer = time.NewTimer(e.spec.PollInterval)
-		} else {
-			pollTimer.Reset(e.spec.PollInterval)
-		}
-		select {
-		case <-ctx.Done():
-			if !pollTimer.Stop() {
-				select {
-				case <-pollTimer.C:
-				default:
-				}
-			}
+		if !e.waitWALPollInterval(ctx, &pollTimer) {
 			return
-		case <-pollTimer.C:
 		}
+	}
+}
+
+func (e *Engine[T]) walCheckpointPath() string {
+	if e.spec.StoragePath == "" {
+		return ""
+	}
+	return e.spec.StoragePath + ".cursor"
+}
+
+func (e *Engine[T]) saveWALCheckpoint(checkpointPath string, c walutil.ReplayCursor) {
+	if checkpointPath == "" {
+		return
+	}
+	if err := fileutil.WriteFile(checkpointPath, walutil.FormatReplayCursorCheckpoint(c), paths.FilePerm644); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (e *Engine[T]) loadWALCheckpoint(checkpointPath string) walutil.ReplayCursor {
+	if checkpointPath == "" {
+		return walutil.ReplayCursor{}
+	}
+	data, readErr := fileutil.ReadFile(checkpointPath)
+	if readErr != nil {
+		return walutil.ReplayCursor{}
+	}
+	parsed, parseErr := walutil.ParseReplayCursorCheckpoint(data)
+	if parseErr != nil {
+		return walutil.ReplayCursor{}
+	}
+	return parsed
+}
+
+func (e *Engine[T]) replayWALBatch(wal *lifecycle.LifecycleEventWAL, cursor walutil.ReplayCursor) (walutil.ReplayCursor, int, bool, error) {
+	newEvents := 0
+	mutated := false
+	newCursor, err := wal.ReplayFromCursor(cursor, func(ev *lifecycle.LifecycleEvent) error {
+		if ev == nil {
+			return nil
+		}
+		newEvents++
+		e.mu.Lock()
+		if e.acc.ApplyEvent(ev) {
+			mutated = true
+		}
+		e.mu.Unlock()
+		return nil
+	})
+	return newCursor, newEvents, mutated, err
+}
+
+func (e *Engine[T]) flushWALMutation(now time.Time, checkpointPath string, cursor walutil.ReplayCursor, updateCh chan<- struct{}) {
+	e.SetLastUpdated(now)
+	if saveErr := e.SaveToLiteFile(); saveErr != nil {
+		logging.LogSwallowedError(saveErr)
+	}
+	e.saveWALCheckpoint(checkpointPath, cursor)
+	if updateCh != nil {
+		select {
+		case updateCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (e *Engine[T]) persistWALHeartbeat(now time.Time) {
+	// Inactivity-resilient watermark touch:
+	// If WAL has been fully replayed and no new mutating events arrived,
+	// touch the existing lite file's watermark without clobbering a projection
+	// populated by another process (e.g., CLI --sync-sweep).
+	if existing, loadErr := e.LoadFromLiteFile(); loadErr == nil && existing != nil {
+		existing.MaterializedAt = now
+		existing.Stale = false
+		existing.Recovering = false
+		existing.DegradedReason = ""
+		if writeErr := e.writeEnvelope(existing); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+		return
+	}
+	e.SetLastUpdated(now)
+	if saveErr := e.SaveToLiteFile(); saveErr != nil {
+		logging.LogSwallowedError(saveErr)
+	}
+}
+
+func (e *Engine[T]) waitWALPollInterval(ctx context.Context, pollTimer **time.Timer) bool {
+	if *pollTimer == nil {
+		*pollTimer = time.NewTimer(e.spec.PollInterval)
+	} else {
+		(*pollTimer).Reset(e.spec.PollInterval)
+	}
+	select {
+	case <-ctx.Done():
+		if !(*pollTimer).Stop() {
+			select {
+			case <-(*pollTimer).C:
+			default:
+			}
+		}
+		return false
+	case <-(*pollTimer).C:
+		return true
 	}
 }
 
 // StartBackgroundWALSubscriber helper to launch SubscribeWAL with goroutinelabels tracking.
 func (e *Engine[T]) StartBackgroundWALSubscriber(ctx context.Context, updateCh chan<- struct{}) {
-	goroutinelabels.NewGoroutine(
+	if e == nil {
+		return
+	}
+	StartTrackedWALSubscriber(
+		ctx,
+		&e.walWG,
 		fmt.Sprintf("%s-accumulator-wal-subscriber", e.spec.Name),
 		fmt.Sprintf("subscribing to lifecycle events for %s accumulator", e.spec.Name),
-	).StartSimple(func() {
-		e.SubscribeWAL(ctx, updateCh)
-	})
+		func() {
+			e.SubscribeWAL(ctx, updateCh)
+		},
+	)
+}
+
+// WaitBackgroundWALSubscribers blocks until all background WAL subscriber goroutines
+// launched on this engine have exited. Call after canceling the subscriber context
+// and before closing the lifecycle WAL or cleaning up temporary directories.
+func (e *Engine[T]) WaitBackgroundWALSubscribers() {
+	if e == nil {
+		return
+	}
+	e.walWG.Wait()
 }

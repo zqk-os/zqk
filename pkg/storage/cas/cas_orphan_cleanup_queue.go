@@ -88,9 +88,11 @@ func getOrphanCleanupEventCallback() OrphanCleanupEventCallback {
 type CASOrphanCleanupQueue struct {
 	queue          chan *orphanCleanupRequest
 	workerRunning  int32        // Atomic flag to track if worker is currently running
+	manualDrain    int32        // Atomic flag: tests that dequeue requests themselves disable the background worker
+	closed         atomic.Bool  // Atomic flag set on shutdown/drain before canceling ctx
+	lifecycleMu    sync.RWMutex // Serializes EnqueueCleanup/startWorker against Shutdown/Drain WaitGroup wait
 	enqueuedTotal  atomic.Int64 // Atomic counter for total enqueued cleanup operations
 	processedTotal atomic.Int64 // Atomic counter for total processed cleanup operations
-	mu             sync.RWMutex // Protects complex state (if needed in future)
 	ctx            context.Context
 	cancel         context.CancelFunc
 	wgManager      WaitGroupManager // Centralized WaitGroup management
@@ -182,6 +184,12 @@ func (q *CASOrphanCleanupQueue) EnqueueCleanup(filePath string) error {
 		retries:  0,
 	}
 
+	q.lifecycleMu.RLock()
+	defer q.lifecycleMu.RUnlock()
+	if q.closed.Load() || (q.ctx != nil && q.ctx.Err() != nil) {
+		return errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueCleanupOperation)
+	}
+
 	// Non-blocking send (channel is buffered)
 	select {
 	case q.queue <- req:
@@ -198,6 +206,11 @@ func (q *CASOrphanCleanupQueue) EnqueueCleanup(filePath string) error {
 // wakeWorkerIfNeeded starts the worker if it's not running
 // Part of the "On-Demand Worker" pattern - wakes worker when work arrives
 func (q *CASOrphanCleanupQueue) wakeWorkerIfNeeded() {
+	if atomic.LoadInt32(&q.manualDrain) == 1 {
+		// The caller reads queued requests itself. A background worker would
+		// compete for the same channel and leave that receive blocked.
+		return
+	}
 	if atomic.LoadInt32(&q.workerRunning) == 0 {
 		// Worker is idle - start it (wake-on-work)
 		StorageLog(q.logger).Debug(LogEventStorageCASOrphanWakeWorker).Log()
@@ -381,20 +394,6 @@ func anotherLiveCASHashHasObjectID(dir, oid, exceptPath string) bool {
 	return false
 }
 
-// removeRetiredCASHashFileOnIDChange deletes the old CAS blob after an ID rename.
-// refuseOrphanCASHashDelete would keep it: the new blob peeks as newID, so the old
-// file looks like the sole survivor for oldID.
-// TRACK: follow-up in kernel backlog
-func removeRetiredCASHashFileOnIDChange(filePath string) error {
-	if filePath == emptyValue {
-		return nil
-	}
-	if err := fileutil.RemoveFile(filePath); err != nil && !fileutil.IsNotExist(err) {
-		return err
-	}
-	return nil
-}
-
 // RemoveOrphanCASHashFileSync removes a superseded CAS hash file using the same rename-then-delete
 // strategy as the orphan cleanup queue worker: rename away from the `^[a-f0-9]{64}\.yaml$` pattern
 // first so list/validation and discovery scans do not observe two live blobs for the same logical update.
@@ -411,7 +410,7 @@ func RemoveOrphanCASHashFileSync(filePath string, keeperHash ...string) error {
 		if fileutil.IsNotExist(err) {
 			// Original already gone; maybe already renamed on a prior run
 			if rmErr := fileutil.RemoveFile(tmpPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToRemoveTmpOrphanFileStrValN, tmpPath, rmErr), nil).Log()
 			}
 			return nil
 		}
@@ -427,10 +426,10 @@ func RemoveOrphanCASHashFileSync(filePath string, keeperHash ...string) error {
 	dir := filepath.Dir(filePath)
 	if dirFD, err := fileutil.Open(dir); err == nil {
 		if syncErr := dirFD.Sync(); syncErr != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToSyncDirStrAfterOrphanRemovalValN, dir, syncErr), nil).Log()
 		}
 		if closeErr := dirFD.Close(); closeErr != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToCloseDirStrAfterOrphanRemovalValN, dir, closeErr), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToCloseDirStrAfterOrphanRemovalValN, dir, closeErr), nil).Log()
 		}
 	}
 	return nil
@@ -476,10 +475,19 @@ func (q *CASOrphanCleanupQueue) cleanupFile(filePath string) error {
 // Use orphan_cleanup_complete event type (validated event type from audit_event spec)
 // This is a batch completion event, so use the complete variant
 
+func (q *CASOrphanCleanupQueue) beginShutdown() {
+	q.lifecycleMu.Lock()
+	q.closed.Store(true)
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.lifecycleMu.Unlock()
+}
+
 // Shutdown gracefully shuts down the cleanup queue
 // Processes any remaining items before stopping
 func (q *CASOrphanCleanupQueue) Shutdown() {
-	q.cancel()
+	q.beginShutdown()
 
 	// Wait for worker to finish with deterministic timeout
 	shutdownTimeout := 30 * time.Second
@@ -513,7 +521,7 @@ func (q *CASOrphanCleanupQueue) Shutdown() {
 // Stops accepting new operations
 func (q *CASOrphanCleanupQueue) InitiateShutdown() error {
 	// Cancel context to stop accepting new work
-	q.cancel()
+	q.beginShutdown()
 	return nil
 }
 
@@ -521,7 +529,7 @@ func (q *CASOrphanCleanupQueue) InitiateShutdown() error {
 // Processes all pending operations
 func (q *CASOrphanCleanupQueue) Drain(ctx context.Context) error {
 	// Cancel our context to stop accepting new work
-	q.cancel()
+	q.beginShutdown()
 
 	// Wait for worker to finish processing with deterministic timeout
 	done := make(chan struct{})

@@ -903,7 +903,7 @@ func TestMigrationSubsystem_AdversarialBoundary_CoordinationAndHistory(t *testin
 		"unknown_profile",
 	}
 	for _, p := range profiles {
-		ctx := createContextWithLoggingProfile(nil, p)
+		ctx := createContextWithLoggingProfile(nilContext, p)
 		if ctx == nil {
 			t.Errorf("createContextWithLoggingProfile returned nil for %q", p)
 		}

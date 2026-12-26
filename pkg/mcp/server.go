@@ -12,9 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/spf13/cobra"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -48,10 +47,11 @@ type Server struct {
 	initialized         atomic.Bool
 	clientInitialized   atomic.Bool
 	// CLI bridge support
-	rootCommand             any                // *cobra.Command (avoid import cycle)
+	rootCommandMu           sync.RWMutex
+	rootCommand             *cobra.Command
 	inProcessCLIRunner      InProcessCLIRunner // optional: run CLI in-process via dispatch (no subprocess)
 	secCtxMu                sync.RWMutex
-	secCtx                  any                              // *pkgctx.SecurityContext (avoid import cycle)
+	secCtx                  *pkgctx.SecurityContext
 	requestsHandledTotal    atomic.Int64                     // Total requests handled by server
 	serverErrorsTotal       atomic.Int64                     // Total server errors encountered
 	shutdownsInitiatedTotal atomic.Int64                     // Total shutdowns initiated by server
@@ -68,10 +68,10 @@ type Server struct {
 	toolProfile           string
 	toolProfileApplied    atomic.Bool
 	toolsAllowlistApplied atomic.Bool
-	// Permission cache for spec-based access control
-	permissionCache any // *PermissionCache (avoid import cycle)
-	// Spec access control for format permission checking
-	specAccessControl any // *SpecAccessControl (avoid import cycle)
+	// Access control for spec-based and format permission checking
+	accessControlMu   sync.RWMutex
+	permissionCache   *PermissionCache
+	specAccessControl *SpecAccessControl
 	// Storage provider for loading MCP specs from system objects
 	storageProvider StorageProvider // StorageProvider interface (avoids import cycle)
 	// Allowed formats for this client (restricts output format)
@@ -178,8 +178,8 @@ const (
 // SetMCPSpecDiagnostics sets the diagnostics for the loaded MCP specs.
 func (s *Server) SetMCPSpecDiagnostics(provenance string, configured, defaultCount int) {
 	s.mcpSpecProvenance = provenance
-	s.mcpSpecConfigured.Store(int32(configured)) //nolint:gosec
-	s.mcpSpecDefault.Store(int32(defaultCount))  //nolint:gosec
+	s.mcpSpecConfigured.Store(int32(configured)) //nolint:gosec // G115: MCP spec diagnostic counts are small non-negative integers
+	s.mcpSpecDefault.Store(int32(defaultCount))  //nolint:gosec // G115: MCP spec diagnostic counts are small non-negative integers
 }
 
 // GetMCPSpecDiagnostics returns the diagnostics for the loaded MCP specs.
@@ -270,10 +270,45 @@ func (s *Server) GetAsyncConfig() AsyncHandlerConfig {
 	return s.asyncConfig
 }
 
-// SetRootCommand sets the root CLI command for automatic tool discovery
-// This enables context-driven CLI command exposure via MCP
-func (s *Server) SetRootCommand(rootCommand any) {
+// SetRootCommand sets the root CLI command for automatic tool discovery (thread-safe).
+// This enables context-driven CLI command exposure via MCP.
+func (s *Server) SetRootCommand(rootCommand *cobra.Command) {
+	s.rootCommandMu.Lock()
+	defer s.rootCommandMu.Unlock()
 	s.rootCommand = rootCommand
+}
+
+// GetRootCommand returns the root CLI command configured for tool discovery (thread-safe).
+func (s *Server) GetRootCommand() *cobra.Command {
+	if s == nil {
+		return nil
+	}
+	s.rootCommandMu.RLock()
+	defer s.rootCommandMu.RUnlock()
+	return s.rootCommand
+}
+
+// resolveCanonicalFlagKey checks the root command's flags under rootCommandMu because
+// cobra.Command.Find lazily mutates parent flag sets and is not safe for concurrent calls.
+func (s *Server) resolveCanonicalFlagKey(cmdPath, flagKey string) string {
+	if s == nil {
+		return flagKey
+	}
+	s.rootCommandMu.Lock()
+	defer s.rootCommandMu.Unlock()
+	if s.rootCommand == nil {
+		return flagKey
+	}
+	parts := strings.Fields(cmdPath)
+	if cmd, _, err := s.rootCommand.Find(parts); err == nil && cmd != nil {
+		if flagKey == "fields" && cmd.Flags().Lookup("field") != nil && cmd.Flags().Lookup("fields") == nil {
+			return "field"
+		}
+		if flagKey == "field" && cmd.Flags().Lookup("fields") != nil && cmd.Flags().Lookup("field") == nil {
+			return "fields"
+		}
+	}
+	return flagKey
 }
 
 // InProcessCLIRunner runs a CLI command in-process (same process as the MCP server) via the dispatch loop.
@@ -321,15 +356,18 @@ func (s *Server) SetRateLimiter(rl interface{ Allow(key string) bool }) {
 	s.rateLimiter = rl
 }
 
-// SetSecurityContext sets the security context for permission-based tool filtering (thread-safe)
-func (s *Server) SetSecurityContext(secCtx any) {
+// SetSecurityContext sets the security context for permission-based tool filtering (thread-safe).
+func (s *Server) SetSecurityContext(secCtx *pkgctx.SecurityContext) {
 	s.secCtxMu.Lock()
 	defer s.secCtxMu.Unlock()
 	s.secCtx = secCtx
 }
 
-// GetSecurityContext returns the security context (thread-safe)
-func (s *Server) GetSecurityContext() any {
+// GetSecurityContext returns the security context (thread-safe).
+func (s *Server) GetSecurityContext() *pkgctx.SecurityContext {
+	if s == nil {
+		return nil
+	}
 	s.secCtxMu.RLock()
 	defer s.secCtxMu.RUnlock()
 	return s.secCtx
@@ -351,11 +389,14 @@ func (s *Server) LoopbackToken() string {
 }
 
 // effectiveSecurityContext resolves the SecurityContext for the current request.
-// In multiClient mode, it resolves exclusively from per-connection ctx/state
-// and never falls back to the shared Server.secCtx.
+// Explicit delegated contexts and authenticated connection/server session contexts take
+// precedence over ambient defaults (such as NewSystemContext() on serve lifecycles).
+// In multiClient mode, it never falls back to the shared Server.secCtx.
 func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityContext {
-	if sc := pkgctx.GetSecurityContext(ctx); sc != nil {
-		return sc
+	if pkgctx.HasDelegatedSecurityContext(ctx) {
+		if sc := pkgctx.GetSecurityContext(ctx); sc != nil {
+			return sc
+		}
 	}
 	if cs := getMCPConnectionState(ctx); cs != nil {
 		if sc := cs.getSecurityContext(); sc != nil {
@@ -363,11 +404,11 @@ func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityC
 		}
 	}
 	if s != nil && !s.multiClient.Load() {
-		if sc, ok := s.GetSecurityContext().(*pkgctx.SecurityContext); ok {
+		if sc := s.GetSecurityContext(); sc != nil {
 			return sc
 		}
 	}
-	return nil
+	return pkgctx.GetSecurityContext(ctx)
 }
 
 func (s *Server) effectiveAllowedFormats(ctx context.Context) []string {
@@ -430,13 +471,9 @@ func (s *Server) SetStorageProvider(provider StorageProvider) {
 // Note: If the clientID already has a role prefix (from generation), it returns it as-is
 func (s *Server) getClientIDWithRole() string {
 	var clientID string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientIDMu, LockNameMcpServerGetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			clientID = s.clientID
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientIDMu, LockNameMcpServerGetClientId, func() {
+		clientID = s.clientID
+	})
 
 	if clientID == emptyValue {
 		return ""
@@ -452,9 +489,7 @@ func (s *Server) getClientIDWithRole() string {
 	// Get roles from security context
 	var roles []string
 	if secCtx := s.GetSecurityContext(); secCtx != nil {
-		if sc, ok := secCtx.(interface{ GetRoles() []string }); ok {
-			roles = sc.GetRoles()
-		}
+		roles = secCtx.GetRoles()
 	}
 
 	// If no roles, return client ID as-is
@@ -472,11 +507,7 @@ func (s *Server) getRateLimitKey(perAccount bool) string {
 	if !perAccount {
 		return "global"
 	}
-	secCtx := s.GetSecurityContext()
-	if secCtx == nil {
-		return "global"
-	}
-	if sc, ok := secCtx.(*pkgctx.SecurityContext); ok && sc.AccountID != emptyValue {
+	if sc := s.GetSecurityContext(); sc != nil && sc.AccountID != emptyValue {
 		return sc.AccountID
 	}
 	return "global"
@@ -486,11 +517,7 @@ func (s *Server) getRateLimitKey(perAccount bool) string {
 // if no security context is set. Used by chat and audit tools to stamp agent
 // identity on events.
 func (s *Server) GetCallerAccountID() string {
-	secCtx := s.GetSecurityContext()
-	if secCtx == nil {
-		return ""
-	}
-	if sc, ok := secCtx.(*pkgctx.SecurityContext); ok && sc.AccountID != emptyValue {
+	if sc := s.GetSecurityContext(); sc != nil && sc.AccountID != emptyValue {
 		return sc.AccountID
 	}
 	return ""
@@ -498,10 +525,9 @@ func (s *Server) GetCallerAccountID() string {
 
 // SetTraceWriter sets the trace writer for the server
 func (s *Server) SetTraceWriter(w io.Writer) {
-	_ = concurrency.RunInLock(&s.traceWriterMu, func() error {
-		s.traceWriter = w
-		return nil
-	})
+	s.traceWriterMu.Lock()
+	defer s.traceWriterMu.Unlock()
+	s.traceWriter = w
 }
 
 // SetConfig sets the MCP server configuration and applies resource URI scheme rules
@@ -563,14 +589,45 @@ func (s *Server) GetProjectRoot() string {
 	return "." // Default fallback
 }
 
-// SetPermissionCache sets the permission cache for spec-based access control
-func (s *Server) SetPermissionCache(cache any) {
+type accessControlState struct {
+	permissionCache   *PermissionCache
+	specAccessControl *SpecAccessControl
+}
+
+func (s *Server) accessControlSnapshot() accessControlState {
+	if s == nil {
+		return accessControlState{}
+	}
+	s.accessControlMu.RLock()
+	defer s.accessControlMu.RUnlock()
+	return accessControlState{
+		permissionCache:   s.permissionCache,
+		specAccessControl: s.specAccessControl,
+	}
+}
+
+// SetPermissionCache sets the permission cache for spec-based access control (thread-safe).
+func (s *Server) SetPermissionCache(cache *PermissionCache) {
+	s.accessControlMu.Lock()
+	defer s.accessControlMu.Unlock()
 	s.permissionCache = cache
 }
 
-// SetSpecAccessControl sets the spec access control on the server
-func (s *Server) SetSpecAccessControl(sac any) {
+// GetPermissionCache returns the permission cache for spec-based access control (thread-safe).
+func (s *Server) GetPermissionCache() *PermissionCache {
+	return s.accessControlSnapshot().permissionCache
+}
+
+// SetSpecAccessControl sets the spec access control on the server (thread-safe).
+func (s *Server) SetSpecAccessControl(sac *SpecAccessControl) {
+	s.accessControlMu.Lock()
+	defer s.accessControlMu.Unlock()
 	s.specAccessControl = sac
+}
+
+// GetSpecAccessControl returns the spec access control configured on the server (thread-safe).
+func (s *Server) GetSpecAccessControl() *SpecAccessControl {
+	return s.accessControlSnapshot().specAccessControl
 }
 
 // SetAllowedFormats sets the allowed output formats for this client
@@ -600,19 +657,15 @@ func (s *Server) GetAllowedFormats() []string {
 // It checks both client-level format restrictions and permission-based restrictions
 func (s *Server) CheckFormatPermission(ctx context.Context, format string) (bool, string) {
 	// Get permission cache and security context
-	permissionCache := s.permissionCache
+	permissionCache := s.GetPermissionCache()
 	secCtxTyped := s.effectiveSecurityContext(ctx)
 	if secCtxTyped == nil {
 		return false, "no security context"
 	}
 
 	// Check if user is active
-	if permissionCache != nil {
-		if pc, ok := permissionCache.(*PermissionCache); ok {
-			if !pc.IsUserActive(secCtxTyped.AccountID) {
-				return false, "user is inactive"
-			}
-		}
+	if permissionCache != nil && !permissionCache.IsUserActive(secCtxTyped.AccountID) {
+		return false, "user is inactive"
 	}
 
 	// Check client-level format restrictions first (most restrictive)
@@ -682,6 +735,9 @@ func (s *Server) ensureServerInitialized() {
 func (s *Server) RunServeLoop(lifecycle *ServerLifecycleBuilder) error {
 	defer lifecycle.Cleanup()
 	processor := NewMessageProcessor(s, lifecycle.GetHandler(), lifecycle.GetTransport())
+	if tlsState := lifecycle.GetTLSConnectionState(); tlsState != nil {
+		processor.SetTLSConnectionState(tlsState)
+	}
 	coordinator := NewServeCoordinator(s, processor, lifecycle)
 	return coordinator.ServeLoop()
 }
@@ -733,13 +789,9 @@ func (s *Server) getClientEventContext() *ClientEventContext {
 // GetCurrentSessionID returns the current MCP session object ID (e.g. MCP-001), or empty if none.
 func (s *Server) GetCurrentSessionID() string {
 	var id string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerGetCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			id = s.currentSessionID
-			return nil
-		},
-	)
+	runInSystemRLock(&s.currentSessionIDMu, LockNameMcpServerGetCurrentSessionId, func() {
+		id = s.currentSessionID
+	})
 	return id
 }
 
@@ -748,32 +800,20 @@ func (s *Server) SetCurrentSessionID(sessionID string) {
 	if sessionID == emptyValue {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerSetCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.currentSessionID = sessionID
-			return nil
-		},
-	)
+	runInSystemLock(&s.currentSessionIDMu, LockNameMcpServerSetCurrentSessionId, func() {
+		s.currentSessionID = sessionID
+	})
 }
 
 // ClearCurrentSessionID clears the current MCP session object ID. Call on disconnect so retention can archive/delete the session.
 func (s *Server) ClearCurrentSessionID() {
-	_ = concurrency.RunInLockWithLogger(
-		&s.currentSessionIDMu, LockNameMcpServerClearCurrentSessionId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.currentSessionID = emptyValue
-			return nil
-		},
-	)
-	_ = concurrency.RunInLockWithLogger(
-		&s.sessionActivityMu, LockNameMcpServerSessionActivity, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.sessionLastActivityAt = time.Time{}
-			s.sessionLastPersistAt = time.Time{}
-			return nil
-		},
-	)
+	runInSystemLock(&s.currentSessionIDMu, LockNameMcpServerClearCurrentSessionId, func() {
+		s.currentSessionID = emptyValue
+	})
+	runInSystemLock(&s.sessionActivityMu, LockNameMcpServerSessionActivity, func() {
+		s.sessionLastActivityAt = time.Time{}
+		s.sessionLastPersistAt = time.Time{}
+	})
 }
 
 // recordClientEvent records a client sequence event for metrics
@@ -785,13 +825,15 @@ func (s *Server) recordClientEvent(sequenceID, clientID, eventType string, field
 	// Record asynchronously to avoid blocking
 	// CRITICAL: Use process group manager to track this goroutine
 	// This ensures it can be controlled during shutdown
-	_, _ = s.processGroupManager.SpawnGoroutine(
+	s.processGroupManager.SpawnGoroutine(
 		fmt.Sprintf("metrics-record-%s-%s", clientID, eventType),
 		"Metrics Recorder",
 		fmt.Sprintf("Records %s event for client %s", eventType, clientID),
 		false, // Not critical - can be cancelled during shutdown
 		func(ctx context.Context) {
-			_ = store.RecordEvent(sequenceID, clientID, eventType, fields) //nolint:errcheck // Metrics recording errors are non-critical
+			if err := store.RecordEvent(sequenceID, clientID, eventType, fields); err != nil {
+				s.traceLogf("[MCP_DEBUG] best-effort client metrics event recording failed: event=%s client_id=%s err=%v", eventType, clientID, err)
+			}
 		},
 	)
 }
@@ -799,31 +841,23 @@ func (s *Server) recordClientEvent(sequenceID, clientID, eventType string, field
 // GetConnectedClients returns a list of all currently connected client IDs
 func (s *Server) GetConnectedClients() []string {
 	var clients []string
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, "mcp_server_get_connected_clients", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			clients = make([]string, 0, len(s.clients))
-			for id := range s.clients {
-				clients = append(clients, id)
-			}
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientsMu, "mcp_server_get_connected_clients", func() {
+		clients = make([]string, 0, len(s.clients))
+		for id := range s.clients {
+			clients = append(clients, id)
+		}
+	})
 	return clients
 }
 
 // SendNotificationToClient sends a notification event directly to a specific connected client
 func (s *Server) SendNotificationToClient(clientID string, method string, params any) error {
 	var conn *ClientConnection
-	_ = concurrency.RunInRLockWithLogger(
-		&s.clientsMu, "mcp_server_send_notification", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if c, ok := s.clients[clientID]; ok {
-				conn = c
-			}
-			return nil
-		},
-	)
+	runInSystemRLock(&s.clientsMu, "mcp_server_send_notification", func() {
+		if c, ok := s.clients[clientID]; ok {
+			conn = c
+		}
+	})
 
 	if conn == nil {
 		return fmt.Errorf("client %s not connected", clientID)

@@ -2,6 +2,7 @@ package zqkenv
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -57,6 +58,9 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 			continue
 		}
 		pfx := brand.EnvPrefix()
+		if strings.HasPrefix(e, DefaultBrandKey("TEST_BYPASS_AUTH")+"=") || strings.HasPrefix(e, AdminBrandKey("TEST_BYPASS_AUTH")+"=") {
+			continue
+		}
 		if HasDefaultAssignment(e, "SESSION") || HasDefaultAssignment(e, "SESSION_ID") || HasDefaultAssignment(e, "TEST_SESSION") ||
 			(pfx != brand.DefaultEnvPrefix && (strings.HasPrefix(e, pfx+"_SESSION=") || strings.HasPrefix(e, pfx+"_SESSION_ID=") || strings.HasPrefix(e, pfx+"_TEST_SESSION="))) {
 			continue
@@ -67,7 +71,6 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 	out = append(out, AdminAssignment("TEST_ROOT", testRoot))
 	out = append(out, DefaultAssignment("TEST_ALLOW_CAS_FALLTHROUGH", "1"))
 	out = append(out, AdminAssignment("TEST_ALLOW_CAS_FALLTHROUGH", "1"))
-	out = append(out, DefaultAssignment("TEST_BYPASS_AUTH", "1"))
 	unreachableSocket := UnreachableTestSocketPath()
 	out = append(out, DefaultAssignment("PRIVILEGED_WRITER_SOCKET", unreachableSocket))
 	out = append(out, AdminAssignment("PRIVILEGED_WRITER_SOCKET", unreachableSocket))
@@ -159,7 +162,13 @@ func initGoEnv() {
 // ZQK_MCP_ACCOUNT_ID on the server process pollutes in-process CLI. Mark ourselves
 // as parent-zqk so nested ExecuteContext skips the child idle watchdog.
 func ScrubDaemonProcessEnv() {
-	_ = ParentPID().Unset()
-	_ = MCPAccountID().Unset()
-	_ = IsParentZqk().Set("1")
+	if err := ParentPID().Unset(); err != nil {
+		slog.Warn("zqkenv: failed to unset parent pid env", "key", ParentPID().Name(), "err", err)
+	}
+	if err := MCPAccountID().Unset(); err != nil {
+		slog.Warn("zqkenv: failed to unset mcp account id env", "key", MCPAccountID().Name(), "err", err)
+	}
+	if err := IsParentZqk().Set("1"); err != nil {
+		slog.Warn("zqkenv: failed to set parent zqk env", "key", IsParentZqk().Name(), "err", err)
+	}
 }

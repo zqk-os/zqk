@@ -11,6 +11,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -111,32 +112,39 @@ func (c *memgraphConnection) queryRecords(ctx context.Context, query string, par
 	return c.executeBoltQuery(ctx, query, params)
 }
 
+func (c *memgraphConnection) rollbackOpenTransaction() {
+	if !c.HasOpenTransaction() {
+		return
+	}
+	if tx := c.GetOpenTransaction(); tx != nil {
+		if err := tx.Rollback(pkgctx.NewSystemContext()); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+	c.ClearTransaction()
+}
+
 // Reset implements ConnectionWrapper.Reset
 // BaseConnection.Reset() is called automatically, but we can add provider-specific reset logic here
 func (c *memgraphConnection) Reset() {
 	c.BaseConnection.Reset()
 	if c.session != nil {
-		_ = c.session.Close(context.Background())
+		if err := c.session.Close(context.Background()); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		c.session = nil
 	}
 }
 
 // CloseInternal implements ConnectionWrapper.CloseInternal
 func (c *memgraphConnection) CloseInternal() error {
-	// Rollback any open transaction (safety)
-	if c.HasOpenTransaction() {
-		if tx := c.GetOpenTransaction(); tx != nil {
-			//nolint:errcheck // Intentional error ignored
-			// Use system context for transaction rollback during connection cleanup
-			_ = tx.Rollback(pkgctx.NewSystemContext())
-		}
-		c.ClearTransaction()
-	}
+	c.rollbackOpenTransaction()
 
 	// Close session if open
 	if c.session != nil {
-		// Use system context for session close during connection cleanup
-		c.session.Close(pkgctx.NewSystemContext()) //nolint:gosec
+		if err := c.session.Close(pkgctx.NewSystemContext()); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		c.session = nil
 	}
 
@@ -547,102 +555,78 @@ func (c *memgraphConnection) ExecuteQuery(ctx context.Context, query provider.Qu
 	return result, nil
 }
 
+func buildStandardVectorQuery(query *provider.VectorQuery) (string, map[string]any) {
+	labelFilter := buildLabelFilter(query.Filter.Labels)
+	cypherQuery := safeCypher("MATCH (n%s)", labelFilter)
+
+	params := map[string]any{
+		"vector":    query.Vector,
+		"threshold": query.Threshold,
+	}
+	whereClauses := []string{"vector.similarity(n.embedding, $vector) > $threshold"}
+	for key, value := range query.Filter.Properties {
+		paramKey := makeParamKey(key)
+		whereClauses = append(whereClauses, safeCypher(memgraphSetNodePropFmt, key, paramKey))
+		params[paramKey] = value
+	}
+
+	cypherQuery = appendCypherWhere(cypherQuery, whereClauses)
+	cypherQuery += " RETURN n, vector.similarity(n.embedding, $vector) AS similarity"
+	if query.Limit > 0 {
+		cypherQuery += safeCypher(" ORDER BY similarity DESC LIMIT %d", query.Limit)
+	} else {
+		cypherQuery += " ORDER BY similarity DESC"
+	}
+	return cypherQuery, params
+}
+
+func extractRecordRow(record *neo4j.Record) map[string]any {
+	row := make(map[string]any)
+	for i, key := range record.Keys {
+		if i < len(record.Values) {
+			row[key] = record.Values[i]
+		}
+	}
+	return row
+}
+
+func convertVectorRecords(records []*neo4j.Record, extractNodes bool) ([]*provider.Node, []map[string]any) {
+	nodes := []*provider.Node{}
+	rows := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		row := extractRecordRow(record)
+		if extractNodes {
+			if nodeValue, ok := row["n"].(neo4j.Node); ok {
+				nodes = append(nodes, convertNeo4jNode(nodeValue))
+			}
+		}
+		rows = append(rows, row)
+	}
+	return nodes, rows
+}
+
 // ExecuteVectorQuery executes a vector similarity search query
 //
-//nolint:gocyclo,gocritic // Complex query construction; provider interface uses value VectorQuery
+//nolint:gocritic // Provider interface uses value VectorQuery
 func (c *memgraphConnection) ExecuteVectorQuery(ctx context.Context, query provider.VectorQuery) (*provider.QueryResult, error) {
 	if c.boltClient == nil {
 		return nil, errors.New(memgraphErrBoltClientNotInitialized)
 	}
 
-	// MemGraph supports vector similarity search via Cypher extensions
-	// The query should use MemGraph's vector similarity functions
-	// If a custom query is provided, use it; otherwise build a standard one
-
-	cypherQuery := query.Query
-	if cypherQuery == emptyValue {
-		// Build standard vector similarity query
-		// MemGraph uses vector.similarity() function
-		labelFilter := ""
-		if len(query.Filter.Labels) > 0 {
-			labelFilter = ":" + query.Filter.Labels[0]
-			for i := 1; i < len(query.Filter.Labels); i++ {
-				labelFilter += ":" + query.Filter.Labels[i]
-			}
+	var cypherQuery string
+	var params map[string]any
+	isStandard := query.Query == emptyValue
+	if isStandard {
+		cypherQuery, params = buildStandardVectorQuery(&query)
+	} else {
+		cypherQuery = query.Query
+		params = map[string]any{
+			"vector":    query.Vector,
+			"threshold": query.Threshold,
 		}
-
-		cypherQuery = safeCypher("MATCH (n%s)", labelFilter)
-
-		// Add property filters
-		whereClauses := []string{}
-		params := make(map[string]any)
-
-		// Vector similarity condition
-		whereClauses = append(whereClauses, "vector.similarity(n.embedding, $vector) > $threshold")
-		params["vector"] = query.Vector
-		params["threshold"] = query.Threshold
-
-		// Add property filters
 		for key, value := range query.Filter.Properties {
-			paramKey := makeParamKey(key)
-			whereClauses = append(whereClauses, safeCypher(memgraphSetNodePropFmt, key, paramKey))
-			params[paramKey] = value
+			params[key] = value
 		}
-
-		cypherQuery = appendCypherWhere(cypherQuery, whereClauses)
-
-		cypherQuery += " RETURN n, vector.similarity(n.embedding, $vector) AS similarity"
-
-		if query.Limit > 0 {
-			cypherQuery += safeCypher(" ORDER BY similarity DESC LIMIT %d", query.Limit)
-		} else {
-			cypherQuery += " ORDER BY similarity DESC"
-		}
-
-		records, err := c.executeBoltQuery(ctx, cypherQuery, params)
-		if err != nil {
-			return nil, errfmt.Newf("vector query execution failed").Wrap(err)
-		}
-
-		// Convert results
-		nodes := []*provider.Node{}
-		rows := []map[string]any{}
-
-		for _, record := range records {
-			row := make(map[string]any)
-			for i, key := range record.Keys {
-				if i < len(record.Values) {
-					row[key] = record.Values[i]
-					// Extract node if present
-					if key == "n" {
-						if nodeValue, ok := record.Values[i].(neo4j.Node); ok {
-							nodes = append(nodes, convertNeo4jNode(nodeValue))
-						}
-					}
-				}
-			}
-			rows = append(rows, row)
-		}
-
-		return &provider.QueryResult{
-			Nodes: nodes,
-			Rows:  rows,
-			Meta: map[string]any{
-				"query_type": "vector_similarity",
-				"threshold":  query.Threshold,
-			},
-		}, nil
-	}
-
-	// Use custom query if provided
-	params := map[string]any{
-		"vector":    query.Vector,
-		"threshold": query.Threshold,
-	}
-
-	// Merge filter properties into params
-	for key, value := range query.Filter.Properties {
-		params[key] = value
 	}
 
 	records, err := c.executeBoltQuery(ctx, cypherQuery, params)
@@ -650,42 +634,26 @@ func (c *memgraphConnection) ExecuteVectorQuery(ctx context.Context, query provi
 		return nil, errfmt.Newf("vector query execution failed").Wrap(err)
 	}
 
-	// Convert results
-	rows := []map[string]any{}
-	for _, record := range records {
-		row := make(map[string]any)
-		for i, key := range record.Keys {
-			if i < len(record.Values) {
-				row[key] = record.Values[i]
-			}
-		}
-		rows = append(rows, row)
-	}
-
-	return &provider.QueryResult{
+	nodes, rows := convertVectorRecords(records, isStandard)
+	res := &provider.QueryResult{
 		Rows: rows,
 		Meta: map[string]any{
 			"query_type": "vector_similarity",
 			"threshold":  query.Threshold,
 		},
-	}, nil
+	}
+	if isStandard {
+		res.Nodes = nodes
+	}
+	return res, nil
 }
 
-// ExecuteTraversal executes a graph traversal query
-//
-//nolint:gocyclo,gocritic // Traversal query building is branching; interface uses value TraversalQuery
-func (c *memgraphConnection) ExecuteTraversal(ctx context.Context, traversal provider.TraversalQuery) (*provider.QueryResult, error) {
-	if c.boltClient == nil {
-		return nil, errors.New(memgraphErrBoltClientNotInitialized)
-	}
-
-	// Build Cypher query for traversal
-	// Direction mapping
-	var relPattern string
+func buildTraversalQuery(traversal *provider.TraversalQuery) (string, map[string]any) {
 	relType := ""
 	if traversal.Relationship != "" {
 		relType = ":" + traversal.Relationship
 	}
+	var relPattern string
 	switch traversal.Direction {
 	case provider.DirectionOutgoing:
 		relPattern = safeCypher("-[r%s*1..%d]->", relType, traversal.MaxDepth)
@@ -697,24 +665,14 @@ func (c *memgraphConnection) ExecuteTraversal(ctx context.Context, traversal pro
 		relPattern = safeCypher("-[*1..%d]-", traversal.MaxDepth)
 	}
 
-	// Build label filter for start node
-	startLabels := ""
-	if len(traversal.Filter.Labels) > 0 {
-		startLabels = ":" + traversal.Filter.Labels[0]
-		for i := 1; i < len(traversal.Filter.Labels); i++ {
-			startLabels += ":" + traversal.Filter.Labels[i]
-		}
-	}
-
-	// Build query
+	startLabels := buildLabelFilter(traversal.Filter.Labels)
 	query := safeCypher("MATCH path = (start%s {id: $startID})%s(end) RETURN path, start, end, relationships(path) AS rels", startLabels, relPattern)
 	params := map[string]any{
 		"startID": traversal.StartNodeID,
 	}
 
-	// Add property filters if specified
 	if len(traversal.Filter.Properties) > 0 {
-		whereClauses := []string{}
+		whereClauses := make([]string, 0, len(traversal.Filter.Properties))
 		for key, value := range traversal.Filter.Properties {
 			paramKey := makeParamKey(key)
 			whereClauses = append(whereClauses, safeCypher("end.`%s` = $%s", key, paramKey))
@@ -722,59 +680,56 @@ func (c *memgraphConnection) ExecuteTraversal(ctx context.Context, traversal pro
 		}
 		query = appendCypherWhere(query, whereClauses)
 	}
+	return query, params
+}
 
+func extractPathNodesAndEdges(pathValue neo4j.Path) ([]*provider.Node, []*provider.Edge) {
+	nodes := make([]*provider.Node, 0, len(pathValue.Nodes))
+	for _, node := range pathValue.Nodes {
+		nodes = append(nodes, convertNeo4jNode(node))
+	}
+	edges := make([]*provider.Edge, 0, len(pathValue.Relationships))
+	for i, rel := range pathValue.Relationships {
+		var fromID, toID string
+		if i < len(pathValue.Nodes)-1 {
+			fromID = convertNeo4jNode(pathValue.Nodes[i]).ID
+			toID = convertNeo4jNode(pathValue.Nodes[i+1]).ID
+		} else if len(pathValue.Nodes) > 0 {
+			fromID = convertNeo4jNode(pathValue.Nodes[0]).ID
+			toID = convertNeo4jNode(pathValue.Nodes[len(pathValue.Nodes)-1]).ID
+		}
+		edges = append(edges, convertNeo4jRelationship(rel, fromID, toID))
+	}
+	return nodes, edges
+}
+
+// ExecuteTraversal executes a graph traversal query
+//
+//nolint:gocritic // Interface uses value TraversalQuery
+func (c *memgraphConnection) ExecuteTraversal(ctx context.Context, traversal provider.TraversalQuery) (*provider.QueryResult, error) {
+	if c.boltClient == nil {
+		return nil, errors.New(memgraphErrBoltClientNotInitialized)
+	}
+
+	query, params := buildTraversalQuery(&traversal)
 	records, err := c.executeBoltQuery(ctx, query, params)
 	if err != nil {
 		return nil, err
 	}
 
-	// Extract nodes and edges from path results
 	nodes := []*provider.Node{}
 	edges := []*provider.Edge{}
-	rows := []map[string]any{}
+	rows := make([]map[string]any, 0, len(records))
 
 	for _, record := range records {
-		row := make(map[string]any)
-
-		// Extract path (if present)
 		if len(record.Values) > 0 {
 			if pathValue, ok := record.Values[0].(neo4j.Path); ok {
-				// Extract nodes from path
-				for _, node := range pathValue.Nodes {
-					nodes = append(nodes, convertNeo4jNode(node))
-				}
-				// Extract relationships from path
-				// Neo4j Path contains relationships with start/end node element IDs
-				for i, rel := range pathValue.Relationships {
-					var fromID, toID string
-
-					// Get start and end node IDs from the relationship
-					// Relationships in a path are ordered, so we can infer from/to from node positions
-					if i < len(pathValue.Nodes)-1 {
-						fromNode := convertNeo4jNode(pathValue.Nodes[i])
-						toNode := convertNeo4jNode(pathValue.Nodes[i+1])
-						fromID = fromNode.ID
-						toID = toNode.ID
-					} else if len(pathValue.Nodes) > 0 {
-						// Fallback: use first and last nodes
-						fromNode := convertNeo4jNode(pathValue.Nodes[0])
-						toNode := convertNeo4jNode(pathValue.Nodes[len(pathValue.Nodes)-1])
-						fromID = fromNode.ID
-						toID = toNode.ID
-					}
-
-					edges = append(edges, convertNeo4jRelationship(rel, fromID, toID))
-				}
+				pathNodes, pathEdges := extractPathNodesAndEdges(pathValue)
+				nodes = append(nodes, pathNodes...)
+				edges = append(edges, pathEdges...)
 			}
 		}
-
-		// Build row from all record values
-		for i, key := range record.Keys {
-			if i < len(record.Values) {
-				row[key] = record.Values[i]
-			}
-		}
-		rows = append(rows, row)
+		rows = append(rows, extractRecordRow(record))
 	}
 
 	return &provider.QueryResult{
@@ -806,41 +761,276 @@ func (c *memgraphConnection) HealthCheck(ctx context.Context) error {
 //
 // Deprecated: Use ConnectionPool.ReturnConnection() instead
 func (c *memgraphConnection) Close() error {
-	// Rollback any open transaction
-	if c.HasOpenTransaction() {
-		if tx := c.GetOpenTransaction(); tx != nil {
-			//nolint:errcheck // Intentional error ignored
-			// Use system context for transaction rollback during connection cleanup
-			_ = tx.Rollback(pkgctx.NewSystemContext())
-		}
-		c.ClearTransaction()
-	}
+	return c.CloseConnection()
+}
+
+// CloseConnection closes the connection and rolls back any open transaction.
+func (c *memgraphConnection) CloseConnection() error {
+	c.rollbackOpenTransaction()
 	return c.CloseInternal()
 }
 
+func rollbackBatchTx(ctx context.Context, tx provider.GraphTransaction) {
+	if err := tx.Rollback(ctx); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func executeBatchCreateNodeChunk(ctx context.Context, tx provider.GraphTransaction, operations []provider.Operation, start int) (int, bool, error) {
+	if _, ok := operations[start].Data.(provider.Node); !ok {
+		return start, false, nil
+	}
+	chunkEnd := start + 1
+	for chunkEnd < len(operations) && chunkEnd-start < 500 {
+		if operations[chunkEnd].Type != "create_node" {
+			break
+		}
+		if _, nextOk := operations[chunkEnd].Data.(provider.Node); !nextOk {
+			break
+		}
+		chunkEnd++
+	}
+	if chunkEnd-start <= 1 {
+		return start, false, nil
+	}
+
+	labelGroups := make(map[string][]int)
+	for j := start; j < chunkEnd; j++ {
+		currNode := operations[j].Data.(provider.Node)
+		lf := buildLabelFilter(currNode.Labels)
+		labelGroups[lf] = append(labelGroups[lf], j)
+	}
+
+	for lf, indices := range labelGroups {
+		batchData := make([]map[string]any, 0, len(indices))
+		for _, j := range indices {
+			currNode := operations[j].Data.(provider.Node)
+			props := map[string]any{objects.FieldKeyID: currNode.ID}
+			for k, v := range currNode.Properties {
+				props[k] = v
+			}
+			batchData = append(batchData, props)
+		}
+
+		query := safeCypher("UNWIND $batch AS row MERGE (n%s {id: row.id}) SET n = row RETURN n", lf)
+		if _, err := tx.ExecuteQuery(ctx, provider.Query{
+			Language: provider.QueryLanguageCypher,
+			Query:    query,
+			Params:   map[string]any{"batch": batchData},
+		}); err != nil {
+			return chunkEnd, true, err
+		}
+	}
+	return chunkEnd, true, nil
+}
+
+func executeBatchCreateEdgeChunk(ctx context.Context, tx provider.GraphTransaction, operations []provider.Operation, start int) (int, bool, error) {
+	edge, ok := operations[start].Data.(provider.Edge)
+	if !ok {
+		return start, false, nil
+	}
+	edgeType := edge.Type
+	fromLabel := nodeLabelFromID(edge.FromID)
+	toLabel := nodeLabelFromID(edge.ToID)
+	chunkEnd := start + 1
+	for chunkEnd < len(operations) && chunkEnd-start < 500 {
+		if operations[chunkEnd].Type != "create_edge" {
+			break
+		}
+		nextEdge, nextOk := operations[chunkEnd].Data.(provider.Edge)
+		if !nextOk || nextEdge.Type != edgeType || nodeLabelFromID(nextEdge.FromID) != fromLabel || nodeLabelFromID(nextEdge.ToID) != toLabel {
+			break
+		}
+		chunkEnd++
+	}
+	if chunkEnd-start <= 1 {
+		return start, false, nil
+	}
+
+	batchData := make([]map[string]any, 0, chunkEnd-start)
+	for j := start; j < chunkEnd; j++ {
+		currEdge := operations[j].Data.(provider.Edge)
+		batchData = append(batchData, map[string]any{
+			memgraphParamFromID: currEdge.FromID,
+			memgraphParamToID:   currEdge.ToID,
+			memgraphParamProps:  currEdge.Properties,
+		})
+	}
+
+	query := safeCypher("UNWIND $batch AS row MATCH (a%s {id: row.fromID}), (b%s {id: row.toID}) MERGE (a)-[r:%s]->(b) SET r = row.props RETURN r", fromLabel, toLabel, edgeType)
+	_, err := tx.ExecuteQuery(ctx, provider.Query{
+		Language: provider.QueryLanguageCypher,
+		Query:    query,
+		Params:   map[string]any{"batch": batchData},
+	})
+	return chunkEnd, true, err
+}
+
+func executeBatchUpdateNodeChunk(ctx context.Context, tx provider.GraphTransaction, operations []provider.Operation, start int) (int, bool, error) {
+	if _, ok := operations[start].Data.(map[string]any); !ok {
+		return start, false, nil
+	}
+	chunkEnd := start + 1
+	for chunkEnd < len(operations) && chunkEnd-start < 500 {
+		if operations[chunkEnd].Type != "update_node" {
+			break
+		}
+		if _, nextOk := operations[chunkEnd].Data.(map[string]any); !nextOk {
+			break
+		}
+		chunkEnd++
+	}
+	if chunkEnd-start <= 1 {
+		return start, false, nil
+	}
+
+	labelGroups := make(map[string][]int)
+	for j := start; j < chunkEnd; j++ {
+		curr := operations[j].Data.(map[string]any)
+		currID, _ := curr[objects.FieldKeyID].(string)
+		lf := nodeLabelFromID(currID)
+		labelGroups[lf] = append(labelGroups[lf], j)
+	}
+
+	for lf, indices := range labelGroups {
+		batchData := make([]map[string]any, 0, len(indices))
+		for _, j := range indices {
+			curr := operations[j].Data.(map[string]any)
+			currID, _ := curr[objects.FieldKeyID].(string)
+			props, _ := curr["properties"].(map[string]any)
+			if props == nil {
+				props = map[string]any{}
+			}
+			rowProps := maps.Clone(props)
+			rowProps[objects.FieldKeyID] = currID
+			batchData = append(batchData, map[string]any{
+				objects.FieldKeyID: currID,
+				"props":            rowProps,
+			})
+		}
+
+		query := safeCypher("UNWIND $batch AS row MATCH (n%s {id: row.id}) SET n = row.props RETURN n", lf)
+		if _, err := tx.ExecuteQuery(ctx, provider.Query{
+			Language: provider.QueryLanguageCypher,
+			Query:    query,
+			Params:   map[string]any{"batch": batchData},
+		}); err != nil {
+			return chunkEnd, true, err
+		}
+	}
+	return chunkEnd, true, nil
+}
+
+func executeBatchSingleOp(ctx context.Context, tx provider.GraphTransaction, op provider.Operation) (any, error) {
+	switch op.Type {
+	case "create_node":
+		node, ok := op.Data.(provider.Node)
+		if !ok {
+			return nil, errfmt.Errorf("invalid node data for create_node operation")
+		}
+		return node, tx.CreateNode(ctx, node)
+
+	case "update_node":
+		updateData, ok := op.Data.(map[string]any)
+		if !ok {
+			return nil, errfmt.Errorf("invalid update data for update_node operation")
+		}
+		id, _ := updateData[objects.FieldKeyID].(string)
+		updates := provider.NodeUpdates{}
+		if props, ok := updateData["properties"].(map[string]any); ok {
+			updates.Properties = props
+		}
+		if labels, ok := updateData["add_labels"].([]string); ok {
+			updates.AddLabels = labels
+		}
+		return updateData, tx.UpdateNode(ctx, id, updates)
+
+	case "delete_node":
+		deleteData, ok := op.Data.(map[string]any)
+		if !ok {
+			return nil, errfmt.Errorf("invalid delete data for delete_node operation")
+		}
+		id, _ := deleteData[objects.FieldKeyID].(string)
+		labels := []string{}
+		if labelsData, ok := deleteData["labels"].([]string); ok {
+			labels = labelsData
+		}
+		return deleteData, tx.DeleteNode(ctx, id, labels)
+
+	case "create_edge":
+		edge, ok := op.Data.(provider.Edge)
+		if !ok {
+			return nil, errfmt.Errorf("invalid edge data for create_edge operation")
+		}
+		return edge, tx.CreateEdge(ctx, edge)
+
+	case "update_edge":
+		updateData, ok := op.Data.(map[string]any)
+		if !ok {
+			return nil, errfmt.Errorf("invalid update data for update_edge operation")
+		}
+		fromID, _ := updateData["from_id"].(string)
+		toID, _ := updateData["to_id"].(string)
+		edgeType, _ := updateData[objects.FieldKeyType].(string)
+		updates := provider.EdgeUpdates{}
+		if props, ok := updateData["properties"].(map[string]any); ok {
+			updates.Properties = props
+		}
+		return updateData, tx.UpdateEdge(ctx, fromID, toID, edgeType, updates)
+
+	case "delete_edge":
+		deleteData, ok := op.Data.(map[string]any)
+		if !ok {
+			return nil, errfmt.Errorf("invalid delete data for delete_edge operation")
+		}
+		fromID, _ := deleteData["from_id"].(string)
+		toID, _ := deleteData["to_id"].(string)
+		edgeType, _ := deleteData[objects.FieldKeyType].(string)
+		return deleteData, tx.DeleteEdge(ctx, fromID, toID, edgeType)
+
+	case "execute_query":
+		queryData, ok := op.Data.(provider.Query)
+		if !ok {
+			return nil, errfmt.Errorf("invalid query data for execute_query operation")
+		}
+		return tx.ExecuteQuery(ctx, queryData)
+
+	default:
+		return nil, errfmt.Errorf("unknown operation type: %s", op.Type)
+	}
+}
+
+func tryExecuteBatchChunk(ctx context.Context, tx provider.GraphTransaction, operations []provider.Operation, idx int) (int, bool, error) {
+	switch operations[idx].Type {
+	case "create_node":
+		return executeBatchCreateNodeChunk(ctx, tx, operations, idx)
+	case "create_edge":
+		return executeBatchCreateEdgeChunk(ctx, tx, operations, idx)
+	case "update_node":
+		return executeBatchUpdateNodeChunk(ctx, tx, operations, idx)
+	default:
+		return idx, false, nil
+	}
+}
+
 // ExecuteBatch executes a batch of operations
-//
-//nolint:gocyclo // Batch execution covers multiple operation types; acceptable complexity
 func (c *memgraphConnection) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {
 	if c.boltClient == nil {
 		return nil, errfmt.Errorf("bolt client not initialized")
 	}
 
+	result := &provider.BatchResult{
+		Errors:  []error{},
+		Results: []any{},
+	}
 	if len(operations) == 0 {
-		return &provider.BatchResult{
-			SuccessCount: 0,
-			FailureCount: 0,
-			Errors:       []error{},
-			Results:      []any{},
-		}, nil
+		return result, nil
 	}
 
-	// Check if we're in a transaction - if not, start one for batch operations
 	var tx provider.GraphTransaction
 	var startedTx bool
-	var err error
-
 	if !c.HasOpenTransaction() {
+		var err error
 		tx, err = c.BeginTransaction(ctx)
 		if err != nil {
 			return nil, errfmt.Newf("failed to begin transaction for batch").Wrap(err)
@@ -853,334 +1043,43 @@ func (c *memgraphConnection) ExecuteBatch(ctx context.Context, operations []prov
 	startTime := time.Now()
 	chunkCount := 0
 	fallbackSingleCount := 0
-
-	result := &provider.BatchResult{
-		SuccessCount: 0,
-		FailureCount: 0,
-		Errors:       []error{},
-		Results:      []any{},
-	}
-
 	collector := provider.GetGlobalGraphProviderMetricsCollector()
-
 	defer func() {
 		var finalErr error
-		if result != nil && len(result.Errors) > 0 {
+		if len(result.Errors) > 0 {
 			finalErr = result.Errors[0]
 		}
 		collector.RecordBatch(len(operations), time.Since(startTime), chunkCount, fallbackSingleCount > 0, finalErr)
 	}()
 
-	// Execute each operation in the batch
 	for i := 0; i < len(operations); {
-		op := operations[i]
-		var opErr error
-		var opResult any
-
-		// Try to chunk create_node operations
-		if op.Type == "create_node" {
-			if _, ok := op.Data.(provider.Node); ok {
-				chunkEnd := i + 1
-				for chunkEnd < len(operations) && chunkEnd-i < 500 {
-					if operations[chunkEnd].Type != "create_node" {
-						break
-					}
-					if _, nextOk := operations[chunkEnd].Data.(provider.Node); !nextOk {
-						break
-					}
-					chunkEnd++
+		chunkEnd, chunked, chunkErr := tryExecuteBatchChunk(ctx, tx, operations, i)
+		if chunked {
+			chunkCount++
+			if chunkErr != nil {
+				result.FailureCount++
+				result.Errors = append(result.Errors, errfmt.Errorf("batch %s operation failed at index %d: %w", operations[i].Type, i, chunkErr))
+				if startedTx && tx != nil {
+					rollbackBatchTx(ctx, tx)
+					return result, errfmt.Errorf("batch operation failed at index %d: %w", i, chunkErr)
 				}
-
-				if chunkEnd-i > 1 { // Batch them!
-					chunkCount++
-
-					// Group by labelFilter to execute one UNWIND per unique label combination
-					labelGroups := make(map[string][]int) // labelFilter -> indices
-					for j := i; j < chunkEnd; j++ {
-						currNode := operations[j].Data.(provider.Node)
-						lf := buildLabelFilter(currNode.Labels)
-						labelGroups[lf] = append(labelGroups[lf], j)
-					}
-
-					batchSuccess := true
-					for lf, indices := range labelGroups {
-						batchData := make([]map[string]any, 0, len(indices))
-						for _, j := range indices {
-							currNode := operations[j].Data.(provider.Node)
-							props := map[string]any{
-								objects.FieldKeyID: currNode.ID,
-							}
-							for k, v := range currNode.Properties {
-								props[k] = v
-							}
-							batchData = append(batchData, props)
-						}
-
-						query := safeCypher("UNWIND $batch AS row MERGE (n%s {id: row.id}) SET n = row RETURN n", lf)
-						_, opErr = tx.ExecuteQuery(ctx, provider.Query{
-							Language: provider.QueryLanguageCypher,
-							Query:    query,
-							Params: map[string]any{
-								"batch": batchData,
-							},
-						})
-
-						if opErr != nil {
-							batchSuccess = false
-							break
-						}
-					}
-
-					if !batchSuccess {
-						result.FailureCount++
-						result.Errors = append(result.Errors, errfmt.Errorf("batch create_node operation failed at index %d: %w", i, opErr))
-						if startedTx && tx != nil {
-							//nolint:errcheck // Intentional error ignored
-							_ = tx.Rollback(ctx)
-							return result, errfmt.Errorf("batch operation failed at index %d: %w", i, opErr)
-						}
-						break
-					} else {
-						result.SuccessCount += (chunkEnd - i)
-						for j := i; j < chunkEnd; j++ {
-							result.Results = append(result.Results, operations[j].Data)
-						}
-					}
-					i = chunkEnd
-					continue
-				}
+				break
 			}
-		}
-
-		// Try to chunk create_edge operations
-		if op.Type == "create_edge" {
-			if edge, ok := op.Data.(provider.Edge); ok {
-				edgeType := edge.Type
-				fromLabel := nodeLabelFromID(edge.FromID)
-				toLabel := nodeLabelFromID(edge.ToID)
-				chunkEnd := i + 1
-				for chunkEnd < len(operations) && chunkEnd-i < 500 {
-					if operations[chunkEnd].Type != "create_edge" {
-						break
-					}
-					nextEdge, nextOk := operations[chunkEnd].Data.(provider.Edge)
-					if !nextOk || nextEdge.Type != edgeType || nodeLabelFromID(nextEdge.FromID) != fromLabel || nodeLabelFromID(nextEdge.ToID) != toLabel {
-						break
-					}
-					chunkEnd++
-				}
-
-				if chunkEnd-i > 1 {
-					chunkCount++
-					batchData := make([]map[string]any, 0, chunkEnd-i)
-					for j := i; j < chunkEnd; j++ {
-						currEdge := operations[j].Data.(provider.Edge)
-						row := map[string]any{
-							memgraphParamFromID: currEdge.FromID,
-							memgraphParamToID:   currEdge.ToID,
-							memgraphParamProps:  currEdge.Properties,
-						}
-						batchData = append(batchData, row)
-					}
-
-					query := safeCypher("UNWIND $batch AS row MATCH (a%s {id: row.fromID}), (b%s {id: row.toID}) MERGE (a)-[r:%s]->(b) SET r = row.props RETURN r", fromLabel, toLabel, edgeType)
-					_, opErr = tx.ExecuteQuery(ctx, provider.Query{
-						Language: provider.QueryLanguageCypher,
-						Query:    query,
-						Params: map[string]any{
-							"batch": batchData,
-						},
-					})
-
-					if opErr != nil {
-						result.FailureCount++
-						result.Errors = append(result.Errors, errfmt.Errorf("batch create_edge operation failed at index %d: %w", i, opErr))
-						if startedTx && tx != nil {
-							//nolint:errcheck // Intentional error ignored
-							_ = tx.Rollback(ctx)
-							return result, errfmt.Errorf("batch operation failed at index %d: %w", i, opErr)
-						}
-						break
-					} else {
-						result.SuccessCount += (chunkEnd - i)
-						for j := i; j < chunkEnd; j++ {
-							result.Results = append(result.Results, operations[j].Data)
-						}
-					}
-					i = chunkEnd
-					continue
-				}
+			result.SuccessCount += chunkEnd - i
+			for j := i; j < chunkEnd; j++ {
+				result.Results = append(result.Results, operations[j].Data)
 			}
-		}
-
-		// Chunk update_node operations into UNWIND SET grouped by label filter.
-		if op.Type == "update_node" {
-			if _, ok := op.Data.(map[string]any); ok {
-				chunkEnd := i + 1
-				for chunkEnd < len(operations) && chunkEnd-i < 500 {
-					if operations[chunkEnd].Type != "update_node" {
-						break
-					}
-					if _, nextOk := operations[chunkEnd].Data.(map[string]any); !nextOk {
-						break
-					}
-					chunkEnd++
-				}
-				if chunkEnd-i > 1 {
-					chunkCount++
-
-					labelGroups := make(map[string][]int) // labelFilter -> indices
-					for j := i; j < chunkEnd; j++ {
-						curr := operations[j].Data.(map[string]any)
-						currID, _ := curr[objects.FieldKeyID].(string)
-						lf := nodeLabelFromID(currID)
-						labelGroups[lf] = append(labelGroups[lf], j)
-					}
-
-					batchSuccess := true
-					for lf, indices := range labelGroups {
-						batchData := make([]map[string]any, 0, len(indices))
-						for _, j := range indices {
-							curr := operations[j].Data.(map[string]any)
-							currID, _ := curr[objects.FieldKeyID].(string)
-							props, _ := curr["properties"].(map[string]any)
-							if props == nil {
-								props = map[string]any{}
-							}
-							rowProps := maps.Clone(props)
-							rowProps[objects.FieldKeyID] = currID
-							batchData = append(batchData, map[string]any{
-								objects.FieldKeyID: currID,
-								"props":            rowProps,
-							})
-						}
-
-						query := safeCypher("UNWIND $batch AS row MATCH (n%s {id: row.id}) SET n = row.props RETURN n", lf)
-						_, opErr = tx.ExecuteQuery(ctx, provider.Query{
-							Language: provider.QueryLanguageCypher,
-							Query:    query,
-							Params:   map[string]any{"batch": batchData},
-						})
-
-						if opErr != nil {
-							batchSuccess = false
-							break
-						}
-					}
-
-					if !batchSuccess {
-						result.FailureCount++
-						result.Errors = append(result.Errors, errfmt.Errorf("batch update_node operation failed at index %d: %w", i, opErr))
-						if startedTx && tx != nil {
-							//nolint:errcheck // Intentional error ignored
-							_ = tx.Rollback(ctx)
-							return result, errfmt.Errorf("batch operation failed at index %d: %w", i, opErr)
-						}
-						break
-					}
-					result.SuccessCount += chunkEnd - i
-					for j := i; j < chunkEnd; j++ {
-						result.Results = append(result.Results, operations[j].Data)
-					}
-					i = chunkEnd
-					continue
-				}
-			}
+			i = chunkEnd
+			continue
 		}
 
 		fallbackSingleCount++
-		switch op.Type {
-		case "create_node":
-			if node, ok := op.Data.(provider.Node); ok {
-				opErr = tx.CreateNode(ctx, node)
-				opResult = node
-			} else {
-				opErr = errfmt.Errorf("invalid node data for create_node operation")
-			}
-
-		case "update_node":
-			if updateData, ok := op.Data.(map[string]any); ok {
-				id, _ := updateData[objects.FieldKeyID].(string)
-				updates := provider.NodeUpdates{}
-				if props, ok := updateData["properties"].(map[string]any); ok {
-					updates.Properties = props
-				}
-				if labels, ok := updateData["add_labels"].([]string); ok {
-					updates.AddLabels = labels
-				}
-				opErr = tx.UpdateNode(ctx, id, updates)
-				opResult = updateData
-			} else {
-				opErr = errfmt.Errorf("invalid update data for update_node operation")
-			}
-
-		case "delete_node":
-			if deleteData, ok := op.Data.(map[string]any); ok {
-				id, _ := deleteData[objects.FieldKeyID].(string)
-				labels := []string{}
-				if labelsData, ok := deleteData["labels"].([]string); ok {
-					labels = labelsData
-				}
-				opErr = tx.DeleteNode(ctx, id, labels)
-				opResult = deleteData
-			} else {
-				opErr = errfmt.Errorf("invalid delete data for delete_node operation")
-			}
-
-		case "create_edge":
-			if edge, ok := op.Data.(provider.Edge); ok {
-				opErr = tx.CreateEdge(ctx, edge)
-				opResult = edge
-			} else {
-				opErr = errfmt.Errorf("invalid edge data for create_edge operation")
-			}
-
-		case "update_edge":
-			if updateData, ok := op.Data.(map[string]any); ok {
-				fromID, _ := updateData["from_id"].(string)
-				toID, _ := updateData["to_id"].(string)
-				edgeType, _ := updateData[objects.FieldKeyType].(string)
-				updates := provider.EdgeUpdates{}
-				if props, ok := updateData["properties"].(map[string]any); ok {
-					updates.Properties = props
-				}
-				opErr = tx.UpdateEdge(ctx, fromID, toID, edgeType, updates)
-				opResult = updateData
-			} else {
-				opErr = errfmt.Errorf("invalid update data for update_edge operation")
-			}
-
-		case "delete_edge":
-			if deleteData, ok := op.Data.(map[string]any); ok {
-				fromID, _ := deleteData["from_id"].(string)
-				toID, _ := deleteData["to_id"].(string)
-				edgeType, _ := deleteData[objects.FieldKeyType].(string)
-				opErr = tx.DeleteEdge(ctx, fromID, toID, edgeType)
-				opResult = deleteData
-			} else {
-				opErr = errfmt.Errorf("invalid delete data for delete_edge operation")
-			}
-
-		case "execute_query":
-			if queryData, ok := op.Data.(provider.Query); ok {
-				var queryResult *provider.QueryResult
-				queryResult, opErr = tx.ExecuteQuery(ctx, queryData)
-				opResult = queryResult
-			} else {
-				opErr = errfmt.Errorf("invalid query data for execute_query operation")
-			}
-
-		default:
-			opErr = errfmt.Errorf("unknown operation type: %s", op.Type)
-		}
-
+		opResult, opErr := executeBatchSingleOp(ctx, tx, operations[i])
 		if opErr != nil {
 			result.FailureCount++
-			result.Errors = append(result.Errors, errfmt.Errorf("operation %d (%s) failed: %w", i, op.Type, opErr))
-			// If we started the transaction, rollback on first error
+			result.Errors = append(result.Errors, errfmt.Errorf("operation %d (%s) failed: %w", i, operations[i].Type, opErr))
 			if startedTx && tx != nil {
-				//nolint:errcheck // Intentional error ignored
-				_ = tx.Rollback(ctx)
+				rollbackBatchTx(ctx, tx)
 				return result, errfmt.Errorf("batch operation failed at index %d: %w", i, opErr)
 			}
 		} else {
@@ -1190,11 +1089,9 @@ func (c *memgraphConnection) ExecuteBatch(ctx context.Context, operations []prov
 		i++
 	}
 
-	// Commit transaction if we started it
 	if startedTx && tx != nil {
-		if err = tx.Commit(ctx); err != nil {
-			//nolint:errcheck // Intentional error ignored
-			_ = tx.Rollback(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			rollbackBatchTx(ctx, tx)
 			return result, errfmt.Newf("failed to commit batch transaction").Wrap(err)
 		}
 	}

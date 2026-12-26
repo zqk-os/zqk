@@ -202,23 +202,39 @@ func (s *Server) handleObserverRegisterTool(ctx context.Context, args map[string
 }
 
 func (s *Server) handleObserverRequestGuidanceTool(ctx context.Context, args map[string]any) (any, error) {
+	agentID, _, err := requireAuthenticatedFeedCaller(ctx, s, "")
+	if err != nil {
+		return nil, err
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
 	root := s.fileSandboxRoot()
 	if s.initCtx != nil && s.initCtx.ProjectRoot != "" {
 		root = s.initCtx.ProjectRoot
 	}
-	return HandleObserverRequestGuidance(ctx, root, args)
+	return handleObserverRequestGuidanceForAgent(ctx, root, agentID, args)
 }
 
 // HandleObserverRequestGuidance queries the Observer Coach and logs the signal to the agent feed.
+// Requires an authenticated SecurityContext on ctx (fail closed before emitting any feed event).
 func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args map[string]any) (any, error) {
-	query, _ := args["query"].(string)
+	agentID, _, err := requireAuthenticatedFeedCaller(ctx, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	return handleObserverRequestGuidanceForAgent(ctx, projectRoot, agentID, args)
+}
+
+func handleObserverRequestGuidanceForAgent(ctx context.Context, projectRoot, agentID string, args map[string]any) (any, error) {
+	_ = ctx
+	query := objects.GetString(args, "query")
 	if strings.TrimSpace(query) == "" {
-		if q, ok := args["issue"].(string); ok {
-			query = q
-		} else if q, ok := args["message"].(string); ok {
-			query = q
-		} else if q, ok := args["question"].(string); ok {
-			query = q
+		for _, key := range []string{"issue", "message", "question"} {
+			if q := objects.GetString(args, key); q != "" {
+				query = q
+				break
+			}
 		}
 	}
 	if err := strutil.ErrorOnBlank(query, "query is required: describe what guidance, clarification, or obstacle you need help with"); err != nil {
@@ -233,21 +249,23 @@ func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args
 
 	// 1. Emit assistance signal onto agent_feed for collaboration traceability
 	if projectRoot != "" {
-		_, _ = agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		if _, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 			ProjectRoot:      projectRoot,
 			Message:          fmt.Sprintf("ASSISTANCE_REQUEST (task %s): %s | Context: %s", taskID, query, contextDetails),
-			AgentID:          "swarm_agent",
+			AgentID:          agentID,
 			ToAgentID:        "observer_coach",
 			Sender:           "agent_assistance_signal",
 			EventType:        agentfeed.FeedEventTypeSteering,
 			SkipEnabledCheck: true,
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	// 2. Synthesize actionable guidance from Observer Coach
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("### Observer Coach Guidance (Task: %s)\n", taskID))
-	sb.WriteString(fmt.Sprintf("**Query:** %s\n\n", query))
+	fmt.Fprintf(&sb, "### Observer Coach Guidance (Task: %s)\n", taskID)
+	fmt.Fprintf(&sb, "**Query:** %s\n\n", query)
 
 	lowerQ := strings.ToLower(query + " " + contextDetails)
 	if strings.Contains(lowerQ, "where") || strings.Contains(lowerQ, "find") || strings.Contains(lowerQ, "deliverable") || strings.Contains(lowerQ, "artifact") || strings.Contains(lowerQ, "eval") {
@@ -274,7 +292,7 @@ func HandleObserverRequestGuidance(ctx context.Context, projectRoot string, args
 		if len(tips) > 0 {
 			sb.WriteString("#### Ambient System Insights:\n")
 			for _, tip := range tips {
-				sb.WriteString(fmt.Sprintf("- %s\n", tip))
+				fmt.Fprintf(&sb, "- %s\n", tip)
 			}
 			sb.WriteString("\n")
 		}

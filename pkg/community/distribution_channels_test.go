@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -17,20 +16,9 @@ func TestDistributionChannels_FunctionalAcceptance(t *testing.T) {
 		t.Skip("skipping multi-platform package test in short mode")
 	}
 
-	root := paths.ResolveProjectRoot(".")
-	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
-	if !fileutil.Exists(pkgScript) {
-		t.Fatalf("package-community.sh not found at %s", pkgScript)
-	}
-
+	root := communityCheckoutRoot(t)
 	distDir := t.TempDir()
-	cmd := execwrap.Command("bash", pkgScript, "v0.1.0-test", "--dry")
-	cmd.Dir = root
-	cmd.Env = append(cmd.Environ(), "ZQK_DIST_DIR="+distDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("package-community.sh --dry failed: %v\nOutput:\n%s", err, string(out))
-	}
+	runPackageCommunityDry(t, root, "v0.1.0-test", distDir)
 
 	// 1. Verify all 4 platform tarballs exist
 	for _, p := range SupportedPlatforms {
@@ -138,7 +126,7 @@ func TestDistributionChannels_BoundaryAndErrorHandling(t *testing.T) {
 // TestDistributionChannels_IntegrationAndConformance verifies Homebrew formula syntax,
 // repo-level formula integrity, and release asset contract conformance (CRIT-1789615270860119000-d8fa7d23).
 func TestDistributionChannels_IntegrationAndConformance(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// Verify repo-level Formula/zqk.rb exists and has valid class definition
 	repoFormula := filepath.Join(root, "Formula", "zqk.rb")

@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/adapters/sync"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/swarm"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // mockCompletionGate verifies CompletionGate interface adherence.
@@ -186,10 +187,10 @@ func TestResolve_DeliveryMechanicsAndChannels(t *testing.T) {
 	tmp := t.TempDir()
 	convDir := filepath.Join(tmp, "brain", "my-conv")
 	transcriptPath := filepath.Join(convDir, ".system_generated", "logs", "transcript.jsonl")
-	if err := os.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
+	if err := fileutil.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(transcriptPath, []byte("{}"), 0o600); err != nil {
+	if err := fileutil.WriteFile(transcriptPath, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -238,7 +239,7 @@ func TestProviderSpecificAdapters_Compliance(t *testing.T) {
 	if !geminiAdapter.IsPublicCloud("https://generativelanguage.googleapis.com") {
 		t.Error("gemini should be public cloud")
 	}
-	_ = geminiAdapter.Detect(&llm.Config{})
+	t.Logf("gemini detect=%v", geminiAdapter.Detect(&llm.Config{}))
 	var filledGemini llm.Config
 	geminiAdapter.FillDefaults(&filledGemini)
 	if filledGemini.Provider != "gemini" {
@@ -270,7 +271,7 @@ func TestProviderSpecificAdapters_Compliance(t *testing.T) {
 	if !openaiAdapter.IsPublicCloud("https://api.openai.com/v1") {
 		t.Error("openai should be public cloud")
 	}
-	_ = openaiAdapter.Detect(&llm.Config{})
+	t.Logf("openai detect=%v", openaiAdapter.Detect(&llm.Config{}))
 	var filledOpenAI llm.Config
 	openaiAdapter.FillDefaults(&filledOpenAI)
 	if filledOpenAI.Provider != "openai" {
@@ -285,7 +286,7 @@ func TestProviderSpecificAdapters_Compliance(t *testing.T) {
 	if !ollamaAdapter.Match("ollama", "") {
 		t.Error("ollama adapter should match provider=ollama")
 	}
-	_ = ollamaAdapter.Detect(&llm.Config{})
+	t.Logf("ollama detect=%v", ollamaAdapter.Detect(&llm.Config{}))
 	var filledOllama llm.Config
 	ollamaAdapter.FillDefaults(&filledOllama)
 	if filledOllama.Provider != "ollama" {
@@ -322,10 +323,16 @@ func TestStreamingAndNegativeBoundaries(t *testing.T) {
 
 	tmp := t.TempDir()
 	goMod := filepath.Join(tmp, "go.mod")
-	_ = os.WriteFile(goMod, []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600)
+	if err := fileutil.WriteFile(goMod, []byte("module example.com/testmod\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatalf("write go.mod failed: %v", err)
+	}
 	mainGo := filepath.Join(tmp, "cmd", "zqk", "main.go")
-	_ = os.MkdirAll(filepath.Dir(mainGo), 0o755)
-	_ = os.WriteFile(mainGo, []byte("package main\nfunc main() {}\n"), 0o600)
+	if err := fileutil.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
+		t.Fatalf("mkdir cmd/zqk failed: %v", err)
+	}
+	if err := fileutil.WriteFile(mainGo, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatalf("write main.go failed: %v", err)
+	}
 
 	build := &golang.WorktreeBuildCheck{}
 	err := build.Verify(ctx, tmp)

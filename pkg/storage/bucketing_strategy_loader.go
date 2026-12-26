@@ -106,26 +106,7 @@ func (l *BucketStrategyLoader) doInitialize(ctx context.Context) error {
 	kindIndexUpdates := make(map[string][]string)
 
 	for _, strategy := range strategies {
-		validationErrors := validation.ValidateBucketingStrategy(strategy)
-		if len(validationErrors) > 0 {
-			strategyID, ok := strategy[objects.FieldKeyID].(string)
-			if !ok {
-				strategyID = DefaultUnknownID
-			}
-			// Log first few error messages so users can fix the strategy (e.g. add strategy_type, field, format)
-			detailMsgs := make([]string, 0, len(validationErrors))
-			for i, e := range validationErrors {
-				if i >= 3 {
-					detailMsgs = append(detailMsgs, fmt.Sprintf(FmtAndMore, len(validationErrors)-3))
-					break
-				}
-				detailMsgs = append(detailMsgs, e.Field+": "+e.Message)
-			}
-			StorageLog(logger).Warn(LogEventStorageBucketingLoaderValidationFailedSkip).
-				String("strategy_id", strategyID).
-				Int("error_count", len(validationErrors)).
-				String("details", fmt.Sprintf("%v", detailMsgs)).
-				Log()
+		if !l.validateStrategyForLoader(logger, strategy) {
 			continue
 		}
 
@@ -136,55 +117,7 @@ func (l *BucketStrategyLoader) doInitialize(ctx context.Context) error {
 		}
 
 		cacheUpdates[strategyID] = strategy
-
-		appliesTo, ok := strategy[objects.FieldKeyAppliesTo].([]any)
-		if ok {
-			enabled, ok := strategy[objects.FieldKeyEnabled].(bool)
-			if ok && enabled {
-				specLoader := objects.GetGlobalSpecLoader()
-				strategyType, ok := strategy[objects.FieldKeyStrategyType].(string)
-				if !ok {
-					strategyType = ""
-				}
-				field, ok := strategy[objects.FieldKeyField].(string)
-				if !ok {
-					field = ""
-				}
-				hasConflicts := false
-
-				for _, kindVal := range appliesTo {
-					kind, ok := kindVal.(string)
-					if !ok {
-						continue
-					}
-					schemaVersion := l.getSchemaVersionForKind(ctx, specLoader, kind)
-					key := fmt.Sprintf("%s:%s:%s:%s", kind, schemaVersion, strategyType, field)
-
-					if existingStrategyID, exists := kindVersionIndex[key]; exists {
-						StorageLog(logger).Warn(LogEventStorageBucketingLoaderConflictSkipDuplicate).
-							String("strategy_id", strategyID).
-							Kind(kind).
-							String(FieldKeySchemaVersion, schemaVersion).
-							String("strategy_type", strategyType).
-							String("field", field).
-							String(FieldKeyExistingStrategyID, existingStrategyID).
-							String("conflict_key", key).
-							Log()
-						hasConflicts = true
-						continue
-					}
-
-					kindVersionIndex[key] = strategyID
-					kindIndexUpdates[kind] = append(kindIndexUpdates[kind], strategyID)
-				}
-
-				if hasConflicts {
-					StorageLog(logger).Warn(LogEventStorageBucketingLoaderPartialIndexConflict).
-						String("strategy_id", strategyID).
-						Log()
-				}
-			}
-		}
+		l.indexEnabledStrategy(ctx, logger, strategyID, strategy, kindVersionIndex, kindIndexUpdates)
 	}
 
 	return concurrency.RunInLockWithLogger(
@@ -204,6 +137,82 @@ func (l *BucketStrategyLoader) doInitialize(ctx context.Context) error {
 			return nil
 		},
 	)
+}
+
+func (l *BucketStrategyLoader) validateStrategyForLoader(logger logging.Logger, strategy map[string]any) bool {
+	validationErrors := validation.ValidateBucketingStrategy(strategy)
+	if len(validationErrors) == 0 {
+		return true
+	}
+	strategyID, ok := strategy[objects.FieldKeyID].(string)
+	if !ok {
+		strategyID = DefaultUnknownID
+	}
+	detailMsgs := make([]string, 0, len(validationErrors))
+	for i, e := range validationErrors {
+		if i >= 3 {
+			detailMsgs = append(detailMsgs, fmt.Sprintf(FmtAndMore, len(validationErrors)-3))
+			break
+		}
+		detailMsgs = append(detailMsgs, e.Field+": "+e.Message)
+	}
+	StorageLog(logger).Warn(LogEventStorageBucketingLoaderValidationFailedSkip).
+		String("strategy_id", strategyID).
+		Int("error_count", len(validationErrors)).
+		String("details", fmt.Sprintf("%v", detailMsgs)).
+		Log()
+	return false
+}
+
+func (l *BucketStrategyLoader) indexEnabledStrategy(
+	ctx context.Context,
+	logger logging.Logger,
+	strategyID string,
+	strategy map[string]any,
+	kindVersionIndex map[string]string,
+	kindIndexUpdates map[string][]string,
+) {
+	appliesTo, ok := strategy[objects.FieldKeyAppliesTo].([]any)
+	if !ok {
+		return
+	}
+	enabled, ok := strategy[objects.FieldKeyEnabled].(bool)
+	if !ok || !enabled {
+		return
+	}
+	specLoader := objects.GetGlobalSpecLoader()
+	strategyType, _ := strategy[objects.FieldKeyStrategyType].(string)
+	field, _ := strategy[objects.FieldKeyField].(string)
+	hasConflicts := false
+
+	for _, kindVal := range appliesTo {
+		kind, ok := kindVal.(string)
+		if !ok {
+			continue
+		}
+		schemaVersion := l.getSchemaVersionForKind(ctx, specLoader, kind)
+		key := fmt.Sprintf("%s:%s:%s:%s", kind, schemaVersion, strategyType, field)
+		if existingStrategyID, exists := kindVersionIndex[key]; exists {
+			StorageLog(logger).Warn(LogEventStorageBucketingLoaderConflictSkipDuplicate).
+				String("strategy_id", strategyID).
+				Kind(kind).
+				String(FieldKeySchemaVersion, schemaVersion).
+				String("strategy_type", strategyType).
+				String("field", field).
+				String(FieldKeyExistingStrategyID, existingStrategyID).
+				String("conflict_key", key).
+				Log()
+			hasConflicts = true
+			continue
+		}
+		kindVersionIndex[key] = strategyID
+		kindIndexUpdates[kind] = append(kindIndexUpdates[kind], strategyID)
+	}
+	if hasConflicts {
+		StorageLog(logger).Warn(LogEventStorageBucketingLoaderPartialIndexConflict).
+			String("strategy_id", strategyID).
+			Log()
+	}
 }
 
 // GetStrategy retrieves a strategy by ID

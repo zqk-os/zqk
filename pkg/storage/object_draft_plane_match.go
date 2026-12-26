@@ -12,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -163,24 +162,33 @@ func readDraftPlaneMeta(projectRoot, kind, id string) (status string, mtime time
 	return status, mtime, nil
 }
 
-// casBackedObjectID reports whether the CAS index already maps this id (post-membrane).
-func casBackedObjectID(projectRoot, kind, id string) bool {
-	if projectRoot == emptyValue || kind == emptyValue || id == emptyValue {
-		return false
+type wave5CASLookup interface {
+	GetHashForID(id string) (string, error)
+	GetFilePathForID(id string) (string, error)
+}
+
+// openCASForDraftKind opens the CAS index for kind once so batch draft-plane checks
+// avoid re-reading and unmarshaling .kind.index from disk per draft object.
+func openCASForDraftKind(projectRoot, kind string) wave5CASLookup {
+	if projectRoot == emptyValue || kind == emptyValue {
+		return nil
 	}
-	if StreamStorageEnabledForKind(kind) {
-		return false
+	if StreamStorageEnabledForKindInProject(projectRoot, kind) {
+		return nil
 	}
 	dirName := objects.GetDirectoryFromKind(kind)
 	if dirName == emptyValue {
-		return false
+		return nil
 	}
 	kindDir := filepath.Join(datacell.ProcessPrimaryDir(projectRoot), dirName)
 	if rel := paths.GetPathAlias(projectRoot, dirName); rel != emptyValue {
 		kindDir = filepath.Join(projectRoot, rel)
 	}
-	cas := filecas.NewContentAddressableStorage(kindDir, kind)
-	if cas == nil {
+	return wave5ProvideCAS(kindDir, kind)
+}
+
+func casStoreHasLiveObject(cas wave5CASLookup, id string) bool {
+	if cas == nil || id == emptyValue {
 		return false
 	}
 	if _, err := cas.GetHashForID(id); err != nil {
@@ -192,4 +200,12 @@ func casBackedObjectID(projectRoot, kind, id string) bool {
 	}
 	_, statErr := fileutil.Stat(filePath)
 	return statErr == nil
+}
+
+// casBackedObjectID reports whether the CAS index already maps this id (post-membrane).
+func casBackedObjectID(projectRoot, kind, id string) bool {
+	if projectRoot == emptyValue || kind == emptyValue || id == emptyValue {
+		return false
+	}
+	return casStoreHasLiveObject(openCASForDraftKind(projectRoot, kind), id)
 }

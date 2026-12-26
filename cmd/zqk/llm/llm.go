@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,14 @@ import (
 	llmpkg "github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
-	probeSystemPrompt = "Respond with a single word: OK."
-	probeUserPrompt   = "OK"
+	probeSystemPrompt     = "Respond with a single word: OK."
+	probeUserPrompt       = "OK"
+	probeResponseBriefMax = 80
 )
 
 // ProviderProfileView is the serialized output representation for `zqk llm list`.
@@ -81,8 +84,7 @@ func NewLLMCmd() *cobra.Command {
 	cmd.AddCommand(newServeCmd())
 	cmd.AddCommand(newStatusCmd())
 
-	cliapp.RequireSession(cmd, false)
-	cliapp.RequireStorage(cmd, false)
+	cliapp.RequireNoSessionOrStorage(cmd)
 
 	return cmd
 }
@@ -103,20 +105,15 @@ func newTestCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmTestCommandBuilder(), &cobra.Command{
 		RunE: runLLMTest,
 	})
-	if cmd.Annotations == nil {
-		cmd.Annotations = map[string]string{}
-	}
-	cmd.Annotations[configsync.AnnotationTimeoutClass] = "model"
+	annotateModelTimeoutClass(cmd)
 	return cmd
 }
 
 func runLLMList(cmd *cobra.Command, _ []string) error {
-	if err := cmd.Context().Err(); err != nil {
+	format, err := process.CheckContextActivityAndFormat(cmd.Context(), cmd.Flags())
+	if err != nil {
 		return err
 	}
-	process.TouchMeaningfulActivity()
-
-	format, _ := cmd.Flags().GetString("format")
 	presets := llmpkg.OpenWeightPresets()
 	views := make([]ProviderProfileView, 0, len(presets))
 	for _, p := range presets {
@@ -136,58 +133,41 @@ func runLLMList(cmd *cobra.Command, _ []string) error {
 		})
 	}
 
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "table", "text":
-		fmt.Fprintf(&buf, "%-12s %-28s %-38s %-20s %s\n", "PROVIDER", "NAME", "BASE URL", "AUTH ENV", "CAPABILITIES")
+	return renderLLMOutput(cmd.OutOrStdout(), format, views, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "%-12s %-28s %-38s %-20s %s\n", "PROVIDER", "NAME", "BASE URL", "AUTH ENV", "CAPABILITIES")
 		for _, v := range views {
 			authEnv := v.AuthEnvVar
 			if authEnv == "" {
 				authEnv = "(local/none)"
 			}
-			fmt.Fprintf(&buf, "%-12s %-28s %-38s %-20s %s\n",
+			fmt.Fprintf(buf, "%-12s %-28s %-38s %-20s %s\n",
 				v.Provider, v.DisplayName, v.BaseURL, authEnv, strings.Join(v.Capabilities, ","))
 		}
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(views); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(views)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
-	}
-
-	_, err := cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+	})
 }
 
 func runLLMSelect(cmd *cobra.Command, args []string) error {
-	if err := cmd.Context().Err(); err != nil {
+	if err := process.CheckContextActivity(cmd.Context()); err != nil {
 		return err
 	}
-	process.TouchMeaningfulActivity()
 
-	primaryName := strings.ToLower(strings.TrimSpace(args[0]))
-	preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(primaryName))
-	if !ok {
-		return errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", primaryName)
+	preset, err := lookupProviderPreset(args[0], "")
+	if err != nil {
+		return err
 	}
 
-	secondaryName, _ := cmd.Flags().GetString("secondary")
-	modelOverride, _ := cmd.Flags().GetString("model")
-	baseURLOverride, _ := cmd.Flags().GetString("base-url")
-	secondaryModelOverride, _ := cmd.Flags().GetString("secondary-model")
-	projectRoot, _ := cmd.Flags().GetString("project-root")
-	format, _ := cmd.Flags().GetString("format")
+	var flags clipkg.FlagBag
+	secondaryName := flags.StringTrimmed(cmd, "secondary")
+	modelOverride := flags.StringTrimmed(cmd, "model")
+	baseURLOverride := flags.StringTrimmed(cmd, "base-url")
+	secondaryModelOverride := flags.StringTrimmed(cmd, "secondary-model")
+	projectRoot := flags.StringTrimmed(cmd, "project-root")
+	format := flags.String(cmd, "format")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
-	if strings.TrimSpace(projectRoot) == "" {
+	if projectRoot == "" {
 		cwd, err := fileutil.Getwd()
 		if err != nil {
 			return errfmt.Newf("determine working directory").Wrap(err)
@@ -196,12 +176,12 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 	}
 
 	selectedBaseURL := preset.BaseURL
-	if strings.TrimSpace(baseURLOverride) != "" {
-		selectedBaseURL = strings.TrimSpace(baseURLOverride)
+	if baseURLOverride != "" {
+		selectedBaseURL = baseURLOverride
 	}
 	selectedModel := preset.DefaultModel
-	if strings.TrimSpace(modelOverride) != "" {
-		selectedModel = strings.TrimSpace(modelOverride)
+	if modelOverride != "" {
+		selectedModel = modelOverride
 	}
 
 	res := ProviderSelectResult{
@@ -211,16 +191,14 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		RequiredEnvVar: preset.AuthEnvVar,
 	}
 
-	var secPreset llmpkg.OpenWeightProviderPreset
-	if trimmedSec := strings.ToLower(strings.TrimSpace(secondaryName)); trimmedSec != "" {
-		var secOK bool
-		secPreset, secOK = llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(trimmedSec))
-		if !secOK {
-			return errfmt.Errorf("unknown secondary provider profile %q; run `zqk llm list` to inspect shipped profiles", trimmedSec)
+	if secondaryName != "" {
+		secPreset, secErr := lookupProviderPreset(secondaryName, "secondary ")
+		if secErr != nil {
+			return secErr
 		}
 		secModel := secPreset.DefaultModel
-		if strings.TrimSpace(secondaryModelOverride) != "" {
-			secModel = strings.TrimSpace(secondaryModelOverride)
+		if secondaryModelOverride != "" {
+			secModel = secondaryModelOverride
 		}
 		res.SecondaryProvider = string(secPreset.EngineType)
 		res.SecondaryBaseURL = secPreset.BaseURL
@@ -228,6 +206,30 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 		res.SecondaryEnvVar = secPreset.AuthEnvVar
 	}
 
+	if err := persistLLMSelection(projectRoot, &res); err != nil {
+		return err
+	}
+
+	return renderLLMOutput(cmd.OutOrStdout(), format, res, func(buf *bytes.Buffer) {
+		fmt.Fprintf(buf, "Selected LLM provider: %s\n", res.Provider)
+		fmt.Fprintf(buf, "Base URL:              %s\n", res.BaseURL)
+		fmt.Fprintf(buf, "Chat Model:            %s\n", res.ChatModel)
+		if res.RequiredEnvVar != "" {
+			fmt.Fprintf(buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
+		} else {
+			fmt.Fprintf(buf, "Required Auth Env:     none (local endpoint)\n")
+		}
+		if res.SecondaryProvider != "" {
+			fmt.Fprintf(buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
+			if res.SecondaryEnvVar != "" {
+				fmt.Fprintf(buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
+			}
+		}
+		fmt.Fprintf(buf, "Config Updated:        %s\n", res.ConfigPath)
+	})
+}
+
+func persistLLMSelection(projectRoot string, res *ProviderSelectResult) error {
 	cfgDir := filepath.Join(projectRoot, paths.ConfigDir)
 	if err := fileutil.MkdirAll(cfgDir, paths.DirPerm755); err != nil {
 		return errfmt.Newf("create config directory %s", cfgDir).Wrap(err)
@@ -266,62 +268,115 @@ func runLLMSelect(cmd *cobra.Command, args []string) error {
 	if err := fileutil.WriteFile(cfgPath, outBytes, paths.FilePerm644); err != nil {
 		return errfmt.Newf("write %s", cfgPath).Wrap(err)
 	}
-
-	var buf bytes.Buffer
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text", "table":
-		fmt.Fprintf(&buf, "Selected LLM provider: %s\n", res.Provider)
-		fmt.Fprintf(&buf, "Base URL:              %s\n", res.BaseURL)
-		fmt.Fprintf(&buf, "Chat Model:            %s\n", res.ChatModel)
-		if res.RequiredEnvVar != "" {
-			fmt.Fprintf(&buf, "Required Auth Env:     %s (not written to config; export in your shell)\n", res.RequiredEnvVar)
-		} else {
-			fmt.Fprintf(&buf, "Required Auth Env:     none (local endpoint)\n")
-		}
-		if res.SecondaryProvider != "" {
-			fmt.Fprintf(&buf, "Secondary Provider:    %s (%s, model=%s)\n", res.SecondaryProvider, res.SecondaryBaseURL, res.SecondaryChatModel)
-			if res.SecondaryEnvVar != "" {
-				fmt.Fprintf(&buf, "Secondary Auth Env:    %s\n", res.SecondaryEnvVar)
-			}
-		}
-		fmt.Fprintf(&buf, "Config Updated:        %s\n", res.ConfigPath)
-	case "json":
-		enc := json.NewEncoder(&buf)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(res); err != nil {
-			return err
-		}
-	case "yaml", "yml":
-		data, err := yaml.Marshal(res)
-		if err != nil {
-			return err
-		}
-		buf.Write(data)
-	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
-	}
-
-	_, err = cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+	return nil
 }
 
 func runLLMTest(cmd *cobra.Command, args []string) error {
-	if err := cmd.Context().Err(); err != nil {
-		return err
-	}
-	process.TouchMeaningfulActivity()
+	return withLLMProbe(cmd, args, func(settings llmProbeSettings) error {
+		cfg := settings.cfg
+		format := settings.format
+		probeCtx := settings.probeCtx
+		client := llmpkg.NewClient(probeCtx, cfg)
+		if rc, ok := client.(*llmpkg.ResilientClient); ok {
+			rc.SetAllowMockFallback(false)
+		}
 
-	modelOverride, _ := cmd.Flags().GetString("model")
-	baseURLOverride, _ := cmd.Flags().GetString("base-url")
-	timeout, _ := cmd.Flags().GetDuration("timeout")
-	format, _ := cmd.Flags().GetString("format")
+		endpoint := cfg.BaseURL
+		if strings.TrimSpace(endpoint) == "" {
+			endpoint = cfg.Provider
+		}
+
+		start := time.Now()
+		resp, probeErr := client.GenerateCompletion(probeCtx, probeUserPrompt, probeSystemPrompt)
+		elapsed := time.Since(start)
+
+		breakerState := string(llmpkg.GetCircuitBreaker(endpoint).State())
+		tokensPerSec := 0.0
+		if probeErr == nil && elapsed > 0 {
+			approxTokens := float64(len(strings.Fields(resp)))
+			if approxTokens < 1 {
+				approxTokens = 1
+			}
+			tokensPerSec = approxTokens / elapsed.Seconds()
+		}
+
+		result := ProviderProbeResult{
+			Provider:     cfg.Provider,
+			Model:        cfg.ChatModel,
+			BaseURL:      cfg.BaseURL,
+			Reachable:    probeErr == nil,
+			LatencyMs:    elapsed.Milliseconds(),
+			TokensPerSec: tokensPerSec,
+			BreakerState: breakerState,
+		}
+		if probeErr != nil {
+			result.Error = probeErr.Error()
+		} else {
+			result.ResponseBrief = strutil.TruncateRunes(strings.TrimSpace(resp), probeResponseBriefMax)
+		}
+
+		if err := renderLLMOutput(cmd.OutOrStdout(), format, result, func(buf *bytes.Buffer) {
+			status := "OK"
+			if !result.Reachable {
+				status = "FAILED"
+			}
+			fmt.Fprintf(buf, "Status:         %s\n", status)
+			fmt.Fprintf(buf, "Provider:       %s\n", result.Provider)
+			fmt.Fprintf(buf, "Model:          %s\n", result.Model)
+			fmt.Fprintf(buf, "Base URL:       %s\n", result.BaseURL)
+			fmt.Fprintf(buf, "Latency:        %dms\n", result.LatencyMs)
+			fmt.Fprintf(buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
+			fmt.Fprintf(buf, "Breaker State:  %s\n", result.BreakerState)
+			if result.Error != "" {
+				fmt.Fprintf(buf, "Error:          %s\n", result.Error)
+			}
+		}); err != nil {
+			return err
+		}
+		if probeErr != nil {
+			return errfmt.Errorf("provider %q (%s) probe failed (breaker=%s): %w", result.Provider, result.BaseURL, result.BreakerState, probeErr)
+		}
+		return nil
+	})
+}
+
+// annotateModelTimeoutClass marks cmd as a model-class command for timeout handling.
+func annotateModelTimeoutClass(cmd *cobra.Command) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[configsync.AnnotationTimeoutClass] = "model"
+}
+
+// llmProbeSettings holds the provider configuration resolved for an LLM probe command.
+type llmProbeSettings struct {
+	cfg         *llmpkg.Config
+	format      string
+	noBenchmark bool
+	probeCtx    context.Context
+	cancel      context.CancelFunc
+}
+
+// prepareLLMProbe resolves provider flags, applies overrides, and creates the probe context.
+func prepareLLMProbe(cmd *cobra.Command, args []string) (llmProbeSettings, error) {
+	var flags clipkg.FlagBag
+	modelOverride := flags.StringTrimmed(cmd, "model")
+	baseURLOverride := flags.StringTrimmed(cmd, "base-url")
+	timeout := flags.Duration(cmd, "timeout")
+	format := flags.String(cmd, "format")
+	var noBenchmark bool
+	if cmd.Flags().Lookup("no-benchmark") != nil {
+		noBenchmark = flags.Bool(cmd, "no-benchmark")
+	}
+	if err := flags.Err(); err != nil {
+		return llmProbeSettings{}, err
+	}
 
 	cfg := llmpkg.DefaultConfig(cmd.Context())
 	if len(args) > 0 {
-		target := strings.ToLower(strings.TrimSpace(args[0]))
-		preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(target))
-		if !ok {
-			return errfmt.Errorf("unknown provider profile %q; run `zqk llm list` to inspect shipped profiles", target)
+		preset, err := lookupProviderPreset(args[0], "")
+		if err != nil {
+			return llmProbeSettings{}, err
 		}
 		cfg = &llmpkg.Config{
 			Provider:          string(preset.EngineType),
@@ -336,11 +391,11 @@ func runLLMTest(cmd *cobra.Command, args []string) error {
 		llmpkg.ApplyProviderAdapters(cfg)
 	}
 
-	if strings.TrimSpace(baseURLOverride) != "" {
-		cfg.BaseURL = strings.TrimSpace(baseURLOverride)
+	if baseURLOverride != "" {
+		cfg.BaseURL = baseURLOverride
 	}
-	if strings.TrimSpace(modelOverride) != "" {
-		cfg.ChatModel = strings.TrimSpace(modelOverride)
+	if modelOverride != "" {
+		cfg.ChatModel = modelOverride
 	}
 	if timeout > 0 {
 		cfg.ApplyTimeoutOverride(timeout, llmpkg.TimeoutSourceFlag)
@@ -350,88 +405,54 @@ func runLLMTest(cmd *cobra.Command, args []string) error {
 	var cancel context.CancelFunc
 	if cfg.Timeout > 0 {
 		probeCtx, cancel = context.WithTimeout(probeCtx, cfg.Timeout)
-		defer cancel()
 	}
+	return llmProbeSettings{cfg: cfg, format: format, noBenchmark: noBenchmark, probeCtx: probeCtx, cancel: cancel}, nil
+}
 
-	client := llmpkg.NewClient(probeCtx, cfg)
-	if rc, ok := client.(*llmpkg.ResilientClient); ok {
-		rc.SetAllowMockFallback(false)
+func withLLMProbe(cmd *cobra.Command, args []string, fn func(settings llmProbeSettings) error) error {
+	if err := process.CheckContextActivity(cmd.Context()); err != nil {
+		return err
 	}
-
-	endpoint := cfg.BaseURL
-	if strings.TrimSpace(endpoint) == "" {
-		endpoint = cfg.Provider
+	settings, err := prepareLLMProbe(cmd, args)
+	if err != nil {
+		return err
 	}
-
-	start := time.Now()
-	resp, probeErr := client.GenerateCompletion(probeCtx, probeUserPrompt, probeSystemPrompt)
-	elapsed := time.Since(start)
-
-	breakerState := string(llmpkg.GetCircuitBreaker(endpoint).State())
-	tokensPerSec := 0.0
-	if probeErr == nil && elapsed > 0 {
-		approxTokens := float64(len(strings.Fields(resp)))
-		if approxTokens < 1 {
-			approxTokens = 1
-		}
-		tokensPerSec = approxTokens / elapsed.Seconds()
+	if settings.cancel != nil {
+		defer settings.cancel()
 	}
+	return fn(settings)
+}
 
-	result := ProviderProbeResult{
-		Provider:     cfg.Provider,
-		Model:        cfg.ChatModel,
-		BaseURL:      cfg.BaseURL,
-		Reachable:    probeErr == nil,
-		LatencyMs:    elapsed.Milliseconds(),
-		TokensPerSec: tokensPerSec,
-		BreakerState: breakerState,
+func lookupProviderPreset(rawName, rolePrefix string) (llmpkg.OpenWeightProviderPreset, error) {
+	name := strings.ToLower(strings.TrimSpace(rawName))
+	preset, ok := llmpkg.LookupOpenWeightPreset(llmpkg.ProviderEngineType(name))
+	if !ok {
+		return llmpkg.OpenWeightProviderPreset{}, errfmt.Errorf("unknown %sprovider profile %q; run `zqk llm list` to inspect shipped profiles", rolePrefix, name)
 	}
-	if probeErr != nil {
-		result.Error = probeErr.Error()
-	} else {
-		trimmed := strings.TrimSpace(resp)
-		if len(trimmed) > 80 {
-			trimmed = trimmed[:80] + "..."
-		}
-		result.ResponseBrief = trimmed
-	}
+	return preset, nil
+}
 
+func renderLLMOutput(w io.Writer, format string, payload any, renderText func(*bytes.Buffer)) error {
 	var buf bytes.Buffer
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text", "table":
-		status := "OK"
-		if !result.Reachable {
-			status = "FAILED"
-		}
-		fmt.Fprintf(&buf, "Status:         %s\n", status)
-		fmt.Fprintf(&buf, "Provider:       %s\n", result.Provider)
-		fmt.Fprintf(&buf, "Model:          %s\n", result.Model)
-		fmt.Fprintf(&buf, "Base URL:       %s\n", result.BaseURL)
-		fmt.Fprintf(&buf, "Latency:        %dms\n", result.LatencyMs)
-		fmt.Fprintf(&buf, "Tokens/sec:     %.2f\n", result.TokensPerSec)
-		fmt.Fprintf(&buf, "Breaker State:  %s\n", result.BreakerState)
-		if result.Error != "" {
-			fmt.Fprintf(&buf, "Error:          %s\n", result.Error)
-		}
+	case "", "table", "text":
+		renderText(&buf)
 	case "json":
 		enc := json.NewEncoder(&buf)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(result); err != nil {
+		if err := enc.Encode(payload); err != nil {
 			return err
 		}
 	case "yaml", "yml":
-		data, err := yaml.Marshal(result)
+		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return err
 		}
 		buf.Write(data)
 	default:
-		return errfmt.Errorf("unsupported format %q: supported formats are text, json, yaml", format)
+		return errfmt.Errorf("unsupported format %q: supported formats are table, text, json, yaml", format)
 	}
 
-	_, _ = cmd.OutOrStdout().Write(buf.Bytes())
-	if probeErr != nil {
-		return errfmt.Errorf("provider %q (%s) probe failed (breaker=%s): %w", result.Provider, result.BaseURL, result.BreakerState, probeErr)
-	}
-	return nil
+	_, err := w.Write(buf.Bytes())
+	return err
 }

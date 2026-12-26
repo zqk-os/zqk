@@ -27,33 +27,14 @@ func validDevcontainerConfig() DevcontainerConfig {
 	}
 }
 
-func TestValidateDevcontainerFile_BoundaryMatrix(t *testing.T) {
-	t.Parallel()
+type devcontainerBoundaryCase struct {
+	name    string
+	mutate  func(*DevcontainerConfig)
+	wantErr string
+}
 
-	t.Run("missing file and unreadable directory", func(t *testing.T) {
-		root := t.TempDir()
-		_, err := ValidateDevcontainerFile(filepath.Join(root, "missing.json"))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not found")
-
-		_, err = ValidateDevcontainerFile(root)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to read")
-	})
-
-	t.Run("invalid json", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "devcontainer.json")
-		require.NoError(t, fileutil.WriteFile(p, []byte("{bad-json"), paths.FilePerm644))
-		_, err := ValidateDevcontainerFile(p)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "invalid json")
-	})
-
-	cases := []struct {
-		name    string
-		mutate  func(*DevcontainerConfig)
-		wantErr string
-	}{
+func devcontainerBoundaryCases() []devcontainerBoundaryCase {
+	return []devcontainerBoundaryCase{
 		{
 			name:    "unpinned go image",
 			mutate:  func(c *DevcontainerConfig) { c.Image = "golang:latest" },
@@ -107,8 +88,31 @@ func TestValidateDevcontainerFile_BoundaryMatrix(t *testing.T) {
 			wantErr: "hardcoded credential",
 		},
 	}
+}
 
-	for _, tc := range cases {
+func TestValidateDevcontainerFile_BoundaryMatrix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing file and unreadable directory", func(t *testing.T) {
+		root := t.TempDir()
+		_, err := ValidateDevcontainerFile(filepath.Join(root, "missing.json"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not found")
+
+		_, err = ValidateDevcontainerFile(root)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to read")
+	})
+
+	t.Run("invalid json", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "devcontainer.json")
+		require.NoError(t, fileutil.WriteFile(p, []byte("{bad-json"), paths.FilePerm644))
+		_, err := ValidateDevcontainerFile(p)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid json")
+	})
+
+	for _, tc := range devcontainerBoundaryCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := validDevcontainerConfig()
 			tc.mutate(&cfg)

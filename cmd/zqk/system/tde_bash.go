@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/tde"
 )
@@ -31,7 +30,7 @@ func NewSubmitTDEBashCmd() *cobra.Command {
 	var commandStr string
 	var dependsOn []string
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSubmitTdeBashCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("submit-tde-bash").WithShort("Submit a bash command to the Autonomy Inbox for Time-Delayed Execution").Build(), &cobra.Command{
 		Use:   "submit-tde-bash",
 		Short: "Submit a bash command to the Autonomy Inbox for Time-Delayed Execution",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -63,8 +62,7 @@ func NewSubmitTDEBashCmd() *cobra.Command {
 			}
 
 			outMsg := fmt.Sprintf("Successfully staged bash command to Autonomy Inbox.\nEnvelope ID: %s\n", env.ID)
-			_ = cli.WriteOutput(cmd, []byte(outMsg))
-			return nil
+			return cli.WriteOutput(cmd, []byte(outMsg))
 		},
 	})
 

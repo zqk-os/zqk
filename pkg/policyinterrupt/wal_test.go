@@ -77,7 +77,10 @@ func TestGate_LoadLatestCriticalUnacked(t *testing.T) {
 	if err := AppendAck(projectRoot, AckRecord{Profile: "policy", DedupeKey: dedupe, AckedBy: "account:x"}); err != nil {
 		t.Fatalf("AppendAck: %v", err)
 	}
-	acks2, _ := LoadAcksIncremental(projectRoot)
+	acks2, err := LoadAcksIncremental(projectRoot)
+	if err != nil {
+		t.Fatalf("LoadAcksIncremental 2: %v", err)
+	}
 	latest2, err := LoadLatestCriticalUnacked(projectRoot, acks2)
 	if err != nil {
 		t.Fatalf("LoadLatestCriticalUnacked 2: %v", err)
@@ -197,5 +200,55 @@ func TestLoadCriticalUnacked_SortedAndFiltered(t *testing.T) {
 	}
 	if limited[0].DedupeKey != "crit-3" {
 		t.Fatalf("expected newest critical item crit-3, got %q", limited[0].DedupeKey)
+	}
+}
+
+func TestHasPendingCriticalInterrupt_ReadOnlyAndAckTransition(t *testing.T) {
+	projectRoot := t.TempDir()
+
+	// Empty inputs return false without error.
+	if pending, err := HasPendingCriticalInterrupt("", "policy", "k"); err != nil || pending {
+		t.Fatalf("empty root: pending=%v err=%v", pending, err)
+	}
+	if pending, err := HasPendingCriticalInterrupt(projectRoot, "policy", ""); err != nil || pending {
+		t.Fatalf("empty key: pending=%v err=%v", pending, err)
+	}
+
+	// Missing WAL returns false without creating .zqk/wal files.
+	pending, err := HasPendingCriticalInterrupt(projectRoot, "policy", "qa-disparity-BLI-1")
+	if err != nil || pending {
+		t.Fatalf("missing WAL: pending=%v err=%v", pending, err)
+	}
+	ackWAL := filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir, policyInterruptAckWALFileName)
+	if _, statErr := fileutil.Stat(ackWAL); !fileutil.IsNotExist(statErr) {
+		t.Fatalf("expected HasPendingCriticalInterrupt not to create ack WAL, statErr=%v", statErr)
+	}
+
+	// Emit critical interrupt -> pending becomes true.
+	if err := AppendInterrupt(projectRoot, InterruptRecord{
+		Profile:     "policy",
+		Severity:    SeverityCritical,
+		AckRequired: true,
+		DedupeKey:   "qa-disparity-BLI-1",
+		Message:     "disparity",
+	}); err != nil {
+		t.Fatalf("AppendInterrupt: %v", err)
+	}
+	pending, err = HasPendingCriticalInterrupt(projectRoot, "policy", "qa-disparity-BLI-1")
+	if err != nil || !pending {
+		t.Fatalf("after emit: pending=%v err=%v", pending, err)
+	}
+
+	// Ack -> pending becomes false.
+	if err := AppendAck(projectRoot, AckRecord{
+		Profile:   "policy",
+		DedupeKey: "qa-disparity-BLI-1",
+		AckedBy:   "system",
+	}); err != nil {
+		t.Fatalf("AppendAck: %v", err)
+	}
+	pending, err = HasPendingCriticalInterrupt(projectRoot, "policy", "qa-disparity-BLI-1")
+	if err != nil || pending {
+		t.Fatalf("after ack: pending=%v err=%v", pending, err)
 	}
 }

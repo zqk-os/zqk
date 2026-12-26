@@ -9,7 +9,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -60,10 +61,7 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	if skillID == "" {
 		return fmt.Errorf("ops level-up: skill ID is required")
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	projectRoot := paths.ResolveProjectRoot(".")
 
 	st, ok := cli.GetObjectStorageForProjectRoot(projectRoot)
@@ -97,6 +95,14 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		return runLevelUpWithScenarioSet(cmd, skillID, instructions, scenarioSetPath)
 	}
 
+	cfg, err := resolveLevelUpLLMConfig(cmd, ctx, skillID)
+	if err != nil {
+		return err
+	}
+	return executeLevelUpLLM(cmd, ctx, st, secCtx, cfg, skillID, instructions)
+}
+
+func resolveLevelUpLLMConfig(cmd *cobra.Command, ctx context.Context, skillID string) (*llm.Config, error) {
 	cfg := llm.DefaultConfig(ctx)
 	if flag := cmd.Flags().Lookup("timeout"); flag != nil && flag.Changed {
 		if flagTimeout, parseErr := cmd.Flags().GetDuration("timeout"); parseErr == nil && flagTimeout > 0 {
@@ -106,14 +112,24 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	if !isLLMProviderConfigured(cfg) {
 		starterTypes := strings.Join(eval.ListStarterRubricTypes(), ", ")
 		exampleCmd := paths.CLIInvocation(fmt.Sprintf("ops level-up %s --scenario-set ./eval-scenarios", skillID))
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"no LLM provider configured for ops level-up; configure LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL (and LLM_API_KEY for remote providers) or llm settings in config/zqk.yaml.\n"+
 				"Alternatively, run rubric-based skill evaluation offline with --scenario-set <dir/file> (starter rubrics available: %s).\n"+
 				"Example: %s",
 			starterTypes, exampleCmd,
 		)
 	}
+	return cfg, nil
+}
 
+func executeLevelUpLLM(
+	cmd *cobra.Command,
+	ctx context.Context,
+	st storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	cfg *llm.Config,
+	skillID, instructions string,
+) error {
 	displayProvider := strings.TrimSpace(cfg.Provider)
 	if displayProvider == "" {
 		displayProvider = "openai-compatible"
@@ -128,9 +144,6 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(cmd.OutOrStdout(), "Provider: %s | Endpoint: %s | Model: %s\n\n", displayProvider, cfg.BaseURL, displayModel)
 
 	client := llm.NewClient(ctx, cfg)
-	if client == nil {
-		return fmt.Errorf("LLM client not initialized")
-	}
 	if rc, ok := client.(*llm.ResilientClient); ok {
 		rc.SetAllowMockFallback(false)
 	}

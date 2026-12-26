@@ -9,14 +9,38 @@ import (
 // bulkCreateCtxKey is the context key for deferring listing-index flush during bulk job creation.
 type bulkCreateCtxKey struct{}
 
+// bulkCreateAllCtxKey is the context key for deferring listing-index flush across all CAS kinds
+// during bulk seeding phases (e.g., bundled object_spec migration, docman shipped docs, zqk init).
+type bulkCreateAllCtxKey struct{}
+
 // WithBulkCreateDeferFlush marks the context so Create() skips per-object listing-index FlushKind for
 // scheduler_job and audit_event. Caller must call FlushKind("scheduler_job") and
 // FlushKind("audit_event") once after the bulk create loop (e.g. in GenerateJobs).
 func WithBulkCreateDeferFlush(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, bulkCreateCtxKey{}, true)
 }
 
+// WithBulkCreateDeferFlushAll marks the context so Create() and draft-plane promotion skip
+// per-object listing-index FlushKind for all CAS kinds during bulk seeding.
+// Caller MUST call FlushKindContext / FlushAllListingIndexesForProjectRootWithTimeout once after
+// the bulk seeding loop and fail closed if the flush returns an error.
+func WithBulkCreateDeferFlushAll(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, bulkCreateAllCtxKey{}, true)
+}
+
 func DeferListingIndexFlushForBulkCreate(ctx context.Context, kind string) bool {
+	if ctx == nil {
+		return false
+	}
+	if all, ok := ctx.Value(bulkCreateAllCtxKey{}).(bool); ok && all {
+		return true
+	}
 	v, ok := ctx.Value(bulkCreateCtxKey{}).(bool)
 	if !ok || !v {
 		return false

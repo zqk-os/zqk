@@ -10,9 +10,11 @@ import (
 // NewSystemDataCellsCommandBuilder creates a new system_data_cells command
 func NewSystemDataCellsCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("data-cells")
-	builder.WithShort("Generated spec for data-cells")
-	help := clipkg.DynamicHelpBuilder("Generated spec for data-cells")
-	help.WithDescriptionLines("Generated spec for data-cells")
+	builder.WithShort("List object kind data cells and storage profiles from the spec index")
+	help := clipkg.DynamicHelpBuilder("List object kind data cells and storage profiles from the spec index")
+	help.WithDescriptionLines("Inspects the spec index to report each object kind's data-cell ID, storage")
+	help.WithDescriptionLines("profile, read/write/integrity modes, primary path, and operational envelope.")
+	help.WithDescriptionLines("Supports --json, --json-envelope, --envelope-policy-dry-run, and --kind.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

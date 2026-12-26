@@ -39,6 +39,21 @@ func (f *TextProgressFormatter) SupportsOverwrite() bool {
 	return true // Text formatter supports \r for line overwriting
 }
 
+func extractProgressStringField(fields map[string]any, key string) string {
+	if fields == nil {
+		return emptyValue
+	}
+	raw, exists := fields[key]
+	if !exists {
+		return emptyValue
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return emptyValue
+	}
+	return str
+}
+
 func (f *TextProgressFormatter) FormatProgress(operationID string, progress int, message string, fields map[string]any) ([]byte, error) {
 	// Generate progress bar
 	bar := f.generateProgressBar(progress)
@@ -47,7 +62,7 @@ func (f *TextProgressFormatter) FormatProgress(operationID string, progress int,
 	parts := []string{bar}
 
 	// Add object ID if present
-	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
+	if objectID := extractProgressStringField(fields, "object_id"); objectID != emptyValue {
 		parts = append(parts, SanitizeLogValue(objectID))
 	}
 
@@ -62,7 +77,7 @@ func (f *TextProgressFormatter) FormatStatus(operationID, oldStatus, newStatus s
 	parts := []string{}
 
 	// Add object ID if present
-	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
+	if objectID := extractProgressStringField(fields, "object_id"); objectID != emptyValue {
 		parts = append(parts, fmt.Sprintf("[%s]", SanitizeLogValue(objectID)))
 	}
 
@@ -78,7 +93,7 @@ func (f *TextProgressFormatter) FormatStreamEvent(eventType string, data any, fi
 	parts := []string{fmt.Sprintf("[%s]", SanitizeLogValue(eventType))}
 
 	// Add object ID if present
-	if objectID, ok := fields["object_id"].(string); ok && objectID != emptyValue {
+	if objectID := extractProgressStringField(fields, "object_id"); objectID != emptyValue {
 		parts = append(parts, SanitizeLogValue(objectID))
 	}
 

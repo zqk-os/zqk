@@ -90,7 +90,13 @@ func GetGlobalActivityCache() ActivityCacheInterface {
 
 // GetMetadata returns the cache metadata
 func (c *ActivityCache) GetMetadata() *ActivityCacheMetadata {
-	return c.metadata
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.metadata == nil {
+		return nil
+	}
+	copied := *c.metadata
+	return &copied
 }
 
 // Stop stops the activity cache writer goroutine (cleanup on scheduler shutdown).
@@ -133,6 +139,26 @@ func (c *ActivityCache) ensureCacheDir(projectRoot string) (string, error) {
 	return cachePath, nil
 }
 
+func (c *ActivityCache) resetMetadataUnderLock(lockName, projectRoot, errMsg string, clearEntries bool) error {
+	if err := concurrency.RunInLockWithLogger(
+		&c.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			c.metadata = &ActivityCacheMetadata{
+				Version:     activityCacheVersion,
+				UpdatedAt:   time.Now(),
+				ProjectRoot: projectRoot,
+			}
+			if clearEntries {
+				c.entries = make(map[string]*ActivityCacheEntry)
+			}
+			return nil
+		},
+	); err != nil {
+		return errfmt.Newf("%s", errMsg).Wrap(err)
+	}
+	return nil
+}
+
 // LoadCache loads the cache from disk
 func (c *ActivityCache) LoadCache(projectRoot string) error {
 	cachePath, err := c.ensureCacheDir(projectRoot)
@@ -143,20 +169,7 @@ func (c *ActivityCache) LoadCache(projectRoot string) error {
 	// Check if cache file exists
 	if _, err := fileutil.Stat(cachePath); fileutil.IsNotExist(err) {
 		// Cache doesn't exist yet, start with empty cache
-		if err := concurrency.RunInLockWithLogger(
-			&c.mu, LockNameActivityCacheInitEmpty, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				c.metadata = &ActivityCacheMetadata{
-					Version:     activityCacheVersion,
-					UpdatedAt:   time.Now(),
-					ProjectRoot: projectRoot,
-				}
-				return nil
-			},
-		); err != nil {
-			return errfmt.Newf("failed to initialize empty cache").Wrap(err)
-		}
-		return nil
+		return c.resetMetadataUnderLock(LockNameActivityCacheInitEmpty, projectRoot, "failed to initialize empty cache", false)
 	}
 
 	// Read cache file (NO LOCK HELD)
@@ -171,40 +184,13 @@ func (c *ActivityCache) LoadCache(projectRoot string) error {
 	}
 	if err := json.Unmarshal(data, &cacheData); err != nil {
 		// Invalid cache file, start fresh
-		if err := concurrency.RunInLockWithLogger(
-			&c.mu, LockNameActivityCacheInitInvalid, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				c.metadata = &ActivityCacheMetadata{
-					Version:     activityCacheVersion,
-					UpdatedAt:   time.Now(),
-					ProjectRoot: projectRoot,
-				}
-				return nil
-			},
-		); err != nil {
-			return errfmt.Newf("failed to initialize cache after unmarshal failure").Wrap(err)
-		}
-		return nil
+		return c.resetMetadataUnderLock(LockNameActivityCacheInitInvalid, projectRoot, "failed to initialize cache after unmarshal failure", false)
 	}
 
 	// Validate version
 	if cacheData.Metadata == nil || cacheData.Metadata.Version != activityCacheVersion {
 		// Version mismatch, start fresh
-		if err := concurrency.RunInLockWithLogger(
-			&c.mu, LockNameActivityCacheInitVersionMismatch, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				c.metadata = &ActivityCacheMetadata{
-					Version:     activityCacheVersion,
-					UpdatedAt:   time.Now(),
-					ProjectRoot: projectRoot,
-				}
-				c.entries = make(map[string]*ActivityCacheEntry)
-				return nil
-			},
-		); err != nil {
-			return errfmt.Newf("failed to initialize cache after version mismatch").Wrap(err)
-		}
-		return nil
+		return c.resetMetadataUnderLock(LockNameActivityCacheInitVersionMismatch, projectRoot, "failed to initialize cache after version mismatch", true)
 	}
 
 	// Load entries (re-acquire lock after I/O). Prune legacy long-id job entries so they are not retained or re-saved.
@@ -232,7 +218,8 @@ func (c *ActivityCache) LoadCache(projectRoot string) error {
 // SaveCache saves the cache to disk asynchronously via a single writer goroutine.
 // Non-blocking: sends save request to channel; writer does I/O sequentially to avoid thread explosion.
 func (c *ActivityCache) SaveCache(projectRoot string) error {
-	if c.writerCtx.Err() != nil {
+	if err := c.writerCtx.Err(); err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 

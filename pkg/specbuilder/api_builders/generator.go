@@ -1,8 +1,6 @@
 package api_builders
 
 import (
-	"context"
-
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -37,13 +35,20 @@ func (cg *APIGenerator) EnsureOutputDir() error {
 	return fileutil.MkdirAll(cg.outputDir, sbcore.OutputDirectoryPerm)
 }
 
-// GenerateAPI generates a api file for a specific file name and version
-func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
+func (cg *APIGenerator) validateReady() error {
 	if cg == nil {
 		return errfmt.Errorf("api generator is nil")
 	}
 	if cg.registry == nil {
 		return errfmt.Errorf("api generator registry is nil")
+	}
+	return nil
+}
+
+// GenerateAPI generates a api file for a specific file name and version
+func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
+	if err := cg.validateReady(); err != nil {
+		return err
 	}
 	if err := strutil.ErrorOnBlank(cg.outputDir, "output directory"); err != nil {
 		return err
@@ -76,11 +81,8 @@ func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
 
 // GenerateLatestAPI generates the latest version of a api
 func (cg *APIGenerator) GenerateLatestAPI(fileName string) error {
-	if cg == nil {
-		return errfmt.Errorf("api generator is nil")
-	}
-	if cg.registry == nil {
-		return errfmt.Errorf("api generator registry is nil")
+	if err := cg.validateReady(); err != nil {
+		return err
 	}
 	version, err := cg.registry.GetLatestVersion(fileName)
 	if err != nil {
@@ -92,11 +94,8 @@ func (cg *APIGenerator) GenerateLatestAPI(fileName string) error {
 
 // GenerateAllAPIs generates all apis from all registered builders (latest version only)
 func (cg *APIGenerator) GenerateAllAPIs() error {
-	if cg == nil {
-		return errfmt.Errorf("api generator is nil")
-	}
-	if cg.registry == nil {
-		return errfmt.Errorf("api generator registry is nil")
+	if err := cg.validateReady(); err != nil {
+		return err
 	}
 	if err := cg.EnsureOutputDir(); err != nil {
 		return errfmt.Errorf("failed to ensure output directory: %w", err)
@@ -104,7 +103,7 @@ func (cg *APIGenerator) GenerateAllAPIs() error {
 
 	fileNames := cg.registry.GetAllFileNames()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, fileName := range fileNames {

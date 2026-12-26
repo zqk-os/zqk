@@ -267,7 +267,7 @@ func TestProcessor_CacheInvalidation(t *testing.T) {
 	if asyncCh == nil {
 		t.Errorf("expected non-nil channel from CheckCacheFreshnessAsync")
 	}
-	_ = <-asyncCh
+	<-asyncCh
 
 	// TriggerCacheFreshnessCheck with configured triggers
 	proc.cliCtx.CacheFreshnessTriggers = []string{"create", "update"}
@@ -283,7 +283,7 @@ func TestProcessor_CacheInvalidation(t *testing.T) {
 		t.Errorf("expected 0 from disabled CheckCacheFreshness")
 	}
 	disabledCh := proc.CheckCacheFreshnessAsync(freshCtx)
-	_ = <-disabledCh
+	<-disabledCh
 	proc.TriggerCacheFreshnessCheck("any", nil)
 }
 

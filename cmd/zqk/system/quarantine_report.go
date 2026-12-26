@@ -123,7 +123,7 @@ func runQuarantineReport(cmd *cobra.Command, _ []string) error {
 	if projectRoot == emptyValue {
 		return errfmt.Errorf("not in a ZQK project (no .zqk found)")
 	}
-	verbose, _ := cmd.Flags().GetBool("verbose")
+	verbose := cli.OptionalBoolFlag(cmd, "verbose")
 	data, err := BuildQuarantineReportData(projectRoot)
 	if err != nil {
 		return err

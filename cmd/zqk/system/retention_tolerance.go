@@ -117,7 +117,11 @@ func runRetentionToleranceWithKinds(cmd *cobra.Command, kinds []string, batchSiz
 	if !acquired {
 		return errfmt.Errorf("retention-tolerance is already running (daemon maintenance or another process); wait for it to finish or stop the other run")
 	}
-	defer func() { _ = jobLock.Release() }()
+	defer func() {
+		if err := jobLock.Release(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}()
 
 	// Build job: KINDS and optional BATCH_SIZE, MAX_BATCHES, BULK_DELETE_WORKERS (flags override env)
 	job := &scheduler.ScheduledJob{

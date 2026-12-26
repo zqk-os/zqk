@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -14,8 +15,9 @@ import (
 func findFiles(root string, extensions []string) []string {
 	var files []string
 
-	_ = filepath.Walk(root, func(path string, info fileutil.FileInfo, err error) error {
+	if walkErr := filepath.Walk(root, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil // Skip errors
 		}
 
@@ -45,7 +47,9 @@ func findFiles(root string, extensions []string) []string {
 		}
 
 		return nil
-	})
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 
 	return files
 }

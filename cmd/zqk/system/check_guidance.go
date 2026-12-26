@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -21,6 +22,18 @@ const (
 	defaultAutofixCheckTimeout  = 45 * time.Minute
 	defaultMaxProgressiveBudget = 60 * time.Minute
 )
+
+func wave7GuidanceOptionalStringFlag(cmd *cobra.Command, name string) string {
+	if cmd == nil || cmd.Flags().Lookup(name) == nil {
+		return ""
+	}
+	val, err := cmd.Flags().GetString(name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return ""
+	}
+	return val
+}
 
 // CalculateCheckProgressiveTimeout determines the progressive timeout for a check execution.
 // If an explicit timeout is specified by the user or context, it is honored.
@@ -45,14 +58,10 @@ func CalculateCheckProgressiveTimeout(cmd *cobra.Command, args []string) time.Du
 	}
 
 	// Determine based on flags
-	var autoFix, force, fast bool
-	var idsFile string
-	if cmd != nil {
-		autoFix, _ = cmd.Flags().GetBool("auto-fix")
-		force, _ = cmd.Flags().GetBool("force")
-		fast, _ = cmd.Flags().GetBool("fast")
-		idsFile, _ = cmd.Flags().GetString("ids-from-file")
-	}
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
+	force := cli.OptionalBoolFlag(cmd, "force")
+	fast := cli.OptionalBoolFlag(cmd, "fast")
+	idsFile := wave7GuidanceOptionalStringFlag(cmd, "ids-from-file")
 
 	if idsFile != "" {
 		return defaultKindCheckTimeout
@@ -86,11 +95,8 @@ func FormatCheckTimeoutError(cmd *cobra.Command, args []string, timeout time.Dur
 		cmdPattern = strings.Join(args, " ")
 	}
 
-	var fast, autoFix bool
-	if cmd != nil {
-		fast, _ = cmd.Flags().GetBool("fast")
-		autoFix, _ = cmd.Flags().GetBool("auto-fix")
-	}
+	fast := cli.OptionalBoolFlag(cmd, "fast")
+	autoFix := cli.OptionalBoolFlag(cmd, "auto-fix")
 
 	progressiveNext := timeout * 2
 	if progressiveNext > defaultMaxProgressiveBudget {

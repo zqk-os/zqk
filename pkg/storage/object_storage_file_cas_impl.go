@@ -71,9 +71,16 @@ func (f *FileObjectStorage) GetContentAddressableStorage(kind string) (*filecas.
 	return f.getContentAddressableStorage(kind)
 }
 
+type wave5CASProviderFunc func(kindDir, kind string, writeQueue ...filecas.IndexWriteQueue) *filecas.ContentAddressableStorage
+
+var wave5CASProvider wave5CASProviderFunc = filecas.NewContentAddressableStorage
+
+func wave5ProvideCAS(kindDir, kind string, writeQueue ...filecas.IndexWriteQueue) *filecas.ContentAddressableStorage {
+	return wave5CASProvider(kindDir, kind, writeQueue...)
+}
+
 // getContentAddressableStorage gets or creates a filecas.ContentAddressableStorage instance for a kind
 func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.ContentAddressableStorage, error) {
-	// Check if kind uses content-addressable storage
 	if !f.usesContentAddressableStorage(kind) {
 		return nil, errfmt.Errorf(ConstStreamKindStrDoesNotUseContentAddressableStorage, kind)
 	}
@@ -83,46 +90,11 @@ func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.
 		return nil, errfmt.Errorf(ConstStreamUnknownObjectKindStr, kind)
 	}
 
-	// Get write queue for this project root (from factory or global singleton)
-	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
-	if writeQueue != caspkg.GetGlobalListingIndexWriteQueue() {
-		// Dedicated queue (e.g. from per-project-root factory): bind storage once before
-		// projectRoot so the initial project_root_set callback sees a non-nil storageProvider
-		// and multiple FileObjectStorage instances for the same root do not ping-pong SetStorage.
-		if writeQueue.GetStorage() == nil {
-			writeQueue.SetStorage(f)
-		}
-		writeQueue.SetProjectRoot(f.projectRoot)
-	} else {
-		// Global queue: only set if not already set for a different project root
-		existingWriteProjectRoot := writeQueue.GetProjectRoot()
-		existingWriteStorage := writeQueue.GetStorage()
-		if existingWriteStorage == nil {
-			writeQueue.SetStorage(f)
-			writeQueue.SetProjectRoot(f.projectRoot)
-		} else if existingWriteProjectRoot != f.projectRoot {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			msg := "Skipping SetProjectRoot/SetStorage on global CAS index write queue - different project root already set"
-			if IsTestOrTempProjectRoot(f.projectRoot) {
-				StorageLog(logger).Debug(msg).
-					String(ConstStreamExistingProjectRoot, existingWriteProjectRoot).
-					String(ConstStreamNewProjectRoot, f.projectRoot).
-					Log()
-			} else {
-				StorageLog(logger).Warn(msg).
-					String(ConstStreamExistingProjectRoot, existingWriteProjectRoot).
-					String(ConstStreamNewProjectRoot, f.projectRoot).
-					Log()
-			}
-		}
-	}
+	writeQueue := f.configureCASWriteQueue()
 
-	// Get or create CAS instance using ResourceCache abstraction (thread-safe)
-	// Use system context for CAS cache operations
 	ctx := pkgctx.NewSystemContext()
 	cas, err := f.casCache.GetOrCreate(ctx, kind, func(ctx context.Context, key string) (*filecas.ContentAddressableStorage, error) {
-		casInstance := filecas.NewContentAddressableStorage(kindDir, key, writeQueue)
-		// Wire per-kind CAS in-memory index to InvalidationShockwaveBus ()
+		casInstance := wave5ProvideCAS(kindDir, key, writeQueue)
 		GetGlobalInvalidationBus().Subscribe(NewCASIndexInvalidationSubscriber(casInstance))
 		return casInstance, nil
 	})
@@ -130,56 +102,70 @@ func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.
 		return nil, errfmt.Errorf(ConstStreamFailedToCreateCasInstanceForKindStrErr, kind, err)
 	}
 
-	// Set up default orphan cleanup callback to queue old hash files for cleanup
-	// NOTE: This is file-backend specific - CAS queues are only used for file backend
-	// This prevents orphaned files when objects are updated with new content (new hash)
-	// Cleanup is queued (not immediate) to avoid blocking CAS updates and provide flexibility
+	f.configureCASOrphanCleanupCallback(cas)
+	bindCASRequiredPostSyncCallback(cas)
+
+	return cas, nil
+}
+
+func (f *FileObjectStorage) configureCASWriteQueue() *caspkg.ListingIndexWriteQueue {
+	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
+	if writeQueue != caspkg.GetGlobalListingIndexWriteQueue() {
+		if writeQueue.GetStorage() == nil {
+			writeQueue.SetStorage(f)
+		}
+		writeQueue.SetProjectRoot(f.projectRoot)
+		return writeQueue
+	}
+
+	existingWriteProjectRoot := writeQueue.GetProjectRoot()
+	existingWriteStorage := writeQueue.GetStorage()
+	if existingWriteStorage == nil {
+		writeQueue.SetStorage(f)
+		writeQueue.SetProjectRoot(f.projectRoot)
+	} else if existingWriteProjectRoot != f.projectRoot {
+		f.logSkippedGlobalQueueBind(
+			"Skipping SetProjectRoot/SetStorage on global CAS index write queue - different project root already set",
+			existingWriteProjectRoot,
+		)
+	}
+	return writeQueue
+}
+
+type wave5CASOrphanRegistrar interface {
+	SetOrphanCleanupCallback(filecas.OrphanCleanupCallback)
+}
+
+type wave5CASPostSyncRegistrar interface {
+	SetRequiredPostSyncCallback(filecas.PostSyncCallback)
+}
+
+func (f *FileObjectStorage) configureCASOrphanCleanupCallback(cas wave5CASOrphanRegistrar) {
 	var cleanupQueue *caspkg.CASOrphanCleanupQueue
 	if f.orphanCleanupQueue != nil {
 		cleanupQueue = f.orphanCleanupQueue
-		// Injected queue (test isolation): already configured by factory
 	} else {
 		cleanupQueue = caspkg.GetGlobalOrphanCleanupQueue()
-		// Configure global queue with project root and storage for audit events
-		// CRITICAL: Only set if queue doesn't already have storage with a different project root
 		existingCleanupProjectRoot := cleanupQueue.GetProjectRoot()
 		existingCleanupStorage := cleanupQueue.GetStorage()
 		if existingCleanupStorage == nil || existingCleanupProjectRoot == f.projectRoot {
 			cleanupQueue.SetProjectRoot(f.projectRoot)
 			cleanupQueue.SetStorage(f)
 		} else {
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			msg := "Skipping SetProjectRoot/SetStorage on global CAS orphan cleanup queue - different project root already set"
-			if IsTestOrTempProjectRoot(f.projectRoot) {
-				StorageLog(logger).Debug(msg).
-					String(ConstStreamExistingProjectRoot, existingCleanupProjectRoot).
-					String(ConstStreamNewProjectRoot, f.projectRoot).
-					Log()
-			} else {
-				StorageLog(logger).Warn(msg).
-					String(ConstStreamExistingProjectRoot, existingCleanupProjectRoot).
-					String(ConstStreamNewProjectRoot, f.projectRoot).
-					Log()
-			}
+			f.logSkippedGlobalQueueBind(
+				"Skipping SetProjectRoot/SetStorage on global CAS orphan cleanup queue - different project root already set",
+				existingCleanupProjectRoot,
+			)
 		}
 	}
 
 	cas.SetOrphanCleanupCallback(func(oldHashFilePath string) error {
-		// Queue the cleanup operation instead of executing immediately
-		// This provides:
-		// - Non-blocking updates (doesn't slow down CAS operations)
-		// - Batching (multiple cleanups processed together)
-		// - Retry capability (failed cleanups can be retried)
-		// - Flexibility (can defer cleanup under load)
-		// - Worker lifecycle management (shuts down when idle, wakes on work)
 		if err := cleanupQueue.EnqueueCleanup(oldHashFilePath); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn(LogEventStorageObjectCASEnqueueOrphanCleanupFailedWarn).
 				String("file_path", oldHashFilePath).
 				WithError(err).
 				Log()
-			// Synchronous fallback: same rename-then-delete as the queue worker so we never
-			// rely solely on the channel when it is full or shutdown is in progress.
 			if rmErr := caspkg.RemoveOrphanCASHashFileSync(oldHashFilePath); rmErr != nil {
 				StorageLog(logger).Warn(LogEventStorageObjectCASOrphanCleanupSyncFailedWarn).
 					String("file_path", oldHashFilePath).
@@ -187,10 +173,26 @@ func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.
 					Log()
 			}
 		}
-		return nil // Always return nil - cleanup is best-effort and queued
+		return nil
 	})
+}
 
-	// Identity commit: required post-sync so ACK cannot outrun object-id-cache.
+func (f *FileObjectStorage) logSkippedGlobalQueueBind(msg, existingRoot string) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if IsTestOrTempProjectRoot(f.projectRoot) {
+		StorageLog(logger).Debug(msg).
+			String(ConstStreamExistingProjectRoot, existingRoot).
+			String(ConstStreamNewProjectRoot, f.projectRoot).
+			Log()
+		return
+	}
+	StorageLog(logger).Warn(msg).
+		String(ConstStreamExistingProjectRoot, existingRoot).
+		String(ConstStreamNewProjectRoot, f.projectRoot).
+		Log()
+}
+
+func bindCASRequiredPostSyncCallback(cas wave5CASPostSyncRegistrar) {
 	cas.SetRequiredPostSyncCallback(func(objectID, casKind, hash, filePath string) error {
 		handler := GetCacheOperationHandler()
 		if handler == nil {
@@ -217,11 +219,6 @@ func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.
 
 		return nil
 	})
-
-	// CAS instance already cached in ResourceCache during GetOrCreate() above.
-	// Write queue project root and storage were set above when we obtained the queue.
-
-	return cas, nil
 }
 
 // filecas.CasHashFilePeekContainsObjectID returns true if path is a readable hash-named YAML whose content

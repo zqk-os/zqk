@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -38,6 +39,7 @@ func (a *ASTAnalyzer) Analyze(filePath string) ([]Prediction, error) {
 	if err != nil {
 		// If the file doesn't parse (e.g., user is halfway through typing),
 		// we just silently ignore rather than flooding logs.
+		logging.LogSwallowedError(err)
 		return nil, nil
 	}
 

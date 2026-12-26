@@ -176,7 +176,7 @@ func (f *FileObjectStorage) findIdentityFieldDependents(ctx context.Context, sec
 	} else {
 		kinds = []string{objects.KindKeystoreEntry}
 	}
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	seen := make(map[string]struct{})
 	var out []string
 	for _, k := range kinds {

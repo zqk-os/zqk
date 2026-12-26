@@ -21,17 +21,14 @@ func TestOsmosisDemo(t *testing.T) {
 		WithArg("help").
 		WithArg("build")
 
-	fmt.Fprintln(os.Stdout, "Running `go help build` through CLI Wrapper...")
+	_, _ = fmt.Fprintln(os.Stdout, "Running `go help build` through CLI Wrapper...")
 	output, err := builder.Execute(context.Background())
 	if err != nil {
 		t.Fatalf("Failed to run command: %v", err)
 	}
 
-	fmt.Fprintf(os.Stdout, "Command exited cleanly (output len: %d bytes)\n", len(output))
+	_, _ = fmt.Fprintf(os.Stdout, "Command exited cleanly (output len: %d bytes)\n", len(output))
 
-	// Wait a moment for async aggregator to process the event
-	time.Sleep(1 * time.Second)
-
-	// Graceful shutdown to ensure logs flush
+	// Graceful shutdown drains and flushes any queued aggregator events deterministically.
 	cli_builders.GetKnowledgeAggregator().Stop()
 }

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
@@ -50,11 +52,7 @@ func (p *PartitionState) Clone() *PartitionState {
 	if p == nil {
 		return nil
 	}
-	var payloadCopy []byte
-	if p.Payload != nil {
-		payloadCopy = make([]byte, len(p.Payload))
-		copy(payloadCopy, p.Payload)
-	}
+	payloadCopy := strutil.CloneBytes(p.Payload)
 	return &PartitionState{
 		ClusterID:   p.ClusterID,
 		PartitionID: p.PartitionID,
@@ -189,7 +187,7 @@ func (d *ForkDetector) Reset() {
 	if d == nil {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.partitions = make(map[string]*PartitionState)
+	concurrency.DoLocked(&d.mu, func() {
+		d.partitions = make(map[string]*PartitionState)
+	})
 }

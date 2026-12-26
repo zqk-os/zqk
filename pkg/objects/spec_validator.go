@@ -3,6 +3,8 @@ package objects
 import (
 	"context"
 	"fmt"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // CriteriaLookupFunc is a function type for looking up criteria IDs by checklist item name
@@ -57,9 +59,23 @@ var RequiredChecklistItems = []string{
 
 // ValidateSpec validates a spec and returns all validation errors
 func (sv *SpecValidator) ValidateSpec(ctx context.Context, spec *Spec) []ValidationError {
-	var errors []ValidationError
+	errors := sv.validateSpecObjectTraits(spec)
 
-	// Validate object-level traits
+	// Validate each field in the resolved spec
+	// ResolvedFields contains the merged field definitions from inheritance chain
+	for fieldName, fieldDef := range spec.ResolvedFields {
+		fieldMap, ok := fieldDef.(map[string]any)
+		if !ok {
+			continue // Skip non-map fields (shouldn't happen in proper specs)
+		}
+		errors = append(errors, sv.validateSpecField(ctx, spec, fieldName, fieldMap)...)
+	}
+
+	return errors
+}
+
+func (sv *SpecValidator) validateSpecObjectTraits(spec *Spec) []ValidationError {
+	var errors []ValidationError
 	traitErrors := sv.traitRegistry.ValidateTraits(spec.ResolvedTraits, "object")
 	for _, traitErr := range traitErrors {
 		errors = append(errors, ValidationError{
@@ -81,137 +97,142 @@ func (sv *SpecValidator) ValidateSpec(ctx context.Context, spec *Spec) []Validat
 			})
 		}
 	}
+	return errors
+}
 
-	// Validate each field in the resolved spec
-	// ResolvedFields contains the merged field definitions from inheritance chain
-	for fieldName, fieldDef := range spec.ResolvedFields {
-		fieldMap, ok := fieldDef.(map[string]any)
-		if !ok {
-			continue // Skip non-map fields (shouldn't happen in proper specs)
-		}
+func (sv *SpecValidator) validateSpecField(ctx context.Context, spec *Spec, fieldName string, fieldMap map[string]any) []ValidationError {
+	fieldTraits := ExtractFieldTraits(fieldMap)
+	var errors []ValidationError
+	if len(fieldTraits) > 0 {
+		errors = append(errors, sv.validateSpecFieldTraits(spec, fieldName, fieldTraits)...)
+	}
+	checklistErrs, hasChecklist := sv.validateSpecFieldChecklist(ctx, fieldName, fieldMap)
+	errors = append(errors, checklistErrs...)
+	if !hasChecklist {
+		return errors
+	}
+	errors = append(errors, sv.validateSpecFieldDisplayLength(fieldName, fieldTraits, fieldMap)...)
+	return errors
+}
 
-		// Validate field-level traits
-		fieldTraits := ExtractFieldTraits(fieldMap)
-		if len(fieldTraits) > 0 {
-			// Expand object traits to get individual traits for dependency checking
-			expandedObjectTraits, _ := sv.traitRegistry.ExpandTraits(spec.ResolvedTraits)
-			// Validate field traits are valid (pass expanded object traits for dependency checking)
-			fieldTraitErrors := sv.traitRegistry.ValidateTraitsWithContext(fieldTraits, "field", expandedObjectTraits)
-			for _, traitErr := range fieldTraitErrors {
-				errors = append(errors, ValidationError{
-					Field:       fieldName,
-					MissingItem: traitErr.Category,
-					CriteriaRef: "",
-					Message:     fmt.Sprintf("Field trait validation error: %s", traitErr.Message),
-				})
-			}
+func (sv *SpecValidator) validateSpecFieldTraits(spec *Spec, fieldName string, fieldTraits []string) []ValidationError {
+	var errors []ValidationError
+	// Expand object traits to get individual traits for dependency checking
+	expandedObjectTraits, err := sv.traitRegistry.ExpandTraits(spec.ResolvedTraits)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	// Validate field traits are valid (pass expanded object traits for dependency checking)
+	fieldTraitErrors := sv.traitRegistry.ValidateTraitsWithContext(fieldTraits, "field", expandedObjectTraits)
+	for _, traitErr := range fieldTraitErrors {
+		errors = append(errors, ValidationError{
+			Field:       fieldName,
+			MissingItem: traitErr.Category,
+			CriteriaRef: "",
+			Message:     fmt.Sprintf("Field trait validation error: %s", traitErr.Message),
+		})
+	}
+	// Validate field traits are subset of object traits
+	consistencyErrors := sv.traitRegistry.ValidateTraitFieldConsistency(spec.ResolvedTraits, fieldTraits, fieldName)
+	for _, traitErr := range consistencyErrors {
+		errors = append(errors, ValidationError{
+			Field:       fieldName,
+			MissingItem: traitErr.Category,
+			CriteriaRef: "",
+			Message:     traitErr.Message,
+		})
+	}
+	return errors
+}
 
-			// Validate field traits are subset of object traits
-			consistencyErrors := sv.traitRegistry.ValidateTraitFieldConsistency(spec.ResolvedTraits, fieldTraits, fieldName)
-			for _, traitErr := range consistencyErrors {
-				errors = append(errors, ValidationError{
-					Field:       fieldName,
-					MissingItem: traitErr.Category,
-					CriteriaRef: "",
-					Message:     traitErr.Message,
-				})
-			}
-		}
-
-		// Get checklist from field definition
-		// Field structure: { type: "...", checklist: { purpose: "...", ... } }
-		checklist, ok := fieldMap["checklist"].(map[string]any)
-		if !ok {
-			// Field has no checklist at all - all items missing
-			for _, item := range RequiredChecklistItems {
-				criteriaRef := sv.getCriteriaRef(ctx, item)
-				errors = append(errors, ValidationError{
-					Field:       fieldName,
-					MissingItem: item,
-					CriteriaRef: criteriaRef,
-					Message:     fmt.Sprintf("Field %s missing checklist (all items required)", fieldName),
-				})
-			}
-			continue
-		}
-
-		// Check each required checklist item
+func (sv *SpecValidator) validateSpecFieldChecklist(ctx context.Context, fieldName string, fieldMap map[string]any) ([]ValidationError, bool) {
+	var errors []ValidationError
+	// Get checklist from field definition
+	// Field structure: { type: "...", checklist: { purpose: "...", ... } }
+	checklist, ok := fieldMap["checklist"].(map[string]any)
+	if !ok {
+		// Field has no checklist at all - all items missing
 		for _, item := range RequiredChecklistItems {
-			// Check if item exists in checklist
-			value, exists := checklist[item]
-			if !exists || value == nil || value == emptyValue {
-				criteriaRef := sv.getCriteriaRef(ctx, item)
-				errors = append(errors, ValidationError{
-					Field:       fieldName,
-					MissingItem: item,
-					CriteriaRef: criteriaRef,
-					Message:     fmt.Sprintf("Field %s missing required checklist item: %s", fieldName, item),
-				})
-			}
+			criteriaRef := sv.getCriteriaRef(ctx, item)
+			errors = append(errors, ValidationError{
+				Field:       fieldName,
+				MissingItem: item,
+				CriteriaRef: criteriaRef,
+				Message:     fmt.Sprintf("Field %s missing checklist (all items required)", fieldName),
+			})
 		}
-
-		// Validate display_length constraint for fields with display-related traits
-		// Fields with listable, filterable, or sortable traits should have display_length
-		// set for proper table formatting (per CRIT-8202 and REQ-019)
-		hasDisplayTrait := false
-		displayTraits := []string{"listable", "filterable", "sortable"}
-		for _, trait := range fieldTraits {
-			for _, displayTrait := range displayTraits {
-				if trait == displayTrait {
-					hasDisplayTrait = true
-					break
-				}
-			}
-			if hasDisplayTrait {
-				break
-			}
-		}
-
-		if hasDisplayTrait {
-			validationMap, hasValidation := fieldMap["validation"].(map[string]any)
-			if hasValidation {
-				// Check if display_length is set
-				displayLength, hasDisplayLength := validationMap["display_length"]
-				if !hasDisplayLength || displayLength == nil {
-					// Warn that fields with display traits should have display_length
-					errors = append(errors, ValidationError{
-						Field:       fieldName,
-						MissingItem: "display_length",
-						CriteriaRef: "",
-						Message:     fmt.Sprintf("Field %s has display-related trait (listable, filterable, or sortable) but missing display_length constraint in validation - required for proper table formatting", fieldName),
-					})
-				} else {
-					// Validate display_length is a positive integer
-					var displayLenInt int
-					switch v := displayLength.(type) {
-					case int:
-						displayLenInt = v
-					case float64:
-						displayLenInt = int(v)
-					default:
-						errors = append(errors, ValidationError{
-							Field:       fieldName,
-							MissingItem: "display_length",
-							CriteriaRef: "",
-							Message:     fmt.Sprintf("Field %s has invalid display_length type: must be an integer, got %T", fieldName, displayLength),
-						})
-						continue
-					}
-
-					if displayLenInt <= 0 {
-						errors = append(errors, ValidationError{
-							Field:       fieldName,
-							MissingItem: "display_length",
-							CriteriaRef: "",
-							Message:     fmt.Sprintf("Field %s has invalid display_length value: must be positive, got %d", fieldName, displayLenInt),
-						})
-					}
-				}
-			}
-		}
+		return errors, false
 	}
 
-	return errors
+	// Check each required checklist item
+	for _, item := range RequiredChecklistItems {
+		// Check if item exists in checklist
+		value, exists := checklist[item]
+		if !exists || value == nil || value == emptyValue {
+			criteriaRef := sv.getCriteriaRef(ctx, item)
+			errors = append(errors, ValidationError{
+				Field:       fieldName,
+				MissingItem: item,
+				CriteriaRef: criteriaRef,
+				Message:     fmt.Sprintf("Field %s missing required checklist item: %s", fieldName, item),
+			})
+		}
+	}
+	return errors, true
+}
+
+func (sv *SpecValidator) validateSpecFieldDisplayLength(fieldName string, fieldTraits []string, fieldMap map[string]any) []ValidationError {
+	// Validate display_length constraint for fields with display-related traits
+	// Fields with listable, filterable, or sortable traits should have display_length
+	// set for proper table formatting (per CRIT-8202 and REQ-019)
+	if !hasAnyDisplayTrait(fieldTraits) {
+		return nil
+	}
+	validationMap, hasValidation := fieldMap["validation"].(map[string]any)
+	if !hasValidation {
+		return nil
+	}
+	displayLength, hasDisplayLength := validationMap["display_length"]
+	if !hasDisplayLength || displayLength == nil {
+		return []ValidationError{{
+			Field:       fieldName,
+			MissingItem: "display_length",
+			CriteriaRef: "",
+			Message:     fmt.Sprintf("Field %s has display-related trait (listable, filterable, or sortable) but missing display_length constraint in validation - required for proper table formatting", fieldName),
+		}}
+	}
+	var displayLenInt int
+	switch v := displayLength.(type) {
+	case int:
+		displayLenInt = v
+	case float64:
+		displayLenInt = int(v)
+	default:
+		return []ValidationError{{
+			Field:       fieldName,
+			MissingItem: "display_length",
+			CriteriaRef: "",
+			Message:     fmt.Sprintf("Field %s has invalid display_length type: must be an integer, got %T", fieldName, displayLength),
+		}}
+	}
+	if displayLenInt <= 0 {
+		return []ValidationError{{
+			Field:       fieldName,
+			MissingItem: "display_length",
+			CriteriaRef: "",
+			Message:     fmt.Sprintf("Field %s has invalid display_length value: must be positive, got %d", fieldName, displayLenInt),
+		}}
+	}
+	return nil
+}
+
+func hasAnyDisplayTrait(fieldTraits []string) bool {
+	for _, trait := range fieldTraits {
+		if trait == "listable" || trait == "filterable" || trait == "sortable" {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateLoadedSpec runs field-vetting, trait, and display constraint checks on a resolved spec.

@@ -74,20 +74,14 @@ type dirScanResult struct {
 // getDirScanLock returns a mutex for a specific directory (to serialize scans)
 func getDirScanLock(ctx context.Context, dirPath string) *sync.Mutex {
 	var lock *sync.Mutex
-	var exists bool
-	_ = concurrency.RunInLockOrLog(
-		&dirScanLocksLock, locknames.LockNameBatchGeneratorGetDirScanLock, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			lock, ok = dirScanLocks[dirPath]
-			exists = ok
-			if !exists {
-				lock = &sync.Mutex{}
-				dirScanLocks[dirPath] = lock
-			}
-			return nil
-		},
-	)
+	runInLockLogged(&dirScanLocksLock, locknames.LockNameBatchGeneratorGetDirScanLock, func() {
+		var ok bool
+		lock, ok = dirScanLocks[dirPath]
+		if !ok {
+			lock = &sync.Mutex{}
+			dirScanLocks[dirPath] = lock
+		}
+	})
 	return lock
 }
 
@@ -192,36 +186,26 @@ func GetBatchIDGeneratorLegacy(ctx context.Context, kindDir, kind, prefix string
 	// Fast path: check if generator exists (read lock)
 	var generator *BatchIDGenerator
 	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&batchGeneratorsLock, locknames.LockNameBatchGeneratorLegacyGetFast, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			generator, ok = batchGenerators[key]
-			exists = ok
-			return nil
-		},
-	)
+	runInRLockLogged(&batchGeneratorsLock, locknames.LockNameBatchGeneratorLegacyGetFast, func() {
+		generator, exists = batchGenerators[key]
+	})
 
 	if exists {
 		return generator
 	}
 
 	// Slow path: create new generator (write lock)
-	_ = concurrency.RunInLockOrLog(
-		&batchGeneratorsLock, locknames.LockNameBatchGeneratorLegacyGetCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Double-check after acquiring write lock (another goroutine might have created it)
-			if existingGen, ok := batchGenerators[key]; ok {
-				generator = existingGen
-				return nil
-			}
+	runInLockLogged(&batchGeneratorsLock, locknames.LockNameBatchGeneratorLegacyGetCreate, func() {
+		// Double-check after acquiring write lock (another goroutine might have created it)
+		if existingGen, ok := batchGenerators[key]; ok {
+			generator = existingGen
+			return
+		}
 
-			// Create new generator
-			generator = NewBatchIDGenerator(ctx, kindDir, kind, prefix, minDigits, startAt)
-			batchGenerators[key] = generator
-			return nil
-		},
-	)
+		// Create new generator
+		generator = NewBatchIDGenerator(ctx, kindDir, kind, prefix, minDigits, startAt)
+		batchGenerators[key] = generator
+	})
 
 	return generator
 }
@@ -310,31 +294,27 @@ func (g *BatchIDGenerator) GenerateNextID() (string, error) {
 // When set, GenerateNextID and GenerateBatchIDs allocate from the file (one lock per batch).
 // Call after construction (e.g. from GetAuditIDGenerator).
 func (g *BatchIDGenerator) SetSequenceFileDir(dir string) {
-	var err_swallow_1 = concurrency.RunInLock(&g.mu, func() error {
+	if err := concurrency.RunInLock(&g.mu, func() error {
 		g.sequenceFileDir = dir
 		return nil
-	})
-	if err_swallow_1 !=
-
-		// GenerateBatchIDs generates multiple IDs in a single batch (thread-safe).
-		// When sequenceFileDir is set, allocates from the sequence file (atomic range); otherwise uses scan-based allocation.
-		nil {
-		logging.LogSwallowedError(err_swallow_1)
+	}); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }
 
+// GenerateBatchIDs generates multiple IDs in a single batch (thread-safe).
+// When sequenceFileDir is set, allocates from the sequence file (atomic range); otherwise uses scan-based allocation.
 func (g *BatchIDGenerator) GenerateBatchIDs(batchSize int) ([]string, error) {
 	if batchSize <= 0 {
 		batchSize = 1
 	}
 
 	var seqDir string
-	var err_swallow_2 = concurrency.RunInLock(&g.mu, func() error {
+	if err := concurrency.RunInLock(&g.mu, func() error {
 		seqDir = g.sequenceFileDir
 		return nil
-	})
-	if err_swallow_2 != nil {
-		logging.LogSwallowedError(err_swallow_2)
+	}); err != nil {
+		logging.LogSwallowedError(err)
 	}
 	if seqDir != emptyValue {
 		seedMax := func() (int, error) { return g.GetMaxSequence() }
@@ -348,36 +328,11 @@ func (g *BatchIDGenerator) GenerateBatchIDs(batchSize int) ([]string, error) {
 	}
 
 	var ids []string
-	var genErr error
 	err := concurrency.RunInLockWithLogger(
 		&g.mu, locknames.LockNameBatchGeneratorGenerateBatch, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			// Initialize or rescan if needed
-			// Check shared cache first to avoid redundant scans
-			needsScan := !g.initialized || g.scanCount >= g.scanThreshold
-			if needsScan {
-				// Try to get from shared cache first (avoids redundant directory scans)
-				cachedMaxSeq := g.getCachedMaxSequence()
-				if cachedMaxSeq >= 0 {
-					// Cache hit - use cached value
-					if cachedMaxSeq > g.lastSequence {
-						g.lastSequence = cachedMaxSeq
-					}
-					g.initialized = true
-					g.scanCount = 0
-					g.lastScanTime = time.Now()
-				} else {
-					// Cache miss or stale - scan directory
-					// NOTE: scanDirectory no longer unlocks/re-locks g.mu to avoid double-unlock
-					// The lock is managed by WithLockTimeout
-					genErr = g.scanDirectory()
-					if genErr != nil {
-						return errfmt.Newf(ConstFailedToScanDirectory).Wrap(genErr)
-					}
-					g.initialized = true
-					g.scanCount = 0
-					g.lastScanTime = time.Now()
-				}
+			if err := g.ensureInitializedLocked(); err != nil {
+				return err
 			}
 
 			// Generate batch of IDs
@@ -413,10 +368,34 @@ func (g *BatchIDGenerator) GenerateBatchIDs(batchSize int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if genErr != nil {
-		return nil, genErr
-	}
 	return ids, nil
+}
+
+// ensureInitializedLocked checks whether the generator needs an initial scan or rescan
+// and updates lastSequence/initialized state under g.mu.
+func (g *BatchIDGenerator) ensureInitializedLocked() error {
+	needsScan := !g.initialized || g.scanCount >= g.scanThreshold
+	if !needsScan {
+		return nil
+	}
+	// Try to get from shared cache first (avoids redundant directory scans)
+	cachedMaxSeq := g.getCachedMaxSequence()
+	if cachedMaxSeq >= 0 {
+		if cachedMaxSeq > g.lastSequence {
+			g.lastSequence = cachedMaxSeq
+		}
+		g.initialized = true
+		g.scanCount = 0
+		g.lastScanTime = time.Now()
+		return nil
+	}
+	if err := g.scanDirectory(); err != nil {
+		return errfmt.Newf(ConstFailedToScanDirectory).Wrap(err)
+	}
+	g.initialized = true
+	g.scanCount = 0
+	g.lastScanTime = time.Now()
+	return nil
 }
 
 // getCachedMaxSequence gets max sequence from shared cache (if available and fresh)
@@ -425,32 +404,14 @@ func (g *BatchIDGenerator) GenerateBatchIDs(batchSize int) ([]string, error) {
 // NOTE: Cache key includes prefix because different prefixes in same directory have different sequences
 func (g *BatchIDGenerator) getCachedMaxSequence() int {
 	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
-	var cached *dirScanResult
-	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&dirScanCacheLock, locknames.LockNameBatchGeneratorGetCachedCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			cached, ok = dirScanCache[cacheKey]
-			exists = ok
-			return nil
-		},
+	exists, scanTime, maxSeq := lookupDirScanCache(
+		cacheKey,
+		locknames.LockNameBatchGeneratorGetCachedCheck,
+		locknames.LockNameBatchGeneratorGetCachedRead,
 	)
-
 	if !exists {
 		return -1 // Cache miss
 	}
-
-	var scanTime time.Time
-	var maxSeq int
-	_ = concurrency.RunInRLockOrLog(
-		&cached.mu, locknames.LockNameBatchGeneratorGetCachedRead, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			scanTime = cached.scanTime
-			maxSeq = cached.maxSequence
-			return nil
-		},
-	)
 
 	// Check if cache is fresh (within TTL)
 	if time.Since(scanTime) < dirScanConfig.CacheTTL {
@@ -567,13 +528,9 @@ func (g *BatchIDGenerator) getCachedMaxSequence() int {
 // GetLastSequence returns the last sequence number used (for testing/debugging)
 func (g *BatchIDGenerator) GetLastSequence() int {
 	var lastSeq int
-	_ = concurrency.RunInLockOrLog(
-		&g.mu, locknames.LockNameBatchGeneratorGetLastSequence, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			lastSeq = g.lastSequence
-			return nil
-		},
-	)
+	runInLockLogged(&g.mu, locknames.LockNameBatchGeneratorGetLastSequence, func() {
+		lastSeq = g.lastSequence
+	})
 	return lastSeq
 }
 
@@ -582,29 +539,11 @@ func (g *BatchIDGenerator) GetLastSequence() int {
 // so the next ID is never handed out twice. Returns (0, nil) if no IDs exist yet.
 func (g *BatchIDGenerator) GetMaxSequence() (int, error) {
 	var maxSeq int
-	var genErr error
 	err := concurrency.RunInLockWithLogger(
 		&g.mu, locknames.LockNameBatchGeneratorGetMaxSequence, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			needsScan := !g.initialized || g.scanCount >= g.scanThreshold
-			if needsScan {
-				cachedMaxSeq := g.getCachedMaxSequence()
-				if cachedMaxSeq >= 0 {
-					if cachedMaxSeq > g.lastSequence {
-						g.lastSequence = cachedMaxSeq
-					}
-					g.initialized = true
-					g.scanCount = 0
-					g.lastScanTime = time.Now()
-				} else {
-					genErr = g.scanDirectory()
-					if genErr != nil {
-						return errfmt.Newf(ConstFailedToScanDirectory).Wrap(genErr)
-					}
-					g.initialized = true
-					g.scanCount = 0
-					g.lastScanTime = time.Now()
-				}
+			if err := g.ensureInitializedLocked(); err != nil {
+				return err
 			}
 			maxSeq = g.lastSequence
 			if maxSeq < g.startAt {
@@ -616,20 +555,13 @@ func (g *BatchIDGenerator) GetMaxSequence() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if genErr != nil {
-		return 0, genErr
-	}
 	return maxSeq, nil
 }
 
 // Reset forces a rescan on the next ID generation (for testing)
 func (g *BatchIDGenerator) Reset() {
-	_ = concurrency.RunInLockOrLog(
-		&g.mu, locknames.LockNameBatchGeneratorReset, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			g.initialized = false
-			g.scanCount = 0
-			return nil
-		},
-	)
+	runInLockLogged(&g.mu, locknames.LockNameBatchGeneratorReset, func() {
+		g.initialized = false
+		g.scanCount = 0
+	})
 }

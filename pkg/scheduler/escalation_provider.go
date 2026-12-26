@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -99,13 +100,19 @@ func (c *EscalationChain) Evaluate(ctx context.Context, failures int, notice Esc
 type InboxEscalationProvider struct {
 	InboxDir   string
 	MaxHistory int
+	nowFn      func() time.Time
 }
 
 func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationNotice) error {
-	if notice.Timestamp == "" {
-		notice.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	now := time.Now
+	if p.nowFn != nil {
+		now = p.nowFn
 	}
-	_ = fileutil.EnsureDir(p.InboxDir) //nolint:errcheck
+	nowUTC := now().UTC()
+	if notice.Timestamp == "" {
+		notice.Timestamp = nowUTC.Format(time.RFC3339)
+	}
+	logging.LogSwallowedError(fileutil.EnsureDir(p.InboxDir))
 
 	data, err := json.MarshalIndent(notice, "", "  ")
 	if err != nil {
@@ -118,7 +125,7 @@ func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationN
 		return err
 	}
 
-	filename := fmt.Sprintf("CAP-ESCALATION-%s.json", time.Now().UTC().Format("20060102-150405"))
+	filename := fmt.Sprintf("CAP-ESCALATION-%s.json", nowUTC.Format("20060102-150405"))
 	if err := fileutil.WriteFileAtomic(filepath.Join(p.InboxDir, filename), data, paths.FilePerm600); err != nil {
 		return err
 	}
@@ -147,7 +154,7 @@ func (p *InboxEscalationProvider) pruneHistory() {
 	sort.Strings(escalationFiles)
 	toRemove := len(escalationFiles) - p.MaxHistory
 	for i := 0; i < toRemove; i++ {
-		_ = fileutil.Remove(filepath.Join(p.InboxDir, escalationFiles[i]))
+		logging.LogSwallowedError(fileutil.Remove(filepath.Join(p.InboxDir, escalationFiles[i])))
 	}
 }
 
@@ -172,11 +179,11 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("🚨 *[CRITICAL] ZQK Alert*: %s\n", notice.Title))
+	fmt.Fprintf(&sb, "🚨 *[CRITICAL] ZQK Alert*: %s\n", notice.Title)
 	if len(notice.Issues) > 0 {
 		sb.WriteString("*Issues:*\n")
 		for _, issue := range notice.Issues {
-			sb.WriteString(fmt.Sprintf("• %s\n", issue))
+			fmt.Fprintf(&sb, "• %s\n", issue)
 		}
 	}
 	if len(notice.Context) > 0 {
@@ -187,13 +194,13 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			sb.WriteString(fmt.Sprintf("• `%s`: %v\n", k, notice.Context[k]))
+			fmt.Fprintf(&sb, "• `%s`: %v\n", k, notice.Context[k])
 		}
 	}
 	if len(notice.SuggestedActions) > 0 {
 		sb.WriteString("*Suggested Actions:*\n")
 		for i, act := range notice.SuggestedActions {
-			sb.WriteString(fmt.Sprintf("%d. `%s`\n", i+1, act))
+			fmt.Fprintf(&sb, "%d. `%s`\n", i+1, act)
 		}
 	}
 
@@ -218,10 +225,12 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+		logging.LogSwallowedError(readErr)
 		return fmt.Errorf("webhook rejected with status %d: %s", resp.StatusCode, string(respBody))
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	logging.LogSwallowedError(copyErr)
 	return nil
 }
 
@@ -374,16 +383,12 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	prompt := notice.buildPrompt()
 
 	// Write prompt to temp file for command to read
-	var promptFile string
+	promptDir := filepath.Join(fileutil.TempDir(), "zqk_escalation")
 	if p.ProjectRoot != "" {
-		stateDir := filepath.Join(p.ProjectRoot, paths.ProjectDataDir, paths.StateDir)
-		_ = fileutil.EnsureDir(stateDir) //nolint:errcheck
-		promptFile = filepath.Join(stateDir, "cap_escalation_prompt.txt")
-	} else {
-		promptDir := filepath.Join(fileutil.TempDir(), "zqk_escalation")
-		_ = fileutil.EnsureDir(promptDir) //nolint:errcheck
-		promptFile = filepath.Join(promptDir, "cap_escalation_prompt.txt")
+		promptDir = filepath.Join(p.ProjectRoot, paths.ProjectDataDir, paths.StateDir)
 	}
+	logging.LogSwallowedError(fileutil.EnsureDir(promptDir))
+	promptFile := filepath.Join(promptDir, "cap_escalation_prompt.txt")
 	if err := fileutil.WriteFileAtomic(promptFile, []byte(prompt), paths.FilePerm600); err != nil {
 		return fmt.Errorf("failed to write prompt file: %w", err)
 	}
@@ -407,12 +412,12 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 // buildPrompt creates a human/agent-readable prompt from the escalation notice.
 func (n *EscalationNotice) buildPrompt() string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("%s\n\n", n.Title))
+	fmt.Fprintf(&sb, "%s\n\n", n.Title)
 
 	if len(n.Issues) > 0 {
 		sb.WriteString("Issues:\n")
 		for _, issue := range n.Issues {
-			sb.WriteString(fmt.Sprintf("- %s\n", issue))
+			fmt.Fprintf(&sb, "- %s\n", issue)
 		}
 		sb.WriteString("\n")
 	}
@@ -425,7 +430,7 @@ func (n *EscalationNotice) buildPrompt() string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			sb.WriteString(fmt.Sprintf("  %s: %v\n", k, n.Context[k]))
+			fmt.Fprintf(&sb, "  %s: %v\n", k, n.Context[k])
 		}
 		sb.WriteString("\n")
 	}
@@ -433,7 +438,7 @@ func (n *EscalationNotice) buildPrompt() string {
 	if len(n.SuggestedActions) > 0 {
 		sb.WriteString("Suggested actions:\n")
 		for i, action := range n.SuggestedActions {
-			sb.WriteString(fmt.Sprintf("  %d. %s\n", i+1, action))
+			fmt.Fprintf(&sb, "  %d. %s\n", i+1, action)
 		}
 	}
 

@@ -55,10 +55,7 @@ fields:
 		t.Error("Second load should return cached spec (same pointer)")
 	}
 
-	// Wait a bit to ensure mtime changes
-	time.Sleep(10 * time.Millisecond)
-
-	// Modify file (simulate another process changing it)
+	// Modify file (simulate another process changing it) and advance mtime deterministically
 	updatedContent := `ontology: test_spec
 schema_version: "1.0"
 fields:
@@ -69,6 +66,10 @@ fields:
 `
 	if err := fileutil.WriteFile(specFile, []byte(updatedContent), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update spec file: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(specFile, futureTime, futureTime); err != nil {
+		t.Fatalf("Failed to advance spec file mtime: %v", err)
 	}
 
 	// Load again (should detect change and reload)
@@ -134,10 +135,7 @@ fields:
 	// Invalidate only spec1
 	loader.InvalidateSpec("spec1")
 
-	// Wait a bit
-	time.Sleep(10 * time.Millisecond)
-
-	// Modify spec1
+	// Modify spec1 and advance mtime deterministically
 	updatedSpec1Content := `ontology: spec1
 schema_version: "1.0"
 fields:
@@ -148,6 +146,10 @@ fields:
 `
 	if err := fileutil.WriteFile(spec1File, []byte(updatedSpec1Content), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update spec1: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(spec1File, futureTime, futureTime); err != nil {
+		t.Fatalf("Failed to advance spec1 mtime: %v", err)
 	}
 
 	// Load spec1 (should reload)
@@ -204,8 +206,7 @@ fields:
 	// Invalidate by file path
 	loader.InvalidateSpecByFile(specFile)
 
-	// Wait and modify file
-	time.Sleep(10 * time.Millisecond)
+	// Modify file and advance mtime deterministically
 	updatedContent := `ontology: test_spec
 schema_version: "1.0"
 fields:
@@ -216,6 +217,10 @@ fields:
 `
 	if err := fileutil.WriteFile(specFile, []byte(updatedContent), paths.FilePerm644); err != nil {
 		t.Fatalf("Failed to update spec file: %v", err)
+	}
+	futureTime := time.Now().Add(2 * time.Second)
+	if err := fileutil.Chtimes(specFile, futureTime, futureTime); err != nil {
+		t.Fatalf("Failed to advance spec file mtime: %v", err)
 	}
 
 	// Load again (should reload)

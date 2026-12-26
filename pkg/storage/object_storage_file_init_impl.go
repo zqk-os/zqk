@@ -33,22 +33,56 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
-	// Priority: explicit parameter > environment variable > auto-discovery
-	// This allows clean context switching without shell-specific environment variables
-	explicitProjectRoot := projectRoot != emptyValue // capture before resolve so we know caller intent
+
+	resolvedRoot, processDir, err := resolveFileObjectStorageProjectAndProcessDir(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := EnsurePathAliasCacheReady(resolvedRoot); err != nil {
+		return nil, errfmt.Newf(ConstStreamEnsurePathAliasCache).Wrap(err)
+	}
+
+	f := buildBaseFileObjectStorage(resolvedRoot, processDir)
+	if IsTestOrTempProjectRoot(resolvedRoot) {
+		ensureTestIdentityCacheHandler()
+	}
+
+	if opt != nil && opt.SkipGlobalWiring {
+		f.skipGlobalWiring = true
+		return f, nil
+	}
+
+	BindReverseReferenceIndexProjectRoot(resolvedRoot)
+
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	wireGlobalAuditBufferForStorage(f, resolvedRoot, logger)
+	wireGlobalIOQueueManagerForStorage(f, resolvedRoot)
+
+	if !f.skipGlobalWiring {
+		InitializeAsyncValidationStrategies(resolvedRoot)
+	}
+
+	if err := initFileObjectStorageWriteBehind(f, resolvedRoot, opt, logger); err != nil {
+		return nil, err
+	}
+
+	if err := rejectWriteBehindOnPrivilegedWriterRole(f); err != nil {
+		return nil, err
+	}
+
+	return f, nil
+}
+
+func resolveFileObjectStorageProjectAndProcessDir(projectRoot string) (string, string, error) {
+	explicitProjectRoot := projectRoot != emptyValue
 	if projectRoot == emptyValue {
-		// Same precedence as CLI (ZQK_PROJECT_ROOT, ZQK_TEST_ROOT, then CWD discovery).
 		projectRoot = paths.ResolveProjectRoot(".")
 	}
 	if projectRoot == emptyValue {
-		return nil, errfmt.Errorf(ConstStreamCouldNotFindProjectRoot)
+		return "", "", errfmt.Errorf(ConstStreamCouldNotFindProjectRoot)
 	}
 
-	// Determine process directory.
-	// When caller passed explicit projectRoot (e.g. tests pass testRoot), always use
-	// projectRoot-based path so ZQK_TEST_DATA_DIR from other parallel tests never wins.
-	// When using ZQK_TEST_DATA_DIR, require it to be under projectRoot so parallel tests
-	// cannot pollute our processDir (e.g. other test's path containing /001/).
 	var processDir string
 	testDataDir := config.PathsTestDataDir().OrDefault("")
 	when.When(func() bool {
@@ -73,32 +107,22 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 	if _, err := fileutil.Stat(processDir); err != nil {
 		if fileutil.IsNotExist(err) {
 			if mkErr := fileutil.MkdirAll(processDir, paths.DirPerm755); mkErr != nil {
-				return nil, errfmt.Newf(ConstStreamProcessDirectoryNotFound).Wrap(mkErr)
+				return "", "", errfmt.Newf(ConstStreamProcessDirectoryNotFound).Wrap(mkErr)
 			}
 		} else {
-			return nil, errfmt.Newf(ConstStreamProcessDirectoryNotFound).Wrap(err)
+			return "", "", errfmt.Newf(ConstStreamProcessDirectoryNotFound).Wrap(err)
 		}
 	}
 
-	// Stream-backed kinds resolve segment dirs via paths.ResolvePathStrict (prefix:streams/<kind>).
-	// Without the per-project alias cache, AppendToStream fails with ErrPathAliasNotInCache and
-	// write-behind apply never advances (drain timeouts). Same as scheduler pre-warm / path-cache check.
-	if err := EnsurePathAliasCacheReady(projectRoot); err != nil {
-		return nil, errfmt.Newf(ConstStreamEnsurePathAliasCache).Wrap(err)
-	}
+	return projectRoot, processDir, nil
+}
 
-	// Initialize loaders with instance-specific directories
-	// Each storage instance uses its own loaders pointing to its project's directories
-	// This allows clean context switching between projects without global state conflicts
+func buildBaseFileObjectStorage(projectRoot, processDir string) *FileObjectStorage {
 	specsDir := filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)
 	if _, err := fileutil.Stat(specsDir); fileutil.IsNotExist(err) {
 		specsDir = filepath.Join(processDir, "_internal", "object_specs")
 	}
 	specLoader := objects.NewSpecLoader(specsDir)
-
-	// Note: We create instance-specific loaders rather than using global ones
-	// to ensure each storage instance uses the correct project's specs/lifecycles.
-	// Global loader is still available for other use cases, but storage uses instance-specific.
 
 	lifecyclesDir := filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir)
 	if _, err := fileutil.Stat(lifecyclesDir); fileutil.IsNotExist(err) {
@@ -107,30 +131,16 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 	lifecycleLoader := objects.NewLifecycleLoader(lifecyclesDir)
 
 	specLoader.SetBuilderRegistry(builders.NewSpecLoaderAdapter(builders.GetGlobalRegistry()))
-
-	// Load only base specs (EnsureReady). Do NOT pre-warm every kind: profile showed
-	// LoadSpecWithInheritance + loadSpecWithInheritanceRecursive at ~35% of CRUD CPU; doing
-	// ReadDir + LoadSpecWithInheritance for every spec on every NewFileObjectStorage (each CLI
-	// run is a new process) made init slow. Specs are loaded on first use and cached (use cache).
-	// OBJECT_OPERATIONS_PERFORMANCE.md: avoid spec load in hot path; target millisecond-level.
 	if err := specLoader.EnsureReady(context.Background()); err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Debug(LogEventStorageObjectFileSpecEnsureReadyWarnDebug).WithError(err).Log()
 	}
 
-	// Create validator with loaders
-	// Use instance-specific loaders to ensure correct project context
 	validator := validation.NewGoValidatorWithLoaders(specLoader, lifecycleLoader)
-
-	// Initialize ID validator with instance-specific specs directory
-	// This ensures ID validation uses the correct project's specs
 	idValidator := validation.NewIDValidator(specsDir)
-
-	// Folder layout comes from bucketing_strategy objects (and CAS-only defaults).
-	// config.yaml storage.bucketing is not consulted.
 	bucketStrategyRegistry := (*DefaultBucketStrategyRegistry)(nil)
 
-	f := &FileObjectStorage{
+	return &FileObjectStorage{
 		projectRoot:            projectRoot,
 		processDir:             processDir,
 		validator:              validator,
@@ -142,29 +152,11 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 		casCache:               &ResourceCache[*filecas.ContentAddressableStorage]{},
 		hashRegistryCache:      &ResourceCache[*HashRegistry]{},
 	}
+}
 
-	if IsTestOrTempProjectRoot(projectRoot) {
-		ensureTestIdentityCacheHandler()
-	}
-
-	// Optionally skip wiring to globals (test isolation)
-	if opt != nil && opt.SkipGlobalWiring {
-		f.skipGlobalWiring = true
-		return f, nil
-	}
-
-	// Reverse-ref dependents cache: load disk snapshot for this project so cross-process
-	// lookups (promote membership, shockwave) see prior CUD. Incremental SaveCache follows
-	// create/update/delete. TRACK: core-backlog
-	BindReverseReferenceIndexProjectRoot(projectRoot)
-
-	// Set fileStorage on the global audit event buffer for CAS routing
-	// NOTE: This is file-backend specific - global singletons are only used for file backend
-	// CRITICAL: Only set if buffer doesn't already have a fileStorage with a different project root
-	// This prevents overwriting when multiple storage instances exist (e.g., main project + scenario)
+func wireGlobalAuditBufferForStorage(f *FileObjectStorage, projectRoot string, logger logging.Logger) {
 	buffer := GetGlobalAuditEventBuffer()
 	var existingFileStorage *FileObjectStorage
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	err := concurrency.RunInRLockWithLogger(&buffer.mu, locknames.LockNameAuditBufferGetFilestorage, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		existingFileStorage = buffer.fileStorage
@@ -182,33 +174,16 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 		buffer.SetFileStorage(f)
 		buffer.SetProjectRoot(projectRoot)
 	}).OrElse(func() {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		existingRoot := "unknown"
 		if existingFileStorage != nil {
 			existingRoot = existingFileStorage.GetProjectRoot()
 		}
-		msg := ConstStreamSkippingSetfilestorageOnGlobalAuditBuffer
-		if IsTestOrTempProjectRoot(projectRoot) {
-			StorageLog(logger).Debug(msg).
-				String(ConstStreamExistingProjectRoot, existingRoot).
-				String(ConstStreamNewProjectRoot, projectRoot).
-				Log()
-		} else {
-			StorageLog(logger).Warn(msg).
-				String(ConstStreamExistingProjectRoot, existingRoot).
-				String(ConstStreamNewProjectRoot, projectRoot).
-				Log()
-		}
+		f.logGlobalWiringSkip(ConstStreamSkippingSetfilestorageOnGlobalAuditBuffer, existingRoot, projectRoot)
 	}).Run()
+}
 
-	// Initialize I/O queue manager with this storage instance
-	// NOTE: This is file-backend specific - IO queue is only used for file backend
-	// This enables queued I/O operations when feature flag is enabled
-	// CRITICAL: Only set if queue manager doesn't already have storage with a different project root
-	// Note: IOQueueManager is a global singleton that may be initialized before command context exists
-	// Use system context for package initialization
+func wireGlobalIOQueueManagerForStorage(f *FileObjectStorage, projectRoot string) {
 	ioQueueManager := GetGlobalIOQueueManager(pkgctx.NewSystemContext())
-	// Lock-free reads using atomic.Value (replaces mutex)
 	existingQueueProjectRoot := ioQueueManager.GetProjectRoot()
 	var existingStorage ObjectStorageProvider
 	if storage := ioQueueManager.GetStorage(); storage != nil {
@@ -220,75 +195,68 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 		ioQueueManager.SetStorage(f)
 		ioQueueManager.SetProjectRoot(projectRoot)
 	}).OrElse(func() {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		msg := "Skipping SetStorage/SetProjectRoot on global IO queue manager - different project root already set"
-		if IsTestOrTempProjectRoot(projectRoot) {
-			StorageLog(logger).Debug(msg).
-				String(ConstStreamExistingProjectRoot, existingQueueProjectRoot).
-				String(ConstStreamNewProjectRoot, projectRoot).
-				Log()
-		} else {
-			StorageLog(logger).Warn(msg).
-				String(ConstStreamExistingProjectRoot, existingQueueProjectRoot).
-				String(ConstStreamNewProjectRoot, projectRoot).
-				Log()
-		}
+		f.logGlobalWiringSkip(
+			"Skipping SetStorage/SetProjectRoot on global IO queue manager - different project root already set",
+			existingQueueProjectRoot,
+			projectRoot,
+		)
 	}).Run()
+}
 
-	// Initialize async validation strategies for high-volume CAS kinds (audit_event, mcp_session, doc_entry).
-	// This starts background file scanners that maintain a cache of existing files, reducing
-	// os.Stat calls during index persistence. Skipped in test mode to avoid global state.
-	// See core-backlog for design details.
-	if !f.skipGlobalWiring {
-		InitializeAsyncValidationStrategies(projectRoot)
+func (f *FileObjectStorage) logGlobalWiringSkip(msg, existingRoot, projectRoot string) {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if IsTestOrTempProjectRoot(projectRoot) {
+		StorageLog(logger).Debug(msg).
+			String(ConstStreamExistingProjectRoot, existingRoot).
+			String(ConstStreamNewProjectRoot, projectRoot).
+			Log()
+		return
+	}
+	StorageLog(logger).Warn(msg).
+		String(ConstStreamExistingProjectRoot, existingRoot).
+		String(ConstStreamNewProjectRoot, projectRoot).
+		Log()
+}
+
+func initFileObjectStorageWriteBehind(f *FileObjectStorage, projectRoot string, opt *FileObjectStorageOptions, logger logging.Logger) error {
+	if projectRoot == emptyValue || f.skipGlobalWiring || zqkenv.PrivilegedWriterDaemonRole() {
+		return nil
+	}
+	wal, err := AcquireObjectWAL(projectRoot)
+	if err != nil {
+		StorageLog(logger).Warn(LogEventStorageObjectFileWALInitFailedSyncFallbackWarn).WithError(err).Log()
+		return nil
+	}
+	f.storeWAL(wal)
+	if !tryClaimWriteBehindOwner(projectRoot, f) {
+		logWriteBehindOwnerSkipped(projectRoot)
+		return nil
 	}
 
-	// Write-behind (Option B): shared ObjectWAL per project root + at most one worker.
-	// Extra NewFileObjectStorage calls must not OpenFile(object.wal) again — CompactWAL
-	// renames leave deleted-inode FDs and explode handle counts (see object_wal_registry.go).
-	// Privileged-writer daemon is the CAS endpoint, not a second WAL owner: replay here
-	// is the 8GB / EMFILE footgun (sample 2026-08-26 zqk-stable object daemon).
-	if projectRoot != emptyValue && !f.skipGlobalWiring && !zqkenv.PrivilegedWriterDaemonRole() {
-		wal, err := AcquireObjectWAL(projectRoot)
-		if err != nil {
-			StorageLog(logger).Warn(LogEventStorageObjectFileWALInitFailedSyncFallbackWarn).WithError(err).Log()
-		} else {
-			f.storeWAL(wal)
-			if tryClaimWriteBehindOwner(projectRoot, f) {
-				writeBuf := NewObjectWriteBuffer()
-				worker := NewObjectWriteBehindWorker(writeBuf, wal, projectRoot, f)
-				f.storeWriteBuffer(writeBuf)
-				f.storeWriteBehindWorker(worker)
-				initCtx := context.Background()
-				if opt != nil && opt.InitContext != nil {
-					initCtx = opt.InitContext
-				}
-				f.initCtxMu.Lock()
-				f.initCtx = initCtx
-				f.initCtxMu.Unlock()
-				defer func() {
-					f.initCtxMu.Lock()
-					f.initCtx = nil
-					f.initCtxMu.Unlock()
-				}()
-				if startErr := worker.Start(initCtx); startErr != nil {
-					releaseWriteBehindOwner(projectRoot, f)
-					_ = ReleaseObjectWAL(projectRoot, wal)
-					f.storeWriteBehindWorker(nil)
-					f.storeWriteBuffer(nil)
-					f.storeWAL(nil)
-					return nil, startErr
-				}
-				GetGlobalShutdownCoordinator().RegisterQueue(worker)
-			} else {
-				logWriteBehindOwnerSkipped(projectRoot)
-			}
-		}
+	writeBuf := NewObjectWriteBuffer()
+	worker := NewObjectWriteBehindWorker(writeBuf, wal, projectRoot, f)
+	f.storeWriteBuffer(writeBuf)
+	f.storeWriteBehindWorker(worker)
+	initCtx := context.Background()
+	if opt != nil && opt.InitContext != nil {
+		initCtx = opt.InitContext
 	}
-
-	if err := rejectWriteBehindOnPrivilegedWriterRole(f); err != nil {
-		return nil, err
+	f.initCtxMu.Lock()
+	f.initCtx = initCtx
+	f.initCtxMu.Unlock()
+	defer func() {
+		f.initCtxMu.Lock()
+		f.initCtx = nil
+		f.initCtxMu.Unlock()
+	}()
+	if startErr := worker.Start(initCtx); startErr != nil {
+		releaseWriteBehindOwner(projectRoot, f)
+		logging.LogSwallowedError(ReleaseObjectWAL(projectRoot, wal))
+		f.storeWriteBehindWorker(nil)
+		f.storeWriteBuffer(nil)
+		f.storeWAL(nil)
+		return startErr
 	}
-
-	return f, nil
+	GetGlobalShutdownCoordinator().RegisterQueue(worker)
+	return nil
 }

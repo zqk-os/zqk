@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/router"
@@ -77,6 +78,21 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		PersonaCount: len(personas),
 	}
 
+	activeRelFiles := exportPersonaAgents(opts, personas, skillsByID, res)
+	pruneStaleGeneratedAgents(opts, activeRelFiles, res)
+
+	if len(res.Failed) > 0 {
+		return res, errfmt.Errorf("%s", strings.Join(res.Failed, "; "))
+	}
+	return res, nil
+}
+
+func exportPersonaAgents(
+	opts ExportAgentsOptions,
+	personas []map[string]any,
+	skillsByID map[string]map[string]any,
+	res *ExportAgentsResult,
+) map[string]bool {
 	activeRelFiles := make(map[string]bool, len(personas))
 	usedSlugs := make(map[string]int, len(personas))
 	for _, persona := range personas {
@@ -87,120 +103,137 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		}
 		usedSlugs[baseSlug]++
 
-		canonicalBody := RenderClaudeCodeAgentMarkdown(persona, slug, skillsByID)
-		stamped := []byte(StampGeneratedDirective(canonicalBody))
-		desiredHash := directiveBodyHash(canonicalBody)
-
 		relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, slug+".md"))
 		activeRelFiles[relSlash] = true
-		abs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
+		exportSinglePersonaAgent(opts, persona, slug, relSlash, skillsByID, res)
+	}
+	return activeRelFiles
+}
 
-		if pathExists(abs) && !opts.Force {
-			existingBytes, readErr := fileutil.ReadFile(abs)
-			if readErr != nil {
-				res.Skipped = append(res.Skipped, relSlash)
-				res.Warnings = append(res.Warnings, fmt.Sprintf("could not read existing %s: %v", relSlash, readErr))
-				continue
-			}
-			existingStr := string(existingBytes)
-			recordedHash, existingBody, hasMarker := parseGeneratedDirective(existingStr)
-			if hasMarker {
-				actualHash := directiveBodyHash(existingBody)
-				if actualHash == recordedHash {
-					if actualHash == desiredHash {
-						res.Skipped = append(res.Skipped, relSlash)
-						continue
-					}
-					// Unmodified generated file whose persona content changed: auto-refresh.
-				} else {
-					res.Skipped = append(res.Skipped, relSlash)
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and differs from the latest generated persona agent; re-run with --force to refresh", relSlash))
-					continue
-				}
-			} else {
-				res.Skipped = append(res.Skipped, relSlash)
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s was manually authored (no generated marker); skipping — re-run with --force to overwrite", relSlash))
-				continue
-			}
-		}
+func exportSinglePersonaAgent(
+	opts ExportAgentsOptions,
+	persona map[string]any,
+	slug, relSlash string,
+	skillsByID map[string]map[string]any,
+	res *ExportAgentsResult,
+) {
+	canonicalBody := RenderClaudeCodeAgentMarkdown(persona, slug, skillsByID)
+	stamped := []byte(StampGeneratedDirective(canonicalBody))
+	desiredHash := directiveBodyHash(canonicalBody)
+	abs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
 
-		if opts.DryRun {
-			res.Written = append(res.Written, relSlash)
-			continue
-		}
-		if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
-			res.Failed = append(res.Failed, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err).Error())
-			continue
-		}
-		if opts.Force && pathExists(abs) {
-			if prevBytes, rerr := fileutil.ReadFile(abs); rerr == nil && string(prevBytes) != string(stamped) {
-				bakAbs := abs + ".bak"
-				if berr := fileutil.WriteSecureFile(bakAbs, prevBytes); berr == nil {
-					res.Overwritten = append(res.Overwritten, relSlash)
-					res.Backups = append(res.Backups, relSlash+".bak")
-				}
-			}
-		}
-		if err := fileutil.WriteSecureFile(abs, stamped); err != nil {
-			// Keep exporting remaining personas so init/onboard reports every blocked
-			// host-agent target instead of stopping at the first EPERM (GH-2989).
-			res.Failed = append(res.Failed, errfmt.Newf("write agent file %s", relSlash).Wrap(err).Error())
-			continue
-		}
-		res.Written = append(res.Written, relSlash)
+	if pathExists(abs) && !opts.Force && !shouldAutoRefreshGeneratedAgent(abs, relSlash, desiredHash, res) {
+		return
 	}
 
+	if opts.DryRun {
+		res.Written = append(res.Written, relSlash)
+		return
+	}
+	if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
+		res.Failed = append(res.Failed, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err).Error())
+		return
+	}
+	if opts.Force && pathExists(abs) {
+		backupChangedFile(abs, relSlash, stamped, res)
+	}
+	if err := fileutil.WriteSecureFile(abs, stamped); err != nil {
+		// Keep exporting remaining personas so init/onboard reports every blocked
+		// host-agent target instead of stopping at the first EPERM (GH-2989).
+		res.Failed = append(res.Failed, errfmt.Newf("write agent file %s", relSlash).Wrap(err).Error())
+		return
+	}
+	res.Written = append(res.Written, relSlash)
+}
+
+func shouldAutoRefreshGeneratedAgent(abs, relSlash, desiredHash string, res *ExportAgentsResult) bool {
+	existingBytes, readErr := fileutil.ReadFile(abs)
+	if readErr != nil {
+		res.Skipped = append(res.Skipped, relSlash)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("could not read existing %s: %v", relSlash, readErr))
+		return false
+	}
+	recordedHash, existingBody, hasMarker := parseGeneratedDirective(string(existingBytes))
+	if !hasMarker {
+		res.Skipped = append(res.Skipped, relSlash)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s was manually authored (no generated marker); skipping — re-run with --force to overwrite", relSlash))
+		return false
+	}
+	actualHash := directiveBodyHash(existingBody)
+	if actualHash != recordedHash {
+		res.Skipped = append(res.Skipped, relSlash)
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and differs from the latest generated persona agent; re-run with --force to refresh", relSlash))
+		return false
+	}
+	if actualHash == desiredHash {
+		res.Skipped = append(res.Skipped, relSlash)
+		return false
+	}
+	return true
+}
+
+func backupChangedFile(abs, relSlash string, stamped []byte, res *ExportAgentsResult) {
+	prevBytes, rerr := fileutil.ReadFile(abs)
+	if rerr != nil || string(prevBytes) == string(stamped) {
+		return
+	}
+	bakAbs := abs + ".bak"
+	if berr := fileutil.WriteSecureFile(bakAbs, prevBytes); berr == nil {
+		res.Overwritten = append(res.Overwritten, relSlash)
+		res.Backups = append(res.Backups, relSlash+".bak")
+	}
+}
+
+func pruneStaleGeneratedAgents(opts ExportAgentsOptions, activeRelFiles map[string]bool, res *ExportAgentsResult) {
 	// Prune stale generated agent files whose kernel persona is no longer approved (#2721).
 	agentsDirAbs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(claudeAgentsRelDir))
-	if pathExists(agentsDirAbs) {
-		entries, readErr := fileutil.ReadDir(agentsDirAbs)
-		if readErr == nil {
-			names := make([]string, 0, len(entries))
-			for _, ent := range entries {
-				if ent.IsDir() || !strings.HasSuffix(strings.ToLower(ent.Name()), ".md") {
-					continue
-				}
-				names = append(names, ent.Name())
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, name))
-				if activeRelFiles[relSlash] {
-					continue
-				}
-				abs := filepath.Join(agentsDirAbs, name)
-				rawBytes, rerr := fileutil.ReadFile(abs)
-				if rerr != nil {
-					continue
-				}
-				recordedHash, existingBody, hasMarker := parseGeneratedDirective(string(rawBytes))
-				if !hasMarker {
-					// Hand-authored agent file; leave untouched.
-					continue
-				}
-				if !opts.Force && directiveBodyHash(existingBody) != recordedHash {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and its kernel persona is no longer approved; leaving untouched — re-run with --force to remove", relSlash))
-					continue
-				}
-				res.Pruned = append(res.Pruned, relSlash)
-				if !opts.DryRun {
-					if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, abs); err != nil {
-						res.Failed = append(res.Failed, err.Error())
-						continue
-					}
-					if err := fileutil.Remove(abs); err != nil {
-						res.Failed = append(res.Failed, errfmt.Newf("prune stale agent file %s", relSlash).Wrap(err).Error())
-						continue
-					}
-				}
-			}
+	if !pathExists(agentsDirAbs) {
+		return
+	}
+	entries, readErr := fileutil.ReadDir(agentsDirAbs)
+	if readErr != nil {
+		return
+	}
+	names := make([]string, 0, len(entries))
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(strings.ToLower(ent.Name()), ".md") {
+			continue
+		}
+		names = append(names, ent.Name())
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, name))
+		if activeRelFiles[relSlash] {
+			continue
+		}
+		abs := filepath.Join(agentsDirAbs, name)
+		rawBytes, rerr := fileutil.ReadFile(abs)
+		if rerr != nil {
+			continue
+		}
+		recordedHash, existingBody, hasMarker := parseGeneratedDirective(string(rawBytes))
+		if !hasMarker {
+			// Hand-authored agent file; leave untouched.
+			continue
+		}
+		if !opts.Force && directiveBodyHash(existingBody) != recordedHash {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and its kernel persona is no longer approved; leaving untouched — re-run with --force to remove", relSlash))
+			continue
+		}
+		res.Pruned = append(res.Pruned, relSlash)
+		if opts.DryRun {
+			continue
+		}
+		if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, abs); err != nil {
+			res.Failed = append(res.Failed, err.Error())
+			continue
+		}
+		if err := fileutil.Remove(abs); err != nil {
+			res.Failed = append(res.Failed, errfmt.Newf("prune stale agent file %s", relSlash).Wrap(err).Error())
+			continue
 		}
 	}
-
-	if len(res.Failed) > 0 {
-		return res, errfmt.Errorf("%s", strings.Join(res.Failed, "; "))
-	}
-	return res, nil
 }
 
 func normalizeExportVendor(v VendorID) VendorID {
@@ -234,15 +267,15 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 
 	var sb strings.Builder
 	sb.WriteString("---\n")
-	sb.WriteString(fmt.Sprintf("name: %s\n", slug))
-	sb.WriteString(fmt.Sprintf("description: %s\n", strconv.Quote(frontmatterDesc)))
-	sb.WriteString(fmt.Sprintf("tools: %s\n", tools))
-	sb.WriteString(fmt.Sprintf("model: %s\n", model))
+	fmt.Fprintf(&sb, "name: %s\n", slug)
+	fmt.Fprintf(&sb, "description: %s\n", strconv.Quote(frontmatterDesc))
+	fmt.Fprintf(&sb, "tools: %s\n", tools)
+	fmt.Fprintf(&sb, "model: %s\n", model)
 	sb.WriteString("---\n\n")
 
-	sb.WriteString(fmt.Sprintf("# %s (`%s`)\n\n", title, id))
+	fmt.Fprintf(&sb, "# %s (`%s`)\n\n", title, id)
 	if role != "" {
-		sb.WriteString(fmt.Sprintf("**Role:** `%s`\n\n", role))
+		fmt.Fprintf(&sb, "**Role:** `%s`\n\n", role)
 	}
 	if desc != "" {
 		sb.WriteString("## Profile\n\n")
@@ -268,7 +301,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	skillRefs := objects.CollectPersonaASKRefs(persona)
 	if len(skillRefs) > 0 {
 		sb.WriteString("## Linked Skills\n\n")
-		sb.WriteString(fmt.Sprintf("Load each linked skill in full before starting work by reading its `SKILL.md` pack or running `%s object get <SKILL_ID> --format yaml` (read the `instructions` field):\n\n", exe))
+		fmt.Fprintf(&sb, "Load each linked skill in full before starting work by reading its `SKILL.md` pack or running `%s object get <SKILL_ID> --format yaml` (read the `instructions` field):\n\n", exe)
 		for _, skillID := range skillRefs {
 			skillObj := skillsByID[skillID]
 			if skillObj != nil {
@@ -279,21 +312,21 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 				}
 				switch {
 				case sTitle != "" && sSummary != "":
-					sb.WriteString(fmt.Sprintf("- **`%s` (%s):** %s\n", skillID, sTitle, paths.RewriteCanonicalCLIInvocations(sSummary)))
+					fmt.Fprintf(&sb, "- **`%s` (%s):** %s\n", skillID, sTitle, paths.RewriteCanonicalCLIInvocations(sSummary))
 				case sTitle != "":
-					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, sTitle))
+					fmt.Fprintf(&sb, "- **`%s`:** %s\n", skillID, sTitle)
 				case sSummary != "":
-					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, paths.RewriteCanonicalCLIInvocations(sSummary)))
+					fmt.Fprintf(&sb, "- **`%s`:** %s\n", skillID, paths.RewriteCanonicalCLIInvocations(sSummary))
 				default:
-					sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
+					fmt.Fprintf(&sb, "- `%s`\n", skillID)
 				}
 				if packPath := resolveExportedSkillPackPath(skillObj); packPath != "" {
-					sb.WriteString(fmt.Sprintf("  - Pack: `%s`\n", packPath))
+					fmt.Fprintf(&sb, "  - Pack: `%s`\n", packPath)
 				}
-				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
+				fmt.Fprintf(&sb, "  - Fetch: `%s object get %s --format yaml`\n", exe, skillID)
 			} else {
-				sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
-				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
+				fmt.Fprintf(&sb, "- `%s`\n", skillID)
+				fmt.Fprintf(&sb, "  - Fetch: `%s object get %s --format yaml`\n", exe, skillID)
 			}
 		}
 		sb.WriteString("\n")
@@ -302,7 +335,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	sb.WriteString("## Boot Step\n\n")
 	sb.WriteString("Before starting work on an assigned task, hydrate your scoped kernel briefing:\n\n")
 	sb.WriteString("```bash\n")
-	sb.WriteString(fmt.Sprintf("./bin/%s agent prepare-context <TASK_ID> --persona-ref %s --host claude_code\n", exe, id))
+	fmt.Fprintf(&sb, "./bin/%s agent prepare-context <TASK_ID> --persona-ref %s --host claude_code\n", exe, id)
 	sb.WriteString("```\n\n")
 
 	sb.WriteString("## Host Execution Contract (Human-in-the-Loop)\n\n")
@@ -483,14 +516,16 @@ func openProjectStorage(ctx context.Context, projectRoot string, sp storage.Obje
 	if sp != nil || !pathExists(filepath.Join(projectRoot, paths.ProjectDataDir)) {
 		return sp, func() {}
 	}
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
-	if err != nil || factory == nil {
+	fs, err := storage.GetFileObjectStorage(projectRoot, &storage.FileObjectStorageOptions{InitContext: ctx})
+	if err != nil || fs == nil {
 		return nil, func() {}
 	}
-	return factory.GetStorage(), func() {
-		// Always drain and release WAL/write-behind workers for storage factories we own
+	return fs, func() {
+		// Always drain and release WAL/write-behind workers for storage providers we own
 		// so background goroutines do not outlive ExportHostAgents / MaterializeKernelSkills / Run.
-		_ = factory.Shutdown(context.Background())
+		if shutErr := fs.Shutdown(context.Background()); shutErr != nil {
+			logging.LogSwallowedError(shutErr)
+		}
 	}
 }
 
@@ -507,7 +542,8 @@ func loadApprovedPersonasAndSkills(
 	defer closeStorage()
 
 	if activeStorage != nil {
-		if pRes, err := activeStorage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+		storageCtx := pkgctx.GetStorageContext()
+		if pRes, err := activeStorage.List(ctx, sec, storageCtx, storage.ListFilter{
 			Kind:  objects.KindPersona,
 			Limit: 0,
 		}); err == nil && pRes != nil {
@@ -519,7 +555,7 @@ func loadApprovedPersonasAndSkills(
 				personasByID[id] = obj
 			}
 		}
-		if sRes, err := activeStorage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+		if sRes, err := activeStorage.List(ctx, sec, storageCtx, storage.ListFilter{
 			Kind:  objects.KindAgentSkill,
 			Limit: 0,
 		}); err == nil && sRes != nil {

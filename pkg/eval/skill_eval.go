@@ -482,9 +482,10 @@ func resolveCandidateArm(explicit EvalArm, rows []EvalResultRow) EvalArm {
 	hasPersona := false
 	hasSkillText := false
 	for _, r := range rows {
-		if r.Arm == EvalArmPersonaSeated {
+		switch r.Arm {
+		case EvalArmPersonaSeated:
 			hasPersona = true
-		} else if r.Arm == EvalArmSkillText {
+		case EvalArmSkillText:
 			hasSkillText = true
 		}
 	}

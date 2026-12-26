@@ -2,26 +2,34 @@ package vet
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
 	"strconv"
 	"strings"
 
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // CheckPathsAndPerms scans Go source files for hardcoded paths and magic permission numbers.
 func CheckPathsAndPerms(root string, cfg *GatesConfig) ([]Finding, error) {
+	return checkPathsAndPermsWithCache(root, cfg, nil)
+}
+
+func checkPathsAndPermsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
-	files, err := collectGoFiles(root, cfg.Hygiene.GoScanDirs)
+	files, err := cachedCollectGoFiles(root, cfg.Hygiene.GoScanDirs, cache)
 	if err != nil {
 		return nil, err
 	}
+	return checkPathsAndPermsFilesWithCache(root, files, cfg, cache)
+}
 
-	fset := token.NewFileSet()
+func checkPathsAndPermsFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+
 	forbiddenList := cfg.Hygiene.ForbiddenPathLiterals
 	if len(forbiddenList) == 0 {
 		forbiddenList = []string{".zqk", ".zqk/"}
@@ -33,13 +41,12 @@ func CheckPathsAndPerms(root string, cfg *GatesConfig) ([]Finding, error) {
 			continue
 		}
 
-		abs := filepath.Join(root, rel)
-		src, err := fileutil.ReadFile(abs)
+		src, err := cachedReadFile(root, rel, cache)
 		if err != nil || isGeneratedCode(src) {
 			continue
 		}
 
-		node, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+		fset, node, _, err := cachedParseGoFile(root, rel, 0, cache)
 		if err != nil {
 			continue
 		}
@@ -90,7 +97,11 @@ func inspectCallExprPerms(call *ast.CallExpr, rel string, fset *token.FileSet) *
 }
 
 func inspectStringLiteralPath(lit *ast.BasicLit, rel string, fset *token.FileSet, forbiddenList []string) *Finding {
-	val, _ := strconv.Unquote(lit.Value)
+	val, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	for _, fp := range forbiddenList {
 		prefix := strings.TrimSuffix(fp, "/") + "/"
 		if val == fp || strings.HasPrefix(val, prefix) {

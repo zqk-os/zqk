@@ -3,6 +3,7 @@ package resourcehygiene
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/maintenance"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage/file"
@@ -90,6 +91,45 @@ type reaperStats struct {
 	reaped         []string
 }
 
+func relativeReapPath(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return rel
+}
+
+func statDirEntryBestEffort(d fs.DirEntry) (fs.FileInfo, bool) {
+	info, err := d.Info()
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil, false
+	}
+	return info, true
+}
+
+func closeCloserBestEffort(c io.Closer) {
+	if c == nil {
+		return
+	}
+	if err := c.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func selectRetainedLogLines(lines []string) []string {
+	switch {
+	case len(lines) > 10000:
+		return lines[len(lines)-10000:]
+	case len(lines) > 100:
+		return lines[len(lines)/2:]
+	case len(lines) > 1:
+		return lines[len(lines)-1:]
+	default:
+		return nil
+	}
+}
+
 // ReapOrphanedTempFiles scans .zqk for abandoned .tmp.* and .pending.* files older than threshold,
 // safely removing them.
 func ReapOrphanedTempFiles(projectRoot string, threshold time.Duration, dryRun bool) (int, int64, []string, error) {
@@ -101,26 +141,18 @@ func ReapOrphanedTempFiles(projectRoot string, threshold time.Duration, dryRun b
 	var stats reaperStats
 
 	err := walkZQKHygieneFiles(target.zqkDir, func(path string, d fs.DirEntry) error {
-		name := d.Name()
-		if !IsTempFileName(name) {
+		if !IsTempFileName(d.Name()) {
 			return nil
 		}
-		info, errStat := d.Info()
-		if errStat != nil {
+		info, ok := statDirEntryBestEffort(d)
+		if !ok || !info.ModTime().Before(target.cutoff) {
 			return nil
 		}
-		if info.ModTime().Before(target.cutoff) {
-			stats.reclaimedBytes += info.Size()
-			stats.count++
-			rel, relErr := filepath.Rel(projectRoot, path)
-			if relErr == nil {
-				stats.reaped = append(stats.reaped, rel)
-			} else {
-				stats.reaped = append(stats.reaped, path)
-			}
-			if !dryRun {
-				_ = fileutil.Remove(path)
-			}
+		stats.reclaimedBytes += info.Size()
+		stats.count++
+		stats.reaped = append(stats.reaped, relativeReapPath(projectRoot, path))
+		if !dryRun {
+			removeFileBestEffort(path)
 		}
 		return nil
 	})
@@ -141,91 +173,82 @@ func ReapStaleLocks(projectRoot string, threshold time.Duration, dryRun bool) (i
 
 	err := filepath.WalkDir(target.zqkDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
-		if !IsLockFileName(d.Name()) {
-			return nil
+		if reapedPath, ok := inspectAndReapStaleLockEntry(projectRoot, target.cutoff, path, d, dryRun); ok {
+			count++
+			reaped = append(reaped, reapedPath)
 		}
-		if strings.Contains(filepath.ToSlash(path), "/state/daemon_locks/") {
-			// Local daemon locks must never be reaped by age; however, a foreign daemon lock
-			// copied from another project (#1455) is always invalid for this project and safe to reap.
-			if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
-				count++
-				if rel, relErr := filepath.Rel(projectRoot, path); relErr == nil {
-					reaped = append(reaped, rel)
-				} else {
-					reaped = append(reaped, path)
-				}
-				if !dryRun {
-					_ = fileutil.Remove(path)
-				}
-			}
-			return nil
-		}
-		info, errStat := d.Info()
-		if errStat != nil {
-			return nil
-		}
-		cutoff := target.cutoff
-		if d.Name() == ".cas_sweep.lock" {
-			casSweepCutoff := time.Now().Add(-15 * time.Second)
-			if casSweepCutoff.Before(cutoff) {
-				cutoff = casSweepCutoff
-			}
-		}
-
-		meta, readErr := file.ReadLockMetadata(path)
-		isDeadProcess := false
-		if readErr == nil && meta != nil && meta.PID > 0 {
-			if !isProcessAliveHook(meta.PID) {
-				isDeadProcess = true
-			}
-		}
-
-		lockTime := info.ModTime()
-		if meta != nil && !meta.CreatedAt.IsZero() {
-			lockTime = meta.CreatedAt
-		}
-		isAged := lockTime.Before(cutoff)
-
-		if !isDeadProcess && !isAged {
-			return nil
-		}
-
-		// Try non-blocking exclusive lock to guarantee no live holder
-		fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
-		if errOpen != nil {
-			// If file cannot be opened (e.g. permission/disappeared), skip
-			return nil
-		}
-
-		flockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockEx|syscallutil.LockNB)
-		if flockErr != nil && !isDeadProcess {
-			// Held by a live process: do not touch
-			_ = fileHandle.Close()
-			return nil
-		}
-
-		// Lock acquired or process dead: safe to reap
-		_ = syscallutil.FileFlock(fileHandle, syscallutil.LockUn)
-		_ = fileHandle.Close()
-
-		count++
-		rel, relErr := filepath.Rel(projectRoot, path)
-		if relErr == nil {
-			reaped = append(reaped, rel)
-		} else {
-			reaped = append(reaped, path)
-		}
-
-		if !dryRun {
-			_ = fileutil.Remove(path)
-		}
-
 		return nil
 	})
 
 	return count, reaped, err
+}
+
+func inspectAndReapStaleLockEntry(projectRoot string, defaultCutoff time.Time, path string, d fs.DirEntry, dryRun bool) (string, bool) {
+	if !IsLockFileName(d.Name()) {
+		return "", false
+	}
+	if strings.Contains(filepath.ToSlash(path), "/state/daemon_locks/") {
+		// Local daemon locks must never be reaped by age; however, a foreign daemon lock
+		// copied from another project (#1455) is always invalid for this project and safe to reap.
+		if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
+			if !dryRun {
+				removeFileBestEffort(path)
+			}
+			return relativeReapPath(projectRoot, path), true
+		}
+		return "", false
+	}
+	info, ok := statDirEntryBestEffort(d)
+	if !ok {
+		return "", false
+	}
+	cutoff := defaultCutoff
+	if d.Name() == ".cas_sweep.lock" {
+		casSweepCutoff := time.Now().Add(-15 * time.Second)
+		if casSweepCutoff.Before(cutoff) {
+			cutoff = casSweepCutoff
+		}
+	}
+
+	meta, readErr := file.ReadLockMetadata(path)
+	isDeadProcess := readErr == nil && meta != nil && meta.PID > 0 && !isProcessAliveHook(meta.PID)
+
+	lockTime := info.ModTime()
+	if meta != nil && !meta.CreatedAt.IsZero() {
+		lockTime = meta.CreatedAt
+	}
+	if !isDeadProcess && !lockTime.Before(cutoff) {
+		return "", false
+	}
+
+	// Try non-blocking exclusive lock to guarantee no live holder.
+	fileHandle, errOpen := fileutil.OpenFile(path, fileutil.O_RDWR, paths.FilePerm600)
+	if errOpen != nil {
+		// If file cannot be opened (e.g. permission/disappeared), skip.
+		logging.LogSwallowedError(errOpen)
+		return "", false
+	}
+
+	flockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockEx|syscallutil.LockNB)
+	if flockErr != nil && !isDeadProcess {
+		// Held by a live process: do not touch.
+		closeCloserBestEffort(fileHandle)
+		return "", false
+	}
+
+	// Lock acquired or process dead: safe to reap.
+	if unlockErr := syscallutil.FileFlock(fileHandle, syscallutil.LockUn); unlockErr != nil {
+		logging.LogSwallowedError(unlockErr)
+	}
+	closeCloserBestEffort(fileHandle)
+
+	if !dryRun {
+		removeFileBestEffort(path)
+	}
+	return relativeReapPath(projectRoot, path), true
 }
 
 // isLogFile reports whether path/name is a candidate log file for retention enforcement.
@@ -268,73 +291,97 @@ func EnforceLogRetention(projectRoot string, maxAge time.Duration, maxSizeBytes 
 		if _, err := fileutil.Stat(dir); err != nil {
 			continue
 		}
-		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() {
-				name := d.Name()
-				if name == "state" || name == "locks" || name == "triggers" || name == "hourglass" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name := d.Name()
-			if !isLogFile(path, name) {
-				return nil
-			}
-
-			info, errStat := d.Info()
-			if errStat != nil {
-				return nil
-			}
-
-			// Condition 1: Older than maxAge -> Delete
-			if info.ModTime().Before(target.cutoff) {
-				stats.count++
-				stats.reclaimedBytes += info.Size()
-				rel, _ := filepath.Rel(projectRoot, path)
-				stats.reaped = append(stats.reaped, rel+" (deleted: age)")
-				if !dryRun {
-					_ = fileutil.Remove(path)
-				}
-				return nil
-			}
-
-			// Condition 2: Larger than maxSizeBytes -> Truncate to recent lines
-			if info.Size() > maxSizeBytes {
-				data, errRead := fileutil.ReadFile(path)
-				if errRead == nil && int64(len(data)) > maxSizeBytes {
-					lines := strings.Split(string(data), "\n")
-					var kept []string
-					if len(lines) > 10000 {
-						kept = lines[len(lines)-10000:]
-					} else if len(lines) > 100 {
-						kept = lines[len(lines)/2:]
-					} else if len(lines) > 1 {
-						kept = lines[len(lines)-1:]
-					}
-					if len(kept) > 0 {
-						newContent := []byte(strings.Join(kept, "\n"))
-						freed := info.Size() - int64(len(newContent))
-						if freed > 0 {
-							stats.count++
-							stats.reclaimedBytes += freed
-							rel, _ := filepath.Rel(projectRoot, path)
-							stats.reaped = append(stats.reaped, rel+" (truncated: size)")
-							if !dryRun {
-								_ = fileutil.WriteFile(path, newContent, paths.FilePerm600)
-							}
-						}
-					}
-				}
-			}
-
-			return nil
-		})
+		if walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			return enforceLogRetentionEntry(projectRoot, target.cutoff, maxSizeBytes, dryRun, &stats, path, d, err)
+		}); walkErr != nil {
+			logging.LogSwallowedError(walkErr)
+		}
 	}
 
 	return stats.count, stats.reclaimedBytes, stats.reaped, nil
+}
+
+func enforceLogRetentionEntry(
+	projectRoot string,
+	cutoff time.Time,
+	maxSizeBytes int64,
+	dryRun bool,
+	stats *reaperStats,
+	path string,
+	d fs.DirEntry,
+	err error,
+) error {
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	if d.IsDir() {
+		name := d.Name()
+		if name == "state" || name == "locks" || name == "triggers" || name == "hourglass" {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	name := d.Name()
+	if !isLogFile(path, name) {
+		return nil
+	}
+
+	info, ok := statDirEntryBestEffort(d)
+	if !ok {
+		return nil
+	}
+
+	// Condition 1: Older than maxAge -> Delete (applies to aged .json diagnostic snapshots too).
+	if info.ModTime().Before(cutoff) {
+		stats.count++
+		stats.reclaimedBytes += info.Size()
+		stats.reaped = append(stats.reaped, relativeReapPath(projectRoot, path)+" (deleted: age)")
+		if !dryRun {
+			removeFileBestEffort(path)
+		}
+		return nil
+	}
+
+	// Condition 2: Larger than maxSizeBytes -> Truncate line-oriented logs only.
+	// Structured documents (such as .json snapshots) must never be tail-sliced in half.
+	if info.Size() > maxSizeBytes && isTailTruncatableLogFile(name) {
+		truncateLogForRetention(projectRoot, path, info.Size(), maxSizeBytes, dryRun, stats)
+	}
+
+	return nil
+}
+
+func truncateLogForRetention(
+	projectRoot string,
+	path string,
+	origSize int64,
+	maxSizeBytes int64,
+	dryRun bool,
+	stats *reaperStats,
+) {
+	data, errRead := fileutil.ReadFile(path)
+	if errRead != nil || int64(len(data)) <= maxSizeBytes {
+		return
+	}
+	kept := selectRetainedLogLines(strings.Split(string(data), "\n"))
+	if len(kept) == 0 {
+		return
+	}
+	newContent := []byte(strings.Join(kept, "\n"))
+	freed := origSize - int64(len(newContent))
+	if freed <= 0 {
+		return
+	}
+	if !dryRun {
+		if writeErr := fileutil.WriteFile(path, newContent, paths.FilePerm600); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+			return
+		}
+	}
+	stats.count++
+	stats.reclaimedBytes += freed
+	stats.reaped = append(stats.reaped, relativeReapPath(projectRoot, path)+" (truncated: size)")
 }
 
 // ExecuteHygiene performs full resource hygiene according to opts.
@@ -429,20 +476,31 @@ func ExecuteHygiene(projectRoot string, opts HygieneOptions) (*HygieneExecutionR
 	}
 
 	if opts.SweepRootArtifacts {
-		sweep, err := maintenance.SweepRootArtifacts(projectRoot, maintenance.RootArtifactSweepOptions{DryRun: opts.DryRun})
-		if err != nil {
-			report.Errors = append(report.Errors, err.Error())
-		} else if sweep != nil {
-			report.RootArtifactsReaped += sweep.RemovedCount()
-			if opts.DryRun {
-				report.ReapedPaths = append(report.ReapedPaths, sweep.WouldRemove...)
-			} else {
-				report.ReapedPaths = append(report.ReapedPaths, sweep.Removed...)
-			}
-		}
+		applyRootArtifactSweep(projectRoot, opts, report)
 	}
 
 	return report, nil
+}
+
+func applyRootArtifactSweep(projectRoot string, opts HygieneOptions, report *HygieneExecutionReport) {
+	sweep, err := CleanRootBuildArtifacts(projectRoot, RootBuildArtifactOptions{
+		DryRun: opts.DryRun,
+		MinAge: opts.RootArtifactMinAge,
+	})
+	if err != nil {
+		report.Errors = append(report.Errors, err.Error())
+		return
+	}
+	if sweep == nil {
+		return
+	}
+	report.RootArtifactsReaped += sweep.MatchedCount
+	report.BytesReclaimed += sweep.BytesReclaimed
+	if opts.DryRun {
+		report.ReapedPaths = append(report.ReapedPaths, sweep.WouldRemove...)
+	} else {
+		report.ReapedPaths = append(report.ReapedPaths, sweep.Removed...)
+	}
 }
 
 // ReapOrphanedScorecards scans .zqk/scorecards looking for scorecards whose
@@ -513,7 +571,7 @@ func ReapOrphanedScorecards(projectRoot string, dryRun bool) (int, int64, []stri
 		}
 
 		if !dryRun {
-			_ = fileutil.Remove(scPath)
+			removeFileBestEffort(scPath)
 		}
 	}
 
@@ -570,7 +628,7 @@ func ReapAgedMetrics(projectRoot string, maxAge time.Duration, dryRun bool) (int
 					stats.reaped = append(stats.reaped, filePath)
 				}
 				if !dryRun {
-					_ = fileutil.Remove(filePath)
+					removeFileBestEffort(filePath)
 				}
 			}
 		}

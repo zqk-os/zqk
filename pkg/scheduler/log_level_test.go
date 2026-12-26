@@ -99,7 +99,9 @@ func TestLogLevel_Parsing(t *testing.T) {
 			tt.jobData[objects.FieldKeyStatus] = "active"
 
 			err := storage.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, tt.jobData)
-			caspkg.GetListingIndexWriteQueueForProjectRoot(env.TestRoot).FlushKind(objects.KindSchedulerJob, 5*time.Second) //nolint:gosec
+			if err := caspkg.GetListingIndexWriteQueueForProjectRoot(env.TestRoot).FlushKind(objects.KindSchedulerJob, 5*time.Second); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			} //nolint:gosec
 			if err != nil {
 				t.Fatalf("failed to create test job: %v", err)
 			}

@@ -23,6 +23,10 @@ func (e *OperationExecutor) wakeWorkerIfNeeded() {
 	}
 	var err_swallow_100 = concurrency.RunInLockWithLogger(&e.workerMu, locknames.LockNameOperationExecutorWakeWorker, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 
+		if ctxErr := e.ctx.Err(); e.stopping.Load() || ctxErr != nil {
+			logging.LogSwallowedError(ctxErr)
+			return nil
+		}
 		currentWorkers = int(e.activeWorkers.Load())
 		if currentWorkers >= e.maxWorkers {
 			return nil
@@ -77,24 +81,7 @@ func (e *OperationExecutor) worker(workerID int) {
 		e.activeWorkers.Add(-1)
 		// Note: wg.Done() is called by goroutinelabels.WithWaitGroup() on goroutine exit
 		// Do NOT call e.wg.Done() here - it would cause a double Done() and negative WaitGroup counter panic
-
-		// Emit worker shutdown event
-		callback := getOperationExecutorEventCallback()
-		if callback != nil && e.projectRoot != emptyValue {
-			// Use executor's context (or derived context) instead of creating new Background()
-			callback(
-				e.ctx,
-				e.projectRoot,
-				e.storage,
-				fmt.Sprintf("worker_%d", workerID),
-				ConstMiscWorkerShutdown,
-				"stopped",
-				int(e.activeWorkers.Load()),
-				0,
-				0,
-				0,
-			)
-		}
+		e.emitWorkerLifecycleEvent(workerID, ConstMiscWorkerShutdown, "stopped", 0, 0, 0)
 	}()
 
 	startTime := time.Now()
@@ -108,90 +95,103 @@ func (e *OperationExecutor) worker(workerID int) {
 		default:
 			op := e.queue.Dequeue()
 			if op == nil {
-				// No operations available - check idle timeout
-				idleDuration := time.Since(idleStartTime)
-				if idleDuration >= operationExecutorIdleTimeout {
-					// Idle timeout reached - shut down worker
-					StorageLog(e.logger.Logger()).Info(LogEventStorageOperationExecutorWorkerIdleShutdownInfo).
-						WorkerID(workerID).
-						IdleDuration(idleDuration.String()).
-						ProcessedCount(processedCount).
-						FailedCount(failedCount).
-						Log()
-
-					// Emit worker idle shutdown event
-					callback := getOperationExecutorEventCallback()
-					if callback != nil && e.projectRoot != emptyValue {
-						// Use executor's context (or derived context) instead of creating new Background()
-						callback(
-							e.ctx,
-							e.projectRoot,
-							e.storage,
-							fmt.Sprintf("worker_%d", workerID),
-							ConstMiscWorkerIdleShutdown,
-							"idle_shutdown",
-							int(e.activeWorkers.Load()),
-							processedCount,
-							failedCount,
-							time.Since(startTime),
-						)
-					}
+				if e.handleWorkerIdleShutdown(workerID, startTime, idleStartTime, processedCount, failedCount) {
 					return
 				}
-
-				// Wait a bit before checking again (with cancellation check)
-				select {
-				case <-e.ctx.Done():
+				if !e.waitWorkerPollInterval() {
 					return
-				case <-time.After(operationExecutorCheckInterval):
-					// Continue loop to check idle timeout
 				}
 				continue
 			}
 
-			// Reset idle timer when we get work
 			idleStartTime = time.Now()
-
-			// Execute operation
-			err := e.executeOperationWithTimeout(op)
-			if err != nil {
+			if e.processWorkerOperation(op) {
+				processedCount++
+				e.wakeWorkerIfNeeded()
+			} else {
 				failedCount++
-
-				// Check if we can retry
-				if op.CanRetry() {
-					op.IncrementRetry()
-					logging.LogSwallowedError(e.queue.UpdateStatus(op, StatusRetrying))
-					logging.LogSwallowedError(e.queue.Enqueue(op))
-
-					if e.queue.notifier != nil {
-						logging.LogSwallowedError(e.queue.notifier.NotifyError(op, errfmt.Errorf("operation failed, retrying (attempt %d/%d): %w", op.RetryCount, op.MaxRetries, err)))
-					}
-					continue
-				}
-
-				// Operation failed permanently
-				op.SetError(err)
-				logging.LogSwallowedError(e.queue.UpdateStatus(op, StatusFailed))
-
-				if e.queue.notifier != nil {
-					logging.LogSwallowedError(e.queue.notifier.NotifyError(op, err))
-				}
-				continue
 			}
-
-			// Operation completed successfully
-			processedCount++
-			if err := e.queue.UpdateStatus(op, StatusCompleted); err != nil {
-				logging.LogSwallowedError(err)
-			}
-
-			if e.queue.notifier != nil {
-				logging.LogSwallowedError(e.queue.notifier.NotifyProgress(op, 100, fmt.Sprintf(ConstMiscCompletedSOperationOnS, op.Type, op.ObjectID)))
-				logging.LogSwallowedError(e.queue.notifier.NotifyCompletion(op)) //nolint:errcheck // Notification errors are non-critical
-			}
-
-			// Wake another worker if there's more work
-			e.wakeWorkerIfNeeded()
 		}
 	}
+}
+
+func (e *OperationExecutor) emitWorkerLifecycleEvent(
+	workerID int,
+	eventType, status string,
+	processedCount, failedCount int,
+	duration time.Duration,
+) {
+	callback := getOperationExecutorEventCallback()
+	if callback == nil || e.projectRoot == emptyValue {
+		return
+	}
+	callback(
+		e.ctx,
+		e.projectRoot,
+		e.storage,
+		fmt.Sprintf("worker_%d", workerID),
+		eventType,
+		status,
+		int(e.activeWorkers.Load()),
+		processedCount,
+		failedCount,
+		duration,
+	)
+}
+
+func (e *OperationExecutor) handleWorkerIdleShutdown(
+	workerID int,
+	startTime, idleStartTime time.Time,
+	processedCount, failedCount int,
+) bool {
+	idleDuration := time.Since(idleStartTime)
+	if idleDuration < operationExecutorIdleTimeout {
+		return false
+	}
+	StorageLog(e.logger.Logger()).Info(LogEventStorageOperationExecutorWorkerIdleShutdownInfo).
+		WorkerID(workerID).
+		IdleDuration(idleDuration.String()).
+		ProcessedCount(processedCount).
+		FailedCount(failedCount).
+		Log()
+	e.emitWorkerLifecycleEvent(workerID, ConstMiscWorkerIdleShutdown, "idle_shutdown", processedCount, failedCount, time.Since(startTime))
+	return true
+}
+
+func (e *OperationExecutor) waitWorkerPollInterval() bool {
+	select {
+	case <-e.ctx.Done():
+		return false
+	case <-time.After(operationExecutorCheckInterval):
+		return true
+	}
+}
+
+func (e *OperationExecutor) processWorkerOperation(op *Operation) bool {
+	if err := e.executeOperationWithTimeout(op); err != nil {
+		if op.CanRetry() {
+			op.IncrementRetry()
+			logging.LogSwallowedError(e.queue.UpdateStatus(op, StatusRetrying))
+			logging.LogSwallowedError(e.queue.Enqueue(op))
+			if e.queue.notifier != nil {
+				logging.LogSwallowedError(e.queue.notifier.NotifyError(op, errfmt.Errorf("operation failed, retrying (attempt %d/%d): %w", op.RetryCount, op.MaxRetries, err)))
+			}
+			return false
+		}
+		op.SetError(err)
+		logging.LogSwallowedError(e.queue.UpdateStatus(op, StatusFailed))
+		if e.queue.notifier != nil {
+			logging.LogSwallowedError(e.queue.notifier.NotifyError(op, err))
+		}
+		return false
+	}
+
+	if err := e.queue.UpdateStatus(op, StatusCompleted); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if e.queue.notifier != nil {
+		logging.LogSwallowedError(e.queue.notifier.NotifyProgress(op, 100, fmt.Sprintf(ConstMiscCompletedSOperationOnS, op.Type, op.ObjectID)))
+		logging.LogSwallowedError(e.queue.notifier.NotifyCompletion(op))
+	}
+	return true
 }

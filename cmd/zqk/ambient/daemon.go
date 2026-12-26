@@ -130,7 +130,7 @@ func findRunningAmbientPIDs(projectRoot string) []int {
 				if isTrackedAmbientPID(pid) {
 					addPID(pid)
 				} else {
-					_ = fileutil.Remove(pidPath)
+					removeDaemonFile(pidPath)
 				}
 			}
 		}
@@ -156,7 +156,7 @@ func readAmbientPID(projectRoot string) (int, bool) {
 					}
 				}
 				// Stale PID file (dead process or reused by unrelated process)
-				_ = fileutil.Remove(pidPath)
+				removeDaemonFile(pidPath)
 			}
 		}
 	}
@@ -201,7 +201,7 @@ func runAmbientDaemon(cmd *cobra.Command, projectRoot string) error {
 	if err != nil {
 		var alreadyRunning *singleton.ErrDaemonAlreadyRunning
 		if errors.As(err, &alreadyRunning) {
-			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Ambient daemon is already running for %s (PID: %d). Existing instance retained.\n", cleanRoot, alreadyRunning.PID)))
+			writeCommandOutput(cmd, fmt.Sprintf("Ambient daemon is already running for %s (PID: %d). Existing instance retained.\n", cleanRoot, alreadyRunning.PID))
 			return nil
 		}
 		return err
@@ -220,7 +220,7 @@ func runAmbientDaemon(cmd *cobra.Command, projectRoot string) error {
 					String("signal", syscall.SIGTERM.String()).
 					String("reason", "orphaned_daemon_cleanup_on_start").
 					Log()
-				_ = oldProc.Signal(syscall.SIGTERM)
+				signalDaemonProcess(oldProc, syscall.SIGTERM)
 			}
 		}
 	}
@@ -234,10 +234,10 @@ func runAmbientDaemon(cmd *cobra.Command, projectRoot string) error {
 		return fmt.Errorf("failed to write ambient daemon PID: %w", err)
 	}
 	defer func() {
-		_ = fileutil.Remove(pidPath)
+		removeDaemonFile(pidPath)
 	}()
 
-	_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Starting ZQK Ambient Daemon (PID: %d)...\nMonitoring: %s\n", currentPID, cleanRoot)))
+	writeCommandOutput(cmd, fmt.Sprintf("Starting ZQK Ambient Daemon (PID: %d)...\nMonitoring: %s\n", currentPID, cleanRoot))
 
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
@@ -302,9 +302,7 @@ func newStopCmd() *cobra.Command {
 // StartDaemon starts the ambient daemon in the background
 func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }) error {
 	if pid, ok := readAmbientPID(projectRoot); ok {
-		if out != nil {
-			_, _ = fmt.Fprintf(out, "Ambient daemon is already running (PID: %d)\n", pid)
-		}
+		writeDaemonOutput(out, "Ambient daemon is already running (PID: %d)\n", pid)
 		return nil
 	}
 
@@ -313,12 +311,14 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 	// Setsid + --timeout 0 from *.test orphans grandchildren onto PID 1.
 	// Refuse here; tests that need a daemon must exec the product CLI and t.Cleanup(StopDaemon).
 	if refuseDetachedAmbientSpawn(exe) {
-		if out != nil {
-			_, _ = fmt.Fprintf(out, "Skipping ambient daemon spawn from test process (%s)\n", filepath.Base(exe))
-		}
+		writeDaemonOutput(out, "Skipping ambient daemon spawn from test process (%s)\n", filepath.Base(exe))
 		return nil
 	}
 
+	return spawnAmbientDaemonProcess(projectRoot, exe, out)
+}
+
+func spawnAmbientDaemonProcess(projectRoot, exe string, out io.Writer) error {
 	logPath := ambientLogFilePath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
 		return fmt.Errorf("failed to create ambient log directory: %w", err)
@@ -335,10 +335,10 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 	setDaemonSysProcAttr(daemonCmd)
 
 	if err := daemonCmd.Start(); err != nil {
-		_ = logFile.Close()
+		closeDaemonFile(logFile)
 		return fmt.Errorf("failed to spawn ambient daemon: %w", err)
 	}
-	_ = logFile.Close()
+	closeDaemonFile(logFile)
 
 	// Wait up to 2 seconds for PID file to appear
 	deadline := time.Now().Add(2 * time.Second)
@@ -349,10 +349,8 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	if out != nil {
-		_, _ = fmt.Fprintf(out, "Started ambient daemon (PID: %d)\nLogs: %s\nNote: Running standalone (unsupervised). For unified supervision, run '%s' or '%s'.\n",
-			daemonCmd.Process.Pid, logPath, paths.CLIUsage("daemon", "run"), paths.CLIUsage("daemon", "recycle"))
-	}
+	writeDaemonOutput(out, "Started ambient daemon (PID: %d)\nLogs: %s\nNote: Running standalone (unsupervised). For unified supervision, run '%s' or '%s'.\n",
+		daemonCmd.Process.Pid, logPath, paths.CLIUsage("daemon", "run"), paths.CLIUsage("daemon", "recycle"))
 	return nil
 }
 
@@ -364,18 +362,14 @@ func EnsureDaemon(projectRoot string, logger logging.Logger) error {
 // EnsureDaemonWithOutput ensures the ambient daemon is running and writes a status confirmation to out when non-nil.
 func EnsureDaemonWithOutput(projectRoot string, logger logging.Logger, out io.Writer) error {
 	if projectRoot == "" {
-		if out != nil {
-			_, _ = fmt.Fprintln(out, "Ambient daemon: no project root found")
-		}
+		writeDaemonOutput(out, "Ambient daemon: no project root found\n")
 		return nil
 	}
 	if pid, ok := readAmbientPID(projectRoot); ok {
 		if logger != nil {
 			logging.Fluent(logger).Debug("ambient daemon already running").Int("pid", pid).Log()
 		}
-		if out != nil {
-			_, _ = fmt.Fprintf(out, "Ambient daemon is already running (PID: %d)\n", pid)
-		}
+		writeDaemonOutput(out, "Ambient daemon is already running (PID: %d)\n", pid)
 		return nil
 	}
 	return StartDaemon(projectRoot, out)
@@ -394,13 +388,11 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 		// Cross-project safety (#1455): safely remove foreign ambient lock/PID copied from
 		// another project without signaling its PID.
 		if isForeignAmbientLock(projectRoot) {
-			_ = fileutil.Remove(singleton.LockFilePath(projectRoot, "ambient"))
-			_ = fileutil.Remove(ambientPIDFilePath(projectRoot))
+			removeDaemonFile(singleton.LockFilePath(projectRoot, "ambient"))
+			removeDaemonFile(ambientPIDFilePath(projectRoot))
 		}
 		logging.Fluent(logger).Info("Ambient daemon is not running.").Log()
-		if out != nil {
-			_, _ = fmt.Fprint(out, "Ambient daemon is not running.\n")
-		}
+		writeDaemonOutput(out, "Ambient daemon is not running.\n")
 		return nil
 	}
 
@@ -412,7 +404,7 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 				String("signal", syscall.SIGTERM.String()).
 				String("reason", "explicit_stop").
 				Log()
-			_ = process.Signal(syscall.SIGTERM)
+			signalDaemonProcess(process, syscall.SIGTERM)
 		}
 	}
 
@@ -444,22 +436,53 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 					String("signal", syscall.SIGKILL.String()).
 					String("reason", "explicit_stop_force_kill").
 					Log()
-				_ = proc.Signal(syscall.SIGKILL)
+				signalDaemonProcess(proc, syscall.SIGKILL)
 			}
 		}
 	}
 
-	_ = fileutil.Remove(ambientPIDFilePath(projectRoot))
+	removeDaemonFile(ambientPIDFilePath(projectRoot))
 	lockPath := singleton.LockFilePath(projectRoot, "ambient")
-	_ = fileutil.Remove(lockPath)
+	removeDaemonFile(lockPath)
 
 	for _, pid := range pids {
 		logging.Fluent(logger).Info(fmt.Sprintf("Stopped ambient daemon (PID: %d).", pid)).Log()
-		if out != nil {
-			_, _ = fmt.Fprintf(out, "Stopped ambient daemon (PID: %d).\n", pid)
-		}
+		writeDaemonOutput(out, "Stopped ambient daemon (PID: %d).\n", pid)
 	}
 	return nil
+}
+
+func writeCommandOutput(cmd *cobra.Command, msg string) {
+	if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func writeDaemonOutput(out io.Writer, format string, args ...any) {
+	if out == nil {
+		return
+	}
+	if _, err := fmt.Fprintf(out, format, args...); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func removeDaemonFile(path string) {
+	if err := fileutil.Remove(path); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func closeDaemonFile(f io.Closer) {
+	if err := f.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func signalDaemonProcess(proc *os.Process, sig syscall.Signal) {
+	if err := proc.Signal(sig); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func refuseDetachedAmbientSpawn(exe string) bool {

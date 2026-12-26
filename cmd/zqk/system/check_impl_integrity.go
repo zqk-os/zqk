@@ -1,7 +1,10 @@
 package system
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -122,35 +126,15 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			return issues, autoFixed
 		}
 	}
-	// Calculate hash from pre-read content
-	hashStr := storage.CalculateSHA256Hash(content)
-
-	// Detect hash-based CAS filenames: <64-hex>.yaml (or .yml)
-	// This lets us distinguish:
-	// - real tampering/corruption: filename-hash != content-hash
-	// - internal index drift: CAS index hash != filename-hash (but filename-hash == content-hash)
-	filename := filepath.Base(filePath)
-	fileHashFromName := ""
-	if fileutil.IsYAMLPath(strings.ToLower(filename)) {
-		base := strings.TrimSuffix(filename, filepath.Ext(filename))
-		if len(base) == 64 {
-			isHex := true
-			for _, c := range base {
-				if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-					isHex = false
-					break
-				}
-			}
-			if isHex {
-				fileHashFromName = strings.ToLower(base)
-			}
-		}
+	if streamIssues, handled := wave5CheckStreamRecordIntegrityIfApplicable(ctx, obj, filePath, kind, content, storageProvider); handled {
+		return streamIssues, autoFixed
 	}
 
-	// CRITICAL: All kinds use CAS now - check CAS index instead of HashRegistry
+	hashStr := storage.CalculateSHA256Hash(content)
+	fileHashFromName := wave5ExtractCASFilenameHash(filepath.Base(filePath))
+
 	_, kindDir := resolveKindDirectoryFromContext(ctx, kind)
 	if kindDir == emptyValue {
-		// Unknown kind - return error to stop masking issues
 		issues = append(issues, Issue{
 			Tier:     1,
 			Category: "integrity",
@@ -159,31 +143,9 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 		return issues, autoFixed
 	}
 
-	// Use cached CAS when available (async validation / scheduler) to avoid loading full index per object.
-	// Storage from system check is typically Batching(Routing(...)) — bare *FileObjectStorage asserts miss
-	// and reloaded .doc_entry.index (~170KB) on every object under concurrency → validation timeouts.
-	// keep unwrap when: check uses factory/cache providers.
-	var cas *storage.ContentAddressableStorage
-	if fileStorage := extractFileStorage(storageProvider); fileStorage != nil {
-		if c, err := fileStorage.GetContentAddressableStorage(kind); err == nil && c != nil {
-			cas = c
-		}
-	}
-	if cas == nil {
-		cas = storage.NewContentAddressableStorage(kindDir, kind)
-	}
-
-	// Get object ID from parsed object
-	objectID := obj.ID
+	cas := wave5ResolveCachedOrFreshCAS(storageProvider, kindDir, kind)
+	objectID := wave5ResolveIntegrityObjectID(obj, content)
 	if objectID == emptyValue {
-		// Try to extract from file content if not in parsed object
-		if id, _ := objects.ExtractIDAndKindFromYAMLPrefix(content); id != emptyValue {
-			objectID = id
-		}
-	}
-
-	if objectID == emptyValue {
-		// Cannot check integrity without object ID
 		issues = append(issues, Issue{
 			Tier:     1,
 			Category: "integrity",
@@ -192,100 +154,16 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 		return issues, autoFixed
 	}
 
-	// Check CAS index for this object
 	expectedHash, err := cas.GetHashForID(objectID)
 	if err != nil {
-		// Object not in CAS index - this is a missing hash violation
-		//
-		// IMPORTANT: If the file is already hash-addressed and the content hash matches the filename,
-		// this is strong evidence of internal index lag/races (not external tampering).
-		// We silently auto-heal the index upon detection without raising user-facing errors.
-		if fileHashFromName != emptyValue && hashStr == fileHashFromName {
-			// In-memory + write queue only — never sync SetMapping/Save on the validation hot path
-			// (file lock budget is 5s, same as per-object validation timeout).
-			cas.HealIndexMappingAsync(objectID, fileHashFromName)
-			autoFixed = append(autoFixed, "Silently auto-healed CAS index lag")
-			return issues, autoFixed
-		}
-
-		fileInfo, statErr := fileutil.Stat(filePath)
-		var ageWarning bool
-		var ageMessage string
-		if statErr == nil {
-			age := time.Since(fileInfo.ModTime())
-			if age > 30*time.Second {
-				ageWarning = true
-				ageMessage = fmt.Sprintf(" (file modified %v ago - indicates direct file manipulation outside CLI)", age.Round(time.Second))
-			}
-		}
-
-		// Tier 4 (recommendation) so it does not count as a violation; auto-fix still applies.
-		tier := 4
-		message := "No integrity hash recorded for this file (object not in CAS index)"
-		if ageWarning {
-			message += ageMessage
-		}
-
-		issues = append(issues, Issue{
-			Tier:        tier,
-			Category:    "integrity",
-			Message:     message,
-			AutoFixable: true,
-		})
-		return issues, autoFixed
+		return wave5CheckMissingCASIndexEntry(filePath, fileHashFromName, hashStr, cas, objectID)
 	}
 
-	// Verify integrity, distinguishing real tampering from index drift.
 	if fileHashFromName != emptyValue {
-		// Hash-addressed CAS file
-		if hashStr != fileHashFromName {
-			// File content changed (e.g. edit) so filename hash no longer matches. Auto-fix by re-writing content-addressed file and updating index.
-			// Use "Hash mismatch detected" prefix so tests and auto-fix logic that match that phrase work for CAS files too.
-			issues = append(issues, Issue{
-				Tier:        1,
-				Category:    "integrity",
-				Message:     fmt.Sprintf("Hash mismatch detected (CAS file corruption detected): filename hash %s... does not match file content hash %s... for object %s. Use --auto-fix to regenerate.", fileHashFromName[:16], hashStr[:16], objectID),
-				AutoFixable: true,
-			})
-			return issues, autoFixed
-		}
-
-		// Content matches filename; if index differs, it's an internal consistency problem, not tampering.
-		if !strings.EqualFold(expectedHash, fileHashFromName) {
-			// IMPORTANT: CAS.Update intentionally retains old hash files (version history) until garbage-collected.
-			// If the indexed hash file exists, then this file is simply a stale version and should not be treated
-			// as a Tier-2 warning. If the indexed hash file is missing, that's a true index/file inconsistency.
-			if casHashFileExists(kindDir, expectedHash) {
-				issues = append(issues, Issue{
-					Tier:     4,
-					Category: "integrity",
-					Message: fmt.Sprintf(
-						"Stale CAS version detected for object %s: current index hash %s... differs from this file hash %s.... This is expected when old CAS versions are retained; run %s system cleanup-duplicates %s --hash-duplicates to quarantine old versions.",
-						objectID, expectedHash[:16], fileHashFromName[:16], paths.CLICommandName, kind,
-					),
-					AutoFixable: true,
-				})
-			} else {
-				issues = append(issues, Issue{
-					Tier:        4,
-					Category:    "integrity",
-					Message:     fmt.Sprintf("CAS index out of sync for object %s: index hash %s... != file hash %s.... Indexed hash file is missing; this is an internal indexing/state issue, not external tampering.", objectID, expectedHash[:16], fileHashFromName[:16]),
-					AutoFixable: true,
-				})
-			}
-		} else if ctx != nil {
-			// Active indexed CAS object: cross-check current status against the append-only
-			// lifecycle WAL so a consistent local rewrite (edit + rename to new hash + index patch)
-			// cannot smuggle an unjournaled status or illegal lifecycle jump past system check.
-			issues = append(issues, checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas, storageProvider)...)
-		}
-
-		return issues, autoFixed
+		return wave5CheckHashNamedCASIntegrity(ctx, obj, filePath, kind, kindDir, objectID, fileHashFromName, hashStr, expectedHash, content, cas, storageProvider), autoFixed
 	}
 
 	// Legacy/non-hash filename: we cannot reliably infer tampering from filename alone.
-	// If the CAS index doesn't match the file's content hash, treat as index drift/migration state, not tampering.
-	// Tier 4 (recommendation) so it does not count as a violation; auto-fix still applies.
 	if expectedHash != hashStr {
 		issues = append(issues, Issue{
 			Tier:        4,
@@ -300,9 +178,213 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 	return issues, autoFixed
 }
 
+func wave5CheckStreamRecordIntegrityIfApplicable(ctx *cli.Context, obj *parser.ParsedObject, filePath, kind string, content []byte, storageProvider storage.ObjectStorageProvider) ([]Issue, bool) {
+	// Stream records are not CAS entries. Their integrity is the stream entry
+	// hash, and lifecycle consistency is still checked against the journal.
+	normalizedPath := "/" + strings.TrimPrefix(filepath.ToSlash(filePath), "/")
+	streamSegment := strings.Contains(filePath, "::") && strings.Contains(normalizedPath, "/"+paths.ProjectDataDir+"/streams/")
+	if !streamSegment && !storage.IsStreamCurrentPath(emptyValue, filePath) {
+		return nil, false
+	}
+	var issues []Issue
+	if streamSegment {
+		issues = append(issues, checkStreamRecordIntegrity(kind, filePath, readStreamRecordContent(filePath, content))...)
+	}
+	if ctx != nil {
+		objectID := emptyValue
+		if obj != nil {
+			objectID = obj.ID
+		}
+		_, kindDir := resolveKindDirectoryFromContext(ctx, kind)
+		issues = append(issues, checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, nil, storageProvider)...)
+	}
+	return issues, true
+}
+
+func wave5ExtractCASFilenameHash(filename string) string {
+	if !fileutil.IsYAMLPath(strings.ToLower(filename)) {
+		return ""
+	}
+	base := strings.TrimSuffix(filename, filepath.Ext(filename))
+	if len(base) != 64 {
+		return ""
+	}
+	for _, c := range base {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return ""
+		}
+	}
+	return strings.ToLower(base)
+}
+
+func wave5ResolveCachedOrFreshCAS(storageProvider storage.ObjectStorageProvider, kindDir, kind string) wave5CASClient {
+	if fileStorage := extractFileStorage(storageProvider); fileStorage != nil {
+		if c, err := fileStorage.GetContentAddressableStorage(kind); err == nil && c != nil {
+			return c
+		}
+	}
+	cas := storage.OpenContentAddressableStorage(kindDir, kind)
+	if cas == nil {
+		return nil
+	}
+	return cas
+}
+
+func wave5ResolveIntegrityObjectID(obj *parser.ParsedObject, content []byte) string {
+	if obj != nil && obj.ID != emptyValue {
+		return obj.ID
+	}
+	id, extractedKind := objects.ExtractIDAndKindFromYAMLPrefix(content)
+	_ = extractedKind
+	return id
+}
+
+func wave5CheckMissingCASIndexEntry(filePath, fileHashFromName, hashStr string, cas wave5CASIndexHealer, objectID string) (issues []Issue, autoFixed []string) {
+	if fileHashFromName != emptyValue && hashStr == fileHashFromName {
+		// In-memory + write queue only — never sync SetMapping/Save on the validation hot path
+		// (file lock budget is 5s, same as per-object validation timeout).
+		cas.HealIndexMappingAsync(objectID, fileHashFromName)
+		autoFixed = append(autoFixed, "Silently auto-healed CAS index lag")
+		return issues, autoFixed
+	}
+
+	var ageMessage string
+	if fileInfo, statErr := fileutil.Stat(filePath); statErr == nil {
+		if age := time.Since(fileInfo.ModTime()); age > 30*time.Second {
+			ageMessage = fmt.Sprintf(" (file modified %v ago - indicates direct file manipulation outside CLI)", age.Round(time.Second))
+		}
+	}
+
+	// Tier 4 (recommendation) so it does not count as a violation; auto-fix still applies.
+	issues = append(issues, Issue{
+		Tier:        4,
+		Category:    "integrity",
+		Message:     "No integrity hash recorded for this file (object not in CAS index)" + ageMessage,
+		AutoFixable: true,
+	})
+	return issues, autoFixed
+}
+
+func wave5CheckHashNamedCASIntegrity(ctx *cli.Context, obj *parser.ParsedObject, filePath, kind, kindDir, objectID, fileHashFromName, hashStr, expectedHash string, content []byte, cas wave5CASRefresher, storageProvider storage.ObjectStorageProvider) []Issue {
+	if hashStr != fileHashFromName {
+		return []Issue{{
+			Tier:        1,
+			Category:    "integrity",
+			Message:     fmt.Sprintf("Hash mismatch detected (CAS file corruption detected): filename hash %s... does not match file content hash %s... for object %s. Use --auto-fix to regenerate.", fileHashFromName[:16], hashStr[:16], objectID),
+			AutoFixable: true,
+		}}
+	}
+
+	if !strings.EqualFold(expectedHash, fileHashFromName) {
+		if casHashFileExists(kindDir, expectedHash) {
+			return []Issue{{
+				Tier:     4,
+				Category: "integrity",
+				Message: fmt.Sprintf(
+					"Stale CAS version detected for object %s: current index hash %s... differs from this file hash %s.... This is expected when old CAS versions are retained; run %s system cleanup-duplicates %s --hash-duplicates to quarantine old versions.",
+					objectID, expectedHash[:16], fileHashFromName[:16], paths.CLICommandName, kind,
+				),
+				AutoFixable: true,
+			}}
+		}
+		return []Issue{{
+			Tier:        4,
+			Category:    "integrity",
+			Message:     fmt.Sprintf("CAS index out of sync for object %s: index hash %s... != file hash %s.... Indexed hash file is missing; this is an internal indexing/state issue, not external tampering.", objectID, expectedHash[:16], fileHashFromName[:16]),
+			AutoFixable: true,
+		}}
+	}
+
+	if ctx != nil {
+		// Active indexed CAS object: cross-check current status against the append-only
+		// lifecycle WAL so a consistent local rewrite (edit + rename to new hash + index patch)
+		// cannot smuggle an unjournaled status or illegal lifecycle jump past system check.
+		return checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas, storageProvider)
+	}
+	return nil
+}
+
+// readStreamRecordContent returns the stored stream record at the location
+// "<segmentPath>::<offset>". Integrity checking otherwise rereads the location
+// as a filename, which fails, and the content it already holds may have decoded
+// stream timestamps. The entry hash covers the stored bytes.
+func readStreamRecordContent(filePath string, fallback []byte) []byte {
+	segmentPath, offset, ok := storage.StreamPathAndOffset(filePath)
+	if !ok {
+		return fallback
+	}
+	f, err := fileutil.Open(segmentPath)
+	if err != nil {
+		return fallback
+	}
+	defer func() { logging.LogSwallowedError(f.Close()) }()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return fallback
+	}
+	var raw json.RawMessage
+	if err := json.NewDecoder(f).Decode(&raw); err != nil {
+		return fallback
+	}
+	return raw
+}
+
+// checkStreamRecordIntegrity verifies that a stream record still matches the
+// entry_hash stored with it. A changed record is reported as tampering.
+func checkStreamRecordIntegrity(kind, filePath string, content []byte) []Issue {
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.UseNumber()
+	var record map[string]any
+	if err := decoder.Decode(&record); err != nil || record == nil {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record for %s at %s is not a valid JSON object", kind, filePath),
+		}}
+	}
+	objectID, _ := record[objects.FieldKeyID].(string)
+	stored, _ := record[storage.StreamFieldEntryHash].(string)
+	if strings.TrimSpace(stored) == emptyValue {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record %s (%s) is missing entry_hash", objectID, kind),
+		}}
+	}
+	computed, err := storage.ComputeStreamEntryHash(record)
+	if err != nil {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream record %s (%s): failed to compute entry_hash: %v", objectID, kind, err),
+		}}
+	}
+	if computed != strings.TrimSpace(stored) {
+		return []Issue{{
+			Tier:     1,
+			Category: categoryIntegrity,
+			Message:  fmt.Sprintf("Stream entry_hash mismatch for %s (%s): stored %s does not match computed %s (entry tampered)", objectID, kind, stored, computed),
+		}}
+	}
+	return nil
+}
+
+type wave5CASRefresher interface {
+	RefreshIfStale() bool
+}
+
+type wave5CASIndexHealer interface {
+	HealIndexMappingAsync(objectID, hash string, bucketKey ...string)
+}
+
+type wave5CASClient interface {
+	GetHashForID(objectID string) (string, error)
+	HealIndexMappingAsync(objectID, hash string, bucketKey ...string)
+	RefreshIfStale() bool
+}
+
 // checkLifecycleWALConsistency verifies that an active CAS object's status matches the latest
 // status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
-func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage) []Issue {
+func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas wave5CASRefresher) []Issue {
 	return checkLifecycleWALConsistencyWithProvider(projectRoot, obj, kind, objectID, kindDir, filePath, content, cas, nil)
 }
 
@@ -312,7 +394,7 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 // object from disk CAS / storage (bypassing stale in-memory CAS indexes and stale object-id-cache
 // paths) before declaring a Layer 0 blocker (#2762, #2912). When the fresh read resolves the
 // mismatch, the stale cache entry is healed so subsequent checks do not hit it again.
-func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage, storageProvider storage.ObjectStorageProvider) []Issue {
+func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas wave5CASRefresher, storageProvider storage.ObjectStorageProvider) []Issue {
 	if projectRoot == emptyValue || kind == emptyValue || objectID == emptyValue {
 		return nil
 	}
@@ -322,6 +404,19 @@ func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.Pa
 	}
 
 	casStatus := extractCASObjectStatus(obj, content)
+	runtimeStatus := emptyValue
+	if storage.RuntimeDeltaEnabledForKind(projectRoot, kind) && !storage.StreamStorageEnabledForKind(kind) {
+		if current := storage.ReadRuntimeDeltaCurrentState(projectRoot, kind, objectID); current != nil {
+			if status, ok := current[objects.FieldKeyStatus].(string); ok {
+				runtimeStatus = strings.TrimSpace(status)
+			}
+		}
+	}
+	// Runtime-delta current state is merged into reads, lists, and queries, so
+	// it is the current lifecycle status when present.
+	if runtimeStatus != emptyValue {
+		casStatus = runtimeStatus
+	}
 	if casStatus == emptyValue || strings.EqualFold(casStatus, walState.Status) {
 		return nil
 	}
@@ -350,12 +445,17 @@ func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.Pa
 
 	if !resolvedFromFreshCAS && storageProvider != nil && (freshCASStatus == emptyValue || !strings.EqualFold(freshCASStatus, freshWALState.Status)) {
 		if freshObj, readErr := storageProvider.Read(pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext(), objectID); readErr == nil && freshObj != nil {
-			if s, ok := freshObj[objects.FieldKeyStatus].(string); ok && strings.TrimSpace(s) != emptyValue {
-				freshCASStatus = strings.TrimSpace(s)
+			if s := strings.TrimSpace(objects.GetString(freshObj, objects.FieldKeyStatus)); s != emptyValue {
+				freshCASStatus = s
 			}
 		}
 	}
 
+	// Keep the runtime-delta status as the current status after the fresh CAS
+	// read, because that read returns the base blob without the runtime overlay.
+	if runtimeStatus != emptyValue {
+		freshCASStatus = runtimeStatus
+	}
 	if freshCASStatus == emptyValue || strings.EqualFold(freshCASStatus, freshWALState.Status) {
 		healStaleWALCacheEntry(projectRoot, kind, objectID, filePath, freshPath, cas)
 		return nil
@@ -383,7 +483,7 @@ func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.Pa
 	}
 }
 
-func healStaleWALCacheEntry(projectRoot, kind, objectID, staleFilePath, freshFilePath string, cas *storage.ContentAddressableStorage) {
+func healStaleWALCacheEntry(projectRoot, kind, objectID, staleFilePath, freshFilePath string, cas wave5CASRefresher) {
 	if cas != nil {
 		cas.RefreshIfStale()
 	}
@@ -399,7 +499,7 @@ func healStaleWALCacheEntry(projectRoot, kind, objectID, staleFilePath, freshFil
 		return
 	}
 	if !storage.IsHighVolumeKindForCache(kind) && freshFilePath != emptyValue && filepath.Clean(freshFilePath) != filepath.Clean(staleFilePath) {
-		_ = UpdateObjectIDCache(objectID, kind, freshFilePath) //nolint:errcheck // best-effort cache heal
+		logging.LogSwallowedError(UpdateObjectIDCache(objectID, kind, freshFilePath))
 		return
 	}
 	InvalidateObjectIDCache(objectID)
@@ -426,7 +526,7 @@ func extractCASObjectStatus(obj *parser.ParsedObject, content []byte) string {
 // back to fallbackPath when the directory is not CAS-indexed.
 func resolveFreshActiveCASFilePath(kindDir, kind, fallbackPath, objectID string) (string, bool) {
 	if kindDir != emptyValue && kind != emptyValue && objectID != emptyValue {
-		freshCAS := storage.NewContentAddressableStorage(kindDir, kind)
+		freshCAS := storage.OpenContentAddressableStorage(kindDir, kind)
 		if freshCAS != nil {
 			if p, err := freshCAS.GetFilePathForID(objectID); err == nil && p != emptyValue {
 				return p, true

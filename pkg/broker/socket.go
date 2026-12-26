@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -150,6 +151,31 @@ func DefaultPeerUIDVerifier(conn net.Conn) error {
 	return nil
 }
 
+type socketLifecycleContext struct {
+	done chan struct{}
+	once sync.Once
+}
+
+func newSocketLifecycleContext() *socketLifecycleContext {
+	return &socketLifecycleContext{done: make(chan struct{})}
+}
+
+func (c *socketLifecycleContext) cancel() {
+	c.once.Do(func() { close(c.done) })
+}
+
+func (c *socketLifecycleContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *socketLifecycleContext) Done() <-chan struct{}       { return c.done }
+func (c *socketLifecycleContext) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+func (c *socketLifecycleContext) Value(any) any { return nil }
+
 // SocketServer exposes a PrivilegedBroker over a local owner-only (0600) Unix domain socket
 // with fail-closed peer UID verification, bounded request framing, and graceful shutdown.
 type SocketServer struct {
@@ -189,7 +215,9 @@ func NewSocketServer(broker *PrivilegedBroker, cfg SocketServerConfig) (*SocketS
 		return nil, errfmt.Newf("broker socket server: ensure socket dir").Wrap(err)
 	}
 	// Clean up any stale socket file left behind by a prior crashed process.
-	_ = fileutil.Remove(sockPath)
+	if rmErr := fileutil.Remove(sockPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -197,8 +225,12 @@ func NewSocketServer(broker *PrivilegedBroker, cfg SocketServerConfig) (*SocketS
 	}
 
 	if chmodErr := fileutil.Chmod(sockPath, paths.FilePerm600); chmodErr != nil {
-		_ = ln.Close()
-		_ = fileutil.Remove(sockPath)
+		if closeErr := ln.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		if rmErr := fileutil.Remove(sockPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 		return nil, errfmt.Newf("broker socket server: chmod 0600 %s", sockPath).Wrap(chmodErr)
 	}
 
@@ -219,7 +251,7 @@ func NewSocketServer(broker *PrivilegedBroker, cfg SocketServerConfig) (*SocketS
 		verifier = DefaultPeerUIDVerifier
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	lifecycleCtx := newSocketLifecycleContext()
 	srv := &SocketServer{
 		broker:       broker,
 		socketPath:   sockPath,
@@ -228,8 +260,8 @@ func NewSocketServer(broker *PrivilegedBroker, cfg SocketServerConfig) (*SocketS
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
 		peerVerifier: verifier,
-		ctx:          ctx,
-		cancel:       cancel,
+		ctx:          lifecycleCtx,
+		cancel:       lifecycleCtx.cancel,
 		activeConns:  make(map[net.Conn]struct{}),
 	}
 
@@ -264,7 +296,9 @@ func (s *SocketServer) Close(ctx context.Context) error {
 		}
 		s.mu.Lock()
 		for c := range s.activeConns {
-			_ = c.Close()
+			if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				logging.LogSwallowedError(err)
+			}
 		}
 		s.mu.Unlock()
 
@@ -330,27 +364,13 @@ func (s *SocketServer) untrackConn(conn net.Conn) {
 func (s *SocketServer) handleConn(conn net.Conn) {
 	defer func() {
 		s.untrackConn(conn)
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			logging.LogSwallowedError(closeErr)
+		}
 	}()
 
 	// 1. Fail-closed peer identity verification before parsing any payload or invoking broker.
-	if err := s.peerVerifier(conn); err != nil {
-		reqID, _ := GenerateRequestID()
-		if audit := s.broker.AuditLog(); audit != nil {
-			_, _ = audit.Record(AuditEntry{
-				RequestID:  reqID,
-				Principal:  socketPeerPrincipal,
-				Capability: socketControlCapability,
-				Operation:  "connect",
-				Decision:   DecisionDeniedPeerIdentity,
-				Reason:     err.Error(),
-			})
-		}
-		_ = s.writeResponse(conn, SocketResponse{
-			OK:        false,
-			ErrorCode: socketErrorCodePeerIdentity,
-			Error:     err.Error(),
-		})
+	if !s.verifyPeerOrDeny(conn) {
 		return
 	}
 
@@ -360,7 +380,7 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 	}
 	raw, tooLarge, readErr := readBoundedLine(conn, s.maxReqBytes)
 	if tooLarge {
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:        false,
 			ErrorCode: socketErrorCodePayloadTooLarge,
 			Error:     fmt.Sprintf("broker socket request exceeds maximum allowed size of %d bytes", s.maxReqBytes),
@@ -368,7 +388,7 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 		return
 	}
 	if readErr != nil {
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:        false,
 			ErrorCode: socketErrorCodeInvalidRequest,
 			Error:     fmt.Sprintf("read broker socket request: %v", readErr),
@@ -378,7 +398,7 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 
 	var req SocketRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:        false,
 			ErrorCode: socketErrorCodeInvalidRequest,
 			Error:     fmt.Sprintf("invalid broker socket JSON request: %v", err),
@@ -386,16 +406,49 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 		return
 	}
 
+	s.dispatchSocketAction(conn, req)
+}
+
+func (s *SocketServer) verifyPeerOrDeny(conn net.Conn) bool {
+	err := s.peerVerifier(conn)
+	if err == nil {
+		return true
+	}
+	reqID, reqIDErr := GenerateRequestID()
+	if reqIDErr != nil {
+		logging.LogSwallowedError(reqIDErr)
+	}
+	if audit := s.broker.AuditLog(); audit != nil {
+		if _, auditErr := audit.Record(AuditEntry{
+			RequestID:  reqID,
+			Principal:  socketPeerPrincipal,
+			Capability: socketControlCapability,
+			Operation:  "connect",
+			Decision:   DecisionDeniedPeerIdentity,
+			Reason:     err.Error(),
+		}); auditErr != nil {
+			logging.LogSwallowedError(auditErr)
+		}
+	}
+	s.writeResponseBestEffort(conn, SocketResponse{
+		OK:        false,
+		ErrorCode: socketErrorCodePeerIdentity,
+		Error:     err.Error(),
+	})
+	return false
+}
+
+func (s *SocketServer) dispatchSocketAction(conn net.Conn, req SocketRequest) {
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	switch action {
 	case SocketActionPing:
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:     true,
 			Action: SocketActionPing,
 		})
 	case SocketActionExecute:
 		if req.Request == nil {
-			_ = s.writeResponse(conn, SocketResponse{
+			s.writeResponseBestEffort(conn, SocketResponse{
 				OK:        false,
 				Action:    SocketActionExecute,
 				ErrorCode: socketErrorCodeInvalidRequest,
@@ -405,7 +458,7 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 		}
 		res, execErr := s.broker.Execute(s.ctx, *req.Request)
 		if execErr != nil {
-			_ = s.writeResponse(conn, SocketResponse{
+			s.writeResponseBestEffort(conn, SocketResponse{
 				OK:        false,
 				Action:    SocketActionExecute,
 				ErrorCode: classifyBrokerSocketError(execErr),
@@ -414,18 +467,24 @@ func (s *SocketServer) handleConn(conn net.Conn) {
 			})
 			return
 		}
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:     true,
 			Action: SocketActionExecute,
 			Result: &res,
 		})
 	default:
-		_ = s.writeResponse(conn, SocketResponse{
+		s.writeResponseBestEffort(conn, SocketResponse{
 			OK:        false,
 			Action:    action,
 			ErrorCode: socketErrorCodeUnknownAction,
 			Error:     fmt.Sprintf("unsupported broker socket action %q", req.Action),
 		})
+	}
+}
+
+func (s *SocketServer) writeResponseBestEffort(conn net.Conn, resp SocketResponse) {
+	if err := s.writeResponse(conn, resp); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }
 
@@ -546,12 +605,18 @@ func (c *SocketClient) roundTrip(ctx context.Context, req SocketRequest) (*Socke
 	if err != nil {
 		return nil, errfmt.Newf("broker socket client: dial %s", c.socketPath).Wrap(err)
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	} else {
-		_ = conn.SetDeadline(time.Now().Add(DefaultRequestTimeout))
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(DefaultRequestTimeout)
+	}
+	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
+		logging.LogSwallowedError(deadlineErr)
 	}
 
 	payload, err := json.Marshal(req)

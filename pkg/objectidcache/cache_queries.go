@@ -16,11 +16,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func withReadReady[T any](c *ObjectIDCache, fn func() T) T {
 	var zero T
+	if c == nil {
+		return zero
+	}
 	c.mu.RLock()
 	if c.byKind == nil {
 		c.mu.RUnlock()
@@ -124,29 +128,25 @@ func (c *ObjectIDCache) CountByKind() map[string]int {
 // the next load or build. Call when cache is stale (e.g. count mismatch with storage) so
 // discovery uses storage until a rebuild completes.
 func (c *ObjectIDCache) ClearInMemoryCache(projectRoot string) {
-	root, logger, ok := resolveProjectRootWithLogger(projectRoot)
+	if c == nil {
+		return
+	}
+	root, _, ok := resolveProjectRootWithLogger(projectRoot)
 	if !ok {
 		return
 	}
-	_ = concurrency.WithLockTimeout(
-		&c.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheClearInMemory,
-		func() error {
-			meta := c.metadata
-			if meta != nil && meta.ProjectRoot == root {
-				c.byKind = make(map[string][]KindBucketEntry)
-				c.idToKind = make(map[string]string)
-				c.idToIndex = make(map[string]int)
-				c.metadata = nil
-				c.countByKind = nil
-				c.processDir = ""
-			}
-			return nil
-		},
-	)
+	c.withSystemLockOrLog(LockNameObjectIDCacheClearInMemory, true, func() error {
+		meta := c.metadata
+		if meta != nil && meta.ProjectRoot == root {
+			c.byKind = make(map[string][]KindBucketEntry)
+			c.idToKind = make(map[string]string)
+			c.idToIndex = make(map[string]int)
+			c.metadata = nil
+			c.countByKind = nil
+			c.processDir = ""
+		}
+		return nil
+	})
 	if r := c.getEnsureRunner(); r != nil {
 		r.ResetLoaded()
 	}
@@ -162,8 +162,29 @@ func (c *ObjectIDCache) IsPopulatedForProject(projectRoot string) bool {
 	return c.GetEntryCount() > 0
 }
 
+// Clear resets all in-memory entries, metadata, and processDir under the cache write lock.
+func (c *ObjectIDCache) Clear() {
+	if c == nil {
+		return
+	}
+	if err := c.withLockTimeout(LockNameObjectIDCacheClear, func() error {
+		c.byKind = make(map[string][]KindBucketEntry)
+		c.idToKind = make(map[string]string)
+		c.idToIndex = make(map[string]int)
+		c.metadata = nil
+		c.countByKind = nil
+		c.processDir = emptyValue
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // GetEntryCount returns the number of entries in the cache
 func (c *ObjectIDCache) GetEntryCount() int {
+	if c == nil {
+		return 0
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return len(c.idToKind)
@@ -243,9 +264,12 @@ func (c *ObjectIDCache) ValidateCacheFreshnessAgainstStorage(ctx stdcontext.Cont
 
 // GetMetadata returns a copy of the cache metadata
 func (c *ObjectIDCache) GetMetadata() *ObjectIDCacheMetadata {
+	if c == nil {
+		return nil
+	}
 	var metadata *ObjectIDCacheMetadata
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
+	if err := concurrency.WithRLockTimeout(
 		&c.mu,
 		pkgctx.NewSystemContext(),
 		nil,
@@ -261,8 +285,32 @@ func (c *ObjectIDCache) GetMetadata() *ObjectIDCacheMetadata {
 			metadata = &metadataCopy
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return metadata
+}
+
+// SetMetadata updates cache metadata (and synchronizes processDir when provided) under the cache write lock.
+// A defensive copy is stored so caller mutations after SetMetadata cannot race with cache readers.
+func (c *ObjectIDCache) SetMetadata(meta *ObjectIDCacheMetadata) {
+	if c == nil {
+		return
+	}
+	if err := c.withLockTimeout(LockNameObjectIDCacheSetMetadata, func() error {
+		if meta == nil {
+			c.metadata = nil
+			return nil
+		}
+		metaCopy := *meta
+		c.metadata = &metaCopy
+		if metaCopy.ProcessDir != emptyValue {
+			c.processDir = metaCopy.ProcessDir
+		}
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // drainObjectIDCachePending trues object-id-cache from the storage pending journal.
@@ -299,7 +347,7 @@ func drainObjectIDCachePending(projectRoot string) {
 				continue
 			}
 			if kind == emptyValue {
-				kind, _ = parseReferenceID(e.ID)
+				kind = parseReferenceKind(e.ID)
 			}
 			if !storage.IsHighVolumeKindForCache(kind) {
 				if err := cache.Update(e.ID, kind, path); err == nil {
@@ -323,12 +371,12 @@ func InvalidateObjectIDCache(id string) {
 	cache := GetGlobalObjectIDCache()
 
 	// Get entry before invalidating (for audit event)
-	entry, _ := cache.Get(id)
+	entry, exists := cache.Get(id)
 
 	cache.Invalidate(id)
 
 	// Create audit event for cache invalidation
-	if entry != nil {
+	if exists && entry != nil {
 		// Only audit if entry existed (don't audit no-ops)
 		emitCacheAudit("cache_invalidation", id, entry.Kind, entry.FilePath, "Cache entry invalidated due to object deletion", "low", "human")
 	}
@@ -355,6 +403,13 @@ func UpdateObjectIDCache(id, kind, filePath string) error {
 		return err
 	}
 
+	// During ref-counted bulk seeding/restore (GetSkipIndexUpdateWait), avoid emitting
+	// per-object cache_update audit events and defer disk persistence until end-of-phase flush.
+	if filecas.GetSkipIndexUpdateWait() {
+		persistCacheChanges(cache, emptyValue, "Failed to save cache after update")
+		return nil
+	}
+
 	// Create audit event for cache update (skip audit_event to prevent recursive storms)
 	operation := "Cache entry updated for new object"
 	if existed {
@@ -377,18 +432,10 @@ func InvalidateObjectIDCacheKind(kind string) {
 
 	// Count entries before invalidation (for audit event)
 	var count int
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.WithRLockTimeout(
-		&cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(logger),
-		LockNameObjectIDCacheCountKind,
-		func() error {
-			count = len(cache.byKind[kind])
-			return nil
-		},
-	)
+	cache.withSystemLockOrLog(LockNameObjectIDCacheCountKind, false, func() error {
+		count = len(cache.byKind[kind])
+		return nil
+	})
 
 	cache.InvalidateKind(kind)
 	storage.InvalidateListCacheForKind(kind)
@@ -509,7 +556,7 @@ func persistCacheChanges(cache *ObjectIDCache, explicitProjectRoot, contextMsg s
 		persistFirstAt.Store(first)
 	}
 	elapsed := now.Sub(time.Unix(0, first))
-	if elapsed >= cachePersistMaxDelay {
+	if elapsed >= cachePersistMaxDelay && !filecas.GetSkipIndexUpdateWait() {
 		persistMu.Unlock()
 		flushPendingObjectIDCachePersist()
 		return
@@ -681,7 +728,9 @@ func TeardownObjectIDCacheTestRoot(projectRoot string) {
 	caspkg.RemoveListingIndexWriteQueueForProjectRoot(projectRoot)
 	if provider, ok := storage.GetGlobalStorageProviderCache().Get(projectRoot); ok && provider != nil {
 		shutdownCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), 2*time.Second)
-		_ = provider.Shutdown(shutdownCtx)
+		if err := provider.Shutdown(shutdownCtx); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		cancel()
 		storage.GetGlobalStorageProviderCache().Delete(projectRoot)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -33,14 +34,10 @@ func (hr *HashRegistry) getBatchTimeout() time.Duration {
 //
 // Only the latest snapshot in each batch is saved (since each request contains the full registry snapshot)
 func (hr *HashRegistry) startSaveWorker() {
-	defer func() {
-		hr.workerRunning.Store(0)
-
-	}()
+	defer hr.workerRunning.Store(0)
 
 	select {
 	case <-hr.ctx.Done():
-
 		return
 	default:
 	}
@@ -60,126 +57,104 @@ func (hr *HashRegistry) startSaveWorker() {
 	for {
 		select {
 		case <-hr.ctx.Done():
-
-			batchTimer.Stop()
-			idleTimer.Stop()
-
-			if len(batch) > 0 {
-				hr.processBatch(batch)
-			}
-
-			hr.drainQueueAndCloseChannels(errfmt.Errorf(DescHashRegCtxCancelled))
-			hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+			hr.shutdownSaveWorker(batch, batchTimer, idleTimer, DescHashRegCtxCancelled)
 			return
 
 		case req, ok := <-hr.saveQueue:
 			if !ok {
-
-				batchTimer.Stop()
-				idleTimer.Stop()
-
-				if len(batch) > 0 {
-					hr.processBatch(batch)
-				}
-
-				hr.drainQueueAndCloseChannels(errfmt.Errorf(DescHashRegShutdownInit))
-				hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+				hr.shutdownSaveWorker(batch, batchTimer, idleTimer, DescHashRegShutdownInit)
 				return
 			}
-
 			lastWorkTime = time.Now()
-			if !batchTimer.Stop() {
-
-				select {
-				case <-batchTimer.C:
-				default:
-				}
-			}
-			batchTimer.Reset(batchTimeout)
-			if !idleTimer.Stop() {
-				select {
-				case <-idleTimer.C:
-				default:
-				}
-			}
-			idleTimer.Reset(hashRegistryIdleTimeout)
-
-			batch = append(batch, req)
-			if len(batch) >= saveBatchSize {
-
-				hr.processBatch(batch)
-				batch = batch[:0]
-				if !batchTimer.Stop() {
-					select {
-					case <-batchTimer.C:
-					default:
-					}
-				}
-				batchTimer.Reset(batchTimeout)
-			}
+			batch = hr.enqueueBatchSaveRequest(req, batch, batchTimer, idleTimer, batchTimeout)
 
 		case <-batchTimer.C:
-
 			if hr.ctx.Err() != nil {
-
-				batchTimer.Stop()
-				idleTimer.Stop()
-
-				if len(batch) > 0 {
-					hr.processBatch(batch)
-				}
-
-				hr.drainQueueAndCloseChannels(errfmt.Errorf(DescHashRegCtxCancelled))
-				hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+				hr.shutdownSaveWorker(batch, batchTimer, idleTimer, DescHashRegCtxCancelled)
 				return
 			}
 			if len(batch) > 0 {
 				lastWorkTime = time.Now()
 				hr.processBatch(batch)
 				batch = batch[:0]
+			} else {
+				hr.emptyBatchTimerFires.Add(1)
 			}
 
 		case <-idleTimer.C:
-
 			if hr.ctx.Err() != nil {
-
-				batchTimer.Stop()
-				idleTimer.Stop()
-
-				if len(batch) > 0 {
-					hr.processBatch(batch)
-				}
-
-				hr.drainQueueAndCloseChannels(errfmt.Errorf(DescHashRegCtxCancelled))
-				hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+				hr.shutdownSaveWorker(batch, batchTimer, idleTimer, DescHashRegCtxCancelled)
 				return
 			}
-			queueSize := len(hr.saveQueue)
-			if queueSize == 0 && len(batch) == 0 {
-				idleDuration := time.Since(lastWorkTime)
-				if idleDuration >= hashRegistryIdleTimeout {
-
-					hr.workerRunning.Store(0)
-					if len(hr.saveQueue) > 0 {
-
-						if hr.workerRunning.CompareAndSwap(0, 1) {
-
-							idleTimer.Reset(hashRegistryIdleTimeout)
-							continue
-						}
-					}
-					hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
-					return
-				}
-
-				idleTimer.Reset(hashRegistryIdleTimeout - idleDuration)
-			} else {
-
-				lastWorkTime = time.Now()
-				idleTimer.Reset(hashRegistryIdleTimeout)
+			var exitWorker bool
+			lastWorkTime, exitWorker = hr.handleSaveIdleTick(len(batch), lastWorkTime, idleTimer)
+			if exitWorker {
+				return
 			}
 		}
 	}
+}
+
+func resetTimerSafe(timer *time.Timer, d time.Duration) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(d)
+}
+
+func (hr *HashRegistry) shutdownSaveWorker(batch []*saveRequest, batchTimer, idleTimer *time.Timer, reason string) {
+	batchTimer.Stop()
+	idleTimer.Stop()
+	if len(batch) > 0 {
+		hr.processBatch(batch)
+	}
+	hr.drainQueueAndCloseChannels(errfmt.Errorf("%s", reason))
+	hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+}
+
+const bulkSaveBatchTimeout = 250 * time.Millisecond
+
+func (hr *HashRegistry) effectiveBatchTimeout(base time.Duration) time.Duration {
+	if hr.batchTimeout == 0 && filecas.GetSkipIndexUpdateWait() {
+		return bulkSaveBatchTimeout
+	}
+	return base
+}
+
+func (hr *HashRegistry) enqueueBatchSaveRequest(req *saveRequest, batch []*saveRequest, batchTimer, idleTimer *time.Timer, batchTimeout time.Duration) []*saveRequest {
+	effTimeout := hr.effectiveBatchTimeout(batchTimeout)
+	resetTimerSafe(batchTimer, effTimeout)
+	resetTimerSafe(idleTimer, hashRegistryIdleTimeout)
+	batch = append(batch, req)
+	if len(batch) >= saveBatchSize {
+		hr.processBatch(batch)
+		batch = batch[:0]
+		resetTimerSafe(batchTimer, effTimeout)
+	}
+	return batch
+}
+
+func (hr *HashRegistry) handleSaveIdleTick(pendingBatchLen int, lastWorkTime time.Time, idleTimer *time.Timer) (time.Time, bool) {
+	if len(hr.saveQueue) == 0 && pendingBatchLen == 0 {
+		idleDuration := time.Since(lastWorkTime)
+		if idleDuration >= hashRegistryIdleTimeout {
+			hr.workerRunning.Store(0)
+			if len(hr.saveQueue) > 0 && hr.workerRunning.CompareAndSwap(0, 1) {
+				idleTimer.Reset(hashRegistryIdleTimeout)
+				return lastWorkTime, false
+			}
+			hr.emitBatchEvent("shutdown", 0, 0, 0, nil)
+			return lastWorkTime, true
+		}
+		idleTimer.Reset(hashRegistryIdleTimeout - idleDuration)
+		return lastWorkTime, false
+	}
+	now := time.Now()
+	idleTimer.Reset(hashRegistryIdleTimeout)
+	return now, false
 }
 
 // drainQueueAndCloseChannels drains the save queue and closes all done channels
@@ -255,6 +230,31 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 			return nil
 		}
 	}
+	data, err := marshalHashRegistryPayload(hashes)
+	if err != nil {
+		return err
+	}
+
+	dirPath := filepath.Dir(hr.filePath)
+	if err := fileutil.MkdirAll(dirPath, paths.DirPerm755); err != nil {
+		return errfmt.Newf(ErrMsgCreateHashRegDir).Wrap(err)
+	}
+
+	tmpFile := hr.filePath + ".tmp"
+	if err := writeHashRegistryTempFile(tmpFile, data); err != nil {
+		return err
+	}
+
+	if err := hr.prepareAndRenameHashRegistry(dirPath, tmpFile); err != nil {
+		removeTempFileBestEffort(tmpFile)
+		return err
+	}
+
+	hr.refreshParentDirAndMtime(dirPath)
+	return nil
+}
+
+func marshalHashRegistryPayload(hashes map[string]string) ([]byte, error) {
 	registry := struct {
 		Hashes map[string]string `json:"hashes"`
 	}{
@@ -262,15 +262,12 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 	}
 	data, err := json.Marshal(registry)
 	if err != nil {
-		return errfmt.Newf(ErrMsgMarshalHashReg).Wrap(err)
+		return nil, errfmt.Newf(ErrMsgMarshalHashReg).Wrap(err)
 	}
-	data = append(data, '\n')
+	return append(data, '\n'), nil
+}
 
-	if err := fileutil.MkdirAll(filepath.Dir(hr.filePath), paths.DirPerm755); err != nil {
-		return errfmt.Newf(ErrMsgCreateHashRegDir).Wrap(err)
-	}
-
-	tmpFile := hr.filePath + ".tmp"
+func writeHashRegistryTempFile(tmpFile string, data []byte) error {
 	file, err := fileutil.OpenFile(tmpFile, fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_TRUNC, paths.FilePerm644)
 	if err != nil {
 		return errfmt.Newf(ErrMsgOpenTempFile).Wrap(err)
@@ -278,42 +275,33 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 
 	writeErr := func() error {
 		defer file.Close()
-
 		if _, err := file.Write(data); err != nil {
 			return errfmt.Newf(ErrMsgWriteHashRegData).Wrap(err)
 		}
-
 		return nil
 	}()
-
 	if writeErr != nil {
-
-		if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
-		}
+		removeTempFileBestEffort(tmpFile)
 		return writeErr
 	}
+	return nil
+}
 
-	dirPath := filepath.Dir(hr.filePath)
-	if err := fileutil.MkdirAll(dirPath, paths.DirPerm755); err != nil {
-		if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
-		}
-		return errfmt.Newf(ErrMsgEnsureDirBeforeRename).Wrap(err)
+func removeTempFileBestEffort(tmpFile string) {
+	if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
 	}
+}
 
+func touchOpenDirBestEffort(dirPath string) {
 	if dir, err := fileutil.Open(dirPath); err == nil {
-
-		_ = dir.Close()
-	}
-
-	if _, err := fileutil.Stat(dirPath); err != nil {
-		if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
+		if closeErr := dir.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
 		}
-		return errfmt.Newf(ErrMsgDirNotAccessible).Wrap(err)
 	}
+}
 
+func (hr *HashRegistry) prepareAndRenameHashRegistry(dirPath, tmpFile string) error {
 	retryConfig := &RetryConfig{
 		MaxAttempts:   3,
 		InitialDelay:  10 * time.Millisecond,
@@ -322,53 +310,34 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 	}
 
 	renameErr := ExecuteSimpleRetry(hr.ctx, retryConfig, func() error {
-
 		if mkdirErr := fileutil.MkdirAll(dirPath, paths.DirPerm755); mkdirErr != nil {
 			return errfmt.Newf(ErrMsgEnsureDirHashReg).Wrap(mkdirErr)
 		}
-
-		if dir, dirErr := fileutil.Open(dirPath); dirErr == nil {
-			_ = dir.Close()
-		}
-
-		if _, statErr := fileutil.Stat(dirPath); statErr != nil {
-			return errfmt.Newf(ErrMsgDirNotAccessible).Wrap(statErr)
-		}
-
 		if _, statErr := fileutil.Stat(tmpFile); statErr != nil {
 			return errfmt.Newf(ErrMsgTempFileNotExist).Wrap(statErr)
 		}
-
-		if renameErr := fileutil.Rename(tmpFile, hr.filePath); renameErr != nil {
-
-			if !fileutil.IsNotExist(renameErr) {
-
-				if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
-				}
-				return errfmt.Newf(ErrMsgRenameTempFile).Wrap(renameErr)
+		if err := fileutil.Rename(tmpFile, hr.filePath); err != nil {
+			if !fileutil.IsNotExist(err) {
+				removeTempFileBestEffort(tmpFile)
+				return errfmt.Newf(ErrMsgRenameTempFile).Wrap(err)
 			}
-			return errfmt.Newf(ErrMsgRenameNotFoundRetry).Wrap(renameErr)
+			touchOpenDirBestEffort(dirPath)
+			return errfmt.Newf(ErrMsgRenameNotFoundRetry).Wrap(err)
 		}
-
 		return nil
 	}, nil)
-
 	if renameErr != nil {
-		if rmErr := fileutil.Remove(tmpFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgRemoveTempFile, rmErr).Log()
-		}
 		return errfmt.Newf(ConstMiscFailedToSaveHashRegistryAfterRetriesW).Wrap(renameErr)
 	}
+	return nil
+}
 
-	parentDir := filepath.Dir(hr.filePath)
+func (hr *HashRegistry) refreshParentDirAndMtime(parentDir string) {
 	now := time.Now()
 	if err := fileutil.Chtimes(parentDir, now, now); err != nil {
-
+		logging.LogSwallowedError(err)
 	}
-	if dir, err := fileutil.Open(parentDir); err == nil {
-		_ = dir.Close()
-	}
+	touchOpenDirBestEffort(parentDir)
 
 	if fileInfo, statErr := fileutil.Stat(hr.filePath); statErr == nil {
 		if err := concurrency.RunInLockWithLogger(&hr.mu, locknames.LockNameHashRegistryUpdateMtime, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
@@ -378,10 +347,7 @@ func (hr *HashRegistry) processSave(hashes map[string]string) error {
 		}); err != nil {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgLockFailedGen, err).Log()
 		}
-
 	}
-
-	return nil
 }
 
 // emitBatchEvent emits a batch processing event via coordinator

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -280,7 +281,7 @@ func CompactChangeJournalWindow(
 	if err != nil {
 		return nil, errfmt.Newf(ConstAuditMarshalArtifact).Wrap(err)
 	}
-	if err := fileutil.WriteFile(outputPath, data, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteDurableSecureFile(outputPath, data); err != nil {
 		return nil, errfmt.Newf(ConstAuditWriteArtifact).Wrap(err)
 	}
 
@@ -318,6 +319,13 @@ func ReadCompactedChangeJournalArtifact(path string) (*CompactedChangeJournalArt
 	}
 	if a.Header == nil || a.Dictionary == nil || a.Data == nil {
 		return nil, errfmt.Errorf(ConstAuditInvalidArtifactMissingHeaderDictionaryOrData)
+	}
+	checksum, err := calculateCompactedArtifactChecksum(&a)
+	if err != nil {
+		return nil, errfmt.Newf("checksum").Wrap(err)
+	}
+	if subtle.ConstantTimeCompare([]byte(checksum), []byte(a.Header.Checksum)) != 1 {
+		return nil, errfmt.Errorf("compacted change journal checksum mismatch for %s", path)
 	}
 	return &a, nil
 }

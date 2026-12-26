@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/interactive"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 // 1. Interactive elicitation conversions
 func TestDeep12_InteractiveElicitation_Comprehensive(t *testing.T) {
 	tokenWithEnum := &interactive.FieldTokenInfo{
@@ -56,7 +59,7 @@ func TestDeep12_ContentTypeHelpers_DetermineContentType(t *testing.T) {
 	// Format hint from config default
 	s.config = &ServerConfig{}
 	s.config.MCPServer.Security.DefaultFormat = "yaml"
-	cType, mType = s.determineContentType(nil, "")
+	_, mType = s.determineContentType(nil, "")
 	if mType != "application/yaml; charset=utf-8" {
 		t.Errorf("unexpected config default format: %s", mType)
 	}
@@ -135,7 +138,7 @@ func TestDeep12_ClientMetrics_DetectAnomalies(t *testing.T) {
 // 4. Context and Actor extraction helpers
 func TestDeep12_ContextAndActor_Extract(t *testing.T) {
 	// EnsureContext
-	if EnsureContext(nil) == nil {
+	if EnsureContext(nilContext) == nil {
 		t.Error("expected non-nil context from EnsureContext(nil)")
 	}
 	ctx := context.Background()

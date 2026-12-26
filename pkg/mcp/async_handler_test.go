@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,13 +13,20 @@ import (
 )
 
 type dummyHandler struct {
-	delay time.Duration
+	started chan struct{}
+	release chan struct{}
 }
 
 func (d *dummyHandler) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if d.delay > 0 {
+	if d.started != nil {
 		select {
-		case <-time.After(d.delay):
+		case d.started <- struct{}{}:
+		default:
+		}
+	}
+	if d.release != nil {
+		select {
+		case <-d.release:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -33,7 +42,10 @@ func TestAsyncHandler_LifetimeCounters(t *testing.T) {
 		t.Fatalf("expected nil stats (0, 0), got (%d, %d)", actNil, totNil)
 	}
 
-	handler := &dummyHandler{delay: 50 * time.Millisecond}
+	handler := &dummyHandler{
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
 	ah := NewAsyncHandler(handler, AsyncHandlerConfig{
 		MaxConcurrent: 2,
 		Timeout:       1 * time.Second,
@@ -51,13 +63,19 @@ func TestAsyncHandler_LifetimeCounters(t *testing.T) {
 			_, _ = ah.Handle(context.Background(), "test.method", nil)
 		})
 
-	// Wait for handler to start
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-handler.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for handler to start")
+	}
 
 	if ah.GetActiveOperations() != 1 {
+		close(handler.release)
+		wg.Wait()
 		t.Fatalf("expected 1 active operation, got %d", ah.GetActiveOperations())
 	}
 
+	close(handler.release)
 	wg.Wait()
 
 	actAfter, totAfter := ah.GetAsyncHandlerStats()
@@ -68,7 +86,10 @@ func TestAsyncHandler_LifetimeCounters(t *testing.T) {
 
 func TestAsyncHandler_CapacityLimit(t *testing.T) {
 	t.Parallel()
-	handler := &dummyHandler{delay: 100 * time.Millisecond}
+	handler := &dummyHandler{
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
 	ah := NewAsyncHandler(handler, AsyncHandlerConfig{
 		MaxConcurrent: 1,
 		Timeout:       1 * time.Second,
@@ -81,13 +102,49 @@ func TestAsyncHandler_CapacityLimit(t *testing.T) {
 			_, _ = ah.Handle(context.Background(), "slow.method", nil)
 		})
 
-	time.Sleep(10 * time.Millisecond)
+	select {
+	case <-handler.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first handler call to start")
+	}
 
 	// Second concurrent call should hit capacity limit
 	_, err := ah.Handle(context.Background(), "fast.method", nil)
+	close(handler.release)
+	wg.Wait()
 	if err == nil {
 		t.Fatalf("expected error due to capacity limit")
 	}
+}
 
-	wg.Wait()
+func TestAsyncHandler_DeterministicTimeout(t *testing.T) {
+	t.Parallel()
+
+	blockCh := make(chan struct{})
+	t.Cleanup(func() {
+		close(blockCh)
+	})
+
+	ah := NewAsyncHandler(HandlerFunc(func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		<-blockCh
+		return map[string]any{"ok": true}, nil
+	}), AsyncHandlerConfig{
+		MaxConcurrent: 2,
+		Timeout:       40 * time.Millisecond,
+	})
+
+	res, err := ah.Handle(context.Background(), "blocked.method", nil)
+	if res != nil {
+		t.Fatalf("expected nil result on timeout, got %#v", res)
+	}
+	var rpcErr *JSONRPCError
+	if !errors.As(err, &rpcErr) {
+		t.Fatalf("expected *JSONRPCError on timeout, got %T: %v", err, err)
+	}
+	if rpcErr.Code != ServerError {
+		t.Errorf("expected JSON-RPC error code %d, got %d", ServerError, rpcErr.Code)
+	}
+	if !strings.Contains(rpcErr.Message, "Operation timed out") {
+		t.Errorf("expected timeout message, got %q", rpcErr.Message)
+	}
 }

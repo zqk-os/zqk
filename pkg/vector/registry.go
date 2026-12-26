@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/events"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -175,9 +176,7 @@ func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, 
 		}
 		vecSnapshots = append(vecSnapshots, *v)
 	}
-	evaluator := r.evaluator
-	projectRoot := r.projectRoot
-	bus := r.bus
+	evaluator, projectRoot, bus := r.evaluationDependenciesLocked()
 	r.mu.RUnlock()
 
 	sort.Slice(vecSnapshots, func(i, j int) bool {
@@ -202,18 +201,12 @@ func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, 
 
 		results = append(results, res)
 
-		// Dispatch vector.evaluated event
-		if bus != nil {
-			_ = bus.Publish(ctx, EventVectorEvaluated, res)
-			if res.Breached {
-				// Dispatch vector.threshold_breached event
-				_ = bus.Publish(ctx, EventVectorThresholdBreach, res)
-			}
-		}
+		// Dispatch vector.evaluated and optional breach events
+		publishEvaluationEvents(ctx, bus, res)
 	}
 
 	// Persist state
-	_ = r.Save()
+	r.saveBestEffort()
 
 	return results, nil
 }
@@ -228,9 +221,7 @@ func (r *Registry) EvaluateByID(ctx context.Context, id string) (EvaluationResul
 	} else {
 		ok = false
 	}
-	evaluator := r.evaluator
-	projectRoot := r.projectRoot
-	bus := r.bus
+	evaluator, projectRoot, bus := r.evaluationDependenciesLocked()
 	r.mu.RUnlock()
 
 	if !ok {
@@ -250,14 +241,8 @@ func (r *Registry) EvaluateByID(ctx context.Context, id string) (EvaluationResul
 	}
 	r.mu.Unlock()
 
-	if bus != nil {
-		_ = bus.Publish(ctx, EventVectorEvaluated, res)
-		if res.Breached {
-			_ = bus.Publish(ctx, EventVectorThresholdBreach, res)
-		}
-	}
-
-	_ = r.Save()
+	publishEvaluationEvents(ctx, bus, res)
+	r.saveBestEffort()
 
 	return res, nil
 }
@@ -311,12 +296,32 @@ func (r *Registry) Steer(ctx context.Context, delta VectorSteerDelta) (*Vector, 
 		"timestamp": time.Now().UTC(),
 	}
 
-	if r.bus != nil {
-		_ = r.bus.Publish(ctx, EventVectorSteered, steerEventPayload)
-	}
+	publishVectorEvent(ctx, r.bus, EventVectorSteered, steerEventPayload)
 
 	resCopy := *vec
 	return &resCopy, nil
+}
+
+func publishVectorEvent(ctx context.Context, bus events.EventBus, topic string, payload any) {
+	if bus == nil {
+		return
+	}
+	if err := bus.Publish(ctx, topic, payload); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func publishEvaluationEvents(ctx context.Context, bus events.EventBus, res EvaluationResult) {
+	publishVectorEvent(ctx, bus, EventVectorEvaluated, res)
+	if res.Breached {
+		publishVectorEvent(ctx, bus, EventVectorThresholdBreach, res)
+	}
+}
+
+func (r *Registry) saveBestEffort() {
+	if err := r.Save(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // RegistryPath returns the JSON file path for persisting vector state.

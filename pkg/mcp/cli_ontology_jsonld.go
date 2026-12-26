@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	pkgcli "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/paths"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -112,10 +111,25 @@ func ConvertCommandTreeToJSONLD(rootCmd *cobra.Command, includeMetrics bool) (*J
 	if includeMetrics {
 		// Try to load metrics (non-blocking - if it fails, continue without metrics)
 		metricsPath := filepath.Join(paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
-		if data, err := fileutil.ReadFile(metricsPath); err == nil { //nolint:gosec
-			var fileData map[string]*CommandMetrics
-			if err := json.Unmarshal(data, &fileData); err == nil {
-				allMetrics = fileData
+		if pkgcli.MetricsStoreHasPersistedData(metricsPath) {
+			if store, err := pkgcli.NewFileMetricsStore(metricsPath); err == nil {
+				if loaded, err := store.GetAllMetrics(); err == nil && len(loaded) > 0 {
+					allMetrics = make(map[string]*CommandMetrics, len(loaded))
+					for k, m := range loaded {
+						if m == nil {
+							continue
+						}
+						allMetrics[k] = &CommandMetrics{
+							InvocationCount:  m.InvocationCount,
+							SuccessCount:     m.SuccessCount,
+							FailureCount:     m.FailureCount,
+							AvgDuration:      m.AvgDuration,
+							BaselineDuration: m.BaselineDuration,
+							ErrorRate:        m.ErrorRate,
+							LastSeen:         m.LastSeen,
+						}
+					}
+				}
 			}
 		}
 	}

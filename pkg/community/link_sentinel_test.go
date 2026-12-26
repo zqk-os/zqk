@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -19,7 +18,7 @@ import (
 // the root install.sh is a standalone regular file matching scripts/install.sh byte-for-byte.
 // Satisfies CRIT-1794355003653283000-cc6a6502.
 func TestLinkSentinel_StaticFloorInvariant(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 
 	// 1. Verify root install.sh is a regular executable file (not a symlink)
 	rootInstallPath := filepath.Join(root, "install.sh")
@@ -104,7 +103,7 @@ func TestLinkSentinel_OperationalDynamicProof(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	checkScript := filepath.Join(root, "scripts", "open-core", "check-doc-links.sh")
 	if !fileutil.Exists(checkScript) {
 		t.Fatalf("expected check-doc-links.sh at %s", checkScript)
@@ -125,7 +124,7 @@ func TestLinkSentinel_OperationalDynamicProof(t *testing.T) {
 // detects and fails-closed when encountering illegitimate workstation paths or file:// schemes.
 // Satisfies CRIT-1794355003653285000-c0fc2e27.
 func TestLinkSentinel_NegativeAdversarialBoundary(t *testing.T) {
-	root := paths.ResolveProjectRoot(".")
+	root := communityCheckoutRoot(t)
 	checkScript := filepath.Join(root, "scripts", "open-core", "check-doc-links.sh")
 
 	tmpDir := t.TempDir()

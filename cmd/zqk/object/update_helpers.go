@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -33,12 +34,27 @@ import (
 
 var sha256Hex64Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// readOptionalFlag safely reads a registered cobra flag without swallowing read errors.
+// Returns the zero value when cmd, its FlagSet, or the named flag is not registered.
+func readOptionalFlag[T any](cmd *cobra.Command, name string, getter func(*pflag.FlagSet, string) (T, error)) T {
+	var zero T
+	if cmd == nil || cmd.Flags() == nil || cmd.Flags().Lookup(name) == nil {
+		return zero
+	}
+	v, err := getter(cmd.Flags(), name)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return zero
+	}
+	return v
+}
+
 // buildUpdatesFromFieldFlags builds updates map from --field flags using internal/cli FieldParser.
 // Supports append operations (field+=value) when current object is available.
 // BLI-854: Supports dotted field names (e.g. meta.tags) by expanding into nested maps.
 // Optimized: only checks for append operations if currentObj is provided (avoids redundant checks).
 func buildUpdatesFromFieldFlags(cmd *cobra.Command, proc *cli.Processor, currentObj map[string]any) (map[string]any, error) {
-	fields, _ := cmd.Flags().GetStringArray("field")
+	fields := readOptionalFlag(cmd, "field", (*pflag.FlagSet).GetStringArray)
 	if len(fields) == 0 {
 		return nil, nil
 	}
@@ -147,7 +163,7 @@ func validateFileHash(filePath string) error {
 // If the file appears to be a hash-based filename (content-addressable storage),
 // validates the hash before processing (BLI-914).
 func loadUpdatesFromFile(cmd *cobra.Command, proc *cli.Processor) (map[string]any, error) {
-	filePath, _ := cmd.Flags().GetString("file")
+	filePath := readOptionalFlag(cmd, "file", (*pflag.FlagSet).GetString)
 	if filePath == emptyValue {
 		return nil, nil
 	}
@@ -178,7 +194,7 @@ func extractObjectIDFromUpdateFile(cmd *cobra.Command, proc *cli.Processor) (str
 
 // loadUpdatesFromData loads updates from inline data using internal/cli DataLoader.
 func loadUpdatesFromData(cmd *cobra.Command, proc *cli.Processor) (map[string]any, error) {
-	dataStr, _ := cmd.Flags().GetString("data")
+	dataStr := readOptionalFlag(cmd, "data", (*pflag.FlagSet).GetString)
 	if dataStr == emptyValue {
 		return nil, nil
 	}
@@ -215,81 +231,88 @@ func parseRefFlag(s string) (field, refVal string, err error) {
 	return "", "", errfmt.Errorf("invalid format: use field=id (e.g. milestone_refs=MIL-001)")
 }
 
-// buildRefUpdatesFromAddRemoveFlags builds updates for reference fields from --add-ref and --remove-ref (BLI-853).
-// Validates that add-ref targets exist. Returns nil, nil if no add-ref/remove-ref flags.
-func buildRefUpdatesFromAddRemoveFlags(cmd *cobra.Command, proc *cli.Processor, currentObj map[string]any, baseUpdates map[string]any) (map[string]any, error) {
-	addRefs, _ := cmd.Flags().GetStringArray("add-ref")
-	removeRefs, _ := cmd.Flags().GetStringArray("remove-ref")
-	if len(addRefs) == 0 && len(removeRefs) == 0 {
-		return nil, nil
+func refIDFromRef(refVal string) string {
+	parsed := validation.ParseNamespace(refVal)
+	if parsed != nil && parsed.ObjectID != emptyValue {
+		return parsed.ObjectID
 	}
-	if currentObj == nil {
-		return nil, errfmt.Errorf("current object is required for --add-ref and --remove-ref (object not found or --force)")
+	return refVal
+}
+
+func currentRefFieldValue(field string, overrides, baseUpdates, currentObj map[string]any) (isSlice bool, single string, slice []string) {
+	v := overrides[field]
+	if v == nil && baseUpdates != nil {
+		v = baseUpdates[field]
 	}
-
-	refUpdates := make(map[string]any)
-
-	refIDFromRef := func(refVal string) string {
-		parsed := validation.ParseNamespace(refVal)
-		if parsed != nil && parsed.ObjectID != emptyValue {
-			return parsed.ObjectID
-		}
-		return refVal
+	if v == nil {
+		v = currentObj[field]
 	}
-
-	getCurrentRefs := func(field string, overrides map[string]any) (isSlice bool, single string, slice []string) {
-		v := overrides[field]
-		if v == nil && baseUpdates != nil {
-			v = baseUpdates[field]
-		}
-		if v == nil {
-			v = currentObj[field]
-		}
-		if v == nil {
-			return strings.HasSuffix(field, "_refs"), "", nil
-		}
-		switch v := v.(type) {
-		case string:
-			return false, v, nil
-		case []any:
-			out := make([]string, 0, len(v))
-			for _, a := range v {
-				if s, ok := a.(string); ok {
-					out = append(out, s)
-				}
-			}
-			return true, "", out
-		}
-
+	if v == nil {
 		return strings.HasSuffix(field, "_refs"), "", nil
 	}
+	switch v := v.(type) {
+	case string:
+		return false, v, nil
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, a := range v {
+			if s, ok := a.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return true, "", out
+	}
+	return strings.HasSuffix(field, "_refs"), "", nil
+}
 
-	// Apply add-ref: validate target exists, then add (use refUpdates as overrides for chained adds)
+func validateAddRefRelatedObject(cmd *cobra.Command, proc *cli.Processor, currentObj, baseUpdates, refUpdates map[string]any, objectID, refVal string, relaxed bool) error {
+	sourceID := objects.GetString(currentObj, objects.FieldKeyID)
+	if sourceID != emptyValue && objectID == sourceID {
+		return errfmt.Errorf("cannot reference self (%s)", sourceID)
+	}
+	targetObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), objectID)
+	if err != nil {
+		if relaxed {
+			return nil
+		}
+		return errfmt.Errorf("reference target does not exist: %s (resolved id: %s)", refVal, objectID)
+	}
+	mergedUpdates := maps.Clone(baseUpdates)
+	if mergedUpdates == nil {
+		mergedUpdates = make(map[string]any)
+	}
+	maps.Copy(mergedUpdates, refUpdates)
+	return validateRelatedObjectRef(cmd, proc, sourceID, currentObj, mergedUpdates, objectID, targetObj)
+}
+
+func applyAddRefUpdates(cmd *cobra.Command, proc *cli.Processor, addRefs []string, currentObj, baseUpdates, refUpdates map[string]any) error {
+	relaxed := readOptionalFlag(cmd, "relaxed", (*pflag.FlagSet).GetBool)
 	for _, s := range addRefs {
 		field, refVal, err := parseRefFlag(s)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !strings.HasSuffix(field, "_ref") && !strings.HasSuffix(field, "_refs") {
-			return nil, errfmt.Errorf("--add-ref field must be a reference field (*_ref or *_refs): %s", field)
+			return errfmt.Errorf("--add-ref field must be a reference field (*_ref or *_refs): %s", field)
 		}
 		objectID := refIDFromRef(refVal)
-		relaxed := false
-		if cmd.Flags().Lookup("relaxed") != nil {
-			relaxed, _ = cmd.Flags().GetBool("relaxed")
-		}
 		if !relaxed {
 			exists, err := proc.Storage().Exists(proc.OperationContext(), proc.SecurityContext(), objectID)
 			if err != nil {
-				return nil, errfmt.Errorf("failed to check if reference target exists %q: %w", objectID, err)
+				return errfmt.Errorf("failed to check if reference target exists %q: %w", objectID, err)
 			}
 			if !exists {
-				return nil, errfmt.Errorf("reference target does not exist: %s (resolved id: %s)", refVal, objectID)
+				return errfmt.Errorf("reference target does not exist: %s (resolved id: %s)", refVal, objectID)
 			}
 		}
-		isSlice, _, slice := getCurrentRefs(field, refUpdates)
+		if field == objects.FieldKeyRelatedObjectRefs {
+			if err := validateAddRefRelatedObject(cmd, proc, currentObj, baseUpdates, refUpdates, objectID, refVal, relaxed); err != nil {
+				return err
+			}
+		}
+		isSlice, _, slice := currentRefFieldValue(field, refUpdates, baseUpdates, currentObj)
 		if isSlice {
-			seen := make(map[string]bool)
+			seen := make(map[string]bool, len(slice))
 			for _, r := range slice {
 				seen[r] = true
 			}
@@ -301,17 +324,19 @@ func buildRefUpdatesFromAddRemoveFlags(cmd *cobra.Command, proc *cli.Processor, 
 			refUpdates[field] = refVal
 		}
 	}
+	return nil
+}
 
-	// Apply remove-ref (use refUpdates so removes see previous adds)
+func applyRemoveRefUpdates(removeRefs []string, currentObj, baseUpdates, refUpdates map[string]any) error {
 	for _, s := range removeRefs {
 		field, refVal, err := parseRefFlag(s)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !strings.HasSuffix(field, "_ref") && !strings.HasSuffix(field, "_refs") {
-			return nil, errfmt.Errorf("--remove-ref field must be a reference field (*_ref or *_refs): %s", field)
+			return errfmt.Errorf("--remove-ref field must be a reference field (*_ref or *_refs): %s", field)
 		}
-		isSlice, single, slice := getCurrentRefs(field, refUpdates)
+		isSlice, single, slice := currentRefFieldValue(field, refUpdates, baseUpdates, currentObj)
 		if isSlice {
 			newSlice := make([]string, 0, len(slice))
 			refID := refIDFromRef(refVal)
@@ -321,20 +346,39 @@ func buildRefUpdatesFromAddRemoveFlags(cmd *cobra.Command, proc *cli.Processor, 
 				}
 			}
 			refUpdates[field] = stringSliceToAny(newSlice)
-		} else {
-			if single == refVal || refIDFromRef(single) == refIDFromRef(refVal) {
-				refUpdates[field] = ""
-			}
+		} else if single == refVal || refIDFromRef(single) == refIDFromRef(refVal) {
+			refUpdates[field] = ""
 		}
 	}
+	return nil
+}
 
+// buildRefUpdatesFromAddRemoveFlags builds updates for reference fields from --add-ref and --remove-ref (BLI-853).
+// Validates that add-ref targets exist. Returns nil, nil if no add-ref/remove-ref flags.
+func buildRefUpdatesFromAddRemoveFlags(cmd *cobra.Command, proc *cli.Processor, currentObj map[string]any, baseUpdates map[string]any) (map[string]any, error) {
+	addRefs := readOptionalFlag(cmd, "add-ref", (*pflag.FlagSet).GetStringArray)
+	removeRefs := readOptionalFlag(cmd, "remove-ref", (*pflag.FlagSet).GetStringArray)
+	if len(addRefs) == 0 && len(removeRefs) == 0 {
+		return nil, nil
+	}
+	if currentObj == nil {
+		return nil, errfmt.Errorf("current object is required for --add-ref and --remove-ref (object not found or --force)")
+	}
+
+	refUpdates := make(map[string]any)
+	if err := applyAddRefUpdates(cmd, proc, addRefs, currentObj, baseUpdates, refUpdates); err != nil {
+		return nil, err
+	}
+	if err := applyRemoveRefUpdates(removeRefs, currentObj, baseUpdates, refUpdates); err != nil {
+		return nil, err
+	}
 	return refUpdates, nil
 }
 
 // applyUnsetFieldFlags merges --unset-field into updates using storage.FieldUnset (removes keys on persist).
 // Skips immutable/control field names.
 func applyUnsetFieldFlags(cmd *cobra.Command, updates map[string]any) {
-	unsetFields, _ := cmd.Flags().GetStringArray("unset-field")
+	unsetFields := readOptionalFlag(cmd, "unset-field", (*pflag.FlagSet).GetStringArray)
 	for _, fn := range unsetFields {
 		fn = strings.TrimSpace(fn)
 		if fn == emptyValue {
@@ -383,11 +427,11 @@ func buildUpdatesMap(cmd *cobra.Command, proc *cli.Processor, currentObj map[str
 			maps.Copy(updates, dataUpdates)
 		} else {
 			// Try stdin only if no other update flags are set
-			fields, _ := cmd.Flags().GetStringArray("field")
-			unsetFields, _ := cmd.Flags().GetStringArray("unset-field")
-			autoStatus, _ := cmd.Flags().GetBool("auto-status")
-			addRefs, _ := cmd.Flags().GetStringArray("add-ref")
-			removeRefs, _ := cmd.Flags().GetStringArray("remove-ref")
+			fields := readOptionalFlag(cmd, "field", (*pflag.FlagSet).GetStringArray)
+			unsetFields := readOptionalFlag(cmd, "unset-field", (*pflag.FlagSet).GetStringArray)
+			autoStatus := readOptionalFlag(cmd, "auto-status", (*pflag.FlagSet).GetBool)
+			addRefs := readOptionalFlag(cmd, "add-ref", (*pflag.FlagSet).GetStringArray)
+			removeRefs := readOptionalFlag(cmd, "remove-ref", (*pflag.FlagSet).GetStringArray)
 			if len(fields) == 0 && len(unsetFields) == 0 && !autoStatus && len(addRefs) == 0 && len(removeRefs) == 0 {
 				stdinUpdates, err := loadUpdatesFromStdin(proc)
 				if err != nil {
@@ -432,7 +476,7 @@ func buildUpdatesMap(cmd *cobra.Command, proc *cli.Processor, currentObj map[str
 	applyUnsetFieldFlags(cmd, updates)
 
 	// Drop get-time hydration keys so CAS stays sealed.
-	_ = objectget.StripReferenceResolverOverlayFields(updates)
+	objectget.StripReferenceResolverOverlayFields(updates)
 
 	if len(updates) == 0 {
 		return nil, errfmt.Errorf("no updates provided (use --file, --data, --field, --add-ref/--remove-ref, --unset-field, --auto-status, or pipe from stdin)")
@@ -443,7 +487,7 @@ func buildUpdatesMap(cmd *cobra.Command, proc *cli.Processor, currentObj map[str
 
 // addOptimisticLocking adds optimistic locking if provided
 func addOptimisticLocking(cmd *cobra.Command, updates map[string]any) {
-	expectedUpdatedAt, _ := cmd.Flags().GetString("expected-updated-at")
+	expectedUpdatedAt := readOptionalFlag(cmd, "expected-updated-at", (*pflag.FlagSet).GetString)
 	if expectedUpdatedAt != emptyValue {
 		updates["expected_updated_at"] = expectedUpdatedAt
 	}
@@ -459,7 +503,7 @@ func handleUpdateDryRun(cmd *cobra.Command, id string, current map[string]any, u
 // buildUpdateCacheContext builds the cache context for an update operation
 func buildUpdateCacheContext(proc *cli.Processor, id string, updates map[string]any, objKind string) stdcontext.Context {
 	// Check if ID is being changed
-	if newID, ok := updates[objects.FieldKeyID].(string); ok && newID != id {
+	if newID := objects.GetString(updates, objects.FieldKeyID); newID != emptyValue && newID != id {
 		// ID change - need to invalidate old and update new
 		return pkgctx.WithCacheIDChange(proc.OperationContext(), id, newID, objKind, "")
 	}
@@ -470,7 +514,7 @@ func buildUpdateCacheContext(proc *cli.Processor, id string, updates map[string]
 // buildUpdateAllFilters builds filters from --filter flags
 func buildUpdateAllFilters(cmd *cobra.Command, proc *cli.Processor) (map[string]any, error) {
 	filters := make(map[string]any)
-	filterStrs, _ := cmd.Flags().GetStringArray("filter")
+	filterStrs := readOptionalFlag(cmd, "filter", (*pflag.FlagSet).GetStringArray)
 	for _, filterStr := range filterStrs {
 		fieldName, filterValue, err := ParseFilterString(filterStr)
 		if err != nil {
@@ -727,7 +771,7 @@ func guardManualStatusUpdate(cmd *cobra.Command, proc *cli.Processor, id, objKin
 		delete(updates, objects.FieldKeyStatus)
 		return nil
 	}
-	force, _ := cmd.Flags().GetBool("force")
+	force := readOptionalFlag(cmd, "force", (*pflag.FlagSet).GetBool)
 	if objKind == objects.KindBacklogItem && statusVal == objects.ObjectStatusInProgress && proc != nil && !force {
 		if pErr := enforceActivePlanMembership(proc.OperationContext(), proc.SecurityContext(), proc.Storage(), id); pErr != nil {
 			return cli.Guard(cmd).Require(false, pErr.Error()).Return()
@@ -740,16 +784,10 @@ func guardManualStatusUpdate(cmd *cobra.Command, proc *cli.Processor, id, objKin
 }
 
 func refuseManualStatusUnlessOverride(cmd *cobra.Command, proc *cli.Processor, id, objKind string) error {
-	if cmd.Flags().Lookup("auto-status") != nil {
-		if autoStatus, _ := cmd.Flags().GetBool("auto-status"); autoStatus {
-			return nil
-		}
+	if readOptionalFlag(cmd, "auto-status", (*pflag.FlagSet).GetBool) {
+		return nil
 	}
-	override := false
-	if cmd.Flags().Lookup("override") != nil {
-		override, _ = cmd.Flags().GetBool("override")
-	}
-	if !override {
+	if !readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool) {
 		exe := brand.ExecutableName()
 		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park|activate|deactivate <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
 	}
@@ -777,29 +815,15 @@ func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, obj
 
 	// Legacy flags --add-ref and --remove-ref explicitly manipulate ref fields
 	allowedRefFields := make(map[string]bool)
-	if cmd != nil && cmd.Flags() != nil {
-		if cmd.Flags().Lookup("add-ref") != nil {
-			addRefs, _ := cmd.Flags().GetStringArray("add-ref")
-			for _, s := range addRefs {
-				if f, _, err := parseRefFlag(s); err == nil {
-					allowedRefFields[f] = true
-				}
-			}
-		}
-		if cmd.Flags().Lookup("remove-ref") != nil {
-			removeRefs, _ := cmd.Flags().GetStringArray("remove-ref")
-			for _, s := range removeRefs {
-				if f, _, err := parseRefFlag(s); err == nil {
-					allowedRefFields[f] = true
-				}
-			}
-		}
-		if cmd.Flags().Lookup("unset-field") != nil {
-			unsetFields, _ := cmd.Flags().GetStringArray("unset-field")
-			for _, f := range unsetFields {
+	for _, flagName := range []string{"add-ref", "remove-ref"} {
+		for _, s := range readOptionalFlag(cmd, flagName, (*pflag.FlagSet).GetStringArray) {
+			if f, _, err := parseRefFlag(s); err == nil {
 				allowedRefFields[f] = true
 			}
 		}
+	}
+	for _, f := range readOptionalFlag(cmd, "unset-field", (*pflag.FlagSet).GetStringArray) {
+		allowedRefFields[f] = true
 	}
 
 	var violatingFields []string
@@ -813,11 +837,7 @@ func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, obj
 	}
 	sort.Strings(violatingFields)
 
-	override := false
-	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("override") != nil {
-		override, _ = cmd.Flags().GetBool("override")
-	}
-	if !override {
+	if !readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool) {
 		exe := brand.ExecutableName()
 		return cli.Guard(cmd).Require(false, fmt.Sprintf("⚡️ AGENT POISON PILL: Direct mutation of reference field(s) %v is prohibited to preserve graph integrity. --file accepts partial patches or unchanged fields, while mutating reference fields must use '%s object ref add <id> <target_id>' or '%s object ref remove <id> <target_id>' instead. Human override requires --override --reason-code=<reason>.", violatingFields, exe, exe)).Return()
 	}
@@ -842,11 +862,7 @@ func guardManualSystemProvenanceFields(cmd *cobra.Command, proc *cli.Processor, 
 	if len(violating) == 0 {
 		return nil
 	}
-	override := false
-	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("override") != nil {
-		override, _ = cmd.Flags().GetBool("override")
-	}
-	if override {
+	if readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool) {
 		return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "--reason-code is required when using --override to mutate system provenance fields")
 	}
 	if proc != nil && pkgctx.IsLifecycleBreakGlass(proc.OperationContext()) {
@@ -858,21 +874,17 @@ func guardManualSystemProvenanceFields(cmd *cobra.Command, proc *cli.Processor, 
 // withUpdateBreakGlass arms DECIDE break_glass for --force/--override. Critical kinds
 // require --reason-code.
 func withUpdateBreakGlass(cmd *cobra.Command, ctx stdcontext.Context, objKind string) (stdcontext.Context, error) {
-	force, _ := cmd.Flags().GetBool("force")
-	override, _ := cmd.Flags().GetBool("override")
+	force := readOptionalFlag(cmd, "force", (*pflag.FlagSet).GetBool)
+	override := readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool)
 	if !force && !override {
 		return ctx, nil
 	}
-	reasonCode, _ := cmd.Flags().GetString("reason-code")
+	reasonCode := readOptionalFlag(cmd, "reason-code", (*pflag.FlagSet).GetString)
+	if kernelcas.IsCriticalKind(objKind) && reasonCode == emptyValue {
+		return ctx, errfmt.Errorf("--reason-code is required when using --force/--override on critical kinds (Kernel Mutation Pipeline break_glass)")
+	}
 	if reasonCode == emptyValue {
 		reasonCode = "cli object update --force/--override"
-	}
-	if kernelcas.IsCriticalKind(objKind) {
-		rc, _ := cmd.Flags().GetString("reason-code")
-		if rc == emptyValue {
-			return ctx, errfmt.Errorf("--reason-code is required when using --force/--override on critical kinds (Kernel Mutation Pipeline break_glass)")
-		}
-		reasonCode = rc
 	}
 	opCtx := pkgctx.WithLifecycleBreakGlassWindow(ctx, reasonCode, 15*time.Minute)
 	if storage.IsCoreKernelKind(objKind) {

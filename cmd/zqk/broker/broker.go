@@ -14,6 +14,7 @@ import (
 	pkgbroker "github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -89,14 +90,7 @@ func NewBrokerCmd() *cobra.Command {
 }
 
 func resolveProjectRoot(cmd *cobra.Command) (string, error) {
-	if ctx := cli.GetContext(cmd); ctx != nil && strings.TrimSpace(ctx.ProjectRoot) != emptyValue {
-		return strings.TrimSpace(ctx.ProjectRoot), nil
-	}
-	root := cli.ResolveProjectRoot(".")
-	if strings.TrimSpace(root) == emptyValue {
-		return emptyValue, errfmt.Errorf("project root not found; run inside a ZQK project")
-	}
-	return root, nil
+	return cli.ResolveContextProjectRoot(cmd)
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -114,15 +108,12 @@ func executeDoctorCmd(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	jsonOut, err := cmd.Flags().GetBool("json")
+	jsonOut, err := cli.CheckedBoolFlag(cmd, "json")
 	if err != nil {
 		return err
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	report := RunDoctor(ctx, projectRoot, strings.TrimSpace(socketOverride))
 	if jsonOut {

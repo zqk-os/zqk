@@ -140,12 +140,16 @@ func SaveJSONSnapshot(saveCtx *SnapshotSaveContext, snapshot systemcheck.CheckSn
 func swapSymlinkAtomic(dir, linkName, targetBase string) error {
 	latestFile := filepath.Join(dir, linkName)
 	tmpLink := filepath.Join(dir, fmt.Sprintf(".%s.tmp.%d.%d", linkName, os.Getpid(), time.Now().UnixNano()))
-	_ = fileutil.Remove(tmpLink)
+	if removeErr := fileutil.Remove(tmpLink); removeErr != nil && !fileutil.IsNotExist(removeErr) {
+		return removeErr
+	}
 	if err := fileutil.Symlink(targetBase, tmpLink); err != nil {
 		return err
 	}
 	if err := fileutil.Rename(tmpLink, latestFile); err != nil {
-		_ = fileutil.Remove(tmpLink)
+		if cleanupErr := fileutil.Remove(tmpLink); cleanupErr != nil && !fileutil.IsNotExist(cleanupErr) {
+			logging.LogSwallowedError(cleanupErr)
+		}
 		return err
 	}
 	return nil

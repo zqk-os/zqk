@@ -2,7 +2,7 @@ package system
 
 import (
 	"fmt"
-	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -117,7 +117,7 @@ func TestStreamingTemplateCache_InvalidationDuringRead(t *testing.T) {
 			defer wg.Done()
 			for _, kind := range kinds {
 				cache.InvalidateKind(kind)
-				time.Sleep(1 * time.Millisecond) // Small delay to let reads interleave
+				runtime.Gosched() // Yield cooperatively to let concurrent reads interleave
 			}
 		})
 	}
@@ -191,7 +191,7 @@ func TestStreamingTemplateCache_ClearCacheDuringAccess(t *testing.T) {
 			WithWaitGroup(&wg).
 			StartSimple(func() {
 				cache.ClearCache()
-				time.Sleep(2 * time.Millisecond)
+				runtime.Gosched()
 			})
 	}
 
@@ -232,9 +232,6 @@ func TestStreamingTemplateCache_StaleCacheAfterFieldRegistryReload(t *testing.T)
 
 	// Reload field registry (simulates spec change)
 	if err := fieldRegistry.LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Fatalf("Failed to reload field registry: %v", err)
 	}
 
@@ -603,20 +600,14 @@ func TestStreamingTemplateCache_PreloadAllKindsConcurrent(t *testing.T) {
 	wg.Wait()
 	close(errors)
 
-	// Check for errors (skip if specs not available)
+	// Check for errors
 	for err := range errors {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Errorf("Error during concurrent PreloadAllKinds: %v", err)
 	}
 
 	// Verify cache is usable after concurrent preload
 	kinds, err := cache.GetAllKinds()
 	if err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Fatalf("Failed to get all kinds after concurrent preload: %v", err)
 	}
 

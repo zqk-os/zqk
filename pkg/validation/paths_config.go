@@ -6,6 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -45,6 +46,7 @@ func LoadPathsConfig(configPath string) (*PathsConfig, error) {
 		return parsePathsConfigFile(configPath), nil
 	})
 	if err != nil || cfg == nil {
+		logging.LogSwallowedError(err)
 		return getDefaultPathsConfig(), nil
 	}
 	return clonePathsConfig(cfg), nil
@@ -120,12 +122,16 @@ func (c *PathsConfig) FindPath(pathKey string) string {
 	if err != nil {
 		return ""
 	}
-	found, _ := resolvedFindPaths.Load(wd+"\x00"+pathKey, stampmemo.Of(wd), func() (string, error) {
+	found, loadErr := resolvedFindPaths.Load(wd+"\x00"+pathKey, stampmemo.Of(wd), func() (string, error) {
 		if foundPath := c.findPathInRelativePaths(pathKey, path); foundPath != emptyValue {
 			return foundPath, nil
 		}
 		return c.findPathByWalkingUp(pathKey, path), nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+		return ""
+	}
 	return found
 }
 
@@ -148,28 +154,15 @@ func (c *PathsConfig) findPathInRelativePaths(pathKey, path string) string {
 
 // findPathByWalkingUp walks up directory tree looking for markers and path
 func (c *PathsConfig) findPathByWalkingUp(pathKey, path string) string {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		return ""
-	}
-
-	dir := wd
-	for {
+	return fileutil.WalkUpFromCwd(func(dir string) (string, bool) {
 		if c.hasMarker(dir) {
 			fullPath := filepath.Join(dir, path)
 			if c.isValidPath(fullPath, pathKey) {
-				return fullPath
+				return fullPath, true
 			}
 		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-
-	return ""
+		return "", false
+	})
 }
 
 // hasMarker checks if a directory has any of the configured markers

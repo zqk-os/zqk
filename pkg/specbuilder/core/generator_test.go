@@ -54,18 +54,6 @@ func (w *mockWriter) WriteToString(artifact TestArtifact) (string, error) {
 	return artifact.Name, nil
 }
 
-type errBuilderFactory struct{}
-
-func (f *errBuilderFactory) CreateBuilder(spec TestSpec) Builder[TestArtifact] {
-	return &errBuilder{}
-}
-
-type errBuilder struct{}
-
-func (b *errBuilder) Build() TestArtifact {
-	return TestArtifact{Name: "err"}
-}
-
 func TestBaseGenerator_LifecycleAndGeneration(t *testing.T) {
 	factory := &TestBuilderFactory{}
 	writer := newMockWriter()

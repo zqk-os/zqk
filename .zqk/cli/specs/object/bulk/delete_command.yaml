@@ -1,0 +1,64 @@
+$schema: "../../../schemas/command_spec.schema.json"
+
+name: "delete"
+short: "Delete multiple objects by ID"
+operation_type: "delete"
+
+flags:
+  - name: "ids"
+    type: "string"
+    default: ""
+    description: "Comma-separated list of object IDs"
+  - name: "file"
+    type: "string"
+    default: ""
+    description: "Path to YAML file containing array of IDs"
+  - name: "reason-code"
+    type: "string"
+    default: ""
+    description: "Required for hard-delete of core kernel kinds (min 30 chars); prefer archive+aggregate instead"
+  - name: "fields"
+    type: "string_array"
+    description: "Top-level keys for each successful delete entry in formatted output (when stored)."
+
+help:
+  description:
+    - "Delete multiple objects by their IDs."
+    - ""
+    - "You can provide IDs either:"
+    - "  - Via --ids flag (comma-separated): --ids BLI-001,BLI-002,BLI-003"
+    - "  - Via --file flag (YAML array of IDs): --file ids.yaml"
+    - ""
+    - "By default, deletion will fail if any object has dependents."
+    - "Fail-closed: bare bulk delete is refused — pass --unlink-references or --cascade."
+    - "Use --unlink-references to remove each ID from dependents' reference fields before deleting (matches single-object delete)."
+    - "Use --cascade to delete objects and all their dependents recursively."
+    - "Do not combine --unlink-references with --cascade."
+    - "Core kernel kinds refuse hard delete unless --reason-code is set; prefer archive + aggregate/compress with lineage."
+    - ""
+    - "Optional --fields restricts each successful delete result row to those top-level keys when present."
+  examples:
+    - comment: "Delete refused without unlink/cascade"
+      command: "%s object bulk delete --ids BLI-001,BLI-002,BLI-003"
+    - comment: "Unlink references from dependents then delete"
+      command: "%s object bulk delete --ids CRIT-001,CRIT-002 --unlink-references"
+    - comment: "Delete with cascade"
+      command: "%s object bulk delete --ids BLI-001,BLI-002 --cascade"
+    - comment: "Delete from file"
+      command: "%s object bulk delete --file ids.yaml --unlink-references"
+    - comment: "Dry-run to see what would be deleted"
+      command: "%s object bulk delete --ids BLI-001,BLI-002 --cascade --dry-run"
+    - comment: "Break-glass core kind delete"
+      command: "%s object bulk delete --ids WS-010 --unlink-references --reason-code \"duplicate fixture WS after migration audit 2026-08-03\""
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: true
+dry_run: true
+cascade: true
+unlink_references: true

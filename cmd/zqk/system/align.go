@@ -1,13 +1,14 @@
 package system
 
 import (
+	stdcontext "context"
 	"fmt"
 	"strings"
 	"time"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -74,10 +75,25 @@ func NewAlignCmd() *cobra.Command {
 	return alignCmd
 }
 
+type wave7AlignOutputParams struct {
+	result         map[string]any
+	alignmentScore float64
+	totalListed    int
+	withCount      int
+	gapCount       int
+	parkedCount    int
+	goalsCount     int
+	activeVision   string
+	scoreOnly      bool
+	dashboard      bool
+	gapsOnly       bool
+	goalID         string
+}
+
 func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, dashboard bool, includeInactive bool, visionID string) error {
 	return withSystemStorageContext(cmd, func(sess *SystemStorageSession) error {
-		// List backlog items (work items with goal_refs)
-		listResult, err := sess.List(cmd.Context(), storage.ListFilter{
+		ctx := cmd.Context()
+		listResult, err := sess.List(ctx, storage.ListFilter{
 			Kind: objects.KindBacklogItem,
 			Filters: map[string]any{
 				objects.FieldKeyStatus: map[string]any{
@@ -93,151 +109,17 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			return errfmt.Newf("list backlog_item").Wrap(err)
 		}
 
-		// Pre-fetch requirements for transitive goal resolution (GH-981)
-		reqList, _ := sess.List(cmd.Context(), storage.ListFilter{
-			Kind: objects.KindRequirement,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields: []string{objects.FieldKeyID, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyRelatedObjectRefs},
-			Limit:  10000,
-		})
-		reqToGoalRefs := make(map[string]map[string]bool)
-		if reqList != nil {
-			for _, robj := range reqList.Objects {
-				if rid, ok := robj[objects.FieldKeyID].(string); ok && rid != "" {
-					grefs := GoalRefsFromObject(robj)
-					if len(grefs) > 0 {
-						reqToGoalRefs[rid] = grefs
-					}
-				}
-			}
-		}
-
-		visionList, _ := sess.List(cmd.Context(), storage.ListFilter{
-			Kind: objects.KindVision,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus},
-			Limit:   5000,
-			SortBy:  "id",
-			SortAsc: true,
-		})
-		var visions []strategicalign.VisionInfo
-		if visionList != nil {
-			for _, obj := range visionList.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				st, _ := obj[objects.FieldKeyStatus].(string)
-				visions = append(visions, strategicalign.VisionInfo{ID: id, Status: st})
-			}
-		}
-		activeVision := strategicalign.ActiveVisionID(visions)
-
-		goalList, _ := sess.List(cmd.Context(), storage.ListFilter{
-			Kind: objects.KindGoal,
-			Filters: map[string]any{
-				objects.FieldKeyStatus: map[string]any{
-					"$ne": objects.ObjectStatusArchived,
-				},
-			},
-			Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyVisionRef},
-			Limit:   5000,
-			SortBy:  "id",
-			SortAsc: true,
-		})
-		var goals []strategicalign.GoalInfo
-		if goalList != nil {
-			for _, obj := range goalList.Objects {
-				id, _ := obj[objects.FieldKeyID].(string)
-				st, _ := obj[objects.FieldKeyStatus].(string)
-				vref, _ := obj[objects.FieldKeyVisionRef].(string)
-				goals = append(goals, strategicalign.GoalInfo{ID: id, Status: st, VisionRef: vref})
-			}
-		}
-
-		opts := strategicalign.Options{
-			IncludeInactive: includeInactive,
-			VisionID:        strings.TrimSpace(visionID),
-		}
-		scoringGoals := strategicalign.ScoringGoalIDs(goals, opts)
-		if goalID != emptyValue {
-			scoringGoals = map[string]bool{goalID: true}
-		}
-
-		var withGoals, withoutGoals, parked []map[string]any
-		for _, obj := range listResult.Objects {
-			refs := GoalRefsFromObject(obj)
-			// Transitive check: if no direct goal_refs, inherit from linked requirement(s)
-			if len(refs) == 0 {
-				var linkedReqs []string
-				if rList, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok {
-					for _, item := range rList {
-						s := strings.TrimSpace(fmt.Sprint(item))
-						if s != "" && s != "<nil>" {
-							linkedReqs = append(linkedReqs, s)
-						}
-					}
-				} else if rList, ok := obj[objects.FieldKeyRequirementRefs].([]string); ok {
-					linkedReqs = append(linkedReqs, rList...)
-				}
-				if rRef, ok := obj["requirement_ref"].(string); ok && strings.TrimSpace(rRef) != "" {
-					linkedReqs = append(linkedReqs, strings.TrimSpace(rRef))
-				}
-
-				for _, reqID := range linkedReqs {
-					if parentGoals, found := reqToGoalRefs[reqID]; found {
-						for g := range parentGoals {
-							refs[g] = true
-						}
-					} else {
-						// Lazy read fallback if requirement was outside list batch
-						if reqObj, rerr := sess.Read(cmd.Context(), reqID); rerr == nil && reqObj != nil {
-							parentGoals := GoalRefsFromObject(reqObj)
-							if len(parentGoals) > 0 {
-								reqToGoalRefs[reqID] = parentGoals
-								for g := range parentGoals {
-									refs[g] = true
-								}
-							}
-						}
-					}
-				}
-			}
-
-			if goalID != emptyValue {
-				if refs[goalID] {
-					withGoals = append(withGoals, obj)
-				}
-				continue
-			}
-
-			switch strategicalign.ClassifyRefs(refs, scoringGoals) {
-			case strategicalign.WorkAligned:
-				withGoals = append(withGoals, obj)
-			case strategicalign.WorkParked:
-				parked = append(parked, obj)
-			default:
-				withoutGoals = append(withoutGoals, obj)
-			}
-		}
+		reqToGoalRefs := wave7LoadAlignReqToGoals(ctx, sess)
+		activeVision, scoringGoals := wave7LoadAlignStrategicSet(ctx, sess, goalID, visionID, includeInactive)
+		withGoals, withoutGoals, parked := wave7ClassifyAlignBacklogItems(ctx, sess, listResult.Objects, reqToGoalRefs, goalID, scoringGoals)
 
 		totalListed := len(listResult.Objects)
 		withCount := len(withGoals)
 		parkedCount := len(parked)
-		var gapCount int
-		if goalID != emptyValue {
-			gapCount = totalListed - withCount
-		} else {
-			gapCount = len(withoutGoals)
-		}
-		// Score excludes parked items from both numerator and denominator (#2862).
+		gapCount := len(withoutGoals)
 		scorable := withCount + gapCount
 		if goalID != emptyValue {
+			gapCount = totalListed - withCount
 			scorable = totalListed
 		}
 		var coveragePct float64
@@ -247,66 +129,21 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 		alignmentScore := RoundTwo(coveragePct)
 
 		projectRoot := ProjectRootOrResolve(sess.Ctx.ProjectRoot)
-		taxonomy, _ := teleology.LoadTaxonomy(projectRoot)
+		taxonomy, taxErr := teleology.LoadTaxonomy(projectRoot)
+		if taxErr != nil {
+			logging.LogSwallowedError(taxErr)
+		}
 		teleologyReport := teleology.EvaluateWorkItemsTeleologicalDrift(listResult.Objects, taxonomy)
-		if teleologyReport != nil && taxonomy != nil && taxonomy.Enabled {
-			if teleologyReport.DriftCount > 0 {
-				alignmentScore = RoundTwo(alignmentScore * (teleologyReport.TeleologicalScore / 100.0))
-			}
+		if teleologyReport != nil && taxonomy != nil && taxonomy.Enabled && teleologyReport.DriftCount > 0 {
+			alignmentScore = RoundTwo(alignmentScore * (teleologyReport.TeleologicalScore / 100.0))
 		}
 
-		computedAt := time.Now().UTC().Format(time.RFC3339)
-		result := map[string]any{
-			"alignment": map[string]any{
-				"goal_work": map[string]any{
-					"total_work_items":    totalListed,
-					"items_with_goals":    withCount,
-					"items_without_goals": gapCount,
-					"items_parked":        parkedCount,
-					"goal_coverage_pct":   RoundTwo(coveragePct),
-					"scorable_items":      scorable,
-				},
-				"alignment_score": alignmentScore,
-			},
-			"alignment_score": alignmentScore,
-			"goals_count":     len(scoringGoals),
-			"active_vision":   activeVision,
-			"computed_at":     computedAt,
-		}
-		if strings.TrimSpace(visionID) != "" {
-			result["vision_filter"] = strings.TrimSpace(visionID)
-		}
-		if includeInactive {
-			result["include_inactive"] = true
-		}
-		if parkedCount > 0 {
-			result["parked"] = parked
-			result["parked_sample"] = TruncateGaps(parked, 20)
-		}
-
-		if teleologyReport != nil && taxonomy != nil && taxonomy.Enabled {
-			result["teleological_alignment"] = teleologyReport
-			if alignMap, ok := result["alignment"].(map[string]any); ok {
-				alignMap["teleological_alignment"] = teleologyReport
-			}
-			if teleologyReport.DriftCount > 0 {
-				result["semantic_drift_warning"] = fmt.Sprintf("%d item(s) exhibit teleological drift outside registered taxonomy %s", teleologyReport.DriftCount, teleologyReport.TaxonomyBoundary)
-			}
-		}
-
-		if goalID != emptyValue {
-			result["goal_filter"] = goalID
-			result["aligned_items"] = withGoals
-		}
-		if gapsOnly {
-			if goalID != emptyValue {
-				result["gaps"] = nil // when filtering by goal, "gaps" are implicit (aligned_items vs all)
-			} else {
-				result["gaps"] = withoutGoals
-			}
-		} else if goalID == emptyValue {
-			result["gaps_sample"] = TruncateGaps(withoutGoals, 20)
-		}
+		result := wave7BuildAlignResult(
+			totalListed, withCount, gapCount, parkedCount, scorable,
+			coveragePct, alignmentScore, len(scoringGoals), activeVision,
+			visionID, goalID, includeInactive, gapsOnly,
+			withGoals, withoutGoals, parked, taxonomy, teleologyReport,
+		)
 
 		if goalID == emptyValue {
 			if persistErr := persistAlignCache(projectRoot, result); persistErr != nil {
@@ -317,23 +154,255 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			}
 		}
 
-		if scoreOnly {
-			return cli.WriteOutput(cmd, []byte(fmt.Sprintf("%.1f\n", alignmentScore)))
-		}
-
-		if dashboard {
-			return OutputAlignDashboard(cmd, result, alignmentScore, totalListed, withCount, gapCount, parkedCount, len(scoringGoals), activeVision)
-		}
-
-		switch cli.GetFormat(cmd) {
-		case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
-			if err := cli.FormatOutput(cmd, result); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(sess.Ctx.Profile)).Error("align format output", err).Log()
-				return err
-			}
-			return nil
-		default:
-			return OutputAlignTable(cmd, result, gapsOnly, goalID)
-		}
+		return wave7RenderAlignOutput(cmd, sess, wave7AlignOutputParams{
+			result:         result,
+			alignmentScore: alignmentScore,
+			totalListed:    totalListed,
+			withCount:      withCount,
+			gapCount:       gapCount,
+			parkedCount:    parkedCount,
+			goalsCount:     len(scoringGoals),
+			activeVision:   activeVision,
+			scoreOnly:      scoreOnly,
+			dashboard:      dashboard,
+			gapsOnly:       gapsOnly,
+			goalID:         goalID,
+		})
 	})
+}
+
+func wave7LoadAlignReqToGoals(ctx stdcontext.Context, sess *SystemStorageSession) map[string]map[string]bool {
+	reqList, err := sess.List(ctx, storage.ListFilter{
+		Kind: objects.KindRequirement,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyGoalRefs, "goal_ref", objects.FieldKeyRelatedObjectRefs},
+		Limit:  10000,
+	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
+	reqToGoalRefs := make(map[string]map[string]bool)
+	if reqList == nil {
+		return reqToGoalRefs
+	}
+	for _, robj := range reqList.Objects {
+		if rid := objects.GetString(robj, objects.FieldKeyID); rid != "" {
+			if grefs := GoalRefsFromObject(robj); len(grefs) > 0 {
+				reqToGoalRefs[rid] = grefs
+			}
+		}
+	}
+	return reqToGoalRefs
+}
+
+func wave7LoadAlignStrategicSet(ctx stdcontext.Context, sess *SystemStorageSession, goalID, visionID string, includeInactive bool) (string, map[string]bool) {
+	visionList, visionErr := sess.List(ctx, storage.ListFilter{
+		Kind: objects.KindVision,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus},
+		Limit:   5000,
+		SortBy:  "id",
+		SortAsc: true,
+	})
+	if visionErr != nil {
+		logging.LogSwallowedError(visionErr)
+	}
+	visions := strategicalign.VisionInfos(visionList == nil, func() []map[string]any {
+		return visionList.Objects
+	})
+	activeVision := strategicalign.ActiveVisionID(visions)
+
+	goalList, goalErr := sess.List(ctx, storage.ListFilter{
+		Kind: objects.KindGoal,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields:  []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyVisionRef},
+		Limit:   5000,
+		SortBy:  "id",
+		SortAsc: true,
+	})
+	if goalErr != nil {
+		logging.LogSwallowedError(goalErr)
+	}
+	var goals []strategicalign.GoalInfo
+	if goalList != nil {
+		for _, obj := range goalList.Objects {
+			goals = append(goals, strategicalign.GoalInfo{
+				ID:        objects.GetString(obj, objects.FieldKeyID),
+				Status:    objects.GetString(obj, objects.FieldKeyStatus),
+				VisionRef: objects.GetString(obj, objects.FieldKeyVisionRef),
+			})
+		}
+	}
+
+	opts := strategicalign.Options{
+		IncludeInactive: includeInactive,
+		VisionID:        strings.TrimSpace(visionID),
+	}
+	scoringGoals := strategicalign.ScoringGoalIDs(goals, opts)
+	if goalID != emptyValue {
+		scoringGoals = map[string]bool{goalID: true}
+	}
+	return activeVision, scoringGoals
+}
+
+func wave7ClassifyAlignBacklogItems(
+	ctx stdcontext.Context,
+	sess *SystemStorageSession,
+	items []map[string]any,
+	reqToGoalRefs map[string]map[string]bool,
+	goalID string,
+	scoringGoals map[string]bool,
+) (withGoals, withoutGoals, parked []map[string]any) {
+	for _, obj := range items {
+		refs := wave7ResolveAlignItemGoalRefs(ctx, sess, obj, reqToGoalRefs)
+		if goalID != emptyValue {
+			if refs[goalID] {
+				withGoals = append(withGoals, obj)
+			}
+			continue
+		}
+		switch strategicalign.ClassifyRefs(refs, scoringGoals) {
+		case strategicalign.WorkAligned:
+			withGoals = append(withGoals, obj)
+		case strategicalign.WorkParked:
+			parked = append(parked, obj)
+		default:
+			withoutGoals = append(withoutGoals, obj)
+		}
+	}
+	return withGoals, withoutGoals, parked
+}
+
+func wave7ResolveAlignItemGoalRefs(ctx stdcontext.Context, sess *SystemStorageSession, obj map[string]any, reqToGoalRefs map[string]map[string]bool) map[string]bool {
+	refs := GoalRefsFromObject(obj)
+	if len(refs) > 0 {
+		return refs
+	}
+	var linkedReqs []string
+	if rList, ok := obj[objects.FieldKeyRequirementRefs].([]any); ok {
+		for _, item := range rList {
+			s := strings.TrimSpace(fmt.Sprint(item))
+			if s != "" && s != "<nil>" {
+				linkedReqs = append(linkedReqs, s)
+			}
+		}
+	} else if rList, ok := obj[objects.FieldKeyRequirementRefs].([]string); ok {
+		linkedReqs = append(linkedReqs, rList...)
+	}
+	if rRef := strings.TrimSpace(objects.GetString(obj, "requirement_ref")); rRef != "" {
+		linkedReqs = append(linkedReqs, rRef)
+	}
+
+	for _, reqID := range linkedReqs {
+		if parentGoals, found := reqToGoalRefs[reqID]; found {
+			for g := range parentGoals {
+				refs[g] = true
+			}
+			continue
+		}
+		if reqObj, rerr := sess.Read(ctx, reqID); rerr == nil && reqObj != nil {
+			parentGoals := GoalRefsFromObject(reqObj)
+			if len(parentGoals) > 0 {
+				reqToGoalRefs[reqID] = parentGoals
+				for g := range parentGoals {
+					refs[g] = true
+				}
+			}
+		}
+	}
+	return refs
+}
+
+func wave7BuildAlignResult(
+	totalListed, withCount, gapCount, parkedCount, scorable int,
+	coveragePct, alignmentScore float64,
+	goalsCount int,
+	activeVision, visionID, goalID string,
+	includeInactive, gapsOnly bool,
+	withGoals, withoutGoals, parked []map[string]any,
+	taxonomy *teleology.TaxonomyConfig,
+	teleologyReport *teleology.TeleologicalAlignmentReport,
+) map[string]any {
+	computedAt := time.Now().UTC().Format(time.RFC3339)
+	result := map[string]any{
+		"alignment": map[string]any{
+			"goal_work": map[string]any{
+				"total_work_items":    totalListed,
+				"items_with_goals":    withCount,
+				"items_without_goals": gapCount,
+				"items_parked":        parkedCount,
+				"goal_coverage_pct":   RoundTwo(coveragePct),
+				"scorable_items":      scorable,
+			},
+			"alignment_score": alignmentScore,
+		},
+		"alignment_score": alignmentScore,
+		"goals_count":     goalsCount,
+		"active_vision":   activeVision,
+		"computed_at":     computedAt,
+	}
+	if trimmedVision := strings.TrimSpace(visionID); trimmedVision != "" {
+		result["vision_filter"] = trimmedVision
+	}
+	if includeInactive {
+		result["include_inactive"] = true
+	}
+	if parkedCount > 0 {
+		result["parked"] = parked
+		result["parked_sample"] = TruncateGaps(parked, 20)
+	}
+	if teleologyReport != nil && taxonomy != nil && taxonomy.Enabled {
+		result["teleological_alignment"] = teleologyReport
+		if alignMap, ok := result["alignment"].(map[string]any); ok {
+			alignMap["teleological_alignment"] = teleologyReport
+		}
+		if teleologyReport.DriftCount > 0 {
+			result["semantic_drift_warning"] = fmt.Sprintf("%d item(s) exhibit teleological drift outside registered taxonomy %s", teleologyReport.DriftCount, teleologyReport.TaxonomyBoundary)
+		}
+	}
+	if goalID != emptyValue {
+		result["goal_filter"] = goalID
+		result["aligned_items"] = withGoals
+	}
+	if gapsOnly {
+		if goalID != emptyValue {
+			result["gaps"] = nil
+		} else {
+			result["gaps"] = withoutGoals
+		}
+	} else if goalID == emptyValue {
+		result["gaps_sample"] = TruncateGaps(withoutGoals, 20)
+	}
+	return result
+}
+
+func wave7RenderAlignOutput(cmd *cobra.Command, sess *SystemStorageSession, p wave7AlignOutputParams) error {
+	if p.scoreOnly {
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("%.1f\n", p.alignmentScore)))
+	}
+	if p.dashboard {
+		return OutputAlignDashboard(cmd, p.result, p.alignmentScore, p.totalListed, p.withCount, p.gapCount, p.parkedCount, p.goalsCount, p.activeVision)
+	}
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+		if err := cli.FormatOutput(cmd, p.result); err != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(sess.Ctx.Profile)).Error("align format output", err).Log()
+			return err
+		}
+		return nil
+	default:
+		return OutputAlignTable(cmd, p.result, p.gapsOnly, p.goalID)
+	}
 }

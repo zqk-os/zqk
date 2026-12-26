@@ -14,7 +14,9 @@ import (
 // InitiateShutdown implements QueueShutdownHandler
 // Stops accepting new operations
 func (e *OperationExecutor) InitiateShutdown() error {
-	e.cancel()
+	// Stop new worker registration under the same lock that wakeWorkerIfNeeded
+	// uses to register workers, so WaitGroup.Add cannot race the drain's Wait.
+	e.stopAcceptingWork()
 	return nil
 }
 
@@ -68,7 +70,7 @@ func (e *OperationExecutor) IsDrained() bool {
 // GetPendingCount implements QueueShutdownHandler
 func (e *OperationExecutor) GetPendingCount() int64 {
 	var count int64
-	_ = concurrency.RunInRLockOrLog(&e.queue.mu, locknames.LockNameOperationExecutorGetPending, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if lockErr := concurrency.RunInRLockOrLog(&e.queue.mu, locknames.LockNameOperationExecutorGetPending, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		count = 0
 		for _, op := range e.queue.operations {
 			if op.Status == StatusPending || op.Status == StatusRetrying {
@@ -76,7 +78,9 @@ func (e *OperationExecutor) GetPendingCount() int64 {
 			}
 		}
 		return nil
-	})
+	}); lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+	}
 	return count
 }
 

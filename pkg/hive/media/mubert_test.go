@@ -48,8 +48,16 @@ func TestMubertGenerator_Config(t *testing.T) {
 
 	_ = zqkenv.MubertCompanyID().Set("test-company")
 	_ = zqkenv.MubertLicToken().Set("test-token")
-	defer zqkenv.MubertCompanyID().Unset()
-	defer zqkenv.MubertLicToken().Unset()
+	defer func() {
+		if err := zqkenv.MubertCompanyID().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
+	defer func() {
+		if err := zqkenv.MubertLicToken().Unset(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	ts := setupMubertMock()
 	defer ts.Close()

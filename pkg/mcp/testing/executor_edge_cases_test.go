@@ -11,7 +11,7 @@ import (
 // TestExecutor_EmptyTestList tests handling of scenarios with no tests
 func TestExecutor_EmptyTestList(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	scenario := &TestScenario{
@@ -35,7 +35,7 @@ func TestExecutor_EmptyTestList(t *testing.T) {
 // TestExecutor_DependencyFailure tests error handling for missing dependencies
 func TestExecutor_DependencyFailure(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	scenario := &TestScenario{
@@ -75,7 +75,7 @@ func TestExecutor_DependencyFailure(t *testing.T) {
 // TestExecutor_StoreResultOverwrite tests handling of overwriting stored results
 func TestExecutor_StoreResultOverwrite(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Register echo tool
@@ -120,7 +120,7 @@ func TestExecutor_StoreResultOverwrite(t *testing.T) {
 // TestExecutor_SkippedStepDependency tests behavior when a skipped step is depended upon
 func TestExecutor_SkippedStepDependency(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	scenario := &TestScenario{
@@ -162,7 +162,7 @@ func TestExecutor_SkippedStepDependency(t *testing.T) {
 // TestExecutor_StepWithNoArgs tests handling of steps with no args
 func TestExecutor_StepWithNoArgs(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Register echo tool
@@ -194,7 +194,7 @@ func TestExecutor_StepWithNoArgs(t *testing.T) {
 // TestExecutor_StepWithEmptyArgs tests handling of steps with empty args
 func TestExecutor_StepWithEmptyArgs(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Register echo tool
@@ -225,7 +225,7 @@ func TestExecutor_StepWithEmptyArgs(t *testing.T) {
 // TestExecutor_ResultNotMap tests validation when result is not a map
 func TestExecutor_ResultNotMap(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Register echo tool
@@ -264,7 +264,7 @@ func TestExecutor_ResultNotMap(t *testing.T) {
 // TestExecutor_ContextCancellation tests context cancellation (basic test)
 func TestExecutor_ContextCancellation(t *testing.T) {
 	t.Parallel()
-	server := mcp.NewServer()
+	server := newIsolatedTestServer(t)
 	executor := NewScenarioExecutor(server)
 
 	// Create executor with cancelled context

@@ -16,61 +16,67 @@ type BaseConnection struct {
 	openTx GraphTransaction
 }
 
+func (bc *BaseConnection) runInLock(lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(
+		&bc.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (bc *BaseConnection) runInRLock(lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&bc.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (bc *BaseConnection) clearOpenTx(lockName string) {
+	bc.runInLock(lockName, func() {
+		bc.openTx = nil
+	})
+}
+
 // HasOpenTransaction checks if there's an open transaction
 func (bc *BaseConnection) HasOpenTransaction() bool {
 	var hasTx bool
-	_ = concurrency.RunInRLockWithLogger(
-		&bc.mu, LockNameBaseConnectionHasTx, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			hasTx = bc.openTx != nil
-			return nil
-		},
-	)
+	bc.runInRLock(LockNameBaseConnectionHasTx, func() {
+		hasTx = bc.openTx != nil
+	})
 	return hasTx
 }
 
 // GetOpenTransaction returns the open transaction if any
 func (bc *BaseConnection) GetOpenTransaction() GraphTransaction {
 	var tx GraphTransaction
-	_ = concurrency.RunInRLockWithLogger(
-		&bc.mu, LockNameBaseConnectionGetTx, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			tx = bc.openTx
-			return nil
-		},
-	)
+	bc.runInRLock(LockNameBaseConnectionGetTx, func() {
+		tx = bc.openTx
+	})
 	return tx
 }
 
 // SetOpenTransaction sets the open transaction
 func (bc *BaseConnection) SetOpenTransaction(tx GraphTransaction) {
-	_ = concurrency.RunInLockWithLogger(
-		&bc.mu, LockNameBaseConnectionSetTx, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			bc.openTx = tx
-			return nil
-		},
-	)
+	bc.runInLock(LockNameBaseConnectionSetTx, func() {
+		bc.openTx = tx
+	})
 }
 
 // Reset resets the connection state (called when returning to pool)
 func (bc *BaseConnection) Reset() {
-	_ = concurrency.RunInLockWithLogger(
-		&bc.mu, LockNameBaseConnectionReset, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			bc.openTx = nil
-			return nil
-		},
-	)
+	bc.clearOpenTx(LockNameBaseConnectionReset)
 }
 
 // ClearTransaction clears the transaction reference (called after commit/rollback)
 func (bc *BaseConnection) ClearTransaction() {
-	_ = concurrency.RunInLockWithLogger(
-		&bc.mu, LockNameBaseConnectionClearTx, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			bc.openTx = nil
-			return nil
-		},
-	)
+	bc.clearOpenTx(LockNameBaseConnectionClearTx)
 }

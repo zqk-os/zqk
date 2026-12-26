@@ -7,7 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -35,10 +36,22 @@ type syncPrefixDetail struct {
 	To       []string `json:"to" yaml:"to"`
 }
 
-// NewSyncIDPrefixesFromSpecsCmd wires command builder from spec:
-// .zqk/cli/specs/system/sync_id_prefixes_from_specs_command.yaml
+// NewSyncIDPrefixesFromSpecsCmd builds the admin-only sync-id-prefixes-from-specs command.
 func NewSyncIDPrefixesFromSpecsCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemSyncIdPrefixesFromSpecsCommandBuilder()
+	builder := clipkg.NewCommandBuilder("sync-id-prefixes-from-specs")
+	builder.WithShort("Sync and reconcile ID prefixes in configuration with object specifications")
+	help := clipkg.DynamicHelpBuilder("Sync and reconcile ID prefixes in configuration with object specifications")
+	help.WithDescriptionLines(
+		"Synchronize and reconcile object ID prefixes in kernel configuration",
+		"against definitions parsed from schema and object specifications.",
+	)
+	builder.WithHelpBuilder(help)
+	builder.AddBoolFlag("apply", "", false, "Apply changes")
+	builder.AddBoolFlag("dry-run", "", false, "Dry run mode")
+	builder.AddStringFlag("specs-dir", "", "", "Directory with object specs")
+	builder.AddStringFlag("config-file", "", "", "Path to config file")
+	builder.WithCommonFlags(false, nil)
+	cmd := builder.Build()
 	cli.RequireSession(cmd, false)
 	cli.AddCommonFlags(cmd)
 	cmd.Args = cobra.NoArgs
@@ -52,10 +65,10 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("project root not found")
 	}
 
-	specsDir, _ := cmd.Flags().GetString("specs-dir")
-	configFile, _ := cmd.Flags().GetString("config-file")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	apply, _ := cmd.Flags().GetBool("apply")
+	specsDir := flagutil.String(cmd, "specs-dir")
+	configFile := flagutil.String(cmd, "config-file")
+	dryRun := flagutil.Bool(cmd, "dry-run")
+	apply := flagutil.Bool(cmd, "apply")
 
 	if specsDir == emptyValue {
 		specsDir = paths.ProcessInternalObjectSpecsDir
@@ -67,13 +80,10 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 	specsDir = toAbs(root, specsDir)
 	configFile = toAbs(root, configFile)
 
-	// Load existing config
 	cfg, err := validation.LoadIDPrefixesConfig(configFile)
 	if err != nil {
 		return errfmt.Newf("failed to load ID prefixes config").Wrap(err)
 	}
-
-	// Initialize maps if nil
 	if cfg.KindToPrefixes == nil {
 		cfg.KindToPrefixes = make(map[string][]string)
 	}
@@ -81,7 +91,6 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 		cfg.KindToSynonyms = make(map[string][]string)
 	}
 
-	// Load all specs
 	loader := objects.NewSpecLoader(specsDir)
 	ontologies, err := loader.DiscoverOntologies()
 	if err != nil {
@@ -95,15 +104,36 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 		TotalSpecs: len(ontologies),
 	}
 
+	syncIDPrefixesFromLoadedSpecs(loader, ontologies, cfg.KindToPrefixes, cfg.KindToSynonyms, &rep)
+
+	if rep.PrefixUpdates == 0 && rep.SynonymUpdates == 0 {
+		return outputSyncIDPrefixesReport(cmd, rep)
+	}
+
+	if !rep.DryRun {
+		if err := persistSyncedIDPrefixesConfig(configFile, cfg); err != nil {
+			return err
+		}
+	}
+
+	return outputSyncIDPrefixesReport(cmd, rep)
+}
+
+func syncIDPrefixesFromLoadedSpecs(
+	loader *objects.SpecLoader,
+	ontologies []string,
+	kindToPrefixes map[string][]string,
+	kindToSynonyms map[string][]string,
+	rep *syncIDPrefixesFromSpecsReport,
+) {
 	for _, ontology := range ontologies {
 		spec, err := loader.LoadSpec(ontology)
 		if err != nil {
 			continue // Skip invalid specs
 		}
 
-		// Sync ID prefixes
 		if len(spec.IDPrefixes) > 0 {
-			existing := cfg.KindToPrefixes[ontology]
+			existing := kindToPrefixes[ontology]
 			if !slices.Equal(existing, spec.IDPrefixes) {
 				rep.Details = append(rep.Details, syncPrefixDetail{
 					Ontology: ontology,
@@ -112,14 +142,13 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 					From:     existing,
 					To:       spec.IDPrefixes,
 				})
-				cfg.KindToPrefixes[ontology] = spec.IDPrefixes
+				kindToPrefixes[ontology] = spec.IDPrefixes
 				rep.PrefixUpdates++
 			}
 		}
 
-		// Sync ID synonyms
 		if len(spec.IDSynonyms) > 0 {
-			existing := cfg.KindToSynonyms[ontology]
+			existing := kindToSynonyms[ontology]
 			if !slices.Equal(existing, spec.IDSynonyms) {
 				rep.Details = append(rep.Details, syncPrefixDetail{
 					Ontology: ontology,
@@ -128,33 +157,25 @@ func runSyncIDPrefixesFromSpecs(cmd *cobra.Command, _ []string) error {
 					From:     existing,
 					To:       spec.IDSynonyms,
 				})
-				cfg.KindToSynonyms[ontology] = spec.IDSynonyms
+				kindToSynonyms[ontology] = spec.IDSynonyms
 				rep.SynonymUpdates++
 			}
 		}
 	}
+}
 
-	if rep.PrefixUpdates == 0 && rep.SynonymUpdates == 0 {
-		return outputSyncIDPrefixesReport(cmd, rep)
+func persistSyncedIDPrefixesConfig(configFile string, cfg any) error {
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		return errfmt.Newf("failed to marshal config").Wrap(err)
 	}
 
-	if !rep.DryRun {
-		// Save config
-		data, err := yaml.Marshal(cfg)
-		if err != nil {
-			return errfmt.Newf("failed to marshal config").Wrap(err)
-		}
-
-		// Prepend schema comment
-		output := []byte("$schema: \"../../../" + paths.CLICommandSpecsDir + "/schemas/id_prefixes_config.schema.json\"\n\n" + string(data))
-
-		if err := fileutil.WriteSecureFile(configFile, output); err != nil {
-			return errfmt.Newf("failed to write config file").Wrap(err)
-		}
-		validation.ResetGlobalIDPrefixesConfig()
+	output := []byte("$schema: \"../../../" + paths.CLICommandSpecsDir + "/schemas/id_prefixes_config.schema.json\"\n\n" + string(data))
+	if err := fileutil.WriteSecureFile(configFile, output); err != nil {
+		return errfmt.Newf("failed to write config file").Wrap(err)
 	}
-
-	return outputSyncIDPrefixesReport(cmd, rep)
+	validation.ResetGlobalIDPrefixesConfig()
+	return nil
 }
 
 func outputSyncIDPrefixesReport(cmd *cobra.Command, rep syncIDPrefixesFromSpecsReport) error {

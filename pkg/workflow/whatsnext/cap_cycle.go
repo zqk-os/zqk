@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -89,11 +90,16 @@ func EnsureCAPStage(projectRoot, stage string) {
 		return
 	}
 	stateFile := capCyclePath(projectRoot)
-	fileutil.EnsureDir(filepath.Dir(stateFile)) //nolint:gosec
+	if err := fileutil.EnsureDir(filepath.Dir(stateFile)); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
 	if info, err := fileutil.Lstat(stateFile); err == nil && !info.Mode().IsRegular() {
 		return
 	}
-	_ = fileutil.WriteFileAtomic(stateFile, []byte(strings.TrimSpace(stage)), paths.FilePerm600)
+	if err := fileutil.WriteFileAtomic(stateFile, []byte(strings.TrimSpace(stage)), paths.FilePerm600); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // LastCapAdvanceJournalEntry returns the last journal line, if any.
@@ -193,14 +199,16 @@ func AdvanceCAPStageWithSource(projectRoot, completedStage, cvsID, focusChild st
 		source = "cap_orchestrator"
 	}
 	next := AdvanceCAPStage(projectRoot, completedStage)
-	_ = AppendCapAdvanceJournal(projectRoot, CapAdvanceJournalEntry{
+	if err := AppendCapAdvanceJournal(projectRoot, CapAdvanceJournalEntry{
 		CompletedStage:  completedStage,
 		NextStage:       next,
 		CvsID:           cvsID,
 		FocusChildCvsID: focusChild,
 		ArtifactIDs:     artifactIDs,
 		Source:          source,
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return next
 }
 

@@ -27,7 +27,6 @@ func TestFixCommandResolution_RealData(t *testing.T) {
 	t.Cleanup(func() {
 		if savedDataDir != emptyValue {
 			t.Setenv(zqkenv.TestDataDir().Name(), savedDataDir)
-		} else {
 		}
 	})
 
@@ -459,34 +458,22 @@ func TestFixCommandResolution_RealData(t *testing.T) {
 	})
 }
 
-// waitForObjectOnDisk polls the process kind dir until a CAS file containing id: objectID appears or timeout.
-// Used so reference validation can find refs after write-behind creates (WAL checkpoint may still be 0).
-func waitForObjectOnDisk(t *testing.T, testRoot, kindDirName, objectID string, timeout time.Duration) {
-	t.Helper()
-	if !waitForObjectOnDiskOptional(t, testRoot, kindDirName, objectID, timeout) {
-		kindDir := datacell.CellCASPrimaryDir(testRoot, kindDirName)
-		t.Fatalf("object %s not found in %s after %v", objectID, kindDir, timeout)
-	}
-}
-
 // waitForObjectOnDiskOptional is like waitForObjectOnDisk but returns false on timeout instead of failing.
 func waitForObjectOnDiskOptional(t *testing.T, testRoot, kindDirName, objectID string, timeout time.Duration) bool {
 	t.Helper()
 	kindDir := datacell.CellCASPrimaryDir(testRoot, kindDirName)
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	return waitForConditionWithTimeoutSystem(pkgctx.NewSystemContext(), func() bool {
 		entries, err := fileutil.ReadDir(kindDir)
 		if err != nil {
-			time.Sleep(50 * time.Millisecond)
-			continue
+			return false
 		}
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
 				continue
 			}
 			path := filepath.Join(kindDir, e.Name())
-			data, err := fileutil.ReadFile(path)
-			if err != nil || len(data) == 0 {
+			data, readErr := fileutil.ReadFile(path)
+			if readErr != nil || len(data) == 0 {
 				continue
 			}
 			s := string(data)
@@ -500,7 +487,6 @@ func waitForObjectOnDiskOptional(t *testing.T, testRoot, kindDirName, objectID s
 				return true
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return false
+		return false
+	}, timeout, 20*time.Millisecond)
 }

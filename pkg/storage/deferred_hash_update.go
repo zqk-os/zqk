@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -22,6 +21,7 @@ type DeferredHashManager struct {
 	storage         ObjectStorageProvider
 	pendingOps      map[string]*PendingObjectOps // objectID -> pending operations
 	mu              sync.RWMutex
+	bgWG            sync.WaitGroup
 	logger          *logging.EventLogger
 	updateInterval  time.Duration // How often to check for objects ready for hash update
 	cleanupInterval time.Duration // How often to cleanup old completed operations
@@ -60,102 +60,81 @@ func (dhm *DeferredHashManager) GetDeferredHashStats() (registered, processed in
 // This should be called before any operation that modifies an object
 func (dhm *DeferredHashManager) RegisterOperation(objectID, objectKind, filePath, operationID string) {
 	var pending *PendingObjectOps
-	_ = concurrency.RunInLockOrLog(
-		&dhm.mu, locknames.LockNameDeferredHashRegisterGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var exists bool
-			pending, exists = dhm.pendingOps[objectID]
-			if !exists {
-				pending = &PendingObjectOps{
-					ObjectID:   objectID,
-					ObjectKind: objectKind,
-					FilePath:   filePath,
-					Operations: make([]string, 0),
-					LastUpdate: time.Now(),
-				}
-				dhm.pendingOps[objectID] = pending
+	runStorageLock(&dhm.mu, locknames.LockNameDeferredHashRegisterGet, func() {
+		var exists bool
+		pending, exists = dhm.pendingOps[objectID]
+		if !exists {
+			pending = &PendingObjectOps{
+				ObjectID:   objectID,
+				ObjectKind: objectKind,
+				FilePath:   filePath,
+				Operations: make([]string, 0),
+				LastUpdate: time.Now(),
 			}
-			return nil
-		},
-	)
+			dhm.pendingOps[objectID] = pending
+		}
+	})
 
 	// Update pending operations (nested lock)
-	_ = concurrency.RunInLockOrLog(
-		&pending.mu, locknames.LockNameDeferredHashRegisterUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Add operation if not already present
-			found := false
-			for _, opID := range pending.Operations {
-				if opID == operationID {
-					found = true
-					break
-				}
+	runStorageLock(&pending.mu, locknames.LockNameDeferredHashRegisterUpdate, func() {
+		for _, opID := range pending.Operations {
+			if opID == operationID {
+				return
 			}
-			if !found {
-				pending.Operations = append(pending.Operations, operationID)
-				pending.LastUpdate = time.Now()
-				dhm.registeredTotal.Add(1)
-			}
-			return nil
-		},
-	)
+		}
+		pending.Operations = append(pending.Operations, operationID)
+		pending.LastUpdate = time.Now()
+		dhm.registeredTotal.Add(1)
+	})
+}
+
+func (dhm *DeferredHashManager) getPendingOps(objectID, lockName string) (*PendingObjectOps, bool) {
+	var pending *PendingObjectOps
+	var exists bool
+	runStorageRLock(&dhm.mu, lockName, func() {
+		pending, exists = dhm.pendingOps[objectID]
+	})
+	return pending, exists
+}
+
+func (dhm *DeferredHashManager) deletePendingOps(objectID, lockName string) {
+	runStorageLock(&dhm.mu, lockName, func() {
+		delete(dhm.pendingOps, objectID)
+	})
 }
 
 // CompleteOperation marks an operation as complete
 // If this was the last pending operation for an object, triggers hash update
 func (dhm *DeferredHashManager) CompleteOperation(objectID, operationID string) error {
-	var pending *PendingObjectOps
-	var exists bool
-	var objectKind, filePath string
-	var shouldUpdate bool
-	_ = concurrency.RunInLockOrLog(
-		&dhm.mu, locknames.LockNameDeferredHashCompleteGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			pending, exists = dhm.pendingOps[objectID]
-			if !exists {
-				return nil
-			}
-			return nil
-		},
-	)
-
+	pending, exists := dhm.getPendingOps(objectID, locknames.LockNameDeferredHashCompleteGet)
 	if !exists {
 		// No pending operations - object is ready for hash update
 		return dhm.updateHashAndCache(pkgctx.NewSystemContext(), objectID, "", "")
 	}
 
+	var objectKind, filePath string
+	var shouldUpdate bool
 	// Update pending operations (nested lock)
-	_ = concurrency.RunInLockOrLog(
-		&pending.mu, locknames.LockNameDeferredHashCompleteUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Remove operation from pending list
-			newOps := make([]string, 0, len(pending.Operations))
-			for _, opID := range pending.Operations {
-				if opID != operationID {
-					newOps = append(newOps, opID)
-				}
+	runStorageLock(&pending.mu, locknames.LockNameDeferredHashCompleteUpdate, func() {
+		newOps := make([]string, 0, len(pending.Operations))
+		for _, opID := range pending.Operations {
+			if opID != operationID {
+				newOps = append(newOps, opID)
 			}
-			pending.Operations = newOps
+		}
+		pending.Operations = newOps
 
-			// If no more pending operations, update hash and cache
-			if len(pending.Operations) == 0 {
-				shouldUpdate = true
-				objectKind = pending.ObjectKind
-				filePath = pending.FilePath
-			}
-			return nil
-		},
-	)
+		// If no more pending operations, update hash and cache
+		if len(pending.Operations) == 0 {
+			shouldUpdate = true
+			objectKind = pending.ObjectKind
+			filePath = pending.FilePath
+		}
+	})
 
 	if shouldUpdate {
 		// Remove from map and update hash (outside locks)
-		_ = concurrency.RunInLockOrLog(
-			&dhm.mu, locknames.LockNameDeferredHashCompleteDelete, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				delete(dhm.pendingOps, objectID)
-				return nil
-			},
-		)
+		dhm.deletePendingOps(objectID, locknames.LockNameDeferredHashCompleteDelete)
 		return dhm.updateHashAndCache(pkgctx.NewSystemContext(), objectID, objectKind, filePath)
 	}
 
@@ -210,6 +189,7 @@ func (dhm *DeferredHashManager) updateHashAndCache(ctx context.Context, objectID
 		hashRegistry := NewHashRegistry(pkgctx.NewSystemContext(), kind, filepath.Dir(filePath))
 		if err := hashRegistry.Load(); err != nil {
 			// Hash registry doesn't exist yet - will be created on save
+			logging.LogSwallowedError(err)
 		}
 
 		filename := filepath.Base(filePath)
@@ -267,30 +247,15 @@ func (dhm *DeferredHashManager) calculateHash(content []byte) string {
 
 // GetPendingOperations returns the number of pending operations for an object
 func (dhm *DeferredHashManager) GetPendingOperations(objectID string) int {
-	var pending *PendingObjectOps
-	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&dhm.mu, locknames.LockNameDeferredHashGetPendingManager, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			pending, ok = dhm.pendingOps[objectID]
-			exists = ok
-			return nil
-		},
-	)
-
+	pending, exists := dhm.getPendingOps(objectID, locknames.LockNameDeferredHashGetPendingManager)
 	if !exists {
 		return 0
 	}
 
 	var count int
-	_ = concurrency.RunInRLockOrLog(
-		&pending.mu, locknames.LockNameDeferredHashGetPendingOps, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = len(pending.Operations)
-			return nil
-		},
-	)
+	runStorageRLock(&pending.mu, locknames.LockNameDeferredHashGetPendingOps, func() {
+		count = len(pending.Operations)
+	})
 	return count
 }
 
@@ -302,7 +267,11 @@ func (dhm *DeferredHashManager) IsObjectReady(objectID string) bool {
 // StartBackgroundProcessor starts a background goroutine that periodically
 // checks for objects ready for hash update and processes them
 func (dhm *DeferredHashManager) StartBackgroundProcessor(ctx context.Context) {
+	if dhm == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	goroutinelabels.NewGoroutine(ConstMiscDeferredHashManagerProcessor, ConstMiscProcessingDeferredHashUpdatesAndCleanup).
+		WithWaitGroup(&dhm.bgWG).
 		StartWithContext(ctx, func(ctx context.Context) error {
 			ticker := time.NewTicker(dhm.updateInterval)
 			defer ticker.Stop()
@@ -323,37 +292,32 @@ func (dhm *DeferredHashManager) StartBackgroundProcessor(ctx context.Context) {
 		})
 }
 
+// WaitBackgroundProcessor blocks until all background processor goroutines
+// started on this DeferredHashManager have exited after ctx cancellation.
+func (dhm *DeferredHashManager) WaitBackgroundProcessor() {
+	if dhm == nil {
+		return
+	}
+	dhm.bgWG.Wait()
+}
+
 // processReadyObjects processes objects that are ready for hash update
 func (dhm *DeferredHashManager) processReadyObjects(ctx context.Context) {
 	var readyObjects []*PendingObjectOps
-	_ = concurrency.RunInRLockOrLog(
-		&dhm.mu, locknames.LockNameDeferredHashProcessReadyCollect, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			readyObjects = make([]*PendingObjectOps, 0)
-			for _, pending := range dhm.pendingOps {
-				_ = concurrency.RunInRLockOrLog(
-					&pending.mu, locknames.LockNameDeferredHashProcessReadyCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						if len(pending.Operations) == 0 {
-							readyObjects = append(readyObjects, pending)
-						}
-						return nil
-					},
-				)
-			}
-			return nil
-		},
-	)
+	runStorageRLock(&dhm.mu, locknames.LockNameDeferredHashProcessReadyCollect, func() {
+		readyObjects = make([]*PendingObjectOps, 0)
+		for _, pending := range dhm.pendingOps {
+			runStorageRLock(&pending.mu, locknames.LockNameDeferredHashProcessReadyCheck, func() {
+				if len(pending.Operations) == 0 {
+					readyObjects = append(readyObjects, pending)
+				}
+			})
+		}
+	})
 
 	// Process ready objects
 	for _, pending := range readyObjects {
-		_ = concurrency.RunInLockOrLog(
-			&dhm.mu, locknames.LockNameDeferredHashProcessReadyDelete, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				delete(dhm.pendingOps, pending.ObjectID)
-				return nil
-			},
-		)
+		dhm.deletePendingOps(pending.ObjectID, locknames.LockNameDeferredHashProcessReadyDelete)
 
 		// Update hash and cache
 		if err := dhm.updateHashAndCache(ctx, pending.ObjectID, pending.ObjectKind, pending.FilePath); err != nil {
@@ -367,44 +331,29 @@ func (dhm *DeferredHashManager) processReadyObjects(ctx context.Context) {
 // cleanupOldOperations removes old completed operations from tracking
 func (dhm *DeferredHashManager) cleanupOldOperations() {
 	cutoff := time.Now().Add(-1 * time.Hour) // Remove operations older than 1 hour
-	var staleObjects []struct {
+	type staleObjectRef struct {
 		objectID   string
 		objectKind string
 		filePath   string
 	}
-	_ = concurrency.RunInLockOrLog(
-		&dhm.mu, locknames.LockNameDeferredHashCleanupCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			staleObjects = make([]struct {
-				objectID   string
-				objectKind string
-				filePath   string
-			}, 0)
-			for objectID, pending := range dhm.pendingOps {
-				var lastUpdate time.Time
-				_ = concurrency.RunInRLockOrLog(
-					&pending.mu, locknames.LockNameDeferredHashCleanupCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						lastUpdate = pending.LastUpdate
-						return nil
-					},
-				)
+	var staleObjects []staleObjectRef
+	runStorageLock(&dhm.mu, locknames.LockNameDeferredHashCleanupCopy, func() {
+		staleObjects = make([]staleObjectRef, 0)
+		for objectID, pending := range dhm.pendingOps {
+			var lastUpdate time.Time
+			runStorageRLock(&pending.mu, locknames.LockNameDeferredHashCleanupCheck, func() {
+				lastUpdate = pending.LastUpdate
+			})
 
-				if lastUpdate.Before(cutoff) {
-					staleObjects = append(staleObjects, struct {
-						objectID   string
-						objectKind string
-						filePath   string
-					}{
-						objectID:   objectID,
-						objectKind: pending.ObjectKind,
-						filePath:   pending.FilePath,
-					})
-				}
+			if lastUpdate.Before(cutoff) {
+				staleObjects = append(staleObjects, staleObjectRef{
+					objectID:   objectID,
+					objectKind: pending.ObjectKind,
+					filePath:   pending.FilePath,
+				})
 			}
-			return nil
-		},
-	)
+		}
+	})
 
 	// Process stale objects (outside lock)
 	for _, stale := range staleObjects {
@@ -417,13 +366,7 @@ func (dhm *DeferredHashManager) cleanupOldOperations() {
 		}
 
 		// Remove from map
-		_ = concurrency.RunInLockOrLog(
-			&dhm.mu, locknames.LockNameDeferredHashCleanupRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				delete(dhm.pendingOps, stale.objectID)
-				return nil
-			},
-		)
+		dhm.deletePendingOps(stale.objectID, locknames.LockNameDeferredHashCleanupRemove)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -132,14 +133,9 @@ func TestIsProcessGroupDead_LiveAndDrained(t *testing.T) {
 	waitErr := cmd.Wait()
 	require.Error(t, waitErr)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if IsProcessGroupDead(pgid) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.True(t, IsProcessGroupDead(pgid), msgDrainedPgidMustPassGate1)
+	require.Eventually(t, func() bool {
+		return IsProcessGroupDead(pgid)
+	}, 3*time.Second, 20*time.Millisecond, msgDrainedPgidMustPassGate1)
 }
 
 func TestHasOpenAgentFDs_MissingRoot(t *testing.T) {
@@ -200,12 +196,24 @@ func TestWaitPathQuiescent_ByteDelta(t *testing.T) {
 	root := t.TempDir()
 	path := writeAgedWAL(t, root, walDeltaPayloadV1, 10*time.Second)
 
+	snap1Done := make(chan struct{})
+	var snap1Once sync.Once
+	prevHook := afterQuiescenceSnapshot1Fn
+	afterQuiescenceSnapshot1Fn = func() {
+		snap1Once.Do(func() { close(snap1Done) })
+	}
+	t.Cleanup(func() { afterQuiescenceSnapshot1Fn = prevHook })
+
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine(byteDeltaWriterName, byteDeltaWriterPurpose).
 		WithContext(ctx).
 		StartSimple(func() {
 			defer close(done)
-			time.Sleep(QuiescenceByteDeltaInterval / 4)
+			select {
+			case <-snap1Done:
+			case <-ctx.Done():
+				return
+			}
 			require.NoError(t, fileutil.WriteSecureFile(path, []byte(walDeltaPayloadGrown)))
 			agePath(t, path, 10*time.Second)
 			agePath(t, root, 10*time.Second)
@@ -305,20 +313,10 @@ func TestHasOpenAgentFDs_LiveAgentHoldsFDUnderRoot(t *testing.T) {
 	cmd := managedcmd.ManagedCommand(t, ctx, holderPath, heldPath)
 	require.NoError(t, cmd.Start())
 
-	deadline := time.Now().Add(5 * time.Second)
-	var (
-		busy bool
-		err  error
-	)
-	for time.Now().Before(deadline) {
-		busy, err = HasOpenAgentFDs(ctx, root)
-		require.NoError(t, err)
-		if busy {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.True(t, busy, msgLiveAgentFDMustReportBusy)
+	require.Eventually(t, func() bool {
+		busy, err := HasOpenAgentFDs(ctx, root)
+		return err == nil && busy
+	}, 5*time.Second, 50*time.Millisecond, msgLiveAgentFDMustReportBusy)
 
 	ok, waitErr := WaitPathQuiescent(ctx, root, DefaultQuietWindow)
 	require.NoError(t, waitErr)
@@ -373,6 +371,125 @@ func TestMatchesAgentProcess(t *testing.T) {
 	require.True(t, matchesAgentProcess(agentClaudeComm))
 	require.False(t, matchesAgentProcess(nonAgentSleep))
 	require.False(t, matchesAgentProcess(nonAgentZsh))
+}
+
+func TestQuiescence_SetProbeResolveSnapshotAndWaitEdges(t *testing.T) {
+	// Serial: exercises SetOpenAgentFDsProbe hook.
+	prev := openAgentFDsFn
+	t.Cleanup(func() { SetOpenAgentFDsProbe(prev) })
+
+	// SetOpenAgentFDsProbe + nil context + empty root.
+	SetOpenAgentFDsProbe(nil)
+	//nolint:staticcheck // SA1012: explicitly verifying nil-context fallback in HasOpenAgentFDs.
+	busy, err := HasOpenAgentFDs(nil, "")
+	require.NoError(t, err)
+	require.False(t, busy)
+
+	// resolveTargetRoot: empty, broken symlink (NotExist), and ENOTDIR under regular file.
+	got, err := resolveTargetRoot("   ")
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	tmp := t.TempDir()
+	brokenLink := filepath.Join(tmp, "broken")
+	require.NoError(t, os.Symlink(filepath.Join(tmp, "nonexistent-target"), brokenLink))
+	got, err = resolveTargetRoot(brokenLink)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	regFile := filepath.Join(tmp, "reg.txt")
+	require.NoError(t, fileutil.WriteSecureFile(regFile, []byte("data")))
+	badNested := filepath.Join(regFile, "child")
+	_, err = resolveTargetRoot(badNested)
+	require.Error(t, err)
+	_, err = HasOpenAgentFDs(context.Background(), badNested)
+	require.Error(t, err)
+
+	// WaitPathQuiescent: nil context + zero quietWindow + empty root -> true, nil.
+	//nolint:staticcheck // SA1012: explicitly verifying nil-context fallback in WaitPathQuiescent.
+	ok, err := WaitPathQuiescent(nil, "", 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// Missing root -> true, nil; ENOTDIR root -> error.
+	ok, err = WaitPathQuiescent(context.Background(), filepath.Join(tmp, "absent"), time.Second)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, err = WaitPathQuiescent(context.Background(), badNested, time.Second)
+	require.Error(t, err)
+
+	// Canceled context interrupts byte-delta wait immediately with zero delay.
+	agedDir := t.TempDir()
+	require.FileExists(t, writeAgedWAL(t, agedDir, walQuietPayload, 10*time.Second))
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ok, err = WaitPathQuiescent(canceledCtx, agedDir, DefaultQuietWindow)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, ok)
+
+	// snapshotTree: missing root returns zero snap; unreadable subdir returns permission error.
+	snap, err := snapshotTree(filepath.Join(tmp, "absent"))
+	require.NoError(t, err)
+	require.True(t, snap.latestMod.IsZero())
+
+	unreadable := filepath.Join(tmp, "unreadable")
+	require.NoError(t, fileutil.MkdirAll(unreadable, paths.DirPerm755))
+	require.NoError(t, fileutil.Chmod(unreadable, 0o000))
+	t.Cleanup(func() {
+		if chErr := fileutil.Chmod(unreadable, paths.DirPerm755); chErr != nil {
+			t.Errorf("restore unreadable dir: %v", chErr)
+		}
+	})
+	_, err = snapshotTree(unreadable)
+	require.Error(t, err)
+	_, err = WaitPathQuiescent(context.Background(), unreadable, time.Second)
+	require.Error(t, err)
+
+	// pathUnderRoot empty inputs.
+	require.False(t, pathUnderRoot("", "/tmp/x"))
+	require.False(t, pathUnderRoot("/tmp/x", ""))
+}
+
+func TestQuiescence_FDHelpersAndProbeSQLiteErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	// isAllDigits boundaries.
+	require.False(t, isAllDigits(""))
+	require.True(t, isAllDigits("123456"))
+	require.False(t, isAllDigits("12a3"))
+
+	// Linux proc helpers safely fail-closed on non-Linux or missing PID.
+	require.False(t, linuxPIDMatchesAgent("999999999"))
+	if runtime.GOOS != "linux" {
+		busy, err := hasOpenAgentFDsLinux("/tmp/root", "/tmp/root/")
+		require.Error(t, err)
+		require.False(t, busy)
+	}
+
+	// Darwin FD helper handles nil context and canceled context safely.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	busy, err := hasOpenAgentFDsDarwin(canceledCtx, "/tmp/nonexistent-root", "/tmp/nonexistent-root/")
+	require.NoError(t, err)
+	require.False(t, busy)
+	//nolint:staticcheck // SA1012: explicitly verifying nil-context fallback in hasOpenAgentFDsDarwin.
+	busy, err = hasOpenAgentFDsDarwin(nil, "/tmp/nonexistent-root-zzz", "/tmp/nonexistent-root-zzz/")
+	require.NoError(t, err)
+	require.False(t, busy)
+
+	// ProbeSQLiteUnlocked: closed DB, beginImmediate failure, and rollback failure.
+	closedDB := openScrubTestDB(t, &scrubFakeState{})
+	require.NoError(t, closedDB.Close())
+	require.ErrorIs(t, ProbeSQLiteUnlocked(context.Background(), closedDB), ErrSQLiteBusy)
+
+	busyBeginDB := openScrubTestDB(t, &scrubFakeState{busy: true})
+	require.ErrorIs(t, ProbeSQLiteUnlocked(context.Background(), busyBeginDB), ErrSQLiteBusy)
+
+	rbFailDB := openScrubTestDB(t, &scrubFakeState{failRollback: true})
+	err = ProbeSQLiteUnlocked(context.Background(), rbFailDB)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "rollback failed")
 }
 
 type busyStubDriver struct{}

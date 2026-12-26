@@ -58,31 +58,25 @@ func (v *IDValidator) EnsurePatternForKind(kind string) error {
 	}
 
 	var loaded bool
-	_ = concurrency.RunInRLockWithLogger(
+	var specsDir string
+	var useGraph bool
+	if err := concurrency.RunInRLockWithLogger(
 		&v.mu,
 		LockNameIdValidatorValidateId,
 		lockLoggerSystem(),
 		func() error {
 			_, loaded = v.patterns[kind]
-			return nil
-		},
-	)
-	if loaded {
-		return nil
-	}
-
-	var specsDir string
-	var useGraph bool
-	_ = concurrency.RunInRLockWithLogger(
-		&v.mu,
-		LockNameIdValidatorLoadPatternsGetConfig,
-		lockLoggerSystem(),
-		func() error {
 			specsDir = v.specsDir
 			useGraph = v.useGraph
 			return nil
 		},
-	)
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error("Error acquiring read lock for EnsurePatternForKind: %v\n", err).Log()
+	}
+	if loaded {
+		return nil
+	}
 	if useGraph || specsDir == emptyValue {
 		return v.LoadPatterns()
 	}
@@ -172,18 +166,7 @@ func (v *IDValidator) doLoadPatterns(ctx context.Context) error {
 		defer graphCancel()
 		newPatterns, loadErr = v.loadPatternsFromGraphUnlocked(graphCtx, graphConn)
 		if loadErr == nil {
-			if err := concurrency.RunInLockWithLogger(
-				&v.mu,
-				LockNameIdValidatorLoadPatternsSetGraph,
-				lockLoggerSystem(),
-				func() error {
-					v.patterns = newPatterns
-					v.ensureDefaultPatterns()
-					return nil
-				},
-			); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("Error acquiring write lock for ID patterns (graph): %v\n", err).Log()
-			}
+			v.applyLoadedPatterns(LockNameIdValidatorLoadPatternsSetGraph, "graph", newPatterns)
 			return nil
 		}
 	}
@@ -191,18 +174,7 @@ func (v *IDValidator) doLoadPatterns(ctx context.Context) error {
 	if specsDir != emptyValue {
 		newPatterns, loadErr = v.loadPatternsFromSpecsUnlocked(specsDir)
 		if loadErr == nil {
-			if err := concurrency.RunInLockWithLogger(
-				&v.mu,
-				LockNameIdValidatorLoadPatternsSetSpecs,
-				lockLoggerSystem(),
-				func() error {
-					v.patterns = newPatterns
-					v.ensureDefaultPatterns()
-					return nil
-				},
-			); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("Error acquiring write lock for ID patterns (specs): %v\n", err).Log()
-			}
+			v.applyLoadedPatterns(LockNameIdValidatorLoadPatternsSetSpecs, "specs", newPatterns)
 			return nil
 		}
 	}
@@ -223,6 +195,22 @@ func (v *IDValidator) doLoadPatterns(ctx context.Context) error {
 		return errfmt.Newf("failed to load ID patterns").Wrap(loadErr)
 	}
 	return nil
+}
+
+func (v *IDValidator) applyLoadedPatterns(lockName, sourceLabel string, newPatterns map[string]*IDPatternConfig) {
+	if err := concurrency.RunInLockWithLogger(
+		&v.mu,
+		lockName,
+		lockLoggerSystem(),
+		func() error {
+			v.patterns = newPatterns
+			v.ensureDefaultPatterns()
+			return nil
+		},
+	); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error("Error acquiring write lock for ID patterns ("+sourceLabel+"): %v\n", err).Log()
+	}
 }
 
 // ReloadPatterns forces a reload of ID patterns by resetting the loader state and running Load again.
@@ -266,6 +254,7 @@ func (v *IDValidator) loadPatternsFromSpecsUnlocked(specsDir string) (map[string
 
 	err := filepath.Walk(specsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if info.IsDir() || (!strings.HasSuffix(info.Name(), ".yaml") && !strings.HasSuffix(info.Name(), ".yml")) {
@@ -518,7 +507,6 @@ func (v *IDValidator) parseSpecFile(path string) (*IDPatternConfig, error) {
 	if ontology == emptyValue {
 		ontology = spec.Kind
 	}
-
 	if ontology == emptyValue {
 		logging.FluentEvent(eventLogger).Debug("Spec file has no ontology or kind, skipping").
 			File(filepath.Base(path)).
@@ -526,10 +514,22 @@ func (v *IDValidator) parseSpecFile(path string) (*IDPatternConfig, error) {
 		return nil, nil
 	}
 
-	config := &IDPatternConfig{
-		Kind: ontology,
+	config := &IDPatternConfig{Kind: ontology}
+	v.populateSpecPrefixes(eventLogger, config, spec, ontology)
+	v.applyConfigPrefixOverrides(eventLogger, config, spec, ontology)
+
+	if len(config.Prefixes) > 0 {
+		logging.FluentEvent(eventLogger).Debug("Successfully parsed ID pattern").
+			Kind(config.Kind).
+			String("prefixes", fmt.Sprintf("%v", config.Prefixes)).
+			String("id_template", config.Template).
+			Log()
 	}
 
+	return config, nil
+}
+
+func (v *IDValidator) populateSpecPrefixes(eventLogger *logging.EventLogger, config *IDPatternConfig, spec specIDFile, ontology string) {
 	// Use id_prefixes if explicitly provided (takes precedence)
 	if len(spec.IDPrefixes) > 0 {
 		config.Prefixes = spec.IDPrefixes
@@ -559,14 +559,12 @@ func (v *IDValidator) parseSpecFile(path string) (*IDPatternConfig, error) {
 	// Extract pattern from id field validation
 	if spec.IDPattern != emptyValue {
 		config.Pattern = spec.IDPattern
-		// Extract prefixes from pattern if not already set
 		if len(config.Prefixes) == 0 {
 			config.Prefixes = extractPrefixesFromPattern(spec.IDPattern)
 		}
 	}
 
 	// If no prefixes found, try to infer from ontology name
-	// Note: inferPrefixesFromKind checks config first, so config values will be used if available
 	if len(config.Prefixes) == 0 {
 		config.Prefixes = v.inferPrefixesFromKind(spec.Ontology)
 		logging.FluentEvent(eventLogger).Debug("Inferred prefix from ontology name").
@@ -574,63 +572,35 @@ func (v *IDValidator) parseSpecFile(path string) (*IDPatternConfig, error) {
 			String("prefixes", fmt.Sprintf("%v", config.Prefixes)).
 			Log()
 	}
+}
 
-	// CRITICAL: Always ensure config values take precedence (even if we just inferred)
-	// This handles cases where config is loaded after spec parsing
-	// Config is the source of truth for prefixes - it can define multiple valid prefixes
-	// NOTE: We check config here, but ensureDefaultPatterns() will also override after all specs are loaded
-	// This ensures we get the latest config even if it was loaded after this spec was parsed
-	// IMPORTANT: Only override with instance/global config if:
-	// 1. The spec file doesn't have explicit id_prefixes, OR
-	// 2. The config has an explicit mapping (not inferred)
-	// This ensures spec file id_prefixes take precedence over inferred config prefixes
-	// Use instance config if available (for test isolation), otherwise fall back to global
+func (v *IDValidator) applyConfigPrefixOverrides(eventLogger *logging.EventLogger, config *IDPatternConfig, spec specIDFile, ontology string) {
 	globalConfig := v.getIDPrefixesConfig()
-	if globalConfig != nil {
-		// Only override if global config has an explicit mapping (not inferred)
-		// OR if spec file doesn't have id_prefixes
-		hasExplicitConfigMapping := globalConfig.HasExplicitMapping(spec.Ontology)
-		specHasPrefixes := len(spec.IDPrefixes) > 0
-
-		if hasExplicitConfigMapping || !specHasPrefixes {
-			if configPrefixes := globalConfig.GetPrefixesForKind(spec.Ontology); len(configPrefixes) > 0 {
-				// Config is authoritative - use config prefixes
-				// This allows config to define alternative prefixes (e.g., ADR- and DEC- for decision)
-				// But only override spec prefixes if config has explicit mapping
-				// CRITICAL: Preserve pattern from spec - it can validate IDs that match pattern but not in prefix list
-				// (e.g., POL-AGENT-001 matches ^POL-[A-Z]+- pattern but POL-AGENT- not in prefix list)
-				originalPattern := config.Pattern // Preserve pattern before overriding prefixes
-				config.Prefixes = configPrefixes
-				config.Pattern = originalPattern // Restore pattern after setting prefixes
-				// Keep pattern for validation, but prefixes take precedence for matching
-				// Pattern will be used as fallback if prefixes don't match (see validateActualID)
-				logging.FluentEvent(eventLogger).Debug("Overriding with config prefixes (pattern preserved for fallback)").
-					String("kind", ontology).
-					String("prefixes", fmt.Sprintf("%v", config.Prefixes)).
-					String("pattern", config.Pattern).
-					String("explicit_config_mapping", fmt.Sprintf("%v", hasExplicitConfigMapping)).
-					String("spec_had_prefixes", fmt.Sprintf("%v", specHasPrefixes)).
-					Log()
-			}
-		} else {
-			// Spec file has explicit id_prefixes and config doesn't have explicit mapping
-			// Keep spec prefixes (already set above)
-			logging.FluentEvent(eventLogger).Debug("Keeping spec file id_prefixes (config has no explicit mapping)").
-				String("kind", ontology).
-				String("spec_prefixes", fmt.Sprintf("%v", config.Prefixes)).
-				Log()
-		}
+	if globalConfig == nil {
+		return
 	}
+	hasExplicitConfigMapping := globalConfig.HasExplicitMapping(spec.Ontology)
+	specHasPrefixes := len(spec.IDPrefixes) > 0
 
-	if len(config.Prefixes) > 0 {
-		logging.FluentEvent(eventLogger).Debug("Successfully parsed ID pattern").
-			Kind(config.Kind).
+	if !hasExplicitConfigMapping && specHasPrefixes {
+		logging.FluentEvent(eventLogger).Debug("Keeping spec file id_prefixes (config has no explicit mapping)").
+			String("kind", ontology).
+			String("spec_prefixes", fmt.Sprintf("%v", config.Prefixes)).
+			Log()
+		return
+	}
+	if configPrefixes := globalConfig.GetPrefixesForKind(spec.Ontology); len(configPrefixes) > 0 {
+		originalPattern := config.Pattern
+		config.Prefixes = configPrefixes
+		config.Pattern = originalPattern
+		logging.FluentEvent(eventLogger).Debug("Overriding with config prefixes (pattern preserved for fallback)").
+			String("kind", ontology).
 			String("prefixes", fmt.Sprintf("%v", config.Prefixes)).
-			String("id_template", config.Template).
+			String("pattern", config.Pattern).
+			String("explicit_config_mapping", fmt.Sprintf("%v", hasExplicitConfigMapping)).
+			String("spec_had_prefixes", fmt.Sprintf("%v", specHasPrefixes)).
 			Log()
 	}
-
-	return config, nil
 }
 
 // loadDefaultPatterns loads default patterns from config

@@ -20,8 +20,10 @@ func TestMockIsolationFactory_InterfaceSatisfaction(t *testing.T) {
 	var factory IsolationFactory = mock
 	var configurator GlobalHookConfigurator = mock
 
-	if factory == nil || configurator == nil {
-		t.Fatalf("expected non-nil factory and configurator")
+	var _ = IsolationFactory(factory)
+	var _ = GlobalHookConfigurator(configurator)
+	if factory != IsolationFactory(mock) || configurator != GlobalHookConfigurator(mock) {
+		t.Fatalf("expected factory and configurator to hold the mock isolation factory")
 	}
 }
 
@@ -187,7 +189,9 @@ func TestMockIsolationFactory_Reset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	_ = mock.GetAuditBuffer()
+	if buf := mock.GetAuditBuffer(); buf != "preserved-buffer" {
+		t.Fatalf("expected 'preserved-buffer', got %v", buf)
+	}
 	mock.ConfigureTestGlobals(t, &GlobalHookOptions{NoopStorageMetrics: false})
 
 	if mock.CreateFileStorageCalls() != 1 || mock.GetAuditBufferCalls() != 1 || mock.ConfigureTestGlobalsCalls() != 1 {
@@ -245,7 +249,9 @@ func TestMockIsolationFactory_Concurrency(t *testing.T) {
 		goroutinelabels.NewGoroutine(fmt.Sprintf("worker-buffer-%d", workerID), "concurrent mock get audit buffer").StartSimple(func() {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
-				_ = mock.GetAuditBuffer()
+				if buf := mock.GetAuditBuffer(); buf != nil {
+					t.Errorf("worker %d unexpected default buffer: %v", workerID, buf)
+				}
 			}
 		})
 

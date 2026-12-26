@@ -1,15 +1,16 @@
 package capability
 
 import (
-	"context"
 	"errors"
 	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	hivecap "github.com/zqk-os/zqk/pkg/hive/capability"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
@@ -39,15 +40,29 @@ func NewCapabilityCmd() *cobra.Command {
 	return cmd
 }
 
+var defaultDemoCapabilities = []hivecap.StaticCapability{
+	{CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true},
+	{CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false},
+}
+
 func demoRegistry() hivecap.Registry {
 	reg := hivecap.NewRegistry()
-	_ = reg.Register(hivecap.StaticCapability{
-		CapName: "demo:safe", CapDescription: "Allowed stranger demo action", Allow: true,
-	})
-	_ = reg.Register(hivecap.StaticCapability{
-		CapName: "demo:forbidden", CapDescription: "Forbidden stranger demo action", Allow: false,
-	})
+	registerDemoCapabilities(reg, defaultDemoCapabilities)
 	return reg
+}
+
+func registerDemoCapabilities(reg hivecap.Registry, defs []hivecap.StaticCapability) {
+	for _, capDef := range defs {
+		if err := reg.Register(capDef); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func markRequiredFlag(cmd *cobra.Command, name string) {
+	if err := cmd.MarkFlagRequired(name); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func newAuthorizeCmd() *cobra.Command {
@@ -68,7 +83,7 @@ func newAuthorizeCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 	cmd.Flags().String("name", "", "Capability name to authorize (for example demo:safe)")
 	cmd.Flags().String("agent-id", "", "Optional agent id recorded in the evaluation context")
-	_ = cmd.MarkFlagRequired("name")
+	markRequiredFlag(cmd, "name")
 	return cmd
 }
 
@@ -102,10 +117,7 @@ func runAuthorize(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("--name is required")
 	}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 	err := hivecap.Authorize(ctx, demoRegistry(), name, hivecap.EvalContext{AgentID: agentID})
 	if err != nil {
 		payload := map[string]any{

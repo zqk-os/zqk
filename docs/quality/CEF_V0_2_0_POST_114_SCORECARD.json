@@ -1,0 +1,143 @@
+{
+  "cef_version": "0.2.0",
+  "assessed_at": "2026-12-23T16:00:00Z",
+  "repo_fingerprint": "b668571c69cc6c3f24f6a78c858690b42eebb522",
+  "axes": {
+    "RDB": {
+      "grade": 4,
+      "confidence": 0.85,
+      "drivers": [
+        "F-ARCH-005",
+        "F-ARCH-006",
+        "F-UX-005",
+        "F-UX-007",
+        "F-DOC-006"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): enum micro-packages consolidated into domain packages (139->59, 0 shared_* remaining), pkg/community pruned (82->4 non-test files), default zqk --help curated to <=25 top-level commands, object-create examples and two-plane usage guide aligned."
+    },
+    "MNT": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-ARCH-001",
+        "F-ARCH-002",
+        "F-ARCH-003",
+        "F-ARCH-004",
+        "F-CQ-011"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): pkg/tui modularized with zero cmd/zqk imports, pkg/storage->pkg/primaryorch eliminated, root/system services decomposed, 0 legacy command builders remaining, oversized pkg/ and cmd/ files under 1,500-line ceiling, 0 zqk-vet hygiene/tree_police findings."
+    },
+    "TST": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-TST-007",
+        "F-TST-008",
+        "F-TST-009",
+        "F-TST-010",
+        "F-TST-011"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): permissive test stubs replaced with fail-closed harnesses, error-conditioned t.Skip eliminated across Waves 1-5 with AST guards, 85% coverage threshold and test errcheck enforced, 87 unused prototype tests pruned, deterministic sync across Waves 1-8 with sleep budget guards."
+    },
+    "REL": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-CONC-003",
+        "F-CONC-006",
+        "F-CONC-007",
+        "F-CONC-008",
+        "F-CONC-013"
+      ],
+      "notes": "Sustained production-fine (4) with all remaining concurrency drivers closed: cross-process observer stream and peer-ack locks, atomic scheduler conflict reservation, cancellable MCP message queue sends, subscriber pool and gossip lifecycle serialization, and exit watchdog storage drain."
+    },
+    "OBS": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-OBS-003",
+        "F-OBS-004",
+        "F-OBS-005",
+        "F-OBS-007",
+        "F-OBS-008"
+      ],
+      "notes": "Sustained production-fine (4) with remaining observability drivers closed: bounded ring-buffer telemetry registry and active overseer health probes wired into production, logger field preservation, unified traceparent propagation, bounded command metric cardinality with delta log compaction, and audit WAL lock decoupling."
+    },
+    "RCV": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-REL-001",
+        "F-REL-002",
+        "F-REL-007",
+        "F-REL-008",
+        "F-REL-009"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): compaction-safe observer and WAL replay cursors, partial transaction commit rollback compensation, durable compacted change-journal artifacts with constant-time checksum verification, synchronous CAS index fallback preserving superseded blobs, and stream segment fsync before chain tip commit."
+    },
+    "SEC": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-SEC-002",
+        "F-SEC-006",
+        "F-SEC-008",
+        "F-SEC-009",
+        "F-SEC-010"
+      ],
+      "notes": "Sustained production-fine (4) with all secondary security drivers closed: MCP external file sandbox and 4 MiB chunk cap, Ed25519 license token verification, least-privilege swarm worker RBAC, global gosec exclusions removed with cumulative decompression limits, and feed API bearer auth and host-header hardening."
+    },
+    "ROB": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-CQ-003",
+        "F-CQ-004",
+        "F-CQ-009",
+        "F-REL-004",
+        "F-REL-010"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): suppressed and ignored errors propagated or observed with 0 nilerr/ineffassign/unused/staticcheck issues, all nolint directives audited and locked by nolintlint, nil compressed-snapshot guard, launchctl and trait error propagation, and fileutil hygiene gate active."
+    }
+  },
+  "optional_axes": {
+    "CMP": {
+      "grade": 4,
+      "confidence": 0.85,
+      "drivers": [
+        "F-CQ-006",
+        "F-UX-001",
+        "F-DOC-001",
+        "F-DOC-004",
+        "F-DOC-008"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): snapshot handlers and time-based log rotation implemented, structured JSON/YAML dashboard output, docman verify restored, and CLI/onboarding guides aligned with runtime."
+    },
+    "OPS": {
+      "grade": 4,
+      "confidence": 0.85,
+      "drivers": [
+        "F-SUP-005",
+        "F-SUP-008",
+        "F-UX-003",
+        "F-UX-004",
+        "F-OBS-006"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): govulncheck-derived OpenVEX and SBOM provenance attestations, hook drift counting, preview-by-default agent-onboard --apply, and corrected operational runbook paths."
+    },
+    "MOD": {
+      "grade": 4,
+      "confidence": 0.9,
+      "drivers": [
+        "F-ARCH-001",
+        "F-ARCH-003",
+        "F-ARCH-005",
+        "F-ARCH-006",
+        "F-ARCH-007"
+      ],
+      "notes": "Lifted from commercial (3) to production-fine (4): TUI and system/root services decoupled, enum domain consolidation completed with 0 shared_* packages, pkg/community pruned to live runtime surface, unified vendorregistry, and typed pkg/mcp.Server contracts."
+    }
+  },
+  "integrator": "role:integrator (PER-COMMUNITY-SOFTWARE-ENGINEER)",
+  "notes": "CEF v0.2.0 post-114/114 empirical remesure vs 2026-12-18-POST-HARDENING-V020 (envelope_min=3) and 2026-12-16-HARDENING-AUDIT baseline (cef_version 0.1.0, envelope_min=1). All 114/114 baseline findings are Applied (0 Still open, 0 Intentionally deferred) with 0 zqk-vet docs/hygiene/tree_police findings. Envelope_min=4 (Production-Fine). Composite single-number GPA intentionally omitted per DIAMOND_SCALE.md; grade 4 remains below the historical 4.5 diamond floor pending an independent dual-seat adversarial re-audit."
+}

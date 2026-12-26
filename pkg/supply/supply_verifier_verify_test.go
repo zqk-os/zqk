@@ -90,37 +90,39 @@ func TestVerifier_VerifyOpenVEXBytes_Comprehensive(t *testing.T) {
 
 	t.Run("full valid document with rich metadata", func(t *testing.T) {
 		t.Parallel()
-		docJSON := `{
-			"@context": "https://openvex.dev/ns/v0.2.0",
-			"@id": "https://zqk.dev/security/vex/2026-001.json",
-			"author": "ZQK Core Security Team",
-			"timestamp": "2026-10-25T12:00:00Z",
-			"version": 2,
-			"statements": [
-				{
-					"vulnerability": {"name": "CVE-2026-1001"},
-					"status": "not_affected",
-					"justification": "component_not_present",
-					"impact_statement": "The vulnerable library is not included in the compiled distribution artifact."
-				},
-				{
-					"vulnerability": {"name": "CVE-2026-1002"},
-					"status": "affected",
-					"action_statement": "Upgrade to zqk >= 1.4.0."
-				},
-				{
-					"vulnerability": {"name": "CVE-2026-1003"},
-					"status": "fixed"
-				},
-				{
-					"vulnerability": {"name": "CVE-2026-1004"},
-					"status": "under_investigation"
-				}
-			]
-		}`
-		err := v.VerifyOpenVEXBytes([]byte(docJSON))
-		require.NoError(t, err)
+		require.NoError(t, v.VerifyOpenVEXBytes([]byte(richValidOpenVEXDocument())))
 	})
+}
+
+func richValidOpenVEXDocument() string {
+	return `{
+		"@context": "https://openvex.dev/ns/v0.2.0",
+		"@id": "https://zqk.dev/security/vex/2026-001.json",
+		"author": "ZQK Core Security Team",
+		"timestamp": "2026-10-25T12:00:00Z",
+		"version": 2,
+		"statements": [
+			{
+				"vulnerability": {"name": "CVE-2026-1001"},
+				"status": "not_affected",
+				"justification": "component_not_present",
+				"impact_statement": "The vulnerable library is not included in the compiled distribution artifact."
+			},
+			{
+				"vulnerability": {"name": "CVE-2026-1002"},
+				"status": "affected",
+				"action_statement": "Upgrade to zqk >= 1.4.0."
+			},
+			{
+				"vulnerability": {"name": "CVE-2026-1003"},
+				"status": "fixed"
+			},
+			{
+				"vulnerability": {"name": "CVE-2026-1004"},
+				"status": "under_investigation"
+			}
+		]
+	}`
 }
 
 func TestVerifier_VerifyChecksums_Comprehensive(t *testing.T) {

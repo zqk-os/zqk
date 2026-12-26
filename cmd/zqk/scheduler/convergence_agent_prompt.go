@@ -18,7 +18,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/agent"
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/infrastructure/crypto"
@@ -52,15 +52,6 @@ const (
 	agentPromptRunJSONKeyEventType    = "event_type"
 	agentPromptRunJSONKeyPipelineKind = "pipeline_kind"
 	agentPromptRunEventType           = "convergence_agent_prompt_run"
-
-	// Keystroke log file events (TSV column 3).
-	ideKeystrokeEventPbcopyBegin             = "pbcopy_begin"
-	ideKeystrokeEventPbcopyError             = "pbcopy_error"
-	ideKeystrokeEventPbcopyDone              = "pbcopy_done"
-	ideKeystrokeEventOsascriptBegin          = "osascript_begin"
-	ideKeystrokeEventOsascriptCombinedOutput = "osascript_combined_output"
-	ideKeystrokeEventOsascriptError          = "osascript_error"
-	ideKeystrokeEventOsascriptDone           = "osascript_done"
 
 	// Keystroke log detail fragments (TSV column 4).
 	ideKeystrokeDetailClipboardReady   = "clipboard_ready"
@@ -276,7 +267,7 @@ func formatAgentPromptRollupSection(rollup map[string]any) string {
 	b.WriteString(paths.RewriteCanonicalCLIInvocations("Same signals as JSON **`rollup_status_core`** from `zqk scheduler convergence measure --format json --session-id ...`. "))
 	b.WriteString("Use this to choose the **next measured step** before defaulting to persisted **next_action** below. ")
 	b.WriteString(paths.RewriteCanonicalCLIInvocations("**Parent/coordinator** CVS with nested children: `zqk scheduler convergence overseer --coordinator-session-id <CVS> --format json` adds tree walk + arbitrated parent line.\n\n"))
-	if rs, ok := rollup["rollup_status"].(string); ok && strings.TrimSpace(rs) != "" {
+	if rs := objects.GetString(rollup, "rollup_status"); strings.TrimSpace(rs) != "" {
 		fmt.Fprintf(&b, "- **rollup_status:** `%s`\n", rs)
 	}
 	if r, ok := rollup["ready_for_parent_completion"].(bool); ok {
@@ -285,7 +276,7 @@ func formatAgentPromptRollupSection(rollup map[string]any) string {
 	if adj, ok := rollup["rollup_bundle_completion_adjustment"].(map[string]any); ok && len(adj) > 0 {
 		b.WriteString("- **Bundle gate vs rollup:** `thresholds.completion_gate` on this CVS relaxes bundle completion for **`rollup_status_core`** only. The **Latest measurement** block above can still show `ready_for_session_completion: false` when `health.jsonl` is empty — that is expected; follow **rollup** for gate satisfaction unless you re-enable the completion gate.\n")
 	}
-	if rec, ok := rollup["recommended_next_action"].(string); ok && strings.TrimSpace(rec) != "" {
+	if rec := objects.GetString(rollup, "recommended_next_action"); strings.TrimSpace(rec) != "" {
 		fmt.Fprintf(&b, "- **Recommended next (measurement-derived):** %s\n", strings.TrimSpace(rec))
 	}
 	if bl, ok := rollup[objects.FieldKeyBlockers].([]any); ok && len(bl) > 0 {
@@ -302,7 +293,7 @@ func formatAgentPromptRollupSection(rollup map[string]any) string {
 			}
 		}
 	}
-	if note, ok := rollup["evaluation_note"].(string); ok && strings.TrimSpace(note) != "" {
+	if note := objects.GetString(rollup, "evaluation_note"); strings.TrimSpace(note) != "" {
 		fmt.Fprintf(&b, "- **Note:** %s\n", strings.TrimSpace(note))
 	}
 	if skip, ok := rollup["rollup_gates_skipped"].(bool); ok && skip {
@@ -402,7 +393,7 @@ func appendAgentPromptCLIDiagnostic(b *strings.Builder, sug map[string]any, effF
 		pr, _ = sug["phase_router"].(map[string]any)
 	}
 	if len(pr) > 0 {
-		if rp, ok := pr["routing_profile"].(string); ok && strings.TrimSpace(rp) != "" {
+		if rp := objects.GetString(pr, "routing_profile"); strings.TrimSpace(rp) != "" {
 			fmt.Fprintf(buf, "- **phase_router.routing_profile:** `%s`\n", rp)
 		}
 	}
@@ -412,18 +403,13 @@ func appendAgentPromptCLIDiagnostic(b *strings.Builder, sug map[string]any, effF
 	b.WriteString("\n")
 }
 
-func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, attentionMode string, persistOutcome *persistSessionOutcome, rollupCore map[string]any, effFlowVariant string, sessionRoutingMeta map[string]any, linkedBacklogAcceptance string) string {
-	var b strings.Builder
-	appendAgentPromptAttentionPreamble(&b, attentionMode)
-	fmt.Fprintf(&b, "# Convergence — agent prompt (computed)\n\n")
-	fmt.Fprintf(&b, "**Session:** `%s`\n\n", sessionID)
-
+func appendAgentPromptSessionContract(b *strings.Builder, cvs map[string]any, linkedBacklogAcceptance string) {
 	b.WriteString("## Session contract (from CVS object)\n\n")
-	fmt.Fprintf(&b, "- **Hypothesis:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyHypothesis)))
-	fmt.Fprintf(&b, "- **Desired end state:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyDesiredEndState)))
-	fmt.Fprintf(&b, "- **Status:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyStatus)))
+	fmt.Fprintf(b, "- **Hypothesis:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyHypothesis)))
+	fmt.Fprintf(b, "- **Desired end state:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyDesiredEndState)))
+	fmt.Fprintf(b, "- **Status:** %s\n", strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyStatus)))
 	if fv := strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyFlowVariant)); fv != emptyValue {
-		fmt.Fprintf(&b, "- **Flow variant (persisted):** %s\n", fv)
+		fmt.Fprintf(b, "- **Flow variant (persisted):** %s\n", fv)
 	}
 	predJSON := "(none)"
 	if p := sessionPredictionsFromCVS(cvs); len(p) > 0 {
@@ -431,42 +417,72 @@ func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]an
 			predJSON = string(raw)
 		}
 	}
-	fmt.Fprintf(&b, "- **Predictions (from object):**\n\n```json\n%s\n```\n\n", predJSON)
+	fmt.Fprintf(b, "- **Predictions (from object):**\n\n```json\n%s\n```\n\n", predJSON)
 
 	if strings.TrimSpace(linkedBacklogAcceptance) != emptyValue {
 		b.WriteString(strings.TrimSpace(linkedBacklogAcceptance))
 		b.WriteString("\n\n")
 	}
+}
 
-	b.WriteString(agentPromptMeasurementScopeSection)
-	b.WriteString("\n")
-
+func appendAgentPromptLatestMeasurement(b *strings.Builder, snap *schedpkg.TestBundleConvergenceSnapshot) {
 	b.WriteString("## Latest measurement (health.jsonl snapshot)\n\n")
 	if snap == nil {
 		b.WriteString("- *(No snapshot; health window empty or unavailable.)*\n\n")
 	} else {
-		fmt.Fprintf(&b, "- **Delta assessment:** %s\n", snap.DeltaAssessment)
-		fmt.Fprintf(&b, "- **Health watermark:** %s\n", snap.HealthWatermarkRFC3339)
-		fmt.Fprintf(&b, "- **Failing fingerprints (latest):** %d\n", len(snap.FailingFingerprintsNow))
+		fmt.Fprintf(b, "- **Delta assessment:** %s\n", snap.DeltaAssessment)
+		fmt.Fprintf(b, "- **Health watermark:** %s\n", snap.HealthWatermarkRFC3339)
+		fmt.Fprintf(b, "- **Failing fingerprints (latest):** %d\n", len(snap.FailingFingerprintsNow))
 		for _, fp := range snap.FailingFingerprintsNow {
-			fmt.Fprintf(&b, "  - `%s`\n", fp)
+			fmt.Fprintf(b, "  - `%s`\n", fp)
 		}
-		fmt.Fprintf(&b, "- **Bundle-health completion gate (`ready_for_session_completion`):** %v\n", snap.ReadyForSessionCompletion)
+		fmt.Fprintf(b, "- **Bundle-health completion gate (`ready_for_session_completion`):** %v\n", snap.ReadyForSessionCompletion)
 		if len(snap.SessionCompletionBlockedReasons) > 0 {
 			b.WriteString("- **Blocked reasons (bundle/queue/heartbeat gates):**\n")
 			for _, r := range snap.SessionCompletionBlockedReasons {
-				fmt.Fprintf(&b, "  - %s\n", r)
+				fmt.Fprintf(b, "  - %s\n", r)
 			}
 		}
 		if strings.TrimSpace(snap.SessionCompletionNote) != emptyValue {
-			fmt.Fprintf(&b, "- **Note:** %s\n", strings.TrimSpace(snap.SessionCompletionNote))
+			fmt.Fprintf(b, "- **Note:** %s\n", strings.TrimSpace(snap.SessionCompletionNote))
 		}
 		if snap.Heartbeat != nil {
-			fmt.Fprintf(&b, "- **Heartbeat stale:** %v (age %.0fs)\n", snap.Heartbeat.Stale, snap.Heartbeat.MeasurementAgeSeconds)
+			fmt.Fprintf(b, "- **Heartbeat stale:** %v (age %.0fs)\n", snap.Heartbeat.Stale, snap.Heartbeat.MeasurementAgeSeconds)
 		}
-		fmt.Fprintf(&b, "- **Trigger queue pending:** %d\n", snap.TriggerQueuePending)
+		fmt.Fprintf(b, "- **Trigger queue pending:** %d\n", snap.TriggerQueuePending)
 	}
 	b.WriteString("\n")
+}
+
+func appendAgentPromptPersistSection(b *strings.Builder, sessionID string, persistOutcome *persistSessionOutcome) {
+	b.WriteString("## Persist / measure\n\n")
+	switch {
+	case persistOutcome != nil && persistOutcome.Applied:
+		b.WriteString("- **This run already persisted** `object_update_body` to the CVS via `--persist-session` (same contract as `convergence_session_tick`).\n")
+		b.WriteString("- On subsequent iterations, use `--persist-session` again after new health.jsonl evidence, or rely on scheduler tick / bundle hooks.\n")
+	case persistOutcome != nil && persistOutcome.AuditAppended:
+		b.WriteString("- **This run appended an activity_log audit only:** health watermark unchanged vs CVS `last_measurement_at` — snapshot fields (`delta_assessment`, `after_state_snapshot`, phase routing, etc.) were **not** rewritten.\n")
+		b.WriteString("- **When you have new test-bundle evidence** in `health.jsonl`, rerun with `--persist-session` to persist the full measurement payload.\n")
+	default:
+		b.WriteString(paths.RewriteCanonicalCLIInvocations("- After changes, run `zqk scheduler convergence measure --format json --session-id "))
+		fmt.Fprintf(b, "`%s`", sessionID)
+		b.WriteString(paths.RewriteCanonicalCLIInvocations(" and apply `suggested_convergence_session_fields.object_update_body` with `zqk object update`, **or** use **`--persist-session`** on this command to write the CVS in one step.\n"))
+	}
+	b.WriteString(paths.RewriteCanonicalCLIInvocations("- Use targeted `zqk test run` per project policy; attach log paths when reporting.\n"))
+}
+
+func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, attentionMode string, persistOutcome *persistSessionOutcome, rollupCore map[string]any, effFlowVariant string, sessionRoutingMeta map[string]any, linkedBacklogAcceptance string) string {
+	var b strings.Builder
+	appendAgentPromptAttentionPreamble(&b, attentionMode)
+	fmt.Fprintf(&b, "# Convergence — agent prompt (computed)\n\n")
+	fmt.Fprintf(&b, "**Session:** `%s`\n\n", sessionID)
+
+	appendAgentPromptSessionContract(&b, cvs, linkedBacklogAcceptance)
+
+	b.WriteString(agentPromptMeasurementScopeSection)
+	b.WriteString("\n")
+
+	appendAgentPromptLatestMeasurement(&b, snap)
 
 	b.WriteString(formatAgentPromptRollupSection(rollupCore))
 	b.WriteString("\n")
@@ -499,20 +515,7 @@ func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]an
 	b.WriteString(agentPromptAutonomyBlock)
 	b.WriteString("\n")
 
-	b.WriteString("## Persist / measure\n\n")
-	switch {
-	case persistOutcome != nil && persistOutcome.Applied:
-		b.WriteString("- **This run already persisted** `object_update_body` to the CVS via `--persist-session` (same contract as `convergence_session_tick`).\n")
-		b.WriteString("- On subsequent iterations, use `--persist-session` again after new health.jsonl evidence, or rely on scheduler tick / bundle hooks.\n")
-	case persistOutcome != nil && persistOutcome.AuditAppended:
-		b.WriteString("- **This run appended an activity_log audit only:** health watermark unchanged vs CVS `last_measurement_at` — snapshot fields (`delta_assessment`, `after_state_snapshot`, phase routing, etc.) were **not** rewritten.\n")
-		b.WriteString("- **When you have new test-bundle evidence** in `health.jsonl`, rerun with `--persist-session` to persist the full measurement payload.\n")
-	default:
-		b.WriteString(paths.RewriteCanonicalCLIInvocations("- After changes, run `zqk scheduler convergence measure --format json --session-id "))
-		fmt.Fprintf(&b, "`%s`", sessionID)
-		b.WriteString(paths.RewriteCanonicalCLIInvocations(" and apply `suggested_convergence_session_fields.object_update_body` with `zqk object update`, **or** use **`--persist-session`** on this command to write the CVS in one step.\n"))
-	}
-	b.WriteString(paths.RewriteCanonicalCLIInvocations("- Use targeted `zqk test run` per project policy; attach log paths when reporting.\n"))
+	appendAgentPromptPersistSection(&b, sessionID, persistOutcome)
 
 	return b.String()
 }
@@ -573,7 +576,9 @@ func writeAgentPromptRunJSONLLine(path string, line []byte) {
 		return
 	}
 	defer f.Close()
-	_, _ = f.Write(line)
+	if _, writeErr := f.Write(line); writeErr != nil {
+		logging.LogSwallowedError(writeErr)
+	}
 }
 
 // appendAgentPromptRunJSONL records pipeline Outcome fields after a successful run (FINALIZE). Best-effort; errors ignored.
@@ -616,7 +621,11 @@ func appendAgentPromptRunJSONL(projectRoot string, outcome map[string]any) {
 		writeAgentPromptRunJSONLLine(path, line)
 		return
 	}
-	defer func() { _ = lock.Close() }()
+	defer func() {
+		if closeErr := lock.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 	if err := lock.WithLockTimeout(agentPromptRunsJSONLFileLockTimeout, func() error {
 		writeAgentPromptRunJSONLLine(path, line)
 		return nil
@@ -744,9 +753,13 @@ func runConvergenceAgentPromptPipeline(
 
 // effectiveAgentPromptHTTPDeliveryURL returns --agent-prompt-delivery-http-url when set, else ZQK_AGENT_PROMPT_DELIVERY_HTTP_URL.
 func effectiveAgentPromptHTTPDeliveryURL(cmd *cobra.Command) string {
-	flagVal, _ := cmd.Flags().GetString("agent-prompt-delivery-http-url") //nolint:errcheck // optional
-	if strings.TrimSpace(flagVal) != emptyValue {
-		return strings.TrimSpace(flagVal)
+	if cmd != nil && cmd.Flags().Lookup("agent-prompt-delivery-http-url") != nil {
+		flagVal, err := cmd.Flags().GetString("agent-prompt-delivery-http-url")
+		if err != nil {
+			logging.LogSwallowedError(err)
+		} else if strings.TrimSpace(flagVal) != emptyValue {
+			return strings.TrimSpace(flagVal)
+		}
 	}
 	return strings.TrimSpace(zqkenv.AgentPromptDeliveryHTTPURL().Get())
 }
@@ -800,7 +813,10 @@ func mergeHTTPAgentPromptDelivery(
 	if httpURL == emptyValue {
 		return
 	}
-	signer, _ := crypto.GenerateKeypair()
+	signer, keyErr := crypto.GenerateKeypair()
+	if keyErr != nil {
+		logging.LogSwallowedError(keyErr)
+	}
 	tdeEnvelope := &policy.TrustDomainEnvelope{
 		ID:                fmt.Sprintf("TDE-%d", time.Now().UnixNano()),
 		Scope:             "agent_orchestration",
@@ -814,7 +830,9 @@ func mergeHTTPAgentPromptDelivery(
 			DecisionBranch: "scheduler",
 		},
 	}
-	_ = tdeEnvelope.Sign(signer)
+	if signErr := tdeEnvelope.Sign(signer); signErr != nil {
+		logging.LogSwallowedError(signErr)
+	}
 
 	hd := &agentdelivery.TDEEnforcer{Next: agentdelivery.HTTPDeliverer{URL: httpURL, BearerToken: effectiveAgentPromptHTTPBearer()}}
 	hres, err := hd.Deliver(runCtx, agentdelivery.Prompt{

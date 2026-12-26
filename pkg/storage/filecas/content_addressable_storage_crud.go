@@ -30,7 +30,8 @@ var (
 	casReadDirPoolOnce sync.Once
 	casReadDirPool     *goroutinelabels.Pool
 
-	skipIndexUpdateWait atomic.Bool
+	skipIndexUpdateWait     atomic.Bool
+	skipIndexUpdateWaitRefs atomic.Int32
 
 	// casIndexUpdateWaitTimeout limits how long Create/Update wait for the index write queue.
 	// Prevents scheduler_job (and other CAS) updates from hanging when the queue is congested (e.g. daemon + CLI).
@@ -44,8 +45,27 @@ func SetSkipIndexUpdateWait(val bool) {
 	skipIndexUpdateWait.Store(val)
 }
 
+// AcquireSkipIndexUpdateWait acquires a ref-counted guard that skips per-object CAS index update
+// waits during bulk seeding/restore phases. The returned release function is idempotent and MUST
+// be deferred by the caller; callers MUST flush listing indexes before verification or shutdown.
+func AcquireSkipIndexUpdateWait() func() {
+	skipIndexUpdateWaitRefs.Add(1)
+	var released atomic.Bool
+	return func() {
+		if released.CompareAndSwap(false, true) {
+			skipIndexUpdateWaitRefs.Add(-1)
+		}
+	}
+}
+
 func GetSkipIndexUpdateWait() bool {
-	return skipIndexUpdateWait.Load()
+	return skipIndexUpdateWait.Load() || skipIndexUpdateWaitRefs.Load() > 0
+}
+
+// IsBulkSeedingSkipWaitActive reports whether at least one ref-counted AcquireSkipIndexUpdateWait
+// bulk seeding/restore guard is currently held (distinct from raw SetSkipIndexUpdateWait test hooks).
+func IsBulkSeedingSkipWaitActive() bool {
+	return skipIndexUpdateWaitRefs.Load() > 0
 }
 
 // getCASReadDirPool returns the process-wide bounded pool for CAS bucket-search ReadDir.
@@ -120,28 +140,17 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 		return errfmt.Newf(ConstMiscFailedToWriteHashFile).Wrap(err)
 	}
 
-	// Prepare: hash YAML is on disk unreferenced until index + cache commit.
-
 	// Update in-memory index immediately so same-process reads don't observe "missing hash".
 	// Persistence is handled asynchronously by the write queue (or synchronously if queueing fails).
 	cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
 
-	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASKindDir(cas.kindDir))
-	var pendErr error
-	if pendingCache != nil {
-		pendErr = pendingCache.PublishPending(objectID, cas.kind, hash, bucketKey)
-	}
-	if pendingCache == nil || pendErr != nil {
-		// Pending layer is the cross-process bridge before durable index save.
-		// Fall back to synchronous SetMapping so Create does not ACK a ghost.
-		setArgs := []string{}
-		if bucketKey != emptyValue {
-			setArgs = append(setArgs, bucketKey)
+	// During ref-counted bulk seeding/restore (IsBulkSeedingSkipWaitActive), callers flush durable
+	// listing indexes before verification/returning, so per-object cross-process pending file
+	// lock+rewrite churn is bypassed while in-memory visibility remains immediate.
+	if !IsBulkSeedingSkipWaitActive() {
+		if err := cas.publishPendingWithSyncFallback(objectID, hash, bucketKey); err != nil {
+			return err
 		}
-		if setErr := cas.index.SetMapping(objectID, hash, setArgs...); setErr != nil {
-			return errfmt.Newf("publish pending failed (or disabled) and sync index fallback failed").Wrap(setErr)
-		}
-		cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
 	}
 
 	// Optional created_at for high-volume kinds (enables OldestIDs from index without cache build)
@@ -150,19 +159,57 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 		createdAt = parseCreatedAtFromObjectData(data)
 	}
 
+	if err := cas.persistCreatedIndexMapping(objectID, hash, bucketKey, createdAt); err != nil {
+		return err
+	}
+
+	if err := cas.EnsureCASIndexMatchesContentHash(objectID, data, bucketKey); err != nil {
+		return err
+	}
+
+	if IsBulkSeedingSkipWaitActive() {
+		if _, statErr := fileutil.Stat(hashFile); statErr != nil {
+			return errfmt.Newf(ConstMiscFailedToCommitLiveIdentity).Wrap(statErr)
+		}
+		if err := cas.invokeCASPostSync(objectID, hash, hashFile); err != nil {
+			return errfmt.Newf(ConstMiscFailedToCommitLiveIdentity).Wrap(err)
+		}
+		return nil
+	}
+
+	return cas.commitLiveIdentity(objectID, hash, hashFile)
+}
+
+func (cas *ContentAddressableStorage) publishPendingWithSyncFallback(objectID, hash, bucketKey string) error {
+	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASKindDir(cas.kindDir))
+	var pendErr error
+	if pendingCache != nil {
+		pendErr = pendingCache.PublishPending(objectID, cas.kind, hash, bucketKey)
+	}
+	if pendingCache != nil && pendErr == nil {
+		return nil
+	}
+	// Pending layer is the cross-process bridge before durable index save.
+	// Fall back to synchronous SetMapping so Create does not ACK a ghost.
+	var setArgs []string
+	if bucketKey != emptyValue {
+		setArgs = append(setArgs, bucketKey)
+	}
+	if setErr := cas.index.SetMapping(objectID, hash, setArgs...); setErr != nil {
+		return errfmt.Newf("publish pending failed (or disabled) and sync index fallback failed").Wrap(setErr)
+	}
+	cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
+	return nil
+}
+
+func (cas *ContentAddressableStorage) persistCreatedIndexMapping(objectID, hash, bucketKey, createdAt string) error {
 	done, enqueueErr := cas.enqueueIndexWrite(objectID, hash, bucketKey, createdAt)
 	if enqueueErr != nil {
-		// If queueing fails, fall back to a synchronous index write so the object is indexed.
-		// CRITICAL: SetMapping reloads from disk which clears in-memory mappings.
-		// The SetMapping implementation now preserves in-memory mappings during reload,
-		// but we still need to ensure the mapping is set after SetMapping completes.
 		setArgs := []string{bucketKey}
 		if createdAt != emptyValue {
 			setArgs = append(setArgs, createdAt)
 		}
 		if setErr := cas.index.SetMapping(objectID, hash, setArgs...); setErr != nil {
-			// SetMapping failed - but in-memory mapping is already set, so reads will work
-			// Log warning but don't fail creation (file is already written)
 			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Warn(LogEventStorageCASIndexPersistMappingFailedWarn).
 				Kind(cas.kind).
@@ -171,39 +218,48 @@ func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte,
 				Log()
 			return errfmt.Newf(ConstMiscFailedToPersistIndexUpdateForNewObject).Wrap(setErr)
 		}
-		// Re-set in-memory mapping after SetMapping to ensure it's definitely there
 		cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
-	} else if done != nil {
-		// Wait for index update to complete (consistent with Update)
-		var indexErr error
-		indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
-		select {
-		case indexErr = <-done:
-			if !indexWaitTimer.Stop() {
-				select {
-				case <-indexWaitTimer.C:
-				default:
-				}
+		return nil
+	}
+	if done == nil {
+		return nil
+	}
+	return cas.waitForCreateIndexWrite(done, objectID, hash, bucketKey, createdAt)
+}
+
+func (cas *ContentAddressableStorage) waitForCreateIndexWrite(done <-chan error, objectID, hash, bucketKey, createdAt string) error {
+	var indexErr error
+	indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
+	select {
+	case indexErr = <-done:
+		if !indexWaitTimer.Stop() {
+			select {
+			case <-indexWaitTimer.C:
+			default:
 			}
-		case <-indexWaitTimer.C:
-			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Warn(LogEventStorageCASIndexUpdateNewObjectTimeoutWarn).
-				Kind(cas.kind).
-				ObjectID(objectID).
-				Log()
-			cas.sweepAfterDurableBlob(objectID, hash)
+		}
+	case <-indexWaitTimer.C:
+		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Warn(LogEventStorageCASIndexUpdateNewObjectTimeoutWarn).
+			Kind(cas.kind).
+			ObjectID(objectID).
+			Log()
+		if cas.index == nil {
 			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
 		}
-		if indexErr != nil {
-			return errfmt.Newf(ConstMiscFailedToPersistIndexUpdateForNewObject).Wrap(indexErr)
+		setArgs := []string{bucketKey}
+		if createdAt != emptyValue {
+			setArgs = append(setArgs, createdAt)
 		}
+		if err := cas.index.SetMapping(objectID, hash, setArgs...); err != nil {
+			return errfmt.Errorf(ConstMiscCasIndexUpdateDidNotCompleteWithinVQueue, casIndexUpdateWaitTimeout)
+		}
+		cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
 	}
-
-	if err := cas.EnsureCASIndexMatchesContentHash(objectID, data, bucketKey); err != nil {
-		return err
+	if indexErr != nil {
+		return errfmt.Newf(ConstMiscFailedToPersistIndexUpdateForNewObject).Wrap(indexErr)
 	}
-
-	return cas.commitLiveIdentity(objectID, hash, hashFile)
+	return nil
 }
 
 // Read reads an object by ID
@@ -245,98 +301,31 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 		return nil, err
 	}
 
+	cached, cacheHit := lookupCASBlob(hash)
+
 	// First try the base kindDir (for non-bucketed or flat storage)
 	hashFile := filepath.Join(cas.kindDir, hash+".yaml")
 	data, err := fileutil.ReadFileGated(hashFile)
 	if err == nil {
-		// Found in base directory - verify and return
-		if err := VerifyContentHash(data, hash); err != nil {
-			EvictCASBlob(hash)
-			metrics.RecordRead(time.Since(start), err == nil)
-			return nil, err
-		}
-		var obj map[string]any
-		if err := yaml.Unmarshal(data, &obj); err != nil {
-			err = errfmt.Newf(ConstMiscFailedToParseYamlFileMayBeCorrupted).Wrap(err)
-			metrics.RecordRead(time.Since(start), err == nil)
-			return nil, err
-		}
-		normalizedData, err := yaml.Marshal(obj)
-		if err != nil {
-			storeCASBlob(hash, data)
-			metrics.RecordRead(time.Since(start), true)
-			return data, nil
-		}
-		storeCASBlob(hash, normalizedData)
-		metrics.RecordRead(time.Since(start), true)
-		return normalizedData, nil
+		return verifyAndNormalizeCASRead(hash, data, cached, cacheHit, start, metrics)
 	}
 
 	// Save the error from the base directory read attempt
 	baseDirErr := err
 
-	// If not found, search in subdirectories (for bucketed storage)
-	// Search ALL subdirectories - works with any bucket strategy (date-based, categorical, state-based, etc.)
-	// This is backend-agnostic and doesn't assume specific bucket patterns.
-	// Use the same bounded pool pattern as list/triggered jobs so ReadDir runs in a fixed worker pool
-	// instead of one goroutine per Read (see .zqk/unbounded-concurrency-fixes.md §10).
-	type readDirResult struct {
-		entries []fileutil.DirEntry
-		err     error
-	}
-	resultChan := make(chan readDirResult, 1)
-	submitCtx, submitCancel := context.WithTimeout(context.Background(), 5*time.Second) // Background: request-or-shutdown derived
-	defer submitCancel()
-	kindDir := cas.kindDir
-	err = getCASReadDirPool().Submit(submitCtx, func(ctx context.Context) error {
-		entries, readErr := fileutil.ReadDir(kindDir)
-		resultChan <- readDirResult{entries: entries, err: readErr}
-		return nil
-	})
-	if err != nil {
+	entries, poolErr := cas.readKindSubdirsBounded()
+	if poolErr != nil {
 		metrics.RecordRead(time.Since(start), false)
 		return nil, baseDirErr
 	}
-	var entries []fileutil.DirEntry
-	select {
-	case result := <-resultChan:
-		entries = result.entries
-		err = result.err
-	case <-time.After(5 * time.Second):
-		metrics.RecordRead(time.Since(start), false)
-		return nil, baseDirErr
-	}
-	if err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			// Search all subdirectories (not just date patterns) - supports any bucket strategy
-			bucketFile := filepath.Join(cas.kindDir, entry.Name(), hash+".yaml")
-			data, err := fileutil.ReadFileGated(bucketFile)
-			if err == nil {
-				// Found in bucket directory - verify and return
-				if err := VerifyContentHash(data, hash); err != nil {
-					EvictCASBlob(hash)
-					metrics.RecordRead(time.Since(start), err == nil)
-					return nil, err
-				}
-				var obj map[string]any
-				if err := yaml.Unmarshal(data, &obj); err != nil {
-					err = errfmt.Newf(ConstMiscFailedToParseYamlFileMayBeCorrupted).Wrap(err)
-					metrics.RecordRead(time.Since(start), err == nil)
-					return nil, err
-				}
-				normalizedData, err := yaml.Marshal(obj)
-				if err != nil {
-					storeCASBlob(hash, data)
-					metrics.RecordRead(time.Since(start), true)
-					return data, nil
-				}
-				storeCASBlob(hash, normalizedData)
-				metrics.RecordRead(time.Since(start), true)
-				return normalizedData, nil
-			}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		// Search all subdirectories (not just date patterns) - supports any bucket strategy
+		bucketFile := filepath.Join(cas.kindDir, entry.Name(), hash+".yaml")
+		if bucketData, readErr := fileutil.ReadFileGated(bucketFile); readErr == nil {
+			return verifyAndNormalizeCASRead(hash, bucketData, cached, cacheHit, start, metrics)
 		}
 	}
 
@@ -345,6 +334,57 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 	err = errfmt.Newf(ConstMiscFailedToReadHashFile).Wrap(baseDirErr)
 	metrics.RecordRead(time.Since(start), err == nil)
 	return nil, err
+}
+
+func verifyAndNormalizeCASRead(hash string, data, cached []byte, cacheHit bool, start time.Time, metrics StorageMetrics) ([]byte, error) {
+	if err := VerifyContentHash(data, hash); err != nil {
+		EvictCASBlob(hash)
+		metrics.RecordRead(time.Since(start), false)
+		return nil, err
+	}
+	if cacheHit {
+		metrics.RecordRead(time.Since(start), true)
+		return cached, nil
+	}
+	var obj map[string]any
+	if err := yaml.Unmarshal(data, &obj); err != nil {
+		err = errfmt.Newf(ConstMiscFailedToParseYamlFileMayBeCorrupted).Wrap(err)
+		metrics.RecordRead(time.Since(start), false)
+		return nil, err
+	}
+	out := data
+	if normalizedData, err := yaml.Marshal(obj); err == nil {
+		out = normalizedData
+	} else {
+		logging.LogSwallowedError(err)
+	}
+	storeCASBlob(hash, out)
+	metrics.RecordRead(time.Since(start), true)
+	return out, nil
+}
+
+func (cas *ContentAddressableStorage) readKindSubdirsBounded() ([]fileutil.DirEntry, error) {
+	type readDirResult struct {
+		entries []fileutil.DirEntry
+		err     error
+	}
+	resultChan := make(chan readDirResult, 1)
+	submitCtx, submitCancel := context.WithTimeout(context.Background(), 5*time.Second) // Background: request-or-shutdown derived
+	defer submitCancel()
+	kindDir := cas.kindDir
+	if err := getCASReadDirPool().Submit(submitCtx, func(ctx context.Context) error {
+		entries, readErr := fileutil.ReadDir(kindDir)
+		resultChan <- readDirResult{entries: entries, err: readErr}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case result := <-resultChan:
+		return result.entries, result.err
+	case <-time.After(5 * time.Second):
+		return nil, errfmt.Errorf("timed out reading CAS subdirectories")
+	}
 }
 
 // Update updates an object
@@ -410,7 +450,7 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 // No callback set - remove old file using the same rename-then-delete path as the
 // orphan queue worker so discovery does not briefly see two hash blobs.
 
-//nolint:errcheck // best-effort cleanup
+// best-effort cleanup
 
 // UpdateWithIDChange updates an object when its ID is changing
 // This handles the case where the object ID changes but the object still exists (e.g., ID migration)
@@ -460,7 +500,7 @@ func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) 
 // as the sole survivor for the peeked old id (the new blob peeks as newID).
 // TRACK: follow-up in kernel backlog
 
-//nolint:errcheck // best-effort cleanup
+// best-effort cleanup
 
 // Delete deletes an object
 // Deletes hash-based file and removes index entry.
@@ -498,7 +538,7 @@ func (cas *ContentAddressableStorage) Delete(objectID string) error {
 
 	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASKindDir(cas.kindDir))
 	if pendingCache != nil {
-		_ = pendingCache.EvictPending(objectID)
+		logging.LogSwallowedError(pendingCache.EvictPending(objectID))
 	}
 
 	// Enqueue index remove and wait for completion so the remove is serialized with the write queue

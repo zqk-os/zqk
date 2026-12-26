@@ -50,10 +50,7 @@ func TestDefectRemediationCycle39_StaticFloorInvariant(t *testing.T) {
 // 2. GH-914: zqk object ref add operates idempotently without unsetting valid fields.
 func TestDefectRemediationCycle39_OperationalDynamicProof(t *testing.T) {
 	repoRoot := findRepoRoot(t)
-	binZqk := filepath.Join(repoRoot, "bin", "zqk")
-	if !fileutil.IsRegularFile(binZqk) {
-		t.Skip("bin/zqk not built; skipping operational proof")
-	}
+	binZqk := testkit.EnsureZqkBinary(t, repoRoot)
 
 	// 1. GH-916 Operational proof: mcp ensure execution speed
 	start := time.Now()

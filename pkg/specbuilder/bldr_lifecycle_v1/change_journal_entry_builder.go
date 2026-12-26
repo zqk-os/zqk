@@ -43,7 +43,11 @@ func NewChangeJournalEntryLifecycleBuilder() *ChangeJournalEntryLifecycleBuilder
 
 // addChangeJournalEntryLifecycleData adds the change_journal_entry lifecycle statuses and transitions
 func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData() {
+	b.addChangeJournalEntryLifecycleDataPart1()
+	b.addChangeJournalEntryLifecycleDataPart2()
+}
 
+func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -97,7 +101,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		System:      true,
 		Description: "change journal entry status 'error' (Error): paused or system-held for repair; resolve before advancing. Flags: system-assigned.",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -105,7 +108,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "pending",
@@ -113,7 +115,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      true,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "pending",
 		To:          "completed",
@@ -121,7 +122,9 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      false,
 		Auto:        false,
 	})
+}
 
+func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "pending",
 		To:          "failed",
@@ -129,7 +132,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "completed",
 		To:          "reverted",
@@ -137,7 +139,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "completed",
 		To:          "aggregated",
@@ -145,7 +146,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
@@ -153,7 +153,6 @@ func (b *ChangeJournalEntryLifecycleBuilder) addChangeJournalEntryLifecycleData(
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "error",

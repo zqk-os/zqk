@@ -164,7 +164,7 @@ func mergeListFilter(baseFilter storage.ListFilter, snapableFilter *storage.List
 // discoverObjectsByKind discovers objects for a single kind
 func discoverObjectsByKind(ctx context.Context, storageProvider storage.ObjectStorageProvider, kind string, queryPreset string, specLoader *objects.SpecLoader, traitRegistry *objects.TraitRegistry, logger logging.Logger) []string {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := wave10StorageContext()
 
 	// Get snapable query filter if available
 	snapableFilter := getSnapableQueryFilter(kind, queryPreset, specLoader, traitRegistry, logger)

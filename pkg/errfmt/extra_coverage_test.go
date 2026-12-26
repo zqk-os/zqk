@@ -18,7 +18,7 @@ func TestErrorStringBuilder_EdgeCases(t *testing.T) {
 	// 2. With containing %w
 	innerErr := errors.New("underlying issue")
 	wFmt := "wrapped: " + "%w"
-	b.With(wFmt, innerErr)
+	b = b.With(wFmt, innerErr)
 	if !strings.Contains(b.Build(), "wrapped: underlying issue") {
 		t.Errorf("expected wrapped formatted in With, got %s", b.Build())
 	}

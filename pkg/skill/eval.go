@@ -292,77 +292,15 @@ func EvaluateEmbeddedAgentSkillYAML(filename string, raw []byte, extraFixtures [
 	}
 	res.Version = strings.TrimSpace(doc.SchemaVersion)
 
-	if strings.TrimSpace(doc.Kind) != "agent_skill" {
+	if schemaIssues := validateEmbeddedAgentSkillSchema(doc); len(schemaIssues) > 0 {
 		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "invalid_kind",
-			Message:  fmt.Sprintf("expected kind=agent_skill, got %q", doc.Kind),
-		})
-	}
-	if strings.TrimSpace(doc.ID) == "" {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "missing_id",
-			Message:  "embedded agent_skill missing required id",
-		})
-	}
-	if strings.TrimSpace(doc.Title) == "" {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "missing_title",
-			Message:  "embedded agent_skill missing required title",
-		})
-	}
-	if strings.TrimSpace(doc.InstructionsSummary) == "" {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "missing_description",
-			Message:  "embedded agent_skill missing instructions_summary",
-		})
-	}
-	if !semverPattern.MatchString(strings.TrimSpace(doc.SchemaVersion)) {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "invalid_version",
-			Message:  fmt.Sprintf("embedded agent_skill schema_version %q is not semver-like", doc.SchemaVersion),
-		})
-	}
-	if strings.TrimSpace(doc.Instructions) == "" {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "empty_body",
-			Message:  "embedded agent_skill instructions body is empty",
-		})
-	} else if !hasMarkdownHeading(doc.Instructions) {
-		res.SchemaOK = false
-		res.Issues = append(res.Issues, EvalIssue{
-			Category: evalCategorySchema,
-			Code:     "missing_heading",
-			Message:  "embedded agent_skill instructions must contain at least one markdown heading",
-		})
+		res.Issues = append(res.Issues, schemaIssues...)
 	}
 
-	// Verify deterministic sealing round-trip on the embedded skill body.
 	if strings.TrimSpace(doc.Instructions) != "" {
-		sealed, _ := SealContent(
-			fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s", slug, singleLineSafe(doc.InstructionsSummary), doc.Instructions),
-			"1.0.0",
-			"system:embedded-eval",
-			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		)
-		if vres := VerifySeal(sealed); !vres.Valid {
+		if sealIssue := verifyEmbeddedSkillSealRoundTrip(slug, doc); sealIssue != nil {
 			res.SealOK = false
-			res.Issues = append(res.Issues, EvalIssue{
-				Category: evalCategorySeal,
-				Code:     "seal_roundtrip_failed",
-				Message:  vres.Error,
-			})
+			res.Issues = append(res.Issues, *sealIssue)
 		}
 	}
 
@@ -373,6 +311,83 @@ func EvaluateEmbeddedAgentSkillYAML(filename string, raw []byte, extraFixtures [
 	}
 	finalizeRuleEval(&res, ruleIssues)
 	return res
+}
+
+func validateEmbeddedAgentSkillSchema(doc embeddedAgentSkillDoc) []EvalIssue {
+	var issues []EvalIssue
+	if strings.TrimSpace(doc.Kind) != "agent_skill" {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "invalid_kind",
+			Message:  fmt.Sprintf("expected kind=agent_skill, got %q", doc.Kind),
+		})
+	}
+	if strings.TrimSpace(doc.ID) == "" {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "missing_id",
+			Message:  "embedded agent_skill missing required id",
+		})
+	}
+	if strings.TrimSpace(doc.Title) == "" {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "missing_title",
+			Message:  "embedded agent_skill missing required title",
+		})
+	}
+	if strings.TrimSpace(doc.InstructionsSummary) == "" {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "missing_description",
+			Message:  "embedded agent_skill missing instructions_summary",
+		})
+	}
+	if !semverPattern.MatchString(strings.TrimSpace(doc.SchemaVersion)) {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "invalid_version",
+			Message:  fmt.Sprintf("embedded agent_skill schema_version %q is not semver-like", doc.SchemaVersion),
+		})
+	}
+	if strings.TrimSpace(doc.Instructions) == "" {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "empty_body",
+			Message:  "embedded agent_skill instructions body is empty",
+		})
+	} else if !hasMarkdownHeading(doc.Instructions) {
+		issues = append(issues, EvalIssue{
+			Category: evalCategorySchema,
+			Code:     "missing_heading",
+			Message:  "embedded agent_skill instructions must contain at least one markdown heading",
+		})
+	}
+	return issues
+}
+
+func verifyEmbeddedSkillSealRoundTrip(slug string, doc embeddedAgentSkillDoc) *EvalIssue {
+	sealed, hash := SealContent(
+		fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s", slug, singleLineSafe(doc.InstructionsSummary), doc.Instructions),
+		"1.0.0",
+		"system:embedded-eval",
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	)
+	if hash == "" {
+		return &EvalIssue{
+			Category: evalCategorySeal,
+			Code:     "seal_roundtrip_failed",
+			Message:  "embedded skill seal roundtrip produced empty hash",
+		}
+	}
+	if vres := VerifySeal(sealed); !vres.Valid {
+		return &EvalIssue{
+			Category: evalCategorySeal,
+			Code:     "seal_roundtrip_failed",
+			Message:  vres.Error,
+		}
+	}
+	return nil
 }
 
 // RunEval evaluates workspace and/or embedded kernel skills according to opts.

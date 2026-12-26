@@ -11,6 +11,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	instancebuilders "github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -64,7 +65,11 @@ func NewGenerateInstanceBuildersCmd() *cobra.Command {
 			return errfmt.Newf("failed to create output directory").Wrap(err)
 		}
 
-		destDir, _ := instancebuilders.InstanceBuilderOutput(outputDir)
+		destDir, pkgName := instancebuilders.InstanceBuilderOutput(outputDir)
+		logging.Fluent(logger).Debug("Resolved instance builder output").
+			String("dest_dir", destDir).
+			String("package_name", pkgName).
+			Log()
 		items, skipped, err := CollectGenerateItems(specsDir, logger, overwrite, func(baseName string, d os.DirEntry) (string, string) {
 			outputFile := filepath.Join(destDir, fmt.Sprintf("%s_instance_builder.go", baseName))
 			return baseName, outputFile

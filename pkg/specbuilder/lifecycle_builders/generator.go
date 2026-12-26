@@ -1,7 +1,6 @@
 package lifecycle_builders
 
 import (
-	"context"
 	"fmt"
 
 	"golang.org/x/sync/errgroup"
@@ -77,7 +76,7 @@ func (lg *LifecycleGenerator) GenerateAllLifecycles() error {
 
 	objectTypes := lg.registry.GetAllObjectTypes()
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, objectType := range objectTypes {

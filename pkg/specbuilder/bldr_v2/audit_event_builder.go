@@ -33,6 +33,20 @@ func NewAuditEventBuilder() *AuditEventBuilder {
 
 // addAuditEventFields adds the audit_event fields
 func (b *AuditEventBuilder) addAuditEventFields() {
+	b.addAuditEventFieldsPart1()
+	b.addAuditEventFieldsPart2()
+	b.addAuditEventFieldsPart3()
+	b.addAuditEventFieldsPart4()
+	b.addAuditEventFieldsPart5()
+	b.addAuditEventFieldsPart6()
+	b.addAuditEventFieldsPart7()
+	b.addAuditEventFieldsPart8()
+	b.addAuditEventFieldsPart9()
+	b.addAuditEventFieldsPart10()
+	b.addAuditEventFieldsPart11()
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("aggregated_count", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -89,6 +103,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-015"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("aggregation_window", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -117,6 +134,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-013"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("event_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -210,6 +230,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-001"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation (Generator)").
@@ -269,6 +292,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("expression").
 		WithProfileCode("AUE-012"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("new_value", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -326,6 +352,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("quantity").
 		WithProfileCode("AUE-017"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("occurrence_timestamps", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -384,6 +413,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-002"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("original_value", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -441,6 +473,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-016"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart8() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("reason", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("user/automation").
@@ -504,6 +539,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-009"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart9() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("severity", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -567,6 +605,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-011"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart10() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("target_id", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").
@@ -624,6 +665,9 @@ func (b *AuditEventBuilder) addAuditEventFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUE-003"))
+}
+
+func (b *AuditEventBuilder) addAuditEventFieldsPart11() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("target_path", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").

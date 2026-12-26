@@ -97,7 +97,7 @@ func TestCycle227_Pipeline_MetricsAndBuilders(t *testing.T) {
 		t.Fatal("expected non-nil builder for plain kind")
 	}
 
-	res, err := RunTestPipeline(nil, "sample", 100,
+	res, err := RunTestPipeline(nilContext, "sample", 100,
 		TestStage{
 			Name: "increment",
 			Fn: func(_ *pipeline.Context, payload any) (any, error) {
@@ -219,9 +219,20 @@ func TestCycle227_LeakDetector_SubprocessAndUnix(t *testing.T) {
 func TestCycle227_LeakDetector_Goroutines(t *testing.T) {
 	VerifyNoGoroutineLeaks(t, "testkit", "testing")
 
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	defer func() {
+		close(release)
+		<-done
+	}()
+
 	goroutinelabels.NewGoroutine("testkit-leak-test", "verify goroutine leak detection").StartSimple(func() {
-		time.Sleep(10 * time.Millisecond)
+		defer close(done)
+		close(started)
+		<-release
 	})
+	<-started
 
 	VerifyNoGoroutineLeaks(t, "testkit-leak-test")
 }

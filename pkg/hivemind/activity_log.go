@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"slices"
 	"sync"
 	"time"
@@ -56,12 +57,7 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 	}
 
 	// Sign the event if a signer is available
-	if l.signer != nil {
-		data, _ := json.Marshal(event)
-		sig, _ := l.signer.Sign(data)
-		event.Signature = sig
-		event.PublicKey = l.signer.PublicKey()
-	}
+	l.signEvent(&event)
 
 	l.mu.Lock()
 	l.logs = append(l.logs, event)
@@ -88,7 +84,9 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 	}
 
 	if l.spine != nil {
-		_ = l.spine.Publish(ctx, spineEvent)
+		if err := l.spine.Publish(ctx, spineEvent); err != nil {
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn(fmt.Sprintf("hive pulse publish failed: %v", err)).Log()
+		}
 	}
 
 	sigStatus := "unsigned"
@@ -99,7 +97,25 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 		}
 		sigStatus = "signed:" + preview
 	}
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [%s] [%s] %s: %s\n", category, sigStatus, source, message)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [%s] [%s] %s: %s\n", category, sigStatus, source, message)).Log()
+}
+
+func (l *ActivityLog) signEvent(event *HiveEvent) {
+	if l.signer == nil {
+		return
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn(fmt.Sprintf("hive pulse marshal failed: %v", err)).Log()
+		return
+	}
+	sig, err := l.signer.Sign(data)
+	if err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Warn(fmt.Sprintf("hive pulse signing failed: %v", err)).Log()
+		return
+	}
+	event.Signature = sig
+	event.PublicKey = l.signer.PublicKey()
 }
 
 // GetRecent returns a defensive copy of the last N events.

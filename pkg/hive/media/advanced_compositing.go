@@ -22,15 +22,9 @@ func ApplyAdvancedCompositing(ctx context.Context, videoFiles []string, audioDes
 	// 1. Concat
 	listPath := filepath.Join(outDir, "concat_list.txt")
 	logoPath := filepath.Join(outDir, "images", "logo_transparent.svg")
-	listFile, err := fileutil.Create(listPath)
-	if err != nil {
+	if err := writeConcatListFile(listPath, videoFiles); err != nil {
 		return "", err
 	}
-	for _, vf := range videoFiles {
-		abs, _ := filepath.Abs(vf)
-		_, _ = listFile.WriteString(fmt.Sprintf("file '%s'\n", abs))
-	}
-	_ = listFile.Close()
 
 	stitchedVideo := filepath.Join(outDir, "stitched_raw.mp4")
 	ffmpegConcat := execwrap.CommandContext(ctx, "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", stitchedVideo)

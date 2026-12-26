@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -67,13 +68,15 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 			targetRoot = strings.TrimSpace(projectRoot)
 		}
 		teeHookStreamEvent(targetRoot, observer.StreamEvent{
-			Hook:        observer.StreamHookPreEdit,
-			Vendor:      vendor,
+			StreamEventCommon: observer.StreamEventCommon{
+				Hook:       observer.StreamHookPreEdit,
+				Vendor:     vendor,
+				ToolName:   toolName,
+				Decision:   decision,
+				Reason:     reason,
+				TargetPath: strings.Join(targetPaths, ","),
+			},
 			SessionID:   sessionID,
-			ToolName:    toolName,
-			Decision:    decision,
-			Reason:      reason,
-			TargetPath:  strings.Join(targetPaths, ","),
 			Cwd:         baseDir,
 			ProjectRoot: targetRoot,
 		}, start)
@@ -119,23 +122,55 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitDeny("Pre-edit guard denied request: missing tool_input (fail-closed).")
 	}
 
-	if isEdit {
-		var validTargets bool
-		targetPaths, validTargets = extractPreEditTargetPathsStrict(hookIn.ToolInput)
-		if !validTargets || len(targetPaths) == 0 {
-			return emitDeny("Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
-		}
-	} else {
-		cmdLine := extractShellCommandFromInput(hookIn.ToolInput)
-		if strings.TrimSpace(cmdLine) == "" {
-			return emitAllow()
-		}
-		targetPaths = extractShellWriteTargets(cmdLine)
-		if len(targetPaths) == 0 {
-			return emitAllow()
-		}
+	var denyReason string
+	var allowEarly bool
+	targetPaths, denyReason, allowEarly = resolvePreEditTargetPaths(hookIn.ToolInput, isEdit)
+	if denyReason != "" {
+		return emitDeny(denyReason)
+	}
+	if allowEarly {
+		return emitAllow()
 	}
 
+	baseDir, resolvedRoot = resolvePreEditBaseAndRoot(projectRoot, hookIn)
+	if resolvedRoot == "" {
+		return emitDeny("Pre-edit guard denied request: unable to resolve project root (fail-closed).")
+	}
+
+	sessionID = strings.TrimSpace(hookIn.SessionID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(hookIn.ConversationID)
+	}
+	if authErr := authcred.VerifyPresentedCredential(resolvedRoot); authErr != nil {
+		return emitDeny(fmt.Sprintf("Pre-edit guard denied request: %v (fail-closed).", authErr))
+	}
+	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, sessionID, hookIn.ToolInput, targetPaths); denied {
+		return emitDeny(reason)
+	}
+
+	return emitAllow()
+}
+
+func resolvePreEditTargetPaths(toolInput map[string]any, isEdit bool) (targetPaths []string, denyReason string, allowEarly bool) {
+	if isEdit {
+		pathsFound, validTargets := extractPreEditTargetPathsStrict(toolInput)
+		if !validTargets || len(pathsFound) == 0 {
+			return nil, "Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).", false
+		}
+		return pathsFound, "", false
+	}
+	cmdLine := extractShellCommandFromInput(toolInput)
+	if strings.TrimSpace(cmdLine) == "" {
+		return nil, "", true
+	}
+	pathsFound := extractShellWriteTargets(cmdLine)
+	if len(pathsFound) == 0 {
+		return nil, "", true
+	}
+	return pathsFound, "", false
+}
+
+func resolvePreEditBaseAndRoot(projectRoot string, hookIn claudeCodeHookInput) (baseDir, resolvedRoot string) {
 	baseDir = strings.TrimSpace(hookIn.Cwd)
 	if baseDir == "" && len(hookIn.WorkspaceRoots) > 0 {
 		baseDir = strings.TrimSpace(hookIn.WorkspaceRoots[0])
@@ -160,19 +195,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 	if resolvedRoot == "" {
 		resolvedRoot = paths.ResolveProjectRoot(".")
 	}
-	if resolvedRoot == "" {
-		return emitDeny("Pre-edit guard denied request: unable to resolve project root (fail-closed).")
-	}
-
-	sessionID = strings.TrimSpace(hookIn.SessionID)
-	if sessionID == "" {
-		sessionID = strings.TrimSpace(hookIn.ConversationID)
-	}
-	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, sessionID, hookIn.ToolInput, targetPaths); denied {
-		return emitDeny(reason)
-	}
-
-	return emitAllow()
+	return baseDir, resolvedRoot
 }
 
 // evaluateProtectedWriteTargets checks candidate targetPaths against .zqk/process/ and
@@ -212,7 +235,7 @@ func evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID string, 
 		if relPath == "" {
 			continue
 		}
-		if matched, _ := guard.MatchProtectedPath(relPath, protectedPatterns); matched {
+		if matched, matchedPattern := guard.MatchProtectedPath(relPath, protectedPatterns); matched && matchedPattern != "" {
 			if _, authErr := guard.AuthorizeProtectedWrite(resolvedRoot, relPath, accountID, sessionID, time.Now().UTC()); authErr != nil {
 				return true, authErr.Error()
 			}
@@ -227,8 +250,8 @@ func resolveHookAccountID(projectRoot string, toolInput map[string]any) string {
 		return acct
 	}
 	if toolInput != nil {
-		if acct, ok := toolInput["account_id"].(string); ok && strings.TrimSpace(acct) != "" {
-			return strings.TrimSpace(acct)
+		if acct := strings.TrimSpace(objects.GetString(toolInput, "account_id")); acct != "" {
+			return acct
 		}
 	}
 	return pkgctx.GuestAccountID
@@ -267,7 +290,7 @@ func computeProjectRelPath(canonicalRoot, canonicalTarget string) string {
 
 func extractShellCommandFromInput(toolInput map[string]any) string {
 	for _, key := range []string{"command", "command_line", "CommandLine", "cmd"} {
-		if s, ok := toolInput[key].(string); ok && strings.TrimSpace(s) != "" {
+		if s := objects.GetString(toolInput, key); strings.TrimSpace(s) != "" {
 			return s
 		}
 	}
@@ -452,16 +475,6 @@ func canonicalizeHookPath(p string) string {
 			return filepath.Clean(filepath.Join(parts...))
 		}
 	}
-}
-
-func emitClaudeCodePreEditDeny(out io.Writer) error {
-	exe := brand.ExecutableName()
-	return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf(
-		"Direct edits under %s/ are prohibited; use '%s object update' or '%s new <kind>' instead.",
-		paths.ProcessDir,
-		exe,
-		exe,
-	))
 }
 
 func emitClaudeCodePreEditDenyWithReason(out io.Writer, reason string) error {

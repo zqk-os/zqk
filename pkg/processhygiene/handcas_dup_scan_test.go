@@ -54,145 +54,137 @@ func TestHandCASDupScan_StaticFloorInvariants(t *testing.T) {
 
 // Operational Dynamic Proofs: Verify hand-CAS detection across owner_ref and id,
 // ScanAllObjects pipeline integration, and sortFindings multi-key ordering.
-func TestHandCASDupScan_OperationalDynamicProofs(t *testing.T) {
-	t.Run("placeholder owner_ref prefixes detected", func(t *testing.T) {
-		objs := []map[string]any{
-			{
-				objects.FieldKeyID:       "BLI-TEST-1",
-				objects.FieldKeyKind:     "backlog_item",
-				objects.FieldKeyOwnerRef: "ACC-901-placeholder-agent",
-			},
-			{
-				objects.FieldKeyID:       "BLI-TEST-2",
-				objects.FieldKeyKind:     "backlog_item",
-				objects.FieldKeyOwnerRef: "FAKE-OWNER-worker-1",
-			},
-			{
-				objects.FieldKeyID:       "BLI-TEST-3",
-				objects.FieldKeyKind:     "backlog_item",
-				objects.FieldKeyOwnerRef: "ACC-VALID-OPERATOR",
-			},
-		}
+func TestHandCASDupScan_PlaceholderOwnerRefPrefixes(t *testing.T) {
+	objs := []map[string]any{
+		{
+			objects.FieldKeyID:       "BLI-TEST-1",
+			objects.FieldKeyKind:     "backlog_item",
+			objects.FieldKeyOwnerRef: "ACC-901-placeholder-agent",
+		},
+		{
+			objects.FieldKeyID:       "BLI-TEST-2",
+			objects.FieldKeyKind:     "backlog_item",
+			objects.FieldKeyOwnerRef: "FAKE-OWNER-worker-1",
+		},
+		{
+			objects.FieldKeyID:       "BLI-TEST-3",
+			objects.FieldKeyKind:     "backlog_item",
+			objects.FieldKeyOwnerRef: "ACC-VALID-OPERATOR",
+		},
+	}
 
-		findings := ScanObjectsForHandCASMate(objs)
-		if len(findings) != 2 {
-			t.Fatalf("expected 2 findings for placeholder owner_refs, got %d: %+v", len(findings), findings)
-		}
+	findings := ScanObjectsForHandCASMate(objs)
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 findings for placeholder owner_refs, got %d: %+v", len(findings), findings)
+	}
 
-		f1 := findings[0]
-		if f1.RuleID != RuleIDHandCASMaterialize || f1.ID != "BLI-TEST-1" || f1.Field != objects.FieldKeyOwnerRef {
-			t.Fatalf("unexpected finding 1: %+v", f1)
-		}
-		if f1.Value != "ACC-901-placeholder-agent" {
-			t.Fatalf("unexpected finding value: %q", f1.Value)
-		}
+	f1 := findings[0]
+	if f1.RuleID != RuleIDHandCASMaterialize || f1.ID != "BLI-TEST-1" || f1.Field != objects.FieldKeyOwnerRef {
+		t.Fatalf("unexpected finding 1: %+v", f1)
+	}
+	if f1.Value != "ACC-901-placeholder-agent" {
+		t.Fatalf("unexpected finding value: %q", f1.Value)
+	}
 
-		f2 := findings[1]
-		if f2.RuleID != RuleIDHandCASMaterialize || f2.ID != "BLI-TEST-2" || f2.Field != objects.FieldKeyOwnerRef {
-			t.Fatalf("unexpected finding 2: %+v", f2)
-		}
-		if f2.Value != "FAKE-OWNER-worker-1" {
-			t.Fatalf("unexpected finding value: %q", f2.Value)
-		}
-	})
+	f2 := findings[1]
+	if f2.RuleID != RuleIDHandCASMaterialize || f2.ID != "BLI-TEST-2" || f2.Field != objects.FieldKeyOwnerRef {
+		t.Fatalf("unexpected finding 2: %+v", f2)
+	}
+	if f2.Value != "FAKE-OWNER-worker-1" {
+		t.Fatalf("unexpected finding value: %q", f2.Value)
+	}
+}
 
-	t.Run("placeholder account ID shapes detected", func(t *testing.T) {
-		objs := []map[string]any{
-			{
-				objects.FieldKeyID:   "ACC-901",
-				objects.FieldKeyKind: "account",
-			},
-			{
-				objects.FieldKeyID:   "ACC-901/sub-service",
-				objects.FieldKeyKind: "account",
-			},
-		}
+func TestHandCASDupScan_PlaceholderAccountIDShapes(t *testing.T) {
+	objs := []map[string]any{
+		{
+			objects.FieldKeyID:   "ACC-901",
+			objects.FieldKeyKind: "account",
+		},
+		{
+			objects.FieldKeyID:   "ACC-901/sub-service",
+			objects.FieldKeyKind: "account",
+		},
+	}
 
-		// Test exact match
-		findingsExact := ScanObjectsForHandCASMate([]map[string]any{objs[0]})
-		if len(findingsExact) != 1 {
-			t.Fatalf("expected 1 finding for exact ACC-901, got %d", len(findingsExact))
-		}
-		if findingsExact[0].Field != objects.FieldKeyID || findingsExact[0].ID != "ACC-901" {
-			t.Fatalf("unexpected finding: %+v", findingsExact[0])
-		}
+	findingsExact := ScanObjectsForHandCASMate([]map[string]any{objs[0]})
+	if len(findingsExact) != 1 {
+		t.Fatalf("expected 1 finding for exact ACC-901, got %d", len(findingsExact))
+	}
+	if findingsExact[0].Field != objects.FieldKeyID || findingsExact[0].ID != "ACC-901" {
+		t.Fatalf("unexpected finding: %+v", findingsExact[0])
+	}
 
-		// Test prefix match with slash
-		findingsPrefix := ScanObjectsForHandCASMate([]map[string]any{objs[1]})
-		if len(findingsPrefix) != 1 {
-			t.Fatalf("expected 1 finding for ACC-901/sub-service, got %d", len(findingsPrefix))
-		}
-		if findingsPrefix[0].Field != objects.FieldKeyID || findingsPrefix[0].ID != "ACC-901/sub-service" {
-			t.Fatalf("unexpected finding: %+v", findingsPrefix[0])
-		}
-	})
+	findingsPrefix := ScanObjectsForHandCASMate([]map[string]any{objs[1]})
+	if len(findingsPrefix) != 1 {
+		t.Fatalf("expected 1 finding for ACC-901/sub-service, got %d", len(findingsPrefix))
+	}
+	if findingsPrefix[0].Field != objects.FieldKeyID || findingsPrefix[0].ID != "ACC-901/sub-service" {
+		t.Fatalf("unexpected finding: %+v", findingsPrefix[0])
+	}
+}
 
-	t.Run("sortFindings primary and secondary key ordering", func(t *testing.T) {
-		findings := []Finding{
-			{RuleID: "rule_z", ID: "BLI-10"},
-			{RuleID: "rule_a", ID: "BLI-99"},
-			{RuleID: "rule_a", ID: "BLI-01"},
-			{RuleID: "rule_m", ID: "BLI-50"},
-		}
+func TestHandCASDupScan_SortFindingsOrdering(t *testing.T) {
+	findings := []Finding{
+		{RuleID: "rule_z", ID: "BLI-10"},
+		{RuleID: "rule_a", ID: "BLI-99"},
+		{RuleID: "rule_a", ID: "BLI-01"},
+		{RuleID: "rule_m", ID: "BLI-50"},
+	}
 
-		sortFindings(findings)
+	sortFindings(findings)
 
-		expected := []struct {
-			ruleID string
-			id     string
-		}{
-			{"rule_a", "BLI-01"},
-			{"rule_a", "BLI-99"},
-			{"rule_m", "BLI-50"},
-			{"rule_z", "BLI-10"},
-		}
+	expected := []struct {
+		ruleID string
+		id     string
+	}{
+		{"rule_a", "BLI-01"},
+		{"rule_a", "BLI-99"},
+		{"rule_m", "BLI-50"},
+		{"rule_z", "BLI-10"},
+	}
 
-		for i, exp := range expected {
-			if findings[i].RuleID != exp.ruleID || findings[i].ID != exp.id {
-				t.Fatalf("at index %d: expected {%s, %s}, got {%s, %s}",
-					i, exp.ruleID, exp.id, findings[i].RuleID, findings[i].ID)
-			}
+	for i, exp := range expected {
+		if findings[i].RuleID != exp.ruleID || findings[i].ID != exp.id {
+			t.Fatalf("at index %d: expected {%s, %s}, got {%s, %s}",
+				i, exp.ruleID, exp.id, findings[i].RuleID, findings[i].ID)
 		}
-	})
+	}
+}
 
-	t.Run("ScanAllObjects combines duplicate ID and hand-CAS mate checks with sorting", func(t *testing.T) {
-		objs := []map[string]any{
-			// Duplicate ID
-			{
-				objects.FieldKeyID:   "BLI-DUP-1",
-				objects.FieldKeyKind: "backlog_item",
-			},
-			{
-				objects.FieldKeyID:   "BLI-DUP-1",
-				objects.FieldKeyKind: "requirement",
-			},
-			// Hand-CAS owner ref
-			{
-				objects.FieldKeyID:       "BLI-HANDCAS-1",
-				objects.FieldKeyKind:     "backlog_item",
-				objects.FieldKeyOwnerRef: "FAKE-OWNER-99",
-			},
-			// Normal clean object
-			{
-				objects.FieldKeyID:       "BLI-CLEAN-1",
-				objects.FieldKeyKind:     "backlog_item",
-				objects.FieldKeyOwnerRef: "ACC-VALID-99",
-			},
-		}
+func TestHandCASDupScan_ScanAllObjectsCombined(t *testing.T) {
+	objs := []map[string]any{
+		{
+			objects.FieldKeyID:   "BLI-DUP-1",
+			objects.FieldKeyKind: "backlog_item",
+		},
+		{
+			objects.FieldKeyID:   "BLI-DUP-1",
+			objects.FieldKeyKind: "requirement",
+		},
+		{
+			objects.FieldKeyID:       "BLI-HANDCAS-1",
+			objects.FieldKeyKind:     "backlog_item",
+			objects.FieldKeyOwnerRef: "FAKE-OWNER-99",
+		},
+		{
+			objects.FieldKeyID:       "BLI-CLEAN-1",
+			objects.FieldKeyKind:     "backlog_item",
+			objects.FieldKeyOwnerRef: "ACC-VALID-99",
+		},
+	}
 
-		findings := ScanAllObjects(objs)
-		if len(findings) != 2 {
-			t.Fatalf("expected 2 combined findings, got %d: %+v", len(findings), findings)
-		}
+	findings := ScanAllObjects(objs)
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 combined findings, got %d: %+v", len(findings), findings)
+	}
 
-		// Deterministic sort: duplicate_id_orphan comes before hand_cas_materialize
-		if findings[0].RuleID != RuleIDDuplicateIDOrphan || findings[0].ID != "BLI-DUP-1" {
-			t.Fatalf("expected first finding duplicate_id_orphan, got: %+v", findings[0])
-		}
-		if findings[1].RuleID != RuleIDHandCASMaterialize || findings[1].ID != "BLI-HANDCAS-1" {
-			t.Fatalf("expected second finding hand_cas_materialize, got: %+v", findings[1])
-		}
-	})
+	if findings[0].RuleID != RuleIDDuplicateIDOrphan || findings[0].ID != "BLI-DUP-1" {
+		t.Fatalf("expected first finding duplicate_id_orphan, got: %+v", findings[0])
+	}
+	if findings[1].RuleID != RuleIDHandCASMaterialize || findings[1].ID != "BLI-HANDCAS-1" {
+		t.Fatalf("expected second finding hand_cas_materialize, got: %+v", findings[1])
+	}
 }
 
 // Negative Adversarial Boundaries: Verify suppression of invalid objects,

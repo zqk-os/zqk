@@ -91,87 +91,109 @@ func FindSamplerConfigFile(projectRoot string) (string, error) {
 }
 
 // ApplySamplerConfig applies sampler configuration to a registry
-func ApplySamplerConfig(registry *SamplerRegistry, configFile *SamplerConfigFile, projectRoot string) error {
-	// Parse default flush interval
+func ApplySamplerConfig(registry *SamplerRegistry, configFile *SamplerConfigFile, _ string) error {
 	defaultFlushInterval, err := time.ParseDuration(configFile.Defaults.FlushInterval)
 	if err != nil {
 		return errfmt.Newf("invalid default flush_interval").Wrap(err)
 	}
 
-	// Create metrics namespace profile loader
 	profileLoader := NewProfileLoader("")
 
-	// Load profiles from profile_refs (metrics namespace profiles)
-	if len(configFile.ProfileRefs) > 0 {
-		for _, profileName := range configFile.ProfileRefs {
-			samplerProfile, err := profileLoader.LoadProfile(profileName)
-			if err != nil {
-				return errfmt.Errorf("failed to load metrics profile %s: %w", profileName, err)
-			}
+	if err := applyProfileRefs(registry, profileLoader, configFile, defaultFlushInterval); err != nil {
+		return err
+	}
+	if err := applyInlineProfiles(registry, profileLoader, configFile, defaultFlushInterval); err != nil {
+		return err
+	}
+	return applyLegacySamplerConfigs(registry, configFile, defaultFlushInterval)
+}
 
-			// Apply the profile
-			if err := applySamplerProfile(registry, samplerProfile, configFile, defaultFlushInterval); err != nil {
-				return errfmt.Errorf("failed to apply profile %s: %w", profileName, err)
+func applyProfileRefs(registry *SamplerRegistry, profileLoader *ProfileLoader, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) error {
+	for _, profileName := range configFile.ProfileRefs {
+		samplerProfile, err := profileLoader.LoadProfile(profileName)
+		if err != nil {
+			return errfmt.Errorf("failed to load metrics profile %s: %w", profileName, err)
+		}
+		if err := applySamplerProfile(registry, samplerProfile, configFile, defaultFlushInterval); err != nil {
+			return errfmt.Errorf("failed to apply profile %s: %w", profileName, err)
+		}
+	}
+	return nil
+}
+
+func applyInlineProfiles(registry *SamplerRegistry, profileLoader *ProfileLoader, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) error {
+	for profileName, profileData := range configFile.Profiles {
+		if err := applyInlineProfileEntry(registry, profileLoader, configFile, defaultFlushInterval, profileName, profileData); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyInlineProfileEntry(
+	registry *SamplerRegistry,
+	profileLoader *ProfileLoader,
+	configFile *SamplerConfigFile,
+	defaultFlushInterval time.Duration,
+	profileName string,
+	profileData map[string]any,
+) error {
+	profileBytes, err := yaml.Marshal(profileData)
+	if err != nil {
+		return errfmt.Errorf("failed to marshal inline profile %s: %w", profileName, err)
+	}
+
+	var samplerProfile SamplerProfile
+	if err := yaml.Unmarshal(profileBytes, &samplerProfile); err != nil {
+		return errfmt.Errorf("failed to parse inline profile %s: %w", profileName, err)
+	}
+
+	if err := normalizeInlineProfileNamespace(profileName, &samplerProfile); err != nil {
+		return err
+	}
+
+	samplerProfile.ResolvedSpec = make(map[string]any, len(samplerProfile.Spec))
+	for k, v := range samplerProfile.Spec {
+		samplerProfile.ResolvedSpec[k] = v
+	}
+
+	if samplerProfile.Extends != emptyValue {
+		parentProfile, err := profileLoader.LoadProfile(samplerProfile.Extends)
+		if err != nil {
+			return errfmt.Errorf("failed to load parent profile %s for inline profile %s: %w", samplerProfile.Extends, profileName, err)
+		}
+		for k, v := range parentProfile.ResolvedSpec {
+			if _, exists := samplerProfile.ResolvedSpec[k]; !exists {
+				samplerProfile.ResolvedSpec[k] = v
 			}
 		}
 	}
 
-	// Apply inline profiles (if any) - these are parsed as metrics profiles
-	if configFile.Profiles != nil {
-		for profileName, profileData := range configFile.Profiles {
-			// Parse inline profile as metrics sampler profile
-			profileBytes, err := yaml.Marshal(profileData)
-			if err != nil {
-				return errfmt.Errorf("failed to marshal inline profile %s: %w", profileName, err)
-			}
-
-			var samplerProfile SamplerProfile
-			if err := yaml.Unmarshal(profileBytes, &samplerProfile); err != nil {
-				return errfmt.Errorf("failed to parse inline profile %s: %w", profileName, err)
-			}
-
-			// Validate namespace_id (white-label aware)
-			expectedNamespaceID := paths.MetricsNamespaceID
-			if samplerProfile.NamespaceID == emptyValue {
-				samplerProfile.NamespaceID = expectedNamespaceID
-			}
-			if samplerProfile.NamespaceID != expectedNamespaceID {
-				// Accept legacy prefixes as long as the suffix matches, then normalize.
-				if strings.HasSuffix(samplerProfile.NamespaceID, ":kernel:metrics") {
-					samplerProfile.NamespaceID = expectedNamespaceID
-				} else {
-					return errfmt.Errorf("inline profile %s has invalid namespace_id: %s (expected %s)",
-						profileName, samplerProfile.NamespaceID, expectedNamespaceID)
-				}
-			}
-
-			// Resolve inheritance if needed
-			if samplerProfile.Extends != emptyValue {
-				parentProfile, err := profileLoader.LoadProfile(samplerProfile.Extends)
-				if err != nil {
-					return errfmt.Errorf("failed to load parent profile %s for inline profile %s: %w", samplerProfile.Extends, profileName, err)
-				}
-				// Merge parent's resolved spec
-				for k, v := range parentProfile.ResolvedSpec {
-					if _, exists := samplerProfile.ResolvedSpec[k]; !exists {
-						samplerProfile.ResolvedSpec[k] = v
-					}
-				}
-			} else {
-				// Initialize resolved spec
-				samplerProfile.ResolvedSpec = samplerProfile.Spec
-			}
-
-			// Apply the profile
-			if err := applySamplerProfile(registry, &samplerProfile, configFile, defaultFlushInterval); err != nil {
-				return errfmt.Errorf("failed to apply inline profile %s: %w", profileName, err)
-			}
-		}
+	if err := applySamplerProfile(registry, &samplerProfile, configFile, defaultFlushInterval); err != nil {
+		return errfmt.Errorf("failed to apply inline profile %s: %w", profileName, err)
 	}
+	return nil
+}
 
-	// Apply legacy direct sampler configurations (for backward compatibility)
+func normalizeInlineProfileNamespace(profileName string, samplerProfile *SamplerProfile) error {
+	expectedNamespaceID := paths.MetricsNamespaceID
+	if samplerProfile.NamespaceID == emptyValue {
+		samplerProfile.NamespaceID = expectedNamespaceID
+	}
+	if samplerProfile.NamespaceID == expectedNamespaceID {
+		return nil
+	}
+	// Accept legacy prefixes as long as the suffix matches, then normalize.
+	if strings.HasSuffix(samplerProfile.NamespaceID, ":kernel:metrics") {
+		samplerProfile.NamespaceID = expectedNamespaceID
+		return nil
+	}
+	return errfmt.Errorf("inline profile %s has invalid namespace_id: %s (expected %s)",
+		profileName, samplerProfile.NamespaceID, expectedNamespaceID)
+}
+
+func applyLegacySamplerConfigs(registry *SamplerRegistry, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) error {
 	for _, samplerConfig := range configFile.Samplers {
-		// Parse flush interval
 		flushInterval := defaultFlushInterval
 		if samplerConfig.FlushInterval != emptyValue {
 			parsed, err := time.ParseDuration(samplerConfig.FlushInterval)
@@ -181,7 +203,6 @@ func ApplySamplerConfig(registry *SamplerRegistry, configFile *SamplerConfigFile
 			flushInterval = parsed
 		}
 
-		// Use defaults if not specified
 		batchSize := samplerConfig.BatchSize
 		if batchSize == 0 {
 			batchSize = configFile.Defaults.BatchSize
@@ -196,24 +217,15 @@ func ApplySamplerConfig(registry *SamplerRegistry, configFile *SamplerConfigFile
 		if !configFile.Defaults.Enabled {
 			enabled = false // Global disable overrides
 		}
+		if !isObjectKindAllowedByOptLists(configFile, samplerConfig.ObjectKind) {
+			enabled = false
+		}
 
 		groupByObjectID := samplerConfig.GroupByObjectID
-		// If not explicitly set, use default
 		if !samplerConfig.GroupByObjectID && !configFile.Defaults.GroupByObjectID {
 			groupByObjectID = configFile.Defaults.GroupByObjectID
 		}
 
-		// Check opt-out list
-		if contains(configFile.OptOut, samplerConfig.ObjectKind) {
-			enabled = false
-		}
-
-		// Check opt-in list (if not empty, only listed kinds are enabled)
-		if len(configFile.OptIn) > 0 && !contains(configFile.OptIn, samplerConfig.ObjectKind) {
-			enabled = false
-		}
-
-		// Create sampler config
 		samplerCfg := &SamplerConfig{
 			Enabled:         enabled,
 			BatchSize:       batchSize,
@@ -225,31 +237,44 @@ func ApplySamplerConfig(registry *SamplerRegistry, configFile *SamplerConfigFile
 			FieldName:       samplerConfig.FieldName,
 		}
 
-		// Register sampler
 		if err := registry.RegisterSampler(samplerCfg); err != nil {
 			return errfmt.Errorf("failed to register sampler for %s: %w", samplerConfig.ObjectKind, err)
 		}
 	}
-
 	return nil
 }
 
-// applySamplerProfile applies a metrics sampler profile to the registry
-func applySamplerProfile(registry *SamplerRegistry, samplerProfile *SamplerProfile, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) error {
-	// Extract sampler-specific fields from resolved spec
-	spec := samplerProfile.ResolvedSpec
+func isObjectKindAllowedByOptLists(configFile *SamplerConfigFile, objectKind string) bool {
+	if contains(configFile.OptOut, objectKind) {
+		return false
+	}
+	if len(configFile.OptIn) > 0 && !contains(configFile.OptIn, objectKind) {
+		return false
+	}
+	return true
+}
 
-	// Parse flush interval
+type parsedSamplerProfile struct {
+	flushInterval   time.Duration
+	batchSize       int
+	maxBatchSize    int
+	enabled         bool
+	groupByObjectID bool
+	metricType      string
+	appliesTo       []string
+	isDefault       bool
+}
+
+func parseSamplerProfile(spec map[string]any, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) (*parsedSamplerProfile, error) {
 	flushInterval := defaultFlushInterval
-	if flushIntervalStr, ok := spec[objects.FieldKeyFlushInterval].(string); ok && flushIntervalStr != emptyValue {
+	if flushIntervalStr := objects.GetString(spec, objects.FieldKeyFlushInterval); flushIntervalStr != emptyValue {
 		parsed, err := time.ParseDuration(flushIntervalStr)
 		if err != nil {
-			return errfmt.Newf("invalid flush_interval").Wrap(err)
+			return nil, errfmt.Newf("invalid flush_interval").Wrap(err)
 		}
 		flushInterval = parsed
 	}
 
-	// Extract other fields
 	batchSize := configFile.Defaults.BatchSize
 	if bs, ok := spec[objects.FieldKeyBatchSize].(int); ok && bs > 0 {
 		batchSize = bs
@@ -271,11 +296,10 @@ func applySamplerProfile(registry *SamplerRegistry, samplerProfile *SamplerProfi
 	}
 
 	metricType := MetricTypeSystem
-	if mt, ok := spec[objects.FieldKeyMetricType].(string); ok && mt != emptyValue {
+	if mt := objects.GetString(spec, objects.FieldKeyMetricType); mt != emptyValue {
 		metricType = mt
 	}
 
-	// Get applies_to list
 	var appliesTo []string
 	if at, ok := spec[objects.FieldKeyAppliesTo].([]any); ok {
 		for _, item := range at {
@@ -285,51 +309,54 @@ func applySamplerProfile(registry *SamplerRegistry, samplerProfile *SamplerProfi
 		}
 	}
 
-	// Check if this is the default profile
 	isDefault := false
 	if id, ok := spec[objects.FieldKeyIsDefault].(bool); ok {
 		isDefault = id
 	}
 
-	// Apply profile to specified object kinds
-	if len(appliesTo) == 0 && !isDefault {
-		// Profile doesn't specify applies_to and isn't default - skip
+	return &parsedSamplerProfile{
+		flushInterval:   flushInterval,
+		batchSize:       batchSize,
+		maxBatchSize:    maxBatchSize,
+		enabled:         enabled,
+		groupByObjectID: groupByObjectID,
+		metricType:      metricType,
+		appliesTo:       appliesTo,
+		isDefault:       isDefault,
+	}, nil
+}
+
+// applySamplerProfile applies a metrics sampler profile to the registry
+func applySamplerProfile(registry *SamplerRegistry, samplerProfile *SamplerProfile, configFile *SamplerConfigFile, defaultFlushInterval time.Duration) error {
+	parsed, err := parseSamplerProfile(samplerProfile.ResolvedSpec, configFile, defaultFlushInterval)
+	if err != nil {
+		return err
+	}
+
+	if len(parsed.appliesTo) == 0 && !parsed.isDefault {
+		return nil
+	}
+	if parsed.isDefault {
+		// Default profile is stored/applied elsewhere when no specific profile matches.
 		return nil
 	}
 
-	// If default profile, we'll apply it when no specific profile matches
-	// For now, we'll register it for all metric-enabled objects (handled elsewhere)
-	if isDefault {
-		// Store default profile for later use
-		// This would be handled by a registry method like SetDefaultProfile
-		return nil
-	}
-
-	// Apply to each object kind
-	for _, objectKind := range appliesTo {
-		// Check opt-out list
-		if contains(configFile.OptOut, objectKind) {
+	for _, objectKind := range parsed.appliesTo {
+		if !isObjectKindAllowedByOptLists(configFile, objectKind) {
 			continue
 		}
 
-		// Check opt-in list (if not empty, only listed kinds are enabled)
-		if len(configFile.OptIn) > 0 && !contains(configFile.OptIn, objectKind) {
-			continue
-		}
-
-		// Create sampler config from profile
 		samplerCfg := &SamplerConfig{
-			Enabled:         enabled,
-			BatchSize:       batchSize,
-			MaxBatchSize:    maxBatchSize,
-			FlushInterval:   flushInterval,
-			GroupByObjectID: groupByObjectID,
-			MetricType:      metricType,
+			Enabled:         parsed.enabled,
+			BatchSize:       parsed.batchSize,
+			MaxBatchSize:    parsed.maxBatchSize,
+			FlushInterval:   parsed.flushInterval,
+			GroupByObjectID: parsed.groupByObjectID,
+			MetricType:      parsed.metricType,
 			ObjectKind:      objectKind,
-			FieldName:       "", // Profiles don't specify field names
+			FieldName:       "",
 		}
 
-		// Register sampler
 		if err := registry.RegisterSampler(samplerCfg); err != nil {
 			return errfmt.Errorf("failed to register sampler from profile %s for %s: %w", samplerProfile.Name, objectKind, err)
 		}

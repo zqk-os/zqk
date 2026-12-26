@@ -4,15 +4,15 @@
 package kind_synonym
 
 import (
-	shared_kind_synonymsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_kind_synonyms"
+	domain_infraenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 )
 
-type Status = shared_kind_synonymsenum.Status
+type Status = domain_infraenum.KindSynonymStatus
 
 const (
-	StatusActive     Status = shared_kind_synonymsenum.StatusActive
-	StatusArchived   Status = shared_kind_synonymsenum.StatusArchived
-	StatusConceptual Status = shared_kind_synonymsenum.StatusConceptual
-	StatusError      Status = shared_kind_synonymsenum.StatusError
-	StatusOriginated Status = shared_kind_synonymsenum.StatusOriginated
+	StatusActive     Status = domain_infraenum.KindSynonymStatusActive
+	StatusArchived   Status = domain_infraenum.KindSynonymStatusArchived
+	StatusConceptual Status = domain_infraenum.KindSynonymStatusConceptual
+	StatusError      Status = domain_infraenum.KindSynonymStatusError
+	StatusOriginated Status = domain_infraenum.KindSynonymStatusOriginated
 )

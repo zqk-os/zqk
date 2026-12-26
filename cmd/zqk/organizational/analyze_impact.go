@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -16,6 +17,8 @@ import (
 
 const emptyValue = ""
 
+var defaultOrgStorageAdapterProvider = storage.NewOrganizationalStorageAdapter
+
 // NewAnalyzeImpactCmd creates the analyze-impact command from the generated builder.
 func NewAnalyzeImpactCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewOrganizationalAnalyzeImpactCommandBuilder()
@@ -26,14 +29,18 @@ func NewAnalyzeImpactCmd() *cobra.Command {
 
 func runAnalyzeImpact(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		changeID, _ := cmd.Flags().GetString("change")
+		var flags clipkg.FlagBag
+		changeID := flags.String(cmd, "change")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		if changeID == emptyValue {
 			return errfmt.Errorf("--change is required")
 		}
 
 		secCtx := proc.SecurityContext()
 		domainLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		analyzer := orgdomain.NewImpactAnalyzer(storage.NewOrganizationalStorageAdapter(proc.Storage()), domainLogger, secCtx)
+		analyzer := orgdomain.NewImpactAnalyzer(defaultOrgStorageAdapterProvider(proc.Storage()), domainLogger, secCtx)
 
 		impactAnalysisID, err := analyzer.AnalyzeChange(proc.OperationContext(), changeID)
 		if err != nil {

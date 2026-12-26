@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 var (
@@ -44,9 +46,9 @@ func (t *ReconciliationTelemetry) mutate(fn func(*ReconciliationTelemetrySnapsho
 	if t == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	fn(&t.snap)
+	concurrency.DoLocked(&t.mu, func() {
+		fn(&t.snap)
+	})
 }
 
 // RecordForkDetected increments the detected forks counter.
@@ -228,9 +230,9 @@ func (s *InMemoryStateStore) readLocked(fn func()) {
 	if s == nil {
 		return
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	fn()
+	concurrency.DoRLocked(&s.mu, func() {
+		fn()
+	})
 }
 
 // StateHash returns the current committed state hash.

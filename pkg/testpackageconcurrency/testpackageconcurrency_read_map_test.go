@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,14 +75,20 @@ func TestCycle228_ReadLimitsMap_NilAndMissing(t *testing.T) {
 	}
 }
 
-func TestCycle228_ReadLimitsMap_ReadErrorAndCorruptedJSON(t *testing.T) {
-	t.Parallel()
-
+func setupTestBundlesDir(t *testing.T) (string, string) {
+	t.Helper()
 	tmp := t.TempDir()
 	bundlesDir := filepath.Join(tmp, paths.ProjectDataDir, paths.TestBundlesDir)
 	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
+	return tmp, bundlesDir
+}
+
+func TestCycle228_ReadLimitsMap_ReadErrorAndCorruptedJSON(t *testing.T) {
+	t.Parallel()
+
+	tmp, bundlesDir := setupTestBundlesDir(t)
 
 	// Case 1: Target limits file path is a directory (causing ReadFile to fail with read error)
 	dirAsFile := filepath.Join(bundlesDir, LimitsFileName)
@@ -119,11 +126,7 @@ func TestCycle228_ReadLimitsMap_ReadErrorAndCorruptedJSON(t *testing.T) {
 func TestCycle228_ReadLimitsMap_NilPackageMapAndFilterValidation(t *testing.T) {
 	t.Parallel()
 
-	tmp := t.TempDir()
-	bundlesDir := filepath.Join(tmp, paths.ProjectDataDir, paths.TestBundlesDir)
-	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
+	tmp, bundlesDir := setupTestBundlesDir(t)
 	filePath := filepath.Join(bundlesDir, LimitsFileName)
 
 	// Case 1: MaxConcurrentJobsByPackage is nil in JSON
@@ -445,7 +448,7 @@ func runStressWorker(ctx context.Context, sem *simulatedPackageSemaphore, readRo
 		}
 
 		ops.Add(1)
-		time.Sleep(1 * time.Millisecond)
+		runtime.Gosched()
 
 		if err := sem.release(); err != nil {
 			errCh <- fmt.Errorf("worker release: %w", err)
@@ -457,11 +460,7 @@ func runStressWorker(ctx context.Context, sem *simulatedPackageSemaphore, readRo
 func TestCycle228_HighContentionStress_GoroutineLabels(t *testing.T) {
 	t.Parallel()
 
-	tmp := t.TempDir()
-	bundlesDir := filepath.Join(tmp, paths.ProjectDataDir, paths.TestBundlesDir)
-	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
-		t.Fatalf("MkdirAll failed: %v", err)
-	}
+	tmp, bundlesDir := setupTestBundlesDir(t)
 	seed := limitsFile{
 		SchemaVersion: 1,
 		UpdatedAt:     "2026-10-25T12:00:00Z",

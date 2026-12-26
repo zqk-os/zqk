@@ -98,20 +98,47 @@ func extractObjectIDFromReference(refStr string) string {
 	return refStr
 }
 
-func shouldIndexInReverseReferenceIndex(objectID string, obj map[string]any) bool {
-	if objectID == emptyValue {
+func shouldIndexInReverseReferenceIndexForProject(projectRoot, objectID string, obj map[string]any) bool {
+	if objectID == emptyValue || isEphemeralReverseRefPrefix(objectID) {
 		return false
 	}
-	if strings.HasPrefix(objectID, "CHA-") || strings.HasPrefix(objectID, "AUD-") || strings.HasPrefix(objectID, "ATE-") {
-		return false
-	}
+	kind := emptyValue
 	if obj != nil {
-		kind := objects.GetString(obj, objects.FieldKeyKind)
-		if kind == objects.KindChangeJournalEntry || kind == objects.KindAuditEvent || kind == "agent_task_event" || objects.IsBypassKind(kind) {
-			return false
-		}
+		kind = objects.GetString(obj, objects.FieldKeyKind)
 	}
-	return true
+	if kind == emptyValue {
+		kind = InferKindFromID(objectID)
+	}
+	if kind == emptyValue {
+		return true
+	}
+	return !isExcludedReverseRefKind(projectRoot, kind)
+}
+
+func isEphemeralReverseRefPrefix(objectID string) bool {
+	return strings.HasPrefix(objectID, "CHA-") ||
+		strings.HasPrefix(objectID, "AUD-") ||
+		strings.HasPrefix(objectID, "ATE-") ||
+		strings.HasPrefix(objectID, "SHM-") ||
+		strings.HasPrefix(objectID, "BAS-")
+}
+
+func isExcludedReverseRefKind(projectRoot, kind string) bool {
+	switch kind {
+	case objects.KindChangeJournalEntry,
+		objects.KindAuditEvent,
+		"agent_task_event",
+		objects.KindSchedulerHealthMetric,
+		objects.KindBaseMetric:
+		return true
+	}
+	if objects.IsBypassKind(kind) {
+		return true
+	}
+	if projectRoot != emptyValue {
+		return StreamStorageEnabledForKindInProject(projectRoot, kind)
+	}
+	return StreamStorageEnabledForKind(kind)
 }
 
 func reverseReferenceIndicesForMutation(projectRoot string) ([]*ReverseReferenceIndex, bool) {
@@ -124,7 +151,7 @@ func reverseReferenceIndicesForMutation(projectRoot string) ([]*ReverseReference
 	if shouldUpdateGlobal {
 		indices = append(indices, GetGlobalReverseReferenceIndex())
 	}
-	shouldPersist := projectRoot == emptyValue || (boundRoot != emptyValue && isProjectRootEquivalent(boundRoot, projectRoot))
+	shouldPersist := projectRoot == emptyValue || !isTestProjectRootUnbound(projectRoot)
 	return indices, shouldPersist
 }
 
@@ -134,11 +161,10 @@ func updateReverseReferenceIndexOnCreate(objectID string, obj map[string]any) {
 }
 
 func updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID string, obj map[string]any) {
-	if !shouldIndexInReverseReferenceIndex(objectID, obj) || obj == nil {
+	if !shouldIndexInReverseReferenceIndexForProject(projectRoot, objectID, obj) || obj == nil {
 		return
 	}
-	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
-	refIDs := extractReferenceIDsFromObject(obj)
+	indices, shouldPersist, refIDs := prepareReverseReferenceIndexMutation(projectRoot, obj)
 	for _, index := range indices {
 		for _, refID := range refIDs {
 			if refID != emptyValue {
@@ -147,7 +173,29 @@ func updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID string,
 		}
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
+	}
+}
+
+// prepareReverseReferenceIndexMutation selects the indexes affected by a mutation,
+// ensures any persisted on-disk snapshot is loaded before mutating, and extracts the object's reference IDs.
+func prepareReverseReferenceIndexMutation(projectRoot string, obj map[string]any) ([]*ReverseReferenceIndex, bool, []string) {
+	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
+	return indices, shouldPersist, extractReferenceIDsFromObject(obj)
+}
+
+func loadReverseReferenceIndicesBeforeMutation(indices []*ReverseReferenceIndex, projectRoot string) {
+	loadRoot := resolveReverseReferenceProjectRoot(projectRoot)
+	for _, index := range indices {
+		if index == nil {
+			continue
+		}
+		if loadRoot != emptyValue {
+			reloadReverseReferenceIndexIfDiskChanged(index, loadRoot)
+		} else {
+			index.loadDeferredReverseReferenceIndex()
+		}
 	}
 }
 
@@ -157,10 +205,11 @@ func updateReverseReferenceIndexOnUpdate(objectID string, oldObj, newObj map[str
 }
 
 func updateReverseReferenceIndexOnUpdateForProject(projectRoot, objectID string, oldObj, newObj map[string]any) {
-	if !shouldIndexInReverseReferenceIndex(objectID, newObj) {
+	if !shouldIndexInReverseReferenceIndexForProject(projectRoot, objectID, newObj) {
 		return
 	}
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
 	var oldRefIDs []string
 	if oldObj != nil {
 		oldRefIDs = extractReferenceIDsFromObject(oldObj)
@@ -173,7 +222,7 @@ func updateReverseReferenceIndexOnUpdateForProject(projectRoot, objectID string,
 		index.UpdateReferences(objectID, oldRefIDs, newRefIDs)
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }
 
@@ -187,28 +236,23 @@ func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string)
 		return
 	}
 	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
+	loadReverseReferenceIndicesBeforeMutation(indices, projectRoot)
 	for _, index := range indices {
 		index.RemoveObject(objectID)
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
-}
-
-// updateReverseReferenceIndexOnIDChange updates the reverse reference index when an object's ID changes
-func updateReverseReferenceIndexOnIDChange(oldID, newID string, obj map[string]any) {
-	updateReverseReferenceIndexOnIDChangeForProject(emptyValue, oldID, newID, obj)
 }
 
 func updateReverseReferenceIndexOnIDChangeForProject(projectRoot, oldID, newID string, obj map[string]any) {
 	if oldID == emptyValue || newID == emptyValue || oldID == newID {
 		return
 	}
-	if !shouldIndexInReverseReferenceIndex(newID, obj) {
+	if !shouldIndexInReverseReferenceIndexForProject(projectRoot, newID, obj) {
 		return
 	}
-	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
-	refIDs := extractReferenceIDsFromObject(obj)
+	indices, shouldPersist, refIDs := prepareReverseReferenceIndexMutation(projectRoot, obj)
 	for _, index := range indices {
 		// Remove old ID from all dependent lists
 		index.RemoveObject(oldID)
@@ -220,6 +264,6 @@ func updateReverseReferenceIndexOnIDChangeForProject(projectRoot, oldID, newID s
 		}
 	}
 	if shouldPersist {
-		afterReverseReferenceIndexMutation()
+		afterReverseReferenceIndexMutationForProject(projectRoot)
 	}
 }

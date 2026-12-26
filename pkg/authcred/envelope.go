@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const (
@@ -238,7 +239,7 @@ func InspectCredentialEnvelopeUnverified(raw string) (CredentialEnvelope, error)
 	if err != nil {
 		return CredentialEnvelope{}, err
 	}
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	payloadBytes, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
 		return CredentialEnvelope{}, errfmt.Errorf("invalid payload encoding")
 	}
@@ -264,13 +265,23 @@ func RecoveryHintForCredentialError(err error) string {
 	case errors.Is(err, ErrProjectIdentityMismatch):
 		return fmt.Sprintf("if you intentionally cloned or relocated this repository and are authorized for this workspace, run '%s' to inspect and '%s' to rebind credentials", dryRunCmd, confirmCmd)
 	case errors.Is(err, ErrSigningKeyUnavailable):
-		return fmt.Sprintf("if the out-of-tree signing key was lost or this is a fresh machine, run '%s' to inspect and '%s' to rebind (or '%s' for keystore disaster recovery)", dryRunCmd, confirmCmd, reissueCmd)
+		return fmt.Sprintf("%s; if the out-of-tree signing key was lost, run '%s' to inspect and '%s' to rebind, or '%s' for keystore disaster recovery. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, reissueCmd, rebindInvalidatesOtherHoldersHint)
 	case errors.Is(err, ErrCredentialSignatureInvalid):
-		return fmt.Sprintf("if this repository was cloned from another host or the keystore was rotated, run '%s' to inspect and '%s' to rebind credentials", dryRunCmd, confirmCmd)
+		return fmt.Sprintf("%s; if this repository was cloned from another host or the keystore was rotated, run '%s' to inspect and '%s' to rebind credentials. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, rebindInvalidatesOtherHoldersHint)
 	default:
 		return ""
 	}
 }
+
+// secondHostSeatCredentialHint points a host that cannot verify the shared project
+// credentials at the per-seat API key path, which does not use the signing key.
+var secondHostSeatCredentialHint = "if this is a second host or container that shares this project directory, authenticate with a per-seat API key instead: on the host that owns the kernel, issue one for a non-admin seat account with '" +
+	paths.CLIUsage("keystore", "issue", "--account-id", "ACC-AGENT-<SEAT>", "--title", "<title>", "--no-seating-file") + "', give this host only that key, and set " + zqkenv.APIKey().Name() + " to it here " +
+	"(see docs/guides/AUTHENTICATION_CREDENTIAL_AND_SEAT_SECURITY_GUIDE.md, section 'Second host or container access with a per-seat credential')"
+
+// rebindInvalidatesOtherHoldersHint states how rebinding affects other holders of the shared credentials.
+var rebindInvalidatesOtherHoldersHint = "Rebinding rewrites the shared .zqk/credentials and signs it with this host's signing key, so any other host that verifies it with a different signing key, including the host that owns the kernel, can no longer verify it. " +
+	"'" + paths.CLIUsage("auth", "rebind", "--reissue-keystore", "--confirm") + "' also replaces the workstation signing key ~/.zqk/keystore/cred_signing.key, which invalidates signed credentials of other repositories on this workstation that used the previous key"
 
 // SignCredentialEnvelope signs accountID (bound to the stable project ID when projectRoot is non-empty)
 // using the out-of-tree HMAC-SHA256 signing key.
@@ -349,7 +360,7 @@ func VerifyCredentialEnvelope(raw, projectRoot string) (CredentialEnvelope, erro
 	if err != nil {
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w: %v", ErrSigningKeyUnavailable, err)
 	}
-	gotSig, err := base64.RawURLEncoding.DecodeString(sigB64)
+	gotSig, err := base64.RawURLEncoding.Strict().DecodeString(sigB64)
 	if err != nil {
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w (invalid signature encoding)", ErrCredentialSignatureInvalid)
 	}
@@ -358,7 +369,7 @@ func VerifyCredentialEnvelope(raw, projectRoot string) (CredentialEnvelope, erro
 		return CredentialEnvelope{}, fmt.Errorf("credential verification failed: %w (possible tampering or foreign host keystore)", ErrCredentialSignatureInvalid)
 	}
 
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	payloadBytes, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
 		return CredentialEnvelope{}, errfmt.Errorf("credential verification failed: invalid payload encoding")
 	}

@@ -127,75 +127,103 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 		return nil, errfmt.Newf("failed to list agent skills from kernel").Wrap(err)
 	}
 
+	wantIDs := collectPersonaWantSkillIDs(ctx, sp, secCtx, opt.PersonaID)
+	query := strings.ToLower(strings.TrimSpace(opt.TaskDescription + " " + opt.ExtraQuery))
+	linkedSkills, bootSkills, matchedSkills, linkedIDs, bootASKs, err := classifyRelevantSkills(result.Objects, opt.ProjectRoot, wantIDs, query)
+	if err != nil {
+		return nil, err
+	}
+
+	// Persona-linked skills ALWAYS appear first, followed by boot and task-matched skills (#2757).
+	var relevant []map[string]any
+	relevant = append(relevant, linkedSkills...)
+	relevant = append(relevant, bootSkills...)
+	relevant = append(relevant, matchedSkills...)
+
+	persistBootASKRefsToPersona(ctx, sp, secCtx, opt.PersonaID, bootASKs)
+
+	return &SkillEnforcement{
+		RelevantSkills: relevant,
+		LinkedSkillIDs: linkedIDs,
+	}, nil
+}
+
+func collectPersonaWantSkillIDs(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string) map[string]struct{} {
 	wantIDs := map[string]struct{}{}
-	if pid := strings.TrimSpace(opt.PersonaID); pid != "" && strings.HasPrefix(strings.ToUpper(pid), "PER-") {
-		persona, err := sp.Read(ctx, secCtx, pid)
-		if err == nil && persona != nil {
-			for _, id := range relatedASKRefs(persona) {
-				wantIDs[id] = struct{}{}
-			}
+	pid := strings.TrimSpace(personaID)
+	if pid == "" || !strings.HasPrefix(strings.ToUpper(pid), "PER-") {
+		return wantIDs
+	}
+	persona, err := sp.Read(ctx, secCtx, pid)
+	if err != nil || persona == nil {
+		return wantIDs
+	}
+	for _, id := range relatedASKRefs(persona) {
+		wantIDs[id] = struct{}{}
+	}
+	return wantIDs
+}
+
+func verifySkillForPrompt(skillObj map[string]any, projectRoot string, seen map[string]struct{}) (bool, error) {
+	id, _ := skillObj[objects.FieldKeyID].(string)
+	if id == "" {
+		return false, nil
+	}
+	if _, ok := seen[id]; ok {
+		return false, nil
+	}
+	st, _ := skillObj[objects.FieldKeyStatus].(string)
+	st = strings.ToLower(strings.TrimSpace(st))
+	if st == "archived" || st == "error" {
+		return false, nil
+	}
+
+	path, _ := skillObj[objects.FieldKeyFilePath].(string)
+	if path != "" {
+		skillMdPath, err := resolveSkillMarkdownPathSafe(projectRoot, path)
+		if err != nil {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			logger.Error("Skill path failed containment check", err, logging.String("skill", id), logging.String("path", path))
+			return false, fmt.Errorf("skill %s failed seal verification: %w", id, err)
+		}
+		content, err := fileutil.ReadFile(skillMdPath)
+		if err != nil {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			logger.Error("Failed to read skill file for verification", err, logging.String("skill", id), logging.String("path", skillMdPath))
+			// TRACK: fail-closed when file_path is set.
+			return false, fmt.Errorf("skill %s failed seal verification: cannot read %s: %w", id, skillMdPath, err)
+		}
+		verifyRes := skill.VerifySeal(string(content))
+		if !verifyRes.Valid {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			logger.Error("Skill seal verification failed", fmt.Errorf("%s", verifyRes.Error), logging.String("skill", id), logging.String("path", skillMdPath))
+			return false, fmt.Errorf("skill %s failed seal verification: %s", id, verifyRes.Error)
 		}
 	}
 
-	query := strings.ToLower(strings.TrimSpace(opt.TaskDescription + " " + opt.ExtraQuery))
-	var linkedSkills []map[string]any
-	var bootSkills []map[string]any
-	var matchedSkills []map[string]any
-	linkedIDs := map[string]bool{}
+	seen[id] = struct{}{}
+	return true, nil
+}
+
+func classifyRelevantSkills(
+	skillObjs []map[string]any,
+	projectRoot string,
+	wantIDs map[string]struct{},
+	query string,
+) (linkedSkills, bootSkills, matchedSkills []map[string]any, linkedIDs map[string]bool, bootASKs []string, err error) {
+	linkedIDs = map[string]bool{}
 	seen := map[string]struct{}{}
 
-	verifyAndMark := func(skillObj map[string]any) (bool, error) {
-		id, _ := skillObj[objects.FieldKeyID].(string)
-		if id == "" {
-			return false, nil
-		}
-		if _, ok := seen[id]; ok {
-			return false, nil
-		}
-		st, _ := skillObj[objects.FieldKeyStatus].(string)
-		st = strings.ToLower(strings.TrimSpace(st))
-		if st == "archived" || st == "error" {
-			return false, nil
-		}
-
-		path, _ := skillObj[objects.FieldKeyFilePath].(string)
-		if path != "" {
-			skillMdPath, err := resolveSkillMarkdownPathSafe(opt.ProjectRoot, path)
-			if err != nil {
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				logger.Error("Skill path failed containment check", err, logging.String("skill", id), logging.String("path", path))
-				return false, fmt.Errorf("skill %s failed seal verification: %w", id, err)
-			}
-			content, err := fileutil.ReadFile(skillMdPath)
-			if err != nil {
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				logger.Error("Failed to read skill file for verification", err, logging.String("skill", id), logging.String("path", skillMdPath))
-				// TRACK: fail-closed when file_path is set.
-				return false, fmt.Errorf("skill %s failed seal verification: cannot read %s: %w", id, skillMdPath, err)
-			}
-			verifyRes := skill.VerifySeal(string(content))
-			if !verifyRes.Valid {
-				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-				logger.Error("Skill seal verification failed", fmt.Errorf("%s", verifyRes.Error), logging.String("skill", id), logging.String("path", skillMdPath))
-				return false, fmt.Errorf("skill %s failed seal verification: %s", id, verifyRes.Error)
-			}
-		}
-
-		seen[id] = struct{}{}
-		return true, nil
-	}
-
-	var bootASKs []string
-	for _, skillObj := range result.Objects {
+	for _, skillObj := range skillObjs {
 		id, _ := skillObj[objects.FieldKeyID].(string)
 		summary, _ := skillObj[objects.FieldKeyInstructionsSummary].(string)
 		title, _ := skillObj[objects.FieldKeyTitle].(string)
 		desc, _ := skillObj[objects.FieldKeyDescription].(string)
 
 		if _, ok := wantIDs[id]; ok {
-			okAdd, err := verifyAndMark(skillObj)
-			if err != nil {
-				return nil, err
+			okAdd, vErr := verifySkillForPrompt(skillObj, projectRoot, seen)
+			if vErr != nil {
+				return nil, nil, nil, nil, nil, vErr
 			}
 			if okAdd {
 				linkedSkills = append(linkedSkills, skillObj)
@@ -204,9 +232,9 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 			continue
 		}
 		if strings.Contains(strings.ToLower(summary), orchestrationBootMarker) {
-			okAdd, err := verifyAndMark(skillObj)
-			if err != nil {
-				return nil, err
+			okAdd, vErr := verifySkillForPrompt(skillObj, projectRoot, seen)
+			if vErr != nil {
+				return nil, nil, nil, nil, nil, vErr
 			}
 			if okAdd {
 				bootSkills = append(bootSkills, skillObj)
@@ -216,62 +244,56 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 			}
 			continue
 		}
-		if query == "" {
-			continue
-		}
-		if skillMatchesQuery(query, title, desc, summary) {
-			okAdd, err := verifyAndMark(skillObj)
-			if err != nil {
-				return nil, err
+		if query != "" && skillMatchesQuery(query, title, desc, summary) {
+			okAdd, vErr := verifySkillForPrompt(skillObj, projectRoot, seen)
+			if vErr != nil {
+				return nil, nil, nil, nil, nil, vErr
 			}
 			if okAdd {
 				matchedSkills = append(matchedSkills, skillObj)
 			}
 		}
 	}
+	return linkedSkills, bootSkills, matchedSkills, linkedIDs, bootASKs, nil
+}
 
-	// Persona-linked skills ALWAYS appear first, followed by boot and task-matched skills (#2757).
-	var relevant []map[string]any
-	relevant = append(relevant, linkedSkills...)
-	relevant = append(relevant, bootSkills...)
-	relevant = append(relevant, matchedSkills...)
+func persistBootASKRefsToPersona(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string, bootASKs []string) {
+	pid := strings.TrimSpace(personaID)
+	if pid == "" || len(bootASKs) == 0 {
+		return
+	}
+	persona, err := sp.Read(ctx, secCtx, pid)
+	if err != nil || persona == nil {
+		return
+	}
+	changed := false
+	existingMap := make(map[string]bool)
+	for _, ref := range relatedASKRefs(persona) {
+		existingMap[ref] = true
+	}
 
-	if pid := strings.TrimSpace(opt.PersonaID); pid != "" && len(bootASKs) > 0 {
-		persona, err := sp.Read(ctx, secCtx, pid)
-		if err == nil && persona != nil {
-			changed := false
-			existingMap := make(map[string]bool)
-			for _, ref := range relatedASKRefs(persona) {
-				existingMap[ref] = true
-			}
-
-			var newRefs []any
-			if raw, ok := persona[objects.FieldKeyRelatedObjectRefs].([]any); ok {
-				newRefs = raw
-			} else if rawStr, ok := persona[objects.FieldKeyRelatedObjectRefs].([]string); ok {
-				for _, s := range rawStr {
-					newRefs = append(newRefs, s)
-				}
-			}
-
-			for _, bootASK := range bootASKs {
-				if !existingMap[bootASK] {
-					newRefs = append(newRefs, bootASK)
-					changed = true
-				}
-			}
-
-			if changed {
-				persona[objects.FieldKeyRelatedObjectRefs] = newRefs
-				_ = sp.Update(ctx, secCtx, pid, persona)
-			}
+	var newRefs []any
+	if raw, ok := persona[objects.FieldKeyRelatedObjectRefs].([]any); ok {
+		newRefs = raw
+	} else if rawStr, ok := persona[objects.FieldKeyRelatedObjectRefs].([]string); ok {
+		for _, s := range rawStr {
+			newRefs = append(newRefs, s)
 		}
 	}
 
-	return &SkillEnforcement{
-		RelevantSkills: relevant,
-		LinkedSkillIDs: linkedIDs,
-	}, nil
+	for _, bootASK := range bootASKs {
+		if !existingMap[bootASK] {
+			newRefs = append(newRefs, bootASK)
+			changed = true
+		}
+	}
+
+	if changed {
+		persona[objects.FieldKeyRelatedObjectRefs] = newRefs
+		if updateErr := sp.Update(ctx, secCtx, pid, persona); updateErr != nil {
+			logging.LogSwallowedError(updateErr)
+		}
+	}
 }
 
 func relatedASKRefs(persona map[string]any) []string {
@@ -464,12 +486,12 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 		id, _ := skillObj[objects.FieldKeyID].(string)
 		summary, _ := skillObj[objects.FieldKeyInstructionsSummary].(string)
 		packPath := resolveSkillPackDisplayPath(skillObj)
-		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		fmt.Fprintf(&sb, "- `%s` — %s\n", id, title)
 		if packPath != "" {
-			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+			fmt.Fprintf(&sb, "  - path: `%s`\n", packPath)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
+			fmt.Fprintf(&sb, "  - summary: %s\n", summary)
 		}
 	}
 	sb.WriteString("\n")
@@ -499,12 +521,12 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 		packPath := resolveSkillPackDisplayPath(skillObj)
 
 		if s.LinkedSkillIDs[id] {
-			sb.WriteString(fmt.Sprintf("### %s (`%s`) [Linked Skill]\n", title, id))
+			fmt.Fprintf(&sb, "### %s (`%s`) [Linked Skill]\n", title, id)
 			if packPath != "" {
-				sb.WriteString(fmt.Sprintf("- **Pack Path**: `%s`\n", packPath))
+				fmt.Fprintf(&sb, "- **Pack Path**: `%s`\n", packPath)
 			}
 			if summary != "" {
-				sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
+				fmt.Fprintf(&sb, "- **Summary**: %s\n", summary)
 			}
 			if trimmed := strings.TrimSpace(instr); trimmed != "" {
 				sb.WriteString("\n")
@@ -516,12 +538,12 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 			continue
 		}
 
-		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		fmt.Fprintf(&sb, "- `%s` — %s\n", id, title)
 		if packPath != "" {
-			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+			fmt.Fprintf(&sb, "  - path: `%s`\n", packPath)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
+			fmt.Fprintf(&sb, "  - summary: %s\n", summary)
 		}
 	}
 	sb.WriteString("\n")
@@ -603,15 +625,15 @@ func (s *SkillEnforcement) GeneratePromptSectionOpts(maxInstrRunes int) string {
 		instr, _ := skill[objects.FieldKeyInstructions].(string)
 		path, _ := skill[objects.FieldKeyFilePath].(string)
 
-		sb.WriteString(fmt.Sprintf("### %s (%s)\n", title, id))
+		fmt.Fprintf(&sb, "### %s (%s)\n", title, id)
 		if path != "" {
-			sb.WriteString(fmt.Sprintf("- **Location**: `%s`\n", path))
+			fmt.Fprintf(&sb, "- **Location**: `%s`\n", path)
 		}
 		if summary != "" {
-			sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
+			fmt.Fprintf(&sb, "- **Summary**: %s\n", summary)
 		}
 		if desc != "" {
-			sb.WriteString(fmt.Sprintf("- **Focus**: %s\n", desc))
+			fmt.Fprintf(&sb, "- **Focus**: %s\n", desc)
 		}
 		if instr != "" {
 			sb.WriteString("\n#### Mandates\n\n")

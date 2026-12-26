@@ -8,7 +8,7 @@ import (
 )
 
 // Aggregate performs aggregations on objects matching the filter
-func (f *FileObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+func (f *FileObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
 	return crud.AggregateObjects(
 		ctx,
 		secCtx,

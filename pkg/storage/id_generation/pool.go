@@ -6,9 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
 
@@ -103,15 +100,9 @@ func (p *GeneratorPool) GetOrCreateGeneratorWithCAS(ctx context.Context, kindDir
 	// Check if we already have a dedicated generator for this kind
 	var gen *BatchIDGenerator
 	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameGeneratorPoolGetDedicatedCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			gen, ok = p.dedicatedGens[key]
-			exists = ok
-			return nil
-		},
-	)
+	runInRLockLogged(&p.mu, locknames.LockNameGeneratorPoolGetDedicatedCheck, func() {
+		gen, exists = p.dedicatedGens[key]
+	})
 
 	if exists {
 		return gen, true
@@ -123,23 +114,19 @@ func (p *GeneratorPool) GetOrCreateGeneratorWithCAS(ctx context.Context, kindDir
 
 	if isHighVolume {
 		// High-volume: create dedicated generator with queue (reduces contention)
-		_ = concurrency.RunInLockOrLog(
-			&p.mu, locknames.LockNameGeneratorPoolGetDedicatedCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				// Double-check after acquiring write lock
-				if existingGen, ok := p.dedicatedGens[key]; ok {
-					gen = existingGen
-					exists = true
-					return nil
-				}
-				// High-volume gets queue buffer (500 IDs pre-filled)
-				// Background worker maintains queue size
-				gen = GetBatchIDGeneratorWithBufferAndCAS(ctx, kindDir, kind, prefix, minDigits, startAt, 500, casProvider)
-				p.dedicatedGens[key] = gen
+		runInLockLogged(&p.mu, locknames.LockNameGeneratorPoolGetDedicatedCreate, func() {
+			// Double-check after acquiring write lock
+			if existingGen, ok := p.dedicatedGens[key]; ok {
+				gen = existingGen
 				exists = true
-				return nil
-			},
-		)
+				return
+			}
+			// High-volume gets queue buffer (500 IDs pre-filled)
+			// Background worker maintains queue size
+			gen = GetBatchIDGeneratorWithBufferAndCAS(ctx, kindDir, kind, prefix, minDigits, startAt, 500, casProvider)
+			p.dedicatedGens[key] = gen
+			exists = true
+		})
 		if exists {
 			return gen, true
 		}
@@ -149,39 +136,35 @@ func (p *GeneratorPool) GetOrCreateGeneratorWithCAS(ctx context.Context, kindDir
 	var poolGen *BatchIDGenerator
 	var foundInPool bool
 	var poolSize, maxPoolSize int
-	_ = concurrency.RunInLockOrLog(
-		&p.mu, locknames.LockNameGeneratorPoolGetFromPool, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Try to find existing generator in pool that matches this exact kind+directory+prefix
-			// Each kind+directory+prefix gets its own generator to ensure unique sequences
-			for _, existingGen := range p.pool {
-				// Match must be exact: same kindDir, kind, prefix, minDigits, startAt
-				// This ensures each kind has its own sequence counter
-				if existingGen.matches(kindDir, kind, prefix, minDigits, startAt) {
-					// Found matching generator in pool - reuse it
-					poolGen = existingGen
-					foundInPool = true
-					return nil
-				}
+	runInLockLogged(&p.mu, locknames.LockNameGeneratorPoolGetFromPool, func() {
+		// Try to find existing generator in pool that matches this exact kind+directory+prefix
+		// Each kind+directory+prefix gets its own generator to ensure unique sequences
+		for _, existingGen := range p.pool {
+			// Match must be exact: same kindDir, kind, prefix, minDigits, startAt
+			// This ensures each kind has its own sequence counter
+			if existingGen.matches(kindDir, kind, prefix, minDigits, startAt) {
+				// Found matching generator in pool - reuse it
+				poolGen = existingGen
+				foundInPool = true
+				return
 			}
+		}
 
-			// No matching generator in pool - create new one for this kind
-			// Low-volume uses direct generation (no queue) to save memory
-			poolGen = NewBatchIDGeneratorWithCAS(ctx, kindDir, kind, prefix, minDigits, startAt, casProvider)
+		// No matching generator in pool - create new one for this kind
+		// Low-volume uses direct generation (no queue) to save memory
+		poolGen = NewBatchIDGeneratorWithCAS(ctx, kindDir, kind, prefix, minDigits, startAt, casProvider)
 
-			// Add to pool if we have room (grow pool dynamically up to max)
-			// This allows the pool to grow as more low-volume kinds are discovered
-			poolSize = p.poolSize
-			maxPoolSize = p.maxPoolSize
-			if poolSize < maxPoolSize {
-				p.pool = append(p.pool, poolGen)
-				p.poolSize++
-			}
-			// If pool is full, return generator anyway (it just won't be pooled)
-			// This prevents blocking when pool is exhausted
-			return nil
-		},
-	)
+		// Add to pool if we have room (grow pool dynamically up to max)
+		// This allows the pool to grow as more low-volume kinds are discovered
+		poolSize = p.poolSize
+		maxPoolSize = p.maxPoolSize
+		if poolSize < maxPoolSize {
+			p.pool = append(p.pool, poolGen)
+			p.poolSize++
+		}
+		// If pool is full, return generator anyway (it just won't be pooled)
+		// This prevents blocking when pool is exhausted
+	})
 
 	if foundInPool {
 		return poolGen, false
@@ -210,15 +193,9 @@ func (g *BatchIDGenerator) matches(kindDir, kind, prefix string, minDigits, star
 func (vt *VolumeTracker) GetVolume(key string) int64 {
 	var stats *VolumeStats
 	var exists bool
-	_ = concurrency.RunInRLockOrLog(
-		&vt.mu, locknames.LockNameVolumeTrackerGetVolume, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			stats, ok = vt.volumes[key]
-			exists = ok
-			return nil
-		},
-	)
+	runInRLockLogged(&vt.mu, locknames.LockNameVolumeTrackerGetVolume, func() {
+		stats, exists = vt.volumes[key]
+	})
 
 	if !exists {
 		return 0
@@ -228,46 +205,38 @@ func (vt *VolumeTracker) GetVolume(key string) int64 {
 
 // Record records ID generation for a key
 func (vt *VolumeTracker) Record(key string, count int64) {
-	_ = concurrency.RunInLockOrLog(
-		&vt.mu, locknames.LockNameVolumeTrackerRecord, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			stats, exists := vt.volumes[key]
-			if !exists {
-				stats = &VolumeStats{
-					// TotalGenerated starts at 0 (default for atomic.Int64)
-					LastReset: 0,
-				}
-				vt.volumes[key] = stats
+	runInLockLogged(&vt.mu, locknames.LockNameVolumeTrackerRecord, func() {
+		stats, exists := vt.volumes[key]
+		if !exists {
+			stats = &VolumeStats{
+				// TotalGenerated starts at 0 (default for atomic.Int64)
+				LastReset: 0,
 			}
+			vt.volumes[key] = stats
+		}
 
-			// Increment counter
-			newTotal := stats.TotalGenerated.Add(count)
+		// Increment counter
+		newTotal := stats.TotalGenerated.Add(count)
 
-			// Reset if we've exceeded period size (prevents unbounded growth)
-			if newTotal >= vt.periodSize {
-				stats.TotalGenerated.Store(newTotal % vt.periodSize)
-				stats.LastReset = newTotal
-			}
-			return nil
-		},
-	)
+		// Reset if we've exceeded period size (prevents unbounded growth)
+		if newTotal >= vt.periodSize {
+			stats.TotalGenerated.Store(newTotal % vt.periodSize)
+			stats.LastReset = newTotal
+		}
+	})
 }
 
 // GetPoolStats returns statistics about the pool (for monitoring/debugging)
 func (p *GeneratorPool) GetPoolStats() PoolStats {
 	var stats PoolStats
-	_ = concurrency.RunInRLockOrLog(
-		&p.mu, locknames.LockNameGeneratorPoolGetStats, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			stats = PoolStats{
-				PoolSize:            p.poolSize,
-				MaxPoolSize:         p.maxPoolSize,
-				DedicatedCount:      len(p.dedicatedGens),
-				HighVolumeThreshold: p.highVolumeThreshold,
-			}
-			return nil
-		},
-	)
+	runInRLockLogged(&p.mu, locknames.LockNameGeneratorPoolGetStats, func() {
+		stats = PoolStats{
+			PoolSize:            p.poolSize,
+			MaxPoolSize:         p.maxPoolSize,
+			DedicatedCount:      len(p.dedicatedGens),
+			HighVolumeThreshold: p.highVolumeThreshold,
+		}
+	})
 	return stats
 }
 

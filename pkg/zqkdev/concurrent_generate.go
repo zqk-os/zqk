@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/logging"
 	"golang.org/x/sync/errgroup"
 )
@@ -67,7 +69,7 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 		ctx = context.Background()
 	}
 
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	maxWorkers := runtime.GOMAXPROCS(0)
 	if maxWorkers < 1 {
 		maxWorkers = 1
@@ -91,6 +93,7 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 				mu.Lock()
 				errorDetails = append(errorDetails, GenerateErrorDetail{Path: item.YAMLPath, Err: err})
 				mu.Unlock()
+				logging.LogSwallowedError(err)
 				return nil // Don't abort others
 			}
 
@@ -117,7 +120,9 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 	}
 
 	// Wait for all workers; since individual funcs return nil, this won't error.
-	_ = eg.Wait()
+	if err := eg.Wait(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	sort.Slice(errorDetails, func(i, j int) bool {
 		return errorDetails[i].Path < errorDetails[j].Path

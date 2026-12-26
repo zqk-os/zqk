@@ -29,6 +29,7 @@ func SyncCVSPipelineTickJobOnLifecycle(ctx context.Context, storage storagepkg.O
 
 	job, err := storage.Read(ctx, secCtx, CVSPipelineTickJobID)
 	if err != nil || job == nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if FieldAsString(job[objects.FieldKeyJobType]) != JobTypeConvergenceSessionTick {
@@ -52,93 +53,127 @@ func SyncCVSPipelineTickJobOnLifecycle(ctx context.Context, storage storagepkg.O
 
 	switch {
 	case shouldRepointOnTerminalTransition(ll, toState):
-		current := strings.TrimSpace(FieldAsString(env[EnvKeyConvergenceSessionID]))
-		if current == "" || current != sessionID {
-			return nil
-		}
-		replacement, ok := pickReplacementConvergenceSessionID(ctx, storage, secCtx, titleSub)
-		if !ok || replacement == "" || replacement == sessionID {
-			CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncNoReplacementActive).
-				String("completed_session_id", sessionID).
-				String("title_substring_filter", titleSub).
-				Log()
-			return nil
-		}
-		if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, replacement); err != nil {
-			CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncRepointAfterCompletedFailed).
-				String("session_id", sessionID).
-				String("replacement_session_id", replacement).
-				WithError(err).
-				Log()
-			return nil
-		}
-		CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncRepointedAfterCompleted).
-			String("completed_session_id", sessionID).
-			String("replacement_session_id", replacement).
-			Log()
-		return nil
-
+		repointPipelineTickOnTerminal(ctx, storage, secCtx, logger, env, sessionID, titleSub)
 	case shouldRepointOnActivateTransition(fromState, toState):
-		if titleSub == "" {
-			return nil
-		}
-		title := FieldAsString(sessionObj[objects.FieldKeyTitle])
-		if !strings.Contains(strings.ToLower(title), strings.ToLower(titleSub)) {
-			return nil
-		}
-		current := strings.TrimSpace(FieldAsString(env[EnvKeyConvergenceSessionID]))
-		if current == sessionID {
-			return nil
-		}
-		if current == "" {
-			if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {
-				CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncSetTargetOnActivateFailed).
-					String("session_id", sessionID).
-					WithError(err).
-					Log()
-				return nil
-			}
-			CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncSetTargetOnActivate).
-				String("session_id", sessionID).
-				Log()
-			return nil
-		}
-		prev, err := storage.Read(ctx, secCtx, current)
-		if err != nil || len(prev) == 0 {
-			if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {
-				CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncRepointMissingPriorFailed).
-					String("prior_target", current).
-					String("session_id", sessionID).
-					WithError(err).
-					Log()
-				return nil
-			}
-			CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncRepointedPriorMissing).
-				String("replacement_session_id", sessionID).
-				Log()
-			return nil
-		}
-		prevStatus := FieldAsString(prev[objects.FieldKeyStatus])
-		terminal, terr := ll.IsTerminalStatusForKind(objects.KindConvergenceSession, prevStatus)
-		if terr != nil || !terminal {
-			return nil
-		}
-		if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {
-			CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncRepointTerminalPriorFailed).
-				String("prior_target", current).
-				String("session_id", sessionID).
-				WithError(err).
-				Log()
-			return nil
-		}
-		CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncRepointedTerminalPrior).
-			String("prior_target", current).
-			String("replacement_session_id", sessionID).
-			Log()
+		repointPipelineTickOnActivate(ctx, storage, secCtx, logger, env, ll, sessionObj, sessionID, titleSub)
 	default:
 		return nil
 	}
 	return nil
+}
+
+func repointPipelineTickOnTerminal(
+	ctx context.Context,
+	storage storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+	env map[string]any,
+	sessionID, titleSub string,
+) {
+	current := strings.TrimSpace(FieldAsString(env[EnvKeyConvergenceSessionID]))
+	if current == "" || current != sessionID {
+		return
+	}
+	replacement, ok := pickReplacementConvergenceSessionID(ctx, storage, secCtx, titleSub)
+	if !ok || replacement == "" || replacement == sessionID {
+		CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncNoReplacementActive).
+			String("completed_session_id", sessionID).
+			String("title_substring_filter", titleSub).
+			Log()
+		return
+	}
+	if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, replacement); err != nil {
+		CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncRepointAfterCompletedFailed).
+			String("session_id", sessionID).
+			String("replacement_session_id", replacement).
+			WithError(err).
+			Log()
+		return
+	}
+	CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncRepointedAfterCompleted).
+		String("completed_session_id", sessionID).
+		String("replacement_session_id", replacement).
+		Log()
+}
+
+func repointPipelineTickOnActivate(
+	ctx context.Context,
+	storage storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+	env map[string]any,
+	ll *objects.LifecycleLoader,
+	sessionObj map[string]any,
+	sessionID, titleSub string,
+) {
+	if titleSub == "" {
+		return
+	}
+	title := FieldAsString(sessionObj[objects.FieldKeyTitle])
+	if !strings.Contains(strings.ToLower(title), strings.ToLower(titleSub)) {
+		return
+	}
+	current := strings.TrimSpace(FieldAsString(env[EnvKeyConvergenceSessionID]))
+	if current == sessionID {
+		return
+	}
+	if current == "" {
+		if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {
+			CVSPipelineTickSyncLog(logger).Warn(LogEventCVSPipelineTickSyncSetTargetOnActivateFailed).
+				String("session_id", sessionID).
+				WithError(err).
+				Log()
+			return
+		}
+		CVSPipelineTickSyncLog(logger).Info(LogEventCVSPipelineTickSyncSetTargetOnActivate).
+			String("session_id", sessionID).
+			Log()
+		return
+	}
+	prev, err := storage.Read(ctx, secCtx, current)
+	if err != nil || len(prev) == 0 {
+		applyPipelineTickRepointPrior(ctx, storage, secCtx, logger, env, current, sessionID,
+			LogEventCVSPipelineTickSyncRepointMissingPriorFailed,
+			LogEventCVSPipelineTickSyncRepointedPriorMissing)
+		return
+	}
+	prevStatus := FieldAsString(prev[objects.FieldKeyStatus])
+	terminal, terr := ll.IsTerminalStatusForKind(objects.KindConvergenceSession, prevStatus)
+	if terr != nil || !terminal {
+		logging.LogSwallowedError(terr)
+		return
+	}
+	applyPipelineTickRepointPrior(ctx, storage, secCtx, logger, env, current, sessionID,
+		LogEventCVSPipelineTickSyncRepointTerminalPriorFailed,
+		LogEventCVSPipelineTickSyncRepointedTerminalPrior)
+}
+
+func applyPipelineTickRepointPrior(
+	ctx context.Context,
+	storage storagepkg.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+	env map[string]any,
+	priorTarget, sessionID, failEvent, okEvent string,
+) {
+	if err := updatePipelineTickConvergenceSessionID(ctx, storage, secCtx, env, sessionID); err != nil {
+		CVSPipelineTickSyncLog(logger).Warn(failEvent).
+			String("prior_target", priorTarget).
+			String("session_id", sessionID).
+			WithError(err).
+			Log()
+		return
+	}
+	if okEvent == LogEventCVSPipelineTickSyncRepointedPriorMissing {
+		CVSPipelineTickSyncLog(logger).Info(okEvent).
+			String("replacement_session_id", sessionID).
+			Log()
+		return
+	}
+	CVSPipelineTickSyncLog(logger).Info(okEvent).
+		String("prior_target", priorTarget).
+		String("replacement_session_id", sessionID).
+		Log()
 }
 
 func pipelineTickAutoRepointEnabled(env map[string]any) bool {
@@ -173,7 +208,7 @@ func shouldRepointOnActivateTransition(fromState, toState string) bool {
 }
 
 func pickReplacementConvergenceSessionID(ctx context.Context, storage storagepkg.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, titleSubstring string) (string, bool) {
-	storCtx := pkgctx.NewStorageContext()
+	storCtx := pkgctx.GetStorageContext()
 	res, err := storage.List(ctx, secCtx, storCtx, storagepkg.ListFilter{
 		Kind:    objects.KindConvergenceSession,
 		Filters: map[string]any{objects.FieldKeyStatus: objects.ObjectStatusActive},

@@ -352,7 +352,11 @@ func testContentAddressableStorageCRUD(t *testing.T, storage *FileObjectStorage,
 
 		// Load index and verify mapping
 		casQueue := caspkg.NewListingIndexWriteQueueForTest()
-		defer casQueue.Shutdown()
+		defer func() {
+			if err := casQueue.Shutdown(); err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
 		cas := filecas.NewContentAddressableStorage(kindDir, kind, casQueue)
 		hash, err := cas.GetIndex().GetHash(testID)
 		if err != nil {

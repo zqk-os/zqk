@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +22,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -264,16 +264,14 @@ func buildSignedWebhookProbe(channel, targetURL, secret, from, message string, n
 
 func computeHMACSHA256Hex(secret, data string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(data))
+	if _, err := mac.Write([]byte(data)); err != nil {
+		return ""
+	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func computeTwilioHMACSHA1Base64(secret, targetURL string, params url.Values) string {
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := strutil.SortedStringKeys(params)
 
 	var sb strings.Builder
 	sb.WriteString(targetURL)
@@ -284,7 +282,9 @@ func computeTwilioHMACSHA1Base64(secret, targetURL string, params url.Values) st
 		}
 	}
 	mac := hmac.New(sha1.New, []byte(secret)) //nolint:gosec // Twilio webhook spec mandates HMAC-SHA1
-	_, _ = mac.Write([]byte(sb.String()))
+	if _, err := mac.Write([]byte(sb.String())); err != nil {
+		return ""
+	}
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 

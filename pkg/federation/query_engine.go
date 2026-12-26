@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/logging"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
@@ -42,9 +44,24 @@ type QueryResponse struct {
 }
 
 func (r QueryResponse) DataToSign() []byte {
-	res, _ := json.Marshal(r.Result)
+	res, err := json.Marshal(r.Result)
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	data := fmt.Sprintf("%s|%s|%s", r.RequestID, r.Status, string(res))
 	return []byte(data)
+}
+
+func convertJSONValue[T any](src any) (T, error) {
+	var dst T
+	data, err := json.Marshal(src)
+	if err != nil {
+		return dst, err
+	}
+	if err := json.Unmarshal(data, &dst); err != nil {
+		return dst, err
+	}
+	return dst, nil
 }
 
 // FederatedQueryEngine routes semantic queries to the appropriate kernel nodes.
@@ -132,9 +149,10 @@ func (e *FederatedQueryEngine) RouteQuery(ctx context.Context, kind, query strin
 	}
 	req.Signature = sig
 
-	payload := make(map[string]any)
-	data, _ := json.Marshal(req)
-	_ = json.Unmarshal(data, &payload)
+	payload, err := convertJSONValue[map[string]any](req)
+	if err != nil {
+		return "", err
+	}
 
 	event := infrastructure.Event{
 		ObjectID: requestID,
@@ -143,15 +161,16 @@ func (e *FederatedQueryEngine) RouteQuery(ctx context.Context, kind, query strin
 		Payload:  payload,
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [federation] query-engine: [%s] Routing query %s (Kind: %s)\n", e.kernelID, requestID, kind)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [federation] query-engine: [%s] Routing query %s (Kind: %s)\n", e.kernelID, requestID, kind)).Log()
 	return requestID, e.spine.Publish(ctx, event)
 }
 
 // HandleQueryRequest processes an incoming query request.
 func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event infrastructure.Event) error {
-	var req QueryRequest
-	data, _ := json.Marshal(event.Payload)
-	_ = json.Unmarshal(data, &req)
+	req, err := convertJSONValue[QueryRequest](event.Payload)
+	if err != nil {
+		return err
+	}
 
 	// REQ-501: Mandatory Trust Anchor Verification
 	e.mu.RLock()
@@ -160,7 +179,7 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 
 	if known && trustedKey != req.PublicKey {
 		msg := fmt.Sprintf("ABORT: Identity mismatch for kernel %s (expected %s, got %s)", req.SourceID, shortPrefix(trustedKey, 8), shortPrefix(req.PublicKey, 8))
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
 		return nil
 	}
 
@@ -168,11 +187,12 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	valid, err := crypto.GlobalVerifier.Verify(req.DataToSign(), req.Signature, req.PublicKey)
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for request %s from kernel %s", req.ID, req.SourceID)
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("🧠 [HIVE PULSE] [federation] query-engine: [%s] Handling request %s: %s\n", e.kernelID, event.ObjectID, req.Query)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("🧠 [HIVE PULSE] [federation] query-engine: [%s] Handling request %s: %s\n", e.kernelID, event.ObjectID, req.Query)).Log()
 
 	resp := QueryResponse{
 		RequestID: event.ObjectID,
@@ -187,9 +207,10 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	}
 	resp.Signature = sig
 
-	respPayload := make(map[string]any)
-	respData, _ := json.Marshal(resp)
-	_ = json.Unmarshal(respData, &respPayload)
+	respPayload, err := convertJSONValue[map[string]any](resp)
+	if err != nil {
+		return err
+	}
 
 	return e.spine.Publish(ctx, infrastructure.Event{
 		ObjectID: event.ObjectID,
@@ -237,15 +258,17 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 		return nil
 	}
 
-	var resp QueryResponse
-	respData, _ := json.Marshal(event.Payload)
-	_ = json.Unmarshal(respData, &resp)
+	resp, err := convertJSONValue[QueryResponse](event.Payload)
+	if err != nil {
+		return err
+	}
 
 	// REQ-501: Verify response signature
 	valid, err := crypto.GlobalVerifier.Verify(resp.DataToSign(), resp.Signature, resp.PublicKey)
 	if err != nil || !valid {
 		msg := fmt.Sprintf("ABORT: Signature violation for response %s", event.ObjectID)
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 
@@ -257,11 +280,17 @@ func (e *FederatedQueryEngine) handleIncomingResponse(_ context.Context, event i
 }
 
 func (e *FederatedQueryEngine) SyncOntology(ctx context.Context, layerHashes map[string]string) error {
-	data, _ := json.Marshal(layerHashes)
-	sig, _ := e.signer.Sign(data)
+	data, err := json.Marshal(layerHashes)
+	if err != nil {
+		return err
+	}
+	sig, err := e.signer.Sign(data)
+	if err != nil {
+		return err
+	}
 
 	msg := fmt.Sprintf("Ontology Sync Pulse (Hash: %x)", sha256.Sum256(data))
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [ontology_sync] [%s] %s: %s\n", e.signPulse(msg), e.kernelID, msg)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [ontology_sync] [%s] %s: %s\n", e.signPulse(msg), e.kernelID, msg)).Log()
 
 	return e.spine.Publish(ctx, infrastructure.Event{
 		ObjectID: fmt.Sprintf("ONT-SYNC-%d", time.Now().UnixNano()),

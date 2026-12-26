@@ -38,7 +38,7 @@ func (saf *SpecBasedAutoFixer) FixInstanceValidationIssue(
 	// Create storage provider for backward compatibility
 	projectRoot := getProjectRootFromContext(saf.ctx)
 	stdctx := pkgctx.NewSystemContext()
-	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
+	storageFactory, err := openWave9StorageFactory(stdctx, projectRoot)
 	if err != nil || storageFactory == nil {
 		logging.Fluent(saf.logger).Debug("Failed to create storage factory for fix command").
 			String("object_id", fixCtx.Obj.ID).
@@ -175,6 +175,11 @@ func (saf *SpecBasedAutoFixer) fixInstanceValidationIssueLayer1(
 	return true, fixMessage, objMap
 }
 
+type specAutoFixStrategy struct {
+	keywords []string
+	tryFix   func() (value any, msg string)
+}
+
 // attemptFixes tries various fix strategies in order until one succeeds.
 // Messages name the concrete source (lifecycle origin, field checklist default, wire-type normalize, …).
 func (saf *SpecBasedAutoFixer) attemptFixes(
@@ -182,150 +187,164 @@ func (saf *SpecBasedAutoFixer) attemptFixes(
 	fixKind, fieldName, errorMessage string,
 	objMap, fieldMap map[string]any,
 ) (bool, string) {
-	type fixStrategy struct {
-		keywords []string
-		tryFix   func() (value any, msg string, skip bool)
+	strategies := saf.buildSpecAutoFixStrategies(fixCtx, fixKind, fieldName, errorMessage, objMap, fieldMap)
+	for _, strategy := range strategies {
+		if !matchesAnyFixKeyword(errorMessage, strategy.keywords) {
+			continue
+		}
+		fixedValue, msg := strategy.tryFix()
+		if fixedValue == nil {
+			continue
+		}
+		strPtr, strPtrOk := fixedValue.(*string)
+		if strPtrOk && strPtr == nil {
+			continue
+		}
+		when.When(func() bool { return strPtrOk && strPtr != nil }).Then(func() {
+			objMap[fieldName] = *strPtr
+		}).OrElse(func() {
+			objMap[fieldName] = fixedValue
+		}).Run()
+		return true, msg
 	}
+	return false, ""
+}
 
-	strategies := []fixStrategy{
-		// 1. Missing required field — attribute source precisely (lifecycle / checklist / enum / metric).
+func matchesAnyFixKeyword(errorMessage string, keywords []string) bool {
+	for _, keyword := range keywords {
+		if strings.Contains(errorMessage, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func (saf *SpecBasedAutoFixer) buildSpecAutoFixStrategies(
+	fixCtx *AutoFixContext,
+	fixKind, fieldName, errorMessage string,
+	objMap, fieldMap map[string]any,
+) []specAutoFixStrategy {
+	return []specAutoFixStrategy{
 		{
 			keywords: []string{"required", "is required"},
-			tryFix: func() (any, string, bool) {
-				v, _, detail := resolveRequiredFieldDefault(fixKind, fieldName, fieldMap)
-				if v != nil {
-					return v, fmt.Sprintf("Added missing required field %q using %s", fieldName, detail), false
-				}
-				if fieldName == "account_id" || fieldName == "created_by" || fieldName == "updated_by" {
-					return pkgctx.SystemAccountID,
-						fmt.Sprintf("Added missing required field %q using system account attribution (%s)", fieldName, pkgctx.SystemAccountID),
-						false
-				}
-				return nil, "", false
+			tryFix: func() (any, string) {
+				return resolveMissingRequiredFieldFix(fixKind, fieldName, fieldMap)
 			},
 		},
-		// 2. Type mismatch — wire-shape normalization (not inventing business categories).
 		{
 			keywords: []string{"type", "invalid type", "datatype"},
-			tryFix: func() (any, string, bool) {
+			tryFix: func() (any, string) {
 				before := objMap[fieldName]
 				after := coerceType(fieldName, before, fieldMap, saf.logger)
 				if after == nil || reflect.DeepEqual(before, after) {
-					return nil, "", false
+					return nil, ""
 				}
-				return after, describeWireTypeNormalization(fieldName, before, after), false
+				return after, describeWireTypeNormalization(fieldName, before, after)
 			},
 		},
-		// 3. Enum validation
 		{
 			keywords: []string{"invalid value", "not in enum", "must be one of"},
-			tryFix: func() (any, string, bool) {
-				if fieldName == objects.FieldKeyModelTier {
-					canonical, changed, ok := normalizeLegacyModelTier(objMap[fieldName])
-					if !ok || !changed {
-						return nil, "", false
-					}
-					return canonical, fmt.Sprintf("Normalized legacy model_tier %q to canonical %q on %s", objMap[fieldName], canonical, fixKind), false
-				}
-				v := extractEnumValue(fieldMap)
-				if v == nil {
-					return nil, "", false
-				}
-				return v, fmt.Sprintf("Set field %q to first allowed enum value %v (field validation on %s)", fieldName, v, fixKind), false
+			tryFix: func() (any, string) {
+				return resolveEnumValidationFix(fixKind, fieldName, objMap[fieldName], fieldMap)
 			},
 		},
-		// 4. Pattern violation
 		{
 			keywords: []string{"pattern", "does not match"},
-			tryFix: func() (any, string, bool) {
+			tryFix: func() (any, string) {
 				v := fixPatternViolation(fieldName, objMap[fieldName], fieldMap, saf.logger)
 				if v == nil {
-					return nil, "", false
+					return nil, ""
 				}
-				return v, fmt.Sprintf("Rewrote field %q to match field validation pattern on %s", fieldName, fixKind), false
+				return v, fmt.Sprintf("Rewrote field %q to match field validation pattern on %s", fieldName, fixKind)
 			},
 		},
-		// 5. Display length - skip (informational only)
 		{
 			keywords: []string{"display_length", "exceeds"},
-			tryFix: func() (any, string, bool) {
+			tryFix: func() (any, string) {
 				logging.Fluent(saf.logger).Debug("Skipping display_length auto-fix - display fields created on the fly for table views").
 					String("object_id", fixCtx.Obj.ID).
 					String("field", fieldName).
 					Log()
-				return nil, "", true
+				return nil, ""
 			},
 		},
-		// 6. Min length - string or array
 		{
 			keywords: []string{"too short", "minimum length", "requires at least"},
-			tryFix: func() (any, string, bool) {
-				isArray := strings.Contains(errorMessage, "requires at least") && strings.Contains(errorMessage, "items")
-				var v any
-				if isArray {
-					v = padArrayToMinLength(fieldName, objMap[fieldName], fieldMap, saf.logger)
-				} else {
-					v = padToMinLength(fieldName, objMap[fieldName], fieldMap, saf.logger)
-				}
-				if v == nil {
-					return nil, "", false
-				}
-				if isArray {
-					return v, fmt.Sprintf("Padded array field %q to meet field validation min_items on %s", fieldName, fixKind), false
-				}
-				return v, fmt.Sprintf("Padded field %q to meet field validation min_length on %s", fieldName, fixKind), false
+			tryFix: func() (any, string) {
+				return saf.resolveMinLengthFix(fixKind, fieldName, errorMessage, objMap[fieldName], fieldMap)
 			},
 		},
-		// 7. Max length - string or array
 		{
 			keywords: []string{"too long", "maximum length", "exceeds maximum"},
-			tryFix: func() (any, string, bool) {
-				isArray := strings.Contains(errorMessage, "exceeds maximum") && strings.Contains(errorMessage, "items")
-				var v any
-				if isArray {
-					v = truncateArrayToMaxLength(fieldName, objMap[fieldName], fieldMap, saf.logger)
-				} else {
-					v = truncateToMaxLength(fieldName, objMap[fieldName], fieldMap, saf.logger)
-				}
-				if v == nil {
-					return nil, "", false
-				}
-				if isArray {
-					return v, fmt.Sprintf("Truncated array field %q to meet field validation max_items on %s", fieldName, fixKind), false
-				}
-				return v, fmt.Sprintf("Truncated field %q to meet field validation max_length on %s", fieldName, fixKind), false
+			tryFix: func() (any, string) {
+				return saf.resolveMaxLengthFix(fixKind, fieldName, errorMessage, objMap[fieldName], fieldMap)
 			},
 		},
 	}
+}
 
-	for _, strategy := range strategies {
-		matches := false
-		for _, keyword := range strategy.keywords {
-			if strings.Contains(errorMessage, keyword) {
-				matches = true
-				break
-			}
-		}
-		if !matches {
-			continue
-		}
-
-		fixedValue, msg, skip := strategy.tryFix()
-		if fixedValue != nil {
-			strPtr, strPtrOk := fixedValue.(*string)
-			if strPtrOk && strPtr == nil {
-				continue
-			}
-			when.When(func() bool { return strPtrOk && strPtr != nil }).Then(func() {
-				objMap[fieldName] = *strPtr
-			}).OrElse(func() {
-				objMap[fieldName] = fixedValue
-			}).Run()
-			return true, msg
-		} else if skip {
-			continue
-		}
+func resolveMissingRequiredFieldFix(fixKind, fieldName string, fieldMap map[string]any) (any, string) {
+	v, _, detail := resolveRequiredFieldDefault(fixKind, fieldName, fieldMap)
+	if v != nil {
+		return v, fmt.Sprintf("Added missing required field %q using %s", fieldName, detail)
 	}
+	if fieldName == "account_id" || fieldName == "created_by" || fieldName == "updated_by" {
+		return pkgctx.SystemAccountID,
+			fmt.Sprintf("Added missing required field %q using system account attribution (%s)", fieldName, pkgctx.SystemAccountID)
+	}
+	return nil, ""
+}
 
-	return false, ""
+func resolveEnumValidationFix(fixKind, fieldName string, currentVal any, fieldMap map[string]any) (any, string) {
+	if fieldName == objects.FieldKeyStatus {
+		// Lifecycle status repairs belong strictly to processInvalidLifecycleStatusIssue;
+		// never fall back to spec enum[0] (e.g. "exploring"), which silently regresses valid statuses.
+		return nil, ""
+	}
+	if fieldName == objects.FieldKeyModelTier {
+		canonical, changed, ok := normalizeLegacyModelTier(currentVal)
+		if !ok || !changed {
+			return nil, ""
+		}
+		return canonical, fmt.Sprintf("Normalized legacy model_tier %q to canonical %q on %s", currentVal, canonical, fixKind)
+	}
+	v := extractEnumValue(fieldMap)
+	if v == nil {
+		return nil, ""
+	}
+	return v, fmt.Sprintf("Set field %q to first allowed enum value %v (field validation on %s)", fieldName, v, fixKind)
+}
+
+func (saf *SpecBasedAutoFixer) resolveMinLengthFix(fixKind, fieldName, errorMessage string, currentVal any, fieldMap map[string]any) (any, string) {
+	isArray := strings.Contains(errorMessage, "requires at least") && strings.Contains(errorMessage, "items")
+	var v any
+	if isArray {
+		v = padArrayToMinLength(fieldName, currentVal, fieldMap, saf.logger)
+	} else {
+		v = padToMinLength(fieldName, currentVal, fieldMap, saf.logger)
+	}
+	if v == nil {
+		return nil, ""
+	}
+	if isArray {
+		return v, fmt.Sprintf("Padded array field %q to meet field validation min_items on %s", fieldName, fixKind)
+	}
+	return v, fmt.Sprintf("Padded field %q to meet field validation min_length on %s", fieldName, fixKind)
+}
+
+func (saf *SpecBasedAutoFixer) resolveMaxLengthFix(fixKind, fieldName, errorMessage string, currentVal any, fieldMap map[string]any) (any, string) {
+	isArray := strings.Contains(errorMessage, "exceeds maximum") && strings.Contains(errorMessage, "items")
+	var v any
+	if isArray {
+		v = truncateArrayToMaxLength(fieldName, currentVal, fieldMap, saf.logger)
+	} else {
+		v = truncateToMaxLength(fieldName, currentVal, fieldMap, saf.logger)
+	}
+	if v == nil {
+		return nil, ""
+	}
+	if isArray {
+		return v, fmt.Sprintf("Truncated array field %q to meet field validation max_items on %s", fieldName, fixKind)
+	}
+	return v, fmt.Sprintf("Truncated field %q to meet field validation max_length on %s", fieldName, fixKind)
 }

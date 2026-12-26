@@ -5,6 +5,8 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 // Hook defines an interface for telemetry hooks that can be injected into the system.
@@ -101,19 +103,9 @@ func (h *InMemoryHook) OnSpanEnd(ctx context.Context, err error) {
 		record.Err = err.Error()
 	}
 
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	capLimit := h.capacity
-	if capLimit <= 0 {
-		capLimit = 1024
-		h.capacity = capLimit
-	}
-	if len(h.spans) >= capLimit {
-		copy(h.spans, h.spans[1:])
-		h.spans[len(h.spans)-1] = record
-		return
-	}
-	h.spans = append(h.spans, record)
+	concurrency.DoLocked(&h.mu, func() {
+		h.spans = appendRingRecord(h.spans, h.resolvedCapacityLocked(), record)
+	})
 }
 
 // RecordMetric appends a metric record to the in-memory ring-buffer.
@@ -127,19 +119,25 @@ func (h *InMemoryHook) RecordMetric(ctx context.Context, name string, value floa
 		Tags:      maps.Clone(tags),
 		Timestamp: time.Now().UTC(),
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	capLimit := h.capacity
-	if capLimit <= 0 {
-		capLimit = 1024
-		h.capacity = capLimit
+	concurrency.DoLocked(&h.mu, func() {
+		h.metrics = appendRingRecord(h.metrics, h.resolvedCapacityLocked(), record)
+	})
+}
+
+func (h *InMemoryHook) resolvedCapacityLocked() int {
+	if h.capacity <= 0 {
+		h.capacity = 1024
 	}
-	if len(h.metrics) >= capLimit {
-		copy(h.metrics, h.metrics[1:])
-		h.metrics[len(h.metrics)-1] = record
-		return
+	return h.capacity
+}
+
+func appendRingRecord[T any](buf []T, limit int, record T) []T {
+	if len(buf) >= limit {
+		copy(buf, buf[1:])
+		buf[len(buf)-1] = record
+		return buf
 	}
-	h.metrics = append(h.metrics, record)
+	return append(buf, record)
 }
 
 // GetRecentSpans returns a snapshot of recorded spans.
@@ -147,14 +145,14 @@ func (h *InMemoryHook) GetRecentSpans() []SpanRecord {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	out := make([]SpanRecord, len(h.spans))
-	for i, s := range h.spans {
-		s.Tags = maps.Clone(s.Tags)
-		out[i] = s
-	}
-	return out
+	return concurrency.WithRLocked(&h.mu, func() []SpanRecord {
+		out := make([]SpanRecord, len(h.spans))
+		for i, s := range h.spans {
+			s.Tags = maps.Clone(s.Tags)
+			out[i] = s
+		}
+		return out
+	})
 }
 
 // GetRecentMetrics returns a snapshot of recorded metrics.
@@ -162,14 +160,14 @@ func (h *InMemoryHook) GetRecentMetrics() []MetricRecord {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	out := make([]MetricRecord, len(h.metrics))
-	for i, m := range h.metrics {
-		m.Tags = maps.Clone(m.Tags)
-		out[i] = m
-	}
-	return out
+	return concurrency.WithRLocked(&h.mu, func() []MetricRecord {
+		out := make([]MetricRecord, len(h.metrics))
+		for i, m := range h.metrics {
+			m.Tags = maps.Clone(m.Tags)
+			out[i] = m
+		}
+		return out
+	})
 }
 
 // Clear resets the buffered spans and metrics.

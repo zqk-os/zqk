@@ -456,30 +456,33 @@ func TestAutoTransitionEvaluation(t *testing.T) {
 			objects.FieldKeyUpdatedBy:     "test",
 		}
 
-		// Create milestones in graph (with retry for connection issues)
-		var err error
-		for i := 0; i < 3; i++ {
-			if err = graphStorage.Create(ctx, secCtx, milestone1); err == nil {
-				break
+		// Create milestones in graph (with deterministic ticker retry for connection issues)
+		createWithRetry := func(obj map[string]any) error {
+			var createErr error
+			retryTick := time.NewTicker(50 * time.Millisecond)
+			defer retryTick.Stop()
+			for i := 0; i < 3; i++ {
+				if createErr = graphStorage.Create(ctx, secCtx, obj); createErr == nil {
+					return nil
+				}
+				if i < 2 {
+					select {
+					case <-retryTick.C:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
 			}
-			time.Sleep(100 * time.Millisecond)
+			return createErr
 		}
-		if err != nil {
-			t.Skipf("Skipping test due to connection issue creating milestone 1: %v", err)
-			return
+		if err := createWithRetry(milestone1); err != nil {
+			t.Fatalf("failed to create milestone 1 in graph storage: %v", err)
 		}
-
-		for i := 0; i < 3; i++ {
-			if err = graphStorage.Create(ctx, secCtx, milestone2); err == nil {
-				break
+		if err := createWithRetry(milestone2); err != nil {
+			if delErr := graphStorage.Delete(ctx, secCtx, milestone1ID, false); delErr != nil {
+				t.Logf("cleanup delete milestone 1 failed: %v", delErr)
 			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		if err != nil {
-			//nolint:errcheck // Test cleanup - errors are acceptable
-			_ = graphStorage.Delete(ctx, secCtx, milestone1ID, false)
-			t.Skipf("Skipping test due to connection issue creating milestone 2: %v", err)
-			return
+			t.Fatalf("failed to create milestone 2 in graph storage: %v", err)
 		}
 
 		// Create backlog item with linked milestones

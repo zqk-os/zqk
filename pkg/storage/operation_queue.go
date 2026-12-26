@@ -134,13 +134,9 @@ func initWakeDispatcher() {
 						continue
 					}
 					var cb func()
-					_ = concurrency.RunInRLockOrLog(
-						&executorWakeMu, locknames.LockNameOperationQueueGetWakeCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							cb = executorWakeCallback
-							return nil
-						},
-					)
+					runStorageRLock(&executorWakeMu, locknames.LockNameOperationQueueGetWakeCallback, func() {
+						cb = executorWakeCallback
+					})
 					if cb != nil {
 						cb()
 					}
@@ -151,13 +147,9 @@ func initWakeDispatcher() {
 
 // SetExecutorWakeCallback sets the callback to wake executor workers
 func SetExecutorWakeCallback(callback func()) {
-	_ = concurrency.RunInLockOrLog(
-		&executorWakeMu, locknames.LockNameOperationQueueSetWakeCallback, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			executorWakeCallback = callback
-			return nil
-		},
-	)
+	runStorageLock(&executorWakeMu, locknames.LockNameOperationQueueSetWakeCallback, func() {
+		executorWakeCallback = callback
+	})
 }
 
 // Enqueue adds an operation to the queue
@@ -204,14 +196,7 @@ func (q *OperationQueue) EnqueueWithContext(ctx context.Context, op *Operation) 
 				q.operations = append(q.operations, op)
 			}
 
-			// Notify that operation was enqueued
-			if q.notifier != nil {
-				var _err_82889821 = q.notifier.NotifyStatus(op, "", StatusPending)
-				if //nolint:errcheck // Notification errors are non-critical
-				_err_82889821 != nil {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82889821).Log()
-				}
-			}
+			q.notifyStatusBestEffort(op, "", StatusPending)
 			return nil
 		},
 	)
@@ -236,44 +221,47 @@ func (q *OperationQueue) EnqueueWithContext(ctx context.Context, op *Operation) 
 // Dequeue removes and returns the highest priority operation
 func (q *OperationQueue) Dequeue() *Operation {
 	var result *Operation
-	_ = concurrency.RunInLockOrLog(
-		&q.mu, locknames.LockNameOperationQueueDequeue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if len(q.operations) == 0 {
-				return nil
-			}
+	runStorageLock(&q.mu, locknames.LockNameOperationQueueDequeue, func() {
+		if len(q.operations) == 0 {
+			return
+		}
 
-			// Find highest priority operation that's not running
-			for i, op := range q.operations {
-				if op.Status == StatusPending || op.Status == StatusRetrying {
-					// Remove from queue
-					q.operations = append(q.operations[:i], q.operations[i+1:]...)
-					result = op
-					return nil
-				}
+		// Find highest priority operation that's not running
+		for i, op := range q.operations {
+			status := op.GetStatus()
+			if status == StatusPending || status == StatusRetrying {
+				// Remove from queue
+				q.operations = append(q.operations[:i], q.operations[i+1:]...)
+				result = op
+				return
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return result
 }
 
 // Peek returns the next operation without removing it
 func (q *OperationQueue) Peek() *Operation {
 	var result *Operation
-	_ = concurrency.RunInRLockOrLog(
-		&q.mu, locknames.LockNameOperationQueuePeek, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, op := range q.operations {
-				if op.Status == StatusPending || op.Status == StatusRetrying {
-					result = op
-					return nil
-				}
+	runStorageRLock(&q.mu, locknames.LockNameOperationQueuePeek, func() {
+		for _, op := range q.operations {
+			status := op.GetStatus()
+			if status == StatusPending || status == StatusRetrying {
+				result = op
+				return
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return result
+}
+
+func (q *OperationQueue) notifyStatusBestEffort(op *Operation, oldStatus, newStatus OperationStatus) {
+	if q.notifier == nil {
+		return
+	}
+	if err := q.notifier.NotifyStatus(op, oldStatus, newStatus); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
 }
 
 // UpdateStatus updates the status of an operation
@@ -303,14 +291,7 @@ func (q *OperationQueue) UpdateStatus(op *Operation, newStatus OperationStatus) 
 		return errfmt.Newf(ConstMiscTimeoutUpdatingOperationStatus).Wrap(err)
 	}
 
-	// Notify status change
-	if q.notifier != nil {
-		var _err_82892644 = q.notifier.NotifyStatus(op, oldStatus, newStatus)
-		if //nolint:errcheck // Notification errors are non-critical
-		_err_82892644 != nil {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_82892644).Log()
-		}
-	}
+	q.notifyStatusBestEffort(op, oldStatus, newStatus)
 
 	return nil
 }
@@ -325,14 +306,10 @@ func (q *OperationQueue) GetStatus(operationID string) (*Operation, error) {
 			for _, op := range q.operations {
 				if op.ID == operationID {
 					// Acquire operation lock to read status
-					_ = concurrency.RunInRLockOrLog(
-						&op.mu, locknames.LockNameOperationGetStatus, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							result = op
-							found = true
-							return nil
-						},
-					)
+					runStorageRLock(&op.mu, locknames.LockNameOperationGetStatus, func() {
+						result = op
+						found = true
+					})
 					return nil
 				}
 			}
@@ -351,36 +328,24 @@ func (q *OperationQueue) GetStatus(operationID string) (*Operation, error) {
 // ListOperations returns all operations matching the filter
 func (q *OperationQueue) ListOperations(filter func(*Operation) bool) []*Operation {
 	var result []*Operation
-	_ = concurrency.RunInRLockOrLog(
-		&q.mu, locknames.LockNameOperationQueueList, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, op := range q.operations {
-				if filter == nil || filter(op) {
-					_ = concurrency.RunInRLockOrLog(
-						&op.mu, locknames.LockNameOperationListRead, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-						func() error {
-							result = append(result, op)
-							return nil
-						},
-					)
-				}
+	runStorageRLock(&q.mu, locknames.LockNameOperationQueueList, func() {
+		for _, op := range q.operations {
+			if filter == nil || filter(op) {
+				runStorageRLock(&op.mu, locknames.LockNameOperationListRead, func() {
+					result = append(result, op)
+				})
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return result
 }
 
 // Len returns the number of operations in the queue
 func (q *OperationQueue) Len() int {
 	var length int
-	_ = concurrency.RunInRLockOrLog(
-		&q.mu, locknames.LockNameOperationQueueLen, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			length = len(q.operations)
-			return nil
-		},
-	)
+	runStorageRLock(&q.mu, locknames.LockNameOperationQueueLen, func() {
+		length = len(q.operations)
+	})
 	return length
 }
 
@@ -389,50 +354,41 @@ func generateOperationID() string {
 	return fmt.Sprintf("op-%d", time.Now().UnixNano())
 }
 
+// GetStatus returns the operation status under the operation read lock.
+func (op *Operation) GetStatus() OperationStatus {
+	op.mu.RLock()
+	defer op.mu.RUnlock()
+	return op.Status
+}
+
 // SetError sets the error for an operation
 func (op *Operation) SetError(err error) {
-	_ = concurrency.RunInLockOrLog(
-		&op.mu, locknames.LockNameOperationSetError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			op.Error = err
-			return nil
-		},
-	)
+	runStorageLock(&op.mu, locknames.LockNameOperationSetError, func() {
+		op.Error = err
+	})
 }
 
 // GetError returns the error for an operation
 func (op *Operation) GetError() error {
 	var result error
-	_ = concurrency.RunInRLockOrLog(
-		&op.mu, locknames.LockNameOperationGetError, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			result = op.Error
-			return nil
-		},
-	)
+	runStorageRLock(&op.mu, locknames.LockNameOperationGetError, func() {
+		result = op.Error
+	})
 	return result
 }
 
 // CanRetry returns true if the operation can be retried
 func (op *Operation) CanRetry() bool {
 	var canRetry bool
-	_ = concurrency.RunInRLockOrLog(
-		&op.mu, locknames.LockNameOperationCanRetry, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			canRetry = op.RetryCount < op.MaxRetries && op.Status != StatusCancelled
-			return nil
-		},
-	)
+	runStorageRLock(&op.mu, locknames.LockNameOperationCanRetry, func() {
+		canRetry = op.RetryCount < op.MaxRetries && op.Status != StatusCancelled
+	})
 	return canRetry
 }
 
 // IncrementRetry increments the retry count
 func (op *Operation) IncrementRetry() {
-	_ = concurrency.RunInLockOrLog(
-		&op.mu, locknames.LockNameOperationIncrementRetry, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			op.RetryCount++
-			return nil
-		},
-	)
+	runStorageLock(&op.mu, locknames.LockNameOperationIncrementRetry, func() {
+		op.RetryCount++
+	})
 }

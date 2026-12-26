@@ -578,8 +578,6 @@ func TestEnsureObjectIDCacheReady_StorageForWarm(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	time.Sleep(100 * time.Millisecond)
-
 	// Get a storage instance (same way async check does)
 	stdctx := pkgctx.NewSystemContext()
 	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
@@ -671,8 +669,6 @@ func TestEnsureObjectIDCacheReady_StorageForWarm_AlreadyLoaded(t *testing.T) {
 	if err := fileutil.WriteFile(path, []byte(content), paths.FilePerm644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-
-	time.Sleep(100 * time.Millisecond)
 
 	stdctx := pkgctx.NewSystemContext()
 	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
@@ -809,18 +805,12 @@ func TestObjectIDCache_BuildCache_BuildsReverseReferenceIndex(t *testing.T) {
 	// Check object ID cache file first; if it wasn't created, the build path may not have completed (e.g. kind discovery).
 	objectIDCachePath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, "object-id-cache.json")
 	if _, err := fileutil.Stat(objectIDCachePath); err != nil {
-		t.Skipf("Object ID cache file not created (build path may vary): %v", err)
+		t.Fatalf("Object ID cache file not created at %s: %v", objectIDCachePath, err)
 	}
 
 	revCachePath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, "reverse-reference-index.json")
 	if _, err := fileutil.Stat(revCachePath); err != nil {
-		if fileutil.IsNotExist(err) {
-			// Reverse ref build path may not run in all environments (e.g. kind discovery); covered by storage unit tests.
-			t.Skipf("Reverse reference index file not created (object ID cache was); see pkg/storage reverse_reference_index_test.go")
-		} else {
-			t.Errorf("Stat reverse reference index cache: %v", err)
-		}
-		return
+		t.Fatalf("Reverse reference index file not created at %s: %v", revCachePath, err)
 	}
 
 	// Verify it can be loaded

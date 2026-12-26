@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/outputtypes"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -130,14 +131,14 @@ func TestCycle108_CircuitBreaker_Comprehensive(t *testing.T) {
 	cbFast.RecordFailure()
 	assert.Equal(t, StateOpen, cbFast.State())
 
-	// Wait for recovery timeout to transition into Half-Open
-	time.Sleep(15 * time.Millisecond)
-	err := cbFast.AllowRequest()
-	assert.NoError(t, err, "first canary probe should be allowed")
+	// Wait deterministically for recovery timeout to allow first canary probe into Half-Open.
+	testkit.Eventually(t, time.Second, 2*time.Millisecond, func() bool {
+		return cbFast.AllowRequest() == nil
+	})
 	assert.Equal(t, StateHalfOpen, cbFast.State())
 
 	// Exceeded probe limit in half-open
-	err = cbFast.AllowRequest()
+	err := cbFast.AllowRequest()
 	assert.ErrorIs(t, err, ErrCircuitHalfOpenProbing)
 
 	// Failure in half-open immediately returns to Open
@@ -594,7 +595,9 @@ func TestCycle108_Gossip_Comprehensive(t *testing.T) {
 
 	// Gossip Member Pool & Suspicion Clearing
 	pool := NewGossipMemberPool(time.Now)
-	pool.AddMember(NodeMetadata{ID: "node-1", State: NodeAlive, Incarnation: 1})
+	if err := pool.AddMember(NodeMetadata{ID: "node-1", State: NodeAlive, Incarnation: 1}); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	assert.Equal(t, 1, pool.MemberCount())
 
 	// Clear suspicion when alive does nothing
@@ -1118,9 +1121,9 @@ func TestCycle108_OperationalDynamicProof_Pipeline(t *testing.T) {
 		// Dispatch through event mesh
 		dispatchErr := dispatcher.Dispatch(ctx, entry)
 		if dispatchErr != nil {
-			// Backoff and retry
+			// Verify adaptive backoff calculation produces a positive retry interval.
 			sleepTime := backoffCalc.Calculate(1, 5*time.Millisecond)
-			time.Sleep(sleepTime)
+			require.Greater(t, sleepTime, time.Duration(0))
 
 			retryErr := dispatcher.Dispatch(ctx, entry)
 			if retryErr != nil {

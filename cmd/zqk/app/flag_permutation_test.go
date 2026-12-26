@@ -138,7 +138,11 @@ func TestCommandFlagPermutations(t *testing.T) {
 				// Create isolated project root to avoid touching real data
 				tempDir := t.TempDir()
 				_ = zqkenv.ProjectRoot().Set(tempDir)
-				defer zqkenv.ProjectRoot().Unset()
+				defer func() {
+					if err := zqkenv.ProjectRoot().Unset(); err != nil {
+						t.Errorf("unexpected error: %v", err)
+					}
+				}()
 
 				// Setup context with mocked dependencies
 				ctx := context.Background()

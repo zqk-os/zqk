@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -43,17 +44,23 @@ func setupMockAntigravityScript(t *testing.T, root, invocationsPath, startedMark
 }
 
 func waitForSingleWakeLease(root, startedMarker string, timeout time.Duration) []process.WakeLease {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
 		if _, statErr := os.Stat(startedMarker); statErr == nil {
 			leases, listErr := process.ListWakeLeases(root)
 			if listErr == nil && len(leases) == 1 {
 				return leases
 			}
 		}
-		time.Sleep(25 * time.Millisecond)
+		select {
+		case <-ticker.C:
+		case <-timer.C:
+			return nil
+		}
 	}
-	return nil
 }
 
 func releaseAndWaitWake(t *testing.T, releaseMarker string, wg *sync.WaitGroup) {
@@ -89,10 +96,10 @@ func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversatio
 	var firstErr error
 	var wg sync.WaitGroup
 	wg.Add(1)
-	go func(wakeCtx context.Context) {
+	goroutinelabels.NewGoroutine("primaryorch_wake_lease_test", "invoke adapter wake concurrently").StartSimple(func() {
 		defer wg.Done()
-		firstRes, firstErr = adapter.Wake(wakeCtx, root, b, req)
-	}(ctx)
+		firstRes, firstErr = adapter.Wake(ctx, root, b, req)
+	})
 
 	leases := waitForSingleWakeLease(root, startedMarker, 5*time.Second)
 	if len(leases) != 1 {

@@ -3,7 +3,6 @@ package vet
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"io/fs"
 	"path/filepath"
@@ -11,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 var pyChmodOctalRe = regexp.MustCompile(`os\.chmod\s*\([^,\n]+,\s*(0[oO][0-7]{3,4})`)
@@ -21,19 +20,23 @@ var pyChmodOctalRe = regexp.MustCompile(`os\.chmod\s*\([^,\n]+,\s*(0[oO][0-7]{3,
 // weak cryptographic hashes, and unsanitized log-injection sinks) are blocked
 // locally at pre-commit and pre-push time.
 func CheckSecurityGuards(root string, cfg *GatesConfig) ([]Finding, error) {
+	return checkSecurityGuardsWithCache(root, cfg, nil)
+}
+
+func checkSecurityGuardsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
 
 	var findings []Finding
 
-	pyFindings, err := checkPythonChmodPerms(root)
+	pyFindings, err := checkPythonChmodPerms(root, cache)
 	if err != nil {
 		return nil, err
 	}
 	findings = append(findings, pyFindings...)
 
-	goFindings, err := checkGoSecurityGuards(root, cfg)
+	goFindings, err := checkGoSecurityGuardsWithCache(root, cfg, cache)
 	if err != nil {
 		return nil, err
 	}
@@ -42,10 +45,11 @@ func CheckSecurityGuards(root string, cfg *GatesConfig) ([]Finding, error) {
 	return findings, nil
 }
 
-func checkPythonChmodPerms(root string) ([]Finding, error) {
+func checkPythonChmodPerms(root string, cache *RepoScanCache) ([]Finding, error) {
 	var findings []Finding
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if d.IsDir() {
@@ -60,11 +64,13 @@ func checkPythonChmodPerms(root string) ([]Finding, error) {
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		raw, readErr := fileutil.ReadFile(path)
+		raw, readErr := cachedReadFile(root, rel, cache)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 		lines := strings.Split(string(raw), "\n")
@@ -103,25 +109,30 @@ func checkPythonChmodPerms(root string) ([]Finding, error) {
 	return findings, err
 }
 
-func checkGoSecurityGuards(root string, cfg *GatesConfig) ([]Finding, error) {
-	files, err := collectGoFiles(root, cfg.Hygiene.GoScanDirs)
+func checkGoSecurityGuardsWithCache(root string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	files, err := cachedCollectGoFiles(root, cfg.Hygiene.GoScanDirs, cache)
 	if err != nil {
 		return nil, err
 	}
+	return checkGoSecurityGuardsFilesWithCache(root, files, cfg, cache)
+}
 
-	fset := token.NewFileSet()
+func checkGoSecurityGuardsFilesWithCache(root string, files []string, cfg *GatesConfig, cache *RepoScanCache) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+
 	var findings []Finding
 
 	for _, rel := range files {
 		if strings.HasSuffix(rel, "_test.go") || isPathExempt(rel, cfg.Hygiene.Exemptions) {
 			continue
 		}
-		abs := filepath.Join(root, rel)
-		src, readErr := fileutil.ReadFile(abs)
+		src, readErr := cachedReadFile(root, rel, cache)
 		if readErr != nil || isGeneratedCode(src) {
 			continue
 		}
-		node, parseErr := parser.ParseFile(fset, rel, src, parser.ParseComments)
+		fset, node, _, parseErr := cachedParseGoFile(root, rel, 0, cache)
 		if parseErr != nil {
 			continue
 		}

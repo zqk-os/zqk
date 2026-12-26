@@ -11,7 +11,8 @@ import (
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -35,10 +36,7 @@ func NewBindCmd() *cobra.Command {
 }
 
 func runBind(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	var flags clipkg.FlagBag
 	reqFlag := flags.String(cmd, "req")
@@ -142,9 +140,7 @@ func executeExplicitBinding(
 	}
 
 	// Refresh dashboard state and save lite-file
-	state := NewDashboardState()
-	_ = state.LoadFromStorage(ctx, proc, false, "", "")
-	_ = state.SaveToLiteFile(proc.ProjectRoot())
+	refreshDashboardLiteCache(ctx, proc)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n%s Lineage updated successfully! Run 'zqk test dashboard' to inspect.\n", green("✓"))))
 	return nil
@@ -255,7 +251,7 @@ func executeAutoBinding(
 	dryRun bool,
 	cmd *cobra.Command,
 ) error {
-	sp, secCtx, projectRoot := proc.Storage(), proc.SecurityContext(), proc.ProjectRoot()
+	sp, secCtx := proc.Storage(), proc.SecurityContext()
 	reqList, goalList := listActiveRequirementsAndGoals(ctx, sp, secCtx)
 
 	ui := cli.StandardUIPalette()
@@ -329,9 +325,7 @@ func executeAutoBinding(
 	}
 
 	// Refresh dashboard lite-file
-	stateRefresh := NewDashboardState()
-	_ = stateRefresh.LoadFromStorage(ctx, proc, false, "", "")
-	_ = stateRefresh.SaveToLiteFile(projectRoot)
+	refreshDashboardLiteCache(ctx, proc)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "\n%s Successfully applied %d lineage binding(s)! Working set is now closed.\n", green("✓"), boundCount)
 	return nil
@@ -513,21 +507,40 @@ func cleanLegacyFields(obj map[string]any) {
 	}
 }
 
+func refreshDashboardLiteCache(ctx context.Context, proc *cli.Processor) {
+	state := NewDashboardState()
+	if err := state.LoadFromStorage(ctx, proc, false, "", ""); err != nil {
+		logDashboardBestEffort("reload dashboard state after bind", err)
+		return
+	}
+	if err := state.SaveToLiteFile(proc.ProjectRoot()); err != nil {
+		logDashboardBestEffort("save dashboard lite cache after bind", err)
+	}
+}
+
 func listActiveRequirementsAndGoals(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (*storage.QueryResult, *storage.QueryResult) {
 	activeStatusFilter := map[string]any{
 		objects.FieldKeyStatus: map[string]any{"$nin": []any{objects.ObjectStatusComplete, objects.ObjectStatusArchived}},
 	}
 	reqFields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus, objects.FieldKeyGoalRefs}
 	goalFields := []string{objects.FieldKeyID, objects.FieldKeyTitle, objects.FieldKeyStatus}
-	reqList, _ := sp.List(ctx, secCtx, nil, storage.ListFilter{
+	reqList, reqErr := sp.List(ctx, secCtx, nil, storage.ListFilter{
 		Kind:    objects.KindRequirement,
 		Filters: activeStatusFilter,
 		Fields:  reqFields,
 	})
-	goalList, _ := sp.List(ctx, secCtx, nil, storage.ListFilter{
+	if reqErr != nil || reqList == nil {
+		logDashboardBestEffort("list active requirements for bind", reqErr)
+		reqList = &storage.QueryResult{}
+	}
+	goalList, goalErr := sp.List(ctx, secCtx, nil, storage.ListFilter{
 		Kind:    objects.KindGoal,
 		Filters: activeStatusFilter,
 		Fields:  goalFields,
 	})
+	if goalErr != nil || goalList == nil {
+		logDashboardBestEffort("list active goals for bind", goalErr)
+		goalList = &storage.QueryResult{}
+	}
 	return reqList, goalList
 }

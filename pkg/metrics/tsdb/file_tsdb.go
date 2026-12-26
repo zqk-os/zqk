@@ -259,7 +259,7 @@ func (db *FileTSDB) Close() error {
 		return nil
 	}
 	var first error
-	_ = db.withRootLocked(func() error {
+	if lockErr := db.withRootLocked(func() error {
 		if db.state.refs > 0 {
 			db.state.refs--
 		}
@@ -275,7 +275,9 @@ func (db *FileTSDB) Close() error {
 		}
 		fileTSDBRoots.Delete(fileTSDBRootKey(db.root))
 		return nil
-	})
+	}); lockErr != nil && first == nil {
+		first = lockErr
+	}
 	return first
 }
 

@@ -717,7 +717,13 @@ func TestDashboardState_StartBackgroundWALSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open wal: %v", err)
 	}
-	defer wal.Close()
+	t.Cleanup(func() {
+		cancel()
+		state.WaitBackgroundWALSubscribers()
+		if closeErr := lifecycle.CloseLifecycleWAL(tempDir); closeErr != nil {
+			t.Errorf("CloseLifecycleWAL(%s): %v", tempDir, closeErr)
+		}
+	})
 
 	event := &lifecycle.LifecycleEvent{
 		Ts:        time.Now().UTC(),
@@ -741,8 +747,10 @@ func TestDashboardState_StartBackgroundWALSubscriber(t *testing.T) {
 	}
 
 	cancel()
-	_ = wal.Close()
-	time.Sleep(50 * time.Millisecond)
+	state.WaitBackgroundWALSubscribers()
+	if err := lifecycle.CloseLifecycleWAL(tempDir); err != nil {
+		t.Fatalf("CloseLifecycleWAL(%s): %v", tempDir, err)
+	}
 }
 
 func TestDashboardState_HandleReferenceLinkedEvent(t *testing.T) {

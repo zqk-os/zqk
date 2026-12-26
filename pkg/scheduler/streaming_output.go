@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -55,6 +56,7 @@ func (w *streamingOutputWriter) Write(p []byte) (int, error) {
 	if w.file != nil {
 		if _, err := w.file.Write(p); err != nil {
 			// Best-effort: continue to ring buffer even if file write fails
+			logging.LogSwallowedError(err)
 		}
 	}
 	err := concurrency.RunInLock(&w.mu, func() error {
@@ -84,13 +86,15 @@ func (w *streamingOutputWriter) Preview() string {
 		return ""
 	}
 	var s string
-	_ = concurrency.RunInLock(&w.mu, func() error {
+	if err := concurrency.RunInLock(&w.mu, func() error {
 		if w.n == 0 {
 			return nil
 		}
 		s = string(w.ring[:w.n])
 		return nil
-	})
+	}); err != nil {
+		return ""
+	}
 	return s
 }
 
@@ -100,10 +104,12 @@ func (w *streamingOutputWriter) Len() int {
 		return 0
 	}
 	var n int
-	_ = concurrency.RunInLock(&w.mu, func() error {
+	if err := concurrency.RunInLock(&w.mu, func() error {
 		n = w.n
 		return nil
-	})
+	}); err != nil {
+		return 0
+	}
 	return n
 }
 

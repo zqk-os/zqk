@@ -30,7 +30,7 @@ func NewReportsCmd() *cobra.Command {
 		AddExample("Monte Carlo delivery forecast for a priority plan", "%s reports forecast --plan PRI-001").
 		AddExample("Executive ROI telemetry summary", "%s reports roi --format markdown --since 30d")
 
-	reportsCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsCommandBuilder(
+	reportsCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemReportsCommandBuilder(
 
 	// Apply help builder to command
 	), &cobra.Command{
@@ -71,16 +71,21 @@ func calculateReportMetrics(cmd *cobra.Command, metricLabel string) (*metrics.Pr
 		}
 	}
 
-	storageFactory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+	storageProvider, err := storage.GetGlobalStorageProviderCache().GetOrCreate(cmd.Context(), projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to initialize storage").Wrap(err)
 	}
-	storageProvider := storageFactory.GetStorage()
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	//nolint:errcheck // Flag get - error indicates flag not set, default used
-	includeCommitData, _ := cmd.Flags().GetBool("include-commit-data")
+	includeCommitData := false
+	if cmd.Flags().Lookup("include-commit-data") != nil {
+		var flags clipkg.FlagBag
+		includeCommitData = flags.Bool(cmd, "include-commit-data")
+		if err := flags.Err(); err != nil {
+			return nil, err
+		}
+	}
 
 	projectMetrics, err := metrics.CalculateProjectMetrics(
 		pkgctx.NewSystemContext(),

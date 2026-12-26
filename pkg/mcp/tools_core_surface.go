@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kindnames"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -176,12 +175,8 @@ func HandleWhatsNext(ctx context.Context, server *Server, args map[string]any) (
 	if skipMeasure {
 		cmdArgs["skip_measure"] = true
 	}
-	if agentID, ok := args[objects.FieldKeyAgentID].(string); ok && strings.TrimSpace(agentID) != emptyValue {
-		cmdArgs[objects.FieldKeyAgentID] = strings.TrimSpace(agentID)
-	}
-	if personaRef, ok := args["persona_ref"].(string); ok && strings.TrimSpace(personaRef) != emptyValue {
-		cmdArgs["persona_ref"] = strings.TrimSpace(personaRef)
-	}
+	copyTrimmedStringArg(cmdArgs, args, objects.FieldKeyAgentID)
+	copyTrimmedStringArg(cmdArgs, args, "persona_ref")
 	return execCLIWithTimeout(ctx, server, coreToolDefaultTimeout, cmdArgs)
 }
 
@@ -206,8 +201,8 @@ func HandleGrep(ctx context.Context, server *Server, args map[string]any) (any, 
 
 	root := resolveCoreToolProjectRoot(server)
 	relPath := "."
-	if rawPath, ok := args[objects.FieldKeyPath].(string); ok && strings.TrimSpace(rawPath) != emptyValue {
-		cleaned, err := sanitizeCoreGrepPath(root, strings.TrimSpace(rawPath))
+	if rawPath := strings.TrimSpace(objects.GetString(args, objects.FieldKeyPath)); rawPath != emptyValue {
+		cleaned, err := sanitizeCoreGrepPath(root, rawPath)
 		if err != nil {
 			return nil, err
 		}
@@ -304,30 +299,25 @@ func HandlePrepareContext(ctx context.Context, server *Server, args map[string]a
 		"_command_path":        GetCommandPath("agent prepare-context"),
 		objects.FieldKeyFormat: coreToolFormatArg(args, workflowFormatJSON),
 	}
-	if taskID, ok := args["task_id"].(string); ok && strings.TrimSpace(taskID) != emptyValue {
-		cmdArgs["task_id"] = strings.TrimSpace(taskID)
-	}
-	if personaRef, ok := args["persona_ref"].(string); ok && strings.TrimSpace(personaRef) != emptyValue {
-		cmdArgs["persona_ref"] = strings.TrimSpace(personaRef)
-	}
-	if desc, ok := args[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != emptyValue {
-		cmdArgs[objects.FieldKeyDescription] = strings.TrimSpace(desc)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "task_id")
+	copyTrimmedStringArg(cmdArgs, args, "persona_ref")
+	copyTrimmedStringArg(cmdArgs, args, objects.FieldKeyDescription)
 	if depth := coreToolIntArg(args, "depth", 0); depth > 0 {
 		cmdArgs["depth"] = depth
 	}
 	if tdd, ok := args["tdd"].(bool); ok && tdd {
 		cmdArgs["tdd"] = true
 	}
-	if host, ok := args["host"].(string); ok && strings.TrimSpace(host) != emptyValue {
-		cmdArgs["host"] = strings.TrimSpace(host)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "host")
 	return execCLIWithTimeout(ctx, server, coreToolDefaultTimeout, cmdArgs)
 }
 
 // HandleFeedRead reads pending agent-feed correspondence for a seat directly in-process.
-func HandleFeedRead(_ context.Context, server *Server, args map[string]any) (any, error) {
-	agentID := resolveCoreToolAgentID(server, args)
+func HandleFeedRead(ctx context.Context, server *Server, args map[string]any) (any, error) {
+	agentID, _, err := requireAuthenticatedFeedCallerFromArgs(ctx, server, args)
+	if err != nil {
+		return nil, err
+	}
 	if agentID == emptyValue {
 		return nil, NewElicitationError(
 			"Missing required parameter: agent_id",
@@ -364,6 +354,11 @@ func HandleFeedRead(_ context.Context, server *Server, args map[string]any) (any
 
 // HandleFeedWake sends a doer-safe wake signal via `feed wake`.
 func HandleFeedWake(ctx context.Context, server *Server, args map[string]any) (any, error) {
+	agentID, _, err := requireAuthenticatedFeedCallerFromArgs(ctx, server, args)
+	if err != nil {
+		return nil, err
+	}
+
 	message, _ := args["message"].(string)
 	message = strings.TrimSpace(message)
 	if message == emptyValue {
@@ -376,16 +371,12 @@ func HandleFeedWake(ctx context.Context, server *Server, args map[string]any) (a
 	}
 
 	cmdArgs := map[string]any{
-		"_command_path":        GetCommandPath("feed wake"),
-		"message":              message,
-		objects.FieldKeyFormat: coreToolFormatArg(args, workflowFormatJSON),
+		"_command_path":         GetCommandPath("feed wake"),
+		"message":               message,
+		objects.FieldKeyFormat:  coreToolFormatArg(args, workflowFormatJSON),
+		objects.FieldKeyAgentID: agentID,
 	}
-	if agentID := resolveCoreToolAgentID(server, args); agentID != emptyValue {
-		cmdArgs[objects.FieldKeyAgentID] = agentID
-	}
-	if toAgentID, ok := args["to_agent_id"].(string); ok && strings.TrimSpace(toAgentID) != emptyValue {
-		cmdArgs["to_agent_id"] = strings.TrimSpace(toAgentID)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "to_agent_id")
 	if awaitAck, ok := args["await_peer_ack"].(bool); ok && awaitAck {
 		cmdArgs["await_peer_ack"] = true
 	}
@@ -427,9 +418,7 @@ func HandleTestRun(ctx context.Context, server *Server, args map[string]any) (an
 	if verbose, ok := args["verbose"].(bool); ok && verbose {
 		cmdArgs["verbose"] = true
 	}
-	if timeoutStr, ok := args["timeout"].(string); ok && strings.TrimSpace(timeoutStr) != emptyValue {
-		cmdArgs["timeout"] = strings.TrimSpace(timeoutStr)
-	}
+	copyTrimmedStringArg(cmdArgs, args, "timeout")
 	if criteria := coreToolStringSliceArg(args, "criteria"); len(criteria) > 0 {
 		cmdArgs["criteria"] = criteria
 	}
@@ -476,7 +465,7 @@ func executeZPARQLQueryTool(ctx context.Context, server *Server, args map[string
 
 	idx := traversal.NewGraphIndex()
 	if hydrateFromStorage {
-		populateQueryIndexFromServer(ctx, server, idx, ast)
+		idx = populateQueryIndexFromServer(ctx, server, ast)
 	}
 
 	executor := traversal.NewQueryExecutor(idx)
@@ -495,38 +484,23 @@ func executeZPARQLQueryTool(ctx context.Context, server *Server, args map[string
 	}, nil
 }
 
-func populateQueryIndexFromServer(ctx context.Context, server *Server, idx *traversal.GraphIndex, ast *traversal.QueryAST) {
+func populateQueryIndexFromServer(ctx context.Context, server *Server, ast *traversal.QueryAST) *traversal.GraphIndex {
 	if server == nil || server.storageProvider == nil {
-		return
+		return traversal.NewGraphIndex()
 	}
-	secCtx := server.effectiveSecurityContext(ctx)
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
-
 	kinds := extractQueryTargetKinds(ast)
+	allKinds := defaultQueryIndexKinds()
 	if len(kinds) == 0 {
 		kinds = defaultQueryIndexKinds()
-	}
-
-	storageCtx := pkgctx.NewStorageContext()
-	for _, kind := range kinds {
-		resAny, err := server.storageProvider.List(ctx, secCtx, storageCtx, map[string]any{
-			objects.FieldKeyKind: kind,
-		})
-		if err != nil || resAny == nil {
-			continue
+		registry := objects.GetGlobalFieldRegistry()
+		if err := registry.LoadFields(); err != nil {
+			logging.FluentEvent(logging.GetLoggerFromContext(ctx)).Debug("best-effort field registry load failed during query hydration").WithError(err).Log()
 		}
-		adapter := AdaptStorageResult(resAny)
-		for _, obj := range adapter.Objects {
-			id, _ := obj[objects.FieldKeyID].(string)
-			if id == emptyValue {
-				continue
-			}
-			idx.AddNode(id, kind, obj)
-			indexQueryObjectEdges(idx, id, obj)
+		if allKinds, err := registry.GetAllKinds(); err == nil && len(allKinds) > 0 {
+			kinds = allKinds
 		}
 	}
+	return loadMCPQueryIndex(ctx, server, ast, kinds, allKinds)
 }
 
 func extractQueryTargetKinds(ast *traversal.QueryAST) []string {
@@ -564,60 +538,17 @@ func defaultQueryIndexKinds() []string {
 	}
 }
 
-func indexQueryObjectEdges(idx *traversal.GraphIndex, sourceID string, obj map[string]any) {
-	for fieldName, fieldVal := range obj {
-		switch {
-		case fieldName == "depends_on":
-			addQueryEdges(idx, sourceID, "depends_on", fieldVal)
-		case strings.HasSuffix(fieldName, "_refs"):
-			addQueryEdges(idx, sourceID, fieldName, fieldVal)
-			if shortRel := strings.TrimSuffix(fieldName, "_refs"); shortRel != fieldName {
-				addQueryEdges(idx, sourceID, shortRel, fieldVal)
-			}
-		case strings.HasSuffix(fieldName, "_ref"):
-			addQueryEdges(idx, sourceID, fieldName, fieldVal)
-			if shortRel := strings.TrimSuffix(fieldName, "_ref"); shortRel != fieldName {
-				addQueryEdges(idx, sourceID, shortRel, fieldVal)
-			}
-		}
-	}
-}
-
-func addQueryEdges(idx *traversal.GraphIndex, sourceID, relation string, val any) {
-	switch v := val.(type) {
-	case string:
-		if v != "" {
-			idx.AddEdge(sourceID, relation, v)
-		}
-	case []string:
-		for _, target := range v {
-			if target != "" {
-				idx.AddEdge(sourceID, relation, target)
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if target, ok := item.(string); ok && target != "" {
-				idx.AddEdge(sourceID, relation, target)
-			}
-		}
+func copyTrimmedStringArg(dst, args map[string]any, key string) {
+	if val := strings.TrimSpace(objects.GetString(args, key)); val != emptyValue {
+		dst[key] = val
 	}
 }
 
 func coreToolFormatArg(args map[string]any, fallback string) string {
-	if f, ok := args[objects.FieldKeyFormat].(string); ok && strings.TrimSpace(f) != emptyValue {
-		return strings.TrimSpace(f)
+	if f := strings.TrimSpace(objects.GetString(args, objects.FieldKeyFormat)); f != emptyValue {
+		return f
 	}
 	return fallback
-}
-
-func resolveCoreToolAgentID(server *Server, args map[string]any) string {
-	agentID, _ := args[objects.FieldKeyAgentID].(string)
-	agentID = strings.TrimSpace(agentID)
-	if agentID == emptyValue && server != nil {
-		agentID = strings.TrimSpace(server.GetCallerAccountID())
-	}
-	return agentID
 }
 
 func resolveCoreToolProjectRoot(server *Server) string {

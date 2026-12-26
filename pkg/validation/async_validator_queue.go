@@ -26,68 +26,63 @@ func (av *AsyncValidator) Enqueue(objectID, objectKind, filePath string, priorit
 	default:
 		// Continue
 	}
-	// Check cache first - if valid cached state exists, skip enqueueing
-	if state, ok := av.GetCachedState(objectID); ok {
-		// Quick mtime check before expensive checksum computation
-		info, err := fileutil.Stat(filePath)
-		if err == nil {
-			// File exists - check if mtime changed (quick check)
-			// If mtime hasn't changed, file likely hasn't changed
-			// Only compute checksum if mtime changed or we can't stat
-			if !info.ModTime().After(state.LastValidated) {
-				// File mtime hasn't changed - likely unchanged, but still check integrity issues
-				hasIntegrityIssues := false
-				for _, issue := range state.Issues {
-					if issue.Category == "integrity" {
-						hasIntegrityIssues = true
-						break
-					}
-				}
-				if !hasIntegrityIssues && !hasBlockingReferenceIssues(state.Issues) {
-					// File likely unchanged and no integrity or blocking reference issues - use cached state
-					av.sendProgress(ValidationProgress{
-						Status:        objects.ObjectStatusCompleted,
-						CurrentObject: objectID,
-					})
-					return true // Cache hit
-				}
-			}
+	if av.tryUseCachedState(objectID, objectKind, filePath) {
+		return true
+	}
+	if av.enqueueNewTask(objectID, objectKind, filePath, priority) {
+		return true // Already enqueued this run - treat as "no work" to avoid double-count
+	}
+
+	av.notifyWorkers() // Signal workers that tasks are available
+
+	// Wake worker if needed (on-demand pattern)
+	av.wakeWorkerIfNeeded()
+
+	return false // Cache miss
+}
+
+func hasIntegrityIssues(issues []ValidationIssue) bool {
+	for _, issue := range issues {
+		if issue.Category == "integrity" {
+			return true
 		}
+	}
+	return false
+}
 
-		// File mtime changed or stat failed - verify with checksum
-		currentChecksum := av.computeChecksum(filePath)
-		if state.Checksum == currentChecksum {
-			// CRITICAL: Even if file checksum matches, we must re-validate if:
-			// 1. There are integrity issues (expected hash in registry may have been updated)
-			// 2. Hash registry file was updated more recently than cache entry
-			// 3. There are blocking reference/relational issues that may have resolved externally
-			// This ensures cache stays in sync when hash registry is updated by auto-fix or dependencies resolve
-			hasIntegrityIssues := false
-			for _, issue := range state.Issues {
-				if issue.Category == "integrity" {
-					hasIntegrityIssues = true
-					break
-				}
-			}
+func (av *AsyncValidator) tryUseCachedState(objectID, objectKind, filePath string) bool {
+	state, ok := av.GetCachedState(objectID)
+	if !ok {
+		return false
+	}
+	integrityIssues := hasIntegrityIssues(state.Issues)
+	blockingRefIssues := hasBlockingReferenceIssues(state.Issues)
 
-			// Check if hash registry was updated more recently than cache entry
-			hashRegistryUpdated := av.checkHashRegistryUpdated(objectKind, filePath, state.LastValidated)
-
-			if !hasIntegrityIssues && !hashRegistryUpdated && !hasBlockingReferenceIssues(state.Issues) {
-				// File unchanged, no integrity issues, hash registry hasn't been updated, and no blocking reference issues
-				// Cached state is valid - skip validation
-				// Send progress update for cached result (non-blocking - drop if channel full or closed)
-				av.sendProgress(ValidationProgress{
-					Status:        objects.ObjectStatusCompleted,
-					CurrentObject: objectID,
-				})
-				return true // Cache hit
-			}
-			// Has integrity issues, blocking reference issues, or hash registry was updated - must re-validate
+	// Quick mtime check before expensive checksum computation.
+	if info, err := fileutil.Stat(filePath); err == nil {
+		if !info.ModTime().After(state.LastValidated) && !integrityIssues && !blockingRefIssues {
+			av.sendProgressUpdate(objectID, objects.ObjectStatusCompleted)
+			return true
 		}
 	}
 
-	// File changed or not in cache - enqueue for validation (dedupe by ObjectID across batches)
+	// File mtime changed or stat failed - verify with checksum.
+	currentChecksum := av.computeChecksum(filePath)
+	if state.Checksum != currentChecksum {
+		return false
+	}
+
+	// Even if file checksum matches, re-validate when integrity issues, hash registry updates,
+	// or blocking reference issues are present.
+	hashRegistryUpdated := av.checkHashRegistryUpdated(objectKind, filePath, state.LastValidated)
+	if !integrityIssues && !hashRegistryUpdated && !blockingRefIssues {
+		av.sendProgressUpdate(objectID, objects.ObjectStatusCompleted)
+		return true
+	}
+	return false
+}
+
+func (av *AsyncValidator) enqueueNewTask(objectID, objectKind, filePath string, priority int) bool {
 	var alreadyEnqueued bool
 	if err := concurrency.RunInLockWithLogger(
 		&av.mu,
@@ -117,16 +112,7 @@ func (av *AsyncValidator) Enqueue(objectID, objectKind, filePath string, priorit
 			String("object_id", objectID).
 			Log()
 	}
-	if alreadyEnqueued {
-		return true // Already enqueued this run - treat as "no work" to avoid double-count
-	}
-
-	av.notifyWorkers() // Signal workers that tasks are available
-
-	// Wake worker if needed (on-demand pattern)
-	av.wakeWorkerIfNeeded()
-
-	return false // Cache miss
+	return alreadyEnqueued
 }
 
 // EnqueueBatch adds multiple validation tasks
@@ -226,6 +212,20 @@ func (av *AsyncValidator) wakeWorkerIfNeeded() {
 		LockNameAsyncValidatorStartWorker,
 		lockLoggerSystem(),
 		func() error {
+			// Do not spawn new workers once shutdown or cancellation has started
+			select {
+			case <-av.shutdown:
+				return nil
+			default:
+			}
+			if av.ctx != nil {
+				select {
+				case <-av.ctx.Done():
+					return nil
+				default:
+				}
+			}
+
 			// Double-check after acquiring lock
 			currentWorkers = int(av.activeWorkers.Load())
 			if currentWorkers >= av.maxWorkers {

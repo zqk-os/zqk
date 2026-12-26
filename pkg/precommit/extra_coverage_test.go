@@ -3,7 +3,8 @@ package precommit
 
 import (
 	"encoding/json"
-	"os"
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestAggregate_SkipsStagingAndNonJSON(t *testing.T) {
 	if err := fileutil.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ignore"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "subdir"), paths.DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(filepath.Join(dir, "subdir"), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Aggregate(root)
@@ -145,13 +146,7 @@ func TestWriteAndReadAggregated_Errors(t *testing.T) {
 func TestReadAggregated_NilCategoriesMap(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := CategoryDir(root)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(AggregatedPath(root), []byte(`{"updated_at":"","block":false}`), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
+	writePrecommitTestFile(t, AggregatedPath(root), []byte(`{"updated_at":"","block":false}`))
 	got, err := ReadAggregated(root)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +180,7 @@ func TestClear_MissingAndPopulated(t *testing.T) {
 	if got.Block {
 		t.Fatal("clear must write block=false")
 	}
-	if _, err := os.Stat(CategoryPath(root, "lint")); !os.IsNotExist(err) {
+	if _, err := fileutil.Stat(CategoryPath(root, "lint")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("lint category should be removed, err=%v", err)
 	}
 }
@@ -226,13 +221,7 @@ func TestBlockingCategoriesSummary_Edges(t *testing.T) {
 func TestReadCategory_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := CategoryDir(root)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(CategoryPath(root, "lint"), []byte("not-json"), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
+	writePrecommitTestFile(t, CategoryPath(root, "lint"), []byte("not-json"))
 	if _, err := ReadCategory(root, "lint"); err == nil {
 		t.Fatal("expected unmarshal error")
 	}

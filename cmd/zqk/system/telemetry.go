@@ -36,17 +36,17 @@ func NewTelemetryCmd() *cobra.Command {
 				return errfmt.Errorf("not a ZQK project (no project root found)")
 			}
 
-			factory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+			factory, err := openWave9StorageFactory(cmd.Context(), projectRoot)
 			if err != nil {
 				return err
 			}
 			storageProvider := factory.GetStorage()
 			if storageProvider != nil {
-				defer func() { _ = storageProvider.Shutdown(cmd.Context()) }()
+				defer func() { wave9ShutdownBestEffort(cmd.Context(), storageProvider, logger, "telemetry") }()
 			}
 
 			secCtx := pkgctx.NewSystemSecurityContext()
-			storageCtx := pkgctx.NewStorageContext()
+			storageCtx := pkgctx.GetStorageContext()
 
 			listRes, err := storageProvider.List(cmd.Context(), secCtx, storageCtx, storage.ListFilter{
 				Kind: objects.KindAgentTask,
@@ -77,8 +77,7 @@ func NewTelemetryCmd() *cobra.Command {
 				return nil
 			default:
 				// Output simple table or text
-				_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Swarm Telemetry: %d active agent tasks tracked. (Recorded spans: %v, metrics: %v)\n", len(listRes.Objects), spansCount, metricsCount)))
-				return nil
+				return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Swarm Telemetry: %d active agent tasks tracked. (Recorded spans: %v, metrics: %v)\n", len(listRes.Objects), spansCount, metricsCount)))
 			}
 		},
 	})

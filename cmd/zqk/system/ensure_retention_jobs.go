@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	schedcore "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -147,22 +148,12 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 	}
 	// Build path alias cache so stream-backed Create (AppendToStream) can resolve segment dir.
 	storage.BuildPathAliasCacheForProject(projectRoot)
-	ctx := pkgctx.NewSystemContext()
-	var provider storage.ObjectStorageProvider
-	if preferredProvider != nil {
-		provider = preferredProvider
-	} else {
-		factory, errFactory := storage.NewStorageFactory(ctx, projectRoot)
-		if errFactory != nil {
-			return nil, errfmt.Newf("storage factory").Wrap(errFactory)
-		}
-		provider = factory.GetStorage()
-		if provider == nil {
-			return nil, errfmt.Errorf("storage provider is nil")
-		}
+	provider, err := resolveEnsureRetentionStorage(pkgctx.NewSystemContext(), projectRoot, preferredProvider)
+	if err != nil {
+		return nil, err
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	listCtx, listCancel := context.WithTimeout(listContext, ensureJobsListTimeout)
 	defer listCancel()
@@ -174,71 +165,31 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 	if jobList == nil {
 		jobList = []map[string]any{}
 	}
-	ids := make(map[string]bool)
-	existingByID := make(map[string]map[string]any)
-	var idList []string
-	for _, obj := range jobList {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
-			ids[id] = true
-			idList = append(idList, id)
-			existingByID[id] = obj
-		}
-	}
+	ids, existingByID, idList := indexExistingSchedulerJobs(jobList)
+
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
 
 	result := EnsureRetentionJobsResult{}
-	const maintenanceWALMinRuntime = 300
-
 	for _, entry := range cfg.RequiredJobs {
 		if entry.ID == emptyValue || entry.JobType == emptyValue || entry.TemplateFile == emptyValue {
 			continue
 		}
 		templatePath := filepath.Join(projectRoot, entry.TemplateFile)
 		if !ids[entry.ID] {
-			created, updatedID := ensureJobFromTemplateInProcess(logger, provider, secCtx, projectRoot, templatePath, entry.TemplateFile, entry.JobType, entry.ID)
-			if created {
-				setResultCreatedByID(&result, entry.ID, true)
-			}
-			if updatedID != emptyValue {
-				setResultUpdatedByID(&result, entry.ID, updatedID)
-			}
-			if !created && updatedID == emptyValue {
-				result.MissingRequiredJobIDs = append(result.MissingRequiredJobIDs, entry.ID)
-			}
+			ensureMissingRequiredJob(logger, provider, secCtx, projectRoot, templatePath, entry.TemplateFile, entry.JobType, entry.ID, &result)
 			continue
 		}
-		// Job exists: correct job_type or SCH-maintenance-wal max_runtime if wrong.
-		existing := existingByID[entry.ID]
-		existingJobType, _ := existing[objects.FieldKeyJobType].(string)
-		if existingJobType != entry.JobType {
-			if updateJobTypeInProcess(logger, provider, secCtx, entry.ID, entry.JobType) {
-				setResultUpdatedByID(&result, entry.ID, entry.ID)
-			}
+		reconcileExistingRequiredJob(logger, provider, secCtx, entry.ID, entry.JobType, templatePath, entry.TemplateFile, existingByID[entry.ID], &result)
+	}
+	if len(result.CreatedJobIDs) > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(listContext, objects.KindSchedulerJob, ensureJobsListTimeout); flushErr != nil {
+			return nil, errfmt.Newf("flush scheduler_job listing index after ensure-retention-jobs").Wrap(flushErr)
 		}
-		if entry.ID == schedcore.MaintenanceWALTriggerJobID && entry.JobType == "maintenance" {
-			maxRun := 0
-			switch v := existing[objects.FieldKeyMaxRuntimeSeconds].(type) {
-			case int:
-				maxRun = v
-			case float64:
-				maxRun = int(v)
-			}
-			if maxRun < maintenanceWALMinRuntime {
-				updateCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // Background: request-or-shutdown derived
-				err := provider.Update(updateCtx, secCtx, entry.ID, map[string]any{
-					objects.FieldKeyJobType:           "maintenance",
-					objects.FieldKeyMaxRuntimeSeconds: maintenanceWALMinRuntime,
-				})
-				cancel()
-				if err != nil {
-					logging.Fluent(logger).Warn("Update SCH-maintenance-wal max_runtime_seconds failed").ObjectID(entry.ID).WithError(err).Log()
-				} else {
-					result.MaintenanceJobUpdated = true
-				}
-			}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
 		}
-		if syncExistingJobFromTemplate(logger, provider, secCtx, entry.ID, templatePath, entry.TemplateFile, existing) {
-			result.JobsSyncedFromTemplate = append(result.JobsSyncedFromTemplate, entry.ID)
-		}
+		storage.FlushPendingAuditEvents(listContext, projectRoot, provider, secCtx)
 	}
 
 	result.AlreadySatisfied = len(result.CreatedJobIDs) == 0 &&
@@ -253,6 +204,97 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 		result.Message = buildEnsureResultMessage(&result)
 	}
 	return &result, nil
+}
+
+func resolveEnsureRetentionStorage(ctx context.Context, projectRoot string, preferredProvider storage.ObjectStorageProvider) (storage.ObjectStorageProvider, error) {
+	if preferredProvider != nil {
+		return preferredProvider, nil
+	}
+	factory, err := wave8StorageFactoryProvider(ctx, projectRoot)
+	if err != nil {
+		return nil, errfmt.Newf("storage factory").Wrap(err)
+	}
+	provider := factory.GetStorage()
+	if provider == nil {
+		return nil, errfmt.Errorf("storage provider is nil")
+	}
+	return provider, nil
+}
+
+func indexExistingSchedulerJobs(jobList []map[string]any) (map[string]bool, map[string]map[string]any, []string) {
+	ids := make(map[string]bool)
+	existingByID := make(map[string]map[string]any)
+	var idList []string
+	for _, obj := range jobList {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
+			ids[id] = true
+			idList = append(idList, id)
+			existingByID[id] = obj
+		}
+	}
+	return ids, existingByID, idList
+}
+
+func ensureMissingRequiredJob(
+	logger logging.Logger,
+	provider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	projectRoot, templatePath, templateFile, jobType, id string,
+	result *EnsureRetentionJobsResult,
+) {
+	created, updatedID := ensureJobFromTemplateInProcess(logger, provider, secCtx, projectRoot, templatePath, templateFile, jobType, id)
+	if created {
+		setResultCreatedByID(result, id, true)
+	}
+	if updatedID != emptyValue {
+		setResultUpdatedByID(result, id, updatedID)
+	}
+	if !created && updatedID == emptyValue {
+		result.MissingRequiredJobIDs = append(result.MissingRequiredJobIDs, id)
+	}
+}
+
+func reconcileExistingRequiredJob(
+	logger logging.Logger,
+	provider storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	id, jobType, templatePath, templateFile string,
+	existing map[string]any,
+	result *EnsureRetentionJobsResult,
+) {
+	const maintenanceWALMinRuntime = 300
+
+	existingJobType := objects.GetString(existing, objects.FieldKeyJobType)
+	if existingJobType != jobType {
+		if updateJobTypeInProcess(logger, provider, secCtx, id, jobType) {
+			setResultUpdatedByID(result, id, id)
+		}
+	}
+	if id == schedcore.MaintenanceWALTriggerJobID && jobType == "maintenance" {
+		maxRun := 0
+		switch v := existing[objects.FieldKeyMaxRuntimeSeconds].(type) {
+		case int:
+			maxRun = v
+		case float64:
+			maxRun = int(v)
+		}
+		if maxRun < maintenanceWALMinRuntime {
+			updateCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // Background: request-or-shutdown derived
+			err := provider.Update(updateCtx, secCtx, id, map[string]any{
+				objects.FieldKeyJobType:           "maintenance",
+				objects.FieldKeyMaxRuntimeSeconds: maintenanceWALMinRuntime,
+			})
+			cancel()
+			if err != nil {
+				logging.Fluent(logger).Warn("Update SCH-maintenance-wal max_runtime_seconds failed").ObjectID(id).WithError(err).Log()
+			} else {
+				result.MaintenanceJobUpdated = true
+			}
+		}
+	}
+	if syncExistingJobFromTemplate(logger, provider, secCtx, id, templatePath, templateFile, existing) {
+		result.JobsSyncedFromTemplate = append(result.JobsSyncedFromTemplate, id)
+	}
 }
 
 func setResultCreatedByID(r *EnsureRetentionJobsResult, id string, created bool) {
@@ -348,8 +390,9 @@ func ensureJobFromTemplateInProcess(logger logging.Logger, provider storage.Obje
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ensureJobsCreateTimeout) // Background: request-or-shutdown derived
 	defer cancel()
-	// Sync create so jobs persist to stream registry immediately (avoid write-behind; list/daemon see them).
-	ctx = storage.WithSyncCreateForSchedulerJob(ctx)
+	// Sync create so jobs persist to stream registry immediately (avoid write-behind; list/daemon see them),
+	// while deferring per-job CAS index flushes and audit writes until the end of ensureRetentionJobsCore.
+	ctx = storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(storage.WithSyncCreateForSchedulerJob(ctx)))
 	if err = provider.Create(ctx, secCtx, obj); err != nil {
 		if (strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "AlreadyExists")) && defaultID != emptyValue {
 			if updateJobTypeInProcess(logger, provider, secCtx, defaultID, jobType) {

@@ -40,8 +40,9 @@ func logDryRunAction(logger DryRunLogger, action string, id string, kind string)
 	if logger == nil {
 		return
 	}
+	msg := "Dry-run mode: showing what would be " + action
 	if r, ok := logging.TryFluentEvent(logger); ok {
-		event := r.Info("Dry-run mode: showing what would be " + action)
+		event := r.Info(msg)
 		if id != emptyValue {
 			event = event.ObjectID(id)
 		}
@@ -49,12 +50,15 @@ func logDryRunAction(logger DryRunLogger, action string, id string, kind string)
 			event = event.Kind(kind)
 		}
 		event.Log()
-	} else if id != emptyValue {
-		logger.LogInfo("Dry-run mode: showing what would be "+action, logging.IDField(id))
-	} else if kind != emptyValue {
-		logger.LogInfo("Dry-run mode: showing what would be "+action, logging.KindField(kind))
-	} else {
-		logger.LogInfo("Dry-run mode: showing what would be " + action)
+		return
+	}
+	switch {
+	case id != emptyValue:
+		logger.LogInfo(msg, logging.IDField(id))
+	case kind != emptyValue:
+		logger.LogInfo(msg, logging.KindField(kind))
+	default:
+		logger.LogInfo(msg)
 	}
 }
 

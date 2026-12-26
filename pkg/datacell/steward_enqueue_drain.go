@@ -62,13 +62,15 @@ func DrainStewardEnqueueLog(projectRoot string, logger logging.Logger, envelopeT
 		}
 	}
 	if err := sc.Err(); err != nil {
-		_ = f.Close()
+		logging.LogSwallowedError(f.Close())
 		return drainedRecords, err
 	}
 	if err := f.Close(); err != nil {
 		return drainedRecords, err
 	}
-	_ = fileutil.Remove(path)
+	if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+		logging.LogSwallowedError(rmErr)
+	}
 	recordStewardMetricsDrain(projectRoot, envelopeTickJobID, drainedRecords, parseErrors)
 	return drainedRecords, nil
 }

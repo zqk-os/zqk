@@ -130,47 +130,44 @@ func readTestBundleSharedJSONLTail(ctx context.Context, path string, maxLines in
 			return nil, err
 		}
 	}
-	f, err := fileutil.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]map[string]any, error) {
 
-	var raw []string
-	sc := NewTestBundleHealthJSONLScanner(f)
-	n := 0
-	for sc.Scan() {
-		n++
-		if fn := testHookAfterHealthJSONLScanLine; fn != nil {
-			fn(n)
-		}
-		if ctx != nil && n%healthJSONLScanYieldInterval == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+		var raw []string
+		sc := NewTestBundleHealthJSONLScanner(f)
+		n := 0
+		for sc.Scan() {
+			n++
+			if fn := testHookAfterHealthJSONLScanLine; fn != nil {
+				fn(n)
 			}
+			if ctx != nil && n%healthJSONLScanYieldInterval == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			s := strings.TrimSpace(sc.Text())
+			if s == emptyValue {
+				continue
+			}
+			raw = append(raw, s)
 		}
-		s := strings.TrimSpace(sc.Text())
-		if s == emptyValue {
-			continue
+		if err := sc.Err(); err != nil {
+			return nil, err
 		}
-		raw = append(raw, s)
-	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	if len(raw) > maxLines {
-		raw = raw[len(raw)-maxLines:]
-	}
+		if len(raw) > maxLines {
+			raw = raw[len(raw)-maxLines:]
+		}
 
-	out := make([]map[string]any, 0, len(raw))
-	for _, s := range raw {
-		var m map[string]any
-		if err := json.Unmarshal([]byte(s), &m); err != nil {
-			continue
+		out := make([]map[string]any, 0, len(raw))
+		for _, s := range raw {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(s), &m); err != nil {
+				continue
+			}
+			out = append(out, m)
 		}
-		out = append(out, m)
-	}
-	return out, nil
+		return out, nil
+	})
 }
 
 // readTestBundleHealthJSONLFullScan reads health.jsonl from the start, returning parsed rows.
@@ -327,20 +324,39 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 		return out
 	}
 
-	var lastTS string
 	// openBadFingerprint: saw a bad outcome for this fingerprint without a later good outcome
 	// in the same window (chronological order). A historic test_fail line therefore does not
 	// poison small health.jsonl files forever once the same bundle fingerprint records pass again.
 	openBadFingerprint := make(map[string]struct{})
+	lastTS := applyHealthLinesToSnapshot(lines, out, openBadFingerprint)
+	if projectRoot != emptyValue {
+		applyLiveProgressToSnapshot(projectRoot, lines, out, openBadFingerprint)
+	}
+
+	out.HealthWatermarkRFC3339 = lastTS
+	out.HadFailureInWindow = len(openBadFingerprint) > 0
+	tallyConvergenceSnapshotOutcomes(out)
+	populateConvergenceDeltaAndHeartbeat(out, lastTS)
+	applySessionCompletionGates(out)
+	fillPrimaryMeasurementOutcomeFromRollup(out)
+	return out
+}
+
+func applyHealthLinesToSnapshot(
+	lines []map[string]any,
+	out *TestBundleConvergenceSnapshot,
+	openBadFingerprint map[string]struct{},
+) string {
+	var lastTS string
 	for _, m := range lines {
-		if ts, ok := m[KeyTimestamp].(string); ok && ts != emptyValue {
+		if ts := objects.GetString(m, KeyTimestamp); ts != emptyValue {
 			lastTS = ts
 		}
-		fp, _ := m[KeyBundleCommandFingerprint].(string)
+		fp := objects.GetString(m, KeyBundleCommandFingerprint)
 		if fp == emptyValue {
 			continue
 		}
-		o, _ := m[KeyTestOutcome].(string)
+		o := objects.GetString(m, KeyTestOutcome)
 		out.FingerprintLatestOutcome[fp] = o
 		if outcomeIsBad(o) {
 			openBadFingerprint[fp] = struct{}{}
@@ -350,81 +366,86 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 			delete(out.SuggestedRerunByFingerprint, fp)
 		}
 	}
+	return lastTS
+}
 
-	// Override/update with live progress state and verification signals
-	if projectRoot != emptyValue {
-		// 1. Process verification_signals from lines (health.jsonl)
-		for _, m := range lines {
-			et, _ := m[objects.FieldKeyEventType].(string)
-			if et == "verification_signal" {
-				tp, _ := m["test_pattern"].(string)
-				if fp := findFingerprintForPattern(projectRoot, tp); fp != "" {
-					out.FingerprintLatestOutcome[fp] = "running"
-					delete(out.SuggestedRerunByFingerprint, fp)
-					delete(openBadFingerprint, fp)
-				}
-			}
+func applyLiveProgressToSnapshot(
+	projectRoot string,
+	lines []map[string]any,
+	out *TestBundleConvergenceSnapshot,
+	openBadFingerprint map[string]struct{},
+) {
+	// 1. Process verification_signals from lines (health.jsonl)
+	for _, m := range lines {
+		if objects.GetString(m, objects.FieldKeyEventType) != "verification_signal" {
+			continue
 		}
-
-		// 2. Read up to 200 progress lines
-		if pLines, err := ReadTestBundleProgressTailLines(context.Background(), projectRoot, 200); err == nil { // Background: request-or-shutdown derived
-			runningFPs := map[string]bool{}
-			latestProgressOutcome := map[string]string{}
-			for _, m := range pLines {
-				fp, _ := m["bundle_command_fingerprint"].(string)
-				et, _ := m[objects.FieldKeyEventType].(string)
-				if fp == "" {
-					continue
-				}
-				if et == "started" {
-					runningFPs[fp] = true
-					delete(latestProgressOutcome, fp)
-				} else if et == "passed" || et == "pass" || et == "completed" || et == "failed" || et == "fail" || et == "test_fail" {
-					delete(runningFPs, fp)
-					if et == "passed" || et == "pass" || et == "completed" {
-						latestProgressOutcome[fp] = "pass"
-					} else {
-						latestProgressOutcome[fp] = "fail"
-					}
-				}
-			}
-			for fp := range runningFPs {
-				out.FingerprintLatestOutcome[fp] = "running"
-				delete(out.SuggestedRerunByFingerprint, fp)
-				delete(openBadFingerprint, fp)
-			}
-			for fp, o := range latestProgressOutcome {
-				out.FingerprintLatestOutcome[fp] = o
-				if o == "pass" {
-					delete(out.SuggestedRerunByFingerprint, fp)
-					delete(openBadFingerprint, fp)
-				} else {
-					openBadFingerprint[fp] = struct{}{}
-				}
-			}
+		tp := objects.GetString(m, "test_pattern")
+		if fp := findFingerprintForPattern(projectRoot, tp); fp != "" {
+			out.FingerprintLatestOutcome[fp] = "running"
+			delete(out.SuggestedRerunByFingerprint, fp)
+			delete(openBadFingerprint, fp)
 		}
 	}
 
-	out.HealthWatermarkRFC3339 = lastTS
-	out.HadFailureInWindow = len(openBadFingerprint) > 0
+	// 2. Read up to 200 progress lines
+	pLines, err := ReadTestBundleProgressTailLines(context.Background(), projectRoot, 200) // Background: request-or-shutdown derived
+	if err != nil {
+		return
+	}
+	runningFPs := map[string]bool{}
+	latestProgressOutcome := map[string]string{}
+	for _, m := range pLines {
+		fp := objects.GetString(m, "bundle_command_fingerprint")
+		et := objects.GetString(m, objects.FieldKeyEventType)
+		if fp == "" {
+			continue
+		}
+		switch et {
+		case "started":
+			runningFPs[fp] = true
+			delete(latestProgressOutcome, fp)
+		case "passed", "pass", "completed":
+			delete(runningFPs, fp)
+			latestProgressOutcome[fp] = "pass"
+		case "failed", "fail", "test_fail":
+			delete(runningFPs, fp)
+			latestProgressOutcome[fp] = "fail"
+		}
+	}
+	for fp := range runningFPs {
+		out.FingerprintLatestOutcome[fp] = "running"
+		delete(out.SuggestedRerunByFingerprint, fp)
+		delete(openBadFingerprint, fp)
+	}
+	for fp, o := range latestProgressOutcome {
+		out.FingerprintLatestOutcome[fp] = o
+		if o == "pass" {
+			delete(out.SuggestedRerunByFingerprint, fp)
+			delete(openBadFingerprint, fp)
+		} else {
+			openBadFingerprint[fp] = struct{}{}
+		}
+	}
+}
 
-	var failing []string
-	var flaking []string
-	var buildFailing []string
+func tallyConvergenceSnapshotOutcomes(out *TestBundleConvergenceSnapshot) {
+	var failing, flaking, buildFailing []string
 	var passCount, flakeCount, failCount, buildFailCount int
 	for fp, o := range out.FingerprintLatestOutcome {
-		if outcomeIsFlake(o) {
+		switch {
+		case outcomeIsFlake(o):
 			flaking = append(flaking, fp)
 			flakeCount++
 			failing = append(failing, fp)
-		} else if outcomeIsBuildFailure(o) {
+		case outcomeIsBuildFailure(o):
 			buildFailing = append(buildFailing, fp)
 			buildFailCount++
 			failing = append(failing, fp)
-		} else if outcomeIsBad(o) {
+		case outcomeIsBad(o):
 			failing = append(failing, fp)
 			failCount++
-		} else if outcomeIsGood(o) {
+		case outcomeIsGood(o):
 			passCount++
 		}
 	}
@@ -438,12 +459,14 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 	out.FlakeCount = flakeCount
 	out.FailCount = failCount
 	out.BuildFailCount = buildFailCount
+}
 
+func populateConvergenceDeltaAndHeartbeat(out *TestBundleConvergenceSnapshot, lastTS string) {
 	switch {
-	case len(flaking) > 0:
+	case len(out.FlakingFingerprintsNow) > 0:
 		out.DeltaAssessment = "trending_away"
 		out.NextActionHint = "One or more bundle fingerprints flaking/quarantined (quarantined flakes cannot report green); investigate and fix test instability."
-	case len(failing) > 0:
+	case len(out.FailingFingerprintsNow) > 0:
 		out.DeltaAssessment = "trending_away"
 		out.NextActionHint = "One or more bundle fingerprints still failing; use suggested_rerun_by_fingerprint or apply a fix, then re-run bundles."
 	case out.HadFailureInWindow:
@@ -469,9 +492,6 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 			}
 		}
 	}
-	applySessionCompletionGates(out)
-	fillPrimaryMeasurementOutcomeFromRollup(out)
-	return out
 }
 
 // fillPrimaryMeasurementOutcomeFromRollup sets PrimaryMeasurementOutcome* using the same bundle-only

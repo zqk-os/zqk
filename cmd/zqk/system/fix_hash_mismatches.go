@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -66,7 +65,7 @@ Examples:
 		paths.CLICommandName, paths.CLICommandName, paths.CLICommandName,
 		paths.CLICommandName, paths.CLICommandName, paths.CLICommandName)
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFixHashMismatchesCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("fix-hash-mismatches [object-id...]").WithShort("Fix CAS hash mismatches using configurable strategies").Build(), &cobra.Command{
 		Use:   "fix-hash-mismatches [object-id...]",
 		Short: "Fix CAS hash mismatches using configurable strategies",
 		Long:  cmdLong,
@@ -154,34 +153,45 @@ func runFixHashMismatches(cmd *cobra.Command, args []string, strategyName, input
 		return errfmt.Newf("failed to fix hash mismatches").Wrap(err)
 	}
 
-	// Report results
+	reportHashMismatchFixResults(cmd, strategy, objectIDs, results, logger)
+	return nil
+}
+
+func logHashMismatchFixOutcome(logger logging.Logger, result storage.HashMismatchFixResult) (fixed, notFound, errs int) {
+	if result.Error != nil {
+		logging.Fluent(logger).Warn("Failed to fix hash mismatch").
+			String("object_id", result.ObjectID).
+			Kind(result.Kind).
+			WithError(result.Error).
+			Log()
+		return 0, 0, 1
+	}
+	if result.Fixed {
+		logging.Fluent(logger).Info("Fixed hash mismatch").
+			String("object_id", result.ObjectID).
+			Kind(result.Kind).
+			String("strategy", result.Strategy).
+			String("duration", result.Duration.String()).
+			Log()
+		return 1, 0, 0
+	}
+	logging.Fluent(logger).Debug("Object not in index").
+		String("object_id", result.ObjectID).
+		Kind(result.Kind).
+		Log()
+	return 0, 1, 0
+}
+
+func reportHashMismatchFixResults(cmd *cobra.Command, strategy storage.HashMismatchFixStrategy, objectIDs []string, results []storage.HashMismatchFixResult, logger logging.Logger) {
 	fixedCount := 0
 	notFoundCount := 0
 	errorCount := 0
 
 	for _, result := range results {
-		if result.Error != nil {
-			errorCount++
-			logging.Fluent(logger).Warn("Failed to fix hash mismatch").
-				String("object_id", result.ObjectID).
-				Kind(result.Kind).
-				WithError(result.Error).
-				Log()
-		} else if result.Fixed {
-			fixedCount++
-			logging.Fluent(logger).Info("Fixed hash mismatch").
-				String("object_id", result.ObjectID).
-				Kind(result.Kind).
-				String("strategy", result.Strategy).
-				String("duration", result.Duration.String()).
-				Log()
-		} else {
-			notFoundCount++
-			logging.Fluent(logger).Debug("Object not in index").
-				String("object_id", result.ObjectID).
-				Kind(result.Kind).
-				Log()
-		}
+		f, nf, e := logHashMismatchFixOutcome(logger, result)
+		fixedCount += f
+		notFoundCount += nf
+		errorCount += e
 	}
 
 	// Summary (POL-CODE-007: cli.CommandOutputWriter aligns with WriteOutput / MCP)
@@ -193,8 +203,6 @@ func runFixHashMismatches(cmd *cobra.Command, args []string, strategyName, input
 	fmt.Fprintf(out, "Not found in index: %d\n", notFoundCount)
 	fmt.Fprintf(out, "Errors: %d\n", errorCount)
 	fmt.Fprintf(out, "%s", paths.RewriteCanonicalCLIInvocations("\nNext step: Run 'zqk system check --auto-fix --tier 0' to re-index\n"))
-
-	return nil
 }
 
 // listObjectIDsByKind returns all object IDs for the given kind by listing from storage.

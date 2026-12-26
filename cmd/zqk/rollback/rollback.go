@@ -54,12 +54,15 @@ func runList(cmd *cobra.Command, _ []string) error {
 	if projectRoot == emptyValue {
 		return errfmt.Errorf("not a ZQK project (no project root found)")
 	}
-	lastN, _ := cmd.Flags().GetInt("last")
+	var flags clipkg.FlagBag
+	lastN := flags.Int(cmd, "last")
+	withinStr := flags.StringTrimmed(cmd, "within")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if lastN < 0 {
 		return errfmt.Errorf("invalid --last value %d: must be >= 0", lastN)
 	}
-	withinStr, _ := cmd.Flags().GetString("within")
-	withinStr = strings.TrimSpace(withinStr)
 	var within time.Duration
 	if withinStr != emptyValue {
 		var err error
@@ -133,19 +136,23 @@ func newReconstructCmd() *cobra.Command {
 	cmd.Flags().String("scope-type", "", "Scope type")
 	cmd.Flags().String("scope-id", "", "Scope ID")
 	cmd.Flags().String("timestamp", "", "Target timestamp (RFC3339)")
-	_ = cmd.MarkFlagRequired("scope-id")
-	_ = cmd.MarkFlagRequired("timestamp")
+	for _, flagName := range []string{"scope-id", "timestamp"} {
+		if err := cmd.MarkFlagRequired(flagName); err != nil {
+			panic(fmt.Sprintf("rollback reconstruct: mark flag %q required: %v", flagName, err))
+		}
+	}
 	cmd.RunE = runReconstruct
 	return cmd
 }
 
 func runReconstruct(cmd *cobra.Command, _ []string) error {
-	scopeType, _ := cmd.Flags().GetString("scope-type")
-	scopeID, _ := cmd.Flags().GetString("scope-id")
-	timestampStr, _ := cmd.Flags().GetString("timestamp")
-	scopeType = strings.TrimSpace(scopeType)
-	scopeID = strings.TrimSpace(scopeID)
-	timestampStr = strings.TrimSpace(timestampStr)
+	var flags clipkg.FlagBag
+	scopeType := flags.StringTrimmed(cmd, "scope-type")
+	scopeID := flags.StringTrimmed(cmd, "scope-id")
+	timestampStr := flags.StringTrimmed(cmd, "timestamp")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if scopeID == emptyValue || timestampStr == emptyValue {
 		return errfmt.Errorf("--scope-id and --timestamp are required")
 	}

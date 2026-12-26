@@ -50,19 +50,22 @@ func NewIssueCmd() *cobra.Command {
 	issueCmd.Flags().String("description", "", "Optional description")
 	issueCmd.Flags().String("expires-at", "", "Optional expiration (RFC3339)")
 	issueCmd.Flags().Bool("no-seating-file", false, "Do not write .zqk/seating/credentials/<account-id>")
-	_ = issueCmd.MarkFlagRequired("account-id")
-	_ = issueCmd.MarkFlagRequired("title")
+	markRequiredFlags(issueCmd, "account-id", "title")
 
 	return issueCmd
 }
 
 func runIssue(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		accountID, _ := cmd.Flags().GetString("account-id")
-		title, _ := cmd.Flags().GetString("title")
-		description, _ := cmd.Flags().GetString("description")
-		expiresAt, _ := cmd.Flags().GetString("expires-at")
-		noSeating, _ := cmd.Flags().GetBool("no-seating-file")
+		var bag clipkg.FlagBag
+		accountID := bag.String(cmd, "account-id")
+		title := bag.String(cmd, "title")
+		description := bag.String(cmd, "description")
+		expiresAt := bag.String(cmd, "expires-at")
+		noSeating := bag.Bool(cmd, "no-seating-file")
+		if err := bag.Err(); err != nil {
+			return err
+		}
 
 		accountID = strings.TrimSpace(accountID)
 		if err := validateIssueAccountID(accountID); err != nil {

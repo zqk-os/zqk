@@ -14,8 +14,29 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+type snapshotWorkflowManager interface {
+	BeginSnapshot() (time.Time, error)
+	CaptureMetadata(ctx context.Context, objectIDs []string) (*storage.SnapshotMetadata, error)
+	EndSnapshot(ctx context.Context) error
+}
+
+func writeSnapshotNotice(out io.Writer, logger logging.Logger, format string, args ...any) {
+	if out == nil {
+		return
+	}
+	if _, err := fmt.Fprintf(out, format, args...); err != nil && logger != nil {
+		logging.Fluent(logger).Debug("Failed to write snapshot workflow notice").WithError(err).Log()
+	}
+}
+
+func endSnapshotBestEffort(ctx context.Context, snapshotManager snapshotWorkflowManager, logger logging.Logger) {
+	if err := snapshotManager.EndSnapshot(ctx); err != nil && logger != nil {
+		logging.Fluent(logger).Debug("Failed to end snapshot during error cleanup").WithError(err).Log()
+	}
+}
+
 // executeSnapshotWorkflow executes the main snapshot workflow
-func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.ObjectStorageProvider, snapshotManager *storage.SnapshotManager, flags *SnapshotScenarioFlags, logger logging.Logger, out io.Writer) error {
+func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.ObjectStorageProvider, snapshotManager snapshotWorkflowManager, flags *SnapshotScenarioFlags, logger logging.Logger, out io.Writer) error {
 	objectsToCapture, err := discoverObjects(ctx, underlyingStorage, flags.ObjectIDs, flags.Kinds, flags.QueryPreset, logger)
 	if err != nil {
 		return errfmt.Newf("failed to discover objects").Wrap(err)
@@ -27,14 +48,14 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 
 	initialCount := len(objectsToCapture)
 	objectsToCapture, missingRefs := expandObjectIDsWithReferences(ctx, underlyingStorage, objectsToCapture, flags.IncludeRefs)
-	if flags.IncludeRefs && len(objectsToCapture) > initialCount && out != nil {
-		_, _ = fmt.Fprintf(out, "Included %d transitively referenced object(s) (total: %d)\n", len(objectsToCapture)-initialCount, len(objectsToCapture))
+	if flags.IncludeRefs && len(objectsToCapture) > initialCount {
+		writeSnapshotNotice(out, logger, "Included %d transitively referenced object(s) (total: %d)\n", len(objectsToCapture)-initialCount, len(objectsToCapture))
 	}
-	if len(missingRefs) > 0 && out != nil {
+	if len(missingRefs) > 0 {
 		if flags.IncludeRefs {
-			_, _ = fmt.Fprintf(out, "⚠️  Warning: %d referenced object(s) not found in live storage: %s\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+			writeSnapshotNotice(out, logger, "⚠️  Warning: %d referenced object(s) not found in live storage: %s\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
 		} else {
-			_, _ = fmt.Fprintf(out, "⚠️  Warning: %d referenced object(s) not included in partial snapshot: %s (pass --include-refs to include reference closure)\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+			writeSnapshotNotice(out, logger, "⚠️  Warning: %d referenced object(s) not included in partial snapshot: %s (pass --include-refs to include reference closure)\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
 		}
 	}
 
@@ -49,18 +70,18 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 
 	metadata, err := captureSnapshotMetadata(ctx, snapshotManager, objectsToCapture, flags.Verbose, out)
 	if err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		endSnapshotBestEffort(ctx, snapshotManager, logger)
 		return err
 	}
 
 	extractedObjects, err := extractObjectsForSnapshot(ctx, underlyingStorage, metadata, flags, logger)
 	if err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		endSnapshotBestEffort(ctx, snapshotManager, logger)
 		return err
 	}
 
 	if err := applyAdaptorsIfNeeded(ctx, extractedObjects, flags, logger, out); err != nil {
-		_ = snapshotManager.EndSnapshot(ctx) //nolint:errcheck
+		endSnapshotBestEffort(ctx, snapshotManager, logger)
 		return err
 	}
 
@@ -102,7 +123,7 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 }
 
 // beginSnapshot begins a snapshot and returns the timestamp
-func beginSnapshot(snapshotManager *storage.SnapshotManager, verbose bool, logger logging.Logger) (time.Time, error) {
+func beginSnapshot(snapshotManager snapshotWorkflowManager, verbose bool, logger logging.Logger) (time.Time, error) {
 	snapshotTimestamp, err := snapshotManager.BeginSnapshot()
 	if err != nil {
 		return time.Time{}, errfmt.Newf("failed to begin snapshot").Wrap(err)
@@ -116,7 +137,7 @@ func beginSnapshot(snapshotManager *storage.SnapshotManager, verbose bool, logge
 }
 
 // captureSnapshotMetadata captures metadata for the snapshot
-func captureSnapshotMetadata(ctx context.Context, snapshotManager *storage.SnapshotManager, objectsToCapture []string, verbose bool, out io.Writer) (*storage.SnapshotMetadata, error) {
+func captureSnapshotMetadata(ctx context.Context, snapshotManager snapshotWorkflowManager, objectsToCapture []string, verbose bool, out io.Writer) (*storage.SnapshotMetadata, error) {
 	metadata, err := snapshotManager.CaptureMetadata(ctx, objectsToCapture)
 	if err != nil {
 		return nil, errfmt.Newf("failed to capture metadata").Wrap(err)

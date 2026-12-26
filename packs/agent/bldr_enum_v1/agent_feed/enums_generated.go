@@ -5,7 +5,7 @@ package agent_feed
 
 import (
 	base_objectenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object"
-	shared_agent_feedsenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_agent_feeds"
+	domain_agentenum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_agent"
 )
 
 type DeliveryMode string
@@ -44,12 +44,12 @@ const (
 	SourceTypeInternal SourceType = base_objectenum.SourceTypeInternal
 )
 
-type Status = shared_agent_feedsenum.Status
+type Status = domain_agentenum.AgentFeedStatus
 
 const (
-	StatusActive     Status = shared_agent_feedsenum.StatusActive
-	StatusArchived   Status = shared_agent_feedsenum.StatusArchived
-	StatusConceptual Status = shared_agent_feedsenum.StatusConceptual
-	StatusError      Status = shared_agent_feedsenum.StatusError
-	StatusOriginated Status = shared_agent_feedsenum.StatusOriginated
+	StatusActive     Status = domain_agentenum.AgentFeedStatusActive
+	StatusArchived   Status = domain_agentenum.AgentFeedStatusArchived
+	StatusConceptual Status = domain_agentenum.AgentFeedStatusConceptual
+	StatusError      Status = domain_agentenum.AgentFeedStatusError
+	StatusOriginated Status = domain_agentenum.AgentFeedStatusOriginated
 )

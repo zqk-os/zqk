@@ -2,11 +2,14 @@ package state
 
 import (
 	"bytes"
+	"context"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"gopkg.in/yaml.v3"
 )
 
@@ -51,6 +54,23 @@ func TestStreamJournalMutations_YAMLOutputParity(t *testing.T) {
 
 func TestStateJournalAndTSDB_YAMLOutputParity(t *testing.T) {
 	tmpRoot := t.TempDir()
+	// The journal and tsdb commands initialize storage through the global provider
+	// cache. That storage starts the write-behind worker, whose background WAL replay
+	// and compaction write under .zqk/wal. WithProcessor does not shut that storage
+	// down, so stop and flush it before t.TempDir removes the directory.
+	t.Cleanup(func() {
+		cache := storage.GetGlobalStorageProviderCache()
+		provider, ok := cache.Get(tmpRoot)
+		if !ok || provider == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		if err := provider.Shutdown(ctx); err != nil {
+			t.Errorf("shutdown cached storage for %s: %v", tmpRoot, err)
+		}
+		cache.Delete(tmpRoot)
+	})
 	t.Setenv("ZQK_PROJECT_ROOT", tmpRoot)
 	t.Setenv("ZQK_TEST_ROOT", tmpRoot)
 

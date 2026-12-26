@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/contextevents"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -14,7 +13,7 @@ import (
 
 // NewEmitContextEventCmd emits one structured line to .zqk/metrics/context_events.jsonl (POL-OBS-001).
 func NewEmitContextEventCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemEmitContextEventCommandBuilder(), &cobra.Command{Use: "emit-context-event"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("emit-context-event").WithShort("Emit a structured context event to the context event log").Build(), &cobra.Command{Use: "emit-context-event"})
 	cmd.Args = cobra.NoArgs
 	cli.BindAsyncProgress(cmd, runEmitContextEvent)
 	return cmd
@@ -26,15 +25,16 @@ func runEmitContextEvent(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	eventType, _ := cmd.Flags().GetString(emitContextEventFlagEventType)
-	source, _ := cmd.Flags().GetString(emitContextEventFlagSource)
-	corr, _ := cmd.Flags().GetString(emitContextEventFlagCorrelation)
-	cvs, _ := cmd.Flags().GetString(emitContextEventFlagCvs)
-	jobID, _ := cmd.Flags().GetString(emitContextEventFlagJob)
-	criteria, _ := cmd.Flags().GetString(emitContextEventFlagCriteriaRefs)
-	bli, _ := cmd.Flags().GetString(emitContextEventFlagBliRefs)
-	note, _ := cmd.Flags().GetString(emitContextEventFlagNote)
-	payloadRaw, _ := cmd.Flags().GetString(emitContextEventFlagPayloadJSON)
+	getString := cmd.Flags().GetString
+	eventType := wave6ReadFlag(getString, emitContextEventFlagEventType)
+	source := wave6ReadFlag(getString, emitContextEventFlagSource)
+	corr := wave6ReadFlag(getString, emitContextEventFlagCorrelation)
+	cvs := wave6ReadFlag(getString, emitContextEventFlagCvs)
+	jobID := wave6ReadFlag(getString, emitContextEventFlagJob)
+	criteria := wave6ReadFlag(getString, emitContextEventFlagCriteriaRefs)
+	bli := wave6ReadFlag(getString, emitContextEventFlagBliRefs)
+	note := wave6ReadFlag(getString, emitContextEventFlagNote)
+	payloadRaw := wave6ReadFlag(getString, emitContextEventFlagPayloadJSON)
 
 	rec := &contextevents.Record{
 		EventType:             strings.TrimSpace(eventType),

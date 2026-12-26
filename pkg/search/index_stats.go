@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -117,101 +118,10 @@ func ComputePolyglotIndexStats(ctx context.Context, root string, opts PolyglotIn
 	start := time.Now()
 	langFilter := normalizeLanguageFilter(opts.Languages)
 	byLangMap := make(map[string]*LanguageSymbolStats)
+	stats := &PolyglotIndexStats{Root: cleanRoot}
 
-	stats := &PolyglotIndexStats{
-		Root: cleanRoot,
-	}
-
-	processFile := func(path string) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-
-		lang, astSupported, ok := classifyStatsLanguage(path)
-		if !ok {
-			return nil
-		}
-		if len(langFilter) > 0 && !langFilter[lang] {
-			return nil
-		}
-
-		data, readErr := fileutil.ReadFile(path)
-		if readErr != nil || IsBinary(data) {
-			return nil
-		}
-
-		if opts.MaxFiles > 0 && stats.TotalFiles >= opts.MaxFiles {
-			stats.Truncated = true
-			return errPolyglotStatsMaxFilesReached
-		}
-
-		entry, exists := byLangMap[lang]
-		if !exists {
-			entry = &LanguageSymbolStats{
-				Language: lang,
-				Kinds:    make(map[string]int),
-			}
-			byLangMap[lang] = entry
-		}
-
-		fileBytes := int64(len(data))
-		entry.FilesScanned++
-		entry.TotalBytes += fileBytes
-		stats.TotalFiles++
-		stats.TotalBytes += fileBytes
-
-		if astSupported {
-			matches, astErr := ASTSearchFile(path, data, SearchOptions{Mode: ModeAST})
-			if astErr == nil && len(matches) > 0 {
-				entry.FilesWithSymbols++
-				entry.SymbolCount += len(matches)
-				stats.TotalIndexedFiles++
-				stats.TotalSymbols += len(matches)
-				for _, m := range matches {
-					kind := strings.ToLower(strings.TrimSpace(m.SymbolKind))
-					if kind == "" {
-						kind = polyglotStatsDefaultKind
-					}
-					entry.Kinds[kind]++
-				}
-			}
-		}
-
-		return nil
-	}
-
-	if !rootInfo.IsDir() {
-		if procErr := processFile(cleanRoot); procErr != nil && !errors.Is(procErr, errPolyglotStatsMaxFilesReached) {
-			return nil, procErr
-		}
-	} else {
-		walkErr := filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, entryErr error) error {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			if entryErr != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if path == cleanRoot {
-					return nil
-				}
-				if ShouldSkipDir(d.Name(), opts.IncludeHidden, opts.ExcludePatterns) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			if shouldSkipStatsFile(d) {
-				return nil
-			}
-			return processFile(path)
-		})
-		if walkErr != nil && !errors.Is(walkErr, errPolyglotStatsMaxFilesReached) {
-			return nil, walkErr
-		}
+	if err := walkPolyglotStatsRoot(ctx, cleanRoot, rootInfo, opts, langFilter, byLangMap, stats); err != nil {
+		return nil, err
 	}
 
 	stats.ByLanguage = finalizeLanguageStats(byLangMap)
@@ -219,6 +129,115 @@ func ComputePolyglotIndexStats(ctx context.Context, root string, opts PolyglotIn
 	stats.DurationMs = time.Since(start).Milliseconds()
 
 	return stats, nil
+}
+
+func walkPolyglotStatsRoot(
+	ctx context.Context,
+	cleanRoot string,
+	rootInfo fs.FileInfo,
+	opts PolyglotIndexStatsOptions,
+	langFilter map[string]bool,
+	byLangMap map[string]*LanguageSymbolStats,
+	stats *PolyglotIndexStats,
+) error {
+	if !rootInfo.IsDir() {
+		procErr := processPolyglotStatsFile(ctx, cleanRoot, opts, langFilter, byLangMap, stats)
+		if procErr != nil && !errors.Is(procErr, errPolyglotStatsMaxFilesReached) {
+			return procErr
+		}
+		return nil
+	}
+
+	walkErr := filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, entryErr error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if entryErr != nil {
+			logging.LogSwallowedError(entryErr)
+			return nil
+		}
+		if d.IsDir() {
+			if path == cleanRoot {
+				return nil
+			}
+			if ShouldSkipDir(d.Name(), opts.IncludeHidden, opts.ExcludePatterns) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || shouldSkipStatsFile(d) {
+			return nil
+		}
+		return processPolyglotStatsFile(ctx, path, opts, langFilter, byLangMap, stats)
+	})
+	if walkErr != nil && !errors.Is(walkErr, errPolyglotStatsMaxFilesReached) {
+		return walkErr
+	}
+	return nil
+}
+
+func processPolyglotStatsFile(
+	ctx context.Context,
+	path string,
+	opts PolyglotIndexStatsOptions,
+	langFilter map[string]bool,
+	byLangMap map[string]*LanguageSymbolStats,
+	stats *PolyglotIndexStats,
+) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	lang, astSupported, ok := classifyStatsLanguage(path)
+	if !ok || (len(langFilter) > 0 && !langFilter[lang]) {
+		return nil
+	}
+	data, readErr := fileutil.ReadFile(path)
+	if readErr != nil || IsBinary(data) {
+		logging.LogSwallowedError(readErr)
+		return nil
+	}
+	if opts.MaxFiles > 0 && stats.TotalFiles >= opts.MaxFiles {
+		stats.Truncated = true
+		return errPolyglotStatsMaxFilesReached
+	}
+
+	entry, exists := byLangMap[lang]
+	if !exists {
+		entry = &LanguageSymbolStats{
+			Language: lang,
+			Kinds:    make(map[string]int),
+		}
+		byLangMap[lang] = entry
+	}
+
+	fileBytes := int64(len(data))
+	entry.FilesScanned++
+	entry.TotalBytes += fileBytes
+	stats.TotalFiles++
+	stats.TotalBytes += fileBytes
+
+	if astSupported {
+		recordPolyglotASTSymbols(path, data, entry, stats)
+	}
+	return nil
+}
+
+func recordPolyglotASTSymbols(path string, data []byte, entry *LanguageSymbolStats, stats *PolyglotIndexStats) {
+	matches, astErr := ASTSearchFile(path, data, SearchOptions{Mode: ModeAST})
+	if astErr != nil || len(matches) == 0 {
+		return
+	}
+	entry.FilesWithSymbols++
+	entry.SymbolCount += len(matches)
+	stats.TotalIndexedFiles++
+	stats.TotalSymbols += len(matches)
+	for _, m := range matches {
+		kind := strings.ToLower(strings.TrimSpace(m.SymbolKind))
+		if kind == "" {
+			kind = polyglotStatsDefaultKind
+		}
+		entry.Kinds[kind]++
+	}
 }
 
 // FormatPolyglotIndexStats renders a deterministic, human-readable summary table
@@ -274,7 +293,9 @@ func FormatPolyglotIndexStats(stats *PolyglotIndexStats) string {
 			formatKindBreakdown(lang.Kinds),
 		)
 	}
-	_ = tw.Flush()
+	if flushErr := tw.Flush(); flushErr != nil {
+		logging.LogSwallowedError(flushErr)
+	}
 
 	return b.String()
 }

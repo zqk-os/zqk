@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -73,47 +74,83 @@ func NewSyncGitHooksCmd() *cobra.Command {
 	return cmd
 }
 
-func runSyncGitHooks(cmd *cobra.Command, args []string) error {
-	_ = args // unused
+type wave5SyncGitHooksFlags struct {
+	dryRun      bool
+	sourceDir   string
+	targetDir   string
+	listHooks   bool
+	disableHook string
+	enableHook  string
+	fromBuiltin bool
+	force       bool
+}
+
+func wave5ParseSyncGitHooksFlags(cmd *cobra.Command) (wave5SyncGitHooksFlags, error) {
+	var flags clipkg.FlagBag
+	cfg := wave5SyncGitHooksFlags{
+		dryRun:      flags.Bool(cmd, "dry-run"),
+		sourceDir:   flags.String(cmd, "source"),
+		targetDir:   flags.String(cmd, "target"),
+		listHooks:   flags.Bool(cmd, "list"),
+		disableHook: flags.String(cmd, "disable"),
+		enableHook:  flags.String(cmd, "enable"),
+		fromBuiltin: flags.Bool(cmd, "from-builtin"),
+		force:       flags.Bool(cmd, "force"),
+	}
+	return cfg, flags.Err()
+}
+
+var wave5ValidGitHooks = map[string]bool{
+	"applypatch-msg": true, "pre-applypatch": true, "post-applypatch": true,
+	"pre-commit": true, "pre-merge-commit": true, "prepare-commit-msg": true,
+	"commit-msg": true, "post-commit": true, "pre-rebase": true,
+	"post-checkout": true, "post-merge": true, "pre-push": true,
+	"pre-receive": true, "update": true, "proc-receive": true,
+	"post-receive": true, "post-update": true, "reference-transaction": true,
+	"push-to-checkout": true, "pre-auto-gc": true, "post-rewrite": true,
+	"sendemail-validate": true, "fsmonitor-watchman": true, "p4-changelist": true,
+	"p4-prepare-changelist": true, "p4-post-changelist": true, "p4-pre-submit": true,
+}
+
+func runSyncGitHooks(cmd *cobra.Command, _ []string) error {
 	projectRoot := cli.ResolveProjectRoot(".")
+	cfg, err := wave5ParseSyncGitHooksFlags(cmd)
+	if err != nil {
+		return err
+	}
 
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	sourceDir, _ := cmd.Flags().GetString("source")
-	targetDir, _ := cmd.Flags().GetString("target")
-	listHooks, _ := cmd.Flags().GetBool("list")
-	disableHook, _ := cmd.Flags().GetString("disable")
-	enableHook, _ := cmd.Flags().GetString("enable")
-	fromBuiltin, _ := cmd.Flags().GetBool("from-builtin")
-	force, _ := cmd.Flags().GetBool("force")
-
-	templatesDir := sourceDir
+	templatesDir := cfg.sourceDir
 	if !filepath.IsAbs(templatesDir) {
 		templatesDir = filepath.Join(projectRoot, templatesDir)
 	}
-	installDir := targetDir
+	installDir := cfg.targetDir
 	if !filepath.IsAbs(installDir) {
 		installDir = filepath.Join(projectRoot, installDir)
 	}
 
 	// Inspecting or toggling installed hooks does not need the templates.
 	switch {
-	case listHooks:
+	case cfg.listHooks:
 		return listGitHooks(cmd, installDir)
-	case disableHook != "":
-		return setGitHookEnabled(cmd, installDir, disableHook, false)
-	case enableHook != "":
-		return setGitHookEnabled(cmd, installDir, enableHook, true)
+	case cfg.disableHook != "":
+		return setGitHookEnabled(cmd, installDir, cfg.disableHook, false)
+	case cfg.enableHook != "":
+		return setGitHookEnabled(cmd, installDir, cfg.enableHook, true)
 	}
 
+	return wave5SyncHookTemplates(cmd, cfg, templatesDir, installDir)
+}
+
+func wave5SyncHookTemplates(cmd *cobra.Command, cfg wave5SyncGitHooksFlags, templatesDir, installDir string) error {
 	updated := false
 	outOfSync := false
 
 	// Refresh stale zqk-managed pre-commit template from built-in template when
 	// syncing from the default project-local tools/git-hooks or when --from-builtin is set.
-	if shouldCheckBuiltinTemplates(cmd.Flags().Changed("source"), fromBuiltin, sourceDir) {
-		if _, statErr := fileutil.Stat(templatesDir); statErr == nil || fromBuiltin {
+	if shouldCheckBuiltinTemplates(cmd.Flags().Changed("source"), cfg.fromBuiltin, cfg.sourceDir) {
+		if _, statErr := fileutil.Stat(templatesDir); statErr == nil || cfg.fromBuiltin {
 			builtinUpdated, builtinOutOfSync, err := reconcileBuiltinPreCommitTemplate(
-				cmd, templatesDir, sourceDir, dryRun, force, fromBuiltin,
+				cmd, templatesDir, cfg.sourceDir, cfg.dryRun, cfg.force, cfg.fromBuiltin,
 			)
 			if err != nil {
 				return err
@@ -123,138 +160,117 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Read templates directory dynamically
 	files, err := fileutil.ReadDir(templatesDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			if dryRun && outOfSync {
-				cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, sourceDir, targetDir, fromBuiltin, force))
+			if cfg.dryRun && outOfSync {
+				cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, cfg.sourceDir, cfg.targetDir, cfg.fromBuiltin, cfg.force))
 				return fmt.Errorf("git hooks are out of sync")
 			}
-			cmd.Printf("⚠️  Source templates directory not found: %s; skipping hook sync\n", sourceDir)
+			cmd.Printf("⚠️  Source templates directory not found: %s; skipping hook sync\n", cfg.sourceDir)
 			return nil
 		}
 		return fmt.Errorf("failed to read source directory %s: %w", templatesDir, err)
 	}
 
 	if _, err := fileutil.Stat(installDir); fileutil.IsNotExist(err) {
-		cmd.Printf("⚠️  Target hooks directory not found: %s; skipping hook sync\n", targetDir)
+		cmd.Printf("⚠️  Target hooks directory not found: %s; skipping hook sync\n", cfg.targetDir)
 		return nil
 	}
 
-	// Valid standard Git hooks list
-	validHooks := map[string]bool{
-		"applypatch-msg": true, "pre-applypatch": true, "post-applypatch": true,
-		"pre-commit": true, "pre-merge-commit": true, "prepare-commit-msg": true,
-		"commit-msg": true, "post-commit": true, "pre-rebase": true,
-		"post-checkout": true, "post-merge": true, "pre-push": true,
-		"pre-receive": true, "update": true, "proc-receive": true,
-		"post-receive": true, "post-update": true, "reference-transaction": true,
-		"push-to-checkout": true, "pre-auto-gc": true, "post-rewrite": true,
-		"sendemail-validate": true, "fsmonitor-watchman": true, "p4-changelist": true,
-		"p4-prepare-changelist": true, "p4-post-changelist": true, "p4-pre-submit": true,
-	}
-
 	for _, file := range files {
-		if file.IsDir() {
+		if file.IsDir() || !wave5ValidGitHooks[file.Name()] {
 			continue
 		}
-		hook := file.Name()
-		if !validHooks[hook] {
-			continue
-		}
-
-		templatePath := filepath.Join(templatesDir, hook)
-		installedPath := filepath.Join(installDir, hook)
-
-		// An operator who turned a hook off keeps it off; sync must not quietly
-		// re-arm it on the next commit.
-		if _, err := fileutil.Stat(installedPath + disabledHookSuffix); err == nil {
-			cmd.Printf("⏸  Skipping %s hook (disabled)\n", hook)
-			continue
-		}
-
-		// Check if installed file exists without following symlinks (#1967).
-		info, err := fileutil.Lstat(installedPath)
-		if fileutil.IsNotExist(err) {
-			outOfSync = true
-			if dryRun {
-				cmd.Printf("⚠️  Hook out of sync: %s (not installed)\n", hook)
-			} else {
-				if err := installHook(templatePath, installedPath); err != nil {
-					return fmt.Errorf("failed to copy hook %s: %w", hook, err)
-				}
-				cmd.Printf("✅ Installed %s hook from template\n", hook)
-				updated = true
-			}
-			continue
-		}
+		hookUpdated, hookOutOfSync, err := wave5SyncSingleHook(cmd, file.Name(), templatesDir, installDir, cfg.dryRun)
 		if err != nil {
-			return fmt.Errorf("failed to inspect hook %s: %w", hook, err)
+			return err
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			outOfSync = true
-			if dryRun {
-				cmd.Printf("⚠️  Hook out of sync: %s (installed path is a symlink; would replace with regular file)\n", hook)
-			} else {
-				if err := installHook(templatePath, installedPath); err != nil {
-					return fmt.Errorf("failed to replace symlinked hook %s: %w", hook, err)
-				}
-				cmd.Printf("✅ Updated %s hook from template (replaced symlink with regular file)\n", hook)
-				updated = true
-			}
-			continue
-		}
-
-		// Compare files
-		equal, err := compareFiles(templatePath, installedPath)
-		if err != nil {
-			return fmt.Errorf("failed to compare hook %s: %w", hook, err)
-		}
-
-		if !equal {
-			outOfSync = true
-			if dryRun {
-				cmd.Printf("⚠️  Hook out of sync: %s (template differs from installed)\n", hook)
-			} else {
-				if err := installHook(templatePath, installedPath); err != nil {
-					return fmt.Errorf("failed to update hook %s: %w", hook, err)
-				}
-				cmd.Printf("✅ Updated %s hook from template (was out of sync)\n", hook)
-				updated = true
-			}
-			continue
-		}
-
-		// Content matching is not enough. Git skips a hook that lost its
-		// executable bit, printing only a hint, so an up-to-date hook can sit
-		// there doing nothing. Content comparison alone never noticed.
-		if info.Mode().Perm()&ownerExecuteBit == 0 {
-			outOfSync = true
-			if dryRun {
-				cmd.Printf("⚠️  Hook out of sync: %s (installed but not executable; git ignores it)\n", hook)
-			} else {
-				if err := fileutil.EnsureExecutable(installedPath); err != nil {
-					return fmt.Errorf("failed to make hook %s executable: %w", hook, err)
-				}
-				cmd.Printf("✅ Repaired %s hook permissions (was not executable, so git ignored it)\n", hook)
-				updated = true
-			}
-		}
+		updated = updated || hookUpdated
+		outOfSync = outOfSync || hookOutOfSync
 	}
 
-	if dryRun && outOfSync {
-		cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, sourceDir, targetDir, fromBuiltin, force))
+	if cfg.dryRun && outOfSync {
+		cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, cfg.sourceDir, cfg.targetDir, cfg.fromBuiltin, cfg.force))
 		return fmt.Errorf("git hooks are out of sync")
 	}
 
 	if updated {
-		cmd.Printf("   Hooks are now current with %s/\n", sourceDir)
+		cmd.Printf("   Hooks are now current with %s/\n", cfg.sourceDir)
 	} else if !outOfSync {
 		cmd.Println("   All git hooks are up to date.")
 	}
 
 	return nil
+}
+
+func wave5SyncSingleHook(cmd *cobra.Command, hook, templatesDir, installDir string, dryRun bool) (updated, outOfSync bool, err error) {
+	templatePath := filepath.Join(templatesDir, hook)
+	installedPath := filepath.Join(installDir, hook)
+
+	// An operator who turned a hook off keeps it off; sync must not quietly
+	// re-arm it on the next commit.
+	if _, statErr := fileutil.Stat(installedPath + disabledHookSuffix); statErr == nil {
+		cmd.Printf("⏸  Skipping %s hook (disabled)\n", hook)
+		return false, false, nil
+	}
+
+	// Check if installed file exists without following symlinks (#1967).
+	info, err := fileutil.Lstat(installedPath)
+	if fileutil.IsNotExist(err) {
+		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
+			fmt.Sprintf("⚠️  Hook out of sync: %s (not installed)\n", hook),
+			fmt.Sprintf("✅ Installed %s hook from template\n", hook),
+			fmt.Sprintf("failed to copy hook %s", hook))
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("failed to inspect hook %s: %w", hook, err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
+			fmt.Sprintf("⚠️  Hook out of sync: %s (installed path is a symlink; would replace with regular file)\n", hook),
+			fmt.Sprintf("✅ Updated %s hook from template (replaced symlink with regular file)\n", hook),
+			fmt.Sprintf("failed to replace symlinked hook %s", hook))
+	}
+
+	equal, err := compareFiles(templatePath, installedPath)
+	if err != nil {
+		return false, false, fmt.Errorf("failed to compare hook %s: %w", hook, err)
+	}
+	if !equal {
+		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
+			fmt.Sprintf("⚠️  Hook out of sync: %s (template differs from installed)\n", hook),
+			fmt.Sprintf("✅ Updated %s hook from template (was out of sync)\n", hook),
+			fmt.Sprintf("failed to update hook %s", hook))
+	}
+
+	// Content matching is not enough. Git skips a hook that lost its
+	// executable bit, printing only a hint, so an up-to-date hook can sit
+	// there doing nothing. Content comparison alone never noticed.
+	if info.Mode().Perm()&ownerExecuteBit == 0 {
+		if dryRun {
+			cmd.Printf("⚠️  Hook out of sync: %s (installed but not executable; git ignores it)\n", hook)
+			return false, true, nil
+		}
+		if err := fileutil.EnsureExecutable(installedPath); err != nil {
+			return false, true, fmt.Errorf("failed to make hook %s executable: %w", hook, err)
+		}
+		cmd.Printf("✅ Repaired %s hook permissions (was not executable, so git ignored it)\n", hook)
+		return true, true, nil
+	}
+	return false, false, nil
+}
+
+func wave5ApplyHookInstallOrDryRun(cmd *cobra.Command, dryRun bool, templatePath, installedPath, dryRunMsg, updatedMsg, errPrefix string) (updated, outOfSync bool, err error) {
+	if dryRun {
+		cmd.Print(dryRunMsg)
+		return false, true, nil
+	}
+	if err := installHook(templatePath, installedPath); err != nil {
+		return false, true, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	cmd.Print(updatedMsg)
+	return true, true, nil
 }
 
 // listGitHooks reports each installed hook and whether git will actually run it.
@@ -437,11 +453,25 @@ fi
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
 # Any integration/feature branch MUST be rooted on the latest tip of origin/main.
+# Exception: an active merge commit whose MERGE_HEAD already incorporates origin/main
+# is the exact operation bringing the branch into sync and must be allowed.
 if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 	if git rev-parse --verify origin/main >/dev/null 2>&1; then
 		BEHIND_COUNT="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "0")"
 		if [ "$BEHIND_COUNT" -gt 0 ]; then
-			if [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
+			MERGE_INCORPORATES_ORIGIN_MAIN=0
+			MERGE_HEAD_FILE="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || true)"
+			if [ -n "$MERGE_HEAD_FILE" ] && [ -f "$MERGE_HEAD_FILE" ]; then
+				while IFS= read -r MERGE_PARENT || [ -n "$MERGE_PARENT" ]; do
+					if [ -n "$MERGE_PARENT" ] && git merge-base --is-ancestor origin/main "$MERGE_PARENT" >/dev/null 2>&1; then
+						MERGE_INCORPORATES_ORIGIN_MAIN=1
+						break
+					fi
+				done < "$MERGE_HEAD_FILE"
+			fi
+			if [ "$MERGE_INCORPORATES_ORIGIN_MAIN" -eq 1 ]; then
+				echo "ℹ️  [ZQK PRE-COMMIT] Allowing merge commit on '$CURRENT_BRANCH': MERGE_HEAD already incorporates origin/main (POL-WORKFLOW-003)." >&2
+			elif [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				echo "❌ [ZQK PRE-COMMIT] FAIL-CLOSED UPSTREAM SYNC VIOLATION (POL-WORKFLOW-003)" >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
@@ -1072,20 +1102,7 @@ func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
 		}
 
 		// Install or update if missing, symlinked, or different (#1967).
-		needsInstall := false
-		linfo, lerr := fileutil.Lstat(installedPath)
-		if fileutil.IsNotExist(lerr) {
-			needsInstall = true
-		} else if lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
-			needsInstall = true
-		} else {
-			eq, _ := compareFiles(templatePath, installedPath)
-			if !eq {
-				needsInstall = true
-			}
-		}
-
-		if needsInstall {
+		if wave5HookNeedsInstall(templatePath, installedPath) {
 			if err := installHook(templatePath, installedPath); err != nil {
 				return fmt.Errorf("failed to install %s hook: %w", h.name, err)
 			}
@@ -1096,6 +1113,22 @@ func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
 	}
 
 	return nil
+}
+
+func wave5HookNeedsInstall(templatePath, installedPath string) bool {
+	linfo, lerr := fileutil.Lstat(installedPath)
+	if fileutil.IsNotExist(lerr) {
+		return true
+	}
+	if lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
+		return true
+	}
+	eq, err := compareFiles(templatePath, installedPath)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return true
+	}
+	return !eq
 }
 
 // TestDashboardWarmer is a function that warms the test dashboard lite projection from storage.

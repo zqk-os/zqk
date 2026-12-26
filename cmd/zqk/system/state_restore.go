@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
@@ -69,17 +68,8 @@ func NewStateRestoreCmd() *cobra.Command {
 	return cmd
 }
 
-var activeStateRestoreSkipWaitCount atomic.Int32
-
 func acquireSkipIndexUpdateWait() func() {
-	if activeStateRestoreSkipWaitCount.Add(1) == 1 {
-		storage.SetSkipIndexUpdateWait(true)
-	}
-	return func() {
-		if activeStateRestoreSkipWaitCount.Add(-1) == 0 {
-			storage.SetSkipIndexUpdateWait(false)
-		}
-	}
+	return storage.AcquireSkipIndexUpdateWait()
 }
 
 func runStateRestore(cmd *cobra.Command, args []string) error {
@@ -87,15 +77,15 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 		// Detach from the default 30s CLI timeout since restoring state can take longer
 		ctx := context.WithoutCancel(proc.OperationContext())
 
-		rawConflictPolicy, _ := cmd.Flags().GetString("on-conflict")
+		rawConflictPolicy := wave9OptionalStringFlag(cmd, "on-conflict", proc.Logger())
 		conflictPolicy, err := storage.ParseConflictPolicy(rawConflictPolicy)
 		if err != nil {
 			return err
 		}
 		dryRun := cli.IsDryRun(cmd)
-		prune, _ := cmd.Flags().GetBool("prune")
+		prune := wave9OptionalBoolFlag(cmd, "prune", proc.Logger())
 		if prune && !dryRun {
-			confirmPrune, _ := cmd.Flags().GetBool("confirm-prune")
+			confirmPrune := wave9OptionalBoolFlag(cmd, "confirm-prune", proc.Logger())
 			if !confirmPrune {
 				return errfmt.Errorf("--prune requires --confirm-prune (refuses silent process YAML deletion; see KERNEL_MUTATION_PIPELINE.md)")
 			}
@@ -311,7 +301,7 @@ func findUnresolvedRestoredReferences(ctx context.Context, storageProvider stora
 	}
 	restoredIDs := make(map[string]bool, len(expanded))
 	for _, obj := range expanded {
-		if id, ok := obj[objects.FieldKeyID].(string); ok && id != "" {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
 			restoredIDs[id] = true
 		}
 	}

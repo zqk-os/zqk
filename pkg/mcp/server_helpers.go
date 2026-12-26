@@ -42,7 +42,7 @@ func (s *Server) generateSequenceID() string {
 // getOrCreateSequenceID gets the current sequence ID or creates a new one
 func (s *Server) getOrCreateSequenceID() string {
 	var sequenceID string
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&s.sequenceIDMu, LockNameMcpServerGetOrCreateSequenceId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if s.currentSequenceID == emptyValue {
@@ -51,6 +51,6 @@ func (s *Server) getOrCreateSequenceID() string {
 			sequenceID = s.currentSequenceID
 			return nil
 		},
-	)
+	))
 	return sequenceID
 }

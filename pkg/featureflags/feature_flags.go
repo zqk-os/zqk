@@ -40,11 +40,17 @@ var featureFlagSets stampmemo.Table[*FeatureFlags] // keyed by projectRoot; stam
 
 func GetGlobalFeatureFlags(projectRoot string) *FeatureFlags {
 	path := datacell.FeatureFlagsPath(projectRoot)
-	ff, _ := featureFlagSets.Load(projectRoot, stampmemo.Of(path), func() (*FeatureFlags, error) {
+	ff, err := featureFlagSets.Load(projectRoot, stampmemo.Of(path), func() (*FeatureFlags, error) {
 		flags := NewFeatureFlags(projectRoot)
-		_ = flags.Load() //nolint:errcheck // Load errors use default flags
+		if loadErr := flags.Load(); loadErr != nil {
+			logging.LogSwallowedError(loadErr)
+			flags.initializeDefaults()
+		}
 		return flags, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return ff
 }
 
@@ -82,6 +88,7 @@ func (ff *FeatureFlags) Load() error {
 			if err != nil {
 				// File read failed - initialize defaults and continue
 				ff.initializeDefaults()
+				logging.LogSwallowedError(err)
 				return nil // Don't error on read failure, just use defaults
 			}
 
@@ -91,6 +98,7 @@ func (ff *FeatureFlags) Load() error {
 			if err := json.Unmarshal(data, &flagsData); err != nil {
 				// Invalid file, initialize defaults
 				ff.initializeDefaults()
+				logging.LogSwallowedError(err)
 				return nil // Don't error on parse failure, just use defaults
 			}
 
@@ -152,31 +160,7 @@ func (ff *FeatureFlags) saveUnlocked() error {
 		return errfmt.Newf("failed to create feature flags directory").Wrap(err)
 	}
 
-	tmp, err := fileutil.CreateTemp(dir, ".feature_flags-*.tmp")
-	if err != nil {
-		return errfmt.Newf("failed to write feature flags file").Wrap(err)
-	}
-	tmpPath := tmp.Name()
-	cleanupTmp := func() {
-		_ = fileutil.Remove(tmpPath)
-	}
-
-	if err := fileutil.Chmod(tmpPath, paths.FilePerm600); err != nil {
-		_ = tmp.Close()
-		cleanupTmp()
-		return errfmt.Newf("failed to write feature flags file").Wrap(err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanupTmp()
-		return errfmt.Newf("failed to write feature flags file").Wrap(err)
-	}
-	if err := tmp.Close(); err != nil {
-		cleanupTmp()
-		return errfmt.Newf("failed to write feature flags file").Wrap(err)
-	}
-	if err := fileutil.Rename(tmpPath, ff.filePath); err != nil {
-		cleanupTmp()
+	if err := fileutil.WriteFileAtomic(ff.filePath, data, paths.FilePerm600); err != nil {
 		return errfmt.Newf("failed to write feature flags file").Wrap(err)
 	}
 
@@ -220,21 +204,29 @@ func (ff *FeatureFlags) initializeDefaults() {
 	}
 }
 
+func (ff *FeatureFlags) runRLock(opName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(
+		&ff.mu, opName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			fn()
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // IsEnabled checks if a feature flag is enabled
 func (ff *FeatureFlags) IsEnabled(name string) bool {
 	var enabled bool
-	_ = concurrency.RunInRLockWithLogger(
-		&ff.mu, LockNameFeatureFlagsIsEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			flag, exists := ff.flags[name]
-			if !exists {
-				enabled = false
-				return nil
-			}
-			enabled = flag.Enabled
-			return nil
-		},
-	)
+	ff.runRLock(LockNameFeatureFlagsIsEnabled, func() {
+		flag, exists := ff.flags[name]
+		if !exists {
+			enabled = false
+			return
+		}
+		enabled = flag.Enabled
+	})
 	return enabled
 }
 
@@ -265,36 +257,26 @@ func (ff *FeatureFlags) SetEnabled(name string, enabled bool) error {
 func (ff *FeatureFlags) GetFlag(name string) (*FeatureFlag, bool) {
 	var flag *FeatureFlag
 	var exists bool
-	_ = concurrency.RunInRLockWithLogger(
-		&ff.mu, LockNameFeatureFlagsGetFlag, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			flag, ok = ff.flags[name]
-			exists = ok
-			return nil
-		},
-	)
+	ff.runRLock(LockNameFeatureFlagsGetFlag, func() {
+		flag, exists = ff.flags[name]
+	})
 	return flag, exists
 }
 
 // GetAllFlags returns all feature flags
 func (ff *FeatureFlags) GetAllFlags() map[string]*FeatureFlag {
 	var result map[string]*FeatureFlag
-	_ = concurrency.RunInRLockWithLogger(
-		&ff.mu, LockNameFeatureFlagsGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Return a copy
-			result = make(map[string]*FeatureFlag)
-			for name, flag := range ff.flags {
-				result[name] = &FeatureFlag{
-					Name:        flag.Name,
-					Enabled:     flag.Enabled,
-					Description: flag.Description,
-				}
+	ff.runRLock(LockNameFeatureFlagsGetAll, func() {
+		// Return a copy
+		result = make(map[string]*FeatureFlag, len(ff.flags))
+		for name, flag := range ff.flags {
+			result[name] = &FeatureFlag{
+				Name:        flag.Name,
+				Enabled:     flag.Enabled,
+				Description: flag.Description,
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return result
 }
 

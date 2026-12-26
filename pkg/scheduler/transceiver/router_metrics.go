@@ -99,7 +99,7 @@ func (rm *RouterMetrics) RecordActionExecuted(adapterName string, success bool) 
 	}).Run()
 
 	// Record adapter-specific metrics
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&rm.adapterMu,
 		LockNameRouterMetricsRecordAdapter,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -110,12 +110,14 @@ func (rm *RouterMetrics) RecordActionExecuted(adapterName string, success bool) 
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // RecordRoutingTime records routing duration
 func (rm *RouterMetrics) RecordRoutingTime(duration time.Duration) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&rm.mu,
 		LockNameRouterMetricsRecordRoutingTime,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -131,7 +133,9 @@ func (rm *RouterMetrics) RecordRoutingTime(duration time.Duration) {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // UpdateQueueDepth updates the current queue depth
@@ -152,13 +156,13 @@ func (rm *RouterMetrics) RecordQueueDropped() {
 // GetSnapshot returns a snapshot of current metrics
 func (rm *RouterMetrics) GetSnapshot() RouterMetricsSnapshot {
 	var snapshot RouterMetricsSnapshot
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&rm.mu,
 		LockNameRouterMetricsGetSnapshotMain,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var adapterCallsLocal, adapterFailuresLocal map[string]int64
-			_ = concurrency.RunInRLockWithLogger(
+			if adapterErr := concurrency.RunInRLockWithLogger(
 				&rm.adapterMu,
 				LockNameRouterMetricsGetSnapshotAdapter,
 				logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -174,7 +178,9 @@ func (rm *RouterMetrics) GetSnapshot() RouterMetricsSnapshot {
 					}
 					return nil
 				},
-			)
+			); adapterErr != nil {
+				logging.LogSwallowedError(adapterErr)
+			}
 
 			var avgRoutingTime time.Duration
 			if rm.RoutingCount > 0 {
@@ -204,7 +210,9 @@ func (rm *RouterMetrics) GetSnapshot() RouterMetricsSnapshot {
 			}
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return snapshot
 }
 

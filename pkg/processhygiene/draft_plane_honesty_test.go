@@ -74,11 +74,11 @@ func TestDraftPlaneHonestyZeroDraftOnCAS(t *testing.T) {
 func TestDraftPlaneHonestyRubricDocumentation(t *testing.T) {
 	repoRoot := findRepoRoot(t)
 	rubricPath := filepath.Join(repoRoot, "docs", "architecture", "KERNEL_OBJECT_KIND_EVALUATION_RUBRIC.md")
+	if !fileutil.Exists(rubricPath) {
+		t.Skip("skipping rubric doc test: KERNEL_OBJECT_KIND_EVALUATION_RUBRIC.md is not shipped in public open-core candidate")
+	}
 	data, err := fileutil.ReadFile(rubricPath)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skip("skipping rubric doc test: KERNEL_OBJECT_KIND_EVALUATION_RUBRIC.md is not shipped in public open-core candidate")
-		}
 		t.Fatalf("ReadFile %s: %v", rubricPath, err)
 	}
 

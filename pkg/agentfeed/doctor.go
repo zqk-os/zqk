@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -59,6 +60,12 @@ func InspectFeed(opts DoctorOptions) DoctorResult {
 		}
 	}
 
+	feedPath := inspectFeedFileAndAwaits(opts, &result)
+	inspectFeedPolicyAndNodes(opts, feedPath, &result)
+	return result
+}
+
+func inspectFeedFileAndAwaits(opts DoctorOptions, result *DoctorResult) string {
 	// 2. Check Feed Health (path-cache / datacell membrane)
 	feedPath := datacell.AgentChatChannelEventsJSONLPath(opts.ProjectRoot)
 	if size, ok := fileutil.FileSize(feedPath); ok && size > 0 {
@@ -108,7 +115,10 @@ func InspectFeed(opts DoctorOptions) DoctorResult {
 			result.Issues = append(result.Issues, fmt.Sprintf("feed_unacked_awaits_stalled: %d open awaits exceeding %s threshold", stalled, formatStaleThreshold(staleThreshold)))
 		}
 	}
+	return feedPath
+}
 
+func inspectFeedPolicyAndNodes(opts DoctorOptions, feedPath string, result *DoctorResult) {
 	// 3. Enforce project-data contract paths via VendorPathPolicy (not hardcoded vendor names).
 	policy := CurrentVendorPathPolicy()
 	if opts.VendorPolicy != nil {
@@ -126,11 +136,11 @@ func InspectFeed(opts DoctorOptions) DoctorResult {
 
 	// 4. Peer seat PID hygiene (mesh notify targets).
 	// Seat PIDs must track seat-worker heartbeats.
-	inspectPeerSeatPIDHygiene(opts.ProjectRoot, &result)
+	inspectPeerSeatPIDHygiene(opts.ProjectRoot, result)
 
 	// 4b. PrivilegedWriter project socket (CAS ops fail-closed without it).
 	// Ops must use project-scoped PrivilegedWriter socket.
-	inspectPrivilegedWriterSocket(opts.ProjectRoot, &result)
+	inspectPrivilegedWriterSocket(opts.ProjectRoot, result)
 
 	// 5. Node sovereignty (multi-root LaunchAgent / global MCP pin).
 	result.NodeSovereignty = nodesovereignty.Assess(opts.ProjectRoot)
@@ -143,8 +153,6 @@ func InspectFeed(opts DoctorOptions) DoctorResult {
 			result.FeedHealth = "degraded"
 		}
 	}
-
-	return result
 }
 
 // inspectPeerSeatPIDHygiene counts live peer seats, reconciling peer_seats.json from
@@ -216,13 +224,15 @@ func inspectPrivilegedWriterSocket(projectRoot string, result *DoctorResult) {
 
 func init() {
 	nodesovereignty.SetFeedNotifier(func(projectRoot, actor, msg string) {
-		_, _ = AppendEvent(AppendEventInput{
+		if _, err := AppendEvent(AppendEventInput{
 			ProjectRoot: projectRoot,
 			Message:     msg,
 			EventType:   FeedEventTypeNodeHop,
 			AgentID:     actor,
 			Sender:      FeedSenderCoordinator,
-		})
+		}); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	})
 }
 

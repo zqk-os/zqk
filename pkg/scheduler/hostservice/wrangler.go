@@ -3,18 +3,17 @@ package hostservice
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 	"net"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 // HostServiceUnit represents an individual workshop host service.
@@ -43,7 +42,11 @@ type RuntimeWrangler struct {
 
 // NewRuntimeWrangler creates a new RuntimeWrangler for the given root.
 func NewRuntimeWrangler(absRoot string) *RuntimeWrangler {
-	clean, _ := filepath.Abs(absRoot)
+	clean, err := filepath.Abs(absRoot)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		clean = absRoot
+	}
 	if clean == "" {
 		clean = absRoot
 	}
@@ -57,118 +60,108 @@ func (w *RuntimeWrangler) Status() (*RuntimeWranglerReport, error) {
 		ProjectRoot: w.AbsRoot,
 		RootID:      rootID,
 		Timestamp:   time.Now().UTC(),
-		Units:       make([]HostServiceUnit, 0),
+		Units: []HostServiceUnit{
+			w.schedulerUnitStatus(rootID),
+			inspectLaunchAgentWithLegacyFallback("privileged-writer", PrivilegedWriterUnitLabel(rootID), LegacyPrivilegedWriterUnitLabel()),
+			w.mcpDaemonUnitStatus(rootID),
+			inspectNamedLaunchAgent("mesh-night-duty", "com.zqk.mesh.night-duty"),
+			inspectNamedLaunchAgent("mesh-tpm-agy-watchdog", "com.zqk.mesh.tpm-agy-watchdog"),
+		},
 	}
+	return report, nil
+}
 
-	// 1. Scheduler host service
-	schedUnit := HostServiceUnit{
+func (w *RuntimeWrangler) schedulerUnitStatus(rootID string) HostServiceUnit {
+	unit := HostServiceUnit{
 		Name:         "scheduler",
 		Label:        UnitLabel(rootID),
 		Kind:         "supervisor_unit",
 		DesiredState: DesiredStateAbsent,
 	}
 	if entry, err := ResolveEntry(w.AbsRoot); err == nil {
-		schedUnit.DesiredState = entry.DesiredState
-		st, stErr := NewAdapter().Status(entry)
-		if stErr == nil {
-			schedUnit.Details = st
+		unit.DesiredState = entry.DesiredState
+		if st, stErr := NewAdapter().Status(entry); stErr == nil {
+			unit.Details = st
 			if strings.Contains(strings.ToLower(st), "running") {
-				schedUnit.Running = true
+				unit.Running = true
 			}
 		}
-	} else {
-		// Check process fallback via daemon lock / PID
-		pidFile := filepath.Join(w.AbsRoot, paths.ProjectDataDir, paths.StateDir, "scheduler.pid")
-		if pid, alive := readPidFile(pidFile); alive {
-			schedUnit.Running = true
-			schedUnit.PID = pid
-			schedUnit.Details = "active via pidfile"
-		}
+		return unit
 	}
-	report.Units = append(report.Units, schedUnit)
+	// Check process fallback via daemon lock / PID
+	pidFile := filepath.Join(w.AbsRoot, paths.ProjectDataDir, paths.StateDir, "scheduler.pid")
+	if pid, alive := readPidFile(pidFile); alive {
+		unit.Running = true
+		unit.PID = pid
+		unit.Details = "active via pidfile"
+	}
+	return unit
+}
 
-	// 2. Privileged Writer (root-scoped LaunchAgent; fall back to legacy label)
-	pwUnit := HostServiceUnit{
-		Name:         "privileged-writer",
-		Label:        PrivilegedWriterUnitLabel(rootID),
+func inspectNamedLaunchAgent(name, label string) HostServiceUnit {
+	pid, running, details := inspectLaunchAgent(label)
+	return HostServiceUnit{
+		Name:         name,
+		Label:        label,
 		Kind:         "launch_agent",
+		PID:          pid,
+		Running:      running,
 		DesiredState: DesiredStateEnabled,
+		Details:      details,
 	}
-	pwPID, pwRunning, pwDetails := inspectLaunchAgent(pwUnit.Label)
-	if !pwRunning {
-		if legPID, legRunning, legDetails := inspectLaunchAgent(LegacyPrivilegedWriterUnitLabel()); legRunning {
-			pwUnit.Label = LegacyPrivilegedWriterUnitLabel()
-			pwPID, pwRunning, pwDetails = legPID, legRunning, legDetails+" (legacy label)"
-		}
-	}
-	pwUnit.PID = pwPID
-	pwUnit.Running = pwRunning
-	pwUnit.Details = pwDetails
-	report.Units = append(report.Units, pwUnit)
+}
 
-	// 3. MCP Daemon (root-scoped LaunchAgent + TCP listen probe)
-	mcpUnit := HostServiceUnit{
-		Name:         "mcp-daemon",
-		Label:        MCPDaemonUnitLabel(rootID),
-		Kind:         "launch_agent",
-		DesiredState: DesiredStateEnabled,
-	}
-	mcpPID, mcpRunning, mcpDetails := inspectLaunchAgent(mcpUnit.Label)
-	if !mcpRunning {
-		if legPID, legRunning, legDetails := inspectLaunchAgent(LegacyMCPDaemonUnitLabel()); legRunning {
-			mcpUnit.Label = LegacyMCPDaemonUnitLabel()
-			mcpPID, mcpRunning, mcpDetails = legPID, legRunning, legDetails+" (legacy label)"
+func inspectLaunchAgentWithLegacyFallback(name, rootLabel, legacyLabel string) HostServiceUnit {
+	unit := inspectNamedLaunchAgent(name, rootLabel)
+	if !unit.Running {
+		if legPID, legRunning, legDetails := inspectLaunchAgent(legacyLabel); legRunning {
+			unit.Label = legacyLabel
+			unit.PID = legPID
+			unit.Running = true
+			unit.Details = legDetails + " (legacy label)"
 		}
 	}
-	mcpUnit.PID = mcpPID
-	mcpUnit.Running = mcpRunning
-	mcpUnit.Details = mcpDetails
+	return unit
+}
+
+func (w *RuntimeWrangler) mcpDaemonUnitStatus(rootID string) HostServiceUnit {
+	unit := inspectLaunchAgentWithLegacyFallback("mcp-daemon", MCPDaemonUnitLabel(rootID), LegacyMCPDaemonUnitLabel())
+	if unit.Running {
+		return unit
+	}
 	mcpPidFile := filepath.Join(w.AbsRoot, paths.ProjectDataDir, "mcp", "daemon-8443.pid")
-	if !mcpUnit.Running {
-		if pid, alive := readPidFile(mcpPidFile); alive {
-			mcpUnit.Running = true
-			mcpUnit.PID = pid
-			mcpUnit.Details = "active via pidfile"
-		} else {
-			conn, err := net.DialTimeout("tcp", "127.0.0.1:8443", 200*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
-				mcpUnit.Running = true
-				mcpUnit.Details = "port 8443 open (external PID)"
-			} else if mcpUnit.Details == "" {
-				mcpUnit.Details = "stopped"
-			}
+	if pid, alive := readPidFile(mcpPidFile); alive {
+		unit.Running = true
+		unit.PID = pid
+		unit.Details = "active via pidfile"
+		return unit
+	}
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:8443", 200*time.Millisecond)
+	if err == nil {
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		unit.Running = true
+		unit.Details = "port 8443 open (external PID)"
+	} else if unit.Details == "" {
+		unit.Details = "stopped"
+	}
+	return unit
+}
+
+func terminateAndRemovePIDFile(pidFile string) {
+	if pid, alive := readPidFile(pidFile); alive {
+		if err := syscallutil.SignalTerminate(pid); err != nil {
+			logging.LogSwallowedError(err)
 		}
 	}
-	report.Units = append(report.Units, mcpUnit)
+	removeFileBestEffort(pidFile)
+}
 
-	// 4. Mesh Night-Duty LaunchAgent
-	ndUnit := HostServiceUnit{
-		Name:         "mesh-night-duty",
-		Label:        "com.zqk.mesh.night-duty",
-		Kind:         "launch_agent",
-		DesiredState: DesiredStateEnabled,
+func setEntryDesiredStateBestEffort(rootID, state string) {
+	if _, err := SetEntryDesiredState(rootID, state); err != nil {
+		logging.LogSwallowedError(err)
 	}
-	ndPID, ndRunning, ndDetails := inspectLaunchAgent(ndUnit.Label)
-	ndUnit.PID = ndPID
-	ndUnit.Running = ndRunning
-	ndUnit.Details = ndDetails
-	report.Units = append(report.Units, ndUnit)
-
-	// 5. Mesh TPM Watchdog LaunchAgent
-	wdUnit := HostServiceUnit{
-		Name:         "mesh-tpm-agy-watchdog",
-		Label:        "com.zqk.mesh.tpm-agy-watchdog",
-		Kind:         "launch_agent",
-		DesiredState: DesiredStateEnabled,
-	}
-	wdPID, wdRunning, wdDetails := inspectLaunchAgent(wdUnit.Label)
-	wdUnit.PID = wdPID
-	wdUnit.Running = wdRunning
-	wdUnit.Details = wdDetails
-	report.Units = append(report.Units, wdUnit)
-
-	return report, nil
 }
 
 // Stop enforces sticky stop across all workshop services for this root.
@@ -177,26 +170,18 @@ func (w *RuntimeWrangler) Stop() error {
 
 	// 1. Scheduler service stop & disable desired state
 	if entry, err := ResolveEntry(w.AbsRoot); err == nil {
-		_ = NewAdapter().Stop(entry)
-		_, _ = SetEntryDesiredState(entry.RootID, DesiredStateDisabled)
+		runAdapterOpBestEffort(NewAdapter().Stop, entry)
+		setEntryDesiredStateBestEffort(entry.RootID, DesiredStateDisabled)
 	}
 	// Also stop local scheduler PID if running
-	pidFile := filepath.Join(w.AbsRoot, paths.ProjectDataDir, paths.StateDir, "scheduler.pid")
-	if pid, alive := readPidFile(pidFile); alive {
-		_ = syscallutil.SignalTerminate(pid)
-	}
-	_ = fileutil.Remove(pidFile)
+	terminateAndRemovePIDFile(filepath.Join(w.AbsRoot, paths.ProjectDataDir, paths.StateDir, "scheduler.pid"))
 
 	// 2. Stop MCP Daemon
-	mcpPidFile := filepath.Join(w.AbsRoot, paths.ProjectDataDir, "mcp", "daemon-8443.pid")
-	if pid, alive := readPidFile(mcpPidFile); alive {
-		_ = syscallutil.SignalTerminate(pid)
-	}
-	_ = fileutil.Remove(mcpPidFile)
+	terminateAndRemovePIDFile(filepath.Join(w.AbsRoot, paths.ProjectDataDir, "mcp", "daemon-8443.pid"))
 
 	// 3. Stop LaunchAgents if darwin
-	if (runtime.GOOS == "darwin" || launchctlRunner != nil) && (!isHostServiceLiveDisabled() || launchctlRunner != nil) {
-		home, _ := fileutil.UserHomeDir()
+	if (hostGOOS() == "darwin" || launchctlRunner != nil) && (!isHostServiceLiveDisabled() || launchctlRunner != nil) {
+		home := resolveUserHomeDir()
 		labels := []string{
 			UnitLabel(rootID),
 			PrivilegedWriterUnitLabel(rootID),
@@ -212,8 +197,8 @@ func (w *RuntimeWrangler) Stop() error {
 			}
 			plist := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 			if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
-				_ = launchctlCmd("bootout", "gui/"+strconv.Itoa(os.Getuid()), plist)
-				_ = launchctlCmd("unload", "-w", plist)
+				runLaunchctlBestEffort("bootout", "gui/"+uid(), plist)
+				runLaunchctlBestEffort("unload", "-w", plist)
 			}
 		}
 	}
@@ -228,7 +213,7 @@ func (w *RuntimeWrangler) Start() error {
 		if err := NewAdapter().Start(entry); err != nil {
 			return errfmt.Newf("start scheduler host service").Wrap(err)
 		}
-		_, _ = SetEntryDesiredState(entry.RootID, DesiredStateEnabled)
+		setEntryDesiredStateBestEffort(entry.RootID, DesiredStateEnabled)
 	}
 	return nil
 }
@@ -244,7 +229,7 @@ func readPidFile(path string) (int, bool) {
 }
 
 func inspectLaunchAgent(label string) (int, bool, string) {
-	if runtime.GOOS != "darwin" && launchctlRunner == nil {
+	if hostGOOS() != "darwin" && launchctlRunner == nil {
 		return 0, false, "unsupported OS"
 	}
 	out, err := launchctlOutput("list")

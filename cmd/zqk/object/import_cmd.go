@@ -31,13 +31,7 @@ Examples:
 		Args: cobra.NoArgs,
 		RunE: runImport,
 	})
-	cli.AddCommonFlags(cmd)
-	cmd.Flags().String("file", "", "Path to YAML or JSON file to import")
-	cmd.Flags().String("mode", "create_only", "Import mode (create_only, upsert)")
-	cmd.Flags().Bool("dry-run", false, "Validate without writing")
-	cmd.Flags().Bool("continue-on-error", false, "Continue importing other objects even if one fails")
-	cmd.Flags().String("input-format", "", "Input format (yaml, json)")
-	_ = cmd.MarkFlagRequired("file")
+	wave2MarkFlagRequired(cmd, "file")
 	return cmd
 }
 
@@ -55,12 +49,12 @@ func runImport(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 
-		formatStr, _ := cmd.Flags().GetString("input-format")
+		formatStr := wave2OptionalStringFlag(cmd, "input-format")
 		format := storage.ExportFormat(formatStr)
 
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		continueOnError, _ := cmd.Flags().GetBool("continue-on-error")
-		modeStr, _ := cmd.Flags().GetString("mode")
+		dryRun := wave2OptionalBoolFlag(cmd, "dry-run")
+		continueOnError := wave2OptionalBoolFlag(cmd, "continue-on-error")
+		modeStr := wave2OptionalStringFlag(cmd, "mode")
 
 		mode := storage.ImportMode(modeStr)
 		if modeStr == emptyValue {
@@ -98,6 +92,13 @@ func runImport(cmd *cobra.Command, _ []string) error {
 	})(cmd, nil)
 }
 
+func importObjectIDLabel(id string) string {
+	if id == emptyValue {
+		return importUnknownObjectID
+	}
+	return id
+}
+
 func writeImportReport(cmd *cobra.Command, proc *cli.Processor, result *storage.ImportResult, dryRun bool) {
 	if result == nil {
 		return
@@ -108,13 +109,9 @@ func writeImportReport(cmd *cobra.Command, proc *cli.Processor, result *storage.
 
 	if dryRun {
 		for _, e := range result.Errors {
-			idLabel := e.ID
-			if idLabel == emptyValue {
-				idLabel = importUnknownObjectID
-			}
-			_, _ = fmt.Fprintf(errOut, "failed [%s] (index %d): %s\n", idLabel, e.Index, e.Message)
+			wave2Fprintf(errOut, "failed [%s] (index %d): %s\n", importObjectIDLabel(e.ID), e.Index, e.Message)
 		}
-		_, _ = fmt.Fprintf(out, "dry-run: validated %d, failed %d\n", result.Skipped, result.Failed)
+		wave2Fprintf(out, "dry-run: validated %d, failed %d\n", result.Skipped, result.Failed)
 		logging.FluentEvent(proc.Logger()).Info("Import dry-run completed").
 			Int("objects", result.Skipped).
 			Int("failed", result.Failed).
@@ -123,19 +120,11 @@ func writeImportReport(cmd *cobra.Command, proc *cli.Processor, result *storage.
 	}
 
 	for _, s := range result.SkippedItems {
-		idLabel := s.ID
-		if idLabel == emptyValue {
-			idLabel = importUnknownObjectID
-		}
-		_, _ = fmt.Fprintf(out, "skipped [%s] (index %d): %s\n", idLabel, s.Index, s.Reason)
+		wave2Fprintf(out, "skipped [%s] (index %d): %s\n", importObjectIDLabel(s.ID), s.Index, s.Reason)
 	}
 
 	for _, e := range result.Errors {
-		idLabel := e.ID
-		if idLabel == emptyValue {
-			idLabel = importUnknownObjectID
-		}
-		_, _ = fmt.Fprintf(errOut, "failed [%s] (index %d): %s\n", idLabel, e.Index, e.Message)
+		wave2Fprintf(errOut, "failed [%s] (index %d): %s\n", importObjectIDLabel(e.ID), e.Index, e.Message)
 		logging.FluentEvent(proc.Logger()).Warn("Import error").
 			String("id", e.ID).
 			Int("index", e.Index).
@@ -144,7 +133,7 @@ func writeImportReport(cmd *cobra.Command, proc *cli.Processor, result *storage.
 	}
 
 	imported := result.Created + result.Updated
-	_, _ = fmt.Fprintf(out, "imported %d, skipped %d, failed %d\n", imported, result.Skipped, result.Failed)
+	wave2Fprintf(out, "imported %d, skipped %d, failed %d\n", imported, result.Skipped, result.Failed)
 
 	logging.FluentEvent(proc.Logger()).Info("Import completed").
 		Int("created", result.Created).

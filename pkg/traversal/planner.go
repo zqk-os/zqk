@@ -261,57 +261,56 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 		PushdownDone: len(pushedFilters) > 0,
 	}
 
-	if query.StartID != "" {
-		// Index Seek optimization
-		plan.IndexSeekUsed = true
-		seekOp := &PhysicalOperator{
-			Type:         OpIndexSeek,
-			Predicate:    fmt.Sprintf("id == %q", query.StartID),
-			Filters:      pushedFilters,
-			CostEstimate: 1,
-		}
-		if propPred := formatFiltersPredicate(pushedFilters); propPred != "" {
-			seekOp.Predicate = seekOp.Predicate + " AND " + propPred
-		}
-		if query.Relation != "" {
-			expandOp := &PhysicalOperator{
-				Type:         OpEdgeExpand,
-				Predicate:    fmt.Sprintf("rel == %q", query.Relation),
-				CostEstimate: 2,
-				Children:     []*PhysicalOperator{seekOp},
-			}
-			plan.Root = expandOp
-			plan.TotalCost = 3
-		} else {
-			plan.Root = seekOp
-		}
-	} else if query.TargetKind != "" {
-		// Kind Scan optimization with property predicate pushdown.
-		scanOp := &PhysicalOperator{
-			Type:         OpKindScan,
-			TargetKind:   query.TargetKind,
-			Filters:      pushedFilters,
-			Predicate:    formatFiltersPredicate(pushedFilters),
-			CostEstimate: 5,
-		}
-		if query.Relation != "" {
-			expandOp := &PhysicalOperator{
-				Type:         OpEdgeExpand,
-				Predicate:    fmt.Sprintf("rel == %q", query.Relation),
-				CostEstimate: 2,
-				Children:     []*PhysicalOperator{scanOp},
-			}
-			plan.Root = expandOp
-			plan.TotalCost = 7
-		} else {
-			plan.Root = scanOp
-			plan.TotalCost = 5
-		}
-	} else {
+	switch {
+	case query.StartID != "":
+		p.planIndexSeek(plan, query, pushedFilters)
+	case query.TargetKind != "":
+		p.planKindScan(plan, query, pushedFilters)
+	default:
 		return nil, errors.New("query spec must specify StartID or TargetKind")
 	}
 
 	return plan, nil
+}
+
+func (p *QueryPlanner) planIndexSeek(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any) {
+	plan.IndexSeekUsed = true
+	seekOp := &PhysicalOperator{
+		Type:         OpIndexSeek,
+		Predicate:    fmt.Sprintf("id == %q", query.StartID),
+		Filters:      pushedFilters,
+		CostEstimate: 1,
+	}
+	if propPred := formatFiltersPredicate(pushedFilters); propPred != "" {
+		seekOp.Predicate = seekOp.Predicate + " AND " + propPred
+	}
+	attachRelationExpand(plan, seekOp, query.Relation, 1)
+}
+
+func (p *QueryPlanner) planKindScan(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any) {
+	scanOp := &PhysicalOperator{
+		Type:         OpKindScan,
+		TargetKind:   query.TargetKind,
+		Filters:      pushedFilters,
+		Predicate:    formatFiltersPredicate(pushedFilters),
+		CostEstimate: 5,
+	}
+	attachRelationExpand(plan, scanOp, query.Relation, 5)
+}
+
+func attachRelationExpand(plan *PhysicalPlan, child *PhysicalOperator, relation string, baseCost int) {
+	if relation == "" {
+		plan.Root = child
+		plan.TotalCost = baseCost
+		return
+	}
+	plan.Root = &PhysicalOperator{
+		Type:         OpEdgeExpand,
+		Predicate:    fmt.Sprintf("rel == %q", relation),
+		CostEstimate: 2,
+		Children:     []*PhysicalOperator{child},
+	}
+	plan.TotalCost = baseCost + 2
 }
 
 // PlanAST compiles a ZPARQL QueryAST into an indexed physical plan.
@@ -556,7 +555,7 @@ func extractPushableEqualities(expr Expr, seedVar string) map[string]any {
 func collectPushableEqualities(expr Expr, seedVar string, out map[string]any) bool {
 	switch e := expr.(type) {
 	case ComparisonExpr:
-		if e.Op != OpEq || e.Property.Variable != seedVar || e.Property.Field == "" {
+		if e.Op != OpEq || e.RightRef != nil || e.Property.Variable != seedVar || e.Property.Field == "" {
 			return true
 		}
 		out[e.Property.Field] = e.Value

@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 // HealthStatus represents the health of a connection or pool
@@ -113,18 +115,22 @@ func DiagnoseHealthWithThresholds(metrics *MetricsSnapshot, thresholds HealthThr
 	indicator.PoolUtilization = poolUtil
 
 	// Determine overall status using configurable thresholds
-	if indicator.ErrorRate >= thresholds.UnhealthyErrorRateThreshold ||
-		metrics.Health.ConsecutiveFailures >= thresholds.ConsecutiveFailureThreshold {
-		indicator.Status = HealthStateUnhealthy
-	} else if indicator.ErrorRate >= thresholds.ErrorRateThreshold ||
-		indicator.RetryRate >= thresholds.RetryRateThreshold ||
-		math.IsNaN(metrics.Pool.UtilizationRate) ||
-		poolUtil >= thresholds.PoolUtilizationThreshold ||
-		metrics.Pool.MaxWaitTime >= thresholds.MaxWaitTimeThreshold {
-		indicator.Status = HealthStateDegraded
-	} else {
-		indicator.Status = HealthStateHealthy
-	}
+	indicator.Status = when.Result[HealthState]().
+		When(func() bool {
+			return indicator.ErrorRate >= thresholds.UnhealthyErrorRateThreshold ||
+				metrics.Health.ConsecutiveFailures >= thresholds.ConsecutiveFailureThreshold
+		}).
+		Then(func() HealthState { return HealthStateUnhealthy }).
+		OrElseWhen(func() bool {
+			return indicator.ErrorRate >= thresholds.ErrorRateThreshold ||
+				indicator.RetryRate >= thresholds.RetryRateThreshold ||
+				math.IsNaN(metrics.Pool.UtilizationRate) ||
+				poolUtil >= thresholds.PoolUtilizationThreshold ||
+				metrics.Pool.MaxWaitTime >= thresholds.MaxWaitTimeThreshold
+		}).
+		Then(func() HealthState { return HealthStateDegraded }).
+		OrElse(func() HealthState { return HealthStateHealthy }).
+		Run()
 
 	// Generate recommendations
 	indicator.Recommendations = generateRecommendationsWithThresholds(metrics, indicator, thresholds)

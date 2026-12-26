@@ -12,15 +12,31 @@ import (
 )
 
 func CommandContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec // G204: thin exec.CommandContext wrapper delegating validated caller arguments
 	ApplyTestBinarySpawnGuard(cmd, name)
 	return cmd
 }
 
 func Command(name string, arg ...string) *exec.Cmd {
-	cmd := exec.Command(name, arg...) //nolint:gosec
+	cmd := exec.Command(name, arg...) //nolint:gosec // G204: thin exec.Command wrapper delegating validated caller arguments
 	ApplyTestBinarySpawnGuard(cmd, name)
 	return cmd
+}
+
+// OutputInDirContext executes name with args inside dir under ctx and returns stdout as a string.
+func OutputInDirContext(ctx context.Context, dir, name string, args ...string) (string, error) {
+	cmd := CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// OutputInDir executes name with args inside dir and returns stdout as a string.
+func OutputInDir(dir, name string, args ...string) (string, error) {
+	return OutputInDirContext(context.Background(), dir, name, args...)
 }
 
 // CommandContextWithGroup creates an *exec.Cmd configured in an isolated process group.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/guard"
 )
@@ -21,9 +22,13 @@ func runPreCommitAttestation(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	pubKeyRef, _ := cmd.Flags().GetString("pub-key-ref")
-	protectedPathsRef, _ := cmd.Flags().GetString("protected-paths-ref")
-	jsonOut, _ := cmd.Flags().GetBool("json")
+	var flags clipkg.FlagBag
+	pubKeyRef := flags.String(cmd, "pub-key-ref")
+	protectedPathsRef := flags.String(cmd, "protected-paths-ref")
+	jsonOut := flags.Bool(cmd, "json")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	res, verifyErr := guard.VerifyAttestation(cmd.Context(), projectRoot, guard.VerifyAttestationRequest{
 		Staged:            true,

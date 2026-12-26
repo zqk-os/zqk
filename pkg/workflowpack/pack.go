@@ -33,6 +33,9 @@ var ErrUnknownKind = errors.New("unknown kind for workflow pack")
 // getwd allows mocking fileutil.Getwd in tests for error path verification.
 var getwd = fileutil.Getwd
 
+// absPath allows mocking filepath.Abs in tests for error path verification.
+var absPath = filepath.Abs
+
 // PackInfo provides structured metadata about the workflow pack.
 type PackInfo struct {
 	Name         string   `json:"name"`
@@ -148,28 +151,29 @@ func ResolveModuleRoot(startDir string) (string, error) {
 		}
 		dir = cwd
 	} else if !filepath.IsAbs(dir) {
-		abs, err := filepath.Abs(dir)
+		abs, err := absPath(dir)
 		if err != nil {
 			return "", fmt.Errorf("resolve module root abs %q: %w", startDir, err)
 		}
 		dir = abs
 	}
-	dir = filepath.Clean(dir)
-	for {
-		goModPath := filepath.Join(dir, "go.mod")
-		data, err := fileutil.ReadFile(goModPath)
-		if err == nil {
-			line, _, _ := strings.Cut(string(data), "\n")
-			if strings.TrimSpace(line) == "module github.com/zqk-os/zqk" {
-				return dir, nil
-			}
+	for dir = filepath.Clean(dir); ; dir = filepath.Dir(dir) {
+		if isZQKModuleDir(dir) {
+			return dir, nil
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		if filepath.Dir(dir) == dir {
 			return "", fmt.Errorf("module root containing github.com/zqk-os/zqk not found starting from %s", startDir)
 		}
-		dir = parent
 	}
+}
+
+func isZQKModuleDir(dir string) bool {
+	data, err := fileutil.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	firstLine := strings.SplitN(string(data), "\n", 2)[0]
+	return strings.TrimSpace(firstLine) == "module github.com/zqk-os/zqk"
 }
 
 // VerifyPackInRepo locates the module root starting from startDir and verifies all pack files.

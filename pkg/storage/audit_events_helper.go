@@ -54,9 +54,6 @@ const (
 	logKeyErrorDetail = "error_detail"
 	logKeyProjectRoot = "project_root"
 
-	// Target kind for merge-skip (scheduler_job).
-	targetKindSchedulerJob = objects.KindSchedulerJob
-
 	// Event type fallback when spec allowlist is loaded (stable, general-purpose).
 	eventTypeFallbackSystemConfig = audit.EventTypeSystemConfigChange
 )
@@ -153,12 +150,15 @@ func auditEventSpecPath() string {
 
 func getAllowedAuditEventTypes() map[string]struct{} {
 	path := auditEventSpecPath()
-	info, _ := allowedAuditTypes.Load(path, stampmemo.Of(path), func() (allowedAuditEventTypeInfo, error) {
+	info, loadErr := allowedAuditTypes.Load(path, stampmemo.Of(path), func() (allowedAuditEventTypeInfo, error) {
 		loaded := loadAllowedAuditEventTypeInfo()
 		AllowedAuditEventTypes = loaded.allowed
 		allowedAuditEventTypeFallback = loaded.fallback
 		return loaded, nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+	}
 	return info.allowed
 }
 

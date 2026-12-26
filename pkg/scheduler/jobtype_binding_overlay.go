@@ -46,7 +46,7 @@ func prewarmSchedulerHandlerBindingOverlay(ctx context.Context, storage storagep
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	res, err := storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
 		Kind: objects.KindSchedulerHandlerBinding,
 	})

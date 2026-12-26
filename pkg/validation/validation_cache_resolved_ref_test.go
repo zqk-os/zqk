@@ -26,7 +26,11 @@ func TestValidationCache_ResolvedReferenceBypassesStaleCachedError(t *testing.T)
 	_ = fileutil.Chtimes(filePath, fileTime, fileTime)
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// 1. Simulate an earlier check caching a Tier-1 traceability/reference error
 	staleState := &ValidationState{
@@ -103,7 +107,11 @@ func TestValidationCache_ReferenceCategoriesInvalidate(t *testing.T) {
 	_ = fileutil.Chtimes(filePath, fileTime, fileTime)
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	testCategories := []string{
 		"reference",
@@ -165,7 +173,11 @@ func TestValidationCache_ContentHashOrModtimeChangeInvalidates(t *testing.T) {
 	}
 
 	av := NewAsyncValidator(pkgctx.NewSystemContext(), tempDir, 2, time.Hour)
-	defer av.Stop()
+	defer func() {
+		if err := av.Stop(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	info, err := fileutil.Stat(filePath)
 	if err != nil {
@@ -187,14 +199,15 @@ func TestValidationCache_ContentHashOrModtimeChangeInvalidates(t *testing.T) {
 		t.Fatal("expected cache hit for unmodified file")
 	}
 
-	// Modify file content (updates mtime and checksum)
-	time.Sleep(50 * time.Millisecond) // Ensure mtime advances
+	// Modify file content and advance mtime deterministically
 	newContent := []byte("id: BLI-001\nkind: backlog_item\ntitle: Updated\n")
 	if err := fileutil.WriteFile(filePath, newContent, paths.FilePerm600); err != nil {
 		t.Fatalf("failed to update test file: %v", err)
 	}
-	now := time.Now().Add(100 * time.Millisecond)
-	_ = fileutil.Chtimes(filePath, now, now)
+	newer := info.ModTime().Add(time.Second)
+	if err := fileutil.Chtimes(filePath, newer, newer); err != nil {
+		t.Fatalf("failed to update file mtime: %v", err)
+	}
 
 	// Should now be cache miss (modtime is after LastValidated)
 	if !av.ShouldEnqueue("BLI-001", "backlog_item", filePath) {

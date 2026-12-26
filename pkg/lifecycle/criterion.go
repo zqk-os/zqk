@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // backlogItemTerminalStatuses was a package var listing complete, archived, and rejected. Only the
@@ -26,7 +27,9 @@ func appendAndSyncCriterionSatisfied(projectRoot, criterion string, scope map[st
 	if err != nil {
 		return
 	}
-	_ = AppendCriterionSatisfied(wal, criterion, scope)
+	if appendErr := AppendCriterionSatisfied(wal, criterion, scope); appendErr != nil {
+		logging.LogSwallowedError(appendErr)
+	}
 	if syncErr := wal.Sync(); syncErr != nil {
 		logging.LogSwallowedError(syncErr)
 	}
@@ -81,7 +84,7 @@ func forEachObjectContainingCriterion(ctx context.Context, projectRoot, criterio
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind: kind,
 		Filters: map[string]any{
@@ -245,7 +248,7 @@ func StringRefsFromAny(v any) []string {
 
 func collectBacklogItemsForMilestone(ctx context.Context, provider storage.ObjectStorageProvider, milestoneID string) map[string]map[string]any {
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	seen := make(map[string]map[string]any)
 	filters := []storage.ListFilter{
 		{
@@ -483,18 +486,9 @@ func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.Obje
 	reqID = strings.TrimSpace(reqID)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	seen := make(map[string]struct{})
-	var ids []string
+	collector := strutil.NewUniqueTrimmedCollector(0)
 	addID := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == emptyValue {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
+		collector.Add(id)
 	}
 
 	for _, tcID := range StringRefsFromAny(reqObj[objects.FieldKeyTestCaseRefs]) {
@@ -553,7 +547,7 @@ func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.Obje
 	if overrideTriggerID != emptyValue {
 		addID(overrideTriggerID)
 	}
-	return ids, true
+	return collector.Values(), true
 }
 
 const statusPassing = "passing"

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -419,13 +418,5 @@ func redactTeamsError(prefix string, err error, webhookURL string) error {
 		return nil
 	}
 	sanitized := sanitizeTeamsText(err.Error(), webhookURL)
-	cause := err
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Err != nil {
-		cause = urlErr.Err
-	}
-	return &redactedError{
-		msg:   prefix + ": " + sanitized,
-		cause: cause,
-	}
+	return newRedactedError(prefix, sanitized, err)
 }

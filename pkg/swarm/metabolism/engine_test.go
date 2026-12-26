@@ -347,9 +347,10 @@ tasks:
 			goal = obj
 		case "backlog_item":
 			id, _ := obj[objects.FieldKeyID].(string)
-			if id == "BLI-DOC_MIGRATION_SWARM-SCAN_DOCS" {
+			switch id {
+			case "BLI-DOC_MIGRATION_SWARM-SCAN_DOCS":
 				scanBli = obj
-			} else if id == "BLI-DOC_MIGRATION_SWARM-REWRITE_DOCS" {
+			case "BLI-DOC_MIGRATION_SWARM-REWRITE_DOCS":
 				rewriteBli = obj
 			}
 		}

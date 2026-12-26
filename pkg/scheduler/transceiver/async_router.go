@@ -43,7 +43,7 @@ var (
 
 // SetAsyncRouterEventCallback sets the global callback for emitting router events via coordinator
 func SetAsyncRouterEventCallback(callback AsyncRouterEventCallback) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&globalAsyncRouterCallbackMu,
 		LockNameAsyncRouterSetCallback,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -51,13 +51,15 @@ func SetAsyncRouterEventCallback(callback AsyncRouterEventCallback) {
 			globalAsyncRouterEventCallback = callback
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // getAsyncRouterEventCallback returns the global event callback (if set)
 func getAsyncRouterEventCallback() AsyncRouterEventCallback {
 	var callback AsyncRouterEventCallback
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&globalAsyncRouterCallbackMu,
 		LockNameAsyncRouterGetCallback,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -65,7 +67,9 @@ func getAsyncRouterEventCallback() AsyncRouterEventCallback {
 			callback = globalAsyncRouterEventCallback
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return callback
 }
 
@@ -134,7 +138,7 @@ func NewAsyncRouter(ctx context.Context, router *Router, maxWorkers, queueSize i
 
 // SetProjectRoot sets the project root for coordinator events
 func (ar *AsyncRouter) SetProjectRoot(projectRoot string) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&ar.startedMu,
 		LockNameAsyncRouterSetProjectRoot,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -142,12 +146,14 @@ func (ar *AsyncRouter) SetProjectRoot(projectRoot string) {
 			ar.projectRoot = projectRoot
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // SetStorageProvider sets the storage provider for coordinator events
 func (ar *AsyncRouter) SetStorageProvider(storageProvider any) {
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&ar.startedMu,
 		LockNameAsyncRouterSetStorageProvider,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -155,7 +161,9 @@ func (ar *AsyncRouter) SetStorageProvider(storageProvider any) {
 			ar.storageProvider = storageProvider
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Start starts the async router (workers start on-demand)
@@ -237,14 +245,17 @@ func (ar *AsyncRouter) Stop() error {
 				// Recover from panic if channel already closed
 				if r := recover(); r != nil {
 					// Channel already closed - this is fine
+					if recoveredErr, ok := r.(error); ok {
+						logging.LogSwallowedError(recoveredErr)
+					}
 				}
 			}()
 			close(ar.queue)
 		}()
 
-		// Wait for workers with timeout
+		// Wait for workers with timeout (detach from ar.ctx which was cancelled above so Stop actually awaits ar.wg).
 		stopComplete := make(chan struct{})
-		stopCtx, stopCancel := context.WithTimeout(ar.ctx, 2*time.Second)
+		stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ar.ctx), 2*time.Second)
 		defer stopCancel()
 
 		// Wait for WaitGroup in a goroutine (can't be cancelled, but we'll timeout)
@@ -296,7 +307,7 @@ func (ar *AsyncRouter) RouteAsync(ctx context.Context, message types.Message) er
 //nolint:gocritic // Message passed by value to avoid shared mutation across goroutines
 func (ar *AsyncRouter) RouteAsyncWithTimeout(ctx context.Context, message types.Message, timeout time.Duration) error {
 	var started bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&ar.startedMu,
 		LockNameAsyncRouterRouteCheck,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -304,7 +315,9 @@ func (ar *AsyncRouter) RouteAsyncWithTimeout(ctx context.Context, message types.
 			started = ar.started
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if !started {
 		return errfmt.Errorf("async router not started")
@@ -377,7 +390,7 @@ func (ar *AsyncRouter) wakeWorkerIfNeeded() {
 	}
 
 	// Try to start a worker (atomic check-and-set)
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&ar.workerMu,
 		LockNameAsyncRouterWakeWorker,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -398,34 +411,15 @@ func (ar *AsyncRouter) wakeWorkerIfNeeded() {
 			ar.activeWorkers.Add(1)
 
 			// Emit worker start event
-			callback := getAsyncRouterEventCallback()
-			if callback != nil && ar.projectRoot != emptyValue {
-				var projectRoot string
-				var storageProvider any
-				_ = concurrency.RunInRLockWithLogger(
-					&ar.startedMu,
-					LockNameAsyncRouterWorkerStartEvent,
-					logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						projectRoot = ar.projectRoot
-						storageProvider = ar.storageProvider
-						return nil
-					},
-				)
-				// Use router's context (or derived context) instead of creating new Background()
-				callback(
-					ar.ctx,
-					projectRoot,
-					storageProvider,
-					fmt.Sprintf("worker_%d", workerID),
-					"worker_start",
-					"started",
-					int(ar.activeWorkers.Load()),
-					0,
-					0,
-					0,
-				)
-			}
+			ar.emitWorkerEvent(
+				LockNameAsyncRouterWorkerStartEvent,
+				workerID,
+				"worker_start",
+				"started",
+				0,
+				0,
+				0,
+			)
 
 			workerBud := goroutinelabels.DefaultBudget()
 			workerBuilder := goroutinelabels.NewGoroutine(fmt.Sprintf("async_router_worker_%d", workerID), fmt.Sprintf("processing routing tasks (worker %d)", workerID)).
@@ -439,6 +433,51 @@ func (ar *AsyncRouter) wakeWorkerIfNeeded() {
 			})
 			return nil
 		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (ar *AsyncRouter) emitWorkerEvent(
+	lockName string,
+	workerID int,
+	eventType, status string,
+	processedCount, failedCount int,
+	duration time.Duration,
+) {
+	callback := getAsyncRouterEventCallback()
+	if callback == nil {
+		return
+	}
+	var projectRoot string
+	var storageProvider any
+	if err := concurrency.RunInRLockWithLogger(
+		&ar.startedMu,
+		lockName,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			projectRoot = ar.projectRoot
+			storageProvider = ar.storageProvider
+			return nil
+		},
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if projectRoot == emptyValue {
+		return
+	}
+	// Use router's context (or derived context) instead of creating new Background()
+	callback(
+		ar.ctx,
+		projectRoot,
+		storageProvider,
+		fmt.Sprintf("worker_%d", workerID),
+		eventType,
+		status,
+		int(ar.activeWorkers.Load()),
+		processedCount,
+		failedCount,
+		duration,
 	)
 }
 
@@ -452,34 +491,15 @@ func (ar *AsyncRouter) worker(workerID int) {
 		// a double Done() and panic with "negative WaitGroup counter".
 
 		// Emit worker shutdown event
-		callback := getAsyncRouterEventCallback()
-		if callback != nil && ar.projectRoot != emptyValue {
-			var projectRoot string
-			var storageProvider any
-			_ = concurrency.RunInRLockWithLogger(
-				&ar.startedMu,
-				LockNameAsyncRouterWorkerShutdownEvent,
-				logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-				func() error {
-					projectRoot = ar.projectRoot
-					storageProvider = ar.storageProvider
-					return nil
-				},
-			)
-			// Use router's context (or derived context) instead of creating new Background()
-			callback(
-				ar.ctx,
-				projectRoot,
-				storageProvider,
-				fmt.Sprintf("worker_%d", workerID),
-				"worker_shutdown",
-				"stopped",
-				int(ar.activeWorkers.Load()),
-				0,
-				0,
-				0,
-			)
-		}
+		ar.emitWorkerEvent(
+			LockNameAsyncRouterWorkerShutdownEvent,
+			workerID,
+			"worker_shutdown",
+			"stopped",
+			0,
+			0,
+			0,
+		)
 	}()
 
 	var processedCount, failedCount int
@@ -544,34 +564,15 @@ func (ar *AsyncRouter) worker(workerID int) {
 				Log()
 
 			// Emit worker idle shutdown event
-			callback := getAsyncRouterEventCallback()
-			if callback != nil && ar.projectRoot != emptyValue {
-				var projectRoot string
-				var storageProvider any
-				_ = concurrency.RunInRLockWithLogger(
-					&ar.startedMu,
-					LockNameAsyncRouterWorkerIdleShutdownEvent,
-					logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-					func() error {
-						projectRoot = ar.projectRoot
-						storageProvider = ar.storageProvider
-						return nil
-					},
-				)
-				// Use router's context (or derived context) instead of creating new Background()
-				callback(
-					ar.ctx,
-					projectRoot,
-					storageProvider,
-					fmt.Sprintf("worker_%d", workerID),
-					"worker_idle_shutdown",
-					"idle_shutdown",
-					int(ar.activeWorkers.Load()),
-					processedCount,
-					failedCount,
-					time.Since(startTime),
-				)
-			}
+			ar.emitWorkerEvent(
+				LockNameAsyncRouterWorkerIdleShutdownEvent,
+				workerID,
+				"worker_idle_shutdown",
+				"idle_shutdown",
+				processedCount,
+				failedCount,
+				time.Since(startTime),
+			)
 			return
 		}
 	}
@@ -606,7 +607,7 @@ func (ar *AsyncRouter) IsWorkerRunning() bool {
 // Signals the router to stop accepting new messages
 func (ar *AsyncRouter) InitiateShutdown() error {
 	var wasStarted bool
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&ar.startedMu,
 		LockNameAsyncRouterInitiateShutdown,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -617,7 +618,9 @@ func (ar *AsyncRouter) InitiateShutdown() error {
 			wasStarted = true
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if !wasStarted {
 		return nil // Already stopped

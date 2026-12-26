@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -13,14 +14,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	emptyValue            = ""
-	markdownFileExtension = ".md"
-	pathListSeparator     = ","
+	emptyValue              = ""
+	markdownFileExtension   = ".md"
+	pathListSeparator       = ","
+	docmanIndexFlushTimeout = 30 * time.Second
 )
 
 // Registry manages doc_entry object creation and registration
@@ -45,7 +48,7 @@ func (r *Registry) GetExistingEntries(ctx context.Context, profile string) (exis
 
 	// Create security context
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	// List all existing doc_entry objects
 	filter := storage.ListFilter{
@@ -64,8 +67,7 @@ func (r *Registry) GetExistingEntries(ctx context.Context, profile string) (exis
 				// Extract max ID
 				if strings.HasPrefix(id, "DOC-") {
 					var idNum int
-					_, _ = fmt.Sscanf(id, "DOC-%d", &idNum)
-					if idNum > maxID {
+					if n, scanErr := fmt.Sscanf(id, "DOC-%d", &idNum); scanErr == nil && n == 1 && idNum > maxID {
 						maxID = idNum
 					}
 				}
@@ -390,6 +392,11 @@ func (r *Registry) registerFiles(ctx context.Context, profile string, files []*M
 	return registered, skipped, nil
 }
 
+// StorageFactoryProvider constructs a StorageFactory for a project root.
+type StorageFactoryProvider func(ctx context.Context, projectRoot string) (*storage.StorageFactory, error)
+
+var defaultStorageFactoryProvider StorageFactoryProvider = storage.NewStorageFactory
+
 // RegisterShippedDocs registers shipped documentation (architecture, best-practices, onboarding)
 // during system init into the kernel doc_entry graph, skipping archive trees.
 // Fails closed if any shipped markdown file in those trees fails to register or lacks a doc_entry.
@@ -398,15 +405,28 @@ func RegisterShippedDocs(ctx context.Context, projectRoot string, logger logging
 		return 0, 0, errfmt.Errorf("project root cannot be empty")
 	}
 
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := defaultStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return 0, 0, errfmt.Errorf("failed to initialize storage factory for docman: %w", err)
 	}
 	storageProvider := factory.GetStorageForKind(objects.KindDocEntry)
 	registry := NewRegistry(storageProvider, projectRoot)
 
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
 	profile := string(pkgctx.ProfileHuman)
-	reg, skip, err := registry.RegisterSubtrees(ctx, profile, ShippedInitDocSubtrees, false)
+	bulkCtx := storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(ctx))
+	reg, skip, err := registry.RegisterSubtrees(bulkCtx, profile, ShippedInitDocSubtrees, false)
+	if reg > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindDocEntry, docmanIndexFlushTimeout); flushErr != nil {
+			return reg, skip, errfmt.Errorf("failed to flush doc_entry listing index after shipped documentation registration: %w", flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, storageProvider, pkgctx.NewSystemSecurityContext())
+	}
 	if err != nil {
 		return reg, skip, errfmt.Errorf("failed to register shipped documentation: %w", err)
 	}

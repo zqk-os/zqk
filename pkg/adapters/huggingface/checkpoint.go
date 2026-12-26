@@ -154,88 +154,127 @@ func inspectLocalCheckpoint(rawPath string, st os.FileInfo, opts InspectOptions)
 		Format:    FormatUnknown,
 	}
 
-	var dirPath string
-	var primaryGGUF string
+	var dirPath, primaryGGUF string
 	var safetensorsFiles []string
-	var ggufFiles []string
-
 	if !st.IsDir() {
-		info.TotalBytes = st.Size()
-		if strings.HasSuffix(strings.ToLower(absPath), ".gguf") {
-			info.Format = FormatGGUF
-			info.WeightBytes = st.Size()
-			info.WeightFiles = []string{filepath.Base(absPath)}
-			primaryGGUF = absPath
-			if q := inferGGUFQuantFromFilename(filepath.Base(absPath)); q != "" {
-				info.Quantization = q
-			}
-			if !hasGGUFMagic(absPath) {
-				info.Warnings = append(info.Warnings, fmt.Sprintf("file %s does not start with GGUF magic header", filepath.Base(absPath)))
-			}
-		} else if strings.HasSuffix(strings.ToLower(absPath), ".safetensors") {
-			info.Format = FormatSafetensors
-			info.WeightBytes = st.Size()
-			info.WeightFiles = []string{filepath.Base(absPath)}
-			safetensorsFiles = []string{absPath}
-		}
-		dirPath = filepath.Dir(absPath)
+		dirPath, primaryGGUF, safetensorsFiles = inspectLocalCheckpointFile(absPath, st, info)
 	} else {
-		dirPath = absPath
-		entries, rerr := os.ReadDir(absPath)
-		if rerr != nil {
-			return nil, fmt.Errorf("failed reading checkpoint directory %s: %w", absPath, rerr)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			fi, ierr := entry.Info()
-			if ierr != nil {
-				continue
-			}
-			size := fi.Size()
-			// Follow symlink to get actual target weight size (common in HF hub snapshot caches).
-			if fi.Mode()&os.ModeSymlink != 0 {
-				if resolved, serr := os.Stat(filepath.Join(absPath, name)); serr == nil {
-					size = resolved.Size()
-				}
-			}
-			info.TotalBytes += size
-			lower := strings.ToLower(name)
-			switch {
-			case strings.HasSuffix(lower, ".safetensors"):
-				safetensorsFiles = append(safetensorsFiles, filepath.Join(absPath, name))
-				info.WeightFiles = append(info.WeightFiles, name)
-				info.WeightBytes += size
-			case strings.HasSuffix(lower, ".gguf"):
-				ggufFiles = append(ggufFiles, filepath.Join(absPath, name))
-				info.WeightFiles = append(info.WeightFiles, name)
-				info.WeightBytes += size
-			}
-		}
-		sort.Strings(safetensorsFiles)
-		sort.Strings(ggufFiles)
-		sort.Strings(info.WeightFiles)
-
-		switch {
-		case len(safetensorsFiles) > 0:
-			info.Format = FormatSafetensors
-			if len(ggufFiles) > 0 {
-				info.Warnings = append(info.Warnings, "checkpoint contains both safetensors and GGUF files; reporting safetensors as primary format")
-			}
-		case len(ggufFiles) > 0:
-			info.Format = FormatGGUF
-			primaryGGUF = ggufFiles[0]
-			if q := inferGGUFQuantFromFilename(filepath.Base(primaryGGUF)); q != "" {
-				info.Quantization = q
-			}
+		var dirErr error
+		dirPath, primaryGGUF, safetensorsFiles, dirErr = inspectLocalCheckpointDir(absPath, info)
+		if dirErr != nil {
+			return nil, dirErr
 		}
 	}
 
+	cfgMeta := enrichLocalCheckpointMetadata(dirPath, safetensorsFiles, info)
+
+	if info.TotalBytes == 0 {
+		info.TotalBytes = info.WeightBytes
+	}
+	info.HumanSize = formatBytes(info.TotalBytes)
+	info.Memory = estimateMemory(info, cfgMeta)
+
+	// Detect mounted buckets / network filesystems.
+	info.Mount = DetectMount(absPath, info.WeightBytes, opts.MountOptions)
+	if info.Mount != nil && len(info.Mount.Warnings) > 0 {
+		info.Warnings = append(info.Warnings, info.Mount.Warnings...)
+	}
+
+	// Detect compatible local runtimes.
+	serveTarget := absPath
+	if info.Format == FormatGGUF && primaryGGUF != "" {
+		serveTarget = primaryGGUF
+	}
+	info.Runtimes = detectCompatibleRuntimes(info.Format, serveTarget, opts.LookPathFn, opts.GOOS, opts.GOARCH)
+
+	if info.Format == FormatUnknown {
+		info.Warnings = append(info.Warnings, "no .safetensors or .gguf weight files found in target path")
+	}
+
+	return info, nil
+}
+
+func inspectLocalCheckpointFile(absPath string, st os.FileInfo, info *CheckpointInfo) (dirPath, primaryGGUF string, safetensorsFiles []string) {
+	info.TotalBytes = st.Size()
+	lower := strings.ToLower(absPath)
+	if strings.HasSuffix(lower, ".gguf") {
+		info.Format = FormatGGUF
+		info.WeightBytes = st.Size()
+		info.WeightFiles = []string{filepath.Base(absPath)}
+		primaryGGUF = absPath
+		if q := inferGGUFQuantFromFilename(filepath.Base(absPath)); q != "" {
+			info.Quantization = q
+		}
+		if !hasGGUFMagic(absPath) {
+			info.Warnings = append(info.Warnings, fmt.Sprintf("file %s does not start with GGUF magic header", filepath.Base(absPath)))
+		}
+	} else if strings.HasSuffix(lower, ".safetensors") {
+		info.Format = FormatSafetensors
+		info.WeightBytes = st.Size()
+		info.WeightFiles = []string{filepath.Base(absPath)}
+		safetensorsFiles = []string{absPath}
+	}
+	return filepath.Dir(absPath), primaryGGUF, safetensorsFiles
+}
+
+func inspectLocalCheckpointDir(absPath string, info *CheckpointInfo) (dirPath, primaryGGUF string, safetensorsFiles []string, err error) {
+	entries, rerr := os.ReadDir(absPath)
+	if rerr != nil {
+		return "", "", nil, fmt.Errorf("failed reading checkpoint directory %s: %w", absPath, rerr)
+	}
+	var ggufFiles []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		fi, ierr := entry.Info()
+		if ierr != nil {
+			continue
+		}
+		size := fi.Size()
+		// Follow symlink to get actual target weight size (common in HF hub snapshot caches).
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if resolved, serr := os.Stat(filepath.Join(absPath, name)); serr == nil {
+				size = resolved.Size()
+			}
+		}
+		info.TotalBytes += size
+		lower := strings.ToLower(name)
+		switch {
+		case strings.HasSuffix(lower, ".safetensors"):
+			safetensorsFiles = append(safetensorsFiles, filepath.Join(absPath, name))
+			info.WeightFiles = append(info.WeightFiles, name)
+			info.WeightBytes += size
+		case strings.HasSuffix(lower, ".gguf"):
+			ggufFiles = append(ggufFiles, filepath.Join(absPath, name))
+			info.WeightFiles = append(info.WeightFiles, name)
+			info.WeightBytes += size
+		}
+	}
+	sort.Strings(safetensorsFiles)
+	sort.Strings(ggufFiles)
+	sort.Strings(info.WeightFiles)
+
+	switch {
+	case len(safetensorsFiles) > 0:
+		info.Format = FormatSafetensors
+		if len(ggufFiles) > 0 {
+			info.Warnings = append(info.Warnings, "checkpoint contains both safetensors and GGUF files; reporting safetensors as primary format")
+		}
+	case len(ggufFiles) > 0:
+		info.Format = FormatGGUF
+		primaryGGUF = ggufFiles[0]
+		if q := inferGGUFQuantFromFilename(filepath.Base(primaryGGUF)); q != "" {
+			info.Quantization = q
+		}
+	}
+	return absPath, primaryGGUF, safetensorsFiles, nil
+}
+
+func enrichLocalCheckpointMetadata(dirPath string, safetensorsFiles []string, info *CheckpointInfo) hfModelConfig {
 	// Parse model.safetensors.index.json if present.
-	indexPath := filepath.Join(dirPath, "model.safetensors.index.json")
-	if idxSize, ok := parseSafetensorsIndex(indexPath); ok {
+	if idxSize, ok := parseSafetensorsIndex(filepath.Join(dirPath, "model.safetensors.index.json")); ok {
 		if info.Format == FormatUnknown {
 			info.Format = FormatSafetensors
 		}
@@ -293,82 +332,13 @@ func inspectLocalCheckpoint(rawPath string, st os.FileInfo, opts InspectOptions)
 		info.LibraryName = card.LibraryName
 		info.ModelCardTags = card.Tags
 	}
-
-	if info.TotalBytes == 0 {
-		info.TotalBytes = info.WeightBytes
-	}
-	info.HumanSize = formatBytes(info.TotalBytes)
-
-	// Estimate memory requirements.
-	info.Memory = estimateMemory(info, cfgMeta)
-
-	// Detect mounted buckets / network filesystems.
-	info.Mount = DetectMount(absPath, info.WeightBytes, opts.MountOptions)
-	if info.Mount != nil && len(info.Mount.Warnings) > 0 {
-		info.Warnings = append(info.Warnings, info.Mount.Warnings...)
-	}
-
-	// Detect compatible local runtimes.
-	serveTarget := absPath
-	if info.Format == FormatGGUF && primaryGGUF != "" {
-		serveTarget = primaryGGUF
-	}
-	info.Runtimes = detectCompatibleRuntimes(info.Format, serveTarget, opts.LookPathFn, opts.GOOS, opts.GOARCH)
-
-	if info.Format == FormatUnknown {
-		info.Warnings = append(info.Warnings, "no .safetensors or .gguf weight files found in target path")
-	}
-
-	return info, nil
+	return cfgMeta
 }
 
 func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts InspectOptions) (*CheckpointInfo, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(opts.HubAPIBaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultHubAPIBaseURL
-	}
-	httpClient := opts.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 20 * time.Second}
-	}
-
-	apiURL := fmt.Sprintf("%s/api/models/%s?blobs=true", baseURL, repoID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	hubResp, err := fetchHubModelResponse(ctx, repoID, opts)
 	if err != nil {
-		return nil, fmt.Errorf("failed building Hub API request: %w", err)
-	}
-	token := strings.TrimSpace(opts.AuthToken)
-	if token == "" {
-		token = ResolveHFToken()
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed querying Hugging Face Hub API for %s: %w", repoID, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q was not found (HTTP 404)", repoID)
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("Hugging Face Hub repository %q requires authentication (HTTP %d); export HF_TOKEN", repoID, resp.StatusCode)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Hugging Face Hub API returned HTTP %d for %s", resp.StatusCode, repoID)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHubAPIResponseBytes))
-	if err != nil {
-		return nil, fmt.Errorf("failed reading Hub API response: %w", err)
-	}
-
-	var hubResp hfHubModelResponse
-	if err := json.Unmarshal(body, &hubResp); err != nil {
-		return nil, fmt.Errorf("failed parsing Hub API response for %s: %w", repoID, err)
+		return nil, err
 	}
 
 	info := &CheckpointInfo{
@@ -383,6 +353,80 @@ func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts In
 		Architectures: hubResp.Config.Architectures,
 	}
 
+	populateHubWeightsAndMetadata(hubResp, info)
+
+	if info.WeightBytes == 0 && info.ParameterCount > 0 {
+		bpp := bytesPerParamForDType(info.DType, info.Quantization)
+		info.WeightBytes = int64(float64(info.ParameterCount) * bpp)
+	}
+	if info.TotalBytes == 0 {
+		info.TotalBytes = info.WeightBytes
+	}
+	info.HumanSize = formatBytes(info.TotalBytes)
+
+	// Check if repo is already cached locally in HF hub cache.
+	if cached := findLocalHFCacheSnapshot(repoID); cached != "" {
+		info.LocalCachePath = cached
+	}
+
+	info.Memory = estimateMemory(info, hfModelConfig{})
+	info.Runtimes = detectCompatibleRuntimes(info.Format, repoID, opts.LookPathFn, opts.GOOS, opts.GOARCH)
+
+	return info, nil
+}
+
+func fetchHubModelResponse(ctx context.Context, repoID string, opts InspectOptions) (hfHubModelResponse, error) {
+	var hubResp hfHubModelResponse
+	baseURL := strings.TrimRight(strings.TrimSpace(opts.HubAPIBaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultHubAPIBaseURL
+	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 20 * time.Second}
+	}
+
+	apiURL := fmt.Sprintf("%s/api/models/%s?blobs=true", baseURL, repoID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return hubResp, fmt.Errorf("failed building Hub API request: %w", err)
+	}
+	token := strings.TrimSpace(opts.AuthToken)
+	if token == "" {
+		token = ResolveHFToken()
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return hubResp, fmt.Errorf("failed querying Hugging Face Hub API for %s: %w", repoID, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return hubResp, fmt.Errorf("%s repository %q was not found (HTTP 404)", "Hugging Face Hub", repoID)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return hubResp, fmt.Errorf("%s repository %q requires authentication (HTTP %d); export HF_TOKEN", "Hugging Face Hub", repoID, resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return hubResp, fmt.Errorf("%s API returned HTTP %d for %s", "Hugging Face Hub", resp.StatusCode, repoID)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHubAPIResponseBytes))
+	if err != nil {
+		return hubResp, fmt.Errorf("failed reading Hub API response: %w", err)
+	}
+
+	if err := json.Unmarshal(body, &hubResp); err != nil {
+		return hubResp, fmt.Errorf("failed parsing Hub API response for %s: %w", repoID, err)
+	}
+	return hubResp, nil
+}
+
+func populateHubWeightsAndMetadata(hubResp hfHubModelResponse, info *CheckpointInfo) {
 	var safetensorsCount, ggufCount int
 	var safetensorsBytes, ggufBytes int64
 	var firstGGUF string
@@ -443,25 +487,6 @@ func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts In
 			info.Quantization = inferGGUFQuantFromFilename(firstGGUF)
 		}
 	}
-
-	if info.WeightBytes == 0 && info.ParameterCount > 0 {
-		bpp := bytesPerParamForDType(info.DType, info.Quantization)
-		info.WeightBytes = int64(float64(info.ParameterCount) * bpp)
-	}
-	if info.TotalBytes == 0 {
-		info.TotalBytes = info.WeightBytes
-	}
-	info.HumanSize = formatBytes(info.TotalBytes)
-
-	// Check if repo is already cached locally in HF hub cache.
-	if cached := findLocalHFCacheSnapshot(repoID); cached != "" {
-		info.LocalCachePath = cached
-	}
-
-	info.Memory = estimateMemory(info, hfModelConfig{})
-	info.Runtimes = detectCompatibleRuntimes(info.Format, repoID, opts.LookPathFn, opts.GOOS, opts.GOARCH)
-
-	return info, nil
 }
 
 func estimateMemory(info *CheckpointInfo, cfg hfModelConfig) MemoryEstimate {
@@ -971,12 +996,9 @@ func findLocalHFCacheSnapshot(repoID string) string {
 }
 
 func readLimitedFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := fileutil.Open(path) //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxBytes))
+	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]byte, error) { //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
+		return io.ReadAll(io.LimitReader(f, maxBytes))
+	})
 }
 
 func formatBytes(b int64) string {

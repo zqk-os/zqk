@@ -67,7 +67,7 @@ func (f *FileObjectStorage) validateObjectBeforeCreation(ctx context.Context, ob
 
 	// Fail-closed owner_ref format validation at create/mint time (#1347):
 	// reject non-ACC-* values (e.g. PER-COMMUNITY-TPM) immediately instead of waiting until promotion.
-	if ownerRef, ok := obj[objects.FieldKeyOwnerRef].(string); ok && strings.TrimSpace(ownerRef) != "" {
+	if ownerRef := objects.GetString(obj, objects.FieldKeyOwnerRef); strings.TrimSpace(ownerRef) != "" {
 		if err := authcred.ValidateOwnerRefProduction(ownerRef); err != nil {
 			return errfmt.Errorf("invalid owner_ref: %w", err)
 		}
@@ -147,13 +147,14 @@ func (f *FileObjectStorage) checkForBlockingIssuesBeforeWrite(ctx context.Contex
 	result := <-resultChan
 
 	// Check if processing failed
-	if result.FinalError != nil {
+	if finalErr := result.FinalError; finalErr != nil {
 		// If check fails, log warning but don't block (best effort)
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		StorageLog(logger).Warn(LogEventStorageObjectValidationBlockingCheckFailedWarn).
 			Kind(kind).
 			WithError(result.FinalError).
 			Log()
+		logging.LogSwallowedError(finalErr)
 		return nil // Don't block on check failures
 	}
 
@@ -193,16 +194,11 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 		objects.CoerceMutationFields(kind, obj)
 	}
 
-	// Early detection: Check for minimal required fields before full validation
-	// This catches partial/incomplete data immediately
 	if err := crud.DetectPartialData(obj, kind); err != nil {
-		// Register validation error immediately for partial/incomplete data
 		f.registerValidationError(ctx, obj, kind, "partial_data", err.Error())
 		return errfmt.Newf(ConstStreamPartialOrIncompleteDataDetected).Wrap(err)
 	}
 
-	// Kind-specific processor adapter gate: dispatches domain invariants across
-	// registered kinds without interrupting core validation or baking snowflake logic.
 	kctx := &KindProcessorContext{
 		Storage:       f,
 		ProjectRoot:   f.projectRoot,
@@ -213,29 +209,33 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 		return err
 	}
 
-	// 1. Spec validation using GoValidator
-	// BLI-621 / KMP: --force skips lifecycle only when DECIDE break_glass reason is present for critical kinds.
-	// TRACK: follow-up in kernel backlog
 	if pkgctx.IsLifecycleBreakGlass(ctx) && IsCoreKernelKind(kind) {
 		if !pkgctx.GetAllowCoreObjectDelete(ctx) && zqkenv.TestRoot().Get() == "" {
 			return errfmt.Errorf("break_glass requires --reason-code for critical kind %s (Kernel Mutation Pipeline DECIDE)", kind)
 		}
 	}
-	// Break-glass and trusted shockwave writes still validate lifecycle. The
-	// validator skips auto-only *edges* under those overrides; skipping here
-	// dropped criteria/complete holds and allowed false-complete BLIs.
-	// TRACK: follow-up in kernel backlog
+
+	options := f.buildValidationOptions(ctx, currentState)
+	result, err := f.validator.Validate(ctx, obj, kind, options)
+	if err != nil {
+		f.registerValidationError(ctx, obj, kind, ConstStreamValidationFailure, err.Error())
+		return errfmt.Newf(ConstStreamSpecValidationFailed).Wrap(err)
+	}
+
+	if !result.IsValid {
+		return f.handleInvalidSpecValidationResult(ctx, obj, kind, currentState, options, result)
+	}
+
+	return f.validateObjectReferencesWithBatchSupport(ctx, obj, kind)
+}
+
+func (f *FileObjectStorage) buildValidationOptions(ctx context.Context, currentState string) *validation.ValidationOptions {
 	options := &validation.ValidationOptions{
 		CurrentState:          currentState,
 		ValidateLifecycle:     true,
 		ValidateSemanticTypes: true,
 		StrictMode:            zqkenv.SkipSpecSchemaValidation().Get() == "",
-		// Git mutation evidence must resolve commits in THIS storage tree.
-		// Leaving ProjectRoot empty made FindNearestProjectRoot(".") use the
-		// caller's cwd (the real repo under `go test`), so isolated fixtures
-		// with a real product commit still failed the complete gate.
-		// TRACK: follow-up in kernel backlog
-		ProjectRoot: f.GetProjectRoot(),
+		ProjectRoot:           f.GetProjectRoot(),
 		IsDraftPlaneOnly: func(id string) bool {
 			return f.IsDraftPlaneOnly(id)
 		},
@@ -250,210 +250,178 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 	if fn := pkgctx.GetValidationProgress(ctx); fn != nil {
 		options.ProgressCallback = func(stage, message string) { fn(stage, message) }
 	}
+	options.OnValidationFailure = func(failObj map[string]any, failKind string, errors []validation.ValidationError) {}
+	return options
+}
 
-	// Inject hook for shockwave cascade deletion of dependent objects
-	options.OnValidationFailure = func(failObj map[string]any, failKind string, errors []validation.ValidationError) {
-		// Removed asynchronous cascade delete of the object itself to prevent
-		// race conditions during tests and accidental deletion of user data.
+func (f *FileObjectStorage) handleInvalidSpecValidationResult(
+	ctx context.Context,
+	obj map[string]any,
+	kind, currentState string,
+	options *validation.ValidationOptions,
+	result *validation.ValidationResult,
+) error {
+	blockingConfig := GetGlobalBlockingCheckConfig()
+	blockingErrors := blockingConfig.GetBlockingValidationErrors(result.Errors, kind, "")
+	nonBlockingErrors := getNonBlockingValidationErrors(result.Errors, blockingConfig, kind, "")
+
+	for _, validationErr := range result.Errors {
+		errorMsg := fmt.Sprintf("%s: %s", validationErr.Field, validationErr.Message)
+		f.registerValidationError(ctx, obj, kind, validationErr.Rule, errorMsg)
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Debug(LogEventStorageObjectValidationErrorDetailDebug).
+			String("field", validationErr.Field).
+			String(ConstStreamValidationRule, validationErr.Rule).
+			String("message", validationErr.Message).
+			Kind(kind).
+			ObjectID(crud.GetObjectID(obj)).
+			Log()
 	}
 
-	result, err := f.validator.Validate(ctx, obj, kind, options)
-	if err != nil {
-		// Register validation error immediately
-		f.registerValidationError(ctx, obj, kind, ConstStreamValidationFailure, err.Error())
-		return errfmt.Newf(ConstStreamSpecValidationFailed).Wrap(err)
+	allowNonBlocking := false
+	if kindRules, ok := blockingConfig.PerKindRules[kind]; ok {
+		allowNonBlocking = kindRules.AllowNonBlockingErrors
 	}
 
-	if !result.IsValid {
-		// Check tier configuration to determine which errors should block saves
-		// Use the blocking check config which now includes validation tier blocking
-		blockingConfig := GetGlobalBlockingCheckConfig()
-		blockingErrors := blockingConfig.GetBlockingValidationErrors(result.Errors, kind, "")
-		nonBlockingErrors := getNonBlockingValidationErrors(result.Errors, blockingConfig, kind, "")
-
-		// Register all validation errors immediately (both blocking and non-blocking)
-		// Log all errors for debugging (especially in test scenarios)
-		for _, validationErr := range result.Errors {
-			errorMsg := fmt.Sprintf("%s: %s", validationErr.Field, validationErr.Message)
-			// Register each validation error immediately
-			f.registerValidationError(ctx, obj, kind, validationErr.Rule, errorMsg)
-			// Also log to help with debugging (especially in tests)
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Debug(LogEventStorageObjectValidationErrorDetailDebug).
-				String("field", validationErr.Field).
-				String(ConstStreamValidationRule, validationErr.Rule).
-				String("message", validationErr.Message).
-				Kind(kind).
-				ObjectID(crud.GetObjectID(obj)).
-				Log()
+	if len(blockingErrors) > 0 {
+		var err error
+		if currentState == "" {
+			nonBlockingErrors, err = filterCreateBlockingErrors(ctx, blockingConfig, blockingErrors, nonBlockingErrors)
+		} else {
+			nonBlockingErrors, err = f.filterUpdateBlockingErrors(obj, kind, currentState, options, blockingConfig, blockingErrors, nonBlockingErrors)
 		}
-
-		// Check per-kind rules for allowing non-blocking errors
-		allowNonBlocking := false
-		if kindRules, ok := blockingConfig.PerKindRules[kind]; ok {
-			allowNonBlocking = kindRules.AllowNonBlockingErrors
+		if err != nil {
+			return err
 		}
-
-		// If there are blocking errors, prevent save (UNLESS we are creating)
-		if len(blockingErrors) > 0 {
-			// Per user directive: don't fail 'create' unless vital info missing (which is checked in detectPartialData).
-			// Validation should happen during promotion, so we downgrade blocking errors to non-blocking during creation.
-			// Invalid create statuses are coerced to lifecycle origin in ensureCreateLifecycleStatus before validate.
-			//
-			// Exception — sealed priority_plan membership: create must NOT soft-accept a priority_plan_ref onto an
-			// execution-facing plan (or draft-plane status onto one). Otherwise agents create exploring+active-plan,
-			// then promote with the same ref and bypass new_link_only. TRACK
-			if currentState == "" {
-				var hard []validation.ValidationError
-				var soft []validation.ValidationError
-				strictRequired := pkgctx.GetStrictCASRequiredFields(ctx)
-				for _, err := range blockingErrors {
-					if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" || err.Rule == "owner_ref_no_prototype" || (strictRequired && (err.Rule == "required" || err.Rule == "minCount")) {
-						hard = append(hard, err)
-					} else {
-						soft = append(soft, err)
-					}
-				}
-				if len(hard) > 0 {
-					var blockingMessages []string
-					for _, err := range hard {
-						tier := blockingConfig.GetTierForRule(err.Rule)
-						blockingMessages = append(blockingMessages, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
-					}
-					return errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(blockingMessages, "; "))
-				}
-				nonBlockingErrors = append(nonBlockingErrors, soft...)
-			} else {
-				// Break incremental draft-editing deadlock (#1347): when updating a draft-plane-only
-				// object without changing status (e.g. setting entry_point or adding owner_ref via
-				// `object ref add`), do not fail on unrelated pre-existing missing required fields
-				// that are not part of this update. Promotion (status change) still enforces all required fields.
-				objID := crud.GetObjectID(obj)
-				newStatus := objects.GetString(obj, objects.FieldKeyStatus)
-				isSameStatusDraftEdit := currentState != "" && currentState == newStatus && IsDraftPlaneOnly(f.projectRoot, kind, objID) && len(options.ModifiedFields) > 0
-				modSet := make(map[string]bool, len(options.ModifiedFields))
-				for _, mf := range options.ModifiedFields {
-					modSet[mf] = true
-				}
-				var effectiveBlocking []validation.ValidationError
-				for _, err := range blockingErrors {
-					if isSameStatusDraftEdit && err.Rule == "required" && !modSet[err.Field] {
-						nonBlockingErrors = append(nonBlockingErrors, err)
-						continue
-					}
-					effectiveBlocking = append(effectiveBlocking, err)
-				}
-				if len(effectiveBlocking) > 0 {
-					var blockingMessages []string
-					for _, err := range effectiveBlocking {
-						tier := blockingConfig.GetTierForRule(err.Rule)
-						blockingMessages = append(blockingMessages, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
-					}
-					return errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(blockingMessages, "; "))
-				}
-			}
-		}
-
-		// If there are only non-blocking errors, log them but allow save (unless per-kind rules override)
-		if len(nonBlockingErrors) > 0 && allowNonBlocking {
-			var nonBlockingMessages []string
-			for _, err := range nonBlockingErrors {
-				tier := blockingConfig.GetTierForRule(err.Rule)
-				nonBlockingMessages = append(nonBlockingMessages, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
-			}
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Warn(LogEventStorageObjectValidationNonBlockingWorkflowWarn).
-				ObjectID(crud.GetObjectID(obj)).
-				Kind(kind).
-				String("errors", strings.Join(nonBlockingMessages, "; ")).
-				Log()
-		}
-
-		// Allow save to proceed (only non-blocking errors)
-		return nil
 	}
 
-	// 2. Reference validation
+	if len(nonBlockingErrors) > 0 && allowNonBlocking {
+		nonBlockingMessages := formatValidationErrorMessages(blockingConfig, nonBlockingErrors)
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		StorageLog(logger).Warn(LogEventStorageObjectValidationNonBlockingWorkflowWarn).
+			ObjectID(crud.GetObjectID(obj)).
+			Kind(kind).
+			String("errors", strings.Join(nonBlockingMessages, "; ")).
+			Log()
+	}
+	return nil
+}
+
+func filterCreateBlockingErrors(
+	ctx context.Context,
+	blockingConfig *BlockingCheckConfig,
+	blockingErrors, nonBlockingErrors []validation.ValidationError,
+) ([]validation.ValidationError, error) {
+	var hard []validation.ValidationError
+	var soft []validation.ValidationError
+	strictRequired := pkgctx.GetStrictCASRequiredFields(ctx)
+	for _, err := range blockingErrors {
+		if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" || err.Rule == "owner_ref_no_prototype" || (strictRequired && (err.Rule == "required" || err.Rule == "minCount")) {
+			hard = append(hard, err)
+		} else {
+			soft = append(soft, err)
+		}
+	}
+	if len(hard) > 0 {
+		return nonBlockingErrors, errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(formatValidationErrorMessages(blockingConfig, hard), "; "))
+	}
+	return append(nonBlockingErrors, soft...), nil
+}
+
+func (f *FileObjectStorage) filterUpdateBlockingErrors(
+	obj map[string]any,
+	kind, currentState string,
+	options *validation.ValidationOptions,
+	blockingConfig *BlockingCheckConfig,
+	blockingErrors, nonBlockingErrors []validation.ValidationError,
+) ([]validation.ValidationError, error) {
+	objID := crud.GetObjectID(obj)
+	newStatus := objects.GetString(obj, objects.FieldKeyStatus)
+	isSameStatusDraftEdit := currentState != "" && currentState == newStatus && IsDraftPlaneOnly(f.projectRoot, kind, objID) && len(options.ModifiedFields) > 0
+	modSet := make(map[string]bool, len(options.ModifiedFields))
+	for _, mf := range options.ModifiedFields {
+		modSet[mf] = true
+	}
+	var effectiveBlocking []validation.ValidationError
+	for _, err := range blockingErrors {
+		if isSameStatusDraftEdit && err.Rule == "required" && !modSet[err.Field] {
+			nonBlockingErrors = append(nonBlockingErrors, err)
+			continue
+		}
+		effectiveBlocking = append(effectiveBlocking, err)
+	}
+	if len(effectiveBlocking) > 0 {
+		return nonBlockingErrors, errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(formatValidationErrorMessages(blockingConfig, effectiveBlocking), "; "))
+	}
+	return nonBlockingErrors, nil
+}
+
+func formatValidationErrorMessages(blockingConfig *BlockingCheckConfig, errs []validation.ValidationError) []string {
+	msgs := make([]string, 0, len(errs))
+	for _, err := range errs {
+		tier := blockingConfig.GetTierForRule(err.Rule)
+		msgs = append(msgs, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
+	}
+	return msgs
+}
+
+func (f *FileObjectStorage) validateObjectReferencesWithBatchSupport(ctx context.Context, obj map[string]any, kind string) error {
 	refValidateStart := time.Now()
 	status, _ := obj[objects.FieldKeyStatus].(string)
 	if status != "error" {
 		if err := f.validateReferences(obj, kind); err != nil {
-			var _err_83726556 = f.trackPersistenceStep(ctx, nil, OpValidateObject, PersistenceStepValidateReferences, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: crud.GetObjectID(obj)}, nil, time.Since(refValidateStart), err)
-			if _err_83726556 !=
-				// Register reference validation error immediately
-				nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83726556).Log()
+			if trackErr := f.trackPersistenceStep(ctx, nil, OpValidateObject, PersistenceStepValidateReferences, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: crud.GetObjectID(obj)}, nil, time.Since(refValidateStart), err); trackErr != nil {
+				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 			}
-
 			f.registerValidationError(ctx, obj, kind, "reference", err.Error())
-
-			// Check if reference validation errors should block saves
-			blockingConfig := GetGlobalBlockingCheckConfig()
-			tier := blockingConfig.GetTierForRule("reference")
-
-			// Auto-detect batch creation mode:
-			// 1. Cache checker is set (explicit batch mode via --cascade or scenario builder)
-			// 2. Referenced objects exist in cache but not on disk (being created in same batch)
-			// Lock-free read using atomic.Value
-			var cacheCheckerValue func(string) (string, bool)
-			if val := cacheChecker.Load(); val != nil {
-				cacheCheckerValue = val.(func(string) (string, bool))
-			}
-			isBatchMode := cacheCheckerValue != nil
-			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-			StorageLog(logger).Info(LogEventStorageObjectValidationBatchModeInfo).
-				ObjectID(crud.GetObjectID(obj)).
-				Kind(kind).
-				Bool("is_batch_mode", isBatchMode).
-				Bool(ConstStreamCacheCheckerSet, cacheCheckerValue != nil).
-				String(ConstStreamCacheCheckerAddr, fmt.Sprintf("%p", cacheCheckerValue)).
-				Log()
-			if !isBatchMode {
-				// Check if referenced objects are in cache but not yet on disk
-				// This indicates they're being created in the same batch
-				// Use the captured cacheCheckerValue for consistency
-				isBatchMode = f.detectBatchCreationFromCache(ctx, obj, kind)
-			}
-
-			// During batch creation, reference validation is non-blocking
-			// Objects are created in hierarchical order, so references will resolve as the batch completes
-			// Fail-closed: cross-plane prohibited references can NEVER be bypassed by batch mode.
-			if isBatchMode && !strings.Contains(err.Error(), "cross-plane reference prohibited") {
-				// Batch creation mode - log but allow save (references will resolve in hierarchical order)
-				StorageLog(logger).Warn(LogEventStorageObjectValidationBatchRefWarn).
-					ObjectID(crud.GetObjectID(obj)).
-					Kind(kind).
-					WithError(err).
-					Log()
-				return nil
-			}
-
-			// Normal mode - check tier configuration
-			if blockingConfig.IsBlockingTier(tier, kind, "") {
-				return errfmt.Errorf(ConstStreamReferenceValidationFailedTierIntBlocksSaveErr, tier, err)
-			}
-
-			// Non-blocking reference error - log but allow save
-			StorageLog(logger).Warn(LogEventStorageObjectValidationNonBlockingRefWarn).
-				ObjectID(crud.GetObjectID(obj)).
-				Kind(kind).
-				WithError(err).
-				Log()
-			return nil
+			return f.resolveReferenceValidationOutcome(ctx, obj, kind, err)
 		}
 	}
 	refValidateDuration := time.Since(refValidateStart)
 	if refValidateDuration > 100*time.Millisecond {
-		var _err_83729117 = f.trackPersistenceStep(ctx, nil, OpValidateObject, PersistenceStepValidateReferences, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: crud.GetObjectID(obj)}, map[string]any{"duration_ms": float64(refValidateDuration.Nanoseconds()) / 1e6}, refValidateDuration, nil)
-		if _err_83729117 != nil {
-			logging.
-
-				// detectBatchCreationFromCache checks if referenced objects exist in cache but not on disk
-				// This indicates they're being created in the same batch, so we should allow the reference
-				// Uses cacheChecker if available, otherwise returns false (can't access cache without circular dependency)
-				Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83729117).Log()
+		if trackErr := f.trackPersistenceStep(ctx, nil, OpValidateObject, PersistenceStepValidateReferences, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: crud.GetObjectID(obj)}, map[string]any{"duration_ms": float64(refValidateDuration.Nanoseconds()) / 1e6}, refValidateDuration, nil); trackErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 		}
 	}
+	return nil
+}
 
+func (f *FileObjectStorage) resolveReferenceValidationOutcome(ctx context.Context, obj map[string]any, kind string, refErr error) error {
+	blockingConfig := GetGlobalBlockingCheckConfig()
+	tier := blockingConfig.GetTierForRule("reference")
+
+	var cacheCheckerValue func(string) (string, bool)
+	if val := cacheChecker.Load(); val != nil {
+		cacheCheckerValue = val.(func(string) (string, bool))
+	}
+	isBatchMode := cacheCheckerValue != nil
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	StorageLog(logger).Info(LogEventStorageObjectValidationBatchModeInfo).
+		ObjectID(crud.GetObjectID(obj)).
+		Kind(kind).
+		Bool("is_batch_mode", isBatchMode).
+		Bool(ConstStreamCacheCheckerSet, cacheCheckerValue != nil).
+		String(ConstStreamCacheCheckerAddr, fmt.Sprintf("%p", cacheCheckerValue)).
+		Log()
+	if !isBatchMode {
+		isBatchMode = f.detectBatchCreationFromCache(ctx, obj, kind)
+	}
+
+	if isBatchMode && !strings.Contains(refErr.Error(), "cross-plane reference prohibited") {
+		StorageLog(logger).Warn(LogEventStorageObjectValidationBatchRefWarn).
+			ObjectID(crud.GetObjectID(obj)).
+			Kind(kind).
+			WithError(refErr).
+			Log()
+		return nil
+	}
+	if blockingConfig.IsBlockingTier(tier, kind, "") {
+		return errfmt.Errorf(ConstStreamReferenceValidationFailedTierIntBlocksSaveErr, tier, refErr)
+	}
+	StorageLog(logger).Warn(LogEventStorageObjectValidationNonBlockingRefWarn).
+		ObjectID(crud.GetObjectID(obj)).
+		Kind(kind).
+		WithError(refErr).
+		Log()
 	return nil
 }

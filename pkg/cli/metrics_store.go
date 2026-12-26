@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -21,15 +22,19 @@ import (
 // DefaultCommandMetricsRetentionDays is the default retention period for day-rolled chunk files.
 const DefaultCommandMetricsRetentionDays = 14
 
-// FileMetricsStore implements MetricsStore using a JSON file with day-rolling and timeseries chunk integration.
+// FileMetricsStore implements MetricsStore using a JSON file with an append-only
+// JSONL delta log, bounded automatic compaction, day-rolling, and timeseries chunk integration.
 type FileMetricsStore struct {
-	filePath      string
-	chunksDir     string
-	retentionDays int
-	windowDate    string       // UTC date formatted as YYYY-MM-DD for current in-memory / active file
-	metrics       atomic.Value // holds map[string]*CommandMetrics
-	mu            sync.Mutex
-	flusherWg     sync.WaitGroup
+	filePath            string
+	chunksDir           string
+	retentionDays       int
+	windowDate          string       // UTC date formatted as YYYY-MM-DD for current in-memory / active file
+	metrics             atomic.Value // holds map[string]*CommandMetrics
+	mu                  sync.Mutex
+	flusherWg           sync.WaitGroup
+	deltaMaxRecords     int   // optional override; <= 0 uses defaultDeltaCompactionMaxRecords
+	deltaMaxBytes       int64 // optional override; <= 0 uses defaultDeltaCompactionMaxBytes
+	pendingDeltaRecords int   // in-process delta count hint; guarded by mu
 }
 
 // cloneCommandMetricsMap returns a deep copy of the map values (struct copies); empty input yields a new empty map.
@@ -106,97 +111,65 @@ func NewFileMetricsStoreWithConfig(filePath, chunksDir string, retentionDays int
 
 // WindowDate returns the current active window date (YYYY-MM-DD).
 func (s *FileMetricsStore) WindowDate() string {
+	if s == nil {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.windowDate
 }
 
-// Load loads metrics from file, automatically performing day-rolling if date has changed.
+// Load loads metrics from the aggregate snapshot and replays any uncompacted delta
+// log records, automatically performing day-rolling if the date has changed.
 func (s *FileMetricsStore) Load() error {
+	if err := s.validateStorePath(); err != nil {
+		return err
+	}
 	today := time.Now().UTC().Format("2006-01-02")
 
-	var data []byte
-	var fileExists bool
-	var readErr error
-	if _, err := fileutil.Stat(s.filePath); err == nil {
-		fileExists = true
-		data, readErr = fileutil.ReadFile(s.filePath)
-		if readErr != nil {
-			if fileutil.IsNotExist(readErr) {
-				fileExists = false
-			} else {
-				return readErr
-			}
+	if !fileutil.Exists(s.filePath) && !fileutil.Exists(s.deltaLogPath()) {
+		s.setInMemoryState(make(map[string]*CommandMetrics), today, 0)
+		return nil
+	}
+
+	return s.withMetricsFileLock(func() error {
+		state, err := s.loadStateFromDiskUnlocked(today)
+		if err != nil {
+			return err
 		}
-	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+		pendingDeltas := state.deltaCount
+		if state.rolled {
+			if saveErr := s.saveMetrics(state.metrics, state.windowDate); saveErr != nil {
+				logging.LogSwallowedError(saveErr)
+			}
+			if clearErr := s.clearDeltaLog(); clearErr != nil {
+				logging.LogSwallowedError(clearErr)
+			}
+			if pruneErr := s.pruneChunks(); pruneErr != nil {
+				logging.LogSwallowedError(pruneErr)
+			}
+			pendingDeltas = 0
+		}
 
-	if !fileExists || len(data) == 0 {
-		s.metrics.Store(make(map[string]*CommandMetrics))
-		s.windowDate = today
+		s.setInMemoryState(cloneCommandMetricsMap(state.metrics), state.windowDate, pendingDeltas)
 		return nil
-	}
-
-	var fileData struct {
-		Metrics    map[string]*CommandMetrics `json:"metrics"`
-		Updated    time.Time                  `json:"updated"`
-		WindowDate string                     `json:"window_date,omitempty"`
-	}
-
-	if err := json.Unmarshal(data, &fileData); err != nil {
-		s.metrics.Store(make(map[string]*CommandMetrics))
-		s.windowDate = today
-		return nil
-	}
-
-	fileDate := fileData.WindowDate
-	if fileDate == "" && !fileData.Updated.IsZero() {
-		fileDate = fileData.Updated.UTC().Format("2006-01-02")
-	}
-
-	// Check if existing file is from a previous day
-	if fileData.Metrics != nil && len(fileData.Metrics) > 0 && fileDate != "" && fileDate != today {
-		// Day rollover: archive old metrics into day-rolled chunks
-		_ = s.archiveRolledMetrics(fileData.Metrics, fileDate)
-
-		// Reset active metrics for today
-		emptyMap := make(map[string]*CommandMetrics)
-		s.metrics.Store(emptyMap)
-		s.windowDate = today
-
-		// Save fresh empty bounded file for today
-		_ = s.saveMetrics(emptyMap, today)
-		_ = s.pruneChunks()
-		return nil
-	}
-
-	if fileData.Metrics == nil {
-		s.metrics.Store(make(map[string]*CommandMetrics))
-	} else {
-		s.metrics.Store(cloneCommandMetricsMap(fileData.Metrics))
-	}
-
-	if fileDate != "" {
-		s.windowDate = fileDate
-	} else {
-		s.windowDate = today
-	}
-
-	return nil
+	})
 }
 
-// Save saves metrics to file
+// Save compacts any pending delta records and saves the aggregate metrics snapshot to disk.
 func (s *FileMetricsStore) Save() error {
-	if s == nil {
-		return errfmt.Errorf("metrics store is nil")
-	}
-	s.mu.Lock()
-	windowDate := s.windowDate
-	metricsCopy := cloneCommandMetricsMap(s.loadMetricsMap())
-	s.mu.Unlock()
-	return s.saveMetrics(metricsCopy, windowDate)
+	return s.withMetricsFileLock(func() error {
+		metricsCopy, windowDate := s.snapshotInMemoryState()
+		if fileutil.Exists(s.deltaLogPath()) {
+			refDate := windowDate
+			if refDate == "" {
+				refDate = time.Now().UTC().Format("2006-01-02")
+			}
+			return s.compactUnlocked(refDate)
+		}
+		return s.saveMetrics(metricsCopy, windowDate)
+	})
 }
 
 // saveMetrics saves metrics to file without holding the lock
@@ -233,35 +206,52 @@ func (s *FileMetricsStore) saveMetrics(metrics map[string]*CommandMetrics, windo
 	return nil
 }
 
-// RollDay rolls the current metrics under the given dateStr into chunks and resets for the current day.
+// RollDay compacts pending deltas, rolls the current metrics under the given dateStr
+// into chunks, clears the delta log, and resets for the current day.
 func (s *FileMetricsStore) RollDay(dateStr string) error {
-	if s == nil {
-		return errfmt.Errorf("metrics store is nil")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withMetricsFileLock(func() error {
+		inMemMetrics, inMemWindow := s.snapshotInMemoryState()
+		today := time.Now().UTC().Format("2006-01-02")
+		refDate := inMemWindow
+		if refDate == "" {
+			refDate = today
+		}
 
-	current := s.loadMetricsMap()
-	if len(current) > 0 {
-		targetDate := dateStr
-		if targetDate == "" {
-			targetDate = s.windowDate
+		current := inMemMetrics
+		if fileutil.Exists(s.filePath) || fileutil.Exists(s.deltaLogPath()) {
+			state, loadErr := s.loadStateFromDiskUnlocked(refDate)
+			if loadErr != nil {
+				return loadErr
+			}
+			if len(state.metrics) > 0 {
+				current = state.metrics
+			}
 		}
-		if targetDate == "" {
-			targetDate = time.Now().UTC().Format("2006-01-02")
-		}
-		if err := s.archiveRolledMetrics(current, targetDate); err != nil {
-			return err
-		}
-	}
 
-	today := time.Now().UTC().Format("2006-01-02")
-	emptyMap := make(map[string]*CommandMetrics)
-	s.metrics.Store(emptyMap)
-	s.windowDate = today
-	_ = s.saveMetrics(emptyMap, today)
-	_ = s.pruneChunks()
-	return nil
+		if len(current) > 0 {
+			targetDate := dateStr
+			if targetDate == "" {
+				targetDate = refDate
+			}
+			if err := s.archiveRolledMetrics(current, targetDate); err != nil {
+				return err
+			}
+		}
+
+		emptyMap := make(map[string]*CommandMetrics)
+		if saveErr := s.saveMetrics(emptyMap, today); saveErr != nil {
+			logging.LogSwallowedError(saveErr)
+		}
+		if clearErr := s.clearDeltaLog(); clearErr != nil {
+			logging.LogSwallowedError(clearErr)
+		}
+		if pruneErr := s.pruneChunks(); pruneErr != nil {
+			logging.LogSwallowedError(pruneErr)
+		}
+
+		s.setInMemoryState(emptyMap, today, 0)
+		return nil
+	})
 }
 
 // archiveRolledMetrics writes a day's aggregated metrics to chunksDir and appends timeseries points.
@@ -304,6 +294,12 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 	return nil
 }
 
+func appendTimeSeriesPoint(dir, series string, pTime time.Time, value int64) {
+	if err := writeTimeSeriesPoint(dir, series, pTime, value); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // writeTimeseriesPoints appends timeseries samples for command metrics into .chunk files.
 func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, dateStr string) {
 	if s.chunksDir == "" || len(m) == 0 {
@@ -324,12 +320,12 @@ func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, d
 		totalTimeouts += int64(cmdM.TimeoutCount)
 
 		series := fmt.Sprintf("cmd_%s", sanitizeSeriesName(cmdName))
-		_ = writeTimeSeriesPoint(s.chunksDir, series, t, int64(cmdM.InvocationCount))
+		appendTimeSeriesPoint(s.chunksDir, series, t, int64(cmdM.InvocationCount))
 	}
 
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_invocations", t, totalInvocations)
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_failures", t, totalFailures)
-	_ = writeTimeSeriesPoint(s.chunksDir, "total_timeouts", t, totalTimeouts)
+	appendTimeSeriesPoint(s.chunksDir, "total_invocations", t, totalInvocations)
+	appendTimeSeriesPoint(s.chunksDir, "total_failures", t, totalFailures)
+	appendTimeSeriesPoint(s.chunksDir, "total_timeouts", t, totalTimeouts)
 }
 
 // writeTimeSeriesPoint writes a binary delta-encoded sample to .chunk file matching timeseries architecture.
@@ -367,7 +363,7 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	}
 
 	// ZigZag encode value
-	u := uint64(value)
+	u := uint64(value) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	ux := (u << 1) ^ (u >> 63)
 	n = binary.PutUvarint(buf[:], ux)
 	if _, err := w.Write(buf[:n]); err != nil {
@@ -417,7 +413,9 @@ func (s *FileMetricsStore) pruneChunks() error {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = fileutil.Remove(path)
+			if rmErr := fileutil.Remove(path); rmErr != nil {
+				logging.LogSwallowedError(rmErr)
+			}
 		}
 	}
 	return nil
@@ -430,119 +428,47 @@ func (s *FileMetricsStore) PruneOldChunks() error {
 	return s.pruneChunks()
 }
 
-// RecordCommandExecution records a command execution metric, rolling day if date has changed,
-// and persists the updated metrics atomically to disk before returning so short-lived CLI
-// processes never exit mid-write and leak .tmp files.
+// RecordCommandExecution records a command execution metric by appending a compact
+// redacted JSONL delta record under the cross-process file lock, rolling the day if
+// the UTC date changed, and compacting into the aggregate snapshot only when bounded
+// compaction thresholds are reached.
 func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
-	if s == nil {
-		return errfmt.Errorf("metrics store is nil")
+	if err := s.validateStorePath(); err != nil {
+		return err
 	}
 	if metric == nil {
 		return errfmt.Errorf("command metric is nil")
 	}
-	metricsCopy, windowDate := s.recordInMemory(metric)
 
-	s.flusherWg.Add(1)
-	defer s.flusherWg.Done()
-	return s.saveMetrics(metricsCopy, windowDate)
-}
+	return s.withMetricsFileLock(func() error {
+		s.flusherWg.Add(1)
+		defer s.flusherWg.Done()
 
-func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*CommandMetrics, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+		delta := newCommandMetricDelta(metric)
+		deltaDay := delta.Timestamp.UTC().Format("2006-01-02")
+		currentWindow := s.WindowDate()
 
-	ts := metric.Timestamp.UTC()
-	if ts.IsZero() {
-		ts = time.Now().UTC()
-	}
-	today := ts.Format("2006-01-02")
-
-	// Check if date has rolled over since windowDate
-	if s.windowDate != "" && s.windowDate != today {
-		current := s.loadMetricsMap()
-		if len(current) > 0 {
-			_ = s.archiveRolledMetrics(current, s.windowDate)
+		if currentWindow != "" && currentWindow != deltaDay {
+			return s.recordWithDayRolloverUnlocked(delta, deltaDay)
 		}
-		s.metrics.Store(make(map[string]*CommandMetrics))
-		s.windowDate = today
-		_ = s.pruneChunks()
-	} else if s.windowDate == "" {
-		s.windowDate = today
-	}
 
-	current := s.loadMetricsMap()
-	newMetrics := cloneCommandMetricsMap(current)
-
-	normalizedKey := RedactSecrets(metric.NormalizedCmd)
-	safeCommand := RedactSecrets(metric.Command)
-
-	cmdMetrics, exists := newMetrics[normalizedKey]
-	if !exists {
-		cmdMetrics = &CommandMetrics{
-			Command:         safeCommand,
-			NormalizedCmd:   normalizedKey,
-			FirstSeen:       metric.Timestamp,
-			FastestDuration: metric.Duration,
-			SlowestDuration: metric.Duration,
+		deltaSize, err := s.appendDeltaRecord(delta)
+		if err != nil {
+			return err
 		}
-		newMetrics[normalizedKey] = cmdMetrics
-	}
 
-	// Update metrics
-	cmdMetrics.InvocationCount++
-	cmdMetrics.LastSeen = metric.Timestamp
-
-	if metric.Success {
-		cmdMetrics.SuccessCount++
-	} else {
-		cmdMetrics.FailureCount++
-	}
-
-	if metric.TimedOut {
-		cmdMetrics.TimeoutCount++
-	}
-
-	// Update duration stats
-	if metric.Duration < cmdMetrics.FastestDuration || cmdMetrics.FastestDuration == 0 {
-		cmdMetrics.FastestDuration = metric.Duration
-	}
-	if metric.Duration > cmdMetrics.SlowestDuration {
-		cmdMetrics.SlowestDuration = metric.Duration
-	}
-
-	// Calculate baseline (median or average of successful runs)
-	if metric.Success && !metric.TimedOut {
-		if cmdMetrics.AvgDuration == 0 {
-			cmdMetrics.AvgDuration = metric.Duration
-		} else {
-			//nolint:gocritic // Documenting EMA formula for clarity
-			cmdMetrics.AvgDuration = time.Duration(float64(cmdMetrics.AvgDuration)*0.9 + float64(metric.Duration)*0.1)
+		if !s.applyDeltaInMemory(delta, deltaDay, deltaSize) {
+			return nil
 		}
-		cmdMetrics.BaselineDuration = cmdMetrics.AvgDuration
-	}
-
-	// Update memory stats
-	if metric.MaxMemoryBytes > cmdMetrics.MaxMemoryBytes {
-		cmdMetrics.MaxMemoryBytes = metric.MaxMemoryBytes
-	}
-	if cmdMetrics.AvgMemoryBytes == 0 {
-		cmdMetrics.AvgMemoryBytes = metric.MaxMemoryBytes
-	} else if metric.MaxMemoryBytes > 0 {
-		cmdMetrics.AvgMemoryBytes = uint64(float64(cmdMetrics.AvgMemoryBytes)*0.9 + float64(metric.MaxMemoryBytes)*0.1)
-	}
-
-	// Calculate rates
-	if cmdMetrics.InvocationCount > 0 {
-		cmdMetrics.ErrorRate = float64(cmdMetrics.FailureCount) / float64(cmdMetrics.InvocationCount) * 100
-		cmdMetrics.TimeoutRate = float64(cmdMetrics.TimeoutCount) / float64(cmdMetrics.InvocationCount) * 100
-	}
-
-	s.metrics.Store(newMetrics)
-	return cloneCommandMetricsMap(newMetrics), s.windowDate
+		return s.compactUnlocked(deltaDay)
+	})
 }
 
 // WaitForFlushes waits for any in-flight background flushes to complete.
 func (s *FileMetricsStore) WaitForFlushes() {
+	if s == nil {
+		return
+	}
 	s.flusherWg.Wait()
 }
 
@@ -605,10 +531,8 @@ func (s *FileMetricsStore) GetMetricsForDate(dateStr string) (map[string]*Comman
 	return cloneCommandMetricsMap(fileData.Metrics), nil
 }
 
-// GetAllTimeMetrics aggregates metrics across all historical day-rolled chunks and the current window.
-func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, error) {
+func (s *FileMetricsStore) aggregateMetricsWithCutoff(cutoffDateStr string) (map[string]*CommandMetrics, error) {
 	result := cloneCommandMetricsMap(s.loadMetricsMap())
-
 	if s == nil || s.chunksDir == "" {
 		return result, nil
 	}
@@ -624,6 +548,12 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "command_metrics_") || !strings.HasSuffix(e.Name(), ".json") {
 			continue
+		}
+		if cutoffDateStr != "" {
+			datePart := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "command_metrics_"), ".json")
+			if datePart < cutoffDateStr {
+				continue
+			}
 		}
 		chunkPath := filepath.Join(s.chunksDir, e.Name())
 		data, err := fileutil.ReadFile(chunkPath)
@@ -642,48 +572,15 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 	return result, nil
 }
 
+// GetAllTimeMetrics aggregates metrics across all historical day-rolled chunks and the current window.
+func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, error) {
+	return s.aggregateMetricsWithCutoff("")
+}
+
 // GetMetricsSince aggregates command metrics from the past duration d up to now.
 func (s *FileMetricsStore) GetMetricsSince(d time.Duration) (map[string]*CommandMetrics, error) {
-	result := cloneCommandMetricsMap(s.loadMetricsMap())
-	if s == nil || s.chunksDir == "" {
-		return result, nil
-	}
-
-	cutoff := time.Now().UTC().Add(-d)
-	cutoffDateStr := cutoff.Format("20060102")
-
-	entries, err := fileutil.ReadDir(s.chunksDir)
-	if err != nil {
-		if fileutil.IsNotExist(err) {
-			return result, nil
-		}
-		return nil, err
-	}
-
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "command_metrics_") || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		datePart := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "command_metrics_"), ".json")
-		if datePart < cutoffDateStr {
-			continue
-		}
-
-		chunkPath := filepath.Join(s.chunksDir, e.Name())
-		data, err := fileutil.ReadFile(chunkPath)
-		if err != nil {
-			continue
-		}
-		var fileData struct {
-			Metrics map[string]*CommandMetrics `json:"metrics"`
-		}
-		if err := json.Unmarshal(data, &fileData); err != nil || fileData.Metrics == nil {
-			continue
-		}
-		mergeCommandMetrics(result, fileData.Metrics)
-	}
-
-	return result, nil
+	cutoffDateStr := time.Now().UTC().Add(-d).Format("20060102")
+	return s.aggregateMetricsWithCutoff(cutoffDateStr)
 }
 
 // ListRolledDates returns a sorted list of dates (YYYY-MM-DD) for which day-rolled chunks exist.
@@ -753,7 +650,7 @@ func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 			existing.MaxMemoryBytes = v.MaxMemoryBytes
 		}
 		if newCount > 0 && (existing.AvgMemoryBytes > 0 || v.AvgMemoryBytes > 0) {
-			combinedMem := existing.AvgMemoryBytes*uint64(oldCount) + v.AvgMemoryBytes*uint64(v.InvocationCount)
+			combinedMem := existing.AvgMemoryBytes*uint64(oldCount) + v.AvgMemoryBytes*uint64(v.InvocationCount) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			existing.AvgMemoryBytes = combinedMem / uint64(newCount)
 		}
 

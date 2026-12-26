@@ -15,7 +15,7 @@ import (
 
 // NewAckCmd creates zqk feed ack (peer cognitive acknowledgment).
 func NewAckCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewAckCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedAckCommandBuilder()
 	cmd.RunE = runFeedAck
 	return cmd
 }
@@ -38,7 +38,7 @@ func runFeedAck(cmd *cobra.Command, args []string) error {
 		if personaRef == "" {
 			return errfmt.Errorf("--persona-ref is required")
 		}
-		if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
+		if err := validateAndAuthorizeCallerSeat(proc, agentID); err != nil {
 			return err
 		}
 		if err := agentfeed.ValidateFeedEventID(inReplyTo); err != nil {
@@ -57,14 +57,7 @@ func runFeedAck(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return errfmt.Newf("feed ack").Wrap(err)
 		}
-
-		completed, cerr := agentfeed.CompletePeerAckAwaits(root, inReplyTo, agentID)
-		if cerr != nil {
-			logging.Fluent(logging.GetLoggerFromProfile(proc.Context().Profile)).Warn("peer-ack await callback fire had errors").
-				String("error", cerr.Error()).
-				String("in_reply_to", inReplyTo).
-				Log()
-		}
+		completed := res.AwaitsCompleted
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		logging.Fluent(logger).Info("feed peer_ack appended").

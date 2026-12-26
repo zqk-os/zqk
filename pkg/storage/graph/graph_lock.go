@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // GraphLock provides distributed locking using the graph database
@@ -38,7 +39,7 @@ func (gl *GraphLock) TryLock(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = gl.pool.ReturnConnection(conn) }()
+	defer func() { logging.LogSwallowedError(gl.pool.ReturnConnection(conn)) }()
 
 	query := provider.Query{
 		Language: provider.QueryLanguageCypher,
@@ -87,7 +88,7 @@ func (gl *GraphLock) Unlock(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = gl.pool.ReturnConnection(conn) }()
+	defer func() { logging.LogSwallowedError(gl.pool.ReturnConnection(conn)) }()
 
 	query := provider.Query{
 		Language: provider.QueryLanguageCypher,

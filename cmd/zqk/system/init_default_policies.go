@@ -18,10 +18,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-const defaultPoliciesRelDir = "scripts/default_policies"
+const (
+	defaultPoliciesRelDir   = "scripts/default_policies"
+	seedPackIndexFlushLimit = 30 * time.Second
+)
 
 // SeedDefaultPolicyPack creates curated default policy objects after greenfield init
 // (core-backlog / core-backlog).
@@ -34,7 +38,29 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = sp.Shutdown(ctx) }()
+	defer func() { wave9ShutdownBestEffort(ctx, sp, logger, "seed_default_policy_pack") }()
+
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
+	created, err = seedDefaultPolicyPackWithStorage(ctx, projectRoot, sp, secCtx, logger)
+	if created > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindPolicy, seedPackIndexFlushLimit); flushErr != nil {
+			return created, errfmt.Newf("flush policy listing index after seeding default policy pack").Wrap(flushErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, sp, secCtx)
+	}
+	return created, err
+}
+
+func seedDefaultPolicyPackWithStorage(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	logger logging.Logger,
+) (created int, err error) {
+	bulkCtx := storage.WithDeferAuditEvents(storage.WithBulkCreateDeferFlushAll(ctx))
 
 	existingTitles, lerr := listExistingPolicyTitles(ctx, sp, secCtx)
 	if lerr != nil {
@@ -92,11 +118,11 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 			obj[objects.FieldKeyUpdatedBy] = pkgctx.SystemAccountID
 		}
 		if id := objects.GetString(obj, objects.FieldKeyID); id != emptyValue {
-			if exists, _ := sp.Exists(ctx, secCtx, id); exists {
+			if exists, existsErr := sp.Exists(ctx, secCtx, id); existsErr == nil && exists {
 				continue
 			}
 		}
-		if cerr := sp.Create(ctx, secCtx, obj); cerr != nil {
+		if cerr := sp.Create(bulkCtx, secCtx, obj); cerr != nil {
 			errLower := strings.ToLower(cerr.Error())
 			if strings.Contains(errLower, "already exists") || strings.Contains(errLower, "duplicate") {
 				continue
@@ -122,7 +148,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 
 func listExistingPolicyTitles(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (map[string]bool, error) {
 	out := map[string]bool{}
-	res, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPolicy})
+	res, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindPolicy})
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +241,14 @@ func ensureDefaultPolicyDescription(obj map[string]any) {
 
 // embeddedDefaultPolicyTemplates is a minimal fallback when scripts/default_policies is unavailable.
 func embeddedDefaultPolicyTemplates() []map[string]any {
+	templates := make([]map[string]any, 0, 20)
+	templates = append(templates, embeddedCoreWorkflowPolicyTemplates()...)
+	templates = append(templates, embeddedExecutionSafetyPolicyTemplates()...)
+	templates = append(templates, embeddedCodeQualityPolicyTemplates()...)
+	return templates
+}
+
+func embeddedCoreWorkflowPolicyTemplates() []map[string]any {
 	return []map[string]any{
 		{
 			objects.FieldKeyTitle:       "Policy Coverage Required (Meta)",
@@ -289,6 +323,11 @@ backlog items; link work to goals/milestones; keep status honest via object upda
 			objects.FieldKeyBody: paths.RewriteCanonicalCLIInvocations(`Maintenance goals drive efficiency, reliability, robustness, and observability.
 Use zqk system init --with-maintenance-jobs and zqk system ensure-retention-jobs.`),
 		},
+	}
+}
+
+func embeddedExecutionSafetyPolicyTemplates() []map[string]any {
+	return []map[string]any{
 		{
 			objects.FieldKeyTitle:       "Fail-Closed Safety and Invariant Gate Enforcement",
 			objects.FieldKeyDescription: "Requires all operational gates, security checks, and invariant validations to fail closed and reject state mutations on ambiguous or failed checks.",
@@ -349,6 +388,11 @@ planes (PlaneDraft) with zero blast radius to authoritative runtime state.`,
 to eliminate memory leaks, goroutine leaks, and file descriptor starvation.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
+	}
+}
+
+func embeddedCodeQualityPolicyTemplates() []map[string]any {
+	return []map[string]any{
 		{
 			objects.FieldKeyID:            "POL-CODE-HARDCODING-001",
 			objects.FieldKeyTitle:         "Hardcoded Logic and Literal Eradication",

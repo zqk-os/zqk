@@ -7,44 +7,59 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
-// runCheckIncremental executes fast incremental validation of dirty or git-staged objects
-// under .zqk/process/ along with kernel CAS membrane invariants.
-func runCheckIncremental(cmd *cobra.Command, args []string) error {
-	cli.TouchMeaningfulActivity()
-	startTime := time.Now()
+type incrementalCheckOptions struct {
+	stagedOnly      bool
+	fastMode        bool
+	tierFilter      int
+	showDetails     bool
+	writeFailingIDs string
+}
 
-	stagedOnly, _ := cmd.Flags().GetBool("staged")
-	fastMode, _ := cmd.Flags().GetBool("fast")
-	tierFilter, _ := cmd.Flags().GetInt("tier")
-	details, _ := cmd.Flags().GetBool("details")
-	includeIDs, _ := cmd.Flags().GetBool("include-ids")
-	showDetails := details || includeIDs
+func parseIncrementalCheckOptions(cmd *cobra.Command) incrementalCheckOptions {
+	details := flagutil.Bool(cmd, "details")
+	includeIDs := flagutil.Bool(cmd, "include-ids")
+	return incrementalCheckOptions{
+		stagedOnly:      flagutil.Bool(cmd, "staged"),
+		fastMode:        flagutil.Bool(cmd, "fast"),
+		tierFilter:      flagutil.Int(cmd, "tier"),
+		showDetails:     details || includeIDs,
+		writeFailingIDs: flagutil.String(cmd, "write-failing-ids"),
+	}
+}
 
+func resolveIncrementalCheckContext(cmd *cobra.Command) (string, *cli.Context) {
 	projectRoot := resolveProjectRootFromCommand(cmd)
 	if projectRoot == "" {
 		projectRoot = ProjectRootOrResolve("")
 	}
-
-	var ctx *cli.Context
 	if cliCtx := cli.GetContext(cmd); cliCtx != nil && cliCtx.Context != nil {
-		ctx = cliCtx
+		return projectRoot, cliCtx
 	}
-	if ctx == nil {
-		ctx = cli.ContextForProjectAndProfile(projectRoot, "system")
-	}
+	return projectRoot, cli.ContextForProjectAndProfile(projectRoot, "system")
+}
 
+// runCheckIncremental executes fast incremental validation of dirty or git-staged objects
+// under .zqk/process/ along with kernel CAS membrane invariants.
+func runCheckIncremental(cmd *cobra.Command, _ []string) error {
+	cli.TouchMeaningfulActivity()
+	startTime := time.Now()
+
+	opts := parseIncrementalCheckOptions(cmd)
+	projectRoot, ctx := resolveIncrementalCheckContext(cmd)
 	format := string(cli.GetFormat(cmd))
 
 	// 1. Discover dirty/staged files in .zqk/process/
-	dirtyFiles, deletedPaths, err := systemcheck.GetDirtyProcessFiles(projectRoot, stagedOnly)
+	dirtyFiles, deletedPaths, err := systemcheck.GetDirtyProcessFiles(projectRoot, opts.stagedOnly)
 	if err != nil {
 		// If git diff fails (e.g. not a git repo), inform caller
 		cmd.PrintErrf("Warning: git status inspection failed (%v); verifying membrane invariants only.\n", err)
@@ -65,21 +80,49 @@ func runCheckIncremental(cmd *cobra.Command, args []string) error {
 					Issues:     membraneIssues,
 				},
 			}
-			return renderIncrementalResults(cmd, ctx, results, dirtyFiles, deletedPaths, format, tierFilter, showDetails, time.Since(startTime))
+			return renderIncrementalResults(cmd, ctx, results, dirtyFiles, deletedPaths, format, opts.tierFilter, opts.showDetails, time.Since(startTime))
 		}
 
 		// Truly clean fast path (<100ms)
-		return renderIncrementalClean(cmd, format, stagedOnly, time.Since(startTime))
+		return renderIncrementalClean(cmd, format, opts.stagedOnly, time.Since(startTime))
 	}
 
 	// 3. DIRTY VALIDATION PATH: Objects under .zqk/process/ are dirty or deleted
 	fmt.Fprintf(cmd.ErrOrStderr(), "Incremental check: validating %d staged/dirty object(s) under %s/...\n", len(dirtyFiles), paths.ProcessDir)
 
+	allResults := validateDirtyIncrementalFiles(cmd, ctx, projectRoot, dirtyFiles, deletedPaths, opts.fastMode)
+
+	// Filter by tier if requested
+	if opts.tierFilter > 0 {
+		allResults = filterResultsByTierIfNeeded(cmd, allResults)
+	}
+
+	// Write failing IDs if requested
+	if opts.writeFailingIDs != "" {
+		if writeErr := writeFailingIDsToFile(cmd, allResults); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+	}
+
+	return renderIncrementalResults(cmd, ctx, allResults, dirtyFiles, deletedPaths, format, opts.tierFilter, opts.showDetails, time.Since(startTime))
+}
+
+func validateDirtyIncrementalFiles(
+	cmd *cobra.Command,
+	ctx *cli.Context,
+	projectRoot string,
+	dirtyFiles []systemcheck.DirtyProcessFile,
+	deletedPaths []string,
+	fastMode bool,
+) []CheckResult {
 	// 3a. Verify CAS membrane on dirty files and deleted files (CASOrphanGuard)
 	membraneResults := systemcheck.VerifyDirtyCASMembrane(projectRoot, dirtyFiles, deletedPaths)
 
 	// Also verify overall membrane invariants
-	memIssues, _ := systemcheck.VerifyMembraneInvariants(projectRoot)
+	memIssues, memErr := systemcheck.VerifyMembraneInvariants(projectRoot)
+	if memErr != nil {
+		logging.LogSwallowedError(memErr)
+	}
 	if len(memIssues) > 0 {
 		membraneResults = append(membraneResults, CheckResult{
 			ObjectID:   "CAS-MEMBRANE",
@@ -88,8 +131,7 @@ func runCheckIncremental(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// Map to track results by object ID
-	resultsByID := make(map[string]*CheckResult)
+	resultsByID := make(map[string]*CheckResult, len(membraneResults))
 	for i := range membraneResults {
 		r := membraneResults[i]
 		key := r.ObjectID
@@ -100,87 +142,89 @@ func runCheckIncremental(cmd *cobra.Command, args []string) error {
 	}
 
 	// 3b. Load object ID cache and validator for instance & relational checks
-	_ = TryLoadObjectIDCacheOnly(projectRoot)
+	if !TryLoadObjectIDCacheOnly(projectRoot) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Object ID cache not preloaded for incremental check").Log()
+	}
 	objectIDCache := GetGlobalObjectIDCache()
-
-	validatorRegistry := validation.GetGlobalRegistry()
-	validator := validatorRegistry.Get("")
-
+	validator := validation.GetGlobalRegistry().Get("")
 	yamlParser := parser.NewYAMLParser()
 
 	// 3c. Validate each dirty file
 	for _, df := range dirtyFiles {
-		if len(df.Content) == 0 {
-			continue
-		}
-
-		obj, parseErr := yamlParser.ParseBytes(df.Content)
-		if parseErr != nil {
-			// Malformed YAML is already captured by VerifyDirtyCASMembrane
-			continue
-		}
-
-		objID := df.ObjectID
-		if objID == "" && obj != nil {
-			objID = obj.ID
-		}
-		kind := df.Kind
-		if kind == "" && obj != nil {
-			kind = obj.Kind
-		}
-
-		existingRes, exists := resultsByID[objID]
-		if !exists {
-			existingRes = &CheckResult{
-				ObjectID:   objID,
-				ObjectKind: kind,
-				FilePath:   df.Path,
-				Status:     df.Status,
-				Issues:     []Issue{},
-			}
-			resultsByID[objID] = existingRes
-		}
-
-		// Integrity check (hash registry)
-		integrityIssues, _ := checkIntegrity(ctx, cmd, obj, df.FullPath, kind)
-		existingRes.Issues = append(existingRes.Issues, integrityIssues...)
-
-		// Instance validation (schema, preconditions, lifecycle)
-		stdCtx := cmd.Context()
-		if stdCtx == nil {
-			stdCtx = pkgctx.NewSystemContext()
-		}
-		if validator != nil && obj != nil {
-			instanceIssues := checkInstanceValidationWithValidatorAndData(ctx, stdCtx, obj, kind, validator, obj.Properties, nil)
-			existingRes.Issues = append(existingRes.Issues, instanceIssues...)
-		}
-
-		// Relational invariants (references) - unless fast mode requested
-		if !fastMode && obj != nil {
-			refIssues := checkReferencesWithCache(ctx, obj, kind, objectIDCache, nil)
-			existingRes.Issues = append(existingRes.Issues, refIssues...)
-		}
+		validateSingleDirtyIncrementalFile(cmd, ctx, df, fastMode, yamlParser, validator, objectIDCache, resultsByID)
 	}
 
 	// 3d. Flatten results
-	var allResults []CheckResult
+	allResults := make([]CheckResult, 0, len(resultsByID))
 	for _, r := range resultsByID {
-		// Deduplicate issues by message
 		r.Issues = deduplicateIssues(r.Issues)
 		allResults = append(allResults, *r)
 	}
+	return allResults
+}
 
-	// Filter by tier if requested
-	if tierFilter > 0 {
-		allResults = filterResultsByTierIfNeeded(cmd, allResults)
+func validateSingleDirtyIncrementalFile(
+	cmd *cobra.Command,
+	ctx *cli.Context,
+	df systemcheck.DirtyProcessFile,
+	fastMode bool,
+	yamlParser *parser.YAMLParser,
+	validator validation.Validator,
+	objectIDCache *ObjectIDCache,
+	resultsByID map[string]*CheckResult,
+) {
+	if len(df.Content) == 0 {
+		return
 	}
 
-	// Write failing IDs if requested
-	if writeFailingIDs, _ := cmd.Flags().GetString("write-failing-ids"); writeFailingIDs != "" {
-		_ = writeFailingIDsToFile(cmd, allResults)
+	obj, parseErr := yamlParser.ParseBytes(df.Content)
+	if parseErr != nil {
+		// Malformed YAML is already captured by VerifyDirtyCASMembrane
+		return
 	}
 
-	return renderIncrementalResults(cmd, ctx, allResults, dirtyFiles, deletedPaths, format, tierFilter, showDetails, time.Since(startTime))
+	objID := df.ObjectID
+	if objID == "" && obj != nil {
+		objID = obj.ID
+	}
+	kind := df.Kind
+	if kind == "" && obj != nil {
+		kind = obj.Kind
+	}
+
+	existingRes, exists := resultsByID[objID]
+	if !exists {
+		existingRes = &CheckResult{
+			ObjectID:   objID,
+			ObjectKind: kind,
+			FilePath:   df.Path,
+			Status:     df.Status,
+			Issues:     []Issue{},
+		}
+		resultsByID[objID] = existingRes
+	}
+
+	integrityIssues := checkIncrementalIntegrityIssues(ctx, cmd, obj, df.FullPath, kind)
+	existingRes.Issues = append(existingRes.Issues, integrityIssues...)
+
+	stdCtx := getCommandSystemContext(cmd)
+	if validator != nil && obj != nil {
+		instanceIssues := checkInstanceValidationWithValidatorAndData(ctx, stdCtx, obj, kind, validator, obj.Properties, nil)
+		existingRes.Issues = append(existingRes.Issues, instanceIssues...)
+	}
+
+	if !fastMode && obj != nil {
+		refIssues := checkReferencesWithCache(ctx, obj, kind, objectIDCache, nil)
+		existingRes.Issues = append(existingRes.Issues, refIssues...)
+	}
+}
+
+func checkIncrementalIntegrityIssues(ctx *cli.Context, cmd *cobra.Command, obj *parser.ParsedObject, filePath, kind string) []Issue {
+	issues, autoFixed := checkIntegrity(ctx, cmd, obj, filePath, kind)
+	if len(autoFixed) > 0 {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Incremental integrity check reported auto-fixes").Int("count", len(autoFixed)).Log()
+	}
+	return issues
 }
 
 func deduplicateIssues(issues []Issue) []Issue {
@@ -274,7 +318,9 @@ func renderIncrementalResults(
 			BlockingIssues:    blockingIssues,
 			Duration:          duration,
 		}
-		_ = cli.FormatOutputAs(cmd, outFmt, summary)
+		if fmtErr := cli.FormatOutputAs(cmd, outFmt, summary); fmtErr != nil {
+			logging.LogSwallowedError(fmtErr)
+		}
 		return evaluateSystemCheckPristine(results, nil, ctx.ProjectRoot)
 	}
 

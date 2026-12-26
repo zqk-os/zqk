@@ -48,9 +48,8 @@ func (e EvidenceTier) intermediateLevel() float64 {
 	if e.Security > maxVal {
 		maxVal = e.Security
 	}
-	// Compute level from post-lift max value to reflect actual lifted state
-	safeMax := max(e.Test+evidenceDelta, e.Receive+evidenceDelta)
-	safeMax = min(safeMax, e.Security+evidenceDelta)
+	// Compute level from the post-lift maximum across all three dimensions.
+	safeMax := maxVal + evidenceDelta
 
 	if safeMax >= EnvelopeFloor4 {
 		return envelopeFloorFor(safeMax, EnvelopeTarget)

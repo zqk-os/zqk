@@ -162,13 +162,34 @@ type indexUpdateRequest struct {
 	startedAt   time.Time
 }
 
+// CASIndexTarget defines the CAS capabilities required by ListingIndexWriteQueue workers.
+type CASIndexTarget interface {
+	GetKindDir() string
+	GetIndex() *filecas.IDIndex
+}
+
+// CASStoreTarget aliases filecas.ContentAddressableStorage so ListingIndexWriteQueue
+// satisfies filecas.IndexWriteQueue while decoupling concrete package-qualified parameters.
+type CASStoreTarget = filecas.ContentAddressableStorage
+
+func normalizeCASIndexTarget(cas CASIndexTarget) CASIndexTarget {
+	if cas == nil {
+		return nil
+	}
+	if raw, ok := cas.(*filecas.ContentAddressableStorage); ok && raw == nil {
+		return nil
+	}
+	return cas
+}
+
 // indexQueue manages batched writes for a single kind's CAS index
 // Implements the "On-Demand Worker" pattern (wake-on-work with idle shutdown)
 type indexQueue struct {
 	parentQueue      *ListingIndexWriteQueue
 	kind             string
 	queue            chan *indexUpdateRequest
-	cas              *filecas.ContentAddressableStorage
+	flushReqCh       chan struct{}
+	cas              CASIndexTarget
 	batchSize        int
 	timeout          time.Duration
 	workerRunning    atomic.Int32 // Atomic flag to track if worker is currently running
@@ -209,20 +230,21 @@ func (iq *indexQueue) beginClosing() {
 	})
 }
 
+func (iq *indexQueue) requestFlush() {
+	if iq == nil || iq.flushReqCh == nil {
+		return
+	}
+	select {
+	case iq.flushReqCh <- struct{}{}:
+	default:
+	}
+}
+
 // isClosedOrClosing reports whether Shutdown has begun or finished closing the
 // send channel. Used by Enqueue to reject sends that would race with close(queue).
 // Safe without sendMu: both flags are atomic (F-CONC-012).
 func (iq *indexQueue) isClosedOrClosing() bool {
 	return iq.closed.Load() || iq.closing.Load()
-}
-
-// isShuttingDown reports whether this per-kind queue should be treated as drained
-// for reuse decisions (ctx cancelled via InitiateShutdown, or channel closing).
-// Enqueue must NOT use this alone to reject: under ZQK_TEST_ROOT the coordinator
-// suppresses IsShutdownInitiated while still cancelling registered queues, and
-// getOrCreateQueue replaces non-reusable drained queues with fresh ones.
-func (iq *indexQueue) isShuttingDown() bool {
-	return iq.isClosedOrClosing() || (iq.ctx != nil && iq.ctx.Err() != nil)
 }
 
 // ListingIndexWriteQueue manages batched writes to CAS indexes for all kinds
@@ -347,7 +369,9 @@ func SetListingIndexWriteQueueFactoryToPerProjectRoot() {
 			}
 			if _, retired := retiredProjectRoots[projectRoot]; retired {
 				newQ := NewListingIndexWriteQueueForTest()
-				_ = newQ.Shutdown()
+				if shutdownErr := newQ.Shutdown(); shutdownErr != nil {
+					logging.LogSwallowedError(shutdownErr)
+				}
 				q = newQ
 				return nil
 			}
@@ -384,14 +408,18 @@ func RemoveListingIndexWriteQueueForProjectRoot(projectRoot string) {
 
 // ResetListingIndexWriteQueuesForTesting drains and removes all queues and clears retired roots.
 func ResetListingIndexWriteQueuesForTesting() {
-	_ = concurrency.RunInLock(&perProjectRootQueuesMu, func() error {
+	if err := concurrency.RunInLock(&perProjectRootQueuesMu, func() error {
 		for root, q := range perProjectRootQueues {
-			_ = q.Shutdown()
+			if shutdownErr := q.Shutdown(); shutdownErr != nil {
+				logging.LogSwallowedError(shutdownErr)
+			}
 			delete(perProjectRootQueues, root)
 		}
 		clear(retiredProjectRoots)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // NewListingIndexWriteQueue creates a new CAS index write queue (not registered with shutdown coordinator).

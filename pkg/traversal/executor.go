@@ -48,6 +48,7 @@ type QueryExecutor struct {
 	lastDistinctElapsedMs float64
 	lastDistinctSet       bool
 	unwindVariable        string
+	explicitAccess        explicitEphemeralAccess
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -303,6 +304,7 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	if plan != nil {
 		e.lastPlan = plan
 	}
+	e.explicitAccess = collectExplicitEphemeralAccess(ast)
 
 	if len(ast.Union) > 0 {
 		return e.executeUnion(ctx, ast, plan)
@@ -315,31 +317,13 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.unwindVariable = ast.Unwind.Variable
 	}
 
-	e.lastExpandSet = false
-	e.lastExpandInput = 0
-	e.lastExpandOutput = 0
-	e.lastExpandElapsedMs = 0
-	e.lastSortSet = false
-	e.lastSortOutput = 0
-	e.lastSortElapsedMs = 0
-	e.lastLimitSet = false
-	e.lastLimitOutput = 0
-	e.lastLimitElapsedMs = 0
-	e.lastDistinctSet = false
-	e.lastDistinctOutput = 0
-	e.lastDistinctElapsedMs = 0
-	e.lastSeedElapsedMs = 0
-	e.lastSeedElapsedSet = false
+	e.resetExecutionMetrics()
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
 		return nil, err
 	}
 
-	e.lastFilterSet = false
-	e.lastFilterInput = 0
-	e.lastFilterOutput = 0
-	e.lastFilterElapsedMs = 0
 	optionalBindings, err := e.applyOptionalPatterns(ctx, allBindings, ast.OptionalPatterns)
 	if err != nil {
 		return nil, err
@@ -359,14 +343,45 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		filteredBindings = unwindMatchBindings(filteredBindings, ast.Unwind)
 	}
 
-	e.lastProjectSet = false
-	e.lastProjectOutput = 0
-	e.lastProjectElapsedMs = 0
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
 	outputRows := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
 	projectedRows := len(outputRows)
+	sliced := e.applyPostProjectionStages(ast, headers, outputRows, projectedRows, projectStart)
 
+	return &QueryResult{
+		Headers: headers,
+		Rows:    sliced,
+		Total:   len(outputRows),
+	}, nil
+}
+
+func (e *QueryExecutor) resetExecutionMetrics() {
+	e.lastExpandSet = false
+	e.lastExpandInput = 0
+	e.lastExpandOutput = 0
+	e.lastExpandElapsedMs = 0
+	e.lastSortSet = false
+	e.lastSortOutput = 0
+	e.lastSortElapsedMs = 0
+	e.lastLimitSet = false
+	e.lastLimitOutput = 0
+	e.lastLimitElapsedMs = 0
+	e.lastDistinctSet = false
+	e.lastDistinctOutput = 0
+	e.lastDistinctElapsedMs = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
+	e.lastFilterSet = false
+	e.lastFilterInput = 0
+	e.lastFilterOutput = 0
+	e.lastFilterElapsedMs = 0
+	e.lastProjectSet = false
+	e.lastProjectOutput = 0
+	e.lastProjectElapsedMs = 0
+}
+
+func (e *QueryExecutor) applyPostProjectionStages(ast *QueryAST, headers []string, outputRows []map[string]any, projectedRows int, projectStart time.Time) []map[string]any {
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
 		distinctStart := time.Now()
 		outputRows = deduplicateRows(outputRows, headers)
@@ -408,12 +423,7 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastProjectElapsedMs = elapsed
 		e.lastProjectSet = true
 	}
-
-	return &QueryResult{
-		Headers: headers,
-		Rows:    sliced,
-		Total:   len(outputRows),
-	}, nil
+	return sliced
 }
 
 func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
@@ -422,6 +432,10 @@ func (e *QueryExecutor) executeUnwind(ast *QueryAST) *QueryResult {
 	for _, item := range ast.Unwind.List {
 		row := make(map[string]any, len(ast.Returns))
 		for i, ret := range ast.Returns {
+			if ret.IsLiteral {
+				row[headers[i]] = ret.Literal
+				continue
+			}
 			if ret.Variable == ast.Unwind.Variable && ret.Property == "" {
 				row[headers[i]] = item
 				continue
@@ -565,16 +579,7 @@ func (e *QueryExecutor) matchOptionalFromBinding(ctx context.Context, left map[s
 		}
 	}
 
-	var bindings []map[string]string
-	for _, path := range currentPaths {
-		b := make(map[string]string)
-		for i, n := range p.Nodes {
-			if n.Variable != "" {
-				b[n.Variable] = path[i]
-			}
-		}
-		bindings = append(bindings, b)
-	}
+	bindings := pathBindings(p, currentPaths)
 	return bindings, nil
 }
 
@@ -633,16 +638,7 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 	}
 
 	// Convert paths to bindings map
-	var bindings []map[string]string
-	for _, path := range currentPaths {
-		b := make(map[string]string)
-		for i, n := range p.Nodes {
-			if n.Variable != "" {
-				b[n.Variable] = path[i]
-			}
-		}
-		bindings = append(bindings, b)
-	}
+	bindings := pathBindings(p, currentPaths)
 
 	return bindings, nil
 }
@@ -722,6 +718,8 @@ func (e *QueryExecutor) nodeMatches(nodeID string, pattern NodePattern) bool {
 		if !strings.EqualFold(k, pattern.Kind) {
 			return false
 		}
+	} else if e.excludesEphemeralNode(nodeID, node, pattern) {
+		return false
 	}
 	for k, expected := range pattern.Filters {
 		actual, ok := node[k]
@@ -869,65 +867,136 @@ func joinBindings(a, b []map[string]string) []map[string]string {
 }
 
 func (e *QueryExecutor) evaluateExpr(bindings map[string]string, expr Expr) (bool, error) {
+	result, err := e.evaluateExprTruth(bindings, expr)
+	if err != nil {
+		return false, err
+	}
+	return result == truthTrue, nil
+}
+
+// truthValue is the three-valued result of a predicate. An unavailable binding
+// makes a comparison involving a right-hand reference unknown, so negation
+// cannot turn that missing binding into a matching row.
+type truthValue int
+
+const (
+	truthFalse truthValue = iota
+	truthTrue
+	truthUnknown
+)
+
+func truthFromBool(value bool) truthValue {
+	if value {
+		return truthTrue
+	}
+	return truthFalse
+}
+
+func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr) (truthValue, error) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
 		nodeID, ok := bindings[x.Property.Variable]
-		if !ok {
-			return false, nil
+		if !ok || (x.RightRef != nil && nodeID == "") {
+			if x.RightRef != nil {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		}
 		node, ok := e.index.GetNode(nodeID)
 		if !ok {
-			return false, nil
+			if x.RightRef != nil {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		}
 		actualVal := node[x.Property.Field]
-		return compareValues(actualVal, x.Op, x.Value)
+		if x.RightRef != nil {
+			expected, bound := e.resolveRightHandReference(bindings, *x.RightRef)
+			if !bound {
+				return truthUnknown, nil
+			}
+			matched, err := compareValues(actualVal, x.Op, expected)
+			return truthFromBool(matched), err
+		}
+		matched, err := compareValues(actualVal, x.Op, x.Value)
+		return truthFromBool(matched), err
 
 	case LogicalExpr:
 		if strings.EqualFold(x.Op, "AND") {
-			leftMatch, err := e.evaluateExpr(bindings, x.Left)
-			if err != nil || !leftMatch {
-				return false, err
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+			if err != nil || leftMatch == truthFalse {
+				return truthFalse, err
 			}
-			return e.evaluateExpr(bindings, x.Right)
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+			if err != nil {
+				return truthFalse, err
+			}
+			if rightMatch == truthFalse {
+				return truthFalse, nil
+			}
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthTrue, nil
 		} else if strings.EqualFold(x.Op, "OR") {
-			leftMatch, err := e.evaluateExpr(bindings, x.Left)
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
 			if err != nil {
-				return false, err
+				return truthFalse, err
 			}
-			if leftMatch {
-				return true, nil
+			if leftMatch == truthTrue {
+				return truthTrue, nil
 			}
-			return e.evaluateExpr(bindings, x.Right)
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+			if err != nil {
+				return truthFalse, err
+			}
+			if rightMatch == truthTrue {
+				return truthTrue, nil
+			}
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthFalse, nil
 		} else if strings.EqualFold(x.Op, "XOR") {
-			leftMatch, err := e.evaluateExpr(bindings, x.Left)
+			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
 			if err != nil {
-				return false, err
+				return truthFalse, err
 			}
-			rightMatch, err := e.evaluateExpr(bindings, x.Right)
+			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
 			if err != nil {
-				return false, err
+				return truthFalse, err
 			}
-			return leftMatch != rightMatch, nil
+			if leftMatch == truthUnknown || rightMatch == truthUnknown {
+				return truthUnknown, nil
+			}
+			return truthFromBool(leftMatch != rightMatch), nil
 		}
-		return false, fmt.Errorf("unknown logical operator %s", x.Op)
+		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
 
 	case NotExpr:
-		innerMatch, err := e.evaluateExpr(bindings, x.Inner)
+		innerMatch, err := e.evaluateExprTruth(bindings, x.Inner)
 		if err != nil {
-			return false, err
+			return truthFalse, err
 		}
-		return !innerMatch, nil
+		switch innerMatch {
+		case truthUnknown:
+			return truthUnknown, nil
+		case truthTrue:
+			return truthFalse, nil
+		default:
+			return truthTrue, nil
+		}
 
 	case ExistsExpr:
 		subBindings, err := e.matchPathPattern(context.Background(), x.Pattern)
 		if err != nil {
-			return false, err
+			return truthFalse, err
 		}
 		joined := joinBindings([]map[string]string{bindings}, subBindings)
-		return len(joined) > 0, nil
+		return truthFromBool(len(joined) > 0), nil
 	}
 
-	return false, fmt.Errorf("unsupported expression type %T", expr)
+	return truthFalse, fmt.Errorf("unsupported expression type %T", expr)
 }
 
 func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
@@ -1094,6 +1163,9 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 }
 
 func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
 	if ret.Case != nil {
 		return e.resolveCaseValue(b, ret.Case)
 	}
@@ -1169,6 +1241,9 @@ func unwindLiteralString(item any) string {
 }
 
 func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
 	if e.unwindVariable != "" && ret.Variable == e.unwindVariable && ret.Property == "" {
 		if value, ok := b[ret.Variable]; ok {
 			return value
@@ -1217,14 +1292,20 @@ func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns 
 			}
 			row[hdr] = collected
 		default:
-			if len(bindings) > 0 {
-				row[hdr] = e.resolveProjectionValue(bindings[0], ret)
-			} else {
-				row[hdr] = nil
-			}
+			row[hdr] = e.resolveDefaultAggregateValue(bindings, ret)
 		}
 	}
 	return []map[string]any{row}
+}
+
+func (e *QueryExecutor) resolveDefaultAggregateValue(bindings []map[string]string, ret ProjectionItem) any {
+	if ret.IsLiteral {
+		return ret.Literal
+	}
+	if len(bindings) > 0 {
+		return e.resolveProjectionValue(bindings[0], ret)
+	}
+	return nil
 }
 
 func deduplicateRows(rows []map[string]any, headers []string) []map[string]any {
@@ -1234,7 +1315,7 @@ func deduplicateRows(rows []map[string]any, headers []string) []map[string]any {
 	for _, r := range rows {
 		var keyBuilder strings.Builder
 		for _, h := range headers {
-			keyBuilder.WriteString(fmt.Sprintf("%v::", r[h]))
+			fmt.Fprintf(&keyBuilder, "%v::", r[h])
 		}
 		k := keyBuilder.String()
 		if !seen[k] {

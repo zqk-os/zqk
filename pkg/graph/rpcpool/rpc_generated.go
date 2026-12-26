@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // --- API ---
@@ -561,6 +562,11 @@ func (c *RPCConnection) HealthCheck(ctx context.Context) error {
 }
 
 func (c *RPCConnection) Close() error {
+	return c.CloseConnection()
+}
+
+// CloseConnection closes the remote connection identified by this RPC connection.
+func (c *RPCConnection) CloseConnection() error {
 	var reply ConnCloseReply
 	return invokeRPC(c.client, "GraphRPC.ConnClose", ConnCloseArgs{TargetID: c.connID}, &reply, &reply.ErrStr)
 }
@@ -712,6 +718,7 @@ func (s *GraphRPC) GetConnection(args *GetConnectionArgs, reply *GetConnectionRe
 	conn, err := s.pool.GetConnection(context.Background())
 	if err != nil {
 		reply.ErrStr = err.Error()
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	reply.ConnID = s.storeConn(conn)
@@ -951,7 +958,7 @@ func (s *GraphRPC) ConnHealthCheck(args *ConnHealthCheckArgs, reply *ConnHealthC
 
 func (s *GraphRPC) ConnClose(args *ConnCloseArgs, reply *ConnCloseReply) error {
 	return s.execConn(args.TargetID, &reply.ErrStr, func(c provider.GraphConnection) error {
-		return c.Close()
+		return c.CloseConnection()
 	})
 }
 

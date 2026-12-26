@@ -20,6 +20,11 @@ func executeInitCmd(t *testing.T, args ...string) string {
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("init %v failed: %v\noutput:\n%s", args, err, buf.String())

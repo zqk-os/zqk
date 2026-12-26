@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -41,14 +40,13 @@ func NewStorageOrchestrator() *StorageOrchestrator {
 
 // RegisterBackend registers a storage backend with the orchestrator
 func (so *StorageOrchestrator) RegisterBackend(name string, backend ObjectStorageProvider) {
-	_ = concurrency.RunInLockOrLog(&so.mu, locknames.LockNameStorageOrchestratorRegisterBackend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&so.mu, locknames.LockNameStorageOrchestratorRegisterBackend, func() {
 		so.backends[name] = backend
 		if _, ok := backend.(*FileObjectStorage); ok {
 			if so.hashManager == nil {
 				so.hashManager = GetDeferredHashManager(backend)
 			}
 		}
-		return nil
 	})
 }
 
@@ -56,13 +54,9 @@ func (so *StorageOrchestrator) RegisterBackend(name string, backend ObjectStorag
 func (so *StorageOrchestrator) GetBackend(name string) (ObjectStorageProvider, error) {
 	var backend ObjectStorageProvider
 	var exists bool
-	err := concurrency.RunInRLockWithLogger(&so.mu, locknames.LockNameStorageOrchestratorGetBackend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&so.mu, locknames.LockNameStorageOrchestratorGetBackend, func() {
 		backend, exists = so.backends[name]
-		return nil
 	})
-	if err != nil {
-		return nil, errfmt.Newf(ConstMiscGettingBackend).Wrap(err)
-	}
 	if !exists {
 		return nil, errfmt.Errorf(ConstMiscBackendNotFoundS, name)
 	}
@@ -73,33 +67,38 @@ func (so *StorageOrchestrator) GetBackend(name string) (ObjectStorageProvider, e
 func (so *StorageOrchestrator) GetDefaultBackend() (ObjectStorageProvider, error) {
 	var result ObjectStorageProvider
 	var found bool
-	err := concurrency.RunInRLockWithLogger(&so.mu, locknames.LockNameStorageOrchestratorGetDefaultBackend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&so.mu, locknames.LockNameStorageOrchestratorGetDefaultBackend, func() {
 		for name, backend := range so.backends {
 			if _, ok := backend.(*FileObjectStorage); ok {
 				result = backend
 				found = true
-				return nil
+				return
 			}
 			if name != emptyValue && !found {
 				result = backend
 				found = true
 			}
 		}
-		return nil
 	})
-	if err != nil {
-		return nil, errfmt.Newf(ConstMiscGettingDefaultBackend).Wrap(err)
-	}
 	if !found {
 		return nil, errfmt.Errorf(ConstMiscNoStorageBackendAvailable)
 	}
 	return result, nil
 }
 
+func (so *StorageOrchestrator) getPendingOpsLocked(objectID, lockName string) (*PendingStorageOps, bool) {
+	var pending *PendingStorageOps
+	var exists bool
+	runStorageRLock(&so.mu, lockName, func() {
+		pending, exists = so.pendingOps[objectID]
+	})
+	return pending, exists
+}
+
 // RegisterOperation registers a pending operation that affects an object
 func (so *StorageOrchestrator) RegisterOperation(backendName, objectID, operationID string) {
 	var pending *PendingStorageOps
-	err := concurrency.RunInLockWithLogger(&so.mu, locknames.LockNameStorageOrchestratorRegisterOperation, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&so.mu, locknames.LockNameStorageOrchestratorRegisterOperation, func() {
 		var exists bool
 		pending, exists = so.pendingOps[objectID]
 		if !exists {
@@ -110,52 +109,32 @@ func (so *StorageOrchestrator) RegisterOperation(backendName, objectID, operatio
 			}
 			so.pendingOps[objectID] = pending
 		}
-		return nil
 	})
-	if err != nil {
-		return
-	}
 
-	_ = concurrency.RunInLockOrLog(&pending.mu, locknames.LockNamePendingStorageOpsRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&pending.mu, locknames.LockNamePendingStorageOpsRegister, func() {
 		if pending.BackendOps[backendName] == nil {
 			pending.BackendOps[backendName] = make([]string, 0)
 		}
-		found := false
 		for _, opID := range pending.BackendOps[backendName] {
 			if opID == operationID {
-				found = true
-				break
+				return
 			}
 		}
-		if !found {
-			pending.BackendOps[backendName] = append(pending.BackendOps[backendName], operationID)
-			pending.LastUpdate = time.Now()
-		}
-		return nil
+		pending.BackendOps[backendName] = append(pending.BackendOps[backendName], operationID)
+		pending.LastUpdate = time.Now()
 	})
 }
 
 // CompleteOperation marks an operation as complete
 func (so *StorageOrchestrator) CompleteOperation(backendName, objectID, operationID string) error {
 	ctx := pkgctx.NewSystemContext()
-	var pending *PendingStorageOps
-	var exists bool
-	var allComplete bool
-	err := concurrency.RunInLockWithLogger(&so.mu, locknames.LockNameStorageOrchestratorCompleteOpCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		var ok bool
-		pending, ok = so.pendingOps[objectID]
-		exists = ok
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
+	pending, exists := so.getPendingOpsLocked(objectID, locknames.LockNameStorageOrchestratorCompleteOpCheck)
 	if !exists {
 		return so.updateHashIfReady(ctx, objectID)
 	}
 
-	_ = concurrency.RunInLockOrLog(&pending.mu, locknames.LockNameStorageOrchestratorCompleteOpUpdate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	var allComplete bool
+	runStorageLock(&pending.mu, locknames.LockNameStorageOrchestratorCompleteOpUpdate, func() {
 		if backendOps, ok := pending.BackendOps[backendName]; ok {
 			newOps := make([]string, 0, len(backendOps))
 			for _, opID := range backendOps {
@@ -176,13 +155,11 @@ func (so *StorageOrchestrator) CompleteOperation(backendName, objectID, operatio
 				break
 			}
 		}
-		return nil
 	})
 
 	if allComplete {
-		_ = concurrency.RunInLockOrLog(&so.mu, locknames.LockNameStorageOrchestratorCompleteOpRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		runStorageLock(&so.mu, locknames.LockNameStorageOrchestratorCompleteOpRemove, func() {
 			delete(so.pendingOps, objectID)
-			return nil
 		})
 		return so.updateHashIfReady(ctx, objectID)
 	}
@@ -192,26 +169,18 @@ func (so *StorageOrchestrator) CompleteOperation(backendName, objectID, operatio
 
 // HasPendingOperations returns true if an object has pending operations in any backend
 func (so *StorageOrchestrator) HasPendingOperations(objectID string) bool {
-	var pending *PendingStorageOps
-	var exists bool
-	_ = concurrency.RunInRLockOrLog(&so.mu, locknames.LockNameStorageOrchestratorHasPendingCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		var ok bool
-		pending, ok = so.pendingOps[objectID]
-		exists = ok
-		return nil
-	})
+	pending, exists := so.getPendingOpsLocked(objectID, locknames.LockNameStorageOrchestratorHasPendingCheck)
 	if !exists {
 		return false
 	}
 	var hasPending bool
-	_ = concurrency.RunInRLockOrLog(&pending.mu, locknames.LockNameStorageOrchestratorHasPendingScan, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&pending.mu, locknames.LockNameStorageOrchestratorHasPendingScan, func() {
 		for _, backendOps := range pending.BackendOps {
 			if len(backendOps) > 0 {
 				hasPending = true
 				break
 			}
 		}
-		return nil
 	})
 	return hasPending
 }
@@ -219,21 +188,19 @@ func (so *StorageOrchestrator) HasPendingOperations(objectID string) bool {
 // GetPendingOperations returns the list of pending operations for an object across all backends
 func (so *StorageOrchestrator) GetPendingOperations(objectID string) map[string][]string {
 	var result map[string][]string
-	_ = concurrency.RunInRLockOrLog(&so.mu, locknames.LockNameStorageOrchestratorGetPending, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&so.mu, locknames.LockNameStorageOrchestratorGetPending, func() {
 		pending, exists := so.pendingOps[objectID]
 		if !exists {
 			result = make(map[string][]string)
-			return nil
+			return
 		}
-		_ = concurrency.RunInRLockOrLog(&pending.mu, locknames.LockNameStorageOrchestratorGetPendingNested, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		runStorageRLock(&pending.mu, locknames.LockNameStorageOrchestratorGetPendingNested, func() {
 			result = make(map[string][]string)
 			for backend, ops := range pending.BackendOps {
 				result[backend] = make([]string, len(ops))
 				copy(result[backend], ops)
 			}
-			return nil
 		})
-		return nil
 	})
 	return result
 }
@@ -250,8 +217,6 @@ func (so *StorageOrchestrator) PreventOperation(objectID, operationType string) 
 }
 
 // updateHashIfReady updates the hash for an object if it's ready (no pending operations)
-//
-//nolint:unparam // ctx parameter is kept for API consistency
 func (so *StorageOrchestrator) updateHashIfReady(_ context.Context, objectID string) error {
 	// Only update hash for file storage backends
 	if so.hashManager == nil {
@@ -270,14 +235,13 @@ func (so *StorageOrchestrator) updateHashIfReady(_ context.Context, objectID str
 // GetBackendForObject determines which backend(s) manage an object
 func (so *StorageOrchestrator) GetBackendForObject(objectID string) []string {
 	var backends []string
-	_ = concurrency.RunInRLockOrLog(&so.mu, locknames.LockNameStorageOrchestratorGetBackendForObject, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&so.mu, locknames.LockNameStorageOrchestratorGetBackendForObject, func() {
 		backends = make([]string, 0)
 		for name := range so.backends {
 			if _, ok := so.backends[name].(*FileObjectStorage); ok {
 				backends = append(backends, name)
 			}
 		}
-		return nil
 	})
 	return backends
 }

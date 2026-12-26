@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -51,9 +52,8 @@ func writeObjectDraftPlaneSummary(buf *strings.Builder, projectRoot string) {
 
 	bold := color.New(color.Bold).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
-	buf.WriteString(fmt.Sprintf("\n%s\n\n",
-		bold(cyan("=== System Check: Pre-Membrane (Object Draft Plane) ===")),
-	))
+	fmt.Fprintf(buf, "\n%s\n\n",
+		bold(cyan("=== System Check: Pre-Membrane (Object Draft Plane) ===")))
 	buf.WriteString(renderTableWithTitle(
 		"Draft Plane: Preliminary Objects That Have Not Crossed the CAS Membrane",
 		headers,
@@ -96,12 +96,12 @@ func appendDraftPlaneDanglingRefCheckResults(cmd *cobra.Command, projectRoot str
 	}
 
 	stdctx := pkgctx.NewSystemContext()
-	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
+	storageFactory, err := openWave9StorageFactory(stdctx, projectRoot)
 	if err != nil || storageFactory == nil {
 		return results
 	}
 	defer func() {
-		_ = storageFactory.Shutdown(stdctx)
+		wave9ShutdownBestEffort(stdctx, storageFactory, nil, "check_object_draft_plane")
 	}()
 	storageProvider := storageFactory.GetStorage()
 	if storageProvider == nil {
@@ -115,77 +115,104 @@ func appendDraftPlaneDanglingRefCheckResults(cmd *cobra.Command, projectRoot str
 		if !kindEntry.IsDir() {
 			continue
 		}
-		kind := kindEntry.Name()
-		kindDir := filepath.Join(draftsRoot, kind)
-		files, err := fileutil.ReadDir(kindDir)
-		if err != nil {
+		results = appendDraftPlaneKindDanglingRefs(
+			stdctx, secCtx, storageProvider, yamlParser,
+			projectRoot, draftsRoot, kindEntry.Name(), results,
+		)
+	}
+	return results
+}
+
+func appendDraftPlaneKindDanglingRefs(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	yamlParser *parser.YAMLParser,
+	projectRoot, draftsRoot, kind string,
+	results []CheckResult,
+) []CheckResult {
+	kindDir := filepath.Join(draftsRoot, kind)
+	files, err := fileutil.ReadDir(kindDir)
+	if err != nil {
+		return results
+	}
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".yaml") {
 			continue
 		}
-		for _, f := range files {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".yaml") {
-				continue
-			}
-			fullPath := filepath.Join(kindDir, f.Name())
-			parsed, parseErr := yamlParser.ParseFile(fullPath)
-			if parseErr != nil || parsed == nil || len(parsed.Properties) == 0 {
-				continue
-			}
-			objID, _ := parsed.Properties[objects.FieldKeyID].(string)
-			if objID == "" {
-				objID = strings.TrimSuffix(f.Name(), ".yaml")
-			}
-			objKind, _ := parsed.Properties[objects.FieldKeyKind].(string)
-			if objKind == "" {
-				objKind = kind
-			}
+		fullPath := filepath.Join(kindDir, f.Name())
+		parsed, parseErr := yamlParser.ParseFile(fullPath)
+		if parseErr != nil || parsed == nil || len(parsed.Properties) == 0 {
+			continue
+		}
+		objID := objects.GetString(parsed.Properties, objects.FieldKeyID)
+		if objID == "" {
+			objID = strings.TrimSuffix(f.Name(), ".yaml")
+		}
+		objKind := objects.GetString(parsed.Properties, objects.FieldKeyKind)
+		if objKind == "" {
+			objKind = kind
+		}
 
-			refFields := yamlParser.ExtractReferenceFields(parsed.Properties)
-			var issues []Issue
-			for fieldName, refVal := range refFields {
-				if shouldSkipReferenceField(objKind, fieldName) {
-					continue
-				}
-				for _, refID := range extractReferenceIDs(refVal) {
-					if isReferencePlaceholder(refID) {
-						continue
-					}
-					refKind, actualRefID := parseReferenceID(refID)
-					if refKind == "" {
-						issues = append(issues, Issue{
-							Tier:        1,
-							Category:    "GhostRef",
-							Message:     fmt.Sprintf("GhostRef: Referenced object %s in field %s does not exist (could not infer kind from ID)", refID, fieldName),
-							AutoFixable: false,
-						})
-						continue
-					}
-					if refKind == objects.KindAccount && wellKnownAccountRefs[actualRefID] {
-						continue
-					}
-					exists, existsErr := storageProvider.Exists(stdctx, secCtx, actualRefID)
-					if existsErr != nil || !exists {
-						issues = append(issues, Issue{
-							Tier:        1,
-							Category:    "GhostRef",
-							Message:     fmt.Sprintf("GhostRef: Referenced object %s (kind: %s) in field %s does not exist", refID, refKind, fieldName),
-							AutoFixable: false,
-						})
-					}
-				}
+		issues := collectDraftObjectGhostRefIssues(ctx, secCtx, storageProvider, yamlParser, objKind, parsed.Properties)
+		if len(issues) == 0 {
+			continue
+		}
+		relPath, relErr := filepath.Rel(projectRoot, fullPath)
+		if relErr != nil {
+			relPath = fullPath
+		}
+		results = append(results, CheckResult{
+			ObjectID:   objID,
+			ObjectKind: objKind,
+			FilePath:   relPath,
+			Issues:     issues,
+		})
+	}
+	return results
+}
+
+func collectDraftObjectGhostRefIssues(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storage.ObjectStorageProvider,
+	yamlParser *parser.YAMLParser,
+	objKind string,
+	properties map[string]any,
+) []Issue {
+	refFields := yamlParser.ExtractReferenceFields(properties)
+	var issues []Issue
+	for fieldName, refVal := range refFields {
+		if shouldSkipReferenceField(objKind, fieldName) {
+			continue
+		}
+		for _, refID := range extractReferenceIDs(refVal) {
+			if isReferencePlaceholder(refID) {
+				continue
 			}
-			if len(issues) > 0 {
-				relPath, relErr := filepath.Rel(projectRoot, fullPath)
-				if relErr != nil {
-					relPath = fullPath
-				}
-				results = append(results, CheckResult{
-					ObjectID:   objID,
-					ObjectKind: objKind,
-					FilePath:   relPath,
-					Issues:     issues,
+			refKind, actualRefID := parseReferenceID(refID)
+			if refKind == "" {
+				issues = append(issues, Issue{
+					Tier:        1,
+					Category:    "GhostRef",
+					Message:     fmt.Sprintf("GhostRef: Referenced object %s in field %s does not exist (could not infer kind from ID)", refID, fieldName),
+					AutoFixable: false,
+				})
+				continue
+			}
+			if refKind == objects.KindAccount && wellKnownAccountRefs[actualRefID] {
+				continue
+			}
+			exists, existsErr := storageProvider.Exists(ctx, secCtx, actualRefID)
+			if existsErr != nil || !exists {
+				issues = append(issues, Issue{
+					Tier:        1,
+					Category:    "GhostRef",
+					Message:     fmt.Sprintf("GhostRef: Referenced object %s (kind: %s) in field %s does not exist", refID, refKind, fieldName),
+					AutoFixable: false,
 				})
 			}
 		}
 	}
-	return results
+	return issues
 }

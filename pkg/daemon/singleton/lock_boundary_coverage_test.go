@@ -123,7 +123,11 @@ func TestIsDaemonRunningAndActiveDaemonPIDs_Boundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireDaemonLock: %v", err)
 	}
-	defer lock.Release()
+	defer func() {
+		if err := lock.Release(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	pids, err := ActiveDaemonPIDs(root)
 	if err != nil {

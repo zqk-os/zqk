@@ -72,12 +72,12 @@ func requireBootstrapPresent(t *testing.T, root string) {
 		t.Errorf("bootstrap incomplete: %s not created", filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName))
 	}
 
-	// .zqk/cli/specs: required when binary has embedded archive (skip if missing)
+	// .zqk/cli/specs: required when binary has embedded archive
+	if !fileutil.Exists(cliSpecs) {
+		t.Skip("bootstrap: .zqk/cli/specs missing (binary may not have embedded archive; run make bootstrap-archive && go test)")
+	}
 	cliEntries, err := fileutil.ReadDir(cliSpecs)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			t.Skipf("bootstrap: .zqk/cli/specs missing (binary may not have embedded archive; run make bootstrap-archive && go test)")
-		}
 		t.Errorf("bootstrap: cannot read .zqk/cli/specs: %v", err)
 		return
 	}
@@ -118,14 +118,10 @@ func ensureRepoSpecsForFieldRegistry(t *testing.T) (restore func()) {
 	}
 }
 
-// requireFieldRegistryReloaded loads the global field registry; skips the test if repo specs
-// are not available (e.g. "could not find specs directory" when not run from repo root).
+// requireFieldRegistryReloaded loads the global field registry and fails closed if repo specs are unavailable.
 func requireFieldRegistryReloaded(t *testing.T) {
 	t.Helper()
 	if err := objects.GetGlobalFieldRegistry().LoadFields(); err != nil {
-		if strings.Contains(err.Error(), "could not find specs directory") {
-			t.Skipf("repo specs not available: %v", err)
-		}
 		t.Fatalf("Failed to load field registry: %v", err)
 	}
 }
@@ -167,7 +163,11 @@ func TestInit_Greenfield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -234,7 +234,11 @@ func TestInit_Greenfield_NoEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -286,7 +290,11 @@ func TestInit_Legacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -359,7 +367,11 @@ func TestInit_Snapshot_Wipe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -397,28 +409,28 @@ func TestInit_RespectsZQK_TEST_ROOT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	// Run init - should use ZQK_TEST_ROOT, not current directory
 	cmd := NewInitCmd()
 	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err != nil {
-		if strings.Contains(err.Error(), "project already initialized") {
-			t.Skipf("ZQK_TEST_ROOT shared under scheduler bundler: %v", err)
-			return
-		}
 		t.Fatalf("Init failed: %v", err)
 	}
 
 	// Verify structure was created in ZQK_TEST_ROOT, not current directory
 	projectDataDir := filepath.Join(tmpDir, paths.ProjectDataDir)
-	if _, err := fileutil.Stat(projectDataDir); fileutil.IsNotExist(err) {
-		t.Skipf("Project data directory (%s) was not created in ZQK_TEST_ROOT (init may not respect env under scheduler)", paths.ProjectDataDir)
+	if _, err := fileutil.Stat(projectDataDir); err != nil {
+		t.Fatalf("Project data directory (%s) was not created in ZQK_TEST_ROOT: %v", paths.ProjectDataDir, err)
 	}
 
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if _, err := fileutil.Stat(processDir); fileutil.IsNotExist(err) {
-		t.Skipf("%s was not created in ZQK_TEST_ROOT (init may not respect env under scheduler)", paths.ProcessDir)
+	if _, err := fileutil.Stat(processDir); err != nil {
+		t.Fatalf("%s was not created in ZQK_TEST_ROOT: %v", paths.ProcessDir, err)
 	}
 }
 
@@ -437,7 +449,11 @@ func TestInit_ForceOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -478,7 +494,11 @@ func TestInit_SecondRunActionableGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -519,7 +539,11 @@ func TestInit_SimpleMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -562,7 +586,11 @@ func TestInit_AdvancedMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
 	}
@@ -619,7 +647,11 @@ func TestInit_GreenfieldAnchorsToCWD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Getwd: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(childDir); err != nil {
 		t.Fatalf("Chdir child: %v", err)
@@ -773,7 +805,11 @@ func TestInit_RegistersShippedDocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)
@@ -865,7 +901,11 @@ func TestInit_RegistersShippedDocs_Legacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current directory: %v", err)
 	}
-	defer fileutil.Chdir(originalDir)
+	defer func() {
+		if err := fileutil.Chdir(originalDir); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(tmpDir); err != nil {
 		t.Fatalf("Failed to change to temp directory: %v", err)

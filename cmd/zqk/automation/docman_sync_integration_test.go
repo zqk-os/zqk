@@ -1,233 +1,190 @@
 package automation
 
 import (
-	"github.com/zqk-os/zqk/pkg/execwrap"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
-
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-// TestDocmanSyncCmd_Integration tests the actual command execution
-func TestDocmanSyncCmd_Integration(t *testing.T) {
+var (
+	docmanSyncBinOnce sync.Once
+	docmanSyncBinDir  string
+	docmanSyncBinPath string
+	docmanSyncBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if docmanSyncBinDir != "" {
+		if err := fileutil.RemoveAll(docmanSyncBinDir); err != nil {
+			panic("cleanup docman sync test binary dir: " + err.Error())
+		}
+	}
+	os.Exit(code)
+}
+
+func setupDocmanSyncIntegrationRoot(t *testing.T, kind, docName, content string) (string, string) {
+	t.Helper()
 	t.Setenv(zqkenv.TestAllowCASFallthrough().Name(), "1")
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
+
+	oldDir, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatalf("failed to get current directory: %v", err)
 	}
 
-	// Setup temporary project root
-	tmpDir := t.TempDir()
-	projectRoot := setupTestProject(t, tmpDir)
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            kind,
+		SeedSchemaPlane: true,
+		SkipFileStorage: true,
+	})
+	projectRoot := proj.Root
 
-	// Create a test markdown file
 	docsDir := filepath.Join(projectRoot, "docs", "test")
 	if err := fileutil.MkdirAll(docsDir, paths.DirPerm755); err != nil {
 		t.Fatalf("failed to create docs dir: %v", err)
 	}
 
-	testDoc := filepath.Join(docsDir, "integration-test.md")
-	//nolint:gosec // Test files - 0600 is acceptable
-	if err := fileutil.WriteSecureFile(testDoc, []byte(`# Integration Test Document
-
-## Overview
-
-This is a test document for integration testing of docman-sync command.
-`)); err != nil { //nolint:gosec // Test files - 0600 is acceptable
+	testDoc := filepath.Join(docsDir, docName)
+	if err := fileutil.WriteSecureFile(testDoc, []byte(content)); err != nil {
 		t.Fatalf("failed to create test doc: %v", err)
 	}
 
-	// Change to project root
-	oldDir, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get current directory: %v", err)
-	}
-	defer fileutil.Chdir(oldDir)
-
+	t.Cleanup(func() {
+		if chdirErr := fileutil.Chdir(oldDir); chdirErr != nil {
+			t.Errorf("restore working directory %s: %v", oldDir, chdirErr)
+		}
+	})
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("failed to change to project root: %v", err)
 	}
 
-	// Build the CLI binary (if not already built)
-	cliBin := filepath.Join(projectRoot, paths.CLICommandName)
-	if _, err := fileutil.Stat(cliBin); fileutil.IsNotExist(err) {
-		// Try to find it in the original directory
-		originalBin := filepath.Join(oldDir, paths.CLICommandName)
-		if _, err := fileutil.Stat(originalBin); err == nil {
-			cliBin = originalBin
-		} else {
-			t.Skipf("%s binary not found, skipping integration test", paths.CLICommandName)
+	cliBin := getDocmanSyncTestBinary(t, oldDir)
+	return projectRoot, cliBin
+}
+
+func getDocmanSyncTestBinary(t *testing.T, buildDir string) string {
+	t.Helper()
+	if envBin := zqkenv.TestCLIBinary().Get(); envBin != "" {
+		if _, err := fileutil.Stat(envBin); err == nil {
+			return envBin
 		}
 	}
+	docmanSyncBinOnce.Do(func() {
+		tmpDir, err := fileutil.MkdirTemp("", "zqk-docman-sync-bin-*")
+		if err != nil {
+			docmanSyncBinErr = err
+			return
+		}
+		docmanSyncBinDir = tmpDir
+		binPath := filepath.Join(tmpDir, paths.CLICommandName)
+		cmd := execwrap.Command("go", "build", "-o", binPath, "github.com/zqk-os/zqk/cmd/zqk")
+		cmd.Dir = buildDir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			docmanSyncBinErr = fmt.Errorf("%w\nOutput: %s", err, output)
+			return
+		}
+		docmanSyncBinPath = binPath
+	})
+	if docmanSyncBinErr != nil {
+		t.Fatalf("failed to build %s test binary: %v", paths.CLICommandName, docmanSyncBinErr)
+	}
+	return docmanSyncBinPath
+}
 
-	// Run the command
+// TestDocmanSyncCmd_Integration tests the actual command execution
+func TestDocmanSyncCmd_Integration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
+	projectRoot, cliBin := setupDocmanSyncIntegrationRoot(
+		t,
+		"cmd.automation.docman_sync_integration",
+		"integration-test.md",
+		"# Integration Test Document\n\n## Overview\n\nThis is a test document for integration testing of docman-sync command.\n",
+	)
+
 	cmd := execwrap.Command(cliBin, "automation", "docman-sync", "--context", automationProfileAIAgent)
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("command failed: %v\nOutput: %s", err, output)
 	}
 
-	// Verify output contains expected messages
 	outputStr := string(output)
-	if !contains(outputStr, "Created") && !contains(outputStr, "Skipped") {
+	if !strings.Contains(outputStr, "Created") && !strings.Contains(outputStr, "Skipped") {
 		t.Errorf("expected output to contain 'Created' or 'Skipped', got: %s", outputStr)
 	}
 }
 
 // TestDocmanSyncCmd_DryRun tests the dry-run mode
 func TestDocmanSyncCmd_DryRun(t *testing.T) {
-	t.Setenv(zqkenv.TestAllowCASFallthrough().Name(), "1")
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	// Setup temporary project root
-	tmpDir := t.TempDir()
-	projectRoot := setupTestProject(t, tmpDir)
+	projectRoot, cliBin := setupDocmanSyncIntegrationRoot(
+		t,
+		"cmd.automation.docman_sync_dry_run",
+		"dry-run-test.md",
+		"# Dry Run Test Document\n\n## Overview\n\nThis is a test document for dry-run testing.\n",
+	)
 
-	// Create a test markdown file
-	docsDir := filepath.Join(projectRoot, "docs", "test")
-	if err := fileutil.MkdirAll(docsDir, paths.DirPerm755); err != nil {
-		t.Fatalf("failed to create docs dir: %v", err)
-	}
-
-	testDoc := filepath.Join(docsDir, "dry-run-test.md")
-	//nolint:gosec // Test files - 0600 is acceptable
-	if err := fileutil.WriteSecureFile(testDoc, []byte(`# Dry Run Test Document
-
-## Overview
-
-This is a test document for dry-run testing.
-`)); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-		t.Fatalf("failed to create test doc: %v", err)
-	}
-
-	// Change to project root
-	oldDir, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get current directory: %v", err)
-	}
-	defer fileutil.Chdir(oldDir)
-
-	if err := fileutil.Chdir(projectRoot); err != nil {
-		t.Fatalf("failed to change to project root: %v", err)
-	}
-
-	// Build the CLI binary (if not already built)
-	cliBin := filepath.Join(projectRoot, paths.CLICommandName)
-	if _, err := fileutil.Stat(cliBin); fileutil.IsNotExist(err) {
-		// Try to find it in the original directory
-		originalBin := filepath.Join(oldDir, paths.CLICommandName)
-		if _, err := fileutil.Stat(originalBin); err == nil {
-			cliBin = originalBin
-		} else {
-			t.Skipf("%s binary not found, skipping integration test", paths.CLICommandName)
-		}
-	}
-
-	// Run the command with dry-run
 	cmd := execwrap.Command(cliBin, "automation", "docman-sync", "--dry-run", "--context", automationProfileAIAgent)
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("command failed: %v\nOutput: %s", err, output)
 	}
 
-	// Verify output contains "Would create"
 	outputStr := string(output)
-	if !contains(outputStr, "Would create") {
+	if !strings.Contains(outputStr, "Would create") {
 		t.Errorf("expected output to contain 'Would create', got: %s", outputStr)
 	}
 }
 
 // TestDocmanSyncCmd_CheckOnly tests the check-only mode
 func TestDocmanSyncCmd_CheckOnly(t *testing.T) {
-	t.Setenv(zqkenv.TestAllowCASFallthrough().Name(), "1")
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	// Setup temporary project root
-	tmpDir := t.TempDir()
-	projectRoot := setupTestProject(t, tmpDir)
+	projectRoot, cliBin := setupDocmanSyncIntegrationRoot(
+		t,
+		"cmd.automation.docman_sync_check_only",
+		"check-only-test.md",
+		"# Check Only Test Document\n\n## Overview\n\nThis is a test document for check-only testing.\n",
+	)
 
-	// Create a test markdown file
-	docsDir := filepath.Join(projectRoot, "docs", "test")
-	if err := fileutil.MkdirAll(docsDir, paths.DirPerm755); err != nil {
-		t.Fatalf("failed to create docs dir: %v", err)
-	}
-
-	testDoc := filepath.Join(docsDir, "check-only-test.md")
-	//nolint:gosec // Test files - 0600 is acceptable
-	if err := fileutil.WriteSecureFile(testDoc, []byte(`# Check Only Test Document
-
-## Overview
-
-This is a test document for check-only testing.
-`)); err != nil { //nolint:gosec // Test files - 0600 is acceptable
-		t.Fatalf("failed to create test doc: %v", err)
-	}
-
-	// Change to project root
-	oldDir, err := fileutil.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get current directory: %v", err)
-	}
-	defer fileutil.Chdir(oldDir)
-
-	if err := fileutil.Chdir(projectRoot); err != nil {
-		t.Fatalf("failed to change to project root: %v", err)
-	}
-
-	// Build the CLI binary (if not already built)
-	cliBin := filepath.Join(projectRoot, paths.CLICommandName)
-	if _, err := fileutil.Stat(cliBin); fileutil.IsNotExist(err) {
-		// Try to find it in the original directory
-		originalBin := filepath.Join(oldDir, paths.CLICommandName)
-		if _, err := fileutil.Stat(originalBin); err == nil {
-			cliBin = originalBin
-		} else {
-			t.Skipf("%s binary not found, skipping integration test", paths.CLICommandName)
-		}
-	}
-
-	// Run the command with check-only (should exit with code 1 if registration needed)
 	cmd := execwrap.Command(cliBin, "automation", "docman-sync", "--check-only", "--context", automationProfileAIAgent)
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
-	err = cmd.Run()
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
+	output, err := cmd.CombinedOutput()
 
-	// Should exit with code 1 if registration is needed
 	if err == nil {
-		t.Error("expected command to exit with error code 1 when registration is needed")
+		t.Fatalf("expected command to exit with error code 1 when registration is needed; output: %s", output)
 	}
 
-	// Verify exit code is 1
 	if exitError, ok := err.(*exec.ExitError); ok {
 		if exitError.ExitCode() != 1 {
-			t.Errorf("expected exit code 1, got %d", exitError.ExitCode())
+			t.Errorf("expected exit code 1, got %d\nOutput: %s", exitError.ExitCode(), output)
 		}
 	} else {
-		t.Errorf("expected ExitError, got %v", err)
+		t.Errorf("expected ExitError, got %v\nOutput: %s", err, output)
 	}
-}
-
-// Helper function to check if string contains substring
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || substr == emptyValue ||
-		(len(s) > len(substr) && (s[:len(substr)] == substr ||
-			s[len(s)-len(substr):] == substr ||
-			containsMiddle(s, substr))))
-}
-
-func containsMiddle(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
+	if !strings.Contains(string(output), "registration needed") {
+		t.Errorf("expected output to report registration needed, got: %s", output)
 	}
-	return false
 }

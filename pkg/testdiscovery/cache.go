@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -36,7 +38,9 @@ func LoadCache(path string) *DiscoveryCache {
 
 	data, err := fileutil.ReadFile(filepath.Clean(path)) // #nosec G304
 	if err == nil {
-		_ = json.Unmarshal(data, &c.entries)
+		if unmarshalErr := json.Unmarshal(data, &c.entries); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
+		}
 	}
 	return c
 }
@@ -81,25 +85,25 @@ func (c *DiscoveryCache) Set(relPath string, modTime time.Time, content []byte, 
 }
 
 func (c *DiscoveryCache) Save() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	return concurrency.WithLocked(&c.mu, func() error {
 
-	if !c.dirty || c.path == "" {
+		if !c.dirty || c.path == "" {
+			return nil
+		}
+
+		if err := fileutil.MkdirAll(filepath.Dir(c.path), paths.DirPerm750); err != nil {
+			return err
+		}
+
+		data, err := json.MarshalIndent(c.entries, "", "  ")
+		if err != nil {
+			return err
+		}
+
+		if err := fileutil.WriteFileAtomic(c.path, data, paths.FilePerm600); err != nil {
+			return err
+		}
+		c.dirty = false
 		return nil
-	}
-
-	if err := fileutil.MkdirAll(filepath.Dir(c.path), paths.DirPerm750); err != nil {
-		return err
-	}
-
-	data, err := json.MarshalIndent(c.entries, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	if err := fileutil.WriteFileAtomic(c.path, data, paths.FilePerm600); err != nil {
-		return err
-	}
-	c.dirty = false
-	return nil
+	})
 }

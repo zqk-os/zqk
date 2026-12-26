@@ -15,7 +15,9 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 // TestServerLoopResilience tests that the server loop continues operating
@@ -115,6 +117,7 @@ func TestServerLoopResilience(t *testing.T) {
 		if err != nil {
 			// If error is returned (e.g., marshal error), that's fine
 			// But queue enqueue should succeed even with failing writer
+			logging.LogSwallowedError(err)
 		}
 
 		// Server should still be operational
@@ -122,14 +125,10 @@ func TestServerLoopResilience(t *testing.T) {
 			t.Error("Server should not have shutdown due to write error")
 		}
 
-		// Give queue time to process and fail
-		time.Sleep(200 * time.Millisecond)
-
-		// Verify queue recorded the error
-		stats := queue.Stats()
-		if stats.Errors == 0 {
-			t.Error("Expected queue to record write error, but errors=0")
-		}
+		// Wait deterministically for queue worker to process and record the write error
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Errors > 0
+		})
 	})
 
 	t.Run("handles_concurrent_message_sends", func(t *testing.T) {
@@ -275,13 +274,11 @@ func TestMessageQueueResilience(t *testing.T) {
 			}
 		}
 
-		// Give queue time to process
-		time.Sleep(200 * time.Millisecond)
-
-		stats := queue.Stats()
-		if stats.Dropped == 0 {
-			t.Error("Expected some messages to be dropped")
-		}
+		// Wait deterministically for queue overflow drops and sends to be recorded
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			stats := queue.Stats()
+			return stats.Dropped > 0 && stats.Sent > 0
+		})
 
 		// Stop queue
 		queue.Stop()
@@ -294,8 +291,15 @@ func TestMessageQueueResilience(t *testing.T) {
 	})
 
 	t.Run("handles_slow_writer", func(t *testing.T) {
-		slowWriter := &slowWriter{delay: 50 * time.Millisecond}
-		writer := bufio.NewWriter(slowWriter)
+		sw := &slowWriter{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		var releaseOnce sync.Once
+		releaseWriter := func() {
+			releaseOnce.Do(func() { close(sw.release) })
+		}
+		writer := bufio.NewWriter(sw)
 		format := &MessageFormat{IsRawJSON: false}
 
 		config := QueueConfig{
@@ -305,21 +309,30 @@ func TestMessageQueueResilience(t *testing.T) {
 		}
 		queue := NewMessageQueue(writer, format, config)
 		defer queue.Stop()
+		defer releaseWriter()
 
-		// Send messages faster than writer can process
+		// Send messages faster than the blocked writer can process
 		for i := 0; i < 200; i++ {
 			data := []byte(fmt.Sprintf(`{"test":"message %d"}`, i))
 			queue.Enqueue(data, format, "normal", nil)
 		}
 
-		// Give queue time to process
-		time.Sleep(500 * time.Millisecond)
+		// Wait until writerLoop has entered slowWriter.Write so backpressure is active
+		select {
+		case <-sw.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for slowWriter to enter Write")
+		}
 
 		stats := queue.Stats()
 		if stats.QueueDepth > config.MaxQueueSize {
 			t.Errorf("Queue depth %d exceeds max %d", stats.QueueDepth, config.MaxQueueSize)
 		}
 
+		releaseWriter()
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Sent > 0
+		})
 		queue.Stop()
 	})
 
@@ -342,20 +355,10 @@ func TestMessageQueueResilience(t *testing.T) {
 			queue.Enqueue(data, format, "normal", nil)
 		}
 
-		// Give queue time to process
-		time.Sleep(200 * time.Millisecond)
-
-		stats := queue.Stats()
-		if stats.Errors == 0 {
-			t.Error("Expected errors from failing writer")
-		}
-
-		// Queue may or may not be marked inactive depending on error type
-		// Broken pipe errors are fatal, but other errors may not be
-		// The important thing is that errors are tracked and queue continues operating
-		if stats.Errors == 0 {
-			t.Error("Expected errors to be tracked")
-		}
+		// Wait deterministically for queue worker to record write failures
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Errors > 0
+		})
 
 		queue.Stop()
 	})
@@ -390,13 +393,10 @@ func TestMessageQueueResilience(t *testing.T) {
 
 		wg.Wait()
 
-		// Give queue time to process
-		time.Sleep(500 * time.Millisecond)
-
-		stats := queue.Stats()
-		if stats.Sent == 0 {
-			t.Error("Expected some messages to be sent")
-		}
+		// Wait deterministically for queue worker to send messages
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Sent > 0
+		})
 
 		queue.Stop()
 	})
@@ -429,13 +429,10 @@ func TestMessageQueueResilience(t *testing.T) {
 			}
 		}
 
-		// Give queue time to process
-		time.Sleep(300 * time.Millisecond)
-
-		stats := queue.Stats()
-		if stats.Sent == 0 {
-			t.Error("Expected some messages to be sent")
-		}
+		// Wait deterministically for queue worker to send messages
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Sent > 0
+		})
 
 		queue.Stop()
 	})
@@ -494,18 +491,13 @@ func TestShutdownResilience(t *testing.T) {
 			queue.Enqueue(data, format, "normal", nil)
 		}
 
-		// Shutdown should stop queues
+		// Shutdown should stop queues and drain remaining messages
 		server.shutdownSequence("test shutdown")
 
-		// Give queues time to flush
-		time.Sleep(100 * time.Millisecond)
-
-		// Verify queue is stopped
-		stats := queue.Stats()
-		// Queue may have sent some messages before stopping
-		if stats.Sent == 0 && stats.QueueDepth > 0 {
-			t.Error("Expected queue to flush remaining messages on shutdown")
-		}
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			stats := queue.Stats()
+			return !stats.Active && (stats.Sent > 0 || stats.QueueDepth == 0)
+		})
 	})
 
 	t.Run("shutdown_handles_nil_resources", func(t *testing.T) {
@@ -595,13 +587,10 @@ func TestConcurrentOperations(t *testing.T) {
 
 		wg.Wait()
 
-		// Give queue time to process
-		time.Sleep(500 * time.Millisecond)
-
-		stats := queue.Stats()
-		if stats.Sent == 0 {
-			t.Error("Expected some messages to be sent")
-		}
+		// Wait deterministically for queue worker to send messages
+		testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+			return queue.Stats().Sent > 0
+		})
 
 		queue.Stop()
 	})
@@ -653,6 +642,7 @@ func TestErrorRecovery(t *testing.T) {
 		err := server.SendMessageToClient("test", "test", "normal")
 		if err != nil && !strings.Contains(err.Error(), "marshal") {
 			// Marshal errors are acceptable
+			logging.LogSwallowedError(err)
 		}
 
 		// Server should still be operational
@@ -716,22 +706,6 @@ func TestErrorRecovery(t *testing.T) {
 
 // Helper types for testing
 
-type panicReader struct{}
-
-func (r *panicReader) Read(p []byte) (n int, err error) {
-	panic("intentional panic for testing")
-}
-
-type panicTransport struct{}
-
-func (t *panicTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFormat, error) {
-	panic("intentional panic for testing")
-}
-
-func (t *panicTransport) WriteMessage(writer *bufio.Writer, data []byte, format *MessageFormat) error {
-	panic("intentional panic for testing")
-}
-
 type failingWriter struct {
 	writeCount int
 }
@@ -746,12 +720,22 @@ func (w *failingWriter) WriteString(s string) (n int, err error) {
 }
 
 type slowWriter struct {
-	delay time.Duration
-	buf   bytes.Buffer
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+	mu        sync.Mutex
+	buf       bytes.Buffer
 }
 
 func (w *slowWriter) Write(p []byte) (n int, err error) {
-	time.Sleep(w.delay)
+	if w.entered != nil {
+		w.enterOnce.Do(func() { close(w.entered) })
+	}
+	if w.release != nil {
+		<-w.release
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return w.buf.Write(p)
 }
 
@@ -805,11 +789,13 @@ func TestServerLoopStressTest(t *testing.T) {
 		goroutinelabels.NewGoroutine(fmt.Sprintf("test_stress_worker_%d", i), fmt.Sprintf("stress testing worker %d", i)).
 			WithWaitGroup(&wg).
 			StartWithContext(ctx, func(ctx context.Context) error {
+				ticker := time.NewTicker(1 * time.Millisecond)
+				defer ticker.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return ctx.Err()
-					default:
+					case <-ticker.C:
 						operations.Add(1)
 						if err := server.SendMessageToClientByID(
 							"stress-client",
@@ -819,7 +805,6 @@ func TestServerLoopStressTest(t *testing.T) {
 						); err != nil {
 							errors.Add(1)
 						}
-						time.Sleep(1 * time.Millisecond)
 					}
 				}
 			})
@@ -831,13 +816,14 @@ func TestServerLoopStressTest(t *testing.T) {
 		goroutinelabels.NewGoroutine(fmt.Sprintf("test_shutdown_spam_%d", i), fmt.Sprintf("spamming shutdown requests %d", i)).
 			WithWaitGroup(&wg).
 			StartWithContext(ctx, func(ctx context.Context) error {
+				ticker := time.NewTicker(10 * time.Millisecond)
+				defer ticker.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return ctx.Err()
-					default:
+					case <-ticker.C:
 						server.RequestShutdown("stress test shutdown")
-						time.Sleep(10 * time.Millisecond)
 					}
 				}
 			})
@@ -845,8 +831,11 @@ func TestServerLoopStressTest(t *testing.T) {
 
 	wg.Wait()
 
-	// Give queue time to process
-	time.Sleep(500 * time.Millisecond)
+	// Wait deterministically for queue to drain or settle before reading final stats.
+	testkit.Eventually(t, 2*time.Second, 5*time.Millisecond, func() bool {
+		s := queue.Stats()
+		return s.QueueDepth == 0 || s.Sent > 0 || s.Dropped > 0
+	})
 
 	stats := queue.Stats()
 	t.Logf("Stress test results:")

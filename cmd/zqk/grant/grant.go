@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -27,48 +28,34 @@ func NewGrantCmd() *cobra.Command {
 }
 
 func resolveProjectRoot(cmd *cobra.Command) (string, error) {
-	if ctx := cli.GetContext(cmd); ctx != nil && strings.TrimSpace(ctx.ProjectRoot) != emptyValue {
-		return strings.TrimSpace(ctx.ProjectRoot), nil
-	}
-	root := cli.ResolveProjectRoot(".")
-	if strings.TrimSpace(root) == emptyValue {
-		return emptyValue, errfmt.Errorf("project root not found; run inside a ZQK project")
-	}
-	return root, nil
+	return cli.ResolveContextProjectRoot(cmd)
 }
 
 func newIssueCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantIssueCommandBuilder()
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		pathsSlice, _ := cmd.Flags().GetStringSlice("paths")
-		toAccount, _ := cmd.Flags().GetString("to-account")
-		toSession, _ := cmd.Flags().GetString("to-session")
-		oneTime, _ := cmd.Flags().GetBool("one-time")
-		expiresInStr, _ := cmd.Flags().GetString("expires-in")
-		reason, _ := cmd.Flags().GetString("reason")
-		requiresSlice, _ := cmd.Flags().GetStringSlice("requires")
-		keyPath, _ := cmd.Flags().GetString("key")
-		jsonOut, _ := cmd.Flags().GetBool("json")
+	cmd.RunE = runIssueGrantCmd
+	return cmd
+}
 
-		var expiresIn time.Duration
-		if strings.TrimSpace(expiresInStr) != emptyValue {
-			d, err := time.ParseDuration(strings.TrimSpace(expiresInStr))
-			if err != nil || d <= 0 {
-				return errfmt.Errorf("invalid --expires-in duration %q", expiresInStr)
-			}
-			expiresIn = d
-		}
+func runIssueGrantCmd(cmd *cobra.Command, _ []string) error {
+	var flags clipkg.FlagBag
+	pathsSlice := flags.StringSlice(cmd, "paths")
+	toAccount := flags.String(cmd, "to-account")
+	toSession := flags.String(cmd, "to-session")
+	oneTime := flags.Bool(cmd, "one-time")
+	expiresInStr := flags.String(cmd, "expires-in")
+	reason := flags.String(cmd, "reason")
+	requiresSlice := flags.StringSlice(cmd, "requires")
+	keyPath := flags.String(cmd, "key")
+	jsonOut := flags.Bool(cmd, "json")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
-		proc, err := cli.NewProcessor(cmd)
+	return cli.WithExpiresInDuration(expiresInStr, func(expiresIn time.Duration) error {
+		proc, projectRoot, err := cli.ProcessorWithProjectRoot(cmd, resolveProjectRoot)
 		if err != nil {
-			return errfmt.Newf("initialize processor").Wrap(err)
-		}
-		projectRoot := proc.ProjectRoot()
-		if strings.TrimSpace(projectRoot) == emptyValue {
-			projectRoot, err = resolveProjectRoot(cmd)
-			if err != nil {
-				return err
-			}
+			return err
 		}
 
 		g, err := guard.IssueGrant(proc.OperationContext(), proc.Storage(), projectRoot, guard.IssueGrantRequest{
@@ -81,98 +68,105 @@ func newIssueCmd() *cobra.Command {
 			Requires:  requiresSlice,
 			KeyPath:   keyPath,
 		})
-		if err != nil {
-			return err
-		}
+		return writeGrantMutationOutput(cmd, g, err, jsonOut, func() {
+			printIssuedWriteGrant(cmd, g)
+		})
+	})
+}
 
-		if jsonOut {
-			return printJSON(cmd, g)
-		}
-		cmd.Printf("Write grant issued: %s\n", g.ID)
-		cmd.Printf("  Account:    %s\n", g.AccountID)
-		cmd.Printf("  Session:    %s\n", g.SessionID)
-		cmd.Printf("  Paths:      %s\n", strings.Join(g.Paths, ", "))
-		cmd.Printf("  One-Time:   %v\n", g.OneTime)
-		if g.ExpiresAt != emptyValue {
-			cmd.Printf("  Expires At: %s\n", g.ExpiresAt)
-		}
-		if len(g.Requires) > 0 {
-			cmd.Printf("  Requires:   %s\n", strings.Join(g.Requires, ", "))
-		}
-		cmd.Printf("  Issued By:  %s\n", g.IssuedBy)
-		return nil
+func printIssuedWriteGrant(cmd *cobra.Command, g *guard.WriteGrant) {
+	cmd.Printf("Write grant issued: %s\n", g.ID)
+	cmd.Printf("  Account:    %s\n", g.AccountID)
+	cmd.Printf("  Session:    %s\n", g.SessionID)
+	cmd.Printf("  Paths:      %s\n", strings.Join(g.Paths, ", "))
+	cmd.Printf("  One-Time:   %v\n", g.OneTime)
+	if g.ExpiresAt != emptyValue {
+		cmd.Printf("  Expires At: %s\n", g.ExpiresAt)
 	}
-	return cmd
+	if len(g.Requires) > 0 {
+		cmd.Printf("  Requires:   %s\n", strings.Join(g.Requires, ", "))
+	}
+	cmd.Printf("  Issued By:  %s\n", g.IssuedBy)
 }
 
 func newListCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantListCommandBuilder()
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		statusFilter, _ := cmd.Flags().GetString("status")
-		listCap, _ := cmd.Flags().GetBool("capability")
-		capFilter, _ := cmd.Flags().GetString("capability-filter")
-		jsonOut, _ := cmd.Flags().GetBool("json")
+	cmd.RunE = runListGrantCmd
+	return cmd
+}
 
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
-			return err
-		}
-		if listCap || strings.TrimSpace(capFilter) != emptyValue {
-			return runListCapabilityGrants(cmd, projectRoot, capFilter, statusFilter, jsonOut)
-		}
-		grants, err := guard.ListGrants(projectRoot)
-		if err != nil {
-			return err
-		}
+func runListGrantCmd(cmd *cobra.Command, _ []string) error {
+	var flags clipkg.FlagBag
+	statusFilter := flags.String(cmd, "status")
+	listCap := flags.Bool(cmd, "capability")
+	capFilter := flags.String(cmd, "capability-filter")
+	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
+	if err != nil {
+		return err
+	}
+	if listCap || strings.TrimSpace(capFilter) != emptyValue {
+		return runListCapabilityGrants(cmd, projectRoot, capFilter, statusFilter, jsonOut)
+	}
+	grants, err := guard.ListGrants(projectRoot)
+	if err != nil {
+		return err
+	}
 
-		filtered := make([]*guard.WriteGrant, 0, len(grants))
-		for _, g := range grants {
-			if statusFilter != emptyValue && !strings.EqualFold(g.Status, statusFilter) {
-				continue
-			}
-			filtered = append(filtered, g)
+	filtered := make([]*guard.WriteGrant, 0, len(grants))
+	for _, g := range grants {
+		if statusFilter != emptyValue && !strings.EqualFold(g.Status, statusFilter) {
+			continue
 		}
+		filtered = append(filtered, g)
+	}
 
-		if jsonOut {
-			return printJSON(cmd, filtered)
-		}
-		if len(filtered) == 0 {
-			cmd.Println("No write grants found.")
-			return nil
-		}
-		for _, g := range filtered {
-			cmd.Printf("%s  [%s]  account=%s session=%s paths=%s\n", g.ID, g.Status, g.AccountID, g.SessionID, strings.Join(g.Paths, ","))
-		}
+	if jsonOut {
+		return printJSON(cmd, filtered)
+	}
+	if len(filtered) == 0 {
+		cmd.Println("No write grants found.")
 		return nil
 	}
-	return cmd
+	for _, g := range filtered {
+		cmd.Printf("%s  [%s]  account=%s session=%s paths=%s\n", g.ID, g.Status, g.AccountID, g.SessionID, strings.Join(g.Paths, ","))
+	}
+	return nil
 }
 
 func newRevokeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantRevokeCommandBuilder()
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		reason, _ := cmd.Flags().GetString("reason")
-		jsonOut, _ := cmd.Flags().GetBool("json")
-
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
-			return err
-		}
-		actor := resolveGrantActor()
-		if strings.HasPrefix(strings.TrimSpace(args[0]), capabilityGrantIDPrefix) {
-			return runRevokeCapabilityGrant(cmd, projectRoot, args[0], actor, reason, jsonOut)
-		}
-		g, err := guard.RevokeGrant(projectRoot, args[0], actor, reason)
-		if err != nil {
-			return err
-		}
-		if jsonOut {
-			return printJSON(cmd, g)
-		}
-		cmd.Printf("Write grant revoked: %s (status=%s)\n", g.ID, g.Status)
-		return nil
-	}
+	cmd.RunE = runRevokeGrantCmd
 	return cmd
+}
+
+func runRevokeGrantCmd(cmd *cobra.Command, args []string) error {
+	reason, err := cmd.Flags().GetString("reason")
+	if err != nil {
+		return err
+	}
+	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRoot(cmd, resolveProjectRoot)
+	if err != nil {
+		return err
+	}
+	actor := resolveGrantActor()
+	if strings.HasPrefix(strings.TrimSpace(args[0]), capabilityGrantIDPrefix) {
+		return runRevokeCapabilityGrant(cmd, projectRoot, args[0], actor, reason, jsonOut)
+	}
+	g, err := guard.RevokeGrant(projectRoot, args[0], actor, reason)
+	return writeGrantMutationOutput(cmd, g, err, jsonOut, func() {
+		cmd.Printf("Write grant revoked: %s (status=%s)\n", g.ID, g.Status)
+	})
+}
+
+func writeGrantMutationOutput(cmd *cobra.Command, value any, opErr error, jsonOut bool, writeText func()) error {
+	if opErr != nil {
+		return opErr
+	}
+	if jsonOut {
+		return printJSON(cmd, value)
+	}
+	writeText()
+	return nil
 }
 
 func printJSON(cmd *cobra.Command, v any) error {
@@ -182,4 +176,12 @@ func printJSON(cmd *cobra.Command, v any) error {
 	}
 	cmd.Println(string(out))
 	return nil
+}
+
+func withGrantProjectRoot(cmd *cobra.Command, fn func(projectRoot string) error) error {
+	projectRoot, err := resolveProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	return fn(projectRoot)
 }

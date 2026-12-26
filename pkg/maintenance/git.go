@@ -135,24 +135,47 @@ func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Contex
 		}
 	}
 
+	// Phase 1: Evaluate all candidates before performing any mutations (atomic fail-closed).
+	candidates, err := s.evaluatePruneCandidates(ctx, opts, hasRemotes, logger, result)
+	if err != nil {
+		return nil, err
+	}
+
+	// Phase 2: Dry-run reporting or execution.
+	if opts.DryRun {
+		result.WouldDelete = candidates
+		for _, cand := range candidates {
+			logging.FluentEvent(logger).Info(fmt.Sprintf("[dry-run] Would delete branch %s (%s)", cand.Branch, cand.Reason)).Log()
+		}
+		logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning dry-run complete. Candidates: %d", len(candidates))).Log()
+		return result, nil
+	}
+
+	s.deletePruneCandidates(ctx, logger, result, candidates)
+	logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning complete. Deleted count: %d", len(result.Deleted))).Log()
+	return result, nil
+}
+
+func (s *GitMaintenanceService) evaluatePruneCandidates(
+	ctx context.Context,
+	opts PruneOptions,
+	hasRemotes bool,
+	logger *logging.EventLogger,
+	result *PruneResult,
+) ([]PruneCandidate, error) {
 	mergedCutoff := time.Now().Add(-opts.InactiveDuration)
 
-	// 2. Collect local + origin branches, current branch, worktrees, and git-merged sets.
 	branches := s.collectBranches(ctx)
 	currentBranch := s.getCurrentBranch(ctx)
 	worktreeBranches := s.getWorktreeBranches(ctx)
 	gitMergedLocal, gitMergedOrigin := s.getGitMergedBranches(ctx, opts.TargetBranches)
 
-	// Phase 1: Evaluate all candidates before performing any mutations (atomic fail-closed).
 	var candidates []PruneCandidate
 	for _, entry := range branches {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !isSafeGitArg(entry.name) || s.isProtected(entry.name) {
-			continue
-		}
-		if entry.name == currentBranch {
+		if !isSafeGitArg(entry.name) || s.isProtected(entry.name) || entry.name == currentBranch {
 			continue
 		}
 		if wtPath, inWT := worktreeBranches[entry.name]; inWT {
@@ -170,45 +193,10 @@ func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Contex
 		}
 		commitTime := time.Unix(commitTimeUnix, 0)
 
-		shouldDelete := false
-		reason := ""
-
-		if hasRemotes {
-			state, err := s.lookupBranchPRState(ctx, entry.name)
-			if err != nil {
-				return nil, fmt.Errorf("cannot verify PR state for branch %q (failing closed): %w", entry.name, err)
-			}
-			switch state {
-			case prStateOpen:
-				logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has OPEN PR", entry.name)).Log()
-				continue
-			case prStateClosedUnmerged:
-				logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has CLOSED (unmerged) PR", entry.name)).Log()
-				continue
-			case prStateMerged:
-				if entry.hasLocal && entry.upstreamGone {
-					shouldDelete = true
-					reason = "merged PR with gone upstream"
-				} else if commitTime.Before(mergedCutoff) {
-					shouldDelete = true
-					reason = fmt.Sprintf("merged PR and inactive for >%s", opts.InactiveDuration)
-				}
-			case prStateNone:
-				localMerged := !entry.hasLocal || (gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches))
-				originMerged := !entry.hasOrigin || (gitMergedOrigin[entry.name] && !s.hasUniqueDiffsAgainst(ctx, "origin/"+entry.name, opts.TargetBranches))
-				if localMerged && originMerged && commitTime.Before(mergedCutoff) {
-					shouldDelete = true
-					reason = "strictly merged with no unique diffs"
-				}
-			}
-		} else {
-			// Offline local-only repo (no remotes configured): only prune strictly ancestor-merged local branches.
-			if entry.hasLocal && gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches) && commitTime.Before(mergedCutoff) {
-				shouldDelete = true
-				reason = "strictly merged with no unique diffs"
-			}
+		shouldDelete, reason, err := s.shouldPruneBranch(ctx, entry, opts, hasRemotes, mergedCutoff, commitTime, gitMergedLocal, gitMergedOrigin, logger)
+		if err != nil {
+			return nil, err
 		}
-
 		if shouldDelete {
 			candidates = append(candidates, PruneCandidate{
 				Branch:    entry.name,
@@ -218,17 +206,62 @@ func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Contex
 			})
 		}
 	}
+	return candidates, nil
+}
 
-	// Phase 2: Dry-run reporting or execution.
-	if opts.DryRun {
-		result.WouldDelete = candidates
-		for _, cand := range candidates {
-			logging.FluentEvent(logger).Info(fmt.Sprintf("[dry-run] Would delete branch %s (%s)", cand.Branch, cand.Reason)).Log()
+func (s *GitMaintenanceService) shouldPruneBranch(
+	ctx context.Context,
+	entry *branchEntry,
+	opts PruneOptions,
+	hasRemotes bool,
+	mergedCutoff time.Time,
+	commitTime time.Time,
+	gitMergedLocal map[string]bool,
+	gitMergedOrigin map[string]bool,
+	logger *logging.EventLogger,
+) (bool, string, error) {
+	if !hasRemotes {
+		// Offline local-only repo (no remotes configured): only prune strictly ancestor-merged local branches.
+		if entry.hasLocal && gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches) && commitTime.Before(mergedCutoff) {
+			return true, "strictly merged with no unique diffs", nil
 		}
-		logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning dry-run complete. Candidates: %d", len(candidates))).Log()
-		return result, nil
+		return false, "", nil
 	}
 
+	state, err := s.lookupBranchPRState(ctx, entry.name)
+	if err != nil {
+		return false, "", fmt.Errorf("cannot verify PR state for branch %q (failing closed): %w", entry.name, err)
+	}
+	switch state {
+	case prStateOpen:
+		logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has OPEN PR", entry.name)).Log()
+		return false, "", nil
+	case prStateClosedUnmerged:
+		logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has CLOSED (unmerged) PR", entry.name)).Log()
+		return false, "", nil
+	case prStateMerged:
+		if entry.hasLocal && entry.upstreamGone {
+			return true, "merged PR with gone upstream", nil
+		}
+		if commitTime.Before(mergedCutoff) {
+			return true, fmt.Sprintf("merged PR and inactive for >%s", opts.InactiveDuration), nil
+		}
+	case prStateNone:
+		localMerged := !entry.hasLocal || (gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches))
+		originMerged := !entry.hasOrigin || (gitMergedOrigin[entry.name] && !s.hasUniqueDiffsAgainst(ctx, "origin/"+entry.name, opts.TargetBranches))
+		if localMerged && originMerged && commitTime.Before(mergedCutoff) {
+			return true, "strictly merged with no unique diffs", nil
+		}
+	}
+	return false, "", nil
+}
+
+func (s *GitMaintenanceService) deletePruneCandidates(
+	ctx context.Context,
+	logger *logging.EventLogger,
+	result *PruneResult,
+	candidates []PruneCandidate,
+) {
 	for _, cand := range candidates {
 		logging.FluentEvent(logger).Info(fmt.Sprintf("Deleting branch %s (%s)", cand.Branch, cand.Reason)).Log()
 		deletedAny := false
@@ -245,7 +278,9 @@ func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Contex
 			// The Quarantine Protocol: Soft-delete local branches to refs/archive/
 			// before removing the branch ref.
 			archiveRef := "refs/archive/" + cand.Branch
-			_ = s.runGit(ctx, "update-ref", archiveRef, cand.Branch)
+			if err := s.runGit(ctx, "update-ref", archiveRef, cand.Branch); err != nil {
+				logging.FluentEvent(logger).Warn(fmt.Sprintf("Quarantine archive ref update failed for %s (%s): %v", cand.Branch, archiveRef, err)).Log()
+			}
 
 			if err := s.runGit(ctx, "branch", "-D", "--", cand.Branch); err != nil {
 				logging.FluentEvent(logger).Warn(fmt.Sprintf("Local delete failed for %s: %v", cand.Branch, err)).Log()
@@ -258,9 +293,6 @@ func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Contex
 			result.Deleted = append(result.Deleted, cand)
 		}
 	}
-
-	logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning complete. Deleted count: %d", len(result.Deleted))).Log()
-	return result, nil
 }
 
 func (s *GitMaintenanceService) fetchRemotes(ctx context.Context, logger *logging.EventLogger) ([]string, []string, error) {
@@ -437,9 +469,7 @@ func (s *GitMaintenanceService) lookupBranchPRState(ctx context.Context, branch 
 	}
 	cmd := execwrap.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state,headRefName", "--limit", "100")
 	cmd.Dir = s.dir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, stderr := execwrap.CaptureOutput(cmd)
 	if err := cmd.Run(); err != nil {
 		return prStateNone, fmt.Errorf("gh pr list --head %s failed: %w (%s)", branch, err, strings.TrimSpace(stderr.String()))
 	}
@@ -535,10 +565,13 @@ func (s *GitMaintenanceService) hasUniqueDiffsAgainst(ctx context.Context, branc
 		addTarget(t)
 	}
 	// Also check integration branches just in case
-	out, _ := s.runGitOutput(ctx, "branch", "--list", "integration/*")
-	for _, b := range strings.Split(out, "\n") {
-		b = strings.TrimSpace(strings.TrimPrefix(b, "* "))
-		addTarget(b)
+	if out, err := s.runGitOutput(ctx, "branch", "--list", "integration/*"); err != nil {
+		logging.LogSwallowedError(err)
+	} else {
+		for _, b := range strings.Split(out, "\n") {
+			b = strings.TrimSpace(strings.TrimPrefix(b, "* "))
+			addTarget(b)
+		}
 	}
 
 	for _, target := range targets {
@@ -580,7 +613,6 @@ func (s *GitMaintenanceService) getBranchCommitTime(ctx context.Context, branch 
 	return strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 }
 
-//nolint:unparam
 func (s *GitMaintenanceService) getMergedBranches(ctx context.Context, targetBranches []string, logger *logging.EventLogger, cutoff time.Time) map[string]bool {
 	merged := make(map[string]bool)
 
@@ -640,8 +672,12 @@ func (s *GitMaintenanceService) cleanupWorktree(ctx context.Context, branch stri
 			b := strings.TrimPrefix(line, "branch refs/heads/")
 			if b == branch && currentWT != "" && isSafeGitArg(currentWT) {
 				logging.FluentEvent(logger).Info(fmt.Sprintf("Removing worktree for branch %s: %s", branch, currentWT)).Log()
-				_ = s.runGit(ctx, "worktree", "remove", "-f", "--", currentWT)
-				_ = s.runGit(ctx, "worktree", "prune")
+				if err := s.runGit(ctx, "worktree", "remove", "-f", "--", currentWT); err != nil {
+					logging.FluentEvent(logger).Warn(fmt.Sprintf("Failed to remove worktree %s: %v", currentWT, err)).Log()
+				}
+				if err := s.runGit(ctx, "worktree", "prune"); err != nil {
+					logging.FluentEvent(logger).Warn(fmt.Sprintf("Failed to prune worktrees: %v", err)).Log()
+				}
 			}
 		}
 	}
@@ -661,7 +697,16 @@ func (s *GitMaintenanceService) CleanupWorktreeAndBranchForID(ctx context.Contex
 		return fmt.Errorf("cleanup id must not be empty")
 	}
 
-	// Resolve possible branch names
+	branchNames := resolveCleanupBranchPatterns(lowerID)
+
+	if err := s.cleanupWorktreesForID(ctx, lowerID, branchNames, logger); err != nil {
+		return err
+	}
+	s.cleanupLocalBranchesForID(ctx, lowerID, branchNames, logger)
+	return nil
+}
+
+func resolveCleanupBranchPatterns(lowerID string) []string {
 	var branchNames []string
 	if strings.HasPrefix(lowerID, "tsk-") || strings.HasPrefix(lowerID, "bli-") || strings.HasPrefix(lowerID, "hot-") {
 		prefix := strings.Split(lowerID, "-")[0]
@@ -669,105 +714,113 @@ func (s *GitMaintenanceService) CleanupWorktreeAndBranchForID(ctx context.Contex
 	} else {
 		branchNames = append(branchNames, fmt.Sprintf("task/tsk-%s", lowerID))
 	}
+	branchNames = append(branchNames, "subagent-"+lowerID, "agent/"+lowerID)
+	return branchNames
+}
 
-	// Also support subagent branch patterns and feature branch patterns containing the ID
-	branchNames = append(branchNames, "subagent-"+lowerID)
-	branchNames = append(branchNames, "agent/"+lowerID)
+func matchesCleanupBranch(candidate, lowerID string, patterns []string) bool {
+	for _, targetName := range patterns {
+		if candidate == targetName {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(candidate), lowerID)
+}
 
-	// 1. List worktrees
+func (s *GitMaintenanceService) cleanupWorktreesForID(
+	ctx context.Context,
+	lowerID string,
+	branchNames []string,
+	logger *logging.EventLogger,
+) error {
 	out, err := s.runGitOutput(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
 		return err
 	}
 
 	var currentWT string
-	var currentWTBranch string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(line) == "" {
 			currentWT = ""
-			currentWTBranch = ""
 			continue
 		}
 		if strings.HasPrefix(line, "worktree ") {
 			currentWT = strings.TrimPrefix(line, "worktree ")
 		} else if strings.HasPrefix(line, "branch refs/heads/") {
-			currentWTBranch = strings.TrimPrefix(line, "branch refs/heads/")
+			currentWTBranch := strings.TrimPrefix(line, "branch refs/heads/")
 			if s.isProtected(currentWTBranch) {
 				continue
 			}
-
-			// Check if this worktree matches any of our target branch names or contains the lowerID
-			matches := false
-			for _, b := range branchNames {
-				if currentWTBranch == b {
-					matches = true
-					break
-				}
-			}
-			if !matches && (strings.Contains(strings.ToLower(currentWTBranch), lowerID) || strings.Contains(strings.ToLower(currentWT), lowerID)) {
-				matches = true
-			}
-
+			matches := matchesCleanupBranch(currentWTBranch, lowerID, branchNames) || strings.Contains(strings.ToLower(currentWT), lowerID)
 			if matches && currentWT != "" && isSafeGitArg(currentWT) {
-				logging.FluentEvent(logger).Info(fmt.Sprintf("CleanupWorktreeAndBranchForID: Removing worktree %s for branch %s", currentWT, currentWTBranch)).Log()
-				if err := s.runGit(ctx, "worktree", "remove", "-f", "--", currentWT); err != nil {
-					logging.FluentEvent(logger).Warn(fmt.Sprintf("CleanupWorktreeAndBranchForID: failed to remove worktree %s: %v", currentWT, err)).Log()
-				}
-				// Also run git worktree prune to clean up administrative files immediately
-				_ = s.runGit(ctx, "worktree", "prune")
-
-				// Physical Worktree Directory cleanup (force unmount/delete) to prevent file descriptor leaks
-				worktreeAdminDir := filepath.Join(s.dir, ".git", "worktrees", filepath.Base(currentWT))
-				if err := paths.MustNotDestroyProjectRoot(s.dir, worktreeAdminDir); err != nil {
-					logging.FluentEvent(logger).Warn("Skipping worktree admin dir cleanup due to hazard check").Path(worktreeAdminDir).WithError(err).Log()
-				} else {
-					_ = fileutil.RemoveAll(worktreeAdminDir)
-				}
-
-				if err := paths.MustNotDestroyProjectRoot(s.dir, currentWT); err != nil {
-					logging.FluentEvent(logger).Warn("Skipping worktree cleanup due to hazard check").Path(currentWT).WithError(err).Log()
-				} else {
-					_ = fileutil.RemoveAll(currentWT)
-				}
+				s.removeMatchedWorktree(ctx, currentWT, currentWTBranch, logger)
 			}
 		}
 	}
-
-	// 2. Delete local branches matching our patterns or containing the ID
-	// Let's list local branches to see if any contain our ID
-	localBranchesOut, err := s.runGitOutput(ctx, "branch", "--format=%(refname:short)")
-	if err == nil {
-		for _, b := range strings.Split(localBranchesOut, "\n") {
-			b = strings.TrimSpace(b)
-			if b == "" {
-				continue
-			}
-			matches := false
-			for _, targetName := range branchNames {
-				if b == targetName {
-					matches = true
-					break
-				}
-			}
-			if !matches && strings.Contains(strings.ToLower(b), lowerID) {
-				matches = true
-			}
-			if matches {
-				if !s.isProtected(b) && isSafeGitArg(b) {
-					logging.FluentEvent(logger).Info(fmt.Sprintf("CleanupWorktreeAndBranchForID: Deleting local branch %s", b)).Log()
-					_ = s.runGit(ctx, "branch", "-D", "--", b)
-
-					// Force close/unmount file handles by removing the physical ref file safely under .git/refs/heads
-					headsRoot := filepath.Join(s.dir, ".git", "refs", "heads")
-					if refFile, err := safepath.JoinUnderRoot(headsRoot, b); err == nil {
-						_ = fileutil.Remove(refFile)
-					}
-				}
-			}
-		}
-	}
-
 	return nil
+}
+
+func (s *GitMaintenanceService) removeMatchedWorktree(
+	ctx context.Context,
+	currentWT string,
+	currentWTBranch string,
+	logger *logging.EventLogger,
+) {
+	logging.FluentEvent(logger).Info(fmt.Sprintf("CleanupWorktreeAndBranchForID: Removing worktree %s for branch %s", currentWT, currentWTBranch)).Log()
+	if err := s.runGit(ctx, "worktree", "remove", "-f", "--", currentWT); err != nil {
+		logging.FluentEvent(logger).Warn(fmt.Sprintf("CleanupWorktreeAndBranchForID: failed to remove worktree %s: %v", currentWT, err)).Log()
+	}
+	// Also run git worktree prune to clean up administrative files immediately
+	if err := s.runGit(ctx, "worktree", "prune"); err != nil {
+		logging.FluentEvent(logger).Warn(fmt.Sprintf("CleanupWorktreeAndBranchForID: failed to prune worktrees: %v", err)).Log()
+	}
+
+	// Physical Worktree Directory cleanup (force unmount/delete) to prevent file descriptor leaks
+	worktreeAdminDir := filepath.Join(s.dir, ".git", "worktrees", filepath.Base(currentWT))
+	if err := paths.MustNotDestroyProjectRoot(s.dir, worktreeAdminDir); err != nil {
+		logging.FluentEvent(logger).Warn("Skipping worktree admin dir cleanup due to hazard check").Path(worktreeAdminDir).WithError(err).Log()
+	} else if err := fileutil.RemoveAll(worktreeAdminDir); err != nil {
+		logging.FluentEvent(logger).Warn("Failed to remove worktree admin dir").Path(worktreeAdminDir).WithError(err).Log()
+	}
+
+	if err := paths.MustNotDestroyProjectRoot(s.dir, currentWT); err != nil {
+		logging.FluentEvent(logger).Warn("Skipping worktree cleanup due to hazard check").Path(currentWT).WithError(err).Log()
+	} else if err := fileutil.RemoveAll(currentWT); err != nil {
+		logging.FluentEvent(logger).Warn("Failed to remove worktree directory").Path(currentWT).WithError(err).Log()
+	}
+}
+
+func (s *GitMaintenanceService) cleanupLocalBranchesForID(
+	ctx context.Context,
+	lowerID string,
+	branchNames []string,
+	logger *logging.EventLogger,
+) {
+	localBranchesOut, err := s.runGitOutput(ctx, "branch", "--format=%(refname:short)")
+	if err != nil {
+		return
+	}
+	for _, b := range strings.Split(localBranchesOut, "\n") {
+		b = strings.TrimSpace(b)
+		if b == "" || !matchesCleanupBranch(b, lowerID, branchNames) {
+			continue
+		}
+		if s.isProtected(b) || !isSafeGitArg(b) {
+			continue
+		}
+		logging.FluentEvent(logger).Info(fmt.Sprintf("CleanupWorktreeAndBranchForID: Deleting local branch %s", b)).Log()
+		if err := s.runGit(ctx, "branch", "-D", "--", b); err != nil {
+			logging.FluentEvent(logger).Warn(fmt.Sprintf("CleanupWorktreeAndBranchForID: failed to delete local branch %s: %v", b, err)).Log()
+		}
+
+		// Force close/unmount file handles by removing the physical ref file safely under .git/refs/heads
+		headsRoot := filepath.Join(s.dir, ".git", "refs", "heads")
+		if refFile, err := safepath.JoinUnderRoot(headsRoot, b); err == nil {
+			if rmErr := fileutil.Remove(refFile); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				logging.FluentEvent(logger).Warn("Failed to remove physical branch ref file").Path(refFile).WithError(rmErr).Log()
+			}
+		}
+	}
 }
 
 // PruneQuarantinedRefs lists all refs/archive/*, checks their last commit times,

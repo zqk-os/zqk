@@ -124,7 +124,7 @@ func TestConcurrentGenerate_BoundedConcurrency(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(5 * time.Millisecond) // Simulate work to let contention build
+		runtime.Gosched() // Yield to let worker contention build deterministically
 		current.Add(-1)
 		return nil
 	})

@@ -51,7 +51,10 @@ func TestDependencyGraphAnalyzer_GetTopologicalOrderConcurrentRace(t *testing.T)
 	goroutinelabels.NewGoroutine("shovelready_topo_reader", "read topological order").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
-			_, _ = g.GetTopologicalOrder()
+			order, err := g.GetTopologicalOrder()
+			if err == nil && len(order) == 0 {
+				t.Errorf("expected non-empty topological order when acyclic")
+			}
 		}
 	})
 	wg.Wait()

@@ -34,6 +34,11 @@ func NewDigitalAssetBuilder() *DigitalAssetBuilder {
 
 // addDigitalAssetFields adds the digital_asset fields
 func (b *DigitalAssetBuilder) addDigitalAssetFields() {
+	b.addDigitalAssetFieldsPart1()
+	b.addDigitalAssetFieldsPart2()
+}
+
+func (b *DigitalAssetBuilder) addDigitalAssetFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("lineage", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("media manager.").
@@ -88,6 +93,9 @@ func (b *DigitalAssetBuilder) addDigitalAssetFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("DAS-001"))
+}
+
+func (b *DigitalAssetBuilder) addDigitalAssetFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("quality_metrics", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("qa.").

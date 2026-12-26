@@ -11,6 +11,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 	opts := DefaultOptions[int]()
 	opts.MaxBatchSize = 2
@@ -24,7 +27,7 @@ func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 	defer func() { _ = ba.Close() }()
 
 	// Nil ctx must not panic on ctx.Done().
-	require.NoError(t, ba.Add(nil, 1))
+	require.NoError(t, ba.Add(nilContext, 1))
 	require.NoError(t, ba.Flush())
 
 	// Shift overflow guard for huge attempt counts.
@@ -34,17 +37,21 @@ func TestBatchAggregator_NilContextAddAndBackoffOverflow(t *testing.T) {
 
 func TestWorkerPool_ConcurrentDispatchAndStopNoPanic(t *testing.T) {
 	wp := NewWorkerPool[int](2, func(b *Batch[int]) {})
+	dispatched := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	goroutinelabels.NewGoroutine("batchaf_test", "dispatcher").StartSimple(func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
 			wp.Dispatch(&Batch[int]{ID: "b"})
+			if i == 10 {
+				close(dispatched)
+			}
 		}
 	})
 	goroutinelabels.NewGoroutine("batchaf_test", "stopper").StartSimple(func() {
 		defer wg.Done()
-		time.Sleep(time.Millisecond)
+		<-dispatched
 		wp.Stop()
 	})
 	wg.Wait()

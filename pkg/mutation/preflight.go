@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -195,6 +196,21 @@ func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation)
 		Violations:  make([]SchemaViolation, 0),
 	}
 
+	v.validateEnvelope(mut, receipt)
+	if mut.Fields != nil {
+		v.validateFields(ctx, mut, receipt)
+	}
+
+	// Fail-closed disposition logic
+	if len(receipt.Violations) > 0 {
+		receipt.Valid = false
+		receipt.Disposition = "rejected_failclosed"
+	}
+
+	return receipt, nil
+}
+
+func (v *DefaultPreflightValidator) validateEnvelope(mut *Mutation, receipt *PreflightDiagnosticReceipt) {
 	// 1. Validate Action
 	if mut.Action == "" {
 		receipt.Violations = append(receipt.Violations, SchemaViolation{
@@ -246,373 +262,428 @@ func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation)
 			Remediation:       "Use a valid safety class constant or leave unset for default",
 		})
 	}
+}
 
-	// 5. Validate Fields Map for Type Invariants and Constraints
-	if mut.Fields != nil {
-		// 5a. System-Managed Fields Check (forbidden unless BreakGlass authorized)
-		if !pkgctx.IsLifecycleBreakGlass(ctx) {
-			fieldNames := make([]string, 0, len(mut.Fields))
-			for fName := range mut.Fields {
-				fieldNames = append(fieldNames, fName)
-			}
-			slices.Sort(fieldNames)
-			for _, fName := range fieldNames {
-				fVal := mut.Fields[fName]
-				if fName == "id" || fName == "kind" {
-					continue
-				}
-				isSys := v.systemFields[fName]
-				if !isSys {
-					if reg := objects.GetGlobalSystemFieldsRegistry(); reg != nil {
-						if isRegSys, err := reg.IsSystemGeneratedField(fName); err == nil && isRegSys {
-							isSys = true
-						}
-					}
-				}
-				if isSys {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "system_managed_field",
-						Expected:          "field value must be computed by system runtime; manual modification forbidden without break-glass",
-						Actual:            fmt.Sprintf("%v", fVal),
-						Remediation:       fmt.Sprintf("Remove system-managed field %q from mutation payload or use --break-glass with justification", fName),
-					})
-				}
+func (v *DefaultPreflightValidator) validateFields(ctx context.Context, mut *Mutation, receipt *PreflightDiagnosticReceipt) {
+	v.validateSystemFields(ctx, mut.Fields, receipt)
+	v.validatePriorityTier(mut.Fields, receipt)
+	v.validateStatusAndTransition(ctx, mut, receipt)
+	v.validateSpecFieldRestrictions(mut, receipt)
+	v.validateTitleField(mut, receipt)
+	v.validateFieldSizesAndRefs(mut.Fields, receipt)
+}
+
+func (v *DefaultPreflightValidator) validateSystemFields(ctx context.Context, fields map[string]any, receipt *PreflightDiagnosticReceipt) {
+	if pkgctx.IsLifecycleBreakGlass(ctx) {
+		return
+	}
+	fieldNames := make([]string, 0, len(fields))
+	for fName := range fields {
+		fieldNames = append(fieldNames, fName)
+	}
+	slices.Sort(fieldNames)
+	for _, fName := range fieldNames {
+		fVal := fields[fName]
+		if fName == "id" || fName == "kind" {
+			continue
+		}
+		if !v.isSystemManagedField(fName) {
+			continue
+		}
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "system_managed_field",
+			Expected:          "field value must be computed by system runtime; manual modification forbidden without break-glass",
+			Actual:            fmt.Sprintf("%v", fVal),
+			Remediation:       fmt.Sprintf("Remove system-managed field %q from mutation payload or use --break-glass with justification", fName),
+		})
+	}
+}
+
+func (v *DefaultPreflightValidator) isSystemManagedField(fName string) bool {
+	if v.systemFields[fName] {
+		return true
+	}
+	if reg := objects.GetGlobalSystemFieldsRegistry(); reg != nil {
+		if isRegSys, err := reg.IsSystemGeneratedField(fName); err == nil && isRegSys {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *DefaultPreflightValidator) validatePriorityTier(fields map[string]any, receipt *PreflightDiagnosticReceipt) {
+	ptVal, hasPT := fields["priority_tier"]
+	if !hasPT {
+		return
+	}
+	ptStr, ok := ptVal.(string)
+	if !ok {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.priority_tier",
+			FailingConstraint: "type_mismatch",
+			Expected:          "string",
+			Actual:            fmt.Sprintf("%T", ptVal),
+			Remediation:       "Wrap priority_tier in quotes as a string",
+		})
+		return
+	}
+	if !v.validPriorityTiers[ptStr] {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.priority_tier",
+			FailingConstraint: "enum_membership",
+			Expected:          "one of: [P0, P1, P2, P3, P4, P5]",
+			Actual:            ptStr,
+			Remediation:       "Set priority_tier to a valid canonical tier (P0 through P5)",
+		})
+	}
+}
+
+func (v *DefaultPreflightValidator) isStatusValidForKind(targetKind, statusStr string) bool {
+	if v.lifecycleLoader != nil && targetKind != "" {
+		if sv, err := v.lifecycleLoader.IsValidStatus(targetKind, statusStr); err == nil {
+			return sv
+		}
+	}
+	return v.validStatuses[statusStr]
+}
+
+func (v *DefaultPreflightValidator) validateStatusAndTransition(ctx context.Context, mut *Mutation, receipt *PreflightDiagnosticReceipt) {
+	statusVal, hasStatus := mut.Fields["status"]
+	if !hasStatus {
+		return
+	}
+	statusStr, ok := statusVal.(string)
+	if !ok {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.status",
+			FailingConstraint: "type_mismatch",
+			Expected:          "string",
+			Actual:            fmt.Sprintf("%T", statusVal),
+			Remediation:       "Status must be a string",
+		})
+		return
+	}
+	if !v.isStatusValidForKind(mut.TargetKind, statusStr) {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.status",
+			FailingConstraint: "enum_membership",
+			Expected:          fmt.Sprintf("valid lifecycle status for %s", mut.TargetKind),
+			Actual:            statusStr,
+			Remediation:       fmt.Sprintf("Use an authorized lifecycle status string for %s", mut.TargetKind),
+		})
+		return
+	}
+	if pkgctx.IsLifecycleBreakGlass(ctx) {
+		return
+	}
+	v.validateStatusLifecycleTransition(ctx, mut, statusStr, receipt)
+}
+
+func (v *DefaultPreflightValidator) validateStatusLifecycleTransition(ctx context.Context, mut *Mutation, statusStr string, receipt *PreflightDiagnosticReceipt) {
+	if mut.Action == ActionUpdateNode && mut.TargetID != "" {
+		var oldStatus string
+		if v.statusResolver != nil {
+			if s, found := v.statusResolver(ctx, mut.TargetID); found {
+				oldStatus = s
 			}
 		}
-
-		// Priority Tier Enum Check
-		if ptVal, hasPT := mut.Fields["priority_tier"]; hasPT {
-			if ptStr, ok := ptVal.(string); ok {
-				if !v.validPriorityTiers[ptStr] {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields.priority_tier",
-						FailingConstraint: "enum_membership",
-						Expected:          "one of: [P0, P1, P2, P3, P4, P5]",
-						Actual:            ptStr,
-						Remediation:       "Set priority_tier to a valid canonical tier (P0 through P5)",
-					})
-				}
-			} else {
-				receipt.Violations = append(receipt.Violations, SchemaViolation{
-					FieldPath:         "fields.priority_tier",
-					FailingConstraint: "type_mismatch",
-					Expected:          "string",
-					Actual:            fmt.Sprintf("%T", ptVal),
-					Remediation:       "Wrap priority_tier in quotes as a string",
-				})
-			}
+		if oldStatus == "" || oldStatus == statusStr || v.lifecycleLoader == nil {
+			return
 		}
-
-		// Status Enum and Lifecycle Transition Check
-		if statusVal, hasStatus := mut.Fields["status"]; hasStatus {
-			if statusStr, ok := statusVal.(string); ok {
-				var statusValid bool
-				if v.lifecycleLoader != nil && mut.TargetKind != "" {
-					if sv, err := v.lifecycleLoader.IsValidStatus(mut.TargetKind, statusStr); err == nil {
-						statusValid = sv
-					} else {
-						statusValid = v.validStatuses[statusStr]
-					}
-				} else {
-					statusValid = v.validStatuses[statusStr]
-				}
-
-				if !statusValid {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields.status",
-						FailingConstraint: "enum_membership",
-						Expected:          fmt.Sprintf("valid lifecycle status for %s", mut.TargetKind),
-						Actual:            statusStr,
-						Remediation:       fmt.Sprintf("Use an authorized lifecycle status string for %s", mut.TargetKind),
-					})
-				} else if !pkgctx.IsLifecycleBreakGlass(ctx) {
-					// Validate status transitions on update
-					if mut.Action == ActionUpdateNode && mut.TargetID != "" {
-						var oldStatus string
-						if v.statusResolver != nil {
-							if s, found := v.statusResolver(ctx, mut.TargetID); found {
-								oldStatus = s
-							}
-						}
-						if oldStatus != "" && oldStatus != statusStr && v.lifecycleLoader != nil {
-							validTrans, transErr := v.lifecycleLoader.IsValidTransition(mut.TargetKind, oldStatus, statusStr)
-							if transErr != nil || !validTrans {
-								var allowedTargets []string
-								if v.lifecycleLoader != nil {
-									allowedTargets, _ = v.lifecycleLoader.GetAllowedTransitions(mut.TargetKind, oldStatus)
-								}
-								allowedDesc := "none"
-								if len(allowedTargets) > 0 {
-									allowedDesc = strings.Join(allowedTargets, ", ")
-								}
-								receipt.Violations = append(receipt.Violations, SchemaViolation{
-									FieldPath:         "fields.status",
-									FailingConstraint: "invalid_lifecycle_transition",
-									Expected:          fmt.Sprintf("valid lifecycle transition from %q (allowed targets: [%s])", oldStatus, allowedDesc),
-									Actual:            statusStr,
-									Remediation:       fmt.Sprintf("Status cannot transition directly from %q to %q for %s without break-glass authorization; allowed targets from %q are: [%s]", oldStatus, statusStr, mut.TargetKind, oldStatus, allowedDesc),
-								})
-							}
-						}
-					} else if mut.Action == ActionCreateNode && v.lifecycleLoader != nil {
-						if isTerm, err := v.lifecycleLoader.IsTerminalStatusForKind(mut.TargetKind, statusStr); err == nil && isTerm {
-							receipt.Violations = append(receipt.Violations, SchemaViolation{
-								FieldPath:         "fields.status",
-								FailingConstraint: "invalid_lifecycle_transition",
-								Expected:          "non-terminal status upon object creation",
-								Actual:            statusStr,
-								Remediation:       "Newly created objects cannot start in a terminal status without break-glass authorization",
-							})
-						}
-					}
-				}
-			} else {
-				receipt.Violations = append(receipt.Violations, SchemaViolation{
-					FieldPath:         "fields.status",
-					FailingConstraint: "type_mismatch",
-					Expected:          "string",
-					Actual:            fmt.Sprintf("%T", statusVal),
-					Remediation:       "Status must be a string",
-				})
-			}
+		validTrans, transErr := v.lifecycleLoader.IsValidTransition(mut.TargetKind, oldStatus, statusStr)
+		if transErr == nil && validTrans {
+			return
 		}
-
-		// Spec-driven validation for value-restricted enum, pattern, and range fields
-		if mut.TargetKind != "" {
-			var spec *objects.Spec
-			if v.specLoader != nil {
-				spec, _ = v.specLoader.LoadSpecWithInheritance(mut.TargetKind + ".yaml")
-			}
-			if spec == nil {
-				if globalLoader := objects.GetGlobalSpecLoader(); globalLoader != nil {
-					spec, _ = globalLoader.LoadSpecWithInheritance(mut.TargetKind + ".yaml")
-				}
-			}
-
-			for fName, fVal := range mut.Fields {
-				if fName == "status" || fName == "priority_tier" || fName == "title" {
-					continue
-				}
-				restr := objects.ExtractFieldRestrictions(spec, mut.TargetKind, fName)
-				if restr == nil {
-					continue
-				}
-				// 1. Enum membership check
-				if len(restr.EnumValues) > 0 {
-					valStr := fmt.Sprintf("%v", fVal)
-					matched := false
-					for _, allowed := range restr.EnumValues {
-						if valStr == allowed {
-							matched = true
-							break
-						}
-					}
-					if !matched {
-						receipt.Violations = append(receipt.Violations, SchemaViolation{
-							FieldPath:         "fields." + fName,
-							FailingConstraint: "enum_membership",
-							Expected:          fmt.Sprintf("one of: [%s]", strings.Join(restr.EnumValues, ", ")),
-							Actual:            valStr,
-							Remediation:       fmt.Sprintf("Set %s to one of the authorized spec enum values: %s", fName, strings.Join(restr.EnumValues, ", ")),
-						})
-					}
-				}
-				// 2. Pattern regex check
-				if restr.PatternRegexp != nil {
-					matchVal := func(v any) bool {
-						return restr.PatternRegexp.MatchString(fmt.Sprintf("%v", v))
-					}
-					var mismatched bool
-					var actualStr string
-					switch v := fVal.(type) {
-					case []any:
-						for _, item := range v {
-							if !matchVal(item) {
-								mismatched = true
-								actualStr = fmt.Sprintf("%v", item)
-								break
-							}
-						}
-					case []string:
-						for _, item := range v {
-							if !restr.PatternRegexp.MatchString(item) {
-								mismatched = true
-								actualStr = item
-								break
-							}
-						}
-					default:
-						actualStr = fmt.Sprintf("%v", fVal)
-						mismatched = !restr.PatternRegexp.MatchString(actualStr)
-					}
-					if mismatched {
-						receipt.Violations = append(receipt.Violations, SchemaViolation{
-							FieldPath:         "fields." + fName,
-							FailingConstraint: "pattern_mismatch",
-							Expected:          fmt.Sprintf("value matching pattern %s", restr.Pattern),
-							Actual:            actualStr,
-							Remediation:       fmt.Sprintf("Format %s to match pattern %s", fName, restr.Pattern),
-						})
-					}
-				}
-				// 3. Numeric range bounds check
-				if restr.HasMin || restr.HasMax {
-					if num, ok := objects.ParseNumericValue(fVal); ok {
-						if restr.HasMin && num < restr.Min {
-							receipt.Violations = append(receipt.Violations, SchemaViolation{
-								FieldPath:         "fields." + fName,
-								FailingConstraint: "range_violation",
-								Expected:          fmt.Sprintf("value >= %v", restr.Min),
-								Actual:            fmt.Sprintf("%v", num),
-								Remediation:       fmt.Sprintf("Ensure %s is at least %v", fName, restr.Min),
-							})
-						}
-						if restr.HasMax && num > restr.Max {
-							receipt.Violations = append(receipt.Violations, SchemaViolation{
-								FieldPath:         "fields." + fName,
-								FailingConstraint: "range_violation",
-								Expected:          fmt.Sprintf("value <= %v", restr.Max),
-								Actual:            fmt.Sprintf("%v", num),
-								Remediation:       fmt.Sprintf("Ensure %s is at most %v", fName, restr.Max),
-							})
-						}
-					}
-				}
-			}
+		allowedTargets, err := v.lifecycleLoader.GetAllowedTransitions(mut.TargetKind, oldStatus)
+		if err != nil {
+			logging.LogSwallowedError(err)
 		}
-
-		// Title Type and Mandatory Check for create_node
-		if titleVal, hasTitle := mut.Fields["title"]; hasTitle {
-			if _, ok := titleVal.(string); !ok {
-				receipt.Violations = append(receipt.Violations, SchemaViolation{
-					FieldPath:         "fields.title",
-					FailingConstraint: "type_mismatch",
-					Expected:          "string",
-					Actual:            fmt.Sprintf("%T", titleVal),
-					Remediation:       "Ensure title is a string type",
-				})
-			}
-		} else if mut.Action == ActionCreateNode && (mut.TargetKind == "backlog_item" || mut.TargetKind == "test_case" || mut.TargetKind == "goal") {
+		allowedDesc := "none"
+		if len(allowedTargets) > 0 {
+			allowedDesc = strings.Join(allowedTargets, ", ")
+		}
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.status",
+			FailingConstraint: "invalid_lifecycle_transition",
+			Expected:          fmt.Sprintf("valid lifecycle transition from %q (allowed targets: [%s])", oldStatus, allowedDesc),
+			Actual:            statusStr,
+			Remediation:       fmt.Sprintf("Status cannot transition directly from %q to %q for %s without break-glass authorization; allowed targets from %q are: [%s]", oldStatus, statusStr, mut.TargetKind, oldStatus, allowedDesc),
+		})
+		return
+	}
+	if mut.Action == ActionCreateNode && v.lifecycleLoader != nil {
+		if isTerm, err := v.lifecycleLoader.IsTerminalStatusForKind(mut.TargetKind, statusStr); err == nil && isTerm {
 			receipt.Violations = append(receipt.Violations, SchemaViolation{
-				FieldPath:         "fields.title",
-				FailingConstraint: "mandatory_field",
-				Expected:          "non-empty title string for node creation",
-				Actual:            "missing",
-				Remediation:       "Provide a descriptive title for the newly created entity",
+				FieldPath:         "fields.status",
+				FailingConstraint: "invalid_lifecycle_transition",
+				Expected:          "non-terminal status upon object creation",
+				Actual:            statusStr,
+				Remediation:       "Newly created objects cannot start in a terminal status without break-glass authorization",
 			})
 		}
+	}
+}
 
-		// Array & Scalar Reference Field Validation + Description/Size Parity (#1971)
-		for fName, fVal := range mut.Fields {
-			// Enforce string size cap in both dry-run and live runs.
-			if strVal, ok := fVal.(string); ok {
-				if len(strVal) > maxMutationStringFieldBytes {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "max_length",
-						Expected:          fmt.Sprintf("length <= %d bytes", maxMutationStringFieldBytes),
-						Actual:            fmt.Sprintf("%d bytes", len(strVal)),
-						Remediation:       fmt.Sprintf("Reduce size of %s below %d bytes", fName, maxMutationStringFieldBytes),
-					})
-				}
-				if fName == "description" && len(strings.TrimSpace(strVal)) < minMutationDescriptionLength {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields.description",
-						FailingConstraint: "min_length",
-						Expected:          fmt.Sprintf("description length >= %d characters", minMutationDescriptionLength),
-						Actual:            fmt.Sprintf("%d characters", len(strings.TrimSpace(strVal))),
-						Remediation:       "Provide a description with at least 10 characters",
-					})
-				}
-			}
-
-			// Validate all *_refs array reference fields (every element must be a valid ID string).
-			if strings.HasSuffix(fName, "_refs") {
-				if fVal == nil {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "type_mismatch",
-						Expected:          "array/slice of reference ID strings",
-						Actual:            "nil",
-						Remediation:       "Format reference fields as an array of valid string identifiers",
-					})
-					continue
-				}
-				valKind := reflect.TypeOf(fVal).Kind()
-				if valKind != reflect.Slice && valKind != reflect.Array {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "type_mismatch",
-						Expected:          "array/slice of reference ID strings",
-						Actual:            fmt.Sprintf("%T", fVal),
-						Remediation:       "Format reference fields as an array of valid string identifiers",
-					})
-					continue
-				}
-				rv := reflect.ValueOf(fVal)
-				for idx := 0; idx < rv.Len(); idx++ {
-					elem := rv.Index(idx).Interface()
-					elemStr, ok := elem.(string)
-					if !ok {
-						receipt.Violations = append(receipt.Violations, SchemaViolation{
-							FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
-							FailingConstraint: "reference_type_mismatch",
-							Expected:          "string object ID reference",
-							Actual:            fmt.Sprintf("%T (%v)", elem, elem),
-							Remediation:       fmt.Sprintf("Every element in %s must be a valid object ID string", fName),
-						})
-						continue
-					}
-					if !v.isSafeRefID(elemStr) {
-						receipt.Violations = append(receipt.Violations, SchemaViolation{
-							FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
-							FailingConstraint: "invalid_reference_id",
-							Expected:          "valid object ID matching PREFIX-XXXX without path separators",
-							Actual:            elemStr,
-							Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
-						})
-					}
-				}
-				continue
-			}
-
-			// Validate all *_ref scalar reference fields (must be a valid ID string when non-empty).
-			if strings.HasSuffix(fName, "_ref") && fName != "branch_ref" && fName != "schema_ref" {
-				if fVal == nil {
-					continue
-				}
-				refStr, ok := fVal.(string)
-				if !ok {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "reference_type_mismatch",
-						Expected:          "string object ID reference",
-						Actual:            fmt.Sprintf("%T (%v)", fVal, fVal),
-						Remediation:       fmt.Sprintf("%s must be a valid object ID string", fName),
-					})
-					continue
-				}
-				if refStr != "" && !v.isSafeRefID(refStr) {
-					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + fName,
-						FailingConstraint: "invalid_reference_id",
-						Expected:          "valid object ID matching PREFIX-XXXX without path separators",
-						Actual:            refStr,
-						Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
-					})
-				}
-			}
+func (v *DefaultPreflightValidator) loadSpecForKind(targetKind string) *objects.Spec {
+	if v.specLoader != nil {
+		spec, err := v.specLoader.LoadSpecWithInheritance(targetKind + ".yaml")
+		if err != nil {
+			logging.LogSwallowedError(err)
+		}
+		if spec != nil {
+			return spec
 		}
 	}
-
-	// 6. Fail-closed disposition logic
-	if len(receipt.Violations) > 0 {
-		receipt.Valid = false
-		receipt.Disposition = "rejected_failclosed"
+	if globalLoader := objects.GetGlobalSpecLoader(); globalLoader != nil {
+		spec, err := globalLoader.LoadSpecWithInheritance(targetKind + ".yaml")
+		if err != nil {
+			logging.LogSwallowedError(err)
+		}
+		return spec
 	}
+	return nil
+}
 
-	return receipt, nil
+func (v *DefaultPreflightValidator) validateSpecFieldRestrictions(mut *Mutation, receipt *PreflightDiagnosticReceipt) {
+	if mut.TargetKind == "" {
+		return
+	}
+	spec := v.loadSpecForKind(mut.TargetKind)
+	for fName, fVal := range mut.Fields {
+		if fName == "status" || fName == "priority_tier" || fName == "title" {
+			continue
+		}
+		restr := objects.ExtractFieldRestrictions(spec, mut.TargetKind, fName)
+		if restr == nil {
+			continue
+		}
+		validateRestrictedEnum(fName, fVal, restr, receipt)
+		validateRestrictedPattern(fName, fVal, restr, receipt)
+		validateRestrictedRange(fName, fVal, restr, receipt)
+	}
+}
+
+func validateRestrictedEnum(fName string, fVal any, restr *objects.FieldValueRestriction, receipt *PreflightDiagnosticReceipt) {
+	if len(restr.EnumValues) == 0 {
+		return
+	}
+	valStr := fmt.Sprintf("%v", fVal)
+	for _, allowed := range restr.EnumValues {
+		if valStr == allowed {
+			return
+		}
+	}
+	receipt.Violations = append(receipt.Violations, SchemaViolation{
+		FieldPath:         "fields." + fName,
+		FailingConstraint: "enum_membership",
+		Expected:          fmt.Sprintf("one of: [%s]", strings.Join(restr.EnumValues, ", ")),
+		Actual:            valStr,
+		Remediation:       fmt.Sprintf("Set %s to one of the authorized spec enum values: %s", fName, strings.Join(restr.EnumValues, ", ")),
+	})
+}
+
+func validateRestrictedPattern(fName string, fVal any, restr *objects.FieldValueRestriction, receipt *PreflightDiagnosticReceipt) {
+	if restr.PatternRegexp == nil {
+		return
+	}
+	matchVal := func(val any) bool {
+		return restr.PatternRegexp.MatchString(fmt.Sprintf("%v", val))
+	}
+	var mismatched bool
+	var actualStr string
+	switch typed := fVal.(type) {
+	case []any:
+		for _, item := range typed {
+			if !matchVal(item) {
+				mismatched = true
+				actualStr = fmt.Sprintf("%v", item)
+				break
+			}
+		}
+	case []string:
+		for _, item := range typed {
+			if !restr.PatternRegexp.MatchString(item) {
+				mismatched = true
+				actualStr = item
+				break
+			}
+		}
+	default:
+		actualStr = fmt.Sprintf("%v", fVal)
+		mismatched = !restr.PatternRegexp.MatchString(actualStr)
+	}
+	if mismatched {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "pattern_mismatch",
+			Expected:          fmt.Sprintf("value matching pattern %s", restr.Pattern),
+			Actual:            actualStr,
+			Remediation:       fmt.Sprintf("Format %s to match pattern %s", fName, restr.Pattern),
+		})
+	}
+}
+
+func validateRestrictedRange(fName string, fVal any, restr *objects.FieldValueRestriction, receipt *PreflightDiagnosticReceipt) {
+	if !restr.HasMin && !restr.HasMax {
+		return
+	}
+	num, ok := objects.ParseNumericValue(fVal)
+	if !ok {
+		return
+	}
+	if restr.HasMin && num < restr.Min {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "range_violation",
+			Expected:          fmt.Sprintf("value >= %v", restr.Min),
+			Actual:            fmt.Sprintf("%v", num),
+			Remediation:       fmt.Sprintf("Ensure %s is at least %v", fName, restr.Min),
+		})
+	}
+	if restr.HasMax && num > restr.Max {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "range_violation",
+			Expected:          fmt.Sprintf("value <= %v", restr.Max),
+			Actual:            fmt.Sprintf("%v", num),
+			Remediation:       fmt.Sprintf("Ensure %s is at most %v", fName, restr.Max),
+		})
+	}
+}
+
+func (v *DefaultPreflightValidator) validateTitleField(mut *Mutation, receipt *PreflightDiagnosticReceipt) {
+	if titleVal, hasTitle := mut.Fields["title"]; hasTitle {
+		if _, ok := titleVal.(string); !ok {
+			receipt.Violations = append(receipt.Violations, SchemaViolation{
+				FieldPath:         "fields.title",
+				FailingConstraint: "type_mismatch",
+				Expected:          "string",
+				Actual:            fmt.Sprintf("%T", titleVal),
+				Remediation:       "Ensure title is a string type",
+			})
+		}
+		return
+	}
+	if mut.Action == ActionCreateNode && (mut.TargetKind == "backlog_item" || mut.TargetKind == "test_case" || mut.TargetKind == "goal") {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.title",
+			FailingConstraint: "mandatory_field",
+			Expected:          "non-empty title string for node creation",
+			Actual:            "missing",
+			Remediation:       "Provide a descriptive title for the newly created entity",
+		})
+	}
+}
+
+func (v *DefaultPreflightValidator) validateFieldSizesAndRefs(fields map[string]any, receipt *PreflightDiagnosticReceipt) {
+	for fName, fVal := range fields {
+		if strVal, ok := fVal.(string); ok {
+			validateStringFieldBounds(fName, strVal, receipt)
+		}
+		if strings.HasSuffix(fName, "_refs") {
+			v.validateArrayRefField(fName, fVal, receipt)
+			continue
+		}
+		if strings.HasSuffix(fName, "_ref") && fName != "branch_ref" && fName != "schema_ref" {
+			v.validateScalarRefField(fName, fVal, receipt)
+		}
+	}
+}
+
+func validateStringFieldBounds(fName, strVal string, receipt *PreflightDiagnosticReceipt) {
+	if len(strVal) > maxMutationStringFieldBytes {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "max_length",
+			Expected:          fmt.Sprintf("length <= %d bytes", maxMutationStringFieldBytes),
+			Actual:            fmt.Sprintf("%d bytes", len(strVal)),
+			Remediation:       fmt.Sprintf("Reduce size of %s below %d bytes", fName, maxMutationStringFieldBytes),
+		})
+	}
+	if fName == "description" && len(strings.TrimSpace(strVal)) < minMutationDescriptionLength {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields.description",
+			FailingConstraint: "min_length",
+			Expected:          fmt.Sprintf("description length >= %d characters", minMutationDescriptionLength),
+			Actual:            fmt.Sprintf("%d characters", len(strings.TrimSpace(strVal))),
+			Remediation:       "Provide a description with at least 10 characters",
+		})
+	}
+}
+
+func (v *DefaultPreflightValidator) validateArrayRefField(fName string, fVal any, receipt *PreflightDiagnosticReceipt) {
+	if fVal == nil {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "type_mismatch",
+			Expected:          "array/slice of reference ID strings",
+			Actual:            "nil",
+			Remediation:       "Format reference fields as an array of valid string identifiers",
+		})
+		return
+	}
+	valKind := reflect.TypeOf(fVal).Kind()
+	if valKind != reflect.Slice && valKind != reflect.Array {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "type_mismatch",
+			Expected:          "array/slice of reference ID strings",
+			Actual:            fmt.Sprintf("%T", fVal),
+			Remediation:       "Format reference fields as an array of valid string identifiers",
+		})
+		return
+	}
+	rv := reflect.ValueOf(fVal)
+	for idx := 0; idx < rv.Len(); idx++ {
+		elem := rv.Index(idx).Interface()
+		elemStr, ok := elem.(string)
+		if !ok {
+			receipt.Violations = append(receipt.Violations, SchemaViolation{
+				FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
+				FailingConstraint: "reference_type_mismatch",
+				Expected:          "string object ID reference",
+				Actual:            fmt.Sprintf("%T (%v)", elem, elem),
+				Remediation:       fmt.Sprintf("Every element in %s must be a valid object ID string", fName),
+			})
+			continue
+		}
+		if !v.isSafeRefID(elemStr) {
+			receipt.Violations = append(receipt.Violations, SchemaViolation{
+				FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
+				FailingConstraint: "invalid_reference_id",
+				Expected:          "valid object ID matching PREFIX-XXXX without path separators",
+				Actual:            elemStr,
+				Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
+			})
+		}
+	}
+}
+
+func (v *DefaultPreflightValidator) validateScalarRefField(fName string, fVal any, receipt *PreflightDiagnosticReceipt) {
+	if fVal == nil {
+		return
+	}
+	refStr, ok := fVal.(string)
+	if !ok {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "reference_type_mismatch",
+			Expected:          "string object ID reference",
+			Actual:            fmt.Sprintf("%T (%v)", fVal, fVal),
+			Remediation:       fmt.Sprintf("%s must be a valid object ID string", fName),
+		})
+		return
+	}
+	if refStr != "" && !v.isSafeRefID(refStr) {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "fields." + fName,
+			FailingConstraint: "invalid_reference_id",
+			Expected:          "valid object ID matching PREFIX-XXXX without path separators",
+			Actual:            refStr,
+			Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
+		})
+	}
 }
 
 // ValidateBatch evaluates a batch of mutations in-memory, aggregating results.

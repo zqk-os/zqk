@@ -8,9 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"bytes"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -112,14 +110,8 @@ func DefaultTestEnvironmentOptions() *TestEnvironmentOptions {
 //	}
 //
 // Factory must be non-nil (e.g. [github.com/zqk-os/zqk/pkg/storage.NewTestingFactory]); it implements [storagetesting.IsolationFactory].
-func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions, factory StorageFactory) *TestEnvironment {
-	if options == nil {
-		options = DefaultTestEnvironmentOptions()
-	}
-
-	// Create temporary directory
-	testRoot := t.TempDir()
-
+func applyIsolatedTestEnv(t *testing.T, testRoot string) {
+	t.Helper()
 	// Set test environment variable (POL-CODE-006: Test Data Isolation)
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
@@ -129,20 +121,19 @@ func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions,
 	t.Setenv(zqkenv.GraphEnabled().Name(), "false")
 	t.Setenv(zqkenv.AdminGraphEnabled().Name(), "false")
 
-	// Configure test config
 	testCfg := GetTestConfig()
 	testCfg.TestProjectRoot = testRoot
 
-	// Setup basic directory structure (calls existing SetupTestEnvironment from config.go)
 	if _, err := SetupTestEnvironment(testRoot); err != nil {
 		t.Fatalf("Failed to setup test environment directories: %v", err)
 	}
+}
 
-	// Copy spec files if requested
+func provisionTestSpecs(t *testing.T, testRoot string, options *TestEnvironmentOptions) {
+	t.Helper()
 	if options.CopySpecs {
 		projectRoot := options.ProjectRoot
 		if projectRoot == emptyValue {
-			// Try to auto-detect project root
 			projectRoot = findProjectRoot()
 		}
 		if projectRoot != emptyValue {
@@ -152,7 +143,6 @@ func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions,
 		}
 	}
 
-	// Generate spec files if requested
 	if options.GenerateSpecs {
 		specsDir := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir)
 		if err := fileutil.MkdirAll(specsDir, paths.DirPerm755); err != nil {
@@ -163,34 +153,45 @@ func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions,
 			t.Logf("Warning: Failed to generate specs (tests may still work): %v", err)
 		}
 	}
+}
 
-	// Optional: global storage metrics recording (storage.TestingFactory implements hook)
-	if factory != nil {
-		if cfg, ok := factory.(TestStorageGlobalsConfigurator); ok {
-			cfg.ConfigureTestGlobals(t, &storagetesting.GlobalHookOptions{
-				NoopStorageMetrics: options.NoopStorageMetrics,
-			})
+func configureFactoryGlobalsAndBuffer(t *testing.T, options *TestEnvironmentOptions, factory StorageFactory) {
+	t.Helper()
+	if factory == nil {
+		return
+	}
+	if cfg, ok := factory.(TestStorageGlobalsConfigurator); ok {
+		cfg.ConfigureTestGlobals(t, &storagetesting.GlobalHookOptions{
+			NoopStorageMetrics: options.NoopStorageMetrics,
+		})
+	}
+	if !options.DisableAuditBuffer {
+		return
+	}
+	buffer := factory.GetAuditBuffer()
+	if buffer == nil {
+		return
+	}
+	if buf, ok := buffer.(interface {
+		SetEnabled(enabled bool)
+		Flush() error
+	}); ok {
+		buf.SetEnabled(false)
+		if err := buf.Flush(); err != nil {
+			t.Logf("Warning: Failed to flush buffer before test: %v", err)
 		}
 	}
+}
 
-	// Disable audit buffer if requested (tests need synchronous behavior)
-	if options.DisableAuditBuffer && factory != nil {
-		buffer := factory.GetAuditBuffer()
-		if buffer != nil {
-			// Type assert to use buffer methods
-			// We can't import the type, so we use a type switch or interface
-			if buf, ok := buffer.(interface {
-				SetEnabled(enabled bool)
-				Flush() error
-			}); ok {
-				buf.SetEnabled(false)
-				// Flush any existing buffered events
-				if err := buf.Flush(); err != nil {
-					t.Logf("Warning: Failed to flush buffer before test: %v", err)
-				}
-			}
-		}
+func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions, factory StorageFactory) *TestEnvironment {
+	if options == nil {
+		options = DefaultTestEnvironmentOptions()
 	}
+
+	testRoot := t.TempDir()
+	applyIsolatedTestEnv(t, testRoot)
+	provisionTestSpecs(t, testRoot, options)
+	configureFactoryGlobalsAndBuffer(t, options, factory)
 
 	// Create storage provider using factory (unless skipped for e.g. init-time tests)
 	var storageProvider any
@@ -205,15 +206,11 @@ func SetupCompleteTestEnvironment(t *testing.T, options *TestEnvironmentOptions,
 		}
 	}
 
-	// Create spec and lifecycle loaders
-	// Use testRoot so they can find specs in test environment
+	// Create spec and lifecycle loaders using testRoot so they can find specs in test environment
 	specLoader := objects.NewSpecLoader(testRoot)
 	lifecycleLoader := objects.NewLifecycleLoader(testRoot)
-
-	// Create security context
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	// Cleanup: prefer full test cleanup (storage + local queue) when available, else storage Shutdown only.
 	cleanup := func() {
 		if storageProvider == nil {
 			return
@@ -373,46 +370,22 @@ func MustBootstrapScenarioRootForCLI(t *testing.T, scenarioRoot string) {
 // Use for read-only fixture copy or `go build` without walking from os.Getwd.
 func ModuleRootFromGoEnv(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "env", "GOMOD").Output()
-	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
-	}
-	modPath := strings.TrimSpace(string(out))
-	if modPath == "" || modPath == "/dev/null" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
-	}
-	return filepath.Dir(modPath)
+	return storagetesting.ModuleRootFromGoEnv(t)
 }
 
 // findProjectRoot attempts to find the project root by walking up from current directory
 func findProjectRoot() string {
-	wd, err := fileutil.Getwd()
-	if err != nil {
-		return ""
-	}
-
-	dir := wd
-	for {
-		// Check for project root markers
+	return fileutil.WalkUpFromCwd(func(dir string) (string, bool) {
 		if _, err := fileutil.Stat(filepath.Join(dir, paths.ProcessInternalObjectSpecsDir)); err == nil {
-			return dir
+			return dir, true
 		}
 		if _, err := fileutil.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			// Check if this looks like our project
 			if _, err := fileutil.Stat(datacell.ProcessPrimaryDir(dir)); err == nil {
-				return dir
+				return dir, true
 			}
 		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			// Reached root
-			break
-		}
-		dir = parent
-	}
-
-	return ""
+		return "", false
+	})
 }
 
 // CaptureStdout runs fn with os.Stdout redirected to a pipe, then returns the captured output.
@@ -427,14 +400,23 @@ func CaptureStdout(t *testing.T, fn func()) string {
 	os.Stdout = w
 	t.Cleanup(func() { os.Stdout = old })
 	var buf bytes.Buffer
+	var readErr error
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine("testing", "capture stdout").StartSimple(func() {
-		_, _ = buf.ReadFrom(r)
+		_, readErr = buf.ReadFrom(r)
 		close(done)
 	})
 	fn()
-	_ = w.Close()
+	if closeErr := w.Close(); closeErr != nil {
+		t.Fatalf("Close stdout pipe writer: %v", closeErr)
+	}
 	<-done
+	if closeErr := r.Close(); closeErr != nil {
+		t.Fatalf("Close stdout pipe reader: %v", closeErr)
+	}
+	if readErr != nil {
+		t.Fatalf("ReadFrom stdout pipe: %v", readErr)
+	}
 	return buf.String()
 }
 

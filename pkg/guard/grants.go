@@ -138,48 +138,39 @@ func VerifyGrantSignature(g *WriteGrant, trustedPubKeys []string) error {
 	return errfmt.Errorf("grant %s signature does not verify against any trusted approver key", g.ID)
 }
 
-// IssueGrant authenticates the approver's external key, hashes each target path,
-// signs the grant, persists it atomically, and journals the issuance.
-func IssueGrant(ctx context.Context, store storage.ObjectStorageProvider, projectRoot string, req IssueGrantRequest) (*WriteGrant, error) {
+func validateIssueGrantRequest(projectRoot string, req IssueGrantRequest) (string, string, string, error) {
 	if strings.TrimSpace(projectRoot) == emptyValue {
-		return nil, errfmt.Errorf("project root is required")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("project root is required")
 	}
 	if len(req.Paths) == 0 {
-		return nil, errfmt.Errorf("at least one --paths entry is required")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("at least one --paths entry is required")
 	}
 	accountID := strings.TrimSpace(req.AccountID)
 	if accountID == emptyValue {
-		return nil, errfmt.Errorf("--to-account is required")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("--to-account is required")
 	}
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == emptyValue {
-		return nil, errfmt.Errorf("--to-session is required")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("--to-session is required")
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == emptyValue {
-		return nil, errfmt.Errorf("--reason is required")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("--reason is required")
 	}
 	if !req.OneTime && req.ExpiresIn <= 0 {
-		return nil, errfmt.Errorf("specify either --one-time or --expires-in <duration>")
+		return emptyValue, emptyValue, emptyValue, errfmt.Errorf("specify either --one-time or --expires-in <duration>")
 	}
+	return accountID, sessionID, reason, nil
+}
 
-	approver, err := AuthenticateApprover(ctx, store, projectRoot, req.KeyPath)
-	if err != nil {
-		return nil, err
-	}
-
-	now := req.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-
-	normPaths := make([]string, 0, len(req.Paths))
-	seen := make(map[string]struct{}, len(req.Paths))
-	baseHashes := make(map[string]string, len(req.Paths))
-	for _, raw := range req.Paths {
+func hashGrantTargetPaths(projectRoot string, rawPaths []string) ([]string, map[string]string, error) {
+	normPaths := make([]string, 0, len(rawPaths))
+	seen := make(map[string]struct{}, len(rawPaths))
+	baseHashes := make(map[string]string, len(rawPaths))
+	for _, raw := range rawPaths {
 		norm := NormalizeRelPath(raw)
 		if norm == emptyValue {
-			return nil, errfmt.Errorf("invalid grant path %q", raw)
+			return nil, nil, errfmt.Errorf("invalid grant path %q", raw)
 		}
 		if _, ok := seen[norm]; ok {
 			continue
@@ -190,15 +181,18 @@ func IssueGrant(ctx context.Context, store storage.ObjectStorageProvider, projec
 		absPath := filepath.Join(projectRoot, filepath.FromSlash(norm))
 		h, hashErr := FileSHA256(absPath)
 		if hashErr != nil {
-			return nil, errfmt.Newf("compute base hash for %s", norm).Wrap(hashErr)
+			return nil, nil, errfmt.Newf("compute base hash for %s", norm).Wrap(hashErr)
 		}
 		baseHashes[norm] = h
 	}
 	sort.Strings(normPaths)
+	return normPaths, baseHashes, nil
+}
 
-	requires := make([]string, 0, len(req.Requires))
-	reqSeen := make(map[string]struct{}, len(req.Requires))
-	for _, r := range req.Requires {
+func normalizeGrantRequires(raw []string) []string {
+	requires := make([]string, 0, len(raw))
+	reqSeen := make(map[string]struct{}, len(raw))
+	for _, r := range raw {
 		trimmed := strings.TrimSpace(r)
 		if trimmed == emptyValue {
 			continue
@@ -209,6 +203,28 @@ func IssueGrant(ctx context.Context, store storage.ObjectStorageProvider, projec
 		}
 	}
 	sort.Strings(requires)
+	return requires
+}
+
+// IssueGrant authenticates the approver's external key, hashes each target path,
+// signs the grant, persists it atomically, and journals the issuance.
+func IssueGrant(ctx context.Context, store storage.ObjectStorageProvider, projectRoot string, req IssueGrantRequest) (*WriteGrant, error) {
+	accountID, sessionID, reason, err := validateIssueGrantRequest(projectRoot, req)
+	if err != nil {
+		return nil, err
+	}
+
+	approver, err := AuthenticateApprover(ctx, store, projectRoot, req.KeyPath)
+	if err != nil {
+		return nil, err
+	}
+
+	now := guardTimeOrNow(req.Now)
+	normPaths, baseHashes, err := hashGrantTargetPaths(projectRoot, req.Paths)
+	if err != nil {
+		return nil, err
+	}
+	requires := normalizeGrantRequires(req.Requires)
 
 	grantID, err := generateGuardID("GRT")
 	if err != nil {
@@ -511,4 +527,11 @@ func FindRequiredTestsForPaths(projectRoot string, relPaths []string, accountID,
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func guardTimeOrNow(now time.Time) time.Time {
+	if now.IsZero() {
+		return time.Now().UTC()
+	}
+	return now
 }

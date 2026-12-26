@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
@@ -188,7 +189,9 @@ func checkSelfTestPolyglotSearch() (string, string) {
 		return SelfTestStatusFail, fmt.Sprintf("create temp fixture dir: %v", err)
 	}
 	defer func() {
-		_ = fileutil.RemoveAll(tmpDir)
+		if remErr := fileutil.RemoveAll(tmpDir); remErr != nil {
+			logging.LogSwallowedError(remErr)
+		}
 	}()
 
 	goFixture := fmt.Sprintf("package sample\n\nfunc %s() {}\n\nfunc %s() {\n\t%s()\n}\n",

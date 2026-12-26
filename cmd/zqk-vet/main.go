@@ -15,6 +15,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+var (
+	vetAbsPath               = filepath.Abs
+	vetEnableStudioPackTools = func() error { return zqkenv.EnableStudioPackTools().Set("1") }
+	vetExit                  = os.Exit
+)
+
 func runMain(args []string, stdout, stderr io.Writer) int {
 	var (
 		rootDir   string
@@ -29,7 +35,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 
 	fs.StringVar(&rootDir, "root", ".", "repository root directory")
 	fs.StringVar(&cfgFile, "config", "", "path to gates.yaml config file (default: <root>/config/gates.yaml)")
-	fs.StringVar(&suiteFlag, "suite", "all", "comma-separated list of suites to run: hygiene, tree, payload, config_sync, all")
+	fs.StringVar(&suiteFlag, "suite", "all", "comma-separated list of suites to run: hygiene, tree, payload, docs, config_sync, qa_ast, all")
 	fs.BoolVar(&jsonOut, "json", false, "output report as JSON")
 	fs.BoolVar(&failFast, "fail-fast", false, "stop execution on first suite failure")
 
@@ -40,7 +46,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	absRoot, err := filepath.Abs(rootDir)
+	absRoot, err := vetAbsPath(rootDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "zqk-vet: resolve root %s: %v\n", rootDir, err)
 		return 2
@@ -61,7 +67,10 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	}
 
 	runner := vet.NewRunner(absRoot, cfg)
-	_ = zqkenv.EnableStudioPackTools().Set("1")
+	if err := vetEnableStudioPackTools(); err != nil {
+		fmt.Fprintf(stderr, "zqk-vet: enable studio pack tools: %v\n", err)
+		return 2
+	}
 	runner.RootCommand = app.NewRootCommand()
 	report, err := runner.Run(vet.RunOptions{
 		Suites:   suites,
@@ -92,5 +101,5 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
+	vetExit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }

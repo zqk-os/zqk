@@ -34,6 +34,14 @@ func NewBrandBuilder() *BrandBuilder {
 
 // addBrandFields adds the brand fields
 func (b *BrandBuilder) addBrandFields() {
+	b.addBrandFieldsPart1()
+	b.addBrandFieldsPart2()
+	b.addBrandFieldsPart3()
+	b.addBrandFieldsPart4()
+	b.addBrandFieldsPart5()
+}
+
+func (b *BrandBuilder) addBrandFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("brand_name", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system administrator").
@@ -98,6 +106,9 @@ func (b *BrandBuilder) addBrandFields() {
 		WithPermissions("r--").
 		WithSemanticType("identifier").
 		WithProfileCode("BRD-002"))
+}
+
+func (b *BrandBuilder) addBrandFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("dna_fields", "array").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").
@@ -158,6 +169,9 @@ func (b *BrandBuilder) addBrandFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("BRD-006"))
+}
+
+func (b *BrandBuilder) addBrandFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("dna_version", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system").
@@ -217,6 +231,9 @@ func (b *BrandBuilder) addBrandFields() {
 		WithPermissions("rwx").
 		WithSemanticType("expression").
 		WithProfileCode("BRD-005"))
+}
+
+func (b *BrandBuilder) addBrandFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("overrides", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system architect").
@@ -281,6 +298,9 @@ func (b *BrandBuilder) addBrandFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("BRD-010"))
+}
+
+func (b *BrandBuilder) addBrandFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("scope", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system administrator").

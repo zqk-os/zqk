@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -31,16 +32,7 @@ type streamDeltaFieldsByKind map[string][]string // kind or "metric" -> field na
 func getStreamDeltaFieldsForKind(projectRoot, kind string) []string {
 	var base []string
 	if projectRoot != emptyValue {
-		cfg := loadStreamDeltaConfig(projectRoot)
-		if cfg != nil {
-			if kindFields := cfg[kind]; len(kindFields) > 0 {
-				base = kindFields
-			} else if kind == objects.KindChangeJournalEntry {
-				base = cfg[objects.KindChangeJournalEntry]
-			} else if isMetricKind(kind) {
-				base = cfg[objects.FieldKeyMetric]
-			}
-		}
+		base = resolveConfiguredStreamDeltaFields(loadStreamDeltaConfig(projectRoot), kind)
 	}
 	if len(base) == 0 {
 		switch kind {
@@ -64,13 +56,34 @@ func getStreamDeltaFieldsForKind(projectRoot, kind string) []string {
 	return base
 }
 
+func resolveConfiguredStreamDeltaFields(cfg streamDeltaFieldsByKind, kind string) []string {
+	if cfg == nil {
+		return nil
+	}
+	if kindFields := cfg[kind]; len(kindFields) > 0 {
+		return kindFields
+	}
+	switch {
+	case kind == objects.KindChangeJournalEntry:
+		return cfg[objects.KindChangeJournalEntry]
+	case isMetricKind(kind):
+		return cfg[objects.FieldKeyMetric]
+	default:
+		return nil
+	}
+}
+
 func getRuntimeDeltaFieldsFromSpec(projectRoot, kind string) []string {
 	internalBase := paths.ResolvePathFromCacheOrConstant(projectRoot, ConstStreamProcessInternal, paths.ProcessInternalDir)
 	specsDir := filepath.Join(internalBase, "object_specs")
 	specPath := paths.FindDomainFile(specsDir, kind+".yaml")
-	names, _ := specDeltaFields.Load(projectRoot+"\x00"+kind, stampmemo.Of(specPath), func() ([]string, error) {
+	names, err := specDeltaFields.Load(projectRoot+"\x00"+kind, stampmemo.Of(specPath), func() ([]string, error) {
 		return readRuntimeDeltaFieldsFromSpec(specsDir, kind), nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return names
 }
 
@@ -152,21 +165,27 @@ func isMetricKind(kind string) bool {
 
 func loadStreamDeltaConfig(projectRoot string) streamDeltaFieldsByKind {
 	cands := streamDeltaConfigCandidates(projectRoot)
-	cfg, _ := streamDeltaConfigs.Load(projectRoot, stampmemo.OfAll(cands...), func() (streamDeltaFieldsByKind, error) {
+	cfg, err := streamDeltaConfigs.Load(projectRoot, stampmemo.OfAll(cands...), func() (streamDeltaFieldsByKind, error) {
 		path := stampmemo.FirstExisting(cands)
 		if path == emptyValue {
 			return nil, nil
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil, nil
 		}
 		var raw map[string][]string
 		if err := yaml.Unmarshal(data, &raw); err != nil {
+			logging.LogSwallowedError(err)
 			return nil, nil
 		}
 		return raw, nil
 	})
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return cfg
 }
 

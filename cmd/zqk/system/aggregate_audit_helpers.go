@@ -9,7 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -50,7 +51,7 @@ func initializeAggregateAuditContext(cmd *cobra.Command) (*AggregateAuditContext
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	config := storage.DefaultOperationConfig()
 	// Default 30m so long runs (e.g. large backlogs) complete without requiring --timeout
@@ -91,13 +92,13 @@ func setupCPUProfilingForAggregate(cmd *cobra.Command) (func(), error) {
 	}
 
 	if err := pprof.StartCPUProfile(f); err != nil {
-		_ = f.Close()
+		logging.LogSwallowedError(f.Close())
 		return nil, errfmt.Newf("failed to start CPU profile").Wrap(err)
 	}
 
 	return func() {
 		pprof.StopCPUProfile()
-		_ = f.Close()
+		logging.LogSwallowedError(f.Close())
 	}, nil
 }
 
@@ -133,9 +134,13 @@ type aggregateAuditCleanupDecision struct {
 }
 
 func parseAggregateAuditCleanupDecisionFromFlags(cmd *cobra.Command) (aggregateAuditCleanupDecision, error) {
-	archive, _ := cmd.Flags().GetBool("archive")
-	shouldDelete, _ := cmd.Flags().GetBool("delete")
-	cleanupMetricID, _ := cmd.Flags().GetString("cleanup-metric")
+	var flags clipkg.FlagBag
+	archive := flags.Bool(cmd, "archive")
+	shouldDelete := flags.Bool(cmd, "delete")
+	cleanupMetricID := flags.String(cmd, "cleanup-metric")
+	if err := flags.Err(); err != nil {
+		return aggregateAuditCleanupDecision{}, err
+	}
 
 	if cleanupMetricID != emptyValue {
 		if !archive && !shouldDelete {
@@ -192,27 +197,6 @@ func outputAggregationResults(cmd *cobra.Command, result *storage.AuditAggregati
 		buf.WriteString("   Run from project root; use -v for debug (e.g. CAS fallback). If using graph storage, ensure audit events are in the graph.\n")
 	}
 	return cli.WriteOutput(cmd, buf.Bytes())
-}
-
-// handleCleanup handles cleanup operations (delete/archive)
-func handleCleanup(aggCtx *AggregateAuditContext, result *storage.AuditAggregationResult) error {
-	archive, _ := aggCtx.Cmd.Flags().GetBool("archive")
-	shouldDelete, _ := aggCtx.Cmd.Flags().GetBool("delete")
-	cleanupMetricID, _ := aggCtx.Cmd.Flags().GetString("cleanup-metric")
-
-	if cleanupMetricID != emptyValue {
-		return cleanupEventsFromMetric(aggCtx.Cmd, cleanupMetricID, archive, shouldDelete)
-	}
-
-	if shouldDelete {
-		return handleDeleteCleanup(aggCtx, result)
-	}
-
-	if archive {
-		return handleArchiveCleanup(aggCtx, result)
-	}
-
-	return outputNoCleanupMessage(aggCtx.Cmd)
 }
 
 // handleDeleteCleanup handles deletion cleanup

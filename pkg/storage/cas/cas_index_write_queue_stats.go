@@ -21,7 +21,7 @@ func (q *ListingIndexWriteQueue) GetQueueStats() map[string]any {
 		}
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueStatsCopyValN, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueStatsCopyValN, err), nil).Log()
 	}
 
 	stats := make(map[string]any)
@@ -34,7 +34,7 @@ func (q *ListingIndexWriteQueue) GetQueueStats() map[string]any {
 			queueLen = len(queue.queue)
 			return nil
 		}); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueStatsForKindStrValN, kind, err), nil).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueStatsForKindStrValN, kind, err), nil).Log()
 		}
 
 		workerRunning := queue.workerRunning.Load() == 1
@@ -61,7 +61,7 @@ func (q *ListingIndexWriteQueue) GetPendingCount() int64 {
 		}
 		return nil
 	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexTotalPendingCountValN, err), nil).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexTotalPendingCountValN, err), nil).Log()
 	}
 	return total
 }

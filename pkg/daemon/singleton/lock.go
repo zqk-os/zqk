@@ -20,6 +20,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
+var (
+	sameInodeFn         = fileutil.SameInode
+	writeLockMetadataFn = writeLockMetadata
+)
+
 // ErrDaemonAlreadyRunning indicates that a daemon instance is already active for this project root.
 type ErrDaemonAlreadyRunning struct {
 	DaemonName  string
@@ -164,9 +169,10 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 
 	// Acquired exclusive lock: write ownership metadata
 	currentPID := os.Getpid()
-	if err := writeLockMetadata(f, currentPID, cleanName, cleanRoot); err != nil {
+	if err := writeLockMetadataFn(f, currentPID, cleanName, cleanRoot); err != nil {
 		if closeErr := f.Close(); closeErr != nil {
 			// ignore close error during cleanup
+			logging.LogSwallowedError(closeErr)
 		}
 		return nil, err
 	}
@@ -216,7 +222,7 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 
 		flockErr := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB)
 		if flockErr == nil {
-			if fileutil.SameInode(lockPath, f) {
+			if sameInodeFn(lockPath, f) {
 				return f, nil
 			}
 			// Lock file was unlinked by a concurrent Release/reclaim before/as we locked it;
@@ -227,7 +233,7 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 		}
 
 		// If the inode was already unlinked by a releasing holder, retry on the fresh path.
-		if !fileutil.SameInode(lockPath, f) {
+		if !sameInodeFn(lockPath, f) {
 			closeLockFile(f)
 			runtime.Gosched()
 			continue
@@ -273,7 +279,7 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 		return nil, fmt.Errorf("failed to inspect foreign daemon lock file %s: %w", lockPath, err)
 	}
 	if flockErr := syscallutil.FileFlock(cur, syscallutil.LockEx|syscallutil.LockNB); flockErr == nil {
-		if fileutil.SameInode(lockPath, cur) {
+		if sameInodeFn(lockPath, cur) {
 			return cur, nil
 		}
 		unlockAndCloseLockFile(cur)
@@ -281,7 +287,7 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 	}
 
 	curMeta := parseLockMetadata(cur)
-	stillSame := fileutil.SameInode(lockPath, cur)
+	stillSame := sameInodeFn(lockPath, cur)
 	closeLockFile(cur)
 	if !stillSame {
 		return nil, nil
@@ -312,7 +318,7 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 			LockPath:    lockPath,
 		}
 	}
-	if !fileutil.SameInode(lockPath, f2) {
+	if !sameInodeFn(lockPath, f2) {
 		unlockAndCloseLockFile(f2)
 		return nil, nil
 	}
@@ -352,7 +358,7 @@ func (l *DaemonLock) Release() error {
 		return nil
 	}
 	var firstErr error
-	if fileutil.SameInode(l.LockPath, l.file) {
+	if sameInodeFn(l.LockPath, l.file) {
 		if remErr := fileutil.Remove(l.LockPath); remErr != nil && !fileutil.IsNotExist(remErr) {
 			firstErr = remErr
 		}
@@ -377,7 +383,8 @@ func RunGuarded(projectRoot string, daemonName string, fn func() error) error {
 	}
 	defer func() {
 		if relErr := lock.Release(); relErr != nil {
-			// lock release failure during deferred cleanup
+			// lock release failure
+			logging.LogSwallowedError(relErr)
 		}
 	}()
 	return fn()
@@ -392,7 +399,8 @@ func Guard(projectRoot string, daemonName string) (func(), error) {
 	}
 	return func() {
 		if relErr := lock.Release(); relErr != nil {
-			// lock release failure
+			// lock release failure during deferred cleanup
+			logging.LogSwallowedError(relErr)
 		}
 	}, nil
 }
@@ -409,6 +417,7 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 	const maxProbeRetries = 4
 	for range maxProbeRetries {
 		if _, err := fileutil.Stat(lockPath); err != nil {
+			logging.LogSwallowedError(err)
 			return false, 0, nil
 		}
 
@@ -416,13 +425,14 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 		if err != nil {
 			f, err = fileutil.OpenFile(lockPath, fileutil.O_RDONLY, 0)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return false, 0, nil
 			}
 		}
 
 		if err := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
 			// Advisory lock is held by a live process: verify it is still the live inode and belongs to this project root.
-			same := fileutil.SameInode(lockPath, f)
+			same := sameInodeFn(lockPath, f)
 			meta := parseLockMetadata(f)
 			closeLockFile(f)
 			if !same {

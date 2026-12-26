@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -82,254 +83,328 @@ func NewSeatWorkerCmd() *cobra.Command {
 	return cmd
 }
 
-func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
+type seatWorkerRunConfig struct {
+	root            string
+	agentID         string
+	personaRef      string
+	replyTo         string
+	pollSec         int
+	once            bool
+	executeNonComms bool
+	workerSessionID string
+	logger          logging.Logger
+	sp              storage.ObjectStorageProvider
+	secCtx          *pkgctx.SecurityContext
+}
+
+func validateSeatWorkerStartupRoot() error {
 	if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsAgentWorktreePath(envRoot) {
 		return errfmt.Errorf("seat-worker cannot run with ZQK_PROJECT_ROOT set to agent worktree %s without seated kernel configuration", envRoot)
 	}
 	resolvedRoot := paths.ResolveProjectRoot(".")
 	if resolvedRoot == "" {
-		if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsAgentWorktreePath(envRoot) {
-			return errfmt.Errorf("seat-worker cannot run with ZQK_PROJECT_ROOT set to agent worktree %s without seated kernel configuration", envRoot)
-		}
 		return errfmt.Errorf("project root not found")
 	}
 	if paths.IsAgentWorktreePath(resolvedRoot) {
 		return errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", resolvedRoot)
 	}
-	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		root := proc.ProjectRoot()
-		if root == "" {
-			return errfmt.Errorf("project root not found")
-		}
-		if paths.IsAgentWorktreePath(root) {
-			return errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", root)
-		}
-		var flags clipkg.FlagBag
-		agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))
-		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
-		replyTo := strings.TrimSpace(flags.String(cmd, "reply-to-agent-id"))
-		pollSec := flags.Int(cmd, "poll-seconds")
-		once := flags.Bool(cmd, "once")
-		executeNonComms := flags.Bool(cmd, "execute-non-comms")
-		if err := flags.Err(); err != nil {
-			return err
-		}
-		if agentID == "" {
-			return errfmt.Errorf("--agent-id is required")
-		}
-		if personaRef == "" {
-			personaRef = objects.ConstPersonaDefaultOperator
-		}
-		if pollSec <= 0 {
-			pollSec = 5
-		}
+	return nil
+}
 
-		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		sp := proc.GetStorageProvider()
-		secCtx := proc.SecurityContext()
-		if secCtx == nil {
-			secCtx = pkgctx.NewSystemSecurityContext()
-		}
-		accountID := strings.TrimSpace(secCtx.AccountID)
-		if accountID == "" {
-			accountID = pkgctx.SystemAccountID
+func parseSeatWorkerRunConfig(cmd *cobra.Command, proc *cli.Processor) (*seatWorkerRunConfig, string, error) {
+	root := proc.ProjectRoot()
+	if root == "" {
+		return nil, "", errfmt.Errorf("project root not found")
+	}
+	if paths.IsAgentWorktreePath(root) {
+		return nil, "", errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", root)
+	}
+	var flags clipkg.FlagBag
+	agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))
+	personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
+	replyTo := strings.TrimSpace(flags.String(cmd, "reply-to-agent-id"))
+	pollSec := flags.Int(cmd, "poll-seconds")
+	once := flags.Bool(cmd, "once")
+	executeNonComms := flags.Bool(cmd, "execute-non-comms")
+	if err := flags.Err(); err != nil {
+		return nil, "", err
+	}
+	if agentID == "" {
+		return nil, "", errfmt.Errorf("--agent-id is required")
+	}
+	if personaRef == "" {
+		personaRef = objects.ConstPersonaDefaultOperator
+	}
+	if pollSec <= 0 {
+		pollSec = 5
+	}
+
+	secCtx := proc.SecurityContext()
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	accountID := strings.TrimSpace(secCtx.AccountID)
+	if accountID == "" {
+		accountID = pkgctx.SystemAccountID
+	}
+
+	return &seatWorkerRunConfig{
+		root:            root,
+		agentID:         agentID,
+		personaRef:      personaRef,
+		replyTo:         replyTo,
+		pollSec:         pollSec,
+		once:            once,
+		executeNonComms: executeNonComms,
+		logger:          logging.GetLoggerFromProfile(proc.Context().Profile),
+		sp:              proc.Storage(),
+		secCtx:          secCtx,
+	}, accountID, nil
+}
+
+func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
+	if err := validateSeatWorkerStartupRoot(); err != nil {
+		return err
+	}
+	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) (runErr error) {
+		cfg, accountID, err := parseSeatWorkerRunConfig(cmd, proc)
+		if err != nil {
+			return err
 		}
 
 		// One fresh zqk_session per worker process.
 		llmCfg := llm.DefaultConfig(cmd.Context())
 		parentSessionID := zqksession.GetIDFromContext(cmd.Context())
-		workerSessionID := ""
 		sessionEnded := false
+		var sessionEndErr error
 		endWorkerSession := func(status string) {
-			if sessionEnded || workerSessionID == "" || sp == nil {
+			if sessionEnded || cfg.workerSessionID == "" || cfg.sp == nil {
 				return
 			}
 			sessionEnded = true
-			zqksession.End(cmd.Context(), root, workerSessionID, status, accountID, sp)
+			if endErr := endSeatWorkerSession(cmd.Context(), cfg.root, cfg.workerSessionID, status, accountID, cfg.sp); endErr != nil {
+				sessionEndErr = endErr
+				logging.Fluent(cfg.logger).Error("seat-worker session end failed", sessionEndErr).
+					String(objects.FieldKeySessionID, cfg.workerSessionID).
+					Log()
+			}
 		}
-		if sp != nil {
+		defer func() {
+			if sessionEndErr != nil {
+				runErr = errors.Join(runErr, sessionEndErr)
+			}
+		}()
+		if cfg.sp != nil {
 			sid, sessErr := zqksession.StartWorkerSession(cmd.Context(), zqksession.WorkerSessionInput{
-				ProjectRoot:     root,
+				ProjectRoot:     cfg.root,
 				AccountID:       accountID,
-				Title:           "seat-worker " + seatWorkerLane(personaRef, agentID),
+				Title:           "seat-worker " + seatWorkerLane(cfg.personaRef, cfg.agentID),
 				ParentSessionID: parentSessionID,
-				AgentID:         agentID,
-				PersonaRef:      personaRef,
+				AgentID:         cfg.agentID,
+				PersonaRef:      cfg.personaRef,
 				ExecutorType:    zqksession.ExecutorTypeAgentX,
 				Provider:        llmCfg.Provider,
 				ModelID:         llmCfg.ChatModel,
-			}, sp)
+			}, cfg.sp)
 			if sessErr != nil {
 				return errfmt.Errorf("start worker session: %w", sessErr)
 			}
-			workerSessionID = sid
+			cfg.workerSessionID = sid
 		}
 		defer endWorkerSession(zqksession.StatusCompleted)
 
-		logging.Fluent(logger).Info("seat-worker starting").
-			String("agent_id", agentID).
-			String("persona_ref", personaRef).
-			String(objects.FieldKeySessionID, workerSessionID).
+		logging.Fluent(cfg.logger).Info("seat-worker starting").
+			String("agent_id", cfg.agentID).
+			String("persona_ref", cfg.personaRef).
+			String(objects.FieldKeySessionID, cfg.workerSessionID).
 			String(objects.FieldKeyProvider, llmCfg.Provider).
 			String(objects.FieldKeyModelID, llmCfg.ChatModel).
-			Bool("once", once).
-			Bool("execute_non_comms", executeNonComms).
+			Bool("once", cfg.once).
+			Bool("execute_non_comms", cfg.executeNonComms).
 			Log()
 
 		// CAP seat hourglass: register liveness; clear on exit (miss → mesh wake).
-		if armErr := agentclaim.ArmSeatHeartbeat(root, agentID, agentclaim.DefaultSeatHeartbeatCadence); armErr != nil {
-			logging.Fluent(logger).Warn("seat-worker seat heartbeat arm failed").
+		if armErr := agentclaim.ArmSeatHeartbeat(cfg.root, cfg.agentID, agentclaim.DefaultSeatHeartbeatCadence); armErr != nil {
+			logging.Fluent(cfg.logger).Warn("seat-worker seat heartbeat arm failed").
 				WithError(errfmt.Newf("arm seat heartbeat").Wrap(armErr)).
 				Log()
 		}
 		defer func() {
-			_ = agentclaim.ClearSeatHeartbeat(root, agentID)
-		}()
-
-		runOnce := func(ctx context.Context) (map[string]any, error) {
-			_ = agentclaim.RenewSeatHeartbeat(root, agentID)
-			snap, err := agentfeed.LoadCorrespondence(root, agentfeed.Seat{
-				AgentID:    agentID,
-				PersonaRef: personaRef,
-			}, 100)
-			if err != nil {
-				return nil, errfmt.Errorf("load correspondence: %w", err)
-			}
-			inboxCount := len(snap.InboxUnacked)
-			if inboxCount == 0 {
-				dispatch := map[string]any{}
-				if executeNonComms && agentfeed.IsCoordinatorDutySeat(root, agentID, personaRef) {
-					if d, dErr := dispatchLeadPlanFromWhatsNext(ctx, logger, sp, root, agentID, personaRef); dErr != nil {
-						logging.Fluent(logger).Warn("seat-worker lead-plan dispatch failed").
-							WithError(errfmt.Newf("dispatch").Wrap(dErr)).
-							Log()
-					} else if d.EventID != "" || d.Skipped != "" || d.FillKind != "" {
-						dispatch["lead_plan_event_id"] = d.EventID
-						dispatch["lead_plan_skipped"] = d.Skipped
-						dispatch["fill_kind"] = d.FillKind
-						dispatch["fill_command"] = d.FillHint
-						dispatch["fill_submitted"] = d.FillSubmitted
-					}
-				}
-				alivePath, writeErr := agentfeed.WriteSeatWorkerAlive(root, agentID, workerSessionID, time.Time{})
-				if writeErr != nil {
-					return nil, writeErr
-				}
-				out := map[string]any{
-					seatWorkerOutputFieldStatus: seatWorkerOutputStatusOK,
-					objects.FieldKeyAgentID:     agentID,
-					objects.FieldKeySessionID:   workerSessionID,
-					"alive_path":                alivePath,
-					"inbox":                     0,
-				}
-				for k, v := range dispatch {
-					if s, ok := v.(string); ok && s != "" {
-						out[k] = v
-					}
-				}
-				return out, nil
-			}
-
-			priorityID, probeErr := resolveSeatWorkerPriority(ctx, inboxCount, func(ctx context.Context) (string, error) {
-				if sp == nil {
-					return "", nil
-				}
-				out, probeErr := whatsnext.Execute(ctx, sp, root, &whatsnext.QueryRequest{
-					SkipMeasure: true,
-					PersonaID:   personaRef,
-					AgentID:     agentID,
-				})
-				if probeErr != nil {
-					return "", probeErr
-				}
-				if out == nil || out.PriorityPlan == nil {
-					return "", nil
-				}
-				return out.PriorityPlan.ID, nil
-			})
-			if probeErr != nil {
-				logging.Fluent(logger).Warn("whats-next probe failed").
-					WithError(errfmt.Newf("whats-next").Wrap(probeErr)).
+			if clearErr := agentclaim.ClearSeatHeartbeat(cfg.root, cfg.agentID); clearErr != nil {
+				logging.Fluent(cfg.logger).Warn("seat-worker seat heartbeat clear failed").
+					WithError(errfmt.Newf("clear seat heartbeat").Wrap(clearErr)).
 					Log()
 			}
+		}()
 
-			opts := agentfeed.SeatWorkerOptions{
-				ProjectRoot:    root,
-				AgentID:        agentID,
-				PersonaRef:     personaRef,
-				ReplyToAgentID: replyTo,
-				SessionID:      workerSessionID,
-				PriorityID:     priorityID,
-				InboxCount:     inboxCount,
-			}
-			// Named-ATK hourglasses run even when --execute-non-comms is off.
-			opts.OnNamedATK = func(ctx context.Context, item agentfeed.CorrespondenceItem, body string) error {
-				return handleNonCommsWithAgentX(ctx, logger, sp, secCtx, root, agentID, personaRef, workerSessionID, item, body)
-			}
-			if executeNonComms {
-				opts.OnNonComms = func(ctx context.Context, item agentfeed.CorrespondenceItem, body string) error {
-					return handleNonCommsWithAgentX(ctx, logger, sp, secCtx, root, agentID, personaRef, workerSessionID, item, body)
-				}
-			}
-
-			res, err := agentfeed.ProcessSeatInbox(ctx, opts)
-			if err != nil {
-				return nil, err
-			}
-			payload := map[string]any{
-				seatWorkerOutputFieldStatus: seatWorkerOutputStatusOK,
-				objects.FieldKeyAgentID:     agentID,
-				objects.FieldKeySessionID:   workerSessionID,
-				"processed_comms":           res.ProcessedCOMMS,
-				objects.FieldKeySkipped:     res.Skipped,
-				"non_comms_event_ids":       res.NonComms,
-				"event_ids":                 res.EventIDs,
-				"alive_path":                res.AlivePath,
-				"priority_id":               priorityID,
-				"inbox":                     inboxCount,
-			}
-			if len(res.Errors) > 0 {
-				payload["errors"] = res.Errors
-			}
-			logging.Fluent(logger).Info("seat-worker pass").
-				Int("processed_comms", res.ProcessedCOMMS).
-				Int("skipped", res.Skipped).
-				Int("non_comms", len(res.NonComms)).
-				Int("inbox", inboxCount).
-				Log()
-			return payload, nil
-		}
-
-		if once {
-			payload, err := runOnce(cmd.Context())
-			if err != nil {
+		if cfg.once {
+			payload, passErr := cfg.runOnce(cmd.Context())
+			if passErr != nil {
 				endWorkerSession(zqksession.StatusError)
-				return err
+				return passErr
 			}
 			return cli.FormatOutput(cmd, payload)
 		}
 
-		pollInterval := time.Duration(pollSec) * time.Second
-		pollTimer := time.NewTimer(pollInterval)
-		defer pollTimer.Stop()
-		for {
-			if _, err := runOnce(cmd.Context()); err != nil {
-				logging.Fluent(logger).Warn("seat-worker pass failed").WithError(errfmt.Newf("pass").Wrap(err)).Log()
-			}
-			if !pollTimer.Stop() {
-				select {
-				case <-pollTimer.C:
-				default:
-				}
-			}
-			pollTimer.Reset(pollInterval)
+		return cfg.runPollLoop(cmd.Context())
+	})(cmd, nil)
+}
+
+func (c *seatWorkerRunConfig) runPollLoop(ctx context.Context) error {
+	pollInterval := time.Duration(c.pollSec) * time.Second
+	pollTimer := time.NewTimer(pollInterval)
+	defer pollTimer.Stop()
+	for {
+		if _, err := c.runOnce(ctx); err != nil {
+			logging.Fluent(c.logger).Warn("seat-worker pass failed").WithError(errfmt.Newf("pass").Wrap(err)).Log()
+		}
+		if !pollTimer.Stop() {
 			select {
-			case <-cmd.Context().Done():
-				return nil
 			case <-pollTimer.C:
+			default:
 			}
 		}
-	})(cmd, nil)
+		pollTimer.Reset(pollInterval)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-pollTimer.C:
+		}
+	}
+}
+
+func (c *seatWorkerRunConfig) runOnce(ctx context.Context) (map[string]any, error) {
+	if renewErr := agentclaim.RenewSeatHeartbeat(c.root, c.agentID); renewErr != nil {
+		logging.Fluent(c.logger).Warn("seat-worker seat heartbeat renew failed").
+			WithError(errfmt.Newf("renew seat heartbeat").Wrap(renewErr)).
+			Log()
+	}
+	snap, err := agentfeed.LoadCorrespondence(c.root, agentfeed.Seat{
+		AgentID:    c.agentID,
+		PersonaRef: c.personaRef,
+	}, 100)
+	if err != nil {
+		return nil, errfmt.Errorf("load correspondence: %w", err)
+	}
+	inboxCount := len(snap.InboxUnacked)
+	if inboxCount == 0 {
+		return c.runEmptyInboxPass(ctx)
+	}
+	return c.runPopulatedInboxPass(ctx, inboxCount)
+}
+
+func (c *seatWorkerRunConfig) runEmptyInboxPass(ctx context.Context) (map[string]any, error) {
+	dispatch := map[string]any{}
+	if c.executeNonComms && agentfeed.IsCoordinatorDutySeat(c.root, c.agentID, c.personaRef) {
+		if d, dErr := dispatchLeadPlanFromWhatsNext(ctx, c.logger, c.sp, c.root, c.agentID, c.personaRef); dErr != nil {
+			logging.Fluent(c.logger).Warn("seat-worker lead-plan dispatch failed").
+				WithError(errfmt.Newf("dispatch").Wrap(dErr)).
+				Log()
+		} else if d.EventID != "" || d.Skipped != "" || d.FillKind != "" {
+			dispatch["lead_plan_event_id"] = d.EventID
+			dispatch["lead_plan_skipped"] = d.Skipped
+			dispatch["fill_kind"] = d.FillKind
+			dispatch["fill_command"] = d.FillHint
+			dispatch["fill_submitted"] = d.FillSubmitted
+		}
+	}
+	alivePath, writeErr := agentfeed.WriteSeatWorkerAlive(c.root, c.agentID, c.workerSessionID, time.Time{})
+	if writeErr != nil {
+		return nil, writeErr
+	}
+	out := map[string]any{
+		seatWorkerOutputFieldStatus: seatWorkerOutputStatusOK,
+		objects.FieldKeyAgentID:     c.agentID,
+		objects.FieldKeySessionID:   c.workerSessionID,
+		"alive_path":                alivePath,
+		"inbox":                     0,
+	}
+	for k, v := range dispatch {
+		if s, ok := v.(string); ok && s != "" {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func (c *seatWorkerRunConfig) runPopulatedInboxPass(ctx context.Context, inboxCount int) (map[string]any, error) {
+	priorityID, probeErr := resolveSeatWorkerPriority(ctx, inboxCount, func(ctx context.Context) (string, error) {
+		if c.sp == nil {
+			return "", nil
+		}
+		out, err := whatsnext.Execute(ctx, c.sp, c.root, &whatsnext.QueryRequest{
+			SkipMeasure: true,
+			PersonaID:   c.personaRef,
+			AgentID:     c.agentID,
+		})
+		if err != nil {
+			return "", err
+		}
+		if out == nil || out.PriorityPlan == nil {
+			return "", nil
+		}
+		return out.PriorityPlan.ID, nil
+	})
+	if probeErr != nil {
+		logging.Fluent(c.logger).Warn("whats-next probe failed").
+			WithError(errfmt.Newf("whats-next").Wrap(probeErr)).
+			Log()
+	}
+
+	opts := agentfeed.SeatWorkerOptions{
+		ProjectRoot:    c.root,
+		AgentID:        c.agentID,
+		PersonaRef:     c.personaRef,
+		ReplyToAgentID: c.replyTo,
+		SessionID:      c.workerSessionID,
+		PriorityID:     priorityID,
+		InboxCount:     inboxCount,
+	}
+	// Named-ATK hourglasses run even when --execute-non-comms is off.
+	opts.OnNamedATK = func(ctx context.Context, item agentfeed.CorrespondenceItem, body string) error {
+		return handleNonCommsWithAgentX(ctx, c.logger, c.sp, c.secCtx, c.root, c.agentID, c.personaRef, c.workerSessionID, item, body)
+	}
+	if c.executeNonComms {
+		opts.OnNonComms = func(ctx context.Context, item agentfeed.CorrespondenceItem, body string) error {
+			return handleNonCommsWithAgentX(ctx, c.logger, c.sp, c.secCtx, c.root, c.agentID, c.personaRef, c.workerSessionID, item, body)
+		}
+	}
+
+	res, err := agentfeed.ProcessSeatInbox(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		seatWorkerOutputFieldStatus: seatWorkerOutputStatusOK,
+		objects.FieldKeyAgentID:     c.agentID,
+		objects.FieldKeySessionID:   c.workerSessionID,
+		"processed_comms":           res.ProcessedCOMMS,
+		objects.FieldKeySkipped:     res.Skipped,
+		"non_comms_event_ids":       res.NonComms,
+		"event_ids":                 res.EventIDs,
+		"alive_path":                res.AlivePath,
+		"priority_id":               priorityID,
+		"inbox":                     inboxCount,
+	}
+	if len(res.Errors) > 0 {
+		payload["errors"] = res.Errors
+	}
+	logging.Fluent(c.logger).Info("seat-worker pass").
+		Int("processed_comms", res.ProcessedCOMMS).
+		Int("skipped", res.Skipped).
+		Int("non_comms", len(res.NonComms)).
+		Int("inbox", inboxCount).
+		Log()
+	return payload, nil
+}
+
+// endSeatWorkerSession ends a seat-worker session and returns the update error
+// when the stored session could not be moved to status.
+func endSeatWorkerSession(ctx context.Context, root, sessionID, status, accountID string, sp storage.ObjectStorageProvider) error {
+	if err := zqksession.End(ctx, root, sessionID, status, accountID, sp); err != nil {
+		return errfmt.Errorf("end seat-worker session: %w", err)
+	}
+	return nil
 }
 
 // seatWorkerMCPServePath resolves the branded product CLI plus `mcp serve`.
@@ -355,28 +430,7 @@ func handleNonCommsWithAgentX(
 	body string,
 ) error {
 	if planID, ok, err := parseOrchestratePlanDirective(body); ok {
-		if err != nil {
-			// Permanent parse failure must peer_ack+park or CAP ATTNs stay
-			// skipped forever behind inboxHasOrch (ProcessSeatInbox).
-			return ackSeatWorkerSkip(root, agentID, personaRef, sessionID, item.EventID, err.Error())
-		}
-		result, submitErr := triggerPlanOrchestration(ctx, sp, secCtx, root, planID)
-		writeSeatWorkerResult(root, seatWorkerEngineIDWithRoot(root, personaRef, agentID), result)
-		if submitErr != nil {
-			if strings.Contains(submitErr.Error(), "orchestrator can only operate on active or in_progress priority plans") {
-				return ackSeatWorkerSkip(root, agentID, personaRef, sessionID, item.EventID, submitErr.Error())
-			}
-			return submitErr
-		}
-		kind := "SEAT_WORKER_ORCHESTRATE_SUBMITTED"
-		if strings.HasPrefix(result, "no_live_atk") || strings.HasPrefix(result, "already_submitted") {
-			kind = "SEAT_WORKER_ORCHESTRATE_SKIPPED"
-		}
-		summary := fmt.Sprintf("%s %s — %s", kind, item.EventID, planID)
-		if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, summary); err != nil {
-			return errfmt.Errorf("orchestration ack: %w", err)
-		}
-		return nil
+		return handleOrchestratePlanDirective(ctx, sp, secCtx, root, agentID, personaRef, sessionID, item, planID, err)
 	}
 
 	taskID := extractATKIDFromSteer(body)
@@ -416,32 +470,11 @@ func handleNonCommsWithAgentX(
 		return nil
 	}
 
-	// Coding ATKs isolate into a git worktree. Docs-eval ATKs run on the main
-	// project root so documentation and evaluation artifacts remain accessible.
-	execRoot := root
-	workClass := agentprompt.ClassifyWorkClass(body)
-	if sp != nil {
-		if task, readErr := sp.Read(ctx, secCtx, taskID); readErr == nil {
-			desc, _ := task[objects.FieldKeyDescription].(string)
-			title, _ := task[objects.FieldKeyTitle].(string)
-			workClass = agentprompt.ClassifyWorkClass(body, desc, title)
-		}
-	}
-	if workClass.IsDocsEval() {
-		logging.Fluent(logger).Info("seat-worker AgentX using project root").
-			String("event_id", item.EventID).
-			String("task_id", taskID).
-			String("work_class", string(workClass)).
-			Log()
-	} else if wt, wtErr := ensureOrchestrationWorktree(ctx, root, taskID); wtErr != nil {
-		return errfmt.Errorf("isolate ATK worktree: %w", wtErr)
-	} else if seedErr := seedAgentWorktreeRuntime(root, wt); seedErr != nil {
-		return errfmt.Errorf("seed ATK worktree: %w", seedErr)
-	} else {
-		execRoot = wt
+	execRoot, err := resolveAgentXExecRoot(ctx, logger, sp, secCtx, root, item.EventID, taskID, body)
+	if err != nil {
+		return err
 	}
 
-	summary := fmt.Sprintf("SEAT_WORKER_RECEIVED %s — AgentX", item.EventID)
 	runCtx, cancelRun := context.WithTimeout(ctx, seatWorkerAgentXRunTimeout)
 	defer cancelRun()
 
@@ -454,11 +487,109 @@ func handleNonCommsWithAgentX(
 		return errfmt.Errorf("non-comms AgentX prompt: %w", err)
 	}
 
-	mcpPath := seatWorkerMCPServePath(root)
+	engineID := seatWorkerEngineIDWithRoot(root, personaRef, agentID)
+	writtenFiles, runErr := executeAgentXEngine(runCtx, logger, root, execRoot, sessionID, engineID, item, prompts)
+	if runErr != nil {
+		return handleAgentXRunFailure(ctx, logger, root, agentID, personaRef, sessionID, engineID, attemptKey, item, writtenFiles, runErr)
+	}
 
+	if err := agentfeed.ClearSeatEventAttempts(root, agentID, attemptKey); err != nil {
+		logging.Fluent(logger).Warn("seat-worker attempt ledger clear failed").
+			String("event_id", item.EventID).
+			WithError(errfmt.Newf("ledger").Wrap(err)).
+			Log()
+	}
+	summary := fmt.Sprintf("SEAT_WORKER_RECEIVED %s — AgentX", item.EventID)
+	if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, summary); err != nil {
+		return errfmt.Errorf("non-comms ack: %w", err)
+	}
+	logging.Fluent(logger).Info("seat-worker AgentX finished").
+		String("event_id", item.EventID).
+		String("engine_id", engineID).
+		String("task_id", prompts.TaskID).
+		Log()
+	return nil
+}
+
+func handleOrchestratePlanDirective(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	root, agentID, personaRef, sessionID string,
+	item agentfeed.CorrespondenceItem,
+	planID string,
+	parseErr error,
+) error {
+	if parseErr != nil {
+		// Permanent parse failure must peer_ack+park or CAP ATTNs stay
+		// skipped forever behind inboxHasOrch (ProcessSeatInbox).
+		return ackSeatWorkerSkip(root, agentID, personaRef, sessionID, item.EventID, parseErr.Error())
+	}
+	result, submitErr := triggerPlanOrchestration(ctx, sp, secCtx, root, planID)
+	writeSeatWorkerResult(root, seatWorkerEngineIDWithRoot(root, personaRef, agentID), result)
+	if submitErr != nil {
+		if strings.Contains(submitErr.Error(), "orchestrator can only operate on active or in_progress priority plans") {
+			return ackSeatWorkerSkip(root, agentID, personaRef, sessionID, item.EventID, submitErr.Error())
+		}
+		return submitErr
+	}
+	kind := "SEAT_WORKER_ORCHESTRATE_SUBMITTED"
+	if strings.HasPrefix(result, "no_live_atk") || strings.HasPrefix(result, "already_submitted") {
+		kind = "SEAT_WORKER_ORCHESTRATE_SKIPPED"
+	}
+	summary := fmt.Sprintf("%s %s — %s", kind, item.EventID, planID)
+	if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, summary); err != nil {
+		return errfmt.Errorf("orchestration ack: %w", err)
+	}
+	return nil
+}
+
+func resolveAgentXExecRoot(
+	ctx context.Context,
+	logger logging.Logger,
+	sp storage.ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	root, eventID, taskID, body string,
+) (string, error) {
+	// Coding ATKs isolate into a git worktree. Docs-eval ATKs run on the main
+	// project root so documentation and evaluation artifacts remain accessible.
+	workClass := agentprompt.ClassifyWorkClass(body)
+	if sp != nil {
+		if task, readErr := sp.Read(ctx, secCtx, taskID); readErr == nil {
+			desc := objects.GetString(task, objects.FieldKeyDescription)
+			title := objects.GetString(task, objects.FieldKeyTitle)
+			workClass = agentprompt.ClassifyWorkClass(body, desc, title)
+		}
+	}
+	if workClass.IsDocsEval() {
+		logging.Fluent(logger).Info("seat-worker AgentX using project root").
+			String("event_id", eventID).
+			String("task_id", taskID).
+			String("work_class", string(workClass)).
+			Log()
+		return root, nil
+	}
+	wt, wtErr := ensureOrchestrationWorktree(ctx, root, taskID)
+	if wtErr != nil {
+		return "", errfmt.Errorf("isolate ATK worktree: %w", wtErr)
+	}
+	if seedErr := seedAgentWorktreeRuntime(root, wt); seedErr != nil {
+		return "", errfmt.Errorf("seed ATK worktree: %w", seedErr)
+	}
+	return wt, nil
+}
+
+func executeAgentXEngine(
+	runCtx context.Context,
+	logger logging.Logger,
+	root, execRoot, sessionID, engineID string,
+	item agentfeed.CorrespondenceItem,
+	prompts seatWorkerPromptBundle,
+) ([]string, error) {
+	mcpPath := seatWorkerMCPServePath(root)
 	executor, err := swarm.NewMCPExecutorAt(runCtx, mcpPath, execRoot)
 	if err != nil {
-		return errfmt.Errorf("non-comms AgentX mcp: %w", err)
+		return nil, errfmt.Errorf("non-comms AgentX mcp: %w", err)
 	}
 	defer executor.Close()
 
@@ -468,7 +599,6 @@ func handleNonCommsWithAgentX(
 		config.Temperature = &zero
 	}
 	client := llm.NewClient(runCtx, config)
-	engineID := seatWorkerEngineIDWithRoot(root, personaRef, agentID)
 	// Count alone is too weak: live seats "completed" after system_status /
 	// object_list. Coding ATKs require a successful write_code or write_file,
 	// and the toolchain adapter must accept those writes (Go: vet + test).
@@ -506,58 +636,52 @@ func handleNonCommsWithAgentX(
 	if runErr == nil && llm.IsMockFallback(result) {
 		runErr = errfmt.Errorf("AgentX unavailable: %s", result)
 	}
-	if runErr != nil {
-		attempts, ledgerErr := agentfeed.RecordSeatEventAttempt(root, agentID, attemptKey)
-		if ledgerErr != nil {
-			logging.Fluent(logger).Warn("seat-worker attempt ledger failed").
+	return writtenFiles, runErr
+}
+
+func handleAgentXRunFailure(
+	ctx context.Context,
+	logger logging.Logger,
+	root, agentID, personaRef, sessionID, engineID, attemptKey string,
+	item agentfeed.CorrespondenceItem,
+	writtenFiles []string,
+	runErr error,
+) error {
+	attempts, ledgerErr := agentfeed.RecordSeatEventAttempt(root, agentID, attemptKey)
+	if ledgerErr != nil {
+		logging.Fluent(logger).Warn("seat-worker attempt ledger failed").
+			String("event_id", item.EventID).
+			WithError(errfmt.Newf("ledger").Wrap(ledgerErr)).
+			Log()
+		return errfmt.Errorf("non-comms AgentX run: %w", runErr)
+	}
+	if attempts < seatWorkerMaxEventAttempts {
+		return errfmt.Errorf("non-comms AgentX run (attempt %d/%d): %w", attempts, seatWorkerMaxEventAttempts, runErr)
+	}
+	// The run is being abandoned, so its half-finished code must not stay in
+	// the tree for the next agent or human to trip over.
+	if len(writtenFiles) > 0 {
+		if revertErr := revertSeatWrites(ctx, root, writtenFiles); revertErr != nil {
+			logging.Fluent(logger).Warn("seat-worker revert failed").
 				String("event_id", item.EventID).
-				WithError(errfmt.Newf("ledger").Wrap(ledgerErr)).
+				WithError(errfmt.Newf("revert").Wrap(revertErr)).
 				Log()
-			return errfmt.Errorf("non-comms AgentX run: %w", runErr)
+		} else {
+			logging.Fluent(logger).Info("seat-worker reverted rejected writes").
+				String("event_id", item.EventID).
+				Int("files", len(writtenFiles)).
+				Log()
 		}
-		if attempts < seatWorkerMaxEventAttempts {
-			return errfmt.Errorf("non-comms AgentX run (attempt %d/%d): %w", attempts, seatWorkerMaxEventAttempts, runErr)
-		}
-		// The run is being abandoned, so its half-finished code must not stay in
-		// the tree for the next agent or human to trip over.
-		if len(writtenFiles) > 0 {
-			if revertErr := revertSeatWrites(ctx, root, writtenFiles); revertErr != nil {
-				logging.Fluent(logger).Warn("seat-worker revert failed").
-					String("event_id", item.EventID).
-					WithError(errfmt.Newf("revert").Wrap(revertErr)).
-					Log()
-			} else {
-				logging.Fluent(logger).Info("seat-worker reverted rejected writes").
-					String("event_id", item.EventID).
-					Int("files", len(writtenFiles)).
-					Log()
-			}
-		}
-		parked := fmt.Sprintf("SEAT_WORKER_FAILED %s — AgentX gave up after %d attempts: %v", item.EventID, attempts, runErr)
-		if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, parked); err != nil {
-			return errfmt.Errorf("non-comms failure ack: %w", err)
-		}
-		logging.Fluent(logger).Warn("seat-worker AgentX event parked").
-			String("event_id", item.EventID).
-			String("engine_id", engineID).
-			Int("attempts", attempts).
-			WithError(errfmt.Newf("run").Wrap(runErr)).
-			Log()
-		return nil
 	}
-	if err := agentfeed.ClearSeatEventAttempts(root, agentID, attemptKey); err != nil {
-		logging.Fluent(logger).Warn("seat-worker attempt ledger clear failed").
-			String("event_id", item.EventID).
-			WithError(errfmt.Newf("ledger").Wrap(err)).
-			Log()
+	parked := fmt.Sprintf("SEAT_WORKER_FAILED %s — AgentX gave up after %d attempts: %v", item.EventID, attempts, runErr)
+	if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, parked); err != nil {
+		return errfmt.Errorf("non-comms failure ack: %w", err)
 	}
-	if _, err := agentfeed.AppendPeerAckWithSession(root, agentID, personaRef, sessionID, item.EventID, summary); err != nil {
-		return errfmt.Errorf("non-comms ack: %w", err)
-	}
-	logging.Fluent(logger).Info("seat-worker AgentX finished").
+	logging.Fluent(logger).Warn("seat-worker AgentX event parked").
 		String("event_id", item.EventID).
 		String("engine_id", engineID).
-		String("task_id", prompts.TaskID).
+		Int("attempts", attempts).
+		WithError(errfmt.Newf("run").Wrap(runErr)).
 		Log()
 	return nil
 }
@@ -792,8 +916,8 @@ func validPlanDirectiveID(planID string) bool {
 
 func triggerPlanOrchestration(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, root, planID string) (string, error) {
 	if sp == nil && root != "" {
-		if sf, fErr := storage.NewStorageFactory(ctx, root); fErr == nil && sf != nil {
-			sp = sf.GetStorage()
+		if cached, cErr := storage.GetGlobalStorageProviderCache().GetOrCreate(ctx, root); cErr == nil && cached != nil {
+			sp = cached
 		}
 	}
 	if sp != nil {
@@ -944,6 +1068,20 @@ func withEnvValue(environ []string, key, value string) []string {
 
 func writeSeatWorkerResult(root, engineID, result string) {
 	logDir := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir, "agent-seat-worker")
-	_ = fileutil.MkdirAll(logDir, paths.DirPerm755)
-	_ = fileutil.WriteFile(filepath.Join(logDir, engineID+".log"), []byte(result), paths.FilePerm644)
+	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("seat-worker result dir mkdir failed").
+			WithError(err).
+			String("log_dir", logDir).
+			Log()
+		return
+	}
+	logPath := filepath.Join(logDir, engineID+".log")
+	if err := fileutil.WriteFile(logPath, []byte(result), paths.FilePerm644); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("seat-worker result write failed").
+			WithError(err).
+			String("log_path", logPath).
+			Log()
+	}
 }

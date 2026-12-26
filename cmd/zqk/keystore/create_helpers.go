@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -26,28 +27,20 @@ type CreateFlags struct {
 }
 
 // parseCreateFlags parses all create command flags
-func parseCreateFlags(cmd *cobra.Command) *CreateFlags {
-	flags := &CreateFlags{}
-
-	accountID, _ := cmd.Flags().GetString("account-id") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.AccountID = accountID
-
-	keyType, _ := cmd.Flags().GetString("key-type") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.KeyType = keyType
-
-	rawKey, _ := cmd.Flags().GetString("credential") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.KeyData = rawKey
-
-	title, _ := cmd.Flags().GetString("title") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.Title = title
-
-	description, _ := cmd.Flags().GetString("description") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.Description = description
-
-	expiresAt, _ := cmd.Flags().GetString("expires-at") //nolint:errcheck // Flag getters don't fail in cobra
-	flags.ExpiresAt = expiresAt
-
-	return flags
+func parseCreateFlags(cmd *cobra.Command) (*CreateFlags, error) {
+	var bag clipkg.FlagBag
+	flags := &CreateFlags{
+		AccountID:   bag.String(cmd, "account-id"),
+		KeyType:     bag.String(cmd, "key-type"),
+		KeyData:     bag.String(cmd, "credential"),
+		Title:       bag.String(cmd, "title"),
+		Description: bag.String(cmd, "description"),
+		ExpiresAt:   bag.String(cmd, "expires-at"),
+	}
+	if err := bag.Err(); err != nil {
+		return nil, err
+	}
+	return flags, nil
 }
 
 // validateKeyType validates the key type

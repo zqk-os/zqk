@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -23,10 +24,12 @@ func DeleteObjectDraftFile(projectRoot, kind, id string) error {
 	shardDir := filepath.Dir(path)
 	if rmErr := fileutil.Remove(shardDir); rmErr != nil {
 		// Shard dir might not be empty; cleanup is best effort
+		logging.LogSwallowedError(rmErr)
 	}
 	parentDir := filepath.Dir(shardDir)
 	if rmParentErr := fileutil.Remove(parentDir); rmParentErr != nil {
 		// Parent kind dir might not be empty; cleanup is best effort
+		logging.LogSwallowedError(rmParentErr)
 	}
 	return nil
 }

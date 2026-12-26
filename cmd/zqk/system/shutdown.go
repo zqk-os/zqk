@@ -1,6 +1,7 @@
 package system
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,30 +12,27 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/process"
-	"github.com/zqk-os/zqk/pkg/service"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func NewShutdownCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemShutdownCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
-			logger := logging.GetLogger()
+			logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			logging.FluentEvent(logger).Info("Initiating system daemon shutdown...").Log()
 
 			// Pluggable host service manager check
-			hostMgr := service.NewManager()
+			hostMgr := resolveWave9HostServiceManager()
 			if hostMgr != nil && hostMgr.Adapter() != nil {
 				logging.FluentEvent(logger).Info("Host service adapter active for shutdown").
 					String("adapter", hostMgr.Adapter().Name()).
 					Log()
 			}
 
-			exe, _ := os.Executable()
-			if exe == "" {
+			exe, exeErr := os.Executable()
+			if exeErr != nil || exe == "" {
 				exe = brand.ExecutableName()
 			}
 
@@ -47,7 +45,6 @@ func NewShutdownCmd() *cobra.Command {
 				String("root", absRoot).
 				Log()
 			execCmd := execwrap.Command(exe, "scheduler", "service", "stop", "--root", absRoot)
-			execCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 			out, err := execCmd.CombinedOutput()
 			if err != nil {
 				logging.FluentEvent(logger).Warn("Scheduler daemon service may not be running or failed to stop").
@@ -61,8 +58,11 @@ func NewShutdownCmd() *cobra.Command {
 			// Stop standalone scheduler daemon
 			stopCmd := execwrap.Command(exe, "scheduler", "stop", "--force")
 			stopCmd.Dir = absRoot
-			stopCmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
-			_ = stopCmd.Run()
+			if stopErr := stopCmd.Run(); stopErr != nil {
+				logging.FluentEvent(logger).Debug("Standalone scheduler stop returned non-zero (may not be running)").
+					WithError(stopErr).
+					Log()
+			}
 
 			// Stop ambient filesystem daemon
 			logging.FluentEvent(logger).Info("Stopping ambient filesystem daemon...").
@@ -91,7 +91,12 @@ func NewShutdownCmd() *cobra.Command {
 					cmdLine := process.ProcessCommandLine(pid)
 					if shutdownCmdLineMatchesProject(cmdLine, absRoot) {
 						if proc, err := os.FindProcess(pid); err == nil {
-							_ = proc.Kill()
+							if killErr := proc.Kill(); killErr != nil {
+								logging.FluentEvent(logger).Debug("Failed to kill stray background process").
+									Int("pid", pid).
+									WithError(killErr).
+									Log()
+							}
 						}
 					}
 				}

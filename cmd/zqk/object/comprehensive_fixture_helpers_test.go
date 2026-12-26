@@ -17,6 +17,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -609,6 +610,17 @@ func setBaseMetricTimeAndType(obj map[string]any, index int) {
 func testCreateForKind(t *testing.T, testEnv *TestEnvironment, kind, testID string, kindFields *objects.KindFields) bool {
 	obj := createTestObject(kind, testID, kindFields, 0)
 
+	// CLI create rejects a status that is not the lifecycle origin. The criteria
+	// fixture uses not_started, so omit status and let creation assign the origin.
+	if kind == "criteria" {
+		delete(obj, objects.FieldKeyStatus)
+	}
+	// Keystore updates are limited to the entry owner. The CLI subprocess runs as
+	// the isolated test harness account, so the fixture must belong to that account.
+	if kind == objects.KindKeystoreEntry {
+		obj[objects.FieldKeyAccountID] = "ACC-TEST-HARNESS"
+	}
+
 	// For change_journal_entry, set object_ref to the referenced backlog_item (format: "kind:id")
 	// (The referenced object should have been created in testKindCRUD before this test runs)
 	if kind == objects.KindChangeJournalEntry {
@@ -663,12 +675,13 @@ func testCreateForKind(t *testing.T, testEnv *TestEnvironment, kind, testID stri
 	verifyCtx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	var readErr error
-	for attempt := 0; attempt < 50; attempt++ {
+	readPollCtx, readPollCancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer readPollCancel()
+	if pollErr := testkit.EventuallyWithContext(readPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 		_, readErr = fs.Read(verifyCtx, secCtx, testID)
-		if readErr == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond) // retry backoff for create visibility
+		return readErr == nil, nil
+	}); pollErr != nil && readErr == nil {
+		readErr = pollErr
 	}
 	if readErr != nil {
 		t.Errorf("read after create failed for %s (ID: %s)\nTestRoot: %s\nError: %v",
@@ -936,7 +949,10 @@ func testUpdateForKind(t *testing.T, testEnv *TestEnvironment, ctx context.Conte
 
 func testDeleteForKind(t *testing.T, testEnv *TestEnvironment, _ string, testID string) {
 	// Use unified test environment to create CLI command
-	cmd := testEnv.CreateCLICommand(cliNounObject, cliVerbDelete, testID, "--unlink-references")
+	// Core kinds refuse hard deletion unless the caller declares a reason. These
+	// objects exist only in the isolated test root, so the cleanup declares that intent.
+	cmd := testEnv.CreateCLICommand(cliNounObject, cliVerbDelete, testID, "--unlink-references",
+		"--reason-code", "comprehensive CRUD test cleanup of an isolated temporary object")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(output), "no composed pipeline_definition") {
@@ -952,16 +968,16 @@ func testDeleteForKind(t *testing.T, testEnv *TestEnvironment, _ string, testID 
 	// Verify deletion by polling a follow-up `object get` until it fails.
 	// Under full-suite load, CAS/WAL propagation can take longer, so allow
 	// a larger window than a single immediate check.
-	deadline := time.Now().Add(45 * time.Second)
+	delPollCtx, delPollCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer delPollCancel()
 	var lastGetOutput []byte
-	for attempt := 0; time.Now().Before(deadline); attempt++ {
+	if pollErr := testkit.EventuallyWithContext(delPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 		cmd = testEnv.CreateCLICommand(cliNounObject, cliVerbGet, testID)
 		out, err := cmd.CombinedOutput()
 		lastGetOutput = out
-		if err != nil {
-			return
-		}
-		time.Sleep(50 * time.Millisecond) // retry backoff until delete is visible
+		return err != nil, nil
+	}); pollErr == nil {
+		return
 	}
 
 	// Diagnostics (high-signal when delete reports success but the object is still readable).
@@ -1176,12 +1192,15 @@ func testBulkCreateForKind(t *testing.T, cliBinary, kind string, kindFields *obj
 	for _, obj := range testObjects {
 		id, _ := obj[objects.FieldKeyID].(string)
 		var rerr error
-		for attempt := 0; attempt < 20; attempt++ {
+		bulkPollCtx, bulkPollCancel := context.WithTimeout(context.Background(), time.Second)
+		pollErr := testkit.EventuallyWithContext(bulkPollCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 			verifyStorage.ClearCASCaches()
-			if _, rerr = verifyStorage.Read(verifyCtx, secCtx, id); rerr == nil {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
+			_, rerr = verifyStorage.Read(verifyCtx, secCtx, id)
+			return rerr == nil, nil
+		})
+		bulkPollCancel()
+		if pollErr != nil && rerr == nil {
+			rerr = pollErr
 		}
 		if rerr != nil {
 			t.Errorf("bulk create failed: object %s not readable after creation: %v", id, rerr)
@@ -1381,14 +1400,13 @@ func testBulkDeleteForKind(t *testing.T, cliBinary, tmpDir, kind string) {
 
 	for _, id := range testIDs {
 		var readErr error
-		for attempt := 0; attempt < 100; attempt++ {
+		bulkDelCtx, bulkDelCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		pollErr := testkit.EventuallyWithContext(bulkDelCtx, 50*time.Millisecond, func(context.Context) (bool, error) {
 			_, readErr = verifyStorage.Read(ctx, secCtx, id)
-			if readErr != nil { // We expect an error (object not found)
-				break
-			}
-			time.Sleep(50 * time.Millisecond) // retry backoff until delete is visible
-		}
-		if readErr == nil {
+			return readErr != nil, nil // We expect an error (object not found)
+		})
+		bulkDelCancel()
+		if pollErr != nil && readErr == nil {
 			t.Logf("WARNING: bulk delete succeeded in CLI but object %s still exists on disk after deletion. This indicates a potential sync/flush issue in the test harness or bulk delete logic.", id)
 		}
 	}
@@ -1515,6 +1533,7 @@ func createTestObject(kind, id string, kindFields *objects.KindFields, index int
 		setKindSpecificFieldsForCLI(obj, kind, index)
 		if err := normalizeObjectValues(obj, kindFields); err != nil {
 			// Log error but don't fail - normalization is best effort
+			logging.LogSwallowedError(err)
 		}
 		return obj
 	}
@@ -1527,6 +1546,7 @@ func createTestObject(kind, id string, kindFields *objects.KindFields, index int
 	if err := normalizeObjectValues(instance, kindFields); err != nil {
 		// Log error but don't fail - normalization is best effort
 		// The validation will catch type mismatches if normalization fails
+		logging.LogSwallowedError(err)
 	}
 
 	return instance
@@ -1645,6 +1665,7 @@ func setKindSpecificFieldsForCLI(obj map[string]any, kind string, index int) {
 	case objects.KindCriteria:
 		obj[objects.FieldKeyCategory] = "functional"
 		obj[objects.FieldKeyStatus] = objectStatusNotStarted
+		obj[objects.FieldKeyDescription] = "Criteria description used by the comprehensive object fixture."
 	case objects.KindAuditEvent:
 		// Audit event requires event_type and operation
 		// event_type must be one of the valid enum values
@@ -1789,7 +1810,31 @@ func setKindSpecificFieldsForCLIExtended(obj map[string]any, kind string, index 
 		obj[objects.FieldKeyObjectKind] = pplanKindBacklogItem
 	case objects.KindBrand:
 		obj[objects.FieldKeyBrandName] = fmt.Sprintf("TestBrand%d", index+1)
+		obj[objects.FieldKeyBrandVariant] = "primary"
 		obj[objects.FieldKeySubstitutionPatterns] = []string{filepath.Join(paths.ProcessDir, "substitution-placeholder.yaml")}
+	case "api_spec":
+		obj[objects.FieldKeyTargetSystem] = "ffmpeg"
+		obj[objects.FieldKeyPayloadSchema] = map[string]any{"type": "object"}
+	case "audit_event_aggregation", "epic":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+	case "pipeline_stage":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+		obj[objects.FieldKeyPipelineRef] = "PIP-001"
+		obj[objects.FieldKeyExecutionMode] = "sequential"
+	case "mcp_built_in_tool":
+		obj[objects.FieldKeyDescription] = fmt.Sprintf("Description for comprehensive %s fixture %d.", kind, index+1)
+		obj[objects.FieldKeyName] = fmt.Sprintf("test_mcp_tool_%d", index+1)
+	case "mcp_spec":
+		obj[objects.FieldKeyName] = fmt.Sprintf("test_mcp_spec_%d", index+1)
+		obj[objects.FieldKeySource] = "local"
+		obj[objects.FieldKeySpec] = "name: test_mcp_spec"
+		obj[objects.FieldKeyVersion] = "1.0.0"
+	case "qa_success":
+		obj[objects.FieldKeyItemID] = "BLI-999"
+		obj[objects.FieldKeySignature] = "00"
+		obj[objects.FieldKeyPublicKey] = "00"
+	case "verification_matrix":
+		obj[objects.FieldKeyMatrixRole] = "custom"
 	case objects.KindCertificate:
 		obj[objects.FieldKeyHolderRef] = comprehensiveReferenceAccountID
 		obj[objects.FieldKeyScope] = "onboarding"
@@ -1852,6 +1897,7 @@ func setKindSpecificFieldsForCLIExtended(obj map[string]any, kind string, index 
 	case objects.KindLibrary:
 		// library_name must match ^[a-z][a-z0-9_-]*$
 		obj[objects.FieldKeyLibraryName] = fmt.Sprintf("test_lib_%d", index+1)
+		obj[objects.FieldKeyLibraryType] = "architectural_patterns"
 	case objects.KindLifecycle:
 		obj[objects.FieldKeyObjectType] = pplanKindBacklogItem
 		obj[objects.FieldKeySourceType] = "internal"
@@ -1987,6 +2033,9 @@ func hasField(kindFields *objects.KindFields, fieldName string) bool {
 func generateComprehensiveTestID(kind string, index int) string {
 	if kind == "change_journal_entry" {
 		return fmt.Sprintf("CHA-%03d", index+50000)
+	}
+	if kind == "api_spec" {
+		return fmt.Sprintf("API-%03d", index)
 	}
 	if kind == objects.KindLifecycle {
 		// Spec pattern ^LIFECYCLE-[A-Z]+(-[A-Z]+)*-\d{3,}$ requires a name segment before the numeric suffix.

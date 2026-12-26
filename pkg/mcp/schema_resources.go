@@ -112,6 +112,7 @@ func RegisterSchemaResources(server *Server) {
 	if err := RegisterAllObjectSchemaResources(server); err != nil {
 		// Log error but don't fail - schema registration is non-critical
 		// Individual schemas can still be generated on-demand
+		logging.LogSwallowedError(err)
 	}
 }
 
@@ -201,13 +202,13 @@ func RegisterAllObjectSchemaResources(server *Server) error {
 func RegisterDefaultSchemaHandlers(server *Server) {
 	// Check if handlers are already registered (from spec)
 	var hasHandlers bool
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&server.schemaHandlersMu, LockNameMcpServerCheckSchemaHandlers, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			hasHandlers = len(server.schemaHandlers) > 0
 			return nil
 		},
-	)
+	))
 
 	// Only register defaults if no handlers from spec
 	if !hasHandlers {

@@ -27,10 +27,17 @@ func TestMergedProfile_AddBlockSortedFormatAndMergeBoundaries(t *testing.T) {
 
 	// Default mode branch + Format empty mode fallback + SortedBlocks StartLine/StartCol tie-breakers.
 	mpCustom := NewMergedProfile("")
-	_ = mpCustom.AddBlock(&ProfileBlock{Path: "a.go", StartLine: 10, StartCol: 8, EndLine: 10, EndCol: 12, NumStmt: 1, Count: 2})
-	_ = mpCustom.AddBlock(&ProfileBlock{Path: "a.go", StartLine: 10, StartCol: 8, EndLine: 10, EndCol: 12, NumStmt: 1, Count: 3})
-	_ = mpCustom.AddBlock(&ProfileBlock{Path: "a.go", StartLine: 10, StartCol: 2, EndLine: 10, EndCol: 6, NumStmt: 1, Count: 1})
-	_ = mpCustom.AddBlock(&ProfileBlock{Path: "a.go", StartLine: 5, StartCol: 1, EndLine: 6, EndCol: 2, NumStmt: 1, Count: 1})
+	customBlocks := []*ProfileBlock{
+		{Path: "a.go", StartLine: 10, StartCol: 8, EndLine: 10, EndCol: 12, NumStmt: 1, Count: 2},
+		{Path: "a.go", StartLine: 10, StartCol: 8, EndLine: 10, EndCol: 12, NumStmt: 1, Count: 3},
+		{Path: "a.go", StartLine: 10, StartCol: 2, EndLine: 10, EndCol: 6, NumStmt: 1, Count: 1},
+		{Path: "a.go", StartLine: 5, StartCol: 1, EndLine: 6, EndCol: 2, NumStmt: 1, Count: 1},
+	}
+	for i, blk := range customBlocks {
+		if err := mpCustom.AddBlock(blk); err != nil {
+			t.Fatalf("add custom block %d: %v", i, err)
+		}
+	}
 	sorted := mpCustom.SortedBlocks()
 	if len(sorted) != 3 || sorted[0].StartLine != 5 || sorted[1].StartCol != 2 || sorted[2].Count != 5 {
 		t.Fatalf("unexpected sorted order/count: %+v", sorted)

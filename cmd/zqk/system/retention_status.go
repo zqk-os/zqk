@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -47,7 +46,7 @@ type RetentionStatusData struct {
 // NewRetentionStatusCmd creates a command that reports current internal object counts vs retention targets.
 // Uses spec-driven builder for help/flags; RunE is bound here. Surfaces "over target" so the process can take action.
 func NewRetentionStatusCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRetentionStatusCommandBuilder(), &cobra.Command{Use: "retention-status"})
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("retention-status").WithShort("Report internal object counts against retention targets").Build(), &cobra.Command{Use: "retention-status"})
 	cli.BindAsyncProgress(cmd, runRetentionStatus)
 	return cmd
 }

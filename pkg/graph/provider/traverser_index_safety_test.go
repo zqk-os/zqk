@@ -120,14 +120,14 @@ func TestVertexLabelIndex_DeterministicOrderAndNilGuards(t *testing.T) {
 	}
 
 	idx := NewVertexLabelIndex()
-	if _, err := idx.LookupByLabel(nil, "A", 10); err == nil {
+	if _, err := idx.LookupByLabel(nilContext, "A", 10); err == nil {
 		t.Fatal("expected error for nil ctx in LookupByLabel")
 	}
 	tr := NewBoundEdgeTraverser(idx, 10, time.Second)
-	if _, err := tr.Traverse1Hop(nil, TraversalQuery{StartNodeID: "a"}); err == nil {
+	if _, err := tr.Traverse1Hop(nilContext, TraversalQuery{StartNodeID: "a"}); err == nil {
 		t.Fatal("expected error for nil ctx in Traverse1Hop")
 	}
-	if _, err := tr.ExecuteCypherSubset(nil, "MATCH (n:A) RETURN n", nil); err == nil {
+	if _, err := tr.ExecuteCypherSubset(nilContext, "MATCH (n:A) RETURN n", nil); err == nil {
 		t.Fatal("expected error for nil ctx in ExecuteCypherSubset")
 	}
 

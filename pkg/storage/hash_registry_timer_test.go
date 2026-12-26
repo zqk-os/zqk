@@ -15,12 +15,12 @@ func TestHashRegistry_TimerVsContext(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 	registry := NewHashRegistry(ctx, "test_kind", kindDir)
 
-	// Start a save to trigger worker
+	// Start a save to trigger worker; Save() returns once the initial batch has flushed
+	// and the worker transitions back to waiting on the idle timer and context cancellation.
 	registry.SetHash("test.yaml", "hash123")
-	_ = registry.Save() //nolint:errcheck // Test helper - error handling not needed
-
-	// Wait for worker to be running and waiting on idle timer
-	time.Sleep(150 * time.Millisecond) // Wait past batch timeout
+	if err := registry.Save(); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
 
 	// Verify worker is running
 	if registry.workerRunning.Load() == 0 {
@@ -28,17 +28,24 @@ func TestHashRegistry_TimerVsContext(t *testing.T) {
 	}
 
 	// Cancel context while worker is waiting on idle timer (5 minutes)
-	_ = registry.InitiateShutdown() //nolint:errcheck // Test helper - error handling not needed
+	if err := registry.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown failed: %v", err)
+	}
 
 	// Worker should exit immediately, not wait 5 minutes
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	exitTimer := time.NewTimer(500 * time.Millisecond)
+	defer exitTimer.Stop()
+	exitTicker := time.NewTicker(10 * time.Millisecond)
+	defer exitTicker.Stop()
+	for {
 		if registry.workerRunning.Load() == 0 {
 			t.Log("Worker exited successfully within 500ms")
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-exitTimer.C:
+			t.Fatal("Worker did not exit within 500ms - it's waiting on the 5-minute idle timer instead of seeing context cancellation")
+		case <-exitTicker.C:
+		}
 	}
-
-	t.Fatal("Worker did not exit within 500ms - it's waiting on the 5-minute idle timer instead of seeing context cancellation")
 }

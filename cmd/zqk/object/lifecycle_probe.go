@@ -37,6 +37,10 @@ func isSuccessLifecycleTerminal(candidate string) bool {
 	return objects.IsSuccessLifecycleTerminal(candidate)
 }
 
+func isSuccessLifecycleTerminalStatus(candidate string, meta objects.Status) bool {
+	return objects.IsSuccessLifecycleTerminalStatus(candidate, meta)
+}
+
 // promoteAllowsArchiveHop reports complete (success-terminal) → archived as a
 // forward promote hop. Archive stays non-progress from mid-lifecycle statuses
 // (* → archived is still park-eligible for lateral repair).

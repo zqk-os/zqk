@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/zqk-os/zqk/pkg/concurrency"
 )
 
 var (
@@ -119,92 +121,13 @@ func (p *DefaultQueryPlanner) Plan(ctx context.Context, query *QueryAST) (*Physi
 		return nil, ErrInvalidQueryPattern
 	}
 
-	plan := &PhysicalPlan{
-		Strategy: "index_accelerated",
-	}
+	anchorID, pushedPredicates, residualPredicates := partitionStartPredicates(query.StartNode, query.Where)
+	root, strategy := buildStartOperator(query.StartNode.Kind, anchorID, pushedPredicates)
+	totalCost := root.EstimatedCost
 
-	var root *PhysicalOperator
-	totalCost := 0.0
+	current, residualPredicates, hopCost := appendTraversalSteps(root, query.Steps, residualPredicates)
+	totalCost += hopCost
 
-	// 1. Analyze Anchor Node (Start Node)
-	// If ID is specified or an equality predicate exists on ID, use IndexSeek (O(1))
-	anchorID := query.StartNode.ID
-	pushedPredicates := make([]Predicate, 0)
-	residualPredicates := make([]Predicate, 0)
-
-	startVarPrefix := ""
-	if query.StartNode.Variable != "" {
-		startVarPrefix = query.StartNode.Variable + "."
-	}
-
-	for _, pred := range query.Where {
-		if pred.Field == "id" || (startVarPrefix != "" && pred.Field == startVarPrefix+"id") {
-			if pred.Operator == "=" {
-				if strVal, ok := pred.Value.(string); ok {
-					anchorID = strVal
-				}
-			}
-		} else if (startVarPrefix != "" && strings.HasPrefix(pred.Field, startVarPrefix)) || pred.Field == "kind" {
-			pushedPredicates = append(pushedPredicates, pred)
-		} else {
-			residualPredicates = append(residualPredicates, pred)
-		}
-	}
-
-	if anchorID != "" {
-		root = &PhysicalOperator{
-			Type:          OpIndexSeek,
-			TargetKind:    query.StartNode.Kind,
-			TargetID:      anchorID,
-			Filter:        pushedPredicates,
-			EstimatedCost: 1.0,
-		}
-		totalCost += 1.0
-	} else {
-		// No specific index anchor -> full scan required
-		plan.Strategy = "full_scan"
-		root = &PhysicalOperator{
-			Type:          OpFullScan,
-			TargetKind:    query.StartNode.Kind,
-			Filter:        pushedPredicates,
-			EstimatedCost: 1000.0,
-		}
-		totalCost += 1000.0
-	}
-
-	current := root
-
-	// 2. Multi-hop traversal steps
-	for _, step := range query.Steps {
-		stepPushed := make([]Predicate, 0)
-		remResidual := make([]Predicate, 0)
-		stepVarPrefix := ""
-		if step.Node.Variable != "" {
-			stepVarPrefix = step.Node.Variable + "."
-		}
-		for _, pred := range residualPredicates {
-			if stepVarPrefix != "" && strings.HasPrefix(pred.Field, stepVarPrefix) {
-				stepPushed = append(stepPushed, pred)
-			} else {
-				remResidual = append(remResidual, pred)
-			}
-		}
-		residualPredicates = remResidual
-
-		hopOp := &PhysicalOperator{
-			Type:          OpTraverseEdge,
-			Relation:      step.Edge.Relation,
-			Direction:     step.Edge.Direction,
-			TargetKind:    step.Node.Kind,
-			Filter:        stepPushed,
-			EstimatedCost: 2.5,
-		}
-		totalCost += 2.5
-		current.Next = hopOp
-		current = hopOp
-	}
-
-	// 3. Residual Filter Operator if unpushed predicates remain
 	if len(residualPredicates) > 0 {
 		filterOp := &PhysicalOperator{
 			Type:          OpFilter,
@@ -216,18 +139,97 @@ func (p *DefaultQueryPlanner) Plan(ctx context.Context, query *QueryAST) (*Physi
 		current = filterOp
 	}
 
-	// 4. Projection Operator
 	projOp := &PhysicalOperator{
 		Type:          OpProject,
 		EstimatedCost: 0.1,
 	}
-	totalCost += 0.1
+	totalCost += projOp.EstimatedCost
 	current.Next = projOp
 
-	plan.Root = root
-	plan.EstimatedCost = totalCost
-	plan.PushdownDone = len(pushedPredicates) > 0
-	return plan, nil
+	return &PhysicalPlan{
+		Root:          root,
+		EstimatedCost: totalCost,
+		PushdownDone:  len(pushedPredicates) > 0,
+		Strategy:      strategy,
+	}, nil
+}
+
+func partitionStartPredicates(startNode NodePattern, where []Predicate) (anchorID string, pushed, residual []Predicate) {
+	anchorID = startNode.ID
+	pushed = make([]Predicate, 0)
+	residual = make([]Predicate, 0)
+
+	startVarPrefix := ""
+	if startNode.Variable != "" {
+		startVarPrefix = startNode.Variable + "."
+	}
+
+	for _, pred := range where {
+		switch {
+		case pred.Field == "id" || (startVarPrefix != "" && pred.Field == startVarPrefix+"id"):
+			if pred.Operator == "=" {
+				if strVal, ok := pred.Value.(string); ok {
+					anchorID = strVal
+				}
+			}
+		case (startVarPrefix != "" && strings.HasPrefix(pred.Field, startVarPrefix)) || pred.Field == "kind":
+			pushed = append(pushed, pred)
+		default:
+			residual = append(residual, pred)
+		}
+	}
+	return anchorID, pushed, residual
+}
+
+func buildStartOperator(targetKind, anchorID string, pushed []Predicate) (*PhysicalOperator, string) {
+	if anchorID != "" {
+		return &PhysicalOperator{
+			Type:          OpIndexSeek,
+			TargetKind:    targetKind,
+			TargetID:      anchorID,
+			Filter:        pushed,
+			EstimatedCost: 1.0,
+		}, "index_accelerated"
+	}
+	return &PhysicalOperator{
+		Type:          OpFullScan,
+		TargetKind:    targetKind,
+		Filter:        pushed,
+		EstimatedCost: 1000.0,
+	}, "full_scan"
+}
+
+func appendTraversalSteps(current *PhysicalOperator, steps []TraversalStep, residual []Predicate) (*PhysicalOperator, []Predicate, float64) {
+	totalCost := 0.0
+	for _, step := range steps {
+		stepPushed := make([]Predicate, 0)
+		remResidual := make([]Predicate, 0)
+		stepVarPrefix := ""
+		if step.Node.Variable != "" {
+			stepVarPrefix = step.Node.Variable + "."
+		}
+		for _, pred := range residual {
+			if stepVarPrefix != "" && strings.HasPrefix(pred.Field, stepVarPrefix) {
+				stepPushed = append(stepPushed, pred)
+			} else {
+				remResidual = append(remResidual, pred)
+			}
+		}
+		residual = remResidual
+
+		hopOp := &PhysicalOperator{
+			Type:          OpTraverseEdge,
+			Relation:      step.Edge.Relation,
+			Direction:     step.Edge.Direction,
+			TargetKind:    step.Node.Kind,
+			Filter:        stepPushed,
+			EstimatedCost: 2.5,
+		}
+		totalCost += hopOp.EstimatedCost
+		current.Next = hopOp
+		current = hopOp
+	}
+	return current, residual, totalCost
 }
 
 // IndexedGraphStorage provides an in-memory graph index mapping nodes and directed edges.
@@ -254,16 +256,16 @@ func (s *IndexedGraphStorage) AddNode(id string, kind string, properties map[str
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	concurrency.DoLocked(&s.mu, func() {
 
-	data := maps.Clone(properties)
-	if data == nil {
-		data = make(map[string]any)
-	}
-	data["id"] = id
-	data["kind"] = kind
-	s.nodes[id] = data
+		data := maps.Clone(properties)
+		if data == nil {
+			data = make(map[string]any)
+		}
+		data["id"] = id
+		data["kind"] = kind
+		s.nodes[id] = data
+	})
 }
 
 // AddEdge adds a directed edge to forward and reverse indexes.
@@ -271,16 +273,16 @@ func (s *IndexedGraphStorage) AddEdge(sourceID, relation, targetID string) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	concurrency.DoLocked(&s.mu, func() {
 
-	edge := Edge{
-		SourceID: sourceID,
-		Relation: relation,
-		TargetID: targetID,
-	}
-	s.outEdges[sourceID] = append(s.outEdges[sourceID], edge)
-	s.inEdges[targetID] = append(s.inEdges[targetID], edge)
+		edge := Edge{
+			SourceID: sourceID,
+			Relation: relation,
+			TargetID: targetID,
+		}
+		s.outEdges[sourceID] = append(s.outEdges[sourceID], edge)
+		s.inEdges[targetID] = append(s.inEdges[targetID], edge)
+	})
 }
 
 // GetNode retrieves a cloned copy of a node by ID using the primary index.
@@ -327,9 +329,9 @@ func (s *IndexedGraphStorage) TotalNodes() int {
 	if s == nil {
 		return 0
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.nodes)
+	return concurrency.WithRLocked(&s.mu, func() int {
+		return len(s.nodes)
+	})
 }
 
 // ResetMetrics resets inspection counters.

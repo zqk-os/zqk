@@ -32,6 +32,10 @@ flags:
     type: "bool"
     default: false
     description: "Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons, drifted doc seals) and re-check"
+  - name: "migrate-auditor-key"
+    type: "bool"
+    default: false
+    description: "Safely migrate .zqk/keystore/auditor.priv to ~/.config/zqk/auditor.priv (0600) before running diagnostics"
 
 help:
   examples:

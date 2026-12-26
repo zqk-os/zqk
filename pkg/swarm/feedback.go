@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 
@@ -24,7 +25,7 @@ func NewFeedbackProcessor(queue TaskQueue) *FeedbackProcessor {
 // Process consumes results from the dispatcher and feeds failed tasks back into the queue.
 func (f *FeedbackProcessor) Process(ctx context.Context, results <-chan TaskResult) <-chan TaskResult {
 	finalResults := make(chan TaskResult)
-	logger := logging.GetLogger()
+	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 
 	eg, gCtx := errgroup.WithContext(ctx)
 

@@ -12,46 +12,44 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// coerceType normalizes a value to the field's declared wire type (string/object/…).
-// This is persistence/validation shape — not inventing business categories or linked-object values.
-func coerceType(fieldName string, currentValue any, fieldMap map[string]any, logger logging.Logger) any {
-	// Resolved spec fields usually store "type" as a string, but some inheritance/merge
-	// paths may represent it as other shapes. Normalize to a best-effort string.
-	var fieldType string
+// resolveSpecFieldType normalizes a resolved spec field's declared "type" into a string.
+func resolveSpecFieldType(fieldMap map[string]any) string {
 	switch v := fieldMap[objects.FieldKeyType].(type) {
 	case string:
-		fieldType = v
+		return v
 	case []any:
 		if len(v) > 0 {
 			if s, ok := v[0].(string); ok {
-				fieldType = s
+				return s
 			}
 		}
 	case map[string]any:
-		// Some loaders may nest the type under an inner key.
 		if s, ok := v[objects.FieldKeyType].(string); ok {
-			fieldType = s
-		} else if s, ok := v[objects.FieldKeyName].(string); ok {
-			fieldType = s
+			return s
+		}
+		if s, ok := v[objects.FieldKeyName].(string); ok {
+			return s
 		}
 	case map[any]any:
 		if s, ok := v[objects.FieldKeyType].(string); ok {
-			fieldType = s
-		} else if s, ok := v[objects.FieldKeyName].(string); ok {
-			fieldType = s
+			return s
 		}
-	default:
-		// Keep fieldType empty to indicate an unrecognized structure.
+		if s, ok := v[objects.FieldKeyName].(string); ok {
+			return s
+		}
 	}
+	return emptyValue
+}
 
+// coerceType normalizes a value to the field's declared wire type (string/object/…).
+// This is persistence/validation shape — not inventing business categories or linked-object values.
+func coerceType(fieldName string, currentValue any, fieldMap map[string]any, logger logging.Logger) any {
+	fieldType := resolveSpecFieldType(fieldMap)
 	if fieldType == emptyValue {
 		return nil
 	}
 
 	if currentValue == nil {
-		// Some persistence paths may omit optional object/map fields entirely while the
-		// validator still reports a datatype mismatch. For object/map fields, treat a
-		// missing value as an empty object so auto-fix can make progress.
 		switch fieldType {
 		case "object", "map":
 			return map[string]any{}
@@ -60,100 +58,17 @@ func coerceType(fieldName string, currentValue any, fieldMap map[string]any, log
 		}
 	}
 
-	// Get validation rules for additional type hints
-	validation, _ := getValidationMap(fieldMap)
-
-	switch fieldType {
-	case "string", "xsd:string", "text":
-		// Coerce to string
-		if strValue := coerceToString(currentValue); strValue != nil {
-			coercedStr := *strValue
-			logging.Fluent(logger).Debug("Type coercion: converting to string").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-
-			// After successful type coercion, check if pattern fixing is needed
-			// This handles cases where we fix *string -> string AND pattern in one pass
-			if validation != nil {
-				if pattern, ok := validation["pattern"].(string); ok {
-					if fixedPattern := formatToPattern(coercedStr, pattern, logger); fixedPattern != nil {
-						logging.Fluent(logger).Debug("Type coercion: also fixed pattern after type coercion").
-							String("field", fieldName).
-							String("pattern", pattern).
-							Log()
-						return *fixedPattern
-					}
-				}
-			}
-			return coercedStr
-		}
-
-	case "int", "integer", "xsd:integer":
-		// Coerce to int
-		if intValue := coerceToInt(currentValue); intValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to int").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return *intValue
-		}
-
-	case "float", "number", "xsd:double", "xsd:float":
-		// Coerce to float
-		if floatValue := coerceToFloat(currentValue); floatValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to float").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return *floatValue
-		}
-
-	case "bool", "boolean", "xsd:boolean":
-		// Coerce to bool
-		if boolValue := coerceToBool(currentValue); boolValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to bool").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return *boolValue
-		}
-
-	case "datetime", "xsd:dateTime":
-		// Coerce to datetime string (ISO-8601 format)
-		if datetimeValue := coerceToDateTime(currentValue, logger); datetimeValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to datetime").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return *datetimeValue
-		}
-
-	case "date", "xsd:date":
-		// Coerce to date string (ISO-8601 format: YYYY-MM-DD)
-		if dateValue := coerceToDate(currentValue, logger); dateValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to date").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return *dateValue
-		}
-
-	case "object", "map":
-		// Coerce to object (e.g. event_type_counts stored as JSON string -> map)
-		if objValue := coerceToObject(currentValue, logger); objValue != nil {
-			logging.Fluent(logger).Debug("Type coercion: converting to object").
-				String("field", fieldName).
-				String("original_type", fmt.Sprintf("%T", currentValue)).
-				Log()
-			return objValue
-		}
+	validation, hasValidation := getValidationMap(fieldMap)
+	if !hasValidation {
+		validation = nil
 	}
 
-	// Check if validation has a pattern that might help with coercion
+	if coerced := coerceValueByFieldType(fieldName, fieldType, currentValue, validation, logger); coerced != nil {
+		return coerced
+	}
+
 	if validation != nil {
 		if pattern, ok := validation["pattern"].(string); ok {
-			// Try to extract/format value to match pattern
 			if formattedValue := formatToPattern(currentValue, pattern, logger); formattedValue != nil {
 				logging.Fluent(logger).Debug("Type coercion: formatting to match pattern").
 					String("field", fieldName).
@@ -165,6 +80,73 @@ func coerceType(fieldName string, currentValue any, fieldMap map[string]any, log
 	}
 
 	return nil
+}
+
+func coerceValueByFieldType(fieldName, fieldType string, currentValue any, validation map[string]any, logger logging.Logger) any {
+	switch fieldType {
+	case "string", "xsd:string", "text":
+		return coerceStringFieldWithPattern(fieldName, currentValue, validation, logger)
+	case "int", "integer", "xsd:integer":
+		if intValue := coerceToInt(currentValue); intValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to int", fieldName, currentValue)
+			return *intValue
+		}
+	case "float", "number", "xsd:double", "xsd:float":
+		if floatValue := coerceToFloat(currentValue); floatValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to float", fieldName, currentValue)
+			return *floatValue
+		}
+	case "bool", "boolean", "xsd:boolean":
+		if boolValue := coerceToBool(currentValue); boolValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to bool", fieldName, currentValue)
+			return *boolValue
+		}
+	case "datetime", "xsd:dateTime":
+		if datetimeValue := coerceToDateTime(currentValue, logger); datetimeValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to datetime", fieldName, currentValue)
+			return *datetimeValue
+		}
+	case "date", "xsd:date":
+		if dateValue := coerceToDate(currentValue, logger); dateValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to date", fieldName, currentValue)
+			return *dateValue
+		}
+	case "object", "map":
+		if objValue := coerceToObject(currentValue, logger); objValue != nil {
+			logCoercionDebug(logger, "Type coercion: converting to object", fieldName, currentValue)
+			return objValue
+		}
+	}
+	return nil
+}
+
+func logCoercionDebug(logger logging.Logger, msg, fieldName string, currentValue any) {
+	logging.Fluent(logger).Debug(msg).
+		String("field", fieldName).
+		String("original_type", fmt.Sprintf("%T", currentValue)).
+		Log()
+}
+
+func coerceStringFieldWithPattern(fieldName string, currentValue any, validation map[string]any, logger logging.Logger) any {
+	strValue := coerceToString(currentValue)
+	if strValue == nil {
+		return nil
+	}
+	coercedStr := *strValue
+	logCoercionDebug(logger, "Type coercion: converting to string", fieldName, currentValue)
+
+	if validation != nil {
+		if pattern, ok := validation["pattern"].(string); ok {
+			if fixedPattern := formatToPattern(coercedStr, pattern, logger); fixedPattern != nil {
+				logging.Fluent(logger).Debug("Type coercion: also fixed pattern after type coercion").
+					String("field", fieldName).
+					String("pattern", pattern).
+					Log()
+				return *fixedPattern
+			}
+		}
+	}
+	return coercedStr
 }
 
 // coerceToString attempts to coerce a value to string

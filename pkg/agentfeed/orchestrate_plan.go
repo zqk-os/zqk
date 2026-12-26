@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -61,10 +62,17 @@ func IsCoordinatorDutySeat(projectRoot, agentID, personaRef string) bool {
 	return NormalizeWakeMembrane(rec.Wake) == WakeMembraneMCP
 }
 
+func firstLineTrimmed(body string) string {
+	trimmed := strings.TrimSpace(body)
+	if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
+		return strings.TrimSpace(trimmed[:idx])
+	}
+	return trimmed
+}
+
 // IsOrchestratePlanBody reports whether body is a plan-dispatch directive.
 func IsOrchestratePlanBody(body string) bool {
-	first, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
-	return strings.HasPrefix(strings.TrimSpace(first), OrchestratePlanPrefix)
+	return strings.HasPrefix(firstLineTrimmed(body), OrchestratePlanPrefix)
 }
 
 // ComposeOrchestratePlanMessage builds the fail-closed first line.
@@ -120,8 +128,7 @@ func CorrespondenceHasOrchestratePlan(items []CorrespondenceItem, planID string)
 		if !IsOrchestratePlanBody(body) {
 			continue
 		}
-		first, _, _ := strings.Cut(body, "\n")
-		if strings.HasPrefix(strings.TrimSpace(first), needle) {
+		if strings.HasPrefix(firstLineTrimmed(body), needle) {
 			return true
 		}
 	}
@@ -214,14 +221,16 @@ func DispatchOrchestratePlan(in DispatchOrchestratePlanInput) (DispatchOrchestra
 	}); aerr != nil {
 		return DispatchOrchestratePlanResult{EventID: res.EventID}, errfmt.Newf("dispatch register await").Wrap(aerr)
 	}
-	_ = writeOrchestrateDuty(root, orchestrateDuty{
+	if dutyErr := writeOrchestrateDuty(root, orchestrateDuty{
 		Schema:       orchestrateDutySchema,
 		FromAgentID:  from,
 		ToAgentID:    to,
 		PlanID:       planID,
 		EventID:      res.EventID,
 		DispatchedAt: now.UTC().Format(time.RFC3339),
-	})
+	}); dutyErr != nil {
+		logging.LogSwallowedError(dutyErr)
+	}
 	return DispatchOrchestratePlanResult{EventID: res.EventID}, nil
 }
 

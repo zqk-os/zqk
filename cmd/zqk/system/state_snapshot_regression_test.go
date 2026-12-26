@@ -95,7 +95,7 @@ func TestStateDiff_IncludesFieldNameInModifiedOutput_GH2734(t *testing.T) {
 	snapA := writeTestCSnap(t, tmpDir, "snap_a.csnap", objsA)
 	snapB := writeTestCSnap(t, tmpDir, "snap_b.csnap", objsB)
 
-	output, err := executeDiffCmd("", snapA, snapB)
+	output, err := executeDiffCmd(tmpDir, snapA, snapB)
 	require.NoError(t, err)
 
 	assert.Contains(t, output, "status: expanded=draft, live=complete")

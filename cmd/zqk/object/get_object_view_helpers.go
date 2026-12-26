@@ -1,9 +1,8 @@
 package object
 
 import (
-	"strings"
-
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objectget"
@@ -12,8 +11,19 @@ import (
 
 // resolveGetViewAndHydration extracts view and link-hydration flags from the command.
 func resolveGetViewAndHydration(cmd *cobra.Command) (string, objectget.LinkHydration, error) {
-	viewName, _ := cmd.Flags().GetString("view")
-	viewName = strings.TrimSpace(viewName)
+	var flags clipkg.FlagBag
+	var viewName, linkHydrationRaw string
+	if cmd != nil && cmd.Flags() != nil {
+		if cmd.Flags().Lookup("view") != nil {
+			viewName = flags.StringTrimmed(cmd, "view")
+		}
+		if cmd.Flags().Lookup("link-hydration") != nil {
+			linkHydrationRaw = flags.String(cmd, "link-hydration")
+		}
+		if err := flags.Err(); err != nil {
+			return "", objectget.HydrationUnspecified, err
+		}
+	}
 	if viewName == emptyValue {
 		viewName = objectget.ViewDefault
 	}
@@ -31,7 +41,6 @@ func resolveGetViewAndHydration(cmd *cobra.Command) (string, objectget.LinkHydra
 		)
 	}
 
-	linkHydrationRaw, _ := cmd.Flags().GetString("link-hydration")
 	hydration, parseErr := objectget.ParseLinkHydration(linkHydrationRaw)
 	if parseErr != nil {
 		return "", objectget.HydrationUnspecified, parseErr

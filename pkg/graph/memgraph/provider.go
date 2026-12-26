@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 const (
@@ -154,10 +155,16 @@ func (w *singleConnectionWrapper) HealthCheck(ctx context.Context) error {
 }
 
 func (w *singleConnectionWrapper) Close() error {
+	return w.CloseConnection()
+}
+
+// CloseConnection returns the connection to its pool and closes the pool.
+func (w *singleConnectionWrapper) CloseConnection() error {
 	// Return connection to pool, then close pool
-	//nolint:errcheck // Connection cleanup - error acceptable
-	_ = w.pool.ReturnConnection(w.conn)
-	return w.pool.Close() //nolint:gosec
+	if err := w.pool.ReturnConnection(w.conn); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	return w.pool.Close()
 }
 
 func (w *singleConnectionWrapper) ExecuteBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {

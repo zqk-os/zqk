@@ -103,22 +103,28 @@ func GetLastMeaningfulActivity() time.Time {
 
 // ParentProcessName returns the executable/command name of the process with the given PID, or empty string on error.
 func ParentProcessName(pid int) string {
+	return parentProcessNameForOS(runtime.GOOS, pid, "/proc", ps.FindProcess)
+}
+
+func parentProcessNameForOS(goos string, pid int, procRoot string, findProc func(int) (ps.Process, error)) string {
 	if pid <= 0 {
 		return emptyValue
 	}
-	if runtime.GOOS == "linux" {
-		b, err := fileutil.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if goos == "linux" {
+		b, err := fileutil.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "comm"))
 		if err == nil {
 			return strings.TrimSpace(string(b))
 		}
 	}
 	// Try go-ps first across platforms
-	if p, err := ps.FindProcess(pid); err == nil && p != nil {
-		if exe := p.Executable(); exe != emptyValue {
-			return exe
+	if findProc != nil {
+		if p, err := findProc(pid); err == nil && p != nil {
+			if exe := p.Executable(); exe != emptyValue {
+				return exe
+			}
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return emptyValue
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -140,20 +146,27 @@ func IsParentZqk() bool {
 	if ppid <= 0 {
 		return false
 	}
-	parentName := ParentProcessName(ppid)
+	return isParentNameZqk(ParentProcessName(ppid), ourExecutableBaseName())
+}
+
+func stripExeSuffix(name string) string {
+	if len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+		return name[:len(name)-4]
+	}
+	return name
+}
+
+func isParentNameZqk(parentName, ourName string) bool {
 	if parentName == emptyValue {
 		return false
 	}
-	parentBase := strings.TrimSpace(strings.ToLower(parentName))
-	if len(parentBase) > 4 && strings.EqualFold(parentBase[len(parentBase)-4:], ".exe") {
-		parentBase = parentBase[:len(parentBase)-4]
-	}
-	ourName := strings.TrimSpace(strings.ToLower(ourExecutableBaseName()))
-	if parentBase == ourName || brand.IsProductExecutable(parentBase) {
+	parentBase := stripExeSuffix(strings.TrimSpace(strings.ToLower(parentName)))
+	ourLower := strings.TrimSpace(strings.ToLower(ourName))
+	if parentBase == ourLower || brand.IsProductExecutable(parentBase) {
 		return true
 	}
 	// Role symlinks (zqk-mcp-daemon, zqk-scheduler, …) are still the brand binary.
-	brandPrefix := ourName
+	brandPrefix := ourLower
 	if brandPrefix == emptyValue {
 		brandPrefix = brand.ExecutableName()
 	}
@@ -165,9 +178,26 @@ func ourExecutableBaseName() string {
 	if err != nil {
 		return brand.ExecutableName()
 	}
-	base := filepath.Base(exe)
-	if len(base) > 4 && strings.EqualFold(base[len(base)-4:], ".exe") {
-		base = base[:len(base)-4]
+	return stripExeSuffix(filepath.Base(exe))
+}
+
+// CheckContextActivity rejects a canceled context and records meaningful activity.
+func CheckContextActivity(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return base
+	TouchMeaningfulActivity()
+	return nil
+}
+
+// CheckContextActivityAndFormat checks command activity and reads the format flag.
+func CheckContextActivityAndFormat(ctx context.Context, flags interface{ GetString(string) (string, error) }) (string, error) {
+	if err := CheckContextActivity(ctx); err != nil {
+		return "", err
+	}
+	format, err := flags.GetString("format")
+	if err != nil {
+		return "", err
+	}
+	return format, nil
 }

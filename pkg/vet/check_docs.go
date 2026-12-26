@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -81,11 +82,12 @@ func defaultDocScrutinyExemptions(cfg *GatesConfig) []string {
 	if cfg != nil {
 		exemptions = append(exemptions, cfg.DocScrutiny.Exemptions...)
 	}
-	// Always exempt releases, archive, internal reports, root catalog, and internal code packages from public doc scrutiny
+	// Always exempt releases, archive, internal reports, gitignored CEF run artifacts, root catalog, and internal code packages from public doc scrutiny
 	return append(exemptions,
 		"docs/releases/*",
 		"docs/archive/*",
 		"docs/reports/*",
+		"docs/quality/cef-runs/*",
 		"docs/guides/README.md",
 		".zqk/process/*",
 		"pkg/*",
@@ -113,6 +115,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 	var findings []Finding
 	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if !strings.HasSuffix(strings.ToLower(info.Name()), ".md") {
@@ -120,6 +123,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 		}
 		relPath, relErr := filepath.Rel(root, path)
 		if relErr != nil {
+			logging.LogSwallowedError(relErr)
 			return nil
 		}
 		relPathSlash := filepath.ToSlash(relPath)
@@ -128,6 +132,7 @@ func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemp
 		}
 		contentBytes, readErr := fileutil.ReadFile(path)
 		if readErr != nil {
+			logging.LogSwallowedError(readErr)
 			return nil
 		}
 		findings = append(findings, scrutinizeDocMarkdown(relPathSlash, string(contentBytes), budgets, canonicalAcronyms)...)
@@ -167,7 +172,9 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 	if err != nil {
 		return findings, err
 	}
-	return append(findings, docFindings...), nil
+	findings = append(findings, docFindings...)
+	findings = append(findings, checkCEFFollowUpSummaryParity(root)...)
+	return findings, nil
 }
 
 func checkPackageREADMECatalogDrift(root string) ([]Finding, error) {

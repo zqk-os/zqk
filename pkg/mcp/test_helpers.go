@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"path/filepath"
+	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
@@ -23,6 +24,17 @@ func createTestServerWithoutRegistry() *Server {
 		ProjectRoot: filepath.Join("..", ".."),
 	}
 
+	return server
+}
+
+// createIsolatedTestServerWithoutRegistry creates a test server without agent registry
+// anchored to a hermetic t.TempDir() so tests never depend on live workspace .zqk/process state.
+func createIsolatedTestServerWithoutRegistry(t *testing.T) *Server {
+	t.Helper()
+	server := createTestServerWithoutRegistry()
+	server.initCtx = &pkgctx.CliInitializationContext{
+		ProjectRoot: t.TempDir(),
+	}
 	return server
 }
 

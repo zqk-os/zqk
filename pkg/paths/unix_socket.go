@@ -70,7 +70,7 @@ func IsShortRuntimeSocketPath(sockPath string) bool {
 	}
 	for i := 0; i < len(hashName); i++ {
 		c := hashName[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -91,8 +91,12 @@ func EnsureUnixSocketDir(sockPath string) error {
 	}
 	if IsShortRuntimeSocketPath(sockPath) {
 		userDir := filepath.Dir(dir)
-		_ = os.Chmod(userDir, DirPerm700)
-		_ = os.Chmod(dir, DirPerm700)
+		if err := os.Chmod(userDir, DirPerm700); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, DirPerm700); err != nil {
+			return err
+		}
 	}
 	return nil
 }

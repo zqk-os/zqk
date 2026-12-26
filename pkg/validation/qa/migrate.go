@@ -3,10 +3,12 @@ package qa
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -71,70 +73,22 @@ func MigrateAuditorPrivKey(opts MigrateAuditorKeyOptions) (MigrateAuditorKeyResu
 
 	srcExists := fileutil.IsRegularFile(srcPath)
 	destExists := fileutil.IsRegularFile(destPath)
-
 	if !srcExists {
-		if destExists {
-			if !opts.DryRun {
-				if chmodErr := enforceSecureKeyPerm(destPath); chmodErr != nil {
-					return res, chmodErr
-				}
-				res.PublicKeyEnsured = ensureProjectAuditorPubKey(destPath, projectPubPath)
-			}
-			res.Status = AuditorMigrateStatusAlreadyMigrated
-			res.Verified = true
-			res.Detail = fmt.Sprintf("auditor.priv is already migrated to %s", destPath)
-			return res, nil
-		}
-		res.Status = AuditorMigrateStatusNotFound
-		res.Detail = fmt.Sprintf("no auditor.priv found at %s or %s", srcPath, destPath)
-		return res, nil
+		return handleMissingSourceKey(opts, res, destExists)
 	}
 
-	srcBytes, err := fileutil.ReadFile(srcPath)
+	srcBytes, err := readSourceAuditorKey(srcPath)
 	if err != nil {
-		return res, fmt.Errorf("read source auditor private key %s: %w", srcPath, err)
-	}
-	if len(srcBytes) == 0 {
-		return res, fmt.Errorf("source auditor private key %s is empty", srcPath)
+		return res, err
 	}
 
-	if destExists {
-		destBytes, rerr := fileutil.ReadFile(destPath)
-		if rerr != nil {
-			return res, fmt.Errorf("read existing destination key %s: %w", destPath, rerr)
-		}
-		if !bytes.Equal(srcBytes, destBytes) {
-			return res, fmt.Errorf("refusing to overwrite existing different key at %s", destPath)
-		}
-		if opts.DryRun {
-			res.Status = AuditorMigrateStatusDryRun
-			res.Verified = true
-			res.Detail = fmt.Sprintf("destination %s already matches source; would verify 0600 and remove %s", destPath, srcPath)
-			return res, nil
-		}
-		if err := enforceSecureKeyPerm(destPath); err != nil {
-			return res, err
-		}
-	} else {
-		if opts.DryRun {
-			res.Status = AuditorMigrateStatusDryRun
-			res.Detail = fmt.Sprintf("would atomically copy %s to %s (0600), verify byte equality, and remove source", srcPath, destPath)
-			return res, nil
-		}
-		if err := atomicWriteSecureKey(destPath, srcBytes); err != nil {
-			return res, err
-		}
+	res, dryRunDone, err := stageDestinationKey(opts, res, srcBytes, destExists)
+	if err != nil || dryRunDone {
+		return res, err
 	}
 
 	// Verify destination contents and permissions BEFORE removing source.
-	writtenBytes, err := fileutil.ReadFile(destPath)
-	if err != nil {
-		return res, fmt.Errorf("verify migrated key %s: %w", destPath, err)
-	}
-	if !bytes.Equal(srcBytes, writtenBytes) {
-		return res, fmt.Errorf("verification failed: migrated key %s does not match source bytes", destPath)
-	}
-	if err := verifySecureKeyPerm(destPath); err != nil {
+	if err := verifyMigratedKey(destPath, srcBytes); err != nil {
 		return res, err
 	}
 	res.Verified = true
@@ -149,6 +103,78 @@ func MigrateAuditorPrivKey(opts MigrateAuditorKeyOptions) (MigrateAuditorKeyResu
 	res.Status = AuditorMigrateStatusMigrated
 	res.Detail = fmt.Sprintf("migrated auditor.priv from %s to %s (0600, verified)", srcPath, destPath)
 	return res, nil
+}
+
+func handleMissingSourceKey(opts MigrateAuditorKeyOptions, res MigrateAuditorKeyResult, destExists bool) (MigrateAuditorKeyResult, error) {
+	if destExists {
+		if !opts.DryRun {
+			if chmodErr := enforceSecureKeyPerm(res.DestPath); chmodErr != nil {
+				return res, chmodErr
+			}
+			res.PublicKeyEnsured = ensureProjectAuditorPubKey(res.DestPath, res.ProjectPubPath)
+		}
+		res.Status = AuditorMigrateStatusAlreadyMigrated
+		res.Verified = true
+		res.Detail = fmt.Sprintf("auditor.priv is already migrated to %s", res.DestPath)
+		return res, nil
+	}
+	res.Status = AuditorMigrateStatusNotFound
+	res.Detail = fmt.Sprintf("no auditor.priv found at %s or %s", res.SourcePath, res.DestPath)
+	return res, nil
+}
+
+func readSourceAuditorKey(srcPath string) ([]byte, error) {
+	srcBytes, err := fileutil.ReadFile(srcPath)
+	if err != nil {
+		return nil, fmt.Errorf("read source auditor private key %s: %w", srcPath, err)
+	}
+	if len(srcBytes) == 0 {
+		return nil, fmt.Errorf("source auditor private key %s is empty", srcPath)
+	}
+	return srcBytes, nil
+}
+
+func stageDestinationKey(opts MigrateAuditorKeyOptions, res MigrateAuditorKeyResult, srcBytes []byte, destExists bool) (MigrateAuditorKeyResult, bool, error) {
+	if destExists {
+		destBytes, rerr := fileutil.ReadFile(res.DestPath)
+		if rerr != nil {
+			return res, false, fmt.Errorf("read existing destination key %s: %w", res.DestPath, rerr)
+		}
+		if !bytes.Equal(srcBytes, destBytes) {
+			return res, false, fmt.Errorf("refusing to overwrite existing different key at %s", res.DestPath)
+		}
+		if opts.DryRun {
+			res.Status = AuditorMigrateStatusDryRun
+			res.Verified = true
+			res.Detail = fmt.Sprintf("destination %s already matches source; would verify 0600 and remove %s", res.DestPath, res.SourcePath)
+			return res, true, nil
+		}
+		if err := enforceSecureKeyPerm(res.DestPath); err != nil {
+			return res, false, err
+		}
+		return res, false, nil
+	}
+
+	if opts.DryRun {
+		res.Status = AuditorMigrateStatusDryRun
+		res.Detail = fmt.Sprintf("would atomically copy %s to %s (0600), verify byte equality, and remove source", res.SourcePath, res.DestPath)
+		return res, true, nil
+	}
+	if err := atomicWriteSecureKey(res.DestPath, srcBytes); err != nil {
+		return res, false, err
+	}
+	return res, false, nil
+}
+
+func verifyMigratedKey(destPath string, srcBytes []byte) error {
+	writtenBytes, err := fileutil.ReadFile(destPath)
+	if err != nil {
+		return fmt.Errorf("verify migrated key %s: %w", destPath, err)
+	}
+	if !bytes.Equal(srcBytes, writtenBytes) {
+		return fmt.Errorf("verification failed: migrated key %s does not match source bytes", destPath)
+	}
+	return verifySecureKeyPerm(destPath)
 }
 
 func resolveMigrationDestPath(raw string) (string, error) {
@@ -183,6 +209,7 @@ func ensureOutsideProjectRoot(projectRoot, destPath string) error {
 	absDest = resolveSymlinksBestEffort(absDest)
 	rel, err := filepath.Rel(absRoot, absDest)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil
 	}
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
@@ -225,20 +252,20 @@ func atomicWriteSecureKey(destPath string, data []byte) error {
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = fileutil.Remove(tmpPath)
+			removeTempKeyBestEffort(tmpPath)
 		}
 	}()
 
 	if err := tmp.Chmod(paths.FilePerm600); err != nil {
-		_ = tmp.Close()
+		closeTempKeyBestEffort(tmp)
 		return fmt.Errorf("set 0600 permissions on temp key file: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+		closeTempKeyBestEffort(tmp)
 		return fmt.Errorf("write temp key file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+		closeTempKeyBestEffort(tmp)
 		return fmt.Errorf("sync temp key file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -249,6 +276,18 @@ func atomicWriteSecureKey(destPath string, data []byte) error {
 	}
 	cleanup = false
 	return enforceSecureKeyPerm(destPath)
+}
+
+func removeTempKeyBestEffort(path string) {
+	if err := fileutil.Remove(path); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func closeTempKeyBestEffort(closer io.Closer) {
+	if err := closer.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func enforceSecureKeyPerm(path string) error {

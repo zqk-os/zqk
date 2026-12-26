@@ -8,8 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
@@ -143,9 +146,9 @@ func (b *InvalidationShockwaveBus) ClearSubscribers() {
 	if b == nil {
 		return
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.subscribers = make([]InvalidationSubscriber, 0)
+	concurrency.DoLocked(&b.mu, func() {
+		b.subscribers = make([]InvalidationSubscriber, 0)
+	})
 }
 
 // Broadcast dispatches the mutation event to all registered subscribers.
@@ -220,9 +223,10 @@ func broadcastInvalidationShockwaveWithOldHash(ctx context.Context, op, kind, id
 	}
 
 	var newHash string
-	if mutationOp == MutationOpPut {
+	switch mutationOp {
+	case MutationOpPut:
 		newHash = hash
-	} else if mutationOp == MutationOpDelete {
+	case MutationOpDelete:
 		if oldHash == "" {
 			oldHash = hash
 		}
@@ -241,7 +245,7 @@ func broadcastInvalidationShockwaveWithOldHash(ctx context.Context, op, kind, id
 		NewHash:    newHash,
 		Path:       path,
 		Timestamp:  time.Now(),
-		ObjectData: objectData,
+		ObjectData: objects.DeepCloneMap(objectData),
 	}
 
 	BroadcastInvalidation(ctx, event)

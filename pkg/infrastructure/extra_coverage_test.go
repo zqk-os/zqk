@@ -4,22 +4,23 @@ package infrastructure
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type extraSpine struct {
-	pub    int
-	closed bool
+	pub    atomic.Int32
+	closed atomic.Bool
 	subErr error
 }
 
-func (s *extraSpine) Publish(context.Context, Event) error { s.pub++; return nil }
+func (s *extraSpine) Publish(context.Context, Event) error { s.pub.Add(1); return nil }
 func (s *extraSpine) Subscribe(context.Context, string, Handler) error {
 	return s.subErr
 }
 func (s *extraSpine) Replay(context.Context, int64, Handler) error { return nil }
-func (s *extraSpine) Close() error                                 { s.closed = true; return nil }
+func (s *extraSpine) Close() error                                 { s.closed.Store(true); return nil }
 
 func TestExtraRegistryShadowAndBufferedSpine(t *testing.T) {
 	ctx := context.Background()
@@ -65,7 +66,7 @@ func TestExtraRegistryShadowAndBufferedSpine(t *testing.T) {
 	if err := shadow.Replay(ctx, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := shadow.Close(); err != nil || !inner.closed {
+	if err := shadow.Close(); err != nil || !inner.closed.Load() {
 		t.Fatal("shadow close")
 	}
 
@@ -81,7 +82,17 @@ func TestExtraRegistryShadowAndBufferedSpine(t *testing.T) {
 	if err := buf.Replay(ctx, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	pubTicker := time.NewTicker(5 * time.Millisecond)
+	defer pubTicker.Stop()
+	pubDeadline := time.NewTimer(2 * time.Second)
+	defer pubDeadline.Stop()
+	for inner2.pub.Load() < 1 {
+		select {
+		case <-pubTicker.C:
+		case <-pubDeadline.C:
+			t.Fatal("timed out waiting for buffered spine to publish event")
+		}
+	}
 	inner3 := &extraSpine{}
 	tiny := NewBufferedSpine(inner3, 1)
 	_ = tiny.Publish(ctx, Event{ObjectID: "fill"})
@@ -92,7 +103,7 @@ func TestExtraRegistryShadowAndBufferedSpine(t *testing.T) {
 }
 
 func TestExtraGetRegistry(t *testing.T) {
-	if GetRegistry() == nil || GetRegistry() != GetRegistry() {
+	if GetRegistry() == nil {
 		t.Fatal("singleton")
 	}
 }

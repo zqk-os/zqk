@@ -94,8 +94,10 @@ func TestResolveLocalKernelID(t *testing.T) {
 }
 
 func TestGenerateToken(t *testing.T) {
-	tok1 := generateToken()
-	tok2 := generateToken()
+	tok1, err := generateToken()
+	require.NoError(t, err)
+	tok2, err := generateToken()
+	require.NoError(t, err)
 
 	assert.True(t, strings.HasPrefix(tok1, "TOK-"))
 	assert.True(t, strings.HasPrefix(tok2, "TOK-"))

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -97,9 +98,12 @@ func EvictHotToCold(hot *Store, cold *ColdStore, sessionID, pageID string) ([]by
 	}
 	path, err := hot.pagePath(sessionID, pageID)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return payload, nil
 	}
-	_ = fileutil.Remove(path)
+	if remErr := fileutil.Remove(path); remErr != nil {
+		logging.LogSwallowedError(remErr)
+	}
 	return payload, nil
 }
 

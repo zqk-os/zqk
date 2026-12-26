@@ -9,11 +9,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestRunListenerAndUpdaterStopIsIdempotentFastAndHandlesNilInputs(t *testing.T) {
 	root := t.TempDir()
 
 	// Nil WAL must return a safe no-op stop function instead of panicking.
-	nilStop := RunListenerAndUpdater(nil, root, nil, nil)
+	nilStop := RunListenerAndUpdater(nilContext, root, nil, nil)
 	nilStop()
 	nilStop()
 
@@ -21,7 +24,7 @@ func TestRunListenerAndUpdaterStopIsIdempotentFastAndHandlesNilInputs(t *testing
 	if err != nil {
 		t.Fatalf("NewLifecycleEventWAL: %v", err)
 	}
-	stop := RunListenerAndUpdater(nil, root, wal, nil)
+	stop := RunListenerAndUpdater(nilContext, root, wal, nil)
 
 	// Calling stop concurrently and repeatedly must never panic with double-close
 	// and must complete promptly (not hang 15s from double WaitGroup.Add).

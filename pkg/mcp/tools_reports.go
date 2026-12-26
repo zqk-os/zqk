@@ -9,9 +9,9 @@ import (
 )
 
 func executeReportCommand(server *Server, reportCmd string, args map[string]any) (any, error) {
-	format := "json"
-	if f, ok := args[objects.FieldKeyFormat].(string); ok && f != "" {
-		format = f
+	format := objects.GetString(args, objects.FieldKeyFormat)
+	if format == "" {
+		format = "json"
 	}
 	cmdArgs := map[string]any{
 		"_command_path":        GetCommandPath(reportCmd),

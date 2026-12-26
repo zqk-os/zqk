@@ -86,6 +86,5 @@ func TestMaterializedView_RecentEventsCapAndWALSubscribers(t *testing.T) {
 	updateCh := make(chan struct{}, 1)
 	view.SubscribeWAL(ctx, updateCh)
 	view.StartBackgroundWALSubscriber(ctx, updateCh)
-	// Allow background goroutine to observe canceled ctx and exit.
-	time.Sleep(20 * time.Millisecond)
+	view.WaitBackgroundWALSubscribers()
 }

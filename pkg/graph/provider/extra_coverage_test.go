@@ -135,7 +135,7 @@ func TestExtraMockRetryMetricsHealth(t *testing.T) {
 	if mp, ok := pool.(*MockConnectionPool); ok {
 		_ = mp.Execute(ctx, func(GraphConnection) error { return nil })
 		_ = mp.BasePool.Stats()
-		_ = mp.BasePool.PrePopulate(ctx, func() (ConnectionWrapper, error) {
+		_ = mp.PrePopulate(ctx, func() (ConnectionWrapper, error) {
 			return &MockConnection{store: p.store}, nil
 		}, 1)
 		_ = mp.BasePool.Execute(ctx, func() (ConnectionWrapper, error) {

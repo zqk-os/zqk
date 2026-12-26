@@ -11,8 +11,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/idebridge"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
@@ -47,8 +49,12 @@ func runMetricsFeed(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	agentID, _ := cmd.Flags().GetString("agent-id")
-	notify, _ := cmd.Flags().GetBool("notify")
+	var flags clipkg.FlagBag
+	agentID := flags.String(cmd, "agent-id")
+	notify := flags.Bool(cmd, "notify")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	_, analysis, err := openAndAnalyzeCommandMetrics(projectRoot)
 	if err != nil {
@@ -94,10 +100,11 @@ func runMetricsFeed(cmd *cobra.Command, args []string) error {
 	}
 
 	// Persist to .zqk/state/ambient/metrics-rollup.json for ambient stream consumers
-	rollupPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "ambient", "metrics-rollup.json")
-	_ = fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755)
-	if b, err := json.MarshalIndent(rollup, "", "  "); err == nil {
-		_ = fileutil.WriteFile(rollupPath, b, paths.FilePerm644)
+	if persistErr := persistMetricsRollupSnapshot(projectRoot, rollup); persistErr != nil {
+		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		logging.Fluent(logger).Warn("Failed to persist ambient metrics rollup snapshot").
+			WithError(persistErr).
+			Log()
 	}
 
 	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
@@ -125,4 +132,16 @@ func runMetricsFeed(cmd *cobra.Command, args []string) error {
 	}
 
 	return cli.FormatOutput(cmd, out)
+}
+
+func persistMetricsRollupSnapshot(projectRoot string, rollup whatsnext.MetricsRollupSnapshot) error {
+	rollupPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "ambient", "metrics-rollup.json")
+	if err := fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(rollup, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fileutil.WriteFile(rollupPath, b, paths.FilePerm644)
 }

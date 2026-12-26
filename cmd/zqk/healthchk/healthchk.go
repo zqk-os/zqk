@@ -100,10 +100,15 @@ func resolveBoundRegistry(cmd *cobra.Command) (string, *healthcheck.DefaultRegis
 }
 
 func runList(cmd *cobra.Command, args []string) error {
-	projectRoot, _ := resolveHealthcheckProjectRoot(cmd)
+	projectRoot, err := resolveHealthcheckProjectRoot(cmd)
+	if err != nil {
+		projectRoot = emptyValue
+	}
 	reg, ok := healthcheck.DefaultRegistry.(*healthcheck.DefaultRegistryImpl)
 	if ok && projectRoot != emptyValue {
-		_ = reg.BindProjectRoot(projectRoot)
+		if bindErr := reg.BindProjectRoot(projectRoot); bindErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(cli.GetProfile(cmd))).Debug("healthchk list: bind project root failed").WithError(bindErr).Log()
+		}
 	}
 	source := healthchkListSource{projectRoot: projectRoot}
 	traitRegistry := objects.NewTraitRegistry()
@@ -133,7 +138,10 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	id := args[0]
-	enabled, _ := cmd.Flags().GetBool("enabled")
+	enabled, err := cmd.Flags().GetBool("enabled")
+	if err != nil {
+		return errfmt.Newf("read --enabled flag").Wrap(err)
+	}
 	if err := reg.SetEnabled(id, enabled); err != nil {
 		if fileutil.IsNotExist(err) {
 			return errfmt.Errorf("monitor %q not found", id)
@@ -161,7 +169,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 	}
 	reg, ok := healthcheck.DefaultRegistry.(*healthcheck.DefaultRegistryImpl)
 	if ok {
-		_ = reg.BindProjectRoot(projectRoot)
+		if bindErr := reg.BindProjectRoot(projectRoot); bindErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(cli.GetProfile(cmd))).Debug("healthchk run: bind project root failed").WithError(bindErr).Log()
+		}
 	}
 	id := ""
 	if len(args) > 0 {
@@ -171,7 +181,10 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
-	format, _ := cmd.Flags().GetString("format")
+	format, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return errfmt.Newf("read --format flag").Wrap(err)
+	}
 	formatNorm := strings.ToLower(strings.TrimSpace(format))
 	switch formatNorm {
 	case "", "table", "json", "yaml", "yml":
@@ -184,7 +197,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 	}
 	// Append change journal entry for single-monitor run (track over time; aggregate/compact via micro-GC)
 	if id != emptyValue && result != nil && result.Status != healthCheckStatusSkip {
-		_ = storage.CreateHealthCheckChangeJournalEntry(runCtx, projectRoot, nil, id, result.Status, result.Summary, result.Details)
+		if journalErr := storage.CreateHealthCheckChangeJournalEntry(runCtx, projectRoot, nil, id, result.Status, result.Summary, result.Details); journalErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(cli.GetProfile(cmd))).Debug("healthchk run: change journal entry failed").WithError(journalErr).Log()
+		}
 	}
 	switch formatNorm {
 	case "json":
@@ -236,8 +251,12 @@ func runBulkDisable(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	idsStr, _ := cmd.Flags().GetString("ids")
-	idsFile, _ := cmd.Flags().GetString("ids-file")
+	var flags clipkg.FlagBag
+	idsStr := flags.String(cmd, "ids")
+	idsFile := flags.String(cmd, "ids-file")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	var ids []string
 	if idsStr != emptyValue {
 		for _, s := range splitIDs(idsStr) {
@@ -257,7 +276,12 @@ func runBulkDisable(cmd *cobra.Command, args []string) error {
 		return errfmt.Errorf("provide --ids or --ids-file")
 	}
 	for _, id := range ids {
-		_ = reg.SetEnabled(id, false)
+		if setErr := reg.SetEnabled(id, false); setErr != nil {
+			logging.Fluent(logging.GetLoggerFromProfile(cli.GetProfile(cmd))).Warn("healthchk bulk disable: failed to disable monitor").
+				String("monitor_id", id).
+				WithError(setErr).
+				Log()
+		}
 	}
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Disabled %d monitor(s)\n", len(ids))))
 }

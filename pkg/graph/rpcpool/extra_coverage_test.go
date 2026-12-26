@@ -30,16 +30,20 @@ func TestExtraUnixRoundtripAndMissPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pool provider.ConnectionPool
-	deadline := time.Now().Add(2 * time.Second)
+	connectDeadline := time.NewTimer(2 * time.Second)
+	defer connectDeadline.Stop()
+	connectPoll := time.NewTicker(10 * time.Millisecond)
+	defer connectPoll.Stop()
 	for {
 		pool, err = ConnectClient(sock)
 		if err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-connectDeadline.C:
 			t.Fatalf("connect: %v", err)
+		case <-connectPoll.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
@@ -136,7 +140,7 @@ func TestExtraUnixRoundtripAndMissPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = c2.Close()
+	_ = c2.CloseConnection()
 	_ = pool.ReturnConnection(c2)
 
 	bad := &RPCConnection{client: cli.client, connID: 99}
@@ -242,3 +246,5 @@ func (extraFailPool) Close() error              { return nil }
 type extraFailConn struct{ provider.GraphConnection }
 
 func (extraFailConn) Close() error { return fmt.Errorf("close") }
+
+func (extraFailConn) CloseConnection() error { return fmt.Errorf("close") }

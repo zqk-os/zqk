@@ -58,6 +58,21 @@ func TestPurgePlanner_RejectsMixedBatchWhenNeverUnlinkPresent(t *testing.T) {
 	}
 }
 
+func TestPurgePlanner_NilAndUncatalogedFailClosed(t *testing.T) {
+	t.Parallel()
+
+	var nilPlanner *PurgePlanner
+	if _, err := nilPlanner.PlanWipe([]string{"/tmp/x"}); err == nil {
+		t.Fatal("expected error for nil planner")
+	}
+	if _, err := NewPurgePlanner(nil).PlanWipe([]string{"/tmp/x"}); err == nil {
+		t.Fatal("expected error for nil catalog")
+	}
+	if err := planWipeErr(t, "linux", "/home/tester", "/tmp/outside-catalog"); err == nil {
+		t.Fatal("expected error for path outside vendor catalog")
+	}
+}
+
 func planWipe(t *testing.T, goos, home string, candidates ...string) (*PurgePlan, error) {
 	t.Helper()
 	return NewPurgePlanner(NewVendorPathCatalog(home, goos)).PlanWipe(candidates)

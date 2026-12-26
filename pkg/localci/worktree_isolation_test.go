@@ -17,6 +17,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestCheckout_ContextCancellationAndMissingRoot(t *testing.T) {
 	t.Parallel()
 
@@ -673,13 +676,18 @@ func TestPruneOldTars_Comprehensive(t *testing.T) {
 	t.Parallel()
 	archives := t.TempDir()
 
-	// Write 6 tar files with small pauses to ensure modtime ordering
+	// Write 6 tar files with deterministic sequential modtimes.
+	baseTime := time.Now().Add(-time.Minute)
 	for i := 1; i <= 6; i++ {
 		name := fmt.Sprintf("drop-%02d.tar", i)
-		if err := fileutil.WriteFile(filepath.Join(archives, name), []byte(name), paths.FilePerm644); err != nil {
+		tarPath := filepath.Join(archives, name)
+		if err := fileutil.WriteFile(tarPath, []byte(name), paths.FilePerm644); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		ts := baseTime.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(tarPath, ts, ts); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Also write non-drop and non-tar files that should never be pruned
@@ -903,7 +911,7 @@ func TestRunGit_And_GitTrim_Failures(t *testing.T) {
 	t.Parallel()
 
 	// 1. runGit handles nil context and empty dir
-	out, err := runGit(nil, "", "version")
+	out, err := runGit(nilContext, "", "version")
 	if err != nil {
 		t.Fatalf("runGit nil ctx: %v", err)
 	}

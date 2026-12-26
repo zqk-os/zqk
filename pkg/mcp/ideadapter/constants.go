@@ -24,12 +24,6 @@ const (
 	methodLoggingSetLevel         = "logging/setLevel"
 	methodEventsSubscribe         = "events/subscribe"
 
-	// keepaliveIDPrefix marks server→IDE ping ids that flip the host hourglass.
-	// Observed: IDE closes stdio ~120s when only daemon pings run (host-invisible).
-	// TRACK: retire when Streamable HTTP is default
-	// or IDE no longer requires host-visible keepalive.
-	keepaliveIDPrefix = "zqk-ka-"
-
 	wireProtocolVersion = "protocolVersion"
 	wireClientInfo      = "clientInfo"
 	wireServerInfo      = "serverInfo"

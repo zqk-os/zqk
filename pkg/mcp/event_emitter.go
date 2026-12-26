@@ -6,12 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/objects"
-
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // EventType represents the type of event being emitted
@@ -111,13 +107,9 @@ func NewEventEmitter(bufferSize int) *EventEmitter {
 // GetBufferSize returns the buffer size for event channels
 func (ee *EventEmitter) GetBufferSize() int {
 	var bufferSize int
-	_ = concurrency.RunInRLockWithLogger(
-		&ee.mu, LockNameEventEmitterGetBufferSize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			bufferSize = ee.bufferSize
-			return nil
-		},
-	)
+	runInSystemRLock(&ee.mu, LockNameEventEmitterGetBufferSize, func() {
+		bufferSize = ee.bufferSize
+	})
 	return bufferSize
 }
 
@@ -127,26 +119,18 @@ func (ee *EventEmitter) Subscribe(subscriber EventSubscriber) string {
 	ee.subscriptionsTotal.Add(1)
 	var subscriberID string
 	var eventTypes []EventType
-	_ = concurrency.RunInLockWithLogger(
-		&ee.mu, LockNameEventEmitterSubscribe, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			subscriberID = subscriber.ID()
-			ee.subscribers[subscriberID] = subscriber
-			eventTypes = subscriber.EventTypes()
-			return nil
-		},
-	)
+	runInSystemLock(&ee.mu, LockNameEventEmitterSubscribe, func() {
+		subscriberID = subscriber.ID()
+		ee.subscribers[subscriberID] = subscriber
+		eventTypes = subscriber.EventTypes()
+	})
 
 	// Index by event type for fast lookup (re-acquire lock)
-	_ = concurrency.RunInLockWithLogger(
-		&ee.mu, LockNameEventEmitterSubscribeIndex, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, eventType := range eventTypes {
-				ee.typeIndex[eventType] = append(ee.typeIndex[eventType], subscriberID)
-			}
-			return nil
-		},
-	)
+	runInSystemLock(&ee.mu, LockNameEventEmitterSubscribeIndex, func() {
+		for _, eventType := range eventTypes {
+			ee.typeIndex[eventType] = append(ee.typeIndex[eventType], subscriberID)
+		}
+	})
 
 	return subscriberID
 }
@@ -156,41 +140,33 @@ func (ee *EventEmitter) Unsubscribe(subscriberID string) {
 	var subscriber EventSubscriber
 	var exists bool
 	var eventTypes []EventType
-	_ = concurrency.RunInLockWithLogger(
-		&ee.mu, LockNameEventEmitterUnsubscribeCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			var ok bool
-			subscriber, ok = ee.subscribers[subscriberID]
-			exists = ok
-			if exists {
-				eventTypes = subscriber.EventTypes()
-			}
-			return nil
-		},
-	)
+	runInSystemLock(&ee.mu, LockNameEventEmitterUnsubscribeCheck, func() {
+		var ok bool
+		subscriber, ok = ee.subscribers[subscriberID]
+		exists = ok
+		if exists {
+			eventTypes = subscriber.EventTypes()
+		}
+	})
 
 	if !exists {
 		return
 	}
 
 	// Remove from type index (re-acquire lock)
-	_ = concurrency.RunInLockWithLogger(
-		&ee.mu, LockNameEventEmitterUnsubscribeRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			// Remove from type index
-			for _, eventType := range eventTypes {
-				ids := ee.typeIndex[eventType]
-				for i, id := range ids {
-					if id == subscriberID {
-						ee.typeIndex[eventType] = append(ids[:i], ids[i+1:]...)
-						break
-					}
+	runInSystemLock(&ee.mu, LockNameEventEmitterUnsubscribeRemove, func() {
+		// Remove from type index
+		for _, eventType := range eventTypes {
+			ids := ee.typeIndex[eventType]
+			for i, id := range ids {
+				if id == subscriberID {
+					ee.typeIndex[eventType] = append(ids[:i], ids[i+1:]...)
+					break
 				}
 			}
-			delete(ee.subscribers, subscriberID)
-			return nil
-		},
-	)
+		}
+		delete(ee.subscribers, subscriberID)
+	})
 }
 
 // EventEmitterAdapter wraps an MCP EventEmitter to satisfy the agentfeed EventEmitter interface.
@@ -261,19 +237,15 @@ func (ee *EventEmitter) Emit(event *Event) int {
 	}
 
 	var subscribers []EventSubscriber
-	_ = concurrency.RunInRLockWithLogger(
-		&ee.mu, LockNameEventEmitterEmitCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			subscriberIDs := ee.typeIndex[event.Type]
-			subscribers = make([]EventSubscriber, 0, len(subscriberIDs))
-			for _, id := range subscriberIDs {
-				if sub, exists := ee.subscribers[id]; exists {
-					subscribers = append(subscribers, sub)
-				}
+	runInSystemRLock(&ee.mu, LockNameEventEmitterEmitCopy, func() {
+		subscriberIDs := ee.typeIndex[event.Type]
+		subscribers = make([]EventSubscriber, 0, len(subscriberIDs))
+		for _, id := range subscriberIDs {
+			if sub, exists := ee.subscribers[id]; exists {
+				subscribers = append(subscribers, sub)
 			}
-			return nil
-		},
-	)
+		}
+	})
 
 	// Send to all subscribers (non-blocking)
 	sentCount := 0
@@ -306,36 +278,28 @@ func (ee *EventEmitter) Emit(event *Event) int {
 // GetSubscriberCount returns the number of active subscribers
 func (ee *EventEmitter) GetSubscriberCount() int {
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&ee.mu, LockNameEventEmitterGetSubscriberCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = 0
-			for _, sub := range ee.subscribers {
-				if sub != nil && sub.IsActive() {
-					count++
-				}
+	runInSystemRLock(&ee.mu, LockNameEventEmitterGetSubscriberCount, func() {
+		count = 0
+		for _, sub := range ee.subscribers {
+			if sub != nil && sub.IsActive() {
+				count++
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return count
 }
 
 // GetSubscriberCountByType returns the number of subscribers for a specific event type
 func (ee *EventEmitter) GetSubscriberCountByType(eventType EventType) int {
 	var count int
-	_ = concurrency.RunInRLockWithLogger(
-		&ee.mu, LockNameEventEmitterGetSubscriberCountByType, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			count = 0
-			for _, id := range ee.typeIndex[eventType] {
-				if sub, ok := ee.subscribers[id]; ok && sub != nil && sub.IsActive() {
-					count++
-				}
+	runInSystemRLock(&ee.mu, LockNameEventEmitterGetSubscriberCountByType, func() {
+		count = 0
+		for _, id := range ee.typeIndex[eventType] {
+			if sub, ok := ee.subscribers[id]; ok && sub != nil && sub.IsActive() {
+				count++
 			}
-			return nil
-		},
-	)
+		}
+	})
 	return count
 }
 
@@ -343,44 +307,36 @@ func (ee *EventEmitter) GetSubscriberCountByType(eventType EventType) int {
 func (ee *EventEmitter) Cleanup() {
 	var inactiveIDs []string
 	var subscribersToClean map[string]EventSubscriber
-	_ = concurrency.RunInRLockWithLogger(
-		&ee.mu, LockNameEventEmitterCleanupCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			inactiveIDs = make([]string, 0)
-			subscribersToClean = make(map[string]EventSubscriber)
-			for id, subscriber := range ee.subscribers {
-				if !subscriber.IsActive() {
-					inactiveIDs = append(inactiveIDs, id)
-					subscribersToClean[id] = subscriber
-				}
+	runInSystemRLock(&ee.mu, LockNameEventEmitterCleanupCheck, func() {
+		inactiveIDs = make([]string, 0)
+		subscribersToClean = make(map[string]EventSubscriber)
+		for id, subscriber := range ee.subscribers {
+			if !subscriber.IsActive() {
+				inactiveIDs = append(inactiveIDs, id)
+				subscribersToClean[id] = subscriber
 			}
-			return nil
-		},
-	)
+		}
+	})
 
 	if len(inactiveIDs) == 0 {
 		return
 	}
 
 	// Remove inactive subscribers (re-acquire lock)
-	_ = concurrency.RunInLockWithLogger(
-		&ee.mu, LockNameEventEmitterCleanupRemove, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			for _, id := range inactiveIDs {
-				// Remove from type index
-				subscriber := subscribersToClean[id]
-				for _, eventType := range subscriber.EventTypes() {
-					ids := ee.typeIndex[eventType]
-					for i, sid := range ids {
-						if sid == id {
-							ee.typeIndex[eventType] = append(ids[:i], ids[i+1:]...)
-							break
-						}
+	runInSystemLock(&ee.mu, LockNameEventEmitterCleanupRemove, func() {
+		for _, id := range inactiveIDs {
+			// Remove from type index
+			subscriber := subscribersToClean[id]
+			for _, eventType := range subscriber.EventTypes() {
+				ids := ee.typeIndex[eventType]
+				for i, sid := range ids {
+					if sid == id {
+						ee.typeIndex[eventType] = append(ids[:i], ids[i+1:]...)
+						break
 					}
 				}
-				delete(ee.subscribers, id)
 			}
-			return nil
-		},
-	)
+			delete(ee.subscribers, id)
+		}
+	})
 }

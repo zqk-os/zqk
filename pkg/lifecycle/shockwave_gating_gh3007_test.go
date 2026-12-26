@@ -3,8 +3,10 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -312,11 +314,20 @@ func TestApplyDependencyRefEvent_RequirementAndGoalGatedOnAllChildren(t *testing
 		objects.FieldKeyCriteriaRefs:    []any{"CRIT-GATE-1"},
 	})
 
+	runSuffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	baseVer := time.Now().UTC()
+	t.Cleanup(func() {
+		dependencyEventStamps.Lock()
+		delete(dependencyEventStamps.latest, "REQ-GATE-1")
+		delete(dependencyEventStamps.latest, "GOAL-GATE-MULTI")
+		dependencyEventStamps.Unlock()
+	})
+
 	// 1. Even if TST-GATE-1 sends test_case->complete shockwave to REQ-GATE-1, CRIT-GATE-2 is still open -> REQ-GATE-1 must NOT complete.
 	applyDependencyRefEvent(ctx, logger, realStorage, DependencyRefEvent{
 		ProjectRoot: projectRoot,
-		EventID:     "evt-req-partial",
-		Version:     "2030-01-01T00:00:00.000000001Z",
+		EventID:     "evt-req-partial-" + runSuffix,
+		Version:     baseVer.Add(1 * time.Nanosecond).Format(time.RFC3339Nano),
 		TargetID:    "REQ-GATE-1",
 		TriggerID:   "TST-GATE-1",
 		TriggerKind: objects.KindTestCase,
@@ -344,8 +355,8 @@ func TestApplyDependencyRefEvent_RequirementAndGoalGatedOnAllChildren(t *testing
 	}
 	applyDependencyRefEvent(ctx, logger, realStorage, DependencyRefEvent{
 		ProjectRoot: projectRoot,
-		EventID:     "evt-goal-partial",
-		Version:     "2030-01-01T00:00:00.000000002Z",
+		EventID:     "evt-goal-partial-" + runSuffix,
+		Version:     baseVer.Add(2 * time.Nanosecond).Format(time.RFC3339Nano),
 		TargetID:    "GOAL-GATE-MULTI",
 		TriggerID:   "REQ-GATE-2",
 		TriggerKind: objects.KindRequirement,
@@ -364,8 +375,8 @@ func TestApplyDependencyRefEvent_RequirementAndGoalGatedOnAllChildren(t *testing
 	}
 	applyDependencyRefEvent(ctx, logger, realStorage, DependencyRefEvent{
 		ProjectRoot: projectRoot,
-		EventID:     "evt-req-complete",
-		Version:     "2030-01-01T00:00:00.000000003Z",
+		EventID:     "evt-req-complete-" + runSuffix,
+		Version:     baseVer.Add(3 * time.Nanosecond).Format(time.RFC3339Nano),
 		TargetID:    "REQ-GATE-1",
 		TriggerID:   "TST-GATE-1",
 		TriggerKind: objects.KindTestCase,
@@ -378,8 +389,8 @@ func TestApplyDependencyRefEvent_RequirementAndGoalGatedOnAllChildren(t *testing
 	}
 	applyDependencyRefEvent(ctx, logger, realStorage, DependencyRefEvent{
 		ProjectRoot: projectRoot,
-		EventID:     "evt-goal-complete",
-		Version:     "2030-01-01T00:00:00.000000004Z",
+		EventID:     "evt-goal-complete-" + runSuffix,
+		Version:     baseVer.Add(4 * time.Nanosecond).Format(time.RFC3339Nano),
 		TargetID:    "GOAL-GATE-MULTI",
 		TriggerID:   "REQ-GATE-1",
 		TriggerKind: objects.KindRequirement,

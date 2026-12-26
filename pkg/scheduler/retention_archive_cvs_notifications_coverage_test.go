@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,12 +25,12 @@ func TestExtended_RetentionTolerance_ArchiveAndConfig(t *testing.T) {
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -223,7 +224,10 @@ func TestExtended_JobTriggerQueue_Advanced(t *testing.T) {
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Error("expected true when needsCAS and not debounced")
 	}
-	time.Sleep(20 * time.Millisecond)
+	// Backdate lastCASReconcileAt deterministically past debounce interval
+	q.mu.Lock()
+	q.lastCASReconcileAt = time.Now().Add(-time.Second)
+	q.mu.Unlock()
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Error("expected true after debounce elapsed")
 	}

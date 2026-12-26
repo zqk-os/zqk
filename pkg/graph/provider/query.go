@@ -29,7 +29,7 @@ func ToLabel(kind string) string {
 	}
 	label := strings.Join(labelParts, "")
 	for _, r := range label {
-		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return "" // Reject unsafe label
 		}
 	}

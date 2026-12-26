@@ -33,6 +33,26 @@ func NewSchedulerJobBuilder() *SchedulerJobBuilder {
 
 // addSchedulerJobFields adds the scheduler_job fields
 func (b *SchedulerJobBuilder) addSchedulerJobFields() {
+	b.addSchedulerJobFieldsPart1()
+	b.addSchedulerJobFieldsPart2()
+	b.addSchedulerJobFieldsPart3()
+	b.addSchedulerJobFieldsPart4()
+	b.addSchedulerJobFieldsPart5()
+	b.addSchedulerJobFieldsPart6()
+	b.addSchedulerJobFieldsPart7()
+	b.addSchedulerJobFieldsPart8()
+	b.addSchedulerJobFieldsPart9()
+	b.addSchedulerJobFieldsPart10()
+	b.addSchedulerJobFieldsPart11()
+	b.addSchedulerJobFieldsPart12()
+	b.addSchedulerJobFieldsPart13()
+	b.addSchedulerJobFieldsPart14()
+	b.addSchedulerJobFieldsPart15()
+	b.addSchedulerJobFieldsPart16()
+	b.addSchedulerJobFieldsPart17()
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("action_ref", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -87,6 +107,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-024"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("auth_config", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -148,6 +171,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-024"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("callback_on_completion", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -202,6 +228,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-017"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart4() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("callback_on_status", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -261,6 +290,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-019"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart5() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("category", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -316,6 +348,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-010"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart6() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("command_args", "array").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -370,6 +405,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-004"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart7() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("environment_variables", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -428,6 +466,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-008"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart8() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("idle_shutdown_seconds", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -455,6 +496,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("quantity").
 		WithProfileCode("SCH-022"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart9() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("job_type", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -524,6 +568,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-001"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart10() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("last_run_at", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").
@@ -580,6 +627,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-021"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart11() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("listener_port", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -640,6 +690,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-026"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart12() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("max_runtime_seconds", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -695,6 +748,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-035"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart13() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("next_run_at", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation.").
@@ -756,6 +812,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-027"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart14() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("retry_count", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -810,6 +869,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("quantity").
 		WithProfileCode("SCH-015"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart15() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("route_handlers", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -864,6 +926,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("SCH-003"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart16() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("transactional", "boolean").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").
@@ -926,6 +991,9 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("SCH-002"))
+}
+
+func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart17() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("working_directory", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin.").

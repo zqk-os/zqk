@@ -42,7 +42,11 @@ func NewSchedulerJobLifecycleBuilder() *SchedulerJobLifecycleBuilder {
 
 // addSchedulerJobLifecycleData adds the scheduler_job lifecycle statuses and transitions
 func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
+	b.addSchedulerJobLifecycleDataPart1()
+	b.addSchedulerJobLifecycleDataPart2()
+}
 
+func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -82,7 +86,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		System:      true,
 		Description: "Job encountered an error during execution or scheduling",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -90,7 +93,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "active",
@@ -98,7 +100,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      true,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "pending",
 		To:          "active",
@@ -106,7 +107,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "pending",
@@ -114,7 +114,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "active",
 		To:          "disabled",
@@ -122,7 +121,9 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
+}
 
+func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "disabled",
 		To:          "active",
@@ -130,7 +131,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
@@ -138,7 +138,6 @@ func (b *SchedulerJobLifecycleBuilder) addSchedulerJobLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "error",

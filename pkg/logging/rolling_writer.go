@@ -5,8 +5,10 @@ import (
 	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -95,36 +97,102 @@ func (f *RollingWriterFactory) createSimpleWriter(filePath string) (RollingWrite
 	return &simpleFileWriter{file: file}, nil
 }
 
-// createSizeBasedWriter creates a size-based rolling writer
-func (f *RollingWriterFactory) createSizeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	config := SizeBasedRollingConfig{
-		MaxSize:  policy.MaxSize,
-		MaxFiles: policy.MaxFiles,
-	}
-
-	// Apply defaults
+func normalizeSizeBasedRollingConfig(config SizeBasedRollingConfig) SizeBasedRollingConfig {
+	defaults := DefaultRollingPolicy()
 	if config.MaxSize <= 0 {
-		config.MaxSize = DefaultRollingPolicy().MaxSize
+		config.MaxSize = defaults.MaxSize
 	}
 	if config.MaxFiles <= 0 {
-		config.MaxFiles = DefaultRollingPolicy().MaxFiles
+		config.MaxFiles = defaults.MaxFiles
 	}
+	return config
+}
 
+// createSizeBasedWriter creates a size-based rolling writer
+func (f *RollingWriterFactory) createSizeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
+	config := normalizeSizeBasedRollingConfig(SizeBasedRollingConfig{
+		MaxSize:  policy.MaxSize,
+		MaxFiles: policy.MaxFiles,
+	})
 	return NewSizeBasedRollingWriter(filePath, config)
 }
 
 // createTimeBasedWriter creates a time-based rolling writer
 func (f *RollingWriterFactory) createTimeBasedWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	// Time-based rolling not yet implemented - fall back to size-based
-	// TODO: Implement time-based rotation
-	return f.createSizeBasedWriter(filePath, policy)
+	interval, err := rotationInterval(policy)
+	if err != nil {
+		return nil, err
+	}
+	base, err := f.createSizeBasedWriter(filePath, RollingPolicy{
+		MaxSize:  1 << 62,
+		MaxFiles: policy.MaxFiles,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sizeWriter, ok := base.(*SizeBasedRollingWriter)
+	if !ok {
+		return nil, errfmt.Errorf("time-based rotation requires a size-based writer")
+	}
+	return &timeBasedRollingWriter{SizeBasedRollingWriter: sizeWriter, interval: interval, openedAt: time.Now()}, nil
 }
 
 // createSizeAndTimeWriter creates a combined size and time-based rolling writer
 func (f *RollingWriterFactory) createSizeAndTimeWriter(filePath string, policy RollingPolicy) (RollingWriter, error) {
-	// Combined strategy not yet implemented - fall back to size-based
-	// TODO: Implement combined size and time-based rotation
-	return f.createSizeBasedWriter(filePath, policy)
+	interval, err := rotationInterval(policy)
+	if err != nil {
+		return nil, err
+	}
+	base, err := f.createSizeBasedWriter(filePath, policy)
+	if err != nil {
+		return nil, err
+	}
+	sizeWriter, ok := base.(*SizeBasedRollingWriter)
+	if !ok {
+		return nil, errfmt.Errorf("combined rotation requires a size-based writer")
+	}
+	return &timeBasedRollingWriter{SizeBasedRollingWriter: sizeWriter, interval: interval, openedAt: time.Now()}, nil
+}
+
+func rotationInterval(policy RollingPolicy) (time.Duration, error) {
+	spec := strings.TrimSpace(policy.RotateEvery)
+	if spec == "" {
+		spec = strings.TrimSpace(policy.MaxAge)
+	}
+	if spec == "" {
+		return 24 * time.Hour, nil
+	}
+	if strings.HasSuffix(spec, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(spec, "d"))
+		if err != nil || days <= 0 {
+			return 0, errfmt.Errorf("invalid rotation interval %q", spec)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(spec)
+	if err != nil || d <= 0 {
+		return 0, errfmt.Errorf("invalid rotation interval %q", spec)
+	}
+	return d, nil
+}
+
+type timeBasedRollingWriter struct {
+	*SizeBasedRollingWriter
+	interval time.Duration
+	openedAt time.Time
+}
+
+func (w *timeBasedRollingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.currentFile != nil && w.currentSize > 0 && time.Since(w.openedAt) >= w.interval {
+		if err := w.rotateLocked(); err != nil {
+			w.mu.Unlock()
+			return 0, errfmt.Newf("failed to rotate log file by time").Wrap(err)
+		}
+		w.openedAt = time.Now()
+	}
+	w.mu.Unlock()
+	return w.SizeBasedRollingWriter.Write(p)
 }
 
 // simpleFileWriter is a simple file writer without rolling
@@ -153,7 +221,7 @@ func (w *simpleFileWriter) Write(p []byte) (n int, err error) {
 
 func (w *simpleFileWriter) Close() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		"simple_file_writer_close",
@@ -162,7 +230,9 @@ func (w *simpleFileWriter) Close() error {
 			w.file = nil
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 	if file != nil {
 		return file.Close()
 	}
@@ -171,7 +241,7 @@ func (w *simpleFileWriter) Close() error {
 
 func (w *simpleFileWriter) Sync() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&w.mu,
 		pkgctx.NewSystemContext(),
 		"simple_file_writer_sync",
@@ -179,7 +249,9 @@ func (w *simpleFileWriter) Sync() error {
 			file = w.file
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 	if file != nil {
 		return file.Sync()
 	}
@@ -205,12 +277,7 @@ type SizeBasedRollingWriter struct {
 
 // NewSizeBasedRollingWriter creates a new size-based rolling writer
 func NewSizeBasedRollingWriter(basePath string, config SizeBasedRollingConfig) (*SizeBasedRollingWriter, error) {
-	if config.MaxSize <= 0 {
-		config.MaxSize = DefaultRollingPolicy().MaxSize
-	}
-	if config.MaxFiles <= 0 {
-		config.MaxFiles = DefaultRollingPolicy().MaxFiles
-	}
+	config = normalizeSizeBasedRollingConfig(config)
 
 	// Create directory if needed
 	if err := fileutil.EnsureDir(filepath.Dir(basePath)); err != nil {
@@ -226,7 +293,7 @@ func NewSizeBasedRollingWriter(basePath string, config SizeBasedRollingConfig) (
 	// Get current file size
 	stat, err := f.Stat()
 	if err != nil {
-		_ = f.Close()
+		recordInternalLoggingError(f.Close())
 		return nil, errfmt.Newf("failed to stat log file").Wrap(err)
 	}
 
@@ -262,7 +329,7 @@ func (rtw *SizeBasedRollingWriter) Write(p []byte) (n int, err error) {
 				}
 			} else if fileutil.IsNotExist(statErr) {
 				if rtw.currentFile != nil {
-					_ = rtw.currentFile.Close()
+					recordInternalLoggingError(rtw.currentFile.Close())
 				}
 				f, openErr := fileutil.OpenFile(rtw.basePath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
 				if openErr != nil {
@@ -319,11 +386,13 @@ func (rtw *SizeBasedRollingWriter) rotateLocked() error {
 	// Rename current file to rotated name
 	if err := fileutil.Rename(rtw.basePath, rotatedPath); err != nil {
 		// If rename fails, try to continue with new file
+		LogSwallowedError(err)
 	}
 
 	// Clean up old rotated files
 	if err := rtw.cleanupOldFilesLocked(); err != nil {
 		// Log error but don't fail rotation
+		LogSwallowedError(err)
 	}
 
 	// Open new file
@@ -338,12 +407,16 @@ func (rtw *SizeBasedRollingWriter) rotateLocked() error {
 	return nil
 }
 
+func splitRollingBasePath(basePath string) (dir, nameWithoutExt, ext string) {
+	dir = filepath.Dir(basePath)
+	baseName := filepath.Base(basePath)
+	ext = filepath.Ext(baseName)
+	return dir, strings.TrimSuffix(baseName, ext), ext
+}
+
 // getRotatedPath generates a path for a rotated file
 func (rtw *SizeBasedRollingWriter) getRotatedPath(rotationNum int) string {
-	dir := filepath.Dir(rtw.basePath)
-	baseName := filepath.Base(rtw.basePath)
-	ext := filepath.Ext(baseName)
-	nameWithoutExt := strings.TrimSuffix(baseName, ext)
+	dir, nameWithoutExt, ext := splitRollingBasePath(rtw.basePath)
 
 	// Format: <name>-<timestamp>-<rotation>.ext
 	timestamp := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
@@ -352,10 +425,7 @@ func (rtw *SizeBasedRollingWriter) getRotatedPath(rotationNum int) string {
 
 // cleanupOldFilesLocked removes old rotated files beyond maxFiles limit (must be called with mu held)
 func (rtw *SizeBasedRollingWriter) cleanupOldFilesLocked() error {
-	dir := filepath.Dir(rtw.basePath)
-	baseName := filepath.Base(rtw.basePath)
-	ext := filepath.Ext(baseName)
-	nameWithoutExt := strings.TrimSuffix(baseName, ext)
+	dir, nameWithoutExt, ext := splitRollingBasePath(rtw.basePath)
 
 	// Pattern: <name>-<timestamp>-<rotation>.ext
 	pattern := nameWithoutExt + "-*-*" + ext
@@ -391,7 +461,7 @@ func (rtw *SizeBasedRollingWriter) cleanupOldFilesLocked() error {
 // Close implements io.Closer interface
 func (rtw *SizeBasedRollingWriter) Close() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&rtw.mu,
 		pkgctx.NewSystemContext(),
 		"rolling_writer_close",
@@ -400,7 +470,9 @@ func (rtw *SizeBasedRollingWriter) Close() error {
 			rtw.currentFile = nil
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if file != nil {
 		return file.Close()
@@ -412,7 +484,7 @@ func (rtw *SizeBasedRollingWriter) Close() error {
 // Sync flushes the current file to disk
 func (rtw *SizeBasedRollingWriter) Sync() error {
 	var file *fileutil.File
-	_ = concurrency.WithLockCtx(
+	if err := concurrency.WithLockCtx(
 		&rtw.mu,
 		pkgctx.NewSystemContext(),
 		"rolling_writer_sync",
@@ -420,7 +492,9 @@ func (rtw *SizeBasedRollingWriter) Sync() error {
 			file = rtw.currentFile
 			return nil
 		},
-	)
+	); err != nil {
+		return err
+	}
 
 	if file != nil {
 		return file.Sync()

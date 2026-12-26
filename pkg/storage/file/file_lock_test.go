@@ -24,7 +24,7 @@ func TestFileLock_BasicLockUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Acquire lock
 	if err := fileLock.Lock(); err != nil {
@@ -55,7 +55,7 @@ func TestFileLock_TryLock_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Try to acquire lock (should succeed)
 	acquired, err := fileLock.TryLock()
@@ -81,7 +81,7 @@ func TestFileLock_TryLock_AlreadyLocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock1.Close()
+	defer func() { _ = fileLock1.Close() }()
 
 	if err := fileLock1.Lock(); err != nil {
 		t.Fatalf("Failed to acquire first lock: %v", err)
@@ -92,7 +92,7 @@ func TestFileLock_TryLock_AlreadyLocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	acquired, err := fileLock2.TryLock()
 	if err != nil {
@@ -116,7 +116,7 @@ func TestFileLock_LockWithTimeout_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock.Close()
+	defer func() { _ = fileLock.Close() }()
 
 	// Acquire lock with timeout (should succeed immediately)
 	if err := fileLock.LockWithTimeout(1 * time.Second); err != nil {
@@ -138,7 +138,7 @@ func TestFileLock_LockWithTimeout_Timeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create file lock: %v", err)
 	}
-	defer fileLock1.Close()
+	defer func() { _ = fileLock1.Close() }()
 
 	if err := fileLock1.Lock(); err != nil {
 		t.Fatalf("Failed to acquire first lock: %v", err)
@@ -149,7 +149,7 @@ func TestFileLock_LockWithTimeout_Timeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	start := time.Now()
 	err = fileLock2.LockWithTimeout(100 * time.Millisecond)
@@ -168,6 +168,35 @@ func TestFileLock_LockWithTimeout_Timeout(t *testing.T) {
 	// Release first lock
 	if err := fileLock1.Unlock(); err != nil {
 		t.Fatalf("Failed to release first lock: %v", err)
+	}
+}
+
+func TestJitteredLockBackoff_BoundsAndDeadlineCap(t *testing.T) {
+	if got := jitteredLockBackoff(50*time.Millisecond, 0); got != 0 {
+		t.Fatalf("expected 0 when remaining=0, got %v", got)
+	}
+	if got := jitteredLockBackoff(50*time.Millisecond, -time.Millisecond); got != 0 {
+		t.Fatalf("expected 0 when remaining<0, got %v", got)
+	}
+	if got := jitteredLockBackoff(time.Nanosecond, 10*time.Millisecond); got != time.Nanosecond {
+		t.Fatalf("expected 1ns when backoff=1ns, got %v", got)
+	}
+	if got := jitteredLockBackoff(100*time.Millisecond, 7*time.Millisecond); got != 7*time.Millisecond {
+		t.Fatalf("expected remaining cap 7ms, got %v", got)
+	}
+
+	backoff := 40 * time.Millisecond
+	minBound := backoff / 2
+	seen := make(map[time.Duration]struct{}, 64)
+	for range 64 {
+		got := jitteredLockBackoff(backoff, time.Second)
+		if got < minBound || got > backoff {
+			t.Fatalf("jittered backoff %v outside [%v, %v]", got, minBound, backoff)
+		}
+		seen[got] = struct{}{}
+	}
+	if len(seen) < 2 {
+		t.Fatalf("expected jittered backoff to vary across samples, got %d distinct values", len(seen))
 	}
 }
 
@@ -364,7 +393,7 @@ func TestFileLock_Close_ReleasesLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create second file lock: %v", err)
 	}
-	defer fileLock2.Close()
+	defer func() { _ = fileLock2.Close() }()
 
 	acquired, err := fileLock2.TryLock()
 	if err != nil {
@@ -410,7 +439,7 @@ func TestFileLock_OwnershipMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create lock: %v", err)
 	}
-	defer fl.Close()
+	defer func() { _ = fl.Close() }()
 
 	if err := fl.Lock(); err != nil {
 		t.Fatalf("Failed to acquire lock: %v", err)
@@ -460,7 +489,7 @@ func TestFileLock_StaleLockRecovery_DeadPID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock failed: %v", err)
 	}
-	defer fl.Close()
+	defer func() { _ = fl.Close() }()
 
 	// TryLock should detect dead PID, reclaim the stale lock, and succeed
 	acquired, err := fl.TryLock()
@@ -526,7 +555,7 @@ func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock holder failed: %v", err)
 	}
-	defer holder.Close()
+	defer func() { _ = holder.Close() }()
 
 	if err := holder.Lock(); err != nil {
 		t.Fatalf("holder.Lock failed: %v", err)
@@ -549,7 +578,7 @@ func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFileLock contender failed: %v", err)
 	}
-	defer contender.Close()
+	defer func() { _ = contender.Close() }()
 
 	acquired, err := contender.TryLock()
 	if err != nil {
@@ -636,13 +665,18 @@ func TestFileLock_ConcurrentStaleReclaim_NoSplitInodeTwoOwners(t *testing.T) {
 		}
 
 		close(start)
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
-				break
+		waitTimer := time.NewTimer(2 * time.Second)
+		waitTicker := time.NewTicker(2 * time.Millisecond)
+		for winners.Load() < 1 || winners.Load()+rejections.Load() != contenders {
+			select {
+			case <-waitTimer.C:
+				goto waitRoundDone
+			case <-waitTicker.C:
 			}
-			time.Sleep(2 * time.Millisecond)
 		}
+	waitRoundDone:
+		waitTimer.Stop()
+		waitTicker.Stop()
 		close(releaseWinners)
 		wg.Wait()
 		close(errCh)

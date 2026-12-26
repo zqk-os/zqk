@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -459,41 +460,40 @@ func VerifyCapabilityGrantSignature(g *CapabilityGrant, trustedKeys map[string]e
 	return nil
 }
 
-// IssueCapabilityGrant validates the request, signs the grant with Ed25519, persists it
-// atomically, and appends a tamper-evident entry to the guard journal.
-func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequest, signer *CapabilityGrantSigner) (*CapabilityGrant, error) {
+type capabilityCandidate struct {
+	grant     *CapabilityGrant
+	matchedBy string
+	priority  int
+}
+
+func validateCapabilityGrantIssueInputs(req IssueCapabilityGrantRequest, signer *CapabilityGrantSigner) (capability, principal, personaRef, role string, err error) {
 	if signer == nil {
-		return nil, errfmt.Errorf("capability grant signer is required")
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("capability grant signer is required")
 	}
 	if len(signer.PrivateKey) != ed25519.PrivateKeySize {
-		return nil, errfmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(signer.PrivateKey), ed25519.PrivateKeySize)
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(signer.PrivateKey), ed25519.PrivateKeySize)
 	}
 	if strings.TrimSpace(signer.KeyID) == emptyValue {
-		return nil, errfmt.Errorf("signer key_id is required")
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("signer key_id is required")
 	}
 	if strings.TrimSpace(signer.IssuedBy) == emptyValue {
-		return nil, errfmt.Errorf("signer issued_by is required")
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("signer issued_by is required")
 	}
-
-	capability := strings.TrimSpace(req.Capability)
+	capability = strings.TrimSpace(req.Capability)
 	if capability == emptyValue || strings.ContainsAny(capability, " \t\r\n") {
-		return nil, errfmt.Errorf("valid non-blank capability name is required")
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("valid non-blank capability name is required")
 	}
-	principal := strings.TrimSpace(req.Principal)
-	personaRef := strings.TrimSpace(req.PersonaRef)
-	role := strings.TrimSpace(req.Role)
+	principal, personaRef, role = TrimCapabilityPrincipals(req.Principal, req.PersonaRef, req.Role)
 	if principal == emptyValue && personaRef == emptyValue && role == emptyValue {
-		return nil, errfmt.Errorf("at least one of principal, persona_ref, or role is required")
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("at least one of principal, persona_ref, or role is required")
 	}
 	if !req.Lifetime.IsValid() {
-		return nil, errfmt.Errorf("invalid capability grant lifetime %q (must be once, until, or standing)", req.Lifetime)
+		return emptyValue, emptyValue, emptyValue, emptyValue, errfmt.Errorf("invalid capability grant lifetime %q (must be once, until, or standing)", req.Lifetime)
 	}
+	return capability, principal, personaRef, role, nil
+}
 
-	now := req.Now.UTC()
-	if req.Now.IsZero() {
-		now = time.Now().UTC()
-	}
-
+func resolveCapabilityGrantExpiry(req IssueCapabilityGrantRequest, now time.Time) (*time.Time, error) {
 	var expiresAt *time.Time
 	if req.ExpiresAt != nil && !req.ExpiresAt.IsZero() {
 		exp := req.ExpiresAt.UTC()
@@ -512,6 +512,26 @@ func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequ
 		}
 	} else if expiresAt != nil && !expiresAt.After(now) {
 		return nil, errfmt.Errorf("expires_at (%s) must be after issued_at (%s)", expiresAt.Format(time.RFC3339), now.Format(time.RFC3339))
+	}
+	return expiresAt, nil
+}
+
+// IssueCapabilityGrant validates the request, signs the grant with Ed25519, persists it
+// atomically, and appends a tamper-evident entry to the guard journal.
+func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequest, signer *CapabilityGrantSigner) (*CapabilityGrant, error) {
+	capability, principal, personaRef, role, err := validateCapabilityGrantIssueInputs(req, signer)
+	if err != nil {
+		return nil, err
+	}
+
+	now := req.Now.UTC()
+	if req.Now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	expiresAt, err := resolveCapabilityGrantExpiry(req, now)
+	if err != nil {
+		return nil, err
 	}
 
 	constraints, err := normalizeAndValidateConstraints(req.Constraints)
@@ -572,6 +592,120 @@ func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequ
 	return cloneCapabilityGrant(grant), nil
 }
 
+func rankCapabilityCandidates(grants []*CapabilityGrant, capability, principal, personaRef string, roles []string) []capabilityCandidate {
+	candidates := make([]capabilityCandidate, 0, len(grants))
+	for _, g := range grants {
+		if g.Capability != capability {
+			continue
+		}
+		matchedBy, prio := matchCapabilityTarget(g, principal, personaRef, roles)
+		if matchedBy == emptyValue {
+			continue
+		}
+		candidates = append(candidates, capabilityCandidate{
+			grant:     g,
+			matchedBy: matchedBy,
+			priority:  prio,
+		})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority != candidates[j].priority {
+			return candidates[i].priority < candidates[j].priority
+		}
+		if !candidates[i].grant.IssuedAt.Equal(candidates[j].grant.IssuedAt) {
+			return candidates[i].grant.IssuedAt.After(candidates[j].grant.IssuedAt)
+		}
+		return candidates[i].grant.ID < candidates[j].grant.ID
+	})
+	return candidates
+}
+
+func (s *CapabilityGrantStore) evaluateCapabilityCandidateLocked(
+	g *CapabilityGrant,
+	capability, principal string,
+	authReq CapabilityAuthRequest,
+	now time.Time,
+) (string, *CapabilityConstraintError) {
+	if sigErr := VerifyCapabilityGrantSignature(g, s.trustedKeys); sigErr != nil {
+		return fmt.Sprintf("grant %s failed signature verification: %v", g.ID, sigErr), nil
+	}
+	if _, revoked := s.revocations[g.ID]; revoked {
+		return fmt.Sprintf("grant %s has been revoked", g.ID), nil
+	}
+	if !g.Lifetime.IsValid() {
+		return fmt.Sprintf("grant %s has invalid lifetime %q", g.ID, g.Lifetime), nil
+	}
+	if g.Lifetime == LifetimeUntil && (g.ExpiresAt == nil || g.ExpiresAt.IsZero()) {
+		return fmt.Sprintf("grant %s missing required expires_at", g.ID), nil
+	}
+	if g.ExpiresAt != nil && !g.ExpiresAt.IsZero() && !now.Before(g.ExpiresAt.UTC()) {
+		return fmt.Sprintf("grant %s expired at %s", g.ID, g.ExpiresAt.UTC().Format(time.RFC3339)), nil
+	}
+	if g.Lifetime == LifetimeOnce {
+		if _, consumed := s.consumptions[g.ID]; consumed {
+			return fmt.Sprintf("one-time grant %s has already been consumed", g.ID), nil
+		}
+	}
+	if authReq.ConstraintCheck != nil {
+		if constraintErr := authReq.ConstraintCheck(cloneCapabilityGrant(g)); constraintErr != nil {
+			cErr := &CapabilityConstraintError{
+				GrantID:    g.ID,
+				Capability: capability,
+				Principal:  principal,
+				Reason:     constraintErr.Error(),
+				Cause:      constraintErr,
+			}
+			return fmt.Sprintf("grant %s constraint violation: %v", g.ID, constraintErr), cErr
+		}
+	}
+	return emptyValue, nil
+}
+
+func (s *CapabilityGrantStore) consumeAndJournalGrantLocked(
+	c capabilityCandidate,
+	capability, principal, personaRef string,
+	roles []string,
+	authReq CapabilityAuthRequest,
+	now time.Time,
+) (*CapabilityAuthDecision, error) {
+	g := c.grant
+	consumed := false
+	if g.Lifetime == LifetimeOnce {
+		rec := CapabilityConsumption{
+			GrantID:    g.ID,
+			ConsumedBy: principal,
+			ConsumedAt: now,
+			RequestID:  strings.TrimSpace(authReq.RequestID),
+		}
+		s.consumptions[g.ID] = rec
+		if saveErr := saveCapabilityConsumptions(s.projectRoot, s.consumptions); saveErr != nil {
+			delete(s.consumptions, g.ID)
+			return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, fmt.Sprintf("failed to persist one-time consumption (fail-closed): %v", saveErr))
+		}
+		consumed = true
+	}
+
+	if _, jErr := AppendJournalEntry(s.projectRoot, journalEventCapabilityGrantUse, principal, map[string]any{
+		"grant_id":    g.ID,
+		"capability":  g.Capability,
+		"principal":   principal,
+		"persona_ref": personaRef,
+		"matched_by":  c.matchedBy,
+		"lifetime":    string(g.Lifetime),
+		"consumed":    consumed,
+		"request_id":  strings.TrimSpace(authReq.RequestID),
+	}); jErr != nil {
+		return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, fmt.Sprintf("failed to journal capability use (fail-closed): %v", jErr))
+	}
+
+	return &CapabilityAuthDecision{
+		Grant:        cloneCapabilityGrant(g),
+		MatchedBy:    c.matchedBy,
+		Consumed:     consumed,
+		AuthorizedAt: now,
+	}, nil
+}
+
 // VerifyAndAuthorize performs fail-closed verification of a capability request:
 //  1. Matches direct principal, persona inheritance, or role inheritance.
 //  2. Verifies Ed25519 signature against trusted public keys.
@@ -626,117 +760,20 @@ func (s *CapabilityGrantStore) VerifyAndAuthorize(ctx context.Context, authReq C
 
 	// Rank matching grants: direct principal > persona inheritance > role inheritance,
 	// then newest IssuedAt descending, then ID ascending.
-	type candidate struct {
-		grant     *CapabilityGrant
-		matchedBy string
-		priority  int
-	}
-	candidates := make([]candidate, 0, len(grants))
-	for _, g := range grants {
-		if g.Capability != capability {
-			continue
-		}
-		matchedBy, prio := matchCapabilityTarget(g, principal, personaRef, roles)
-		if matchedBy == emptyValue {
-			continue
-		}
-		candidates = append(candidates, candidate{
-			grant:     g,
-			matchedBy: matchedBy,
-			priority:  prio,
-		})
-	}
-
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority != candidates[j].priority {
-			return candidates[i].priority < candidates[j].priority
-		}
-		if !candidates[i].grant.IssuedAt.Equal(candidates[j].grant.IssuedAt) {
-			return candidates[i].grant.IssuedAt.After(candidates[j].grant.IssuedAt)
-		}
-		return candidates[i].grant.ID < candidates[j].grant.ID
-	})
+	candidates := rankCapabilityCandidates(grants, capability, principal, personaRef, roles)
 
 	bestReason := "no matching capability grant found"
 	var lastConstraintErr *CapabilityConstraintError
 	for _, c := range candidates {
-		g := c.grant
-		if sigErr := VerifyCapabilityGrantSignature(g, s.trustedKeys); sigErr != nil {
-			bestReason = fmt.Sprintf("grant %s failed signature verification: %v", g.ID, sigErr)
-			continue
-		}
-		if _, revoked := s.revocations[g.ID]; revoked {
-			bestReason = fmt.Sprintf("grant %s has been revoked", g.ID)
-			continue
-		}
-		if !g.Lifetime.IsValid() {
-			bestReason = fmt.Sprintf("grant %s has invalid lifetime %q", g.ID, g.Lifetime)
-			continue
-		}
-		if g.Lifetime == LifetimeUntil && (g.ExpiresAt == nil || g.ExpiresAt.IsZero()) {
-			bestReason = fmt.Sprintf("grant %s missing required expires_at", g.ID)
-			continue
-		}
-		if g.ExpiresAt != nil && !g.ExpiresAt.IsZero() && !now.Before(g.ExpiresAt.UTC()) {
-			bestReason = fmt.Sprintf("grant %s expired at %s", g.ID, g.ExpiresAt.UTC().Format(time.RFC3339))
-			continue
-		}
-		if g.Lifetime == LifetimeOnce {
-			if _, consumed := s.consumptions[g.ID]; consumed {
-				bestReason = fmt.Sprintf("one-time grant %s has already been consumed", g.ID)
-				continue
+		denyReason, cErr := s.evaluateCapabilityCandidateLocked(c.grant, capability, principal, authReq, now)
+		if denyReason != emptyValue {
+			bestReason = denyReason
+			if cErr != nil {
+				lastConstraintErr = cErr
 			}
+			continue
 		}
-		if authReq.ConstraintCheck != nil {
-			if constraintErr := authReq.ConstraintCheck(cloneCapabilityGrant(g)); constraintErr != nil {
-				lastConstraintErr = &CapabilityConstraintError{
-					GrantID:    g.ID,
-					Capability: capability,
-					Principal:  principal,
-					Reason:     constraintErr.Error(),
-					Cause:      constraintErr,
-				}
-				bestReason = fmt.Sprintf("grant %s constraint violation: %v", g.ID, constraintErr)
-				continue
-			}
-		}
-
-		// Authorization succeeded; atomically consume LifetimeOnce grants before returning.
-		consumed := false
-		if g.Lifetime == LifetimeOnce {
-			rec := CapabilityConsumption{
-				GrantID:    g.ID,
-				ConsumedBy: principal,
-				ConsumedAt: now,
-				RequestID:  strings.TrimSpace(authReq.RequestID),
-			}
-			s.consumptions[g.ID] = rec
-			if saveErr := saveCapabilityConsumptions(s.projectRoot, s.consumptions); saveErr != nil {
-				delete(s.consumptions, g.ID)
-				return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, fmt.Sprintf("failed to persist one-time consumption (fail-closed): %v", saveErr))
-			}
-			consumed = true
-		}
-
-		if _, jErr := AppendJournalEntry(s.projectRoot, journalEventCapabilityGrantUse, principal, map[string]any{
-			"grant_id":    g.ID,
-			"capability":  g.Capability,
-			"principal":   principal,
-			"persona_ref": personaRef,
-			"matched_by":  c.matchedBy,
-			"lifetime":    string(g.Lifetime),
-			"consumed":    consumed,
-			"request_id":  strings.TrimSpace(authReq.RequestID),
-		}); jErr != nil {
-			return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, fmt.Sprintf("failed to journal capability use (fail-closed): %v", jErr))
-		}
-
-		return &CapabilityAuthDecision{
-			Grant:        cloneCapabilityGrant(g),
-			MatchedBy:    c.matchedBy,
-			Consumed:     consumed,
-			AuthorizedAt: now,
-		}, nil
+		return s.consumeAndJournalGrantLocked(c, capability, principal, personaRef, roles, authReq, now)
 	}
 
 	s.journalDenialBestEffort(capability, principal, personaRef, roles, authReq.RequestID, bestReason)
@@ -887,14 +924,16 @@ func (s *CapabilityGrantStore) reloadAuthorizationLedgersLocked() error {
 }
 
 func (s *CapabilityGrantStore) journalDenialBestEffort(capability, principal, personaRef string, roles []string, requestID, reason string) {
-	_, _ = AppendJournalEntry(s.projectRoot, journalEventCapabilityGrantDeny, principal, map[string]any{
+	if _, err := AppendJournalEntry(s.projectRoot, journalEventCapabilityGrantDeny, principal, map[string]any{
 		"capability":  capability,
 		"principal":   principal,
 		"persona_ref": personaRef,
 		"roles":       roles,
 		"request_id":  strings.TrimSpace(requestID),
 		"reason":      reason,
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func newCapabilityDeniedError(capability, principal, personaRef string, roles []string, reason string) *CapabilityDeniedError {
@@ -1140,4 +1179,9 @@ func saveCapabilityConsumptions(projectRoot string, cons map[string]CapabilityCo
 		return errfmt.Newf("marshal capability consumptions").Wrap(err)
 	}
 	return fileutil.WriteFileAtomic(capabilityConsumptionsPath(projectRoot), data, paths.FilePerm600)
+}
+
+// TrimCapabilityPrincipals trims the principal, persona reference, and role of a capability request.
+func TrimCapabilityPrincipals(principal, personaRef, role string) (string, string, string) {
+	return strings.TrimSpace(principal), strings.TrimSpace(personaRef), strings.TrimSpace(role)
 }

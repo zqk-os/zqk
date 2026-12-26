@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 )
 
 // BatchingObjectStorage is a decorator that batches Create operations to optimize
@@ -73,6 +74,9 @@ func (b *BatchingObjectStorage) shouldBypassBatching(ctx context.Context, _ *pkg
 	if pkgctx.GetPromoteOnCreate(ctx) {
 		return true
 	}
+	if crud.DeferListingIndexFlushForBulkCreate(ctx, "") {
+		return true
+	}
 	// Explicit WithCLIOperation marker only. IsCLIOperation also treats bypass_policy
 	// as CLI and would disable batching for every system-context graph swarm write.
 	return audit.HasCLIMarker(ctx)
@@ -94,7 +98,8 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 	}
 	b.createQueue = append(b.createQueue, op)
 
-	if len(b.createQueue) >= b.batchSize {
+	switch {
+	case len(b.createQueue) >= b.batchSize:
 		if b.createTimer != nil {
 			b.createTimer.Stop()
 			b.createTimer = nil
@@ -105,7 +110,7 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 
 		goroutinelabels.NewGoroutine("batching_storage_flush", "flush create batch").
 			StartSimple(func() { b.flushCreates(queue) })
-	} else if len(b.createQueue) == 1 {
+	case len(b.createQueue) == 1:
 		b.createTimer = time.AfterFunc(b.flushInterval, func() {
 			b.mu.Lock()
 			if len(b.createQueue) == 0 {
@@ -120,7 +125,7 @@ func (b *BatchingObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Secur
 			b.flushCreates(queue)
 		})
 		b.mu.Unlock()
-	} else {
+	default:
 		b.mu.Unlock()
 	}
 
@@ -150,7 +155,7 @@ func (b *BatchingObjectStorage) flushCreates(queue []batchCreateOp) {
 		objs[i] = op.obj
 	}
 
-	result, err := b.ObjectStorageProvider.BulkCreate(queue[0].ctx, queue[0].secCtx, objs)
+	result, err := b.BulkCreate(queue[0].ctx, queue[0].secCtx, objs)
 	if err != nil {
 		for _, op := range queue {
 			op.errCh <- err

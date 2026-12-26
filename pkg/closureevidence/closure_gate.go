@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -92,7 +93,13 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 		return fmt.Errorf("closure evidence requires a non-empty bundle_command_fingerprint")
 	}
 
-	// 1. Check bundle log on disk and enforce containment within repoRoot
+	if err := validateBundleLogPath(repoRoot, logPath); err != nil {
+		return err
+	}
+	return verifyGreenHealthRecord(repoRoot, jobID, fingerprint)
+}
+
+func validateBundleLogPath(repoRoot, logPath string) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return fmt.Errorf("invalid repo root %q: %w", repoRoot, err)
@@ -129,14 +136,20 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 	if err != nil || relLog == ".." || strings.HasPrefix(relLog, ".."+string(filepath.Separator)) || filepath.IsAbs(relLog) {
 		return fmt.Errorf("bundle log %q escapes repository root", logPath)
 	}
+	return nil
+}
 
-	// 2. Read and verify health.jsonl
+func verifyGreenHealthRecord(repoRoot, jobID, fingerprint string) error {
 	healthPath := filepath.Join(repoRoot, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
 	healthFile, err := fileutil.Open(healthPath)
 	if err != nil {
 		return fmt.Errorf("cannot read health.jsonl at %s: %w", healthPath, err)
 	}
-	defer healthFile.Close()
+	defer func() {
+		if closeErr := healthFile.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	var matchingRecords []HealthRecord
 	scanner := bufio.NewScanner(healthFile)

@@ -25,15 +25,18 @@ func TestFindKindMappingsConfig_resolvesCanonicalPath(t *testing.T) {
 		}
 		parent := filepath.Dir(root)
 		if parent == root {
-			t.Skip("no go.mod in ancestry")
-			return
+			t.Fatal("no go.mod in ancestry")
 		}
 		root = parent
 	}
 	if err := fileutil.Chdir(root); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = fileutil.Chdir(wd) }()
+	defer func() {
+		if chdirErr := fileutil.Chdir(wd); chdirErr != nil {
+			t.Errorf("restore working directory: %v", chdirErr)
+		}
+	}()
 
 	p := findKindMappingsConfig()
 	if p == "" {

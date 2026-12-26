@@ -18,19 +18,42 @@ import (
 
 type mockMetricStorage struct {
 	storage.ObjectStorageProvider
-	created []map[string]any
-	fail    bool
+	mu       sync.Mutex
+	created  []map[string]any
+	fail     bool
+	createCh chan struct{}
 }
 
 func (m *mockMetricStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error {
-	if m.fail {
+	m.mu.Lock()
+	fail := m.fail
+	ch := m.createCh
+	if !fail {
+		if _, ok := obj[objects.FieldKeyID]; !ok {
+			obj[objects.FieldKeyID] = "MET-MOCK-ID-123"
+		}
+		m.created = append(m.created, obj)
+	}
+	m.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	if fail {
 		return errfmt.Errorf("simulated create error")
 	}
-	if _, ok := obj[objects.FieldKeyID]; !ok {
-		obj[objects.FieldKeyID] = "MET-MOCK-ID-123"
-	}
-	m.created = append(m.created, obj)
 	return nil
+}
+
+func waitMetricCreateSignal(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async metric storage Create call")
+	}
 }
 
 func TestMetricFactory_CreateMetric_DisabledKind(t *testing.T) {
@@ -129,14 +152,16 @@ func TestMetricFactory_CreateMetricAsync(t *testing.T) {
 	wg.Wait()
 
 	// 2. Async without callback (success path)
-	factory.CreateMetricAsync(context.Background(), req, nil)
-	time.Sleep(50 * time.Millisecond)
+	noCallbackStore := &mockMetricStorage{createCh: make(chan struct{}, 1)}
+	noCallbackFactory := NewMetricFactory(noCallbackStore)
+	noCallbackFactory.CreateMetricAsync(context.Background(), req, nil)
+	waitMetricCreateSignal(t, noCallbackStore.createCh)
 
 	// 3. Async without callback with failure
-	failStore := &mockMetricStorage{fail: true}
+	failStore := &mockMetricStorage{fail: true, createCh: make(chan struct{}, 1)}
 	failFactory := NewMetricFactory(failStore)
 	failFactory.CreateMetricAsync(context.Background(), req, nil)
-	time.Sleep(50 * time.Millisecond)
+	waitMetricCreateSignal(t, failStore.createCh)
 
 	// 4. Async with disabled kind
 	metricsrecording.DenyKind("disabled_async_kind")
@@ -184,10 +209,10 @@ func TestMetricFactory_CreateMetricFromConfig_And_Async(t *testing.T) {
 	wg.Wait()
 
 	// 3. Async without callback with failure
-	failStore := &mockMetricStorage{fail: true}
+	failStore := &mockMetricStorage{fail: true, createCh: make(chan struct{}, 1)}
 	failFactory := NewMetricFactory(failStore)
 	failFactory.CreateMetricFromConfigAsync(context.Background(), cfg, "Config Metric Async Fail", 1, nil, nil, nil)
-	time.Sleep(50 * time.Millisecond)
+	waitMetricCreateSignal(t, failStore.createCh)
 
 	// 4. Disabled kind skips cleanly
 	metricsrecording.DenyKind("disabled_cfg_kind")
@@ -250,10 +275,10 @@ func TestMetricFactory_CreateMetricFromInstanceAsync(t *testing.T) {
 	_ = noIDStore
 
 	// 3. Failure without callback logs warning
-	failStore := &mockMetricStorage{fail: true}
+	failStore := &mockMetricStorage{fail: true, createCh: make(chan struct{}, 1)}
 	failFactory := NewMetricFactory(failStore)
 	failFactory.CreateMetricFromInstanceAsync(context.Background(), inst, nil)
-	time.Sleep(50 * time.Millisecond)
+	waitMetricCreateSignal(t, failStore.createCh)
 
 	// 4. Disabled kind
 	metricsrecording.DenyKind("disabled_inst_kind")

@@ -10,13 +10,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/pipeline"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestExtraRunWrappersAndCommitCtx(t *testing.T) {
 	ctx := context.Background()
 	if err := RunCreate(ctx, nil, nil); err == nil {
 		t.Fatal("nil mutation")
 	}
 	okCommit := func(context.Context) error { return nil }
-	if err := RunCreate(nil, nil, &Mutation{Kind: "audit_event", ID: "AUD-1", CommitFn: okCommit}); err != nil {
+	if err := RunCreate(nilContext, nil, &Mutation{Kind: "audit_event", ID: "AUD-1", CommitFn: okCommit}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunUpdate(ctx, nil, &Mutation{Kind: "audit_event", ID: "AUD-1", CommitFn: okCommit}); err != nil {
@@ -34,11 +37,13 @@ func TestExtraRunWrappersAndCommitCtx(t *testing.T) {
 	if err := RunErase(ctx, nil, &Mutation{Kind: "audit_event", ID: "AUD-1", Intent: IntentEraseLogical, Reason: "extra", CommitFn: okCommit}); err != nil {
 		t.Fatal(err)
 	}
-	_ = ListCriticalKinds()
-	if IsCommit(nil) {
+	if kinds := ListCriticalKinds(); len(kinds) == 0 {
+		t.Fatal("expected non-empty critical kinds")
+	}
+	if IsCommit(nilContext) {
 		t.Fatal("nil ctx")
 	}
-	if !IsCommit(WithCommit(nil)) {
+	if !IsCommit(WithCommit(nilContext)) {
 		t.Fatal("commit ctx")
 	}
 	noopSink{}.RecordStage(ctx, KindCreate, "INGEST", 0, nil)
@@ -105,5 +110,7 @@ func TestExtraRunWrappersAndCommitCtx(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected unlink error")
 	}
-	_ = RunCreate(ctx, nil, &Mutation{Kind: "audit_event", Intent: ""})
+	if err := RunCreate(ctx, nil, &Mutation{Kind: "audit_event", Intent: ""}); err == nil {
+		t.Fatal("expected CommitFn required error")
+	}
 }

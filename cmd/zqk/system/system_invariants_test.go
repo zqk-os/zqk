@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func executeCycle29Command(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
@@ -26,6 +27,11 @@ func executeCycle29Command(t *testing.T, cmd *cobra.Command, args ...string) (st
 	buf := new(bytes.Buffer)
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
+	if args == nil {
+		// A nil argument slice makes Cobra fall back to os.Args, which contains
+		// the test runner flags when the command runs inside a test binary.
+		args = []string{}
+	}
 	cmd.SetArgs(args)
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -319,10 +325,11 @@ func TestCycle29_AutoFixProcessingLock_Exclusivity(t *testing.T) {
 // TestCycle29_CASBatchRepair_InvariantsAndEdgeCases tests auto_fix_helpers_cas.go:
 // file replacement safety, content resolution, index drift repairs, and missing hash indexing.
 func TestCycle29_CASBatchRepair_InvariantsAndEdgeCases(t *testing.T) {
-	t.Parallel()
-
+	// Serial: the empty project-root case resolves through the process environment.
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	tempDir := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), tempDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tempDir)
 	kindDir := filepath.Join(tempDir, "criteria")
 	require.NoError(t, fileutil.MkdirAll(kindDir, paths.DirPerm755))
 

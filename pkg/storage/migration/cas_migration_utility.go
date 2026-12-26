@@ -11,6 +11,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -88,6 +89,7 @@ func (m *CASMigrationUtility) MigrateObjectToCAS(ctx context.Context, secCtx *pk
 			pathToRemove, err = m.facade.GetObjectFilePath(objectID, kind)
 			if err != nil {
 				// Can't determine path - skip removal
+				logging.LogSwallowedError(err)
 				return nil
 			}
 		}
@@ -101,6 +103,7 @@ func (m *CASMigrationUtility) MigrateObjectToCAS(ctx context.Context, secCtx *pk
 		} else if !fileutil.IsNotExist(statErr) {
 			// Log if there's an error other than file not existing
 			// (file not existing is fine - it might have been removed already)
+			logging.LogSwallowedError(statErr)
 		}
 	}
 

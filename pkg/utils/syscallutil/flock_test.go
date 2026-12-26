@@ -18,7 +18,7 @@ func TestFileFlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open file: %v", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if err := FileFlock(f, syscall.LOCK_EX); err != nil {
 		t.Fatalf("failed to acquire exclusive lock: %v", err)

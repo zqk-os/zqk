@@ -294,77 +294,93 @@ func (f *FileObjectStorage) trackPersistenceStep(
 	id, _ := metadata[objects.FieldKeyID].(string)
 
 	if err != nil {
-		// "Object already exists" on check_exists is idempotent for these kinds (caller updates or retries) - log at Debug to reduce noise
-		alreadyExists := step == PersistenceStepCheckExists &&
-			(err == ErrObjectExists || strings.Contains(err.Error(), ErrMsgAlreadyExists))
-		isIdempotentKind := kind == objects.KindAuditEvent || kind == objects.KindSchedulerJob
-		if alreadyExists && isIdempotentKind {
-			StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceFailedIdempotent).
-				WithError(err).
-				String("operation", operation).
-				String("step", string(step)).
-				Kind(kind).
-				String("id", id).
-				String("duration", duration.String()).
-				WithFields(logging.Field{Key: "metadata", Value: metadata}).
-				Log()
-		} else {
-			StorageLog(logger).Error(LogEventStorageObjectHelpersPersistenceFailed, err).
-				String("operation", operation).
-				String("step", string(step)).
-				Kind(kind).
-				String("id", id).
-				String("duration", duration.String()).
-				WithFields(logging.Field{Key: "metadata", Value: metadata}).
-				Log()
-		}
-	} else {
-		// Log entry/exit at Debug to avoid flooding scheduler-events with many lines per object (one create = entry + N steps + exit).
-		// Slow steps and errors still surface at Info/Error.
-		if step == PersistenceStepEntry || step == PersistenceStepExit {
-			StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceStepDebug).
-				String("operation", operation).
-				String("step", string(step)).
-				Kind(kind).
-				String("id", id).
-				String("duration", duration.String()).
-				WithFields(logging.Field{Key: "metadata", Value: metadata}).
-				Log()
-		} else {
-			// One-time init steps: log at Debug so they don't appear as repeated "slow" operations
-			isOneTimeInit := operation == OpGetBucketStrategyRegistry && step == PersistenceStepInitialize
-			// Other steps: only log if duration > 100ms or if debug is enabled
-			// This reduces noise while still capturing slow operations
-			when.When(func() bool { return duration > 100*time.Millisecond && !isOneTimeInit }).Then(func() {
-				StorageLog(logger).Info(LogEventStorageObjectHelpersPersistenceSlowInfo).
-					String("operation", operation).
-					String("step", string(step)).
-					Kind(kind).
-					String("id", id).
-					String("duration", duration.String()).
-					WithFields(logging.Field{Key: "metadata", Value: metadata}).
-					Log()
-			}).OrElseWhen(func() bool { return duration > 100*time.Millisecond && isOneTimeInit }).Then(func() {
-				StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceOneTimeInitDebug).
-					String("operation", operation).
-					String("step", string(step)).
-					String("duration", duration.String()).
-					WithFields(logging.Field{Key: "metadata", Value: metadata}).
-					Log()
-			}).OrElse(func() {
-				StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceCompletedDebug).
-					String("operation", operation).
-					String("step", string(step)).
-					Kind(kind).
-					String("id", id).
-					String("duration", duration.String()).
-					WithFields(logging.Field{Key: "metadata", Value: metadata}).
-					Log()
-			}).Run()
-		}
+		logPersistenceStepError(logger, operation, step, kind, id, duration, metadata, err)
+		return nil
 	}
-
+	logPersistenceStepSuccess(logger, operation, step, kind, id, duration, metadata)
 	return nil
+}
+
+func logPersistenceStepError(
+	logger logging.Logger,
+	operation string,
+	step PersistenceStep,
+	kind, id string,
+	duration time.Duration,
+	metadata map[string]any,
+	err error,
+) {
+	alreadyExists := step == PersistenceStepCheckExists &&
+		(err == ErrObjectExists || strings.Contains(err.Error(), ErrMsgAlreadyExists))
+	isIdempotentKind := kind == objects.KindAuditEvent || kind == objects.KindSchedulerJob
+	if alreadyExists && isIdempotentKind {
+		StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceFailedIdempotent).
+			WithError(err).
+			String("operation", operation).
+			String("step", string(step)).
+			Kind(kind).
+			String("id", id).
+			String("duration", duration.String()).
+			WithFields(logging.Field{Key: "metadata", Value: metadata}).
+			Log()
+		return
+	}
+	StorageLog(logger).Error(LogEventStorageObjectHelpersPersistenceFailed, err).
+		String("operation", operation).
+		String("step", string(step)).
+		Kind(kind).
+		String("id", id).
+		String("duration", duration.String()).
+		WithFields(logging.Field{Key: "metadata", Value: metadata}).
+		Log()
+}
+
+func logPersistenceStepSuccess(
+	logger logging.Logger,
+	operation string,
+	step PersistenceStep,
+	kind, id string,
+	duration time.Duration,
+	metadata map[string]any,
+) {
+	if step == PersistenceStepEntry || step == PersistenceStepExit {
+		StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceStepDebug).
+			String("operation", operation).
+			String("step", string(step)).
+			Kind(kind).
+			String("id", id).
+			String("duration", duration.String()).
+			WithFields(logging.Field{Key: "metadata", Value: metadata}).
+			Log()
+		return
+	}
+	isOneTimeInit := operation == OpGetBucketStrategyRegistry && step == PersistenceStepInitialize
+	when.When(func() bool { return duration > 100*time.Millisecond && !isOneTimeInit }).Then(func() {
+		StorageLog(logger).Info(LogEventStorageObjectHelpersPersistenceSlowInfo).
+			String("operation", operation).
+			String("step", string(step)).
+			Kind(kind).
+			String("id", id).
+			String("duration", duration.String()).
+			WithFields(logging.Field{Key: "metadata", Value: metadata}).
+			Log()
+	}).OrElseWhen(func() bool { return duration > 100*time.Millisecond && isOneTimeInit }).Then(func() {
+		StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceOneTimeInitDebug).
+			String("operation", operation).
+			String("step", string(step)).
+			String("duration", duration.String()).
+			WithFields(logging.Field{Key: "metadata", Value: metadata}).
+			Log()
+	}).OrElse(func() {
+		StorageLog(logger).Debug(LogEventStorageObjectHelpersPersistenceCompletedDebug).
+			String("operation", operation).
+			String("step", string(step)).
+			Kind(kind).
+			String("id", id).
+			String("duration", duration.String()).
+			WithFields(logging.Field{Key: "metadata", Value: metadata}).
+			Log()
+	}).Run()
 }
 
 // touchProcessDirectory updates the mtime of the .zqk/process directory

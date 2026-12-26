@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -32,13 +33,9 @@ func (h *TimeoutHook) SetEnabled(enabled bool) {
 	if h == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.enabled = enabled
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetEnabled, func() {
+		h.enabled = enabled
+	})
 }
 
 // SetMaxTimeout sets the maximum timeout for commands
@@ -46,13 +43,9 @@ func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
 	if h == nil || timeout < 0 {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetMaxTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.maxTimeout = timeout
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetMaxTimeout, func() {
+		h.maxTimeout = timeout
+	})
 }
 
 // SetCommandTimeout sets a specific timeout for a command (e.g., "mcp serve" -> 5m)
@@ -61,16 +54,12 @@ func (h *TimeoutHook) SetCommandTimeout(command string, timeout time.Duration) {
 	if h == nil || timeout < 0 {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetCommandTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			if h.commandTimeouts == nil {
-				h.commandTimeouts = make(map[string]time.Duration)
-			}
-			h.commandTimeouts[command] = timeout
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetCommandTimeout, func() {
+		if h.commandTimeouts == nil {
+			h.commandTimeouts = make(map[string]time.Duration)
+		}
+		h.commandTimeouts[command] = timeout
+	})
 }
 
 // SetMetricsStore sets the metrics store
@@ -78,13 +67,9 @@ func (h *TimeoutHook) SetMetricsStore(store MetricsStore) {
 	if h == nil {
 		return
 	}
-	_ = concurrency.RunInLockWithLogger(
-		&h.mu, LockNameTimeoutHookSetMetricsStore, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			h.metricsStore = store
-			return nil
-		},
-	)
+	runInSystemLock(&h.mu, LockNameTimeoutHookSetMetricsStore, func() {
+		h.metricsStore = store
+	})
 }
 
 // getMetricsStore returns the configured metrics store safely under read lock.
@@ -92,9 +77,9 @@ func (h *TimeoutHook) getMetricsStore() MetricsStore {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.metricsStore
+	return concurrency.WithRLocked(&h.mu, func() MetricsStore {
+		return h.metricsStore
+	})
 }
 
 // getTimeoutConfig returns the timeout configuration (uses global config if hook config is nil)
@@ -109,6 +94,27 @@ func (h *TimeoutHook) getTimeoutConfig() *CommandTimeoutConfig {
 		return cfg
 	}
 	return globalTimeoutConfig
+}
+
+// SetIdleShutdownWriter sets an optional diagnostic writer for idle-timeout shutdown lines.
+// Passing nil restores the default os.Stderr destination.
+func (h *TimeoutHook) SetIdleShutdownWriter(w io.Writer) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.idleShutdownWriter = w
+	h.mu.Unlock()
+}
+
+func (h *TimeoutHook) getIdleShutdownWriter() io.Writer {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	w := h.idleShutdownWriter
+	h.mu.RUnlock()
+	return w
 }
 
 // Wait blocks until all asynchronous metrics recordings and any underlying store flushes have completed.

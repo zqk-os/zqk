@@ -34,7 +34,7 @@ func TestSubscriberStreaming_LoopHandshakeAndEvents(t *testing.T) {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Skipf("cannot listen on tcp: %v", err)
+		t.Fatalf("cannot listen on tcp: %v", err)
 	}
 	defer ln.Close()
 
@@ -97,8 +97,16 @@ func TestSubscriberStreaming_LoopHandshakeAndEvents(t *testing.T) {
 			// 7. Send action_required notification
 			writeLine(`{"jsonrpc":"2.0","method":"notifications/event","params":{"event":{"type":"action_required"}}}`)
 
-			// Allow client to process events
-			time.Sleep(50 * time.Millisecond)
+			// Half-close write side so the client deterministically drains all queued events
+			// and exits on EOF before closing the connection.
+			if tc, ok := conn.(*net.TCPConn); ok {
+				if closeErr := tc.CloseWrite(); closeErr != nil {
+					return
+				}
+			}
+			if _, readErr := reader.ReadByte(); readErr != nil {
+				return
+			}
 		})
 
 	logger := logging.GetLoggerFromProfile("test")

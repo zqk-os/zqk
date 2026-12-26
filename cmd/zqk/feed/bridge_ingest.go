@@ -19,7 +19,7 @@ import (
 
 // NewBridgeIngestCmd creates zqk feed bridge-ingest.
 func NewBridgeIngestCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewBridgeIngestCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeIngestCommandBuilder()
 	cmd.RunE = runFeedBridgeIngest
 	return cmd
 }
@@ -47,7 +47,7 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("feed bridge-ingest parse").Wrap(err)
 		}
 		if id := strings.TrimSpace(agentID); id != "" {
-			if err := agentfeed.ValidateCallerAgentID(id); err != nil {
+			if err := validateAndAuthorizeCallerSeat(proc, id); err != nil {
 				return err
 			}
 			msg.AgentID = id
@@ -94,10 +94,11 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 			})
 			wakePtr = &wake
 			if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-				_ = agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
+				alertMsg := agentfeed.AlertUnrepairedWake(res.EventID, detail, reason)
 				logging.Fluent(logger).Warn("feed bridge-ingest peer wake unrepaired (event still appended; human alerted)").
 					String("reason", string(reason)).
 					String("detail", detail).
+					String("alert", alertMsg).
 					Path(wake.Script).
 					Log()
 			}

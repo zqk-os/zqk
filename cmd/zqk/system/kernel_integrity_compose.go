@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/kernelcas/compose"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	enumv "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/pipeline_definitions"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
@@ -34,13 +35,17 @@ type composeMaterializeResult struct {
 
 func runKernelIntegrityCompose(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		dry, _ := cmd.Flags().GetBool("dry-run")
+		dry := wave9OptionalBoolFlag(cmd, "dry-run", proc.Logger())
 		c := compose.NewCompiler(proc.ProjectRoot())
 		defs, err := c.CompileAllCritical()
 		if err != nil {
 			return err
 		}
-		_ = compose.WarmDefaultRegistry(proc.ProjectRoot())
+		if warmErr := compose.WarmDefaultRegistry(proc.ProjectRoot()); warmErr != nil && proc.Logger() != nil {
+			logging.FluentEvent(proc.Logger()).Warn("Failed to warm default compose registry").
+				WithError(warmErr).
+				Log()
+		}
 		for _, d := range defs {
 			compose.Default().Put(d)
 		}
@@ -87,7 +92,7 @@ func materializePipelineDefinitions(ctx context.Context, store storage.ObjectSto
 	}
 	existingByTitle := map[string]string{}
 	existingByID := map[string]bool{}
-	list, err := store.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPipelineDefinition})
+	list, err := store.List(ctx, sec, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindPipelineDefinition})
 	if err == nil && list != nil {
 		for _, obj := range list.Objects {
 			title, _ := obj[objects.FieldKeyTitle].(string)
@@ -117,14 +122,7 @@ func materializePipelineDefinitions(ctx context.Context, store storage.ObjectSto
 			},
 		}
 		desc := fmt.Sprintf("Composed mutation pipeline for %s intent=%s (Kernel Mutation Pipeline v2)", def.Key.ObjectKind, def.Key.Intent)
-		updateID := ""
-		if id, ok := existingByTitle[title]; ok {
-			updateID = id
-		} else if existingByID[stableID] {
-			updateID = stableID
-		} else if got, gerr := store.Read(ctx, sec, stableID); gerr == nil && got != nil {
-			updateID = stableID
-		}
+		updateID := resolveExistingPipelineDefinitionID(ctx, store, sec, title, stableID, existingByTitle, existingByID)
 		if updateID != "" {
 			updates := map[string]any{
 				objects.FieldKeyStages:      stages,
@@ -167,6 +165,26 @@ func materializePipelineDefinitions(ctx context.Context, store storage.ObjectSto
 func stablePipelineDefinitionID(key compose.CompositionKey) string {
 	sum := sha256.Sum256([]byte(key.String()))
 	return "PLD-" + hex.EncodeToString(sum[:16])
+}
+
+func resolveExistingPipelineDefinitionID(
+	ctx context.Context,
+	store storage.ObjectStorageProvider,
+	sec *pkgctx.SecurityContext,
+	title, stableID string,
+	existingByTitle map[string]string,
+	existingByID map[string]bool,
+) string {
+	if id, ok := existingByTitle[title]; ok {
+		return id
+	}
+	if existingByID[stableID] {
+		return stableID
+	}
+	if got, gerr := store.Read(ctx, sec, stableID); gerr == nil && got != nil {
+		return stableID
+	}
+	return ""
 }
 
 func composedStagesAsMaps(def *compose.Definition) []any {

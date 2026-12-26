@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // isHexHashStem reports whether s is a 64-character hexadecimal string (e.g. CAS content hash).
@@ -14,7 +16,7 @@ func isHexHashStem(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false
 		}
 	}
@@ -31,8 +33,9 @@ func IndexYAMLNames(dir string) map[string]string {
 	if dir == "" {
 		return idx
 	}
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
+			observeSwallowedError(err)
 			return nil
 		}
 		name := d.Name()
@@ -46,7 +49,9 @@ func IndexYAMLNames(dir string) map[string]string {
 		idx[name] = path
 		idx[stem] = path
 		return nil
-	})
+	}); err != nil {
+		observeSwallowedError(err)
+	}
 	return idx
 }
 
@@ -64,4 +69,9 @@ func ResolveYAMLVariant(dir, name string) string {
 		}
 	}
 	return ""
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	fileutil.ObserveSwallowedError(err)
 }

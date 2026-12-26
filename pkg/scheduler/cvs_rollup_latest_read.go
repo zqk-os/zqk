@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -23,6 +24,7 @@ func ReadCVSRollupLatestSummary(sessionID, rollupJSONPath string) (rollupStatus 
 	}
 	data, err := fileutil.ReadFile(rollupJSONPath)
 	if err != nil || len(data) == 0 {
+		logging.LogSwallowedError(err)
 		return "", false, false, nil
 	}
 	data = bytes.TrimSpace(data)

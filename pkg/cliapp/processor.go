@@ -56,6 +56,11 @@ const (
 	processorRoleAdmin                        = "admin"
 )
 
+var (
+	defaultStorageSynonymLoaderProvider    = storage.NewStorageSynonymLoader
+	defaultProcessorStorageFactoryProvider = storage.NewStorageFactory
+)
+
 // Processor provides a unified interface for CLI operations with context-aware processing.
 //
 // Single Context Principle:
@@ -136,7 +141,7 @@ func NewProcessor(cmd *cobra.Command) (*Processor, error) {
 		// Wire synonym resolver when we create here (PreRunE already does this when it creates)
 		resolver := objects.GetGlobalSynonymResolver()
 		if resolver != nil {
-			resolver.SetSynonymLoader(storage.NewStorageSynonymLoader(storageProvider))
+			resolver.SetSynonymLoader(defaultStorageSynonymLoaderProvider(storageProvider))
 		}
 	}
 
@@ -239,7 +244,9 @@ func (p *Processor) CheckGovernorApproval(cmd *cobra.Command) error {
 		}
 
 		if graphStorage != nil && newID != "" {
-			_ = graphStorage.CreateProposedEdge(p.operationCtx, p.secCtx.AccountID, newID)
+			if edgeErr := graphStorage.CreateProposedEdge(p.operationCtx, p.secCtx.AccountID, newID); edgeErr != nil {
+				logging.LogSwallowedError(edgeErr)
+			}
 		}
 
 		return errfmt.Errorf("Governor approval required. Created proposed event %s. Wait for human to run 'zqk sign %s', then re-run this command with --event-id=%s", newID, newID, newID)
@@ -322,18 +329,22 @@ func (p *Processor) StorageContext() *pkgctx.StorageContext {
 	return p.storageCtx
 }
 
-// ResolvedStorageContext returns the storage context, falling back to a new storage context if nil.
+// ResolvedStorageContext returns the storage context, falling back to the default storage context if nil.
 func (p *Processor) ResolvedStorageContext() *pkgctx.StorageContext {
 	if p.storageCtx != nil {
 		return p.storageCtx
 	}
-	return pkgctx.NewStorageContext()
+	return pkgctx.GetStorageContext()
 }
 
 // StorageFactory returns a new storage factory for the current project root.
 // Note: This creates a new factory instance each time.
 func (p *Processor) StorageFactory() *storage.StorageFactory {
-	factory, _ := storage.NewStorageFactory(p.operationCtx, p.projectRoot)
+	factory, err := defaultProcessorStorageFactoryProvider(p.operationCtx, p.projectRoot)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
 	return factory
 }
 
@@ -842,7 +853,7 @@ func (p *Processor) TriggerCacheFreshnessCheck(triggerOperation string, affected
 	).WithAffectedKinds(affectedKinds).WithContext(p.operationCtx)
 
 	// Trigger async freshness check (non-blocking)
-	_ = p.CheckCacheFreshnessAsync(freshnessCtx)
+	p.CheckCacheFreshnessAsync(freshnessCtx)
 }
 
 // Close drains any pending asynchronous CLI operations (including the Darwin CAS fsync queue)
@@ -858,6 +869,20 @@ func (p *Processor) StorageTuple() (stdcontext.Context, *pkgctx.SecurityContext,
 	return p.OperationContext(), p.SecurityContext(), p.Storage()
 }
 
+// StorageServices initializes a Processor from cmd and returns its storage execution tuple,
+// failing closed when no storage provider is available.
+func StorageServices(cmd *cobra.Command) (*Processor, stdcontext.Context, *pkgctx.SecurityContext, storage.ObjectStorageProvider, error) {
+	proc, err := NewProcessor(cmd)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	ctx, secCtx, sp := proc.StorageTuple()
+	if sp == nil {
+		return nil, nil, nil, nil, errfmt.Errorf("storage provider unavailable")
+	}
+	return proc, ctx, secCtx, sp, nil
+}
+
 // WithProcessor wraps a cobra RunE function to automatically initialize and inject a Processor.
 func WithProcessor(handler func(cmd *cobra.Command, args []string, proc *Processor) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
@@ -866,7 +891,9 @@ func WithProcessor(handler func(cmd *cobra.Command, args []string, proc *Process
 			return errfmt.Errorf("failed to create processor: %w", err)
 		}
 		defer func() {
-			_ = proc.Close()
+			if closeErr := proc.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 		}()
 		err = handler(cmd, args, proc)
 		if err != nil {

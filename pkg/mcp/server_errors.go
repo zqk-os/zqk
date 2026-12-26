@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-
-	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // isCriticalError checks if an error is critical based on error codes
@@ -64,6 +64,72 @@ func (s *Server) getCriticalErrorCodes() []int {
 	return cfg.MCPServer.ErrorHandling.CriticalErrorCodes
 }
 
+func criticalErrorLogLevel(severity string) LogLevel {
+	switch strings.ToLower(severity) {
+	case "warning":
+		return LogLevelWarn
+	case "fatal", "critical", "error":
+		return LogLevelError
+	default:
+		return LogLevelError
+	}
+}
+
+func (s *Server) persistCriticalErrorTracker(err error) {
+	if s.initCtx == nil || s.initCtx.ProjectRoot == "" {
+		return
+	}
+	trackerPath := filepath.Join(s.initCtx.ProjectRoot, paths.ProjectDataDir, paths.StateDir, "cap_failure_tracker.json")
+	if dirErr := fileutil.EnsureDir(filepath.Dir(trackerPath)); dirErr != nil {
+		logging.LogSwallowedError(dirErr)
+		return
+	}
+
+	var tracker struct {
+		ConsecutiveFailures int    `json:"consecutive_failures"`
+		LastFailure         string `json:"last_failure"`
+		LastStage           string `json:"last_stage"`
+		LastError           string `json:"last_error"`
+		AgentEscalations    int    `json:"agent_escalations"`
+		LastAgentEscalation string `json:"last_agent_escalation,omitempty"`
+		LastHumanEscalation string `json:"last_human_escalation,omitempty"`
+	}
+
+	if data, readErr := fileutil.ReadFile(trackerPath); readErr == nil {
+		if unmarshalErr := json.Unmarshal(data, &tracker); unmarshalErr != nil {
+			logging.LogSwallowedError(unmarshalErr)
+		}
+	}
+
+	tracker.ConsecutiveFailures++
+	tracker.LastFailure = time.Now().UTC().Format(time.RFC3339)
+	tracker.LastStage = "mcp_server"
+	tracker.LastError = err.Error()
+
+	if data, marshalErr := json.MarshalIndent(tracker, "", "  "); marshalErr == nil {
+		if writeErr := fileutil.WriteSecureFile(trackerPath, data); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+	}
+}
+
+func formatCriticalErrorNotification(err error, category, message string, instructions []string) string {
+	var fullMessage strings.Builder
+	fmt.Fprintf(&fullMessage, "⚠️ %s Error: %s\n\n", strings.ToUpper(category), message)
+	fmt.Fprintf(&fullMessage, "Error details: %s\n\n", err.Error())
+
+	if len(instructions) > 0 {
+		fullMessage.WriteString("To resolve this issue:\n")
+		for i, instruction := range instructions {
+			fmt.Fprintf(&fullMessage, "%d. %s\n", i+1, instruction)
+		}
+		fullMessage.WriteString("\n")
+	}
+
+	fullMessage.WriteString("The server will continue operating, but some operations may be limited.")
+	return fullMessage.String()
+}
+
 // SendCriticalError sends a critical error notification with helpful instructions
 // This provides better user experience by sending actionable error messages via notifications
 // instead of just failing silently or with cryptic error codes
@@ -89,77 +155,21 @@ func (s *Server) SendCriticalError(err error, severity, category, message string
 		logFields[objects.FieldKeyClientID] = clientID
 	}
 
-	// Determine log level based on severity
-	var logLevel LogLevel
-	switch strings.ToLower(severity) {
-	case "fatal", "critical":
-		logLevel = LogLevelError
-	case "error":
-		logLevel = LogLevelError
-	case "warning":
-		logLevel = LogLevelWarn
-	default:
-		logLevel = LogLevelError
-	}
-
 	// Always send log message (logging is context-independent)
-	_ = s.SendLogMessage(logLevel, fmt.Sprintf("%s error: %s", category, err.Error()), logFields) //nolint:errcheck // Log failures are non-critical
+	if logErr := s.SendLogMessage(criticalErrorLogLevel(severity), fmt.Sprintf("%s error: %s", category, err.Error()), logFields); logErr != nil {
+		logging.LogSwallowedError(logErr)
+	}
 
 	// Check if we should send notification message
 	// Suppress if explicitly requested or if context doesn't allow notifications
 	if suppressNotification || !s.canSendNotifications() {
-		// Only log, don't send notification
 		return nil
 	}
 
 	// Persist critical error to cap_failure_tracker.json for failure observability
-	if s.initCtx != nil && s.initCtx.ProjectRoot != "" {
-		trackerPath := filepath.Join(s.initCtx.ProjectRoot, paths.ProjectDataDir, paths.StateDir, "cap_failure_tracker.json")
-		// Ensure directory exists
-		_ = fileutil.EnsureDir(filepath.Dir(trackerPath))
+	s.persistCriticalErrorTracker(err)
 
-		// Define anonymous struct matching capFailureTracker
-		var tracker struct {
-			ConsecutiveFailures int    `json:"consecutive_failures"`
-			LastFailure         string `json:"last_failure"`
-			LastStage           string `json:"last_stage"`
-			LastError           string `json:"last_error"`
-			AgentEscalations    int    `json:"agent_escalations"`
-			LastAgentEscalation string `json:"last_agent_escalation,omitempty"`
-			LastHumanEscalation string `json:"last_human_escalation,omitempty"`
-		}
-
-		// Read existing tracker if available
-		if data, err := fileutil.ReadFile(trackerPath); err == nil {
-			_ = json.Unmarshal(data, &tracker)
-		}
-
-		// Update tracker with this critical error
-		tracker.ConsecutiveFailures++
-		tracker.LastFailure = time.Now().UTC().Format(time.RFC3339)
-		tracker.LastStage = "mcp_server"
-		tracker.LastError = err.Error()
-
-		// Write back
-		if data, marshalErr := json.MarshalIndent(tracker, "", "  "); marshalErr == nil {
-			_ = fileutil.WriteSecureFile(trackerPath, data)
-		}
-	}
-
-	// Build comprehensive error message for notification
-	var fullMessage strings.Builder
-	fmt.Fprintf(&fullMessage, "⚠️ %s Error: %s\n\n", strings.ToUpper(category), message)
-	fmt.Fprintf(&fullMessage, "Error details: %s\n\n", err.Error())
-
-	if len(instructions) > 0 {
-		fullMessage.WriteString("To resolve this issue:\n")
-		for i, instruction := range instructions {
-			fmt.Fprintf(&fullMessage, "%d. %s\n", i+1, instruction)
-		}
-		fullMessage.WriteString("\n")
-	}
-
-	fullMessage.WriteString("The server will continue operating, but some operations may be limited.")
+	fullMessage := formatCriticalErrorNotification(err, category, message, instructions)
 
 	// Send notification message to specific client or default to current connection
 	messageType := fmt.Sprintf("%s_error", category)
@@ -168,11 +178,14 @@ func (s *Server) SendCriticalError(err error, severity, category, message string
 		priority = "high"
 	}
 
-	// Route to specific client if clientID provided, otherwise use default routing
+	var notifyErr error
 	if clientID != emptyValue {
-		_ = s.SendMessageToClientByID(clientID, fullMessage.String(), messageType, priority) //nolint:errcheck // Notification failures are non-critical
+		notifyErr = s.SendMessageToClientByID(clientID, fullMessage, messageType, priority)
 	} else {
-		_ = s.SendMessageToClient(fullMessage.String(), messageType, priority) //nolint:errcheck // Notification failures are non-critical
+		notifyErr = s.SendMessageToClient(fullMessage, messageType, priority)
+	}
+	if notifyErr != nil {
+		logging.LogSwallowedError(notifyErr)
 	}
 
 	return nil

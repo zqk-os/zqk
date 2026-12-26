@@ -7,6 +7,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
@@ -76,6 +77,7 @@ func readAggregationConfig(configPath string) (*AuditAggregationConfig, error) {
 
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		// If config file exists but can't be parsed, use defaults
+		logging.LogSwallowedError(err)
 		return DefaultAggregationConfig(), nil
 	}
 
@@ -120,43 +122,43 @@ func readAggregationConfig(configPath string) (*AuditAggregationConfig, error) {
 	}
 
 	// Convert YAML rules to AggregationRule structs
-	if len(config.Audit.Aggregation.Rules) == 0 {
-		aggConfig.Rules = DefaultAggregationRules()
-	} else {
-		aggConfig.Rules = make([]AggregationRule, len(config.Audit.Aggregation.Rules))
-		for i, ruleYAML := range config.Audit.Aggregation.Rules {
-			// Parse window duration from string
-			window := time.Hour // default
-			if ruleYAML.Window != emptyValue {
-				parsed, err := parseDuration(ruleYAML.Window)
-				if err == nil {
-					window = parsed
-				}
-			}
-
-			aggConfig.Rules[i] = AggregationRule{
-				EventTypes:      ruleYAML.EventTypes,
-				Severities:      ruleYAML.Severities,
-				GroupBy:         ruleYAML.GroupBy,
-				Window:          window,
-				Threshold:       ruleYAML.Threshold,
-				PreserveSamples: ruleYAML.PreserveSamples,
-			}
-
-			// Set defaults for rule if not specified
-			if aggConfig.Rules[i].Threshold == 0 {
-				aggConfig.Rules[i].Threshold = DefaultAggregationThreshold
-			}
-			if aggConfig.Rules[i].PreserveSamples == 0 {
-				aggConfig.Rules[i].PreserveSamples = DefaultPreserveSamples
-			}
-			if len(aggConfig.Rules[i].GroupBy) == 0 {
-				aggConfig.Rules[i].GroupBy = []string{objects.FieldKeyEventType, objects.FieldKeyTargetKind}
-			}
-		}
-	}
+	aggConfig.Rules = buildAggregationRules(config.Audit.Aggregation.Rules)
 
 	return &aggConfig, nil
+}
+
+func buildAggregationRules(yamlRules []aggregationRuleYAML) []AggregationRule {
+	if len(yamlRules) == 0 {
+		return DefaultAggregationRules()
+	}
+	rules := make([]AggregationRule, len(yamlRules))
+	for i, ruleYAML := range yamlRules {
+		window := time.Hour // default
+		if ruleYAML.Window != emptyValue {
+			if parsed, err := parseDuration(ruleYAML.Window); err == nil {
+				window = parsed
+			}
+		}
+		rule := AggregationRule{
+			EventTypes:      ruleYAML.EventTypes,
+			Severities:      ruleYAML.Severities,
+			GroupBy:         ruleYAML.GroupBy,
+			Window:          window,
+			Threshold:       ruleYAML.Threshold,
+			PreserveSamples: ruleYAML.PreserveSamples,
+		}
+		if rule.Threshold == 0 {
+			rule.Threshold = DefaultAggregationThreshold
+		}
+		if rule.PreserveSamples == 0 {
+			rule.PreserveSamples = DefaultPreserveSamples
+		}
+		if len(rule.GroupBy) == 0 {
+			rule.GroupBy = []string{objects.FieldKeyEventType, objects.FieldKeyTargetKind}
+		}
+		rules[i] = rule
+	}
+	return rules
 }
 
 // DefaultAggregationConfig returns default aggregation configuration

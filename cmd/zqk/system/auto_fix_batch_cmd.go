@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -102,7 +103,31 @@ var (
 	autoFixGlossarySpecsDir  = paths.ProcessInternalObjectSpecsDir
 	autoFixGlossaryLifeDir   = paths.ProcessInternalLifecyclesDir
 	autoFixGlossaryConfigDir = paths.ProcessInternalConfigsDir
+
+	autofixStorageFactoryProvider = storage.NewStorageFactory
+	autofixTxWrapperProvider      = storage.NewTransactionalStorageWrapper
 )
+
+func newAutofixStorageProvider(ctx stdcontext.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
+	sf, err := autofixStorageFactoryProvider(ctx, projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	if sf == nil {
+		return nil, errfmt.Errorf("storage factory is nil")
+	}
+	sp := sf.GetStorage()
+	if sp == nil {
+		return nil, errfmt.Errorf("storage provider is nil")
+	}
+	return sp, nil
+}
+
+func shutdownAutofixFileStorage(sp storage.ObjectStorageProvider) {
+	if fos, ok := sp.(*storage.FileObjectStorage); ok {
+		logging.LogSwallowedError(fos.Shutdown(stdcontext.Background()))
+	}
+}
 
 // NewAutoFixProcessPendingCmd creates the auto-fix-process-pending command (process all AUTOFIX-*.json in .zqk/autofix/).
 // Structure and help from .zqk/cli/specs/system/auto_fix_process_pending_command.yaml (generate-command-builders).
@@ -126,13 +151,16 @@ func NewAutoFixProcessPendingCmd() *cobra.Command {
 
 // runAutoFixProcessPending discovers all AUTOFIX-*.json under .zqk/autofix/ and processes each with the batch processor.
 func runAutoFixProcessPending(cmd *cobra.Command, args []string) error {
-	projectRoot, _ := cmd.Flags().GetString("project-root")
-	projectRoot = ProjectRootOrResolve(projectRoot)
+	var flags clipkg.FlagBag
+	projectRoot := ProjectRootOrResolve(flags.String(cmd, "project-root"))
+	syncGlossary := flags.Bool(cmd, "sync-glossary")
+	syncGlossaryApply := flags.Bool(cmd, "sync-glossary-apply")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 	if projectRoot == emptyValue {
 		return errfmt.Errorf("--project-root is required when not run from a project directory")
 	}
-	syncGlossary, _ := cmd.Flags().GetBool("sync-glossary")
-	syncGlossaryApply, _ := cmd.Flags().GetBool("sync-glossary-apply")
 
 	autofixDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.AutofixDir)
 	entries, err := fileutil.ReadDir(autofixDir)
@@ -181,15 +209,11 @@ func runAutoFixProcessPending(cmd *cobra.Command, args []string) error {
 	// per invocation. With N batch files that was ~2N synchronous inits on the critical path.
 	// Sharing a single provider reduces this to exactly 1 init regardless of file count.
 	stdctx := pkgctx.NewSystemContext()
-	var sharedProvider storage.ObjectStorageProvider
-	if sf, sfErr := storage.NewStorageFactory(stdctx, projectRoot); sfErr == nil && sf != nil {
-		sharedProvider = sf.GetStorage()
-		defer func() {
-			if fos, ok := sharedProvider.(*storage.FileObjectStorage); ok {
-				_ = fos.Shutdown(stdcontext.Background()) // Background: request-or-shutdown derived
-			}
-		}()
+	sharedProvider, sfErr := newAutofixStorageProvider(stdctx, projectRoot)
+	if sfErr == nil {
+		defer shutdownAutofixFileStorage(sharedProvider)
 	} else {
+		sharedProvider = nil
 		logging.Fluent(logger).Warn("Shared storage factory init failed; each batch will create its own provider").
 			WithError(sfErr).
 			Log()
@@ -241,11 +265,11 @@ func runGlossaryMaintenanceAfterAutofix(cmd *cobra.Command, projectRoot string, 
 	sp := sharedProvider
 	if sp == nil {
 		// Avoid reintroducing per-batch factory init churn: only init when missing.
-		sf, sfErr := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+		var sfErr error
+		sp, sfErr = newAutofixStorageProvider(pkgctx.NewSystemContext(), projectRoot)
 		if sfErr != nil {
 			return errfmt.Newf("glossary sync: storage factory").Wrap(sfErr)
 		}
-		sp = sf.GetStorage()
 	}
 	titles, sourceKeys, err := loadGlossaryIngestDedupeIndex(sp, cmd)
 	if err != nil {
@@ -338,150 +362,15 @@ func runOneBatchViaPipeline(ctx *cli.Context, cmd *cobra.Command, batchFile, pro
 	if processor == nil {
 		processor = NewAutoFixBatchProcessor(projectRoot, logger, nil)
 	}
-	basename := filepath.Base(batchFile)
 	receivedAt := time.Now()
-
-	pl := pipeline.NewBuilder(autoFixStageKind, logger).
-		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
-		WithProfile(string(pkgctx.ProfileSystem)).
-		AddStage(autoFixStageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
-			path, _ := payload.(string)
-			raw, err := fileutil.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[autofixOutcomeKeyIngestCount] = 1
-			env := &pipeline.Envelope{
-				TraceID:        basename,
-				Source:         autoFixSourceCLI,
-				ReceivedAt:     receivedAt,
-				IdempotencyKey: "autofix_batch:" + projectRoot + ":" + basename,
-				PartitionKey:   projectRoot,
-				Payload:        raw,
-			}
-			pctx.IdempotencyKey = env.IdempotencyKey
-			pctx.PartitionKey = env.PartitionKey
-			return env, nil
-		}).
-		AddStage(autoFixStageNormalize, func(pctx *pipeline.Context, payload any) (any, error) {
-			env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected Envelope, got %T", payload)
-			}
-			raw, ok := env.Payload.([]byte)
-			if !ok {
-				return nil, errfmt.Errorf("NORMALIZE expected []byte payload, got %T", env.Payload)
-			}
-			batch, trailingData, err := decodeAutoFixBatch(raw)
-			if err != nil {
-				return nil, err
-			}
-			if trailingData {
-				logging.Fluent(logger).Warn("Recovered auto-fix batch with trailing data from a concurrent write").
-					File(batchFile).
-					Log()
-			}
-			if pctx.Outcome != nil {
-				pctx.Outcome[autofixOutcomeKeyNormalizedCount] = 1
-			}
-			batch.Status = autoFixStatusProcessing
-			batch.Progress.LastUpdate = time.Now()
-			env.Payload = &batch
-			emitBatchStartEvent(batch.BatchID, batch.Progress.Total)
-			return env, nil
-		}).
-		AddStage(autoFixStageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
-			env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected Envelope, got %T", payload)
-			}
-			batch, ok := nildecode.DecodeNonNilPayload[*AutoFixBatch](env.Payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *AutoFixBatch payload, got %T", env.Payload)
-			}
-			result := processor.ProcessBatch(ctx, cmd, batch, batch.BatchID, chunkSize)
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[autofixOutcomeKeyCommitResult] = result
-			pctx.Outcome[autofixOutcomeKeyCommitSuccess] = result.Failed == 0
-			return env, nil
-		}).
-		AddStage(autoFixStageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
-			env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
-			if !ok {
-				return nil, errfmt.Errorf("FINALIZE expected Envelope, got %T", payload)
-			}
-			batch, ok := nildecode.DecodeNonNilPayload[*AutoFixBatch](env.Payload)
-			if !ok {
-				return payload, nil
-			}
-			resultVal := pctx.Outcome[autofixOutcomeKeyCommitResult]
-			result, _ := resultVal.(*ProcessBatchResult)
-			if result != nil {
-				if result.Failed > 0 {
-					batch.Status = autoFixStatusCompletedErr
-				} else {
-					batch.Status = autoFixStatusCompleted
-				}
-				batch.Progress = result.Progress
-				batch.Progress.LastUpdate = time.Now()
-				batch.Trace = result.Trace
-			}
-			updatedBatchData, err := json.MarshalIndent(batch, "", "  ")
-			if err == nil {
-				_ = fileutil.WriteFile(batchFile, updatedBatchData, paths.FilePerm644) //nolint:errcheck,gosec
-			}
-			duration := time.Since(receivedAt)
-			if result != nil {
-				logging.NewEvent("Auto-fix batch completed").
-					BatchID(batch.BatchID).
-					Processed(result.Processed).
-					Fixed(result.Fixed).
-					Failed(result.Failed).
-					Duration("duration", duration).
-					Info(logger)
-				emitBatchCompleteEvent(batch.BatchID, result, duration)
-				stdctx := pkgctx.NewSystemContext()
-				// Use the shared provider when available; only create a new factory as fallback
-				// so FINALIZE does not add another expensive NewFileObjectStorage call per file.
-				sp := processor.storageProvider
-				var localSp bool
-				if sp == nil {
-					if sf, sfErr := storage.NewStorageFactory(stdctx, projectRoot); sfErr == nil && sf != nil {
-						sp = sf.GetStorage()
-						localSp = true
-					}
-				}
-				if sp != nil {
-					createBatchMetrics(stdctx, sp, batch.BatchID, result, duration)
-				}
-				createBatchAuditEvent(stdctx, projectRoot, batch.BatchID, result, duration, sp)
-				if localSp && sp != nil {
-					if fos, ok := sp.(*storage.FileObjectStorage); ok {
-						_ = fos.Shutdown(stdcontext.Background()) // Background: request-or-shutdown derived
-					}
-				}
-			}
-			if pctx.Outcome != nil {
-				pctx.Outcome[autofixOutcomeKeyFinalizeCount] = 1
-			}
-			_ = renameBatchFileAfterProcessing(batchFile, result == nil || result.Failed == 0)
-			return payload, nil
-		}).
-		Build()
+	pl := buildAutoFixBatchPipeline(ctx, cmd, batchFile, projectRoot, processor, chunkSize, logger, receivedAt)
 
 	pctx := &pipeline.Context{Ctx: pkgctx.NewSystemContext(), Outcome: make(map[string]any)}
-	_, err = pl.Run(pctx, batchFile)
-	if err != nil {
+	if _, err := pl.Run(pctx, batchFile); err != nil {
 		return err
 	}
 	resultVal := pctx.Outcome[autofixOutcomeKeyCommitResult]
-	result, _ := resultVal.(*ProcessBatchResult)
-	if result != nil && result.Failed > 0 {
+	if result, ok := resultVal.(*ProcessBatchResult); ok && result != nil && result.Failed > 0 {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 			Warn(fmt.Sprintf("batch completed with failures (failed: %d, fixed: %d)", result.Failed, result.Fixed)).
 			Log()
@@ -489,6 +378,170 @@ func runOneBatchViaPipeline(ctx *cli.Context, cmd *cobra.Command, batchFile, pro
 		// and retrying the command would fail with 'no such file or directory'.
 	}
 	return nil
+}
+
+func buildAutoFixBatchPipeline(
+	ctx *cli.Context,
+	cmd *cobra.Command,
+	batchFile, projectRoot string,
+	processor *AutoFixBatchProcessor,
+	chunkSize int,
+	logger logging.Logger,
+	receivedAt time.Time,
+) *pipeline.Pipeline {
+	basename := filepath.Base(batchFile)
+	return pipeline.NewBuilder(autoFixStageKind, logger).
+		WithMetricsConfig(pipeline.DefaultMetricsConfig(logger)).
+		WithProfile(string(pkgctx.ProfileSystem)).
+		AddStage(autoFixStageIngest, func(pctx *pipeline.Context, payload any) (any, error) {
+			return runAutoFixIngestStage(projectRoot, basename, receivedAt, pctx, payload)
+		}).
+		AddStage(autoFixStageNormalize, func(pctx *pipeline.Context, payload any) (any, error) {
+			return runAutoFixNormalizeStage(logger, batchFile, pctx, payload)
+		}).
+		AddStage(autoFixStageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
+			return runAutoFixCommitStage(ctx, cmd, processor, chunkSize, pctx, payload)
+		}).
+		AddStage(autoFixStageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {
+			return runAutoFixFinalizeStage(batchFile, projectRoot, processor, logger, receivedAt, pctx, payload)
+		}).
+		Build()
+}
+
+func runAutoFixIngestStage(projectRoot, basename string, receivedAt time.Time, pctx *pipeline.Context, payload any) (any, error) {
+	path, ok := payload.(string)
+	if !ok {
+		return nil, errfmt.Errorf("INGEST expected string path, got %T", payload)
+	}
+	raw, err := fileutil.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+	pctx.Outcome[autofixOutcomeKeyIngestCount] = 1
+	env := &pipeline.Envelope{
+		TraceID:        basename,
+		Source:         autoFixSourceCLI,
+		ReceivedAt:     receivedAt,
+		IdempotencyKey: "autofix_batch:" + projectRoot + ":" + basename,
+		PartitionKey:   projectRoot,
+		Payload:        raw,
+	}
+	pctx.IdempotencyKey = env.IdempotencyKey
+	pctx.PartitionKey = env.PartitionKey
+	return env, nil
+}
+
+func runAutoFixNormalizeStage(logger logging.Logger, batchFile string, pctx *pipeline.Context, payload any) (any, error) {
+	env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected Envelope, got %T", payload)
+	}
+	raw, ok := env.Payload.([]byte)
+	if !ok {
+		return nil, errfmt.Errorf("NORMALIZE expected []byte payload, got %T", env.Payload)
+	}
+	batch, trailingData, err := decodeAutoFixBatch(raw)
+	if err != nil {
+		return nil, err
+	}
+	if trailingData {
+		logging.Fluent(logger).Warn("Recovered auto-fix batch with trailing data from a concurrent write").
+			File(batchFile).
+			Log()
+	}
+	if pctx.Outcome != nil {
+		pctx.Outcome[autofixOutcomeKeyNormalizedCount] = 1
+	}
+	batch.Status = autoFixStatusProcessing
+	batch.Progress.LastUpdate = time.Now()
+	env.Payload = &batch
+	emitBatchStartEvent(batch.BatchID, batch.Progress.Total)
+	return env, nil
+}
+
+func runAutoFixCommitStage(ctx *cli.Context, cmd *cobra.Command, processor *AutoFixBatchProcessor, chunkSize int, pctx *pipeline.Context, payload any) (any, error) {
+	env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected Envelope, got %T", payload)
+	}
+	batch, ok := nildecode.DecodeNonNilPayload[*AutoFixBatch](env.Payload)
+	if !ok {
+		return nil, errfmt.Errorf("COMMIT expected *AutoFixBatch payload, got %T", env.Payload)
+	}
+	result := processor.ProcessBatch(ctx, cmd, batch, batch.BatchID, chunkSize)
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+	pctx.Outcome[autofixOutcomeKeyCommitResult] = result
+	pctx.Outcome[autofixOutcomeKeyCommitSuccess] = result.Failed == 0
+	return env, nil
+}
+
+func runAutoFixFinalizeStage(batchFile, projectRoot string, processor *AutoFixBatchProcessor, logger logging.Logger, receivedAt time.Time, pctx *pipeline.Context, payload any) (any, error) {
+	env, ok := nildecode.DecodeNonNilPayload[*pipeline.Envelope](payload)
+	if !ok {
+		return nil, errfmt.Errorf("FINALIZE expected Envelope, got %T", payload)
+	}
+	batch, ok := nildecode.DecodeNonNilPayload[*AutoFixBatch](env.Payload)
+	if !ok {
+		return payload, nil
+	}
+	result, _ := pctx.Outcome[autofixOutcomeKeyCommitResult].(*ProcessBatchResult)
+	if result != nil {
+		batch.Status = autoFixStatusCompleted
+		if result.Failed > 0 {
+			batch.Status = autoFixStatusCompletedErr
+		}
+		batch.Progress = result.Progress
+		batch.Progress.LastUpdate = time.Now()
+		batch.Trace = result.Trace
+	}
+	if updatedBatchData, err := json.MarshalIndent(batch, "", "  "); err == nil {
+		if writeErr := fileutil.WriteStandardFile(batchFile, updatedBatchData); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
+	}
+	if result != nil {
+		recordAutoFixBatchResult(projectRoot, batch, processor, result, time.Since(receivedAt), logger)
+	}
+	if pctx.Outcome != nil {
+		pctx.Outcome[autofixOutcomeKeyFinalizeCount] = 1
+	}
+	logging.LogSwallowedError(renameBatchFileAfterProcessing(batchFile, result == nil || result.Failed == 0))
+	return payload, nil
+}
+
+func recordAutoFixBatchResult(projectRoot string, batch *AutoFixBatch, processor *AutoFixBatchProcessor, result *ProcessBatchResult, duration time.Duration, logger logging.Logger) {
+	logging.NewEvent("Auto-fix batch completed").
+		BatchID(batch.BatchID).
+		Processed(result.Processed).
+		Fixed(result.Fixed).
+		Failed(result.Failed).
+		Duration("duration", duration).
+		Info(logger)
+	emitBatchCompleteEvent(batch.BatchID, result, duration)
+
+	stdctx := pkgctx.NewSystemContext()
+	// Use the shared provider when available; only create a new factory as fallback
+	// so FINALIZE does not add another expensive NewFileObjectStorage call per file.
+	sp := processor.storageProvider
+	localSp := false
+	if sp == nil {
+		if created, sfErr := newAutofixStorageProvider(stdctx, projectRoot); sfErr == nil {
+			sp = created
+			localSp = true
+		}
+	}
+	if sp != nil {
+		createBatchMetrics(stdctx, sp, batch.BatchID, result, duration)
+	}
+	createBatchAuditEvent(stdctx, projectRoot, batch.BatchID, result, duration, sp)
+	if localSp && sp != nil {
+		shutdownAutofixFileStorage(sp)
+	}
 }
 
 func tryAcquireAutoFixProcessingLock(projectRoot string) (*storage.FileLock, bool, error) {
@@ -499,11 +552,11 @@ func tryAcquireAutoFixProcessingLock(projectRoot string) (*storage.FileLock, boo
 	}
 	acquired, err := lock.TryLock()
 	if err != nil {
-		_ = lock.Close()
+		logging.LogSwallowedError(lock.Close())
 		return nil, false, errfmt.Newf("failed to acquire auto-fix processing lock").Wrap(err)
 	}
 	if !acquired {
-		_ = lock.Close()
+		logging.LogSwallowedError(lock.Close())
 		return nil, false, nil
 	}
 	return lock, true, nil
@@ -518,8 +571,12 @@ func acquireExclusiveAutoFixCheckLock(cmd *cobra.Command) (unlock func(), err er
 	if cmd == nil {
 		return nil, nil
 	}
-	autoFix, _ := cmd.Flags().GetBool("auto-fix")
-	force, _ := cmd.Flags().GetBool("force")
+	var flags clipkg.FlagBag
+	autoFix := cmd.Flags().Lookup("auto-fix") != nil && flags.Bool(cmd, "auto-fix")
+	force := cmd.Flags().Lookup("force") != nil && flags.Bool(cmd, "force")
+	if err := flags.Err(); err != nil {
+		return nil, err
+	}
 	if !autoFix && !force {
 		return nil, nil
 	}
@@ -536,7 +593,7 @@ func acquireExclusiveAutoFixCheckLock(cmd *cobra.Command) (unlock func(), err er
 		return nil, ErrAutoFixLockBusy
 	}
 	return func() {
-		_ = lock.Close()
+		logging.LogSwallowedError(lock.Close())
 	}, nil
 }
 
@@ -579,8 +636,13 @@ func NewAutoFixBatchCmd() *cobra.Command {
 // runAutoFixBatch processes a batch of auto-fixable issues via the standardized pipeline
 // (INGEST → NORMALIZE → COMMIT → FINALIZE). See docs/architecture/data-pipeline-lifecycle.md and data-pipeline-pilot-selection.md.
 func runAutoFixBatch(cmd *cobra.Command, args []string) error {
-	batchFile, _ := cmd.Flags().GetString("batch-file")
-	projectRoot, _ := cmd.Flags().GetString("project-root")
+	var flags clipkg.FlagBag
+	batchFile := flags.String(cmd, "batch-file")
+	projectRoot := flags.String(cmd, "project-root")
+	chunkSize := flags.Int(cmd, "chunk-size")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
 	if batchFile == emptyValue {
 		return errfmt.Errorf("--batch-file is required")
@@ -594,7 +656,6 @@ func runAutoFixBatch(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	chunkSize, _ := cmd.Flags().GetInt("chunk-size")
 	if chunkSize <= 0 {
 		chunkSize = DefaultAutofixTransactionalChunkSize
 		if envChunk := config.MaintenanceAutofixBatchChunkSize().OrDefault(50); envChunk > 0 {
@@ -653,6 +714,23 @@ type ProcessBatchResult struct {
 	Trace     []AutoFixIssueTrace
 }
 
+type autofixBatchState struct {
+	stdctx            stdcontext.Context
+	secCtx            *pkgctx.SecurityContext
+	storageProvider   storage.ObjectStorageProvider
+	hashRegistryCache *HashRegistryCacheType
+	objectIDCache     *ObjectIDCache
+	valCache          *validation.ValidationStateCache
+	projectRoot       string
+	logger            logging.Logger
+}
+
+type transactionalBatchStorage interface {
+	storage.ObjectStorageProvider
+	Commit(ctx stdcontext.Context) error
+	Rollback(ctx stdcontext.Context) error
+}
+
 // ProcessBatch processes a batch of auto-fixable issues in optimally-sized transactional chunks.
 // Each chunk is committed independently so partial progress is persisted even when some fixes fail or return empty.
 // chunkSize is the number of issues per transaction (use DefaultAutofixTransactionalChunkSize or > 0).
@@ -668,38 +746,13 @@ func (abp *AutoFixBatchProcessor) ProcessBatch(ctx *cli.Context, cmd *cobra.Comm
 	}
 
 	stdctx := pkgctx.NewSystemContext()
-	// Use the shared provider (set once by the caller for all batch files); fall back to
-	// creating a new factory only when processing a standalone batch (e.g. runAutoFixBatch).
-	var storageProvider storage.ObjectStorageProvider
-	if abp.storageProvider != nil {
-		storageProvider = abp.storageProvider
-	} else {
-		storageFactory, sfErr := storage.NewStorageFactory(stdctx, abp.projectRoot)
-		if sfErr != nil {
-			result.Failed = len(issues)
-			result.Errors = append(result.Errors, fmt.Sprintf("Failed to create storage factory: %v", sfErr))
-			return result
-		}
-		storageProvider = storageFactory.GetStorage()
-		if storageProvider == nil {
-			result.Failed = len(issues)
-			result.Errors = append(result.Errors, "Storage provider is nil")
-			return result
-		}
-		defer func() {
-			if fos, ok := storageProvider.(*storage.FileObjectStorage); ok {
-				_ = fos.Shutdown(stdcontext.Background())
-			}
-		}()
+	state, cleanup, ok := abp.initAutofixBatchState(stdctx, result, len(issues))
+	if !ok {
+		return result
 	}
-
-	hashRegistryCache := &HashRegistryCacheType{
-		cache: make(map[string]storage.HashRegistryProvider),
+	if cleanup != nil {
+		defer cleanup()
 	}
-	objectIDCache := GetGlobalObjectIDCache()
-	valCache := validation.NewValidationStateCache(abp.projectRoot, 24*time.Hour)
-	_ = valCache.Load() // best effort
-	secCtx := pkgctx.NewSystemSecurityContext()
 	if chunkSize <= 0 {
 		chunkSize = DefaultAutofixTransactionalChunkSize
 	}
@@ -713,219 +766,332 @@ func (abp *AutoFixBatchProcessor) ProcessBatch(ctx *cli.Context, cmd *cobra.Comm
 
 	work := func(_ *pipeline.Context) error {
 		for chunkStart := 0; chunkStart < len(issues); chunkStart += chunkSize {
-			openFDs, maxFDs, fdErr := resourcehygiene.GetProcessFDUsage()
-			if fdErr == nil && maxFDs > 0 && openFDs > int(float64(maxFDs)*0.75) {
-				result.Errors = append(result.Errors, fmt.Sprintf("Autofix chunk processing throttled: FD usage %d/%d", openFDs, maxFDs))
-				time.Sleep(150 * time.Millisecond)
-				openFDs, maxFDs, _ = resourcehygiene.GetProcessFDUsage()
-				if maxFDs > 0 && openFDs > int(float64(maxFDs)*0.85) {
-					result.Errors = append(result.Errors, fmt.Sprintf("Autofix chunk processing aborted: critical FD usage %d/%d", openFDs, maxFDs))
-					break
-				}
+			if checkAutofixFDThrottle(result) {
+				break
 			}
-
-			chunkEnd := chunkStart + chunkSize
-			if chunkEnd > len(issues) {
-				chunkEnd = len(issues)
-			}
-			chunk := issues[chunkStart:chunkEnd]
-
-			chunkTx, txErr := storage.NewTransactionalStorageWrapper(stdctx, storageProvider)
-			if txErr != nil {
-				for _, batchIssue := range chunk {
-					result.Processed++
-					result.Failed++
-					result.Errors = append(result.Errors, fmt.Sprintf("Failed to start transaction for %s: %v", batchIssue.ObjectID, txErr))
-				}
-				result.Progress.Processed = result.Processed
-				result.Progress.LastUpdate = time.Now()
-				continue
-			}
-
-			chunkFixed := 0
-			chunkSkipped := 0
-			chunkFailed := 0
-
-			issuesByObject := make(map[string][]AutoFixBatchIssue, len(chunk))
-			objectOrder := make([]string, 0, len(chunk))
-			kindByObject := make(map[string]string, len(chunk))
-			for _, batchIssue := range chunk {
-				if _, exists := issuesByObject[batchIssue.ObjectID]; !exists {
-					objectOrder = append(objectOrder, batchIssue.ObjectID)
-					kindByObject[batchIssue.ObjectID] = batchIssue.ObjectKind
-				}
-				issuesByObject[batchIssue.ObjectID] = append(issuesByObject[batchIssue.ObjectID], batchIssue)
-			}
-
-			for _, objectID := range objectOrder {
-				objectIssues := issuesByObject[objectID]
-				if len(objectIssues) == 0 {
-					continue
-				}
-
-				first := objectIssues[0]
-				filePath := first.FilePath
-				if resolved, ok := resolveBatchIssueFilePath(storageProvider, first.ObjectID, first.ObjectKind, first.FilePath); ok {
-					filePath = resolved
-				}
-
-				obj, readErr := chunkTx.Read(stdctx, secCtx, objectID)
-				if readErr != nil {
-					for range objectIssues {
-						result.Processed++
-						result.Progress.Processed = result.Processed
-						result.Progress.LastUpdate = time.Now()
-					}
-					if errors.Is(readErr, storage.ErrObjectNotFound) {
-						chunkSkipped += len(objectIssues)
-						result.Skipped += len(objectIssues)
-						result.Progress.Skipped = result.Skipped
-						invalidateStaleCachesForMissingObject(objectIDCache, valCache, objectID)
-						continue
-					}
-					chunkFailed += len(objectIssues)
-					result.Failed += len(objectIssues)
-					result.Errors = append(result.Errors, fmt.Sprintf("Failed to read object %s: %v", objectID, readErr))
-					continue
-				}
-
-				kind := kindByObject[objectID]
-				liveIssues, staleIssues := filterStaleAutoFixBatchIssues(kind, obj, objectIssues)
-				for _, batchIssue := range staleIssues {
-					result.Processed++
-					chunkSkipped++
-					result.Skipped++
-					result.Progress.Processed = result.Processed
-					result.Progress.Skipped = result.Skipped
-					result.Progress.LastUpdate = time.Now()
-					result.Trace = append(result.Trace, AutoFixIssueTrace{
-						ObjectID:       batchIssue.ObjectID,
-						ObjectKind:     batchIssue.ObjectKind,
-						Category:       batchIssue.Issue.Category,
-						Message:        batchIssue.Issue.Message,
-						AutoFixable:    batchIssue.Issue.AutoFixable,
-						Status:         autoFixTraceStatusSkippedNoChange,
-						FixMessage:     "skipped: snapshotted issue no longer applies to live object",
-						Persisted:      false,
-						ProcessedAtUTC: time.Now().UTC(),
-					})
-				}
-				objectIssues = liveIssues
-				if len(objectIssues) == 0 {
-					continue
-				}
-
-				parsedObj := &parser.ParsedObject{
-					ID:         objectID,
-					Kind:       kind,
-					Properties: obj,
-				}
-				registry := getHashRegistryForFile(stdctx, filePath, kind, abp.projectRoot, hashRegistryCache)
-				fixCtx := initializeAutoFixContext(ctx, cmd, parsedObj, filePath, kind, hashRegistryCache, objectIDCache)
-				specFixer := NewSpecBasedAutoFixer(ctx, abp.logger)
-				originalProps := make(map[string]any, len(parsedObj.Properties))
-				maps.Copy(originalProps, parsedObj.Properties)
-
-				objectTraceIndexes := make([]int, 0, len(objectIssues))
-				for _, batchIssue := range objectIssues {
-					result.Processed++
-					result.Progress.Processed = result.Processed
-					result.Progress.LastUpdate = time.Now()
-
-					fixMsg := processIssueForAutoFix(fixCtx, batchIssue.Issue, registry, specFixer, chunkTx)
-					if fixMsg != emptyValue {
-						chunkFixed++
-						result.Fixed++
-						result.Progress.Fixed = result.Fixed
-						result.Trace = append(result.Trace, AutoFixIssueTrace{
-							ObjectID:       batchIssue.ObjectID,
-							ObjectKind:     batchIssue.ObjectKind,
-							Category:       batchIssue.Issue.Category,
-							Message:        batchIssue.Issue.Message,
-							AutoFixable:    batchIssue.Issue.AutoFixable,
-							Status:         autoFixTraceStatusFixedPrepared,
-							FixMessage:     fixMsg,
-							ProcessedAtUTC: time.Now().UTC(),
-						})
-						objectTraceIndexes = append(objectTraceIndexes, len(result.Trace)-1)
-						logging.NewEvent("Fixed issue in batch").
-							BatchID(batch.BatchID).
-							String("object_id", batchIssue.ObjectID).
-							String("message", fixMsg).
-							Debug(abp.logger)
-					} else {
-						chunkSkipped++
-						result.Skipped++
-						result.Progress.Skipped = result.Skipped
-						result.Trace = append(result.Trace, AutoFixIssueTrace{
-							ObjectID:       batchIssue.ObjectID,
-							ObjectKind:     batchIssue.ObjectKind,
-							Category:       batchIssue.Issue.Category,
-							Message:        batchIssue.Issue.Message,
-							AutoFixable:    batchIssue.Issue.AutoFixable,
-							Status:         autoFixTraceStatusSkippedNoChange,
-							Persisted:      false,
-							ProcessedAtUTC: time.Now().UTC(),
-						})
-					}
-				}
-
-				if !reflect.DeepEqual(originalProps, parsedObj.Properties) {
-					persisted := applySpecFix(fixCtx, originalProps, parsedObj.Properties, chunkTx)
-					for _, idx := range objectTraceIndexes {
-						if idx < 0 || idx >= len(result.Trace) {
-							continue
-						}
-						if persisted {
-							result.Trace[idx].Status = autoFixTraceStatusFixedPersisted
-							result.Trace[idx].Persistence = autoFixTracePersistenceCommitted
-							result.Trace[idx].Persisted = true
-						} else {
-							result.Trace[idx].Status = autoFixTraceStatusFixedNotPersist
-							result.Trace[idx].Persistence = autoFixTracePersistenceAborted
-							result.Trace[idx].Persisted = false
-						}
-					}
-				}
-			}
-
-			if commitErr := chunkTx.Commit(stdctx); commitErr != nil {
-				_ = chunkTx.Rollback(stdctx)
-				logging.NewEvent("Autofix chunk commit failed, chunk rolled back").
-					BatchID(batch.BatchID).
-					Int("chunk_start", chunkStart).
-					Int("chunk_size", len(chunk)).
-					ChunkFixed(chunkFixed).
-					Error(abp.logger, commitErr)
-				result.Fixed -= chunkFixed
-				result.Progress.Fixed = result.Fixed
-				result.Failed += chunkFixed
-				result.Errors = append(result.Errors, fmt.Sprintf("Chunk commit failed (start=%d, size=%d): %v", chunkStart, len(chunk), commitErr))
-				for i := range result.Trace {
-					if result.Trace[i].Status == autoFixTraceStatusFixedPersisted {
-						result.Trace[i].Status = autoFixTraceStatusChunkRolledBack
-						result.Trace[i].Persisted = false
-						result.Trace[i].Persistence = autoFixTracePersistenceRolledBack
-						result.Trace[i].Error = commitErr.Error()
-					}
-				}
-			} else if chunkSkipped > 0 || chunkFixed > 0 {
-				msg := autofixChunkCommitLogMessage(chunkFixed, chunkSkipped)
-				logging.NewEvent(msg).
-					BatchID(batch.BatchID).
-					ChunkFixed(chunkFixed).
-					ChunkSkipped(chunkSkipped).
-					ChunkFailed(chunkFailed).
-					Info(abp.logger)
-			}
-
-			emitBatchProgressEvent(batchID, result.Processed, result.Fixed, result.Failed, len(issues))
+			chunkEnd := min(chunkStart+chunkSize, len(issues))
+			abp.processAutoFixChunk(ctx, cmd, state, batch, batchID, issues[chunkStart:chunkEnd], chunkStart, len(issues), result)
 		}
 		return nil
 	}
 
-	_, _ = abp.pl.Run(pctx, work)
+	if _, runErr := abp.pl.Run(pctx, work); runErr != nil {
+		logging.LogSwallowedError(runErr)
+	}
 	return result
+}
+
+func (abp *AutoFixBatchProcessor) initAutofixBatchState(stdctx stdcontext.Context, result *ProcessBatchResult, issueCount int) (*autofixBatchState, func(), bool) {
+	// Use the shared provider (set once by the caller for all batch files); fall back to
+	// creating a new factory only when processing a standalone batch (e.g. runAutoFixBatch).
+	var storageProvider storage.ObjectStorageProvider
+	var cleanup func()
+	if abp.storageProvider != nil {
+		storageProvider = abp.storageProvider
+	} else {
+		var err error
+		storageProvider, err = newAutofixStorageProvider(stdctx, abp.projectRoot)
+		if err != nil {
+			result.Failed = issueCount
+			result.Errors = append(result.Errors, fmt.Sprintf("Failed to create storage factory: %v", err))
+			return nil, nil, false
+		}
+		cleanup = func() {
+			shutdownAutofixFileStorage(storageProvider)
+		}
+	}
+
+	valCache := validation.NewValidationStateCache(abp.projectRoot, 24*time.Hour)
+	logging.LogSwallowedError(valCache.Load()) // best effort
+
+	return &autofixBatchState{
+		stdctx:          stdctx,
+		secCtx:          pkgctx.NewSystemSecurityContext(),
+		storageProvider: storageProvider,
+		hashRegistryCache: &HashRegistryCacheType{
+			cache: make(map[string]storage.HashRegistryProvider),
+		},
+		objectIDCache: GetGlobalObjectIDCache(),
+		valCache:      valCache,
+		projectRoot:   abp.projectRoot,
+		logger:        abp.logger,
+	}, cleanup, true
+}
+
+func checkAutofixFDThrottle(result *ProcessBatchResult) bool {
+	openFDs, maxFDs, fdErr := resourcehygiene.GetProcessFDUsage()
+	if fdErr != nil || maxFDs <= 0 || openFDs <= int(float64(maxFDs)*0.75) {
+		return false
+	}
+	result.Errors = append(result.Errors, fmt.Sprintf("Autofix chunk processing throttled: FD usage %d/%d", openFDs, maxFDs))
+	time.Sleep(150 * time.Millisecond)
+	openFDs2, maxFDs2, fdErr2 := resourcehygiene.GetProcessFDUsage()
+	if fdErr2 != nil {
+		logging.LogSwallowedError(fdErr2)
+		return false
+	}
+	if maxFDs2 > 0 && openFDs2 > int(float64(maxFDs2)*0.85) {
+		result.Errors = append(result.Errors, fmt.Sprintf("Autofix chunk processing aborted: critical FD usage %d/%d", openFDs2, maxFDs2))
+		return true
+	}
+	return false
+}
+
+func (abp *AutoFixBatchProcessor) processAutoFixChunk(
+	ctx *cli.Context,
+	cmd *cobra.Command,
+	state *autofixBatchState,
+	batch *AutoFixBatch,
+	batchID string,
+	chunk []AutoFixBatchIssue,
+	chunkStart, totalIssues int,
+	result *ProcessBatchResult,
+) {
+	chunkTx, txErr := autofixTxWrapperProvider(state.stdctx, state.storageProvider)
+	if txErr != nil {
+		for _, batchIssue := range chunk {
+			result.Processed++
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("Failed to start transaction for %s: %v", batchIssue.ObjectID, txErr))
+		}
+		result.Progress.Processed = result.Processed
+		result.Progress.LastUpdate = time.Now()
+		return
+	}
+
+	objectOrder, issuesByObject, kindByObject := groupAutoFixChunkByObject(chunk)
+	var chunkFixed, chunkSkipped, chunkFailed int
+	for _, objectID := range objectOrder {
+		objectIssues := issuesByObject[objectID]
+		if len(objectIssues) == 0 {
+			continue
+		}
+		fixed, skipped, failed := processAutoFixChunkObject(
+			ctx, cmd, state, chunkTx, batch.BatchID, objectID, kindByObject[objectID], objectIssues, result,
+		)
+		chunkFixed += fixed
+		chunkSkipped += skipped
+		chunkFailed += failed
+	}
+
+	commitAutoFixChunk(state.stdctx, chunkTx, batch.BatchID, chunkStart, len(chunk), chunkFixed, chunkSkipped, chunkFailed, abp.logger, result)
+	emitBatchProgressEvent(batchID, result.Processed, result.Fixed, result.Failed, totalIssues)
+}
+
+func groupAutoFixChunkByObject(chunk []AutoFixBatchIssue) ([]string, map[string][]AutoFixBatchIssue, map[string]string) {
+	issuesByObject := make(map[string][]AutoFixBatchIssue, len(chunk))
+	objectOrder := make([]string, 0, len(chunk))
+	kindByObject := make(map[string]string, len(chunk))
+	for _, batchIssue := range chunk {
+		if _, exists := issuesByObject[batchIssue.ObjectID]; !exists {
+			objectOrder = append(objectOrder, batchIssue.ObjectID)
+			kindByObject[batchIssue.ObjectID] = batchIssue.ObjectKind
+		}
+		issuesByObject[batchIssue.ObjectID] = append(issuesByObject[batchIssue.ObjectID], batchIssue)
+	}
+	return objectOrder, issuesByObject, kindByObject
+}
+
+func processAutoFixChunkObject(
+	ctx *cli.Context,
+	cmd *cobra.Command,
+	state *autofixBatchState,
+	chunkTx storage.ObjectStorageProvider,
+	batchID, objectID, kind string,
+	objectIssues []AutoFixBatchIssue,
+	result *ProcessBatchResult,
+) (fixed, skipped, failed int) {
+	first := objectIssues[0]
+	filePath := first.FilePath
+	if resolved, ok := resolveBatchIssueFilePath(state.storageProvider, first.ObjectID, first.ObjectKind, first.FilePath); ok {
+		filePath = resolved
+	}
+
+	obj, readErr := chunkTx.Read(state.stdctx, state.secCtx, objectID)
+	if readErr != nil {
+		return handleAutoFixObjectReadErr(state, objectID, objectIssues, readErr, result)
+	}
+
+	liveIssues, staleIssues := filterStaleAutoFixBatchIssues(kind, obj, objectIssues)
+	skipped += recordStaleAutoFixIssues(staleIssues, result)
+	if len(liveIssues) == 0 {
+		return fixed, skipped, failed
+	}
+
+	parsedObj := &parser.ParsedObject{ID: objectID, Kind: kind, Properties: obj}
+	registry := getHashRegistryForFile(state.stdctx, filePath, kind, state.projectRoot, state.hashRegistryCache)
+	fixCtx := initializeAutoFixContext(ctx, cmd, parsedObj, filePath, kind, state.hashRegistryCache, state.objectIDCache)
+	specFixer := NewSpecBasedAutoFixer(ctx, state.logger)
+	originalProps := make(map[string]any, len(parsedObj.Properties))
+	maps.Copy(originalProps, parsedObj.Properties)
+
+	objFixed, objSkipped, traceIndexes := applyAutoFixLiveIssues(
+		fixCtx, parsedObj, liveIssues, registry, specFixer, chunkTx, batchID, state.logger, result,
+	)
+	fixed += objFixed
+	skipped += objSkipped
+
+	if !reflect.DeepEqual(originalProps, parsedObj.Properties) {
+		persisted := applySpecFix(fixCtx, originalProps, parsedObj.Properties, chunkTx)
+		updateAutoFixTracePersistence(result.Trace, traceIndexes, persisted)
+	}
+	return fixed, skipped, failed
+}
+
+func handleAutoFixObjectReadErr(state *autofixBatchState, objectID string, objectIssues []AutoFixBatchIssue, readErr error, result *ProcessBatchResult) (fixed, skipped, failed int) {
+	for range objectIssues {
+		result.Processed++
+		result.Progress.Processed = result.Processed
+		result.Progress.LastUpdate = time.Now()
+	}
+	if errors.Is(readErr, storage.ErrObjectNotFound) {
+		skipped = len(objectIssues)
+		result.Skipped += skipped
+		result.Progress.Skipped = result.Skipped
+		invalidateStaleCachesForMissingObject(state.objectIDCache, state.valCache, objectID)
+		return 0, skipped, 0
+	}
+	failed = len(objectIssues)
+	result.Failed += failed
+	result.Errors = append(result.Errors, fmt.Sprintf("Failed to read object %s: %v", objectID, readErr))
+	return 0, 0, failed
+}
+
+func recordStaleAutoFixIssues(staleIssues []AutoFixBatchIssue, result *ProcessBatchResult) int {
+	for _, batchIssue := range staleIssues {
+		result.Processed++
+		result.Skipped++
+		result.Progress.Processed = result.Processed
+		result.Progress.Skipped = result.Skipped
+		result.Progress.LastUpdate = time.Now()
+		result.Trace = append(result.Trace, AutoFixIssueTrace{
+			ObjectID:       batchIssue.ObjectID,
+			ObjectKind:     batchIssue.ObjectKind,
+			Category:       batchIssue.Issue.Category,
+			Message:        batchIssue.Issue.Message,
+			AutoFixable:    batchIssue.Issue.AutoFixable,
+			Status:         autoFixTraceStatusSkippedNoChange,
+			FixMessage:     "skipped: snapshotted issue no longer applies to live object",
+			Persisted:      false,
+			ProcessedAtUTC: time.Now().UTC(),
+		})
+	}
+	return len(staleIssues)
+}
+
+func applyAutoFixLiveIssues(
+	fixCtx *AutoFixContext,
+	parsedObj *parser.ParsedObject,
+	liveIssues []AutoFixBatchIssue,
+	registry storage.HashRegistryProvider,
+	specFixer *SpecBasedAutoFixer,
+	chunkTx storage.ObjectStorageProvider,
+	batchID string,
+	logger logging.Logger,
+	result *ProcessBatchResult,
+) (fixed, skipped int, traceIndexes []int) {
+	traceIndexes = make([]int, 0, len(liveIssues))
+	for _, batchIssue := range liveIssues {
+		result.Processed++
+		result.Progress.Processed = result.Processed
+		result.Progress.LastUpdate = time.Now()
+
+		fixMsg := processIssueForAutoFix(fixCtx, batchIssue.Issue, registry, specFixer, chunkTx)
+		if fixMsg != emptyValue {
+			fixed++
+			result.Fixed++
+			result.Progress.Fixed = result.Fixed
+			result.Trace = append(result.Trace, AutoFixIssueTrace{
+				ObjectID:       batchIssue.ObjectID,
+				ObjectKind:     batchIssue.ObjectKind,
+				Category:       batchIssue.Issue.Category,
+				Message:        batchIssue.Issue.Message,
+				AutoFixable:    batchIssue.Issue.AutoFixable,
+				Status:         autoFixTraceStatusFixedPrepared,
+				FixMessage:     fixMsg,
+				ProcessedAtUTC: time.Now().UTC(),
+			})
+			traceIndexes = append(traceIndexes, len(result.Trace)-1)
+			logging.NewEvent("Fixed issue in batch").
+				BatchID(batchID).
+				String("object_id", batchIssue.ObjectID).
+				String("message", fixMsg).
+				Debug(logger)
+			continue
+		}
+		skipped++
+		result.Skipped++
+		result.Progress.Skipped = result.Skipped
+		result.Trace = append(result.Trace, AutoFixIssueTrace{
+			ObjectID:       batchIssue.ObjectID,
+			ObjectKind:     batchIssue.ObjectKind,
+			Category:       batchIssue.Issue.Category,
+			Message:        batchIssue.Issue.Message,
+			AutoFixable:    batchIssue.Issue.AutoFixable,
+			Status:         autoFixTraceStatusSkippedNoChange,
+			Persisted:      false,
+			ProcessedAtUTC: time.Now().UTC(),
+		})
+	}
+	return fixed, skipped, traceIndexes
+}
+
+func updateAutoFixTracePersistence(trace []AutoFixIssueTrace, indexes []int, persisted bool) {
+	for _, idx := range indexes {
+		if idx < 0 || idx >= len(trace) {
+			continue
+		}
+		if persisted {
+			trace[idx].Status = autoFixTraceStatusFixedPersisted
+			trace[idx].Persistence = autoFixTracePersistenceCommitted
+			trace[idx].Persisted = true
+		} else {
+			trace[idx].Status = autoFixTraceStatusFixedNotPersist
+			trace[idx].Persistence = autoFixTracePersistenceAborted
+			trace[idx].Persisted = false
+		}
+	}
+}
+
+func commitAutoFixChunk(
+	stdctx stdcontext.Context,
+	chunkTx transactionalBatchStorage,
+	batchID string,
+	chunkStart, chunkLen, chunkFixed, chunkSkipped, chunkFailed int,
+	logger logging.Logger,
+	result *ProcessBatchResult,
+) {
+	if commitErr := chunkTx.Commit(stdctx); commitErr != nil {
+		logging.LogSwallowedError(chunkTx.Rollback(stdctx))
+		logging.NewEvent("Autofix chunk commit failed, chunk rolled back").
+			BatchID(batchID).
+			Int("chunk_start", chunkStart).
+			Int("chunk_size", chunkLen).
+			ChunkFixed(chunkFixed).
+			Error(logger, commitErr)
+		result.Fixed -= chunkFixed
+		result.Progress.Fixed = result.Fixed
+		result.Failed += chunkFixed
+		result.Errors = append(result.Errors, fmt.Sprintf("Chunk commit failed (start=%d, size=%d): %v", chunkStart, chunkLen, commitErr))
+		for i := range result.Trace {
+			if result.Trace[i].Status == autoFixTraceStatusFixedPersisted {
+				result.Trace[i].Status = autoFixTraceStatusChunkRolledBack
+				result.Trace[i].Persisted = false
+				result.Trace[i].Persistence = autoFixTracePersistenceRolledBack
+				result.Trace[i].Error = commitErr.Error()
+			}
+		}
+		return
+	}
+	if chunkSkipped > 0 || chunkFixed > 0 {
+		msg := autofixChunkCommitLogMessage(chunkFixed, chunkSkipped)
+		logging.NewEvent(msg).
+			BatchID(batchID).
+			ChunkFixed(chunkFixed).
+			ChunkSkipped(chunkSkipped).
+			ChunkFailed(chunkFailed).
+			Info(logger)
+	}
 }
 
 // autofixChunkCommitLogMessage returns the log message for a committed chunk so "skipped" is clearly distinguished from "fixed".
@@ -961,7 +1127,7 @@ func invalidateStaleCachesForMissingObject(objectIDCache *ObjectIDCache, valCach
 	}
 	if valCache != nil {
 		valCache.Invalidate(objectID)
-		_ = valCache.Save() // best effort persistence
+		logging.LogSwallowedError(valCache.Save()) // best effort persistence
 	}
 }
 
@@ -1021,7 +1187,7 @@ func emitBatchStartEvent(batchID string, totalIssues int) {
 		}).
 		WithChannels(true, true, true, true) // All channels
 
-	_ = coordinator.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // Async, best-effort
+	logging.LogSwallowedError(coordinator.Emit(pkgctx.NewSystemContext(), eventCtx)) // Async, best-effort
 }
 
 // emitBatchProgressEvent emits an event for batch progress updates
@@ -1053,7 +1219,7 @@ func emitBatchProgressEvent(batchID string, processed, fixed, failed, total int)
 		}).
 		WithChannels(true, false, true, true) // Logging, metrics, operational (no audit for progress)
 
-	_ = coordinator.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // Async, best-effort
+	logging.LogSwallowedError(coordinator.Emit(pkgctx.NewSystemContext(), eventCtx)) // Async, best-effort
 }
 
 // emitBatchCompleteEvent emits an event when a batch completes processing
@@ -1098,63 +1264,65 @@ func emitBatchCompleteEvent(batchID string, result *ProcessBatchResult, duration
 		WithDuration(duration).
 		WithChannels(true, true, true, true) // All channels
 
-	_ = coordinator.Emit(pkgctx.NewSystemContext(), eventCtx) //nolint:errcheck // Async, best-effort
+	logging.LogSwallowedError(coordinator.Emit(pkgctx.NewSystemContext(), eventCtx)) // Async, best-effort
 }
 
 // createBatchMetrics creates base_metric objects to capture batch processing statistics
 func createBatchMetrics(ctx stdcontext.Context, storageProvider storage.ObjectStorageProvider, batchID string, result *ProcessBatchResult, duration time.Duration) {
 	// Fire metric capture in background (async per POL-OBS-001)
-	goroutinelabels.NewGoroutine("auto_fix_batch_metrics", fmt.Sprintf("creating metrics for batch %s", batchID)).
-		StartSimple(func() {
-			now := time.Now().UTC()
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("auto_fix_batch_metrics", fmt.Sprintf("creating metrics for batch %s", batchID)).
+			StartSimple(work)
+	}, func() {
+		now := time.Now().UTC()
 
-			// Build tags
-			tags := []string{
-				autoFixTagSystem,
-				autoFixTagAutoFix,
-				autoFixTagBatchProcessing,
-			}
-			if result.Failed > 0 {
-				tags = append(tags, autoFixTagHasErrors)
-			}
+		// Build tags
+		tags := []string{
+			autoFixTagSystem,
+			autoFixTagAutoFix,
+			autoFixTagBatchProcessing,
+		}
+		if result.Failed > 0 {
+			tags = append(tags, autoFixTagHasErrors)
+		}
 
-			// Create base_metric object
-			metricObj := map[string]any{
-				objects.FieldKeyKind:            objects.KindBaseMetric,
-				objects.FieldKeyTitle:           fmt.Sprintf("Auto-fix batch %s: %d processed, %d fixed", batchID, result.Processed, result.Fixed),
-				objects.FieldKeyMetricType:      autoFixMetricTypeSystem,
-				objects.FieldKeySource:          autoFixMetricSource,
-				objects.FieldKeyTags:            tags,
-				objects.FieldKeyCollectionCount: 1,
-				objects.FieldKeyFirstSeen:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyLastSeen:        zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyCreatedAt:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
-				objects.FieldKeyCreatedBy:       autoFixCreatedBySystem,
-				objects.FieldKeyStatus:          autoFixMetricStatusImplemented,
-				objects.FieldKeyNamespaceID:     validation.DefaultNamespaceKernel,
-				objects.FieldKeyOriginProject:   validation.DefaultOriginProject,
-				objects.FieldKeyOriginSystem:    validation.DefaultOriginSystem,
-				objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
+		// Create base_metric object
+		metricObj := map[string]any{
+			objects.FieldKeyKind:            objects.KindBaseMetric,
+			objects.FieldKeyTitle:           fmt.Sprintf("Auto-fix batch %s: %d processed, %d fixed", batchID, result.Processed, result.Fixed),
+			objects.FieldKeyMetricType:      autoFixMetricTypeSystem,
+			objects.FieldKeySource:          autoFixMetricSource,
+			objects.FieldKeyTags:            tags,
+			objects.FieldKeyCollectionCount: 1,
+			objects.FieldKeyFirstSeen:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyLastSeen:        zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedAt:       zqktime.FormatLayoutUTC(now, zqktime.LayoutObjectDateTimeZ),
+			objects.FieldKeyCreatedBy:       autoFixCreatedBySystem,
+			objects.FieldKeyStatus:          autoFixMetricStatusImplemented,
+			objects.FieldKeyNamespaceID:     validation.DefaultNamespaceKernel,
+			objects.FieldKeyOriginProject:   validation.DefaultOriginProject,
+			objects.FieldKeyOriginSystem:    validation.DefaultOriginSystem,
+			objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
 
-				// Batch processing specific fields
-				objects.FieldKeyBatchID:         batchID,
-				objects.FieldKeyProcessed:       result.Processed,
-				objects.FieldKeyFixed:           result.Fixed,
-				objects.FieldKeyFailed:          result.Failed,
-				objects.FieldKeySkipped:         result.Skipped,
-				objects.FieldKeyDurationSeconds: duration.Seconds(),
-				objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
-			}
+			// Batch processing specific fields
+			objects.FieldKeyBatchID:         batchID,
+			objects.FieldKeyProcessed:       result.Processed,
+			objects.FieldKeyFixed:           result.Fixed,
+			objects.FieldKeyFailed:          result.Failed,
+			objects.FieldKeySkipped:         result.Skipped,
+			objects.FieldKeyDurationSeconds: duration.Seconds(),
+			objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
+		}
 
-			secCtx := pkgctx.NewSystemSecurityContext()
-			if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, metricObj); err != nil {
-				// Log error but don't fail - metrics are non-critical
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch metric (non-critical)").
-					BatchID(batchID).
-					WithError(err).
-					Log()
-			}
-		})
+		secCtx := pkgctx.NewSystemSecurityContext()
+		if err := storageProvider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, metricObj); err != nil {
+			// Log error but don't fail - metrics are non-critical
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch metric (non-critical)").
+				BatchID(batchID).
+				WithError(err).
+				Log()
+		}
+	})
 }
 
 // createBatchAuditEvent creates an audit event capturing the results of the batch run.
@@ -1162,66 +1330,65 @@ func createBatchMetrics(ctx stdcontext.Context, storageProvider storage.ObjectSt
 // when nil the goroutine creates its own factory (standalone / fallback path).
 func createBatchAuditEvent(ctx stdcontext.Context, projectRoot, batchID string, result *ProcessBatchResult, duration time.Duration, storageProvider storage.ObjectStorageProvider) {
 	// Fire audit event creation in background (async per POL-OBS-001)
-	goroutinelabels.NewGoroutine("auto_fix_batch_audit", fmt.Sprintf("creating audit event for batch %s", batchID)).
-		StartSimple(func() {
-			sp := storageProvider
-			if sp == nil {
-				// Fallback: standalone caller (e.g. runAutoFixBatch without shared provider).
-				sf, sfErr := storage.NewStorageFactory(ctx, projectRoot)
-				if sfErr != nil {
-					return // Best effort
-				}
-				sp = sf.GetStorage()
-				if sp == nil {
-					return // Best effort
-				}
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		goroutinelabels.NewGoroutine("auto_fix_batch_audit", fmt.Sprintf("creating audit event for batch %s", batchID)).
+			StartSimple(work)
+	}, func() {
+		sp := storageProvider
+		if sp == nil {
+			// Fallback: standalone caller (e.g. runAutoFixBatch without shared provider).
+			created, sfErr := newAutofixStorageProvider(ctx, projectRoot)
+			if sfErr != nil {
+				return // Best effort
 			}
-			storageProvider := sp
+			sp = created
+		}
+		storageProvider := sp
 
-			operation := fmt.Sprintf("Auto-fix batch %s completed: %d processed, %d fixed, %d failed, %d skipped in %.2f seconds",
-				batchID, result.Processed, result.Fixed, result.Failed, result.Skipped, duration.Seconds())
+		operation := fmt.Sprintf("Auto-fix batch %s completed: %d processed, %d fixed, %d failed, %d skipped in %.2f seconds",
+			batchID, result.Processed, result.Fixed, result.Failed, result.Skipped, duration.Seconds())
 
-			severity := autoFixSeverityLow
-			if result.Failed > 0 {
-				severity = autoFixSeverityMedium
+		severity := autoFixSeverityLow
+		if result.Failed > 0 {
+			severity = autoFixSeverityMedium
+		}
+
+		metadata := map[string]any{
+			objects.FieldKeyBatchID:         batchID,
+			objects.FieldKeyProcessed:       result.Processed,
+			objects.FieldKeyFixed:           result.Fixed,
+			objects.FieldKeyFailed:          result.Failed,
+			objects.FieldKeySkipped:         result.Skipped,
+			objects.FieldKeyDurationSeconds: duration.Seconds(),
+			objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
+		}
+
+		if len(result.Errors) > 0 {
+			metadata[autofixAuditMetadataKeyErrorCount] = len(result.Errors)
+			// Include first few errors in metadata
+			maxErrors := 5
+			if len(result.Errors) < maxErrors {
+				maxErrors = len(result.Errors)
 			}
+			metadata[autofixAuditMetadataKeySampleErrors] = result.Errors[:maxErrors]
+		}
 
-			metadata := map[string]any{
-				objects.FieldKeyBatchID:         batchID,
-				objects.FieldKeyProcessed:       result.Processed,
-				objects.FieldKeyFixed:           result.Fixed,
-				objects.FieldKeyFailed:          result.Failed,
-				objects.FieldKeySkipped:         result.Skipped,
-				objects.FieldKeyDurationSeconds: duration.Seconds(),
-				objects.FieldKeySuccessRate:     float64(result.Fixed) / float64(result.Processed) * 100.0,
-			}
-
-			if len(result.Errors) > 0 {
-				metadata[autofixAuditMetadataKeyErrorCount] = len(result.Errors)
-				// Include first few errors in metadata
-				maxErrors := 5
-				if len(result.Errors) < maxErrors {
-					maxErrors = len(result.Errors)
-				}
-				metadata[autofixAuditMetadataKeySampleErrors] = result.Errors[:maxErrors]
-			}
-
-			secCtx := pkgctx.NewSystemSecurityContext()
-			if err := storage.CreateAuditEventWithBuilder(pkgctx.WithPromoteOnCreate(ctx), projectRoot, secCtx, storageProvider, &storage.AuditEventOptions{
-				EventType:  autoFixEventTypeSystem,
-				Operation:  operation,
-				Severity:   severity,
-				TargetKind: autoFixBatchTargetKind,
-				TargetID:   batchID,
-				Metadata:   metadata,
-			}); err != nil {
-				// Log error but don't fail - audit events are best effort, async
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch audit event (non-critical)").
-					BatchID(batchID).
-					WithError(err).
-					Log()
-			}
-		})
+		secCtx := pkgctx.NewSystemSecurityContext()
+		if err := storage.CreateAuditEventWithBuilder(pkgctx.WithPromoteOnCreate(ctx), projectRoot, secCtx, storageProvider, &storage.AuditEventOptions{
+			EventType:  autoFixEventTypeSystem,
+			Operation:  operation,
+			Severity:   severity,
+			TargetKind: autoFixBatchTargetKind,
+			TargetID:   batchID,
+			Metadata:   metadata,
+		}); err != nil {
+			// Log error but don't fail - audit events are best effort, async
+			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Failed to create batch audit event (non-critical)").
+				BatchID(batchID).
+				WithError(err).
+				Log()
+		}
+	})
 }
 
 // renameBatchFileAfterProcessing renames a batch file to indicate processing status

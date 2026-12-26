@@ -116,33 +116,7 @@ func RefreshPathCacheForProject(ctx context.Context, projectRoot string, provide
 			return BuildPathAliasMapForProject(projectRoot), nil
 		}).
 		AddStage(pipeline.StageNormalize, func(pctx *pipeline.Context, payload any) (any, error) {
-			aliases, _ := payload.(map[string]string)
-			if aliases == nil {
-				aliases = make(map[string]string)
-			}
-			if ctx.Err() != nil {
-				// Cancellation should be a no-op (legacy behavior: do not swap in a new cache snapshot).
-				return nil, nil
-			}
-			if provider == nil {
-				return aliases, nil
-			}
-
-			secCtx := pkgctx.NewSystemSecurityContext()
-			storageCtx := pkgctx.GetStorageContext()
-			results, listErr := provider.List(ctx, secCtx, storageCtx, ListFilter{Kind: objects.KindDocEntry})
-			if listErr != nil {
-				return nil, listErr
-			}
-			for _, obj := range results.Objects {
-				if p := objects.GetString(obj, objects.FieldKeyPath); p != emptyValue {
-					rel := paths.NormalizeDocEntryPathForKey(p)
-					if rel != emptyValue {
-						aliases[rel] = rel
-					}
-				}
-			}
-			return aliases, nil
+			return normalizePathCacheAliases(ctx, provider, payload)
 		}).
 		AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
 			if payload == nil {
@@ -176,39 +150,79 @@ func RefreshPathCacheForProject(ctx context.Context, projectRoot string, provide
 	goroutinelabels.NewGoroutine(ConstStreamPathCacheRefreshHeartbeat, ConstStreamPathCacheRefreshHeartbeatCompletion).
 		WithBudget(bud).
 		StartWithContext(ctx, func(ctx context.Context) error {
-			// Heartbeat loop: tick until build done or ctx cancelled
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-buildDone:
-					var buildErr error
-					select {
-					case buildErr = <-buildErrCh:
-					default:
-						buildErr = nil
-					}
-					if opts != nil && opts.OnComplete != nil {
-						opts.OnComplete(buildErr)
-					}
-					done <- buildErr
-					close(done)
-					return nil
-				case <-ctx.Done():
-					if opts != nil && opts.OnComplete != nil {
-						opts.OnComplete(ctx.Err())
-					}
-					done <- ctx.Err()
-					close(done)
-					return nil
-				case <-ticker.C:
-					if opts != nil && opts.OnHeartbeat != nil {
-						opts.OnHeartbeat(ConstStreamBuildingPathCacheellipsis)
-					}
-				}
-			}
+			return runPathCacheRefreshHeartbeat(ctx, interval, buildDone, buildErrCh, done, opts)
 		})
 	return done
+}
+
+func normalizePathCacheAliases(ctx context.Context, provider ObjectStorageProvider, payload any) (any, error) {
+	aliases, _ := payload.(map[string]string)
+	if aliases == nil {
+		aliases = make(map[string]string)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		logging.LogSwallowedError(ctxErr)
+		return nil, nil
+	}
+	if provider == nil {
+		return aliases, nil
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.GetStorageContext()
+	results, listErr := provider.List(ctx, secCtx, storageCtx, ListFilter{Kind: objects.KindDocEntry})
+	if listErr != nil {
+		return nil, listErr
+	}
+	for _, obj := range results.Objects {
+		if p := objects.GetString(obj, objects.FieldKeyPath); p != emptyValue {
+			rel := paths.NormalizeDocEntryPathForKey(p)
+			if rel != emptyValue {
+				aliases[rel] = rel
+			}
+		}
+	}
+	return aliases, nil
+}
+
+func runPathCacheRefreshHeartbeat(
+	ctx context.Context,
+	interval time.Duration,
+	buildDone <-chan struct{},
+	buildErrCh <-chan error,
+	done chan<- error,
+	opts *PathCacheRefreshOptions,
+) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-buildDone:
+			var buildErr error
+			select {
+			case buildErr = <-buildErrCh:
+			default:
+				buildErr = nil
+			}
+			finishPathCacheRefresh(done, opts, buildErr)
+			return nil
+		case <-ctx.Done():
+			finishPathCacheRefresh(done, opts, ctx.Err())
+			return nil
+		case <-ticker.C:
+			if opts != nil && opts.OnHeartbeat != nil {
+				opts.OnHeartbeat(ConstStreamBuildingPathCacheellipsis)
+			}
+		}
+	}
+}
+
+func finishPathCacheRefresh(done chan<- error, opts *PathCacheRefreshOptions, err error) {
+	if opts != nil && opts.OnComplete != nil {
+		opts.OnComplete(err)
+	}
+	done <- err
+	close(done)
 }
 
 // RefreshPathCacheForProjectAsync starts a fire-and-forget refresh with context.Background() and no callbacks. // Background: request-or-shutdown derived

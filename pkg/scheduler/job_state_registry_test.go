@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -272,7 +273,11 @@ func TestJobStateRegistry_CleanStaleLocks(t *testing.T) {
 	if err := fl.LockWithTimeout(1 * time.Second); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	defer fl.Unlock()
+	defer func() {
+		if err := fl.Unlock(); err != nil && !strings.Contains(err.Error(), "file lock not held") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 	defer fl.Close()
 
 	// Run CleanStaleLocks
@@ -367,16 +372,12 @@ func TestJobStateRegistry_scheduleFullRetentionCleanup_RateLimitedSingleFlight(t
 	reg.scheduleFullRetentionCleanup()
 	reg.scheduleFullRetentionCleanup()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		mu.Lock()
 		n := calls
 		mu.Unlock()
-		if n >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return n >= 1
+	}, 2*time.Second, 5*time.Millisecond, "expected full cleanup hook to run")
 
 	mu.Lock()
 	n := calls
@@ -385,16 +386,14 @@ func TestJobStateRegistry_scheduleFullRetentionCleanup_RateLimitedSingleFlight(t
 		t.Fatalf("expected exactly 1 full cleanup schedule, got %d", n)
 	}
 
-	// Wait for in-flight to finish, then still rate-limited.
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if !reg.FullCleanupInFlight() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Wait deterministically for in-flight to finish, then verify rate limit blocks synchronously.
+	require.Eventually(t, func() bool {
+		return !reg.FullCleanupInFlight()
+	}, 2*time.Second, 5*time.Millisecond, "expected full cleanup in-flight flag to clear")
 	reg.scheduleFullRetentionCleanup()
-	time.Sleep(50 * time.Millisecond)
+	if reg.FullCleanupInFlight() {
+		t.Fatal("expected rate-limited scheduleFullRetentionCleanup to return without launching cleanup")
+	}
 	mu.Lock()
 	n = calls
 	mu.Unlock()
@@ -712,5 +711,68 @@ func TestJobStateRegistry_FileStateCacheBounded(t *testing.T) {
 
 	if cacheLen > maxCachedFileStates {
 		t.Fatalf("fileStateCache exceeded bound: got %d, max %d", cacheLen, maxCachedFileStates)
+	}
+}
+
+func TestJobStateRegistry_WriteStateToPathAtomically_RecoversPrunedDirAndFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	reg := NewJobStateRegistry(tmpDir).(*JobStateRegistry)
+
+	const jobID = "SCH-pruned-dir-job"
+	const execID = "exec-pruned-dir-1"
+	targetPath := reg.stateFilePathForJobExecution(jobID, execID)
+	targetDir := filepath.Dir(targetPath)
+
+	// Create and then remove the job state subdirectory immediately before atomic write,
+	// simulating background empty-dir pruning racing between MkdirAll and WriteFile.
+	if err := fileutil.MkdirAll(targetDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir target dir: %v", err)
+	}
+	if err := fileutil.Remove(targetDir); err != nil {
+		t.Fatalf("remove target dir: %v", err)
+	}
+
+	state := &JobExecutionState{
+		JobID:       jobID,
+		ExecutionID: execID,
+		State:       jobExecutionStateInProgress,
+		ProcessID:   4242,
+		StartedAt:   time.Now().UTC(),
+	}
+	if err := reg.writeStateToPathAtomically(targetPath, state); err != nil {
+		t.Fatalf("writeStateToPathAtomically failed to recover from pruned dir: %v", err)
+	}
+
+	raw, err := fileutil.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("read recovered state file: %v", err)
+	}
+	var got JobExecutionState
+	if err := yaml.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal recovered state file: %v", err)
+	}
+	if got.JobID != jobID || got.ExecutionID != execID || got.State != jobExecutionStateInProgress {
+		t.Fatalf("recovered state mismatch: got %+v", got)
+	}
+
+	entries, err := fileutil.ReadDir(targetDir)
+	if err != nil {
+		t.Fatalf("read target dir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".tmp-") {
+			t.Fatalf("orphaned temp file leaked in target dir: %s", entry.Name())
+		}
+	}
+
+	// Non-ENOENT failure: parent path blocked by a regular file must fail closed.
+	blocker := filepath.Join(t.TempDir(), "blocked-parent")
+	if err := fileutil.WriteFile(blocker, []byte("not-a-dir"), paths.FilePerm600); err != nil {
+		t.Fatalf("write blocker file: %v", err)
+	}
+	if err := reg.writeStateToPathAtomically(filepath.Join(blocker, "exec.yaml"), state); err == nil {
+		t.Fatalf("expected non-ENOENT error when parent path is a regular file")
 	}
 }

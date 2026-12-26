@@ -3,6 +3,7 @@ package specialization
 import (
 	"context"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"maps"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -40,12 +41,12 @@ func (h *MuscleHandler) handleBacklogProposal(ctx context.Context, event infrast
 		title, _ := event.Payload[objects.FieldKeyTitle].(string)
 		priority, _ := event.Payload[objects.FieldKeyPriorityTier].(string)
 
-		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[MUSCLE] Received proposal: %s (Priority: %s). Validating for execution...\n", title, priority)).Log()
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[MUSCLE] Received proposal: %s (Priority: %s). Validating for execution...\n", title, priority)).Log()
 
 		// In a real scenario, this would check against security policies and resource availability
 		// For now, we simulate "acceptance" and "start of work"
 		if priority == "P1" {
-			logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[MUSCLE] P1 detected. Fast-tracking execution of %s\n", event.ObjectID)).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("[MUSCLE] P1 detected. Fast-tracking execution of %s\n", event.ObjectID)).Log()
 
 			// Clone payload map so concurrent subscribers on the spine never race on event.Payload.
 			clonedPayload := maps.Clone(event.Payload)
@@ -62,7 +63,9 @@ func (h *MuscleHandler) handleBacklogProposal(ctx context.Context, event infrast
 				Payload:  clonedPayload,
 			}
 			if h.spine != nil {
-				_ = h.spine.Publish(ctx, execEvent)
+				if err := h.spine.Publish(ctx, execEvent); err != nil {
+					return err
+				}
 			}
 		}
 	}

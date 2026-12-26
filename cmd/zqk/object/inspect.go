@@ -12,15 +12,17 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -109,6 +111,97 @@ func NewInspectCmd() *cobra.Command {
 	return cmd
 }
 
+// inspectQueryScope aliases storage.StorageContext so inspect handlers accept
+// scoped query contexts cleanly across unit tests and storage providers.
+type inspectQueryScope = storage.StorageContext
+
+type inspectRunOptions struct {
+	targetKind      string
+	targetID        string
+	fieldsFlag      []string
+	filterFlags     []string
+	sortBy          string
+	sortAsc         bool
+	policyStudio    bool
+	interactiveFlag bool
+}
+
+func collectCSVFlagValues(cmd *cobra.Command, name string) []string {
+	var raw []string
+	if fStr, err := cmd.Flags().GetString(name); err == nil && fStr != "" {
+		raw = append(raw, fStr)
+	}
+	if fArr, err := cmd.Flags().GetStringArray(name); err == nil && len(fArr) > 0 {
+		raw = append(raw, fArr...)
+	}
+	if fSlice, err := cmd.Flags().GetStringSlice(name); err == nil && len(fSlice) > 0 {
+		raw = append(raw, fSlice...)
+	}
+	var out []string
+	for _, f := range raw {
+		for _, sub := range strings.Split(f, ",") {
+			if s := strings.TrimSpace(sub); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func resolveInspectTarget(kindFlag, idFlag string, args []string) (string, string) {
+	targetKind := strings.TrimSpace(kindFlag)
+	targetID := strings.TrimSpace(idFlag)
+
+	if len(args) >= 2 {
+		targetKind = strings.TrimSpace(args[0])
+		targetID = strings.TrimSpace(args[1])
+	} else if len(args) == 1 {
+		arg := strings.TrimSpace(args[0])
+		inferredKind := validation.GetIDValidator().InferKindFromID(arg)
+		switch {
+		case inferredKind != "":
+			targetID = arg
+			if targetKind == "" {
+				targetKind = inferredKind
+			}
+		case targetKind == "":
+			targetKind = arg
+		case targetID == "":
+			targetID = arg
+		}
+	}
+
+	if targetID != "" && targetKind == "" {
+		targetKind = validation.GetIDValidator().InferKindFromID(targetID)
+	}
+	return targetKind, targetID
+}
+
+func parseInspectOptions(cmd *cobra.Command, args []string) inspectRunOptions {
+	kindFlag := readOptionalFlag(cmd, "kind", (*pflag.FlagSet).GetString)
+	idFlag := readOptionalFlag(cmd, "id", (*pflag.FlagSet).GetString)
+	sortBy := readOptionalFlag(cmd, "sort-by", (*pflag.FlagSet).GetString)
+	if sortBy == "" {
+		sortBy = "updated_at"
+	}
+	policyStudio := readOptionalFlag(cmd, "policy-studio", (*pflag.FlagSet).GetBool)
+	ruleExpr := readOptionalFlag(cmd, "rule-expr", (*pflag.FlagSet).GetString)
+	if strings.TrimSpace(ruleExpr) != "" || cmd.Flags().Changed("suggest-dsl") {
+		policyStudio = true
+	}
+	targetKind, targetID := resolveInspectTarget(kindFlag, idFlag, args)
+	return inspectRunOptions{
+		targetKind:      targetKind,
+		targetID:        targetID,
+		fieldsFlag:      collectCSVFlagValues(cmd, "fields"),
+		filterFlags:     collectCSVFlagValues(cmd, "filter"),
+		sortBy:          sortBy,
+		sortAsc:         readOptionalFlag(cmd, "sort-asc", (*pflag.FlagSet).GetBool),
+		policyStudio:    policyStudio,
+		interactiveFlag: readOptionalFlag(cmd, "interactive", (*pflag.FlagSet).GetBool),
+	}
+}
+
 func runInspect(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		ctx := proc.OperationContext()
@@ -116,111 +209,31 @@ func runInspect(cmd *cobra.Command, args []string) error {
 		storageCtx := proc.ResolvedStorageContext()
 		sp := proc.Storage()
 
-		// Read flags
-		kindFlag, _ := cmd.Flags().GetString("kind")
-		idFlag, _ := cmd.Flags().GetString("id")
-		var rawFields []string
-		if fStr, err := cmd.Flags().GetString("fields"); err == nil && fStr != "" {
-			rawFields = append(rawFields, fStr)
-		}
-		if fArr, err := cmd.Flags().GetStringArray("fields"); err == nil && len(fArr) > 0 {
-			rawFields = append(rawFields, fArr...)
-		}
-		if fSlice, err := cmd.Flags().GetStringSlice("fields"); err == nil && len(fSlice) > 0 {
-			rawFields = append(rawFields, fSlice...)
-		}
-		var fieldsFlag []string
-		for _, f := range rawFields {
-			for _, sub := range strings.Split(f, ",") {
-				if s := strings.TrimSpace(sub); s != "" {
-					fieldsFlag = append(fieldsFlag, s)
-				}
-			}
-		}
-
-		var rawFilters []string
-		if fStr, err := cmd.Flags().GetString("filter"); err == nil && fStr != "" {
-			rawFilters = append(rawFilters, fStr)
-		}
-		if fArr, err := cmd.Flags().GetStringArray("filter"); err == nil && len(fArr) > 0 {
-			rawFilters = append(rawFilters, fArr...)
-		}
-		if fSlice, err := cmd.Flags().GetStringSlice("filter"); err == nil && len(fSlice) > 0 {
-			rawFilters = append(rawFilters, fSlice...)
-		}
-		var filterFlags []string
-		for _, f := range rawFilters {
-			for _, sub := range strings.Split(f, ",") {
-				if s := strings.TrimSpace(sub); s != "" {
-					filterFlags = append(filterFlags, s)
-				}
-			}
-		}
-		sortBy, _ := cmd.Flags().GetString("sort-by")
-		if sortBy == "" {
-			sortBy = "updated_at"
-		}
-		sortAsc, _ := cmd.Flags().GetBool("sort-asc")
-		groupBy, _ := cmd.Flags().GetString("group-by")
-		policyStudio, _ := cmd.Flags().GetBool("policy-studio")
-		ruleExpr, _ := cmd.Flags().GetString("rule-expr")
-		if strings.TrimSpace(ruleExpr) != "" || cmd.Flags().Changed("suggest-dsl") {
-			policyStudio = true
-		}
-
-		targetKind := strings.TrimSpace(kindFlag)
-		targetID := strings.TrimSpace(idFlag)
-
-		// Positional argument resolution
-		if len(args) >= 2 {
-			targetKind = strings.TrimSpace(args[0])
-			targetID = strings.TrimSpace(args[1])
-		} else if len(args) == 1 {
-			arg := strings.TrimSpace(args[0])
-			inferredKind := validation.GetIDValidator().InferKindFromID(arg)
-			if inferredKind != "" {
-				targetID = arg
-				if targetKind == "" {
-					targetKind = inferredKind
-				}
-			} else {
-				if targetKind == "" {
-					targetKind = arg
-				} else if targetID == "" {
-					targetID = arg
-				}
-			}
-		}
-
-		if targetID != "" && targetKind == "" {
-			targetKind = validation.GetIDValidator().InferKindFromID(targetID)
-		}
-
+		opts := parseInspectOptions(cmd, args)
 		format := cli.GetFormat(cmd)
 		isStructured := format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONRPC
 
 		// Interactive TUI Mode:
 		// When output is an interactive terminal (or --interactive is passed), not asking for structured JSON/YAML,
 		// and not explicitly requesting non-interactive execution.
-		interactiveFlag, _ := cmd.Flags().GetBool("interactive")
-		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
-		if (interactiveFlag || (isTerminal && targetID == "")) && !isStructured && !policyStudio {
-			return RunInspectTUI(cmd, targetKind, fieldsFlag, filterFlags, sortBy, sortAsc, sp, ctx, secCtx, storageCtx)
+		isTerminal := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
+		if (opts.interactiveFlag || (isTerminal && opts.targetID == "")) && !isStructured && !opts.policyStudio {
+			return RunInspectTUI(cmd, opts.targetKind, opts.fieldsFlag, opts.filterFlags, opts.sortBy, opts.sortAsc, sp, ctx, secCtx, storageCtx)
 		}
 
 		// Branch 1: Policy Studio
-		if policyStudio {
-			return runPolicyStudio(cmd, targetKind, sp, ctx, secCtx, storageCtx, isStructured)
+		if opts.policyStudio {
+			return runPolicyStudio(cmd, opts.targetKind, sp, ctx, secCtx, storageCtx, isStructured)
 		}
 
 		// Branch 2: Inspect Single Object
-		if targetID != "" {
-			return inspectSingleObject(cmd, targetKind, targetID, fieldsFlag, sp, ctx, secCtx, isStructured)
+		if opts.targetID != "" {
+			return inspectSingleObject(cmd, opts.targetKind, opts.targetID, opts.fieldsFlag, sp, ctx, secCtx, isStructured)
 		}
 
 		// Branch 3: Inspect Kind / Objects List
-		if targetKind != "" {
-			return inspectKindList(cmd, targetKind, fieldsFlag, filterFlags, sortBy, sortAsc, groupBy, sp, ctx, secCtx, storageCtx, isStructured)
+		if opts.targetKind != "" {
+			return inspectKindList(cmd, opts.targetKind, opts.fieldsFlag, opts.filterFlags, opts.sortBy, opts.sortAsc, sp, ctx, secCtx, storageCtx, isStructured)
 		}
 
 		// Branch 4: Discover Available Kinds
@@ -328,7 +341,7 @@ func inspectSingleObject(cmd *cobra.Command, kind, id string, fields []string, s
 	return renderPanelOutput(cmd, "OBJECT INSPECTOR: "+proj.ID, lines, termWidth)
 }
 
-func inspectKindList(cmd *cobra.Command, kind string, fields, filters []string, sortBy string, sortAsc bool, groupBy string, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storage.StorageContext, isStructured bool) error {
+func inspectKindList(cmd *cobra.Command, kind string, fields, filters []string, sortBy string, sortAsc bool, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *inspectQueryScope, isStructured bool) error {
 	filterMap := make(map[string]any)
 	for _, f := range filters {
 		parts := strings.SplitN(f, "=", 2)
@@ -390,11 +403,11 @@ func inspectKindList(cmd *cobra.Command, kind string, fields, filters []string, 
 		)
 	}
 
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), table.Render())
-	return nil
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), table.Render())
+	return err
 }
 
-func inspectAvailableKinds(cmd *cobra.Command, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storage.StorageContext, isStructured bool) error {
+func inspectAvailableKinds(cmd *cobra.Command, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *inspectQueryScope, isStructured bool) error {
 	commonKinds := []string{
 		objects.KindBacklogItem,
 		objects.KindRequirement,
@@ -435,61 +448,29 @@ func inspectAvailableKinds(cmd *cobra.Command, sp storage.ObjectStorageProvider,
 		table.AddRow(r.Kind, fmt.Sprintf("%d", r.Count))
 	}
 
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), table.Render())
-	return nil
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), table.Render())
+	return err
 }
 
-func runPolicyStudio(cmd *cobra.Command, kind string, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *storage.StorageContext, isStructured bool) error {
-	if kind == "" {
-		kind = objects.KindBacklogItem
+func renderSuggestDSLOutput(cmd *cobra.Command, kind string, isStructured bool) error {
+	suggestPrefix := readOptionalFlag(cmd, "suggest-dsl", (*pflag.FlagSet).GetString)
+	suggestions := SuggestDSLTokens(kind, suggestPrefix)
+	if isStructured {
+		return cli.FormatOutput(cmd, suggestions)
 	}
-
-	// 1. Suggest DSL Autocompletion
-	if cmd.Flags().Changed("suggest-dsl") {
-		suggestPrefix, _ := cmd.Flags().GetString("suggest-dsl")
-		suggestions := SuggestDSLTokens(kind, suggestPrefix)
-		if isStructured {
-			return cli.FormatOutput(cmd, suggestions)
-		}
-		termWidth := getTerminalWidth()
-		table := tds.NewTable(termWidth)
-		table.AddColumn("TOKEN", tds.AlignLeft, 24, 2.0)
-		table.AddColumn("TYPE", tds.AlignLeft, 14, 1.0)
-		table.AddColumn("DESCRIPTION", tds.AlignLeft, 42, 3.0)
-		for _, s := range suggestions {
-			table.AddRow(s.Token, string(s.Type), s.Description)
-		}
-		title := fmt.Sprintf("DSL AUTOCOMPLETE SUGGESTIONS: %s (prefix: %q)", strings.ToUpper(kind), suggestPrefix)
-		panelOutput := tds.Panel(title, []string{table.Render()}, termWidth, tds.BorderRounded)
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), panelOutput)
-		return nil
+	termWidth := getTerminalWidth()
+	table := tds.NewTable(termWidth)
+	table.AddColumn("TOKEN", tds.AlignLeft, 24, 2.0)
+	table.AddColumn("TYPE", tds.AlignLeft, 14, 1.0)
+	table.AddColumn("DESCRIPTION", tds.AlignLeft, 42, 3.0)
+	for _, s := range suggestions {
+		table.AddRow(s.Token, string(s.Type), s.Description)
 	}
+	title := fmt.Sprintf("DSL AUTOCOMPLETE SUGGESTIONS: %s (prefix: %q)", strings.ToUpper(kind), suggestPrefix)
+	return renderPanelOutput(cmd, title, []string{table.Render()}, termWidth)
+}
 
-	reg := objects.GetGlobalFieldRegistry()
-	var registeredFields []string
-	if reg != nil {
-		if kf, err := reg.GetFieldsForKind(kind); err == nil && kf != nil {
-			for _, f := range kf.AllFields {
-				registeredFields = append(registeredFields, f.Name)
-			}
-		}
-	}
-	sort.Strings(registeredFields)
-
-	rules := DefaultPolicyRulesForKind(kind)
-	ruleExpr, _ := cmd.Flags().GetString("rule-expr")
-	if strings.TrimSpace(ruleExpr) != "" {
-		customRule := PolicyRule{
-			ID:          "POL-CUSTOM-PREDICATE",
-			Name:        "Custom Expression Rule",
-			Description: fmt.Sprintf("Dynamic predicate evaluation: %s", ruleExpr),
-			TargetKind:  kind,
-			Expression:  strings.TrimSpace(ruleExpr),
-			Severity:    "warning",
-		}
-		rules = append([]PolicyRule{customRule}, rules...)
-	}
-
+func evaluatePolicyStudioRules(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *inspectQueryScope, kind string, rules []PolicyRule) []RuleEvaluation {
 	var evals []RuleEvaluation
 	if sp != nil {
 		results, err := RunPolicyStudioDryRun(ctx, sp, secCtx, storageCtx, kind, rules)
@@ -508,7 +489,6 @@ func runPolicyStudio(cmd *cobra.Command, kind string, sp storage.ObjectStoragePr
 			}
 		}
 	}
-
 	if len(evals) == 0 {
 		for _, r := range rules {
 			evals = append(evals, RuleEvaluation{
@@ -520,21 +500,15 @@ func runPolicyStudio(cmd *cobra.Command, kind string, sp storage.ObjectStoragePr
 			})
 		}
 	}
+	return evals
+}
 
-	proj := PolicyStudioProjection{
-		Kind:        kind,
-		TotalRules:  len(evals),
-		Fields:      registeredFields,
-		Evaluations: evals,
+func buildPolicyStudioLines(registeredFields []string, evals []RuleEvaluation) []string {
+	lines := []string{
+		fmt.Sprintf("Registered Schema Fields: %d fields available for DSL predicates", len(registeredFields)),
+		"",
+		"── Active Evaluation Rules ──",
 	}
-
-	lines, termWidth, done, err := initTerminalLines(cmd, proj, isStructured)
-	if done {
-		return err
-	}
-	lines = append(lines, fmt.Sprintf("Registered Schema Fields: %d fields available for DSL predicates", len(registeredFields)))
-	lines = append(lines, "")
-	lines = append(lines, "── Active Evaluation Rules ──")
 	for _, e := range evals {
 		statusBadge := tds.Badge("PASS")
 		if !e.Passed {
@@ -552,9 +526,57 @@ func runPolicyStudio(cmd *cobra.Command, kind string, sp storage.ObjectStoragePr
 			lines = append(lines, fmt.Sprintf("      Offenders: %s", strings.Join(e.OffendingIDs, ", ")))
 		}
 	}
-	lines = append(lines, "")
-	lines = append(lines, "Actions: [c] Edit Condition  [t] Test Expression  [s] Save Rule  [Esc] Close")
+	lines = append(lines, "", "Actions: [c] Edit Condition  [t] Test Expression  [s] Save Rule  [Esc] Close")
+	return lines
+}
 
+func runPolicyStudio(cmd *cobra.Command, kind string, sp storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *inspectQueryScope, isStructured bool) error {
+	if kind == "" {
+		kind = objects.KindBacklogItem
+	}
+
+	if cmd.Flags().Changed("suggest-dsl") {
+		return renderSuggestDSLOutput(cmd, kind, isStructured)
+	}
+
+	reg := objects.GetGlobalFieldRegistry()
+	var registeredFields []string
+	if reg != nil {
+		if kf, err := reg.GetFieldsForKind(kind); err == nil && kf != nil {
+			for _, f := range kf.AllFields {
+				registeredFields = append(registeredFields, f.Name)
+			}
+		}
+	}
+	sort.Strings(registeredFields)
+
+	rules := DefaultPolicyRulesForKind(kind)
+	ruleExpr := readOptionalFlag(cmd, "rule-expr", (*pflag.FlagSet).GetString)
+	if strings.TrimSpace(ruleExpr) != "" {
+		customRule := PolicyRule{
+			ID:          "POL-CUSTOM-PREDICATE",
+			Name:        "Custom Expression Rule",
+			Description: fmt.Sprintf("Dynamic predicate evaluation: %s", ruleExpr),
+			TargetKind:  kind,
+			Expression:  strings.TrimSpace(ruleExpr),
+			Severity:    "warning",
+		}
+		rules = append([]PolicyRule{customRule}, rules...)
+	}
+
+	evals := evaluatePolicyStudioRules(ctx, sp, secCtx, storageCtx, kind, rules)
+	proj := PolicyStudioProjection{
+		Kind:        kind,
+		TotalRules:  len(evals),
+		Fields:      registeredFields,
+		Evaluations: evals,
+	}
+
+	_, termWidth, done, err := initTerminalLines(cmd, proj, isStructured)
+	if done {
+		return err
+	}
+	lines := buildPolicyStudioLines(registeredFields, evals)
 	return renderPanelOutput(cmd, "LIVE POLICY RULE STUDIO: "+strings.ToUpper(kind), lines, termWidth)
 }
 
@@ -646,11 +668,10 @@ func extractStorageProfile(sp storage.ObjectStorageProvider, id, kind string, ob
 	}
 
 	if lastModified == "" {
-		if upd, ok := obj["updated_at"].(string); ok && upd != "" {
-			lastModified = upd
-		} else if cr, ok := obj["created_at"].(string); ok && cr != "" {
-			lastModified = cr
-		}
+		lastModified = objects.GetString(obj, "updated_at")
+	}
+	if lastModified == "" {
+		lastModified = objects.GetString(obj, "created_at")
 	}
 
 	if byteSize == 0 && obj != nil {
@@ -678,13 +699,10 @@ func extractStorageProfile(sp storage.ObjectStorageProvider, id, kind string, ob
 }
 
 func extractOntologyProjection(obj map[string]any, kind string) *OntologyProjection {
-	var namespace string
-	if ns, ok := obj["namespace_id"].(string); ok && ns != "" {
-		namespace = ns
-	}
-	versionCtx := "default"
-	if vc, ok := obj["version_context"].(string); ok && vc != "" {
-		versionCtx = vc
+	namespace := objects.GetString(obj, "namespace_id")
+	versionCtx := objects.GetString(obj, "version_context")
+	if versionCtx == "" {
+		versionCtx = "default"
 	}
 
 	var traits []string
@@ -794,7 +812,7 @@ func determineAvailableActions(kind, status, claimedBy string) []string {
 }
 
 func extractRef(obj map[string]any, singularKey, pluralKey string) string {
-	if val, ok := obj[singularKey].(string); ok && val != "" {
+	if val := objects.GetString(obj, singularKey); val != "" {
 		return val
 	}
 	if slice, ok := obj[pluralKey].([]any); ok && len(slice) > 0 {
@@ -830,21 +848,11 @@ func defaultStr(s, fallback string) string {
 }
 
 func truncateString(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.TruncateRunes(s, maxLen)
 }
 
 func getTerminalWidth() int {
-	w, _, err := term.GetSize(int(os.Stdout.Fd()))
+	w, _, err := term.GetSize(int(os.Stdout.Fd())) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 	if err != nil || w < 40 {
 		return 80
 	}
@@ -863,8 +871,8 @@ func initTerminalLines(cmd *cobra.Command, proj any, isStructured bool) (lines [
 
 func renderPanelOutput(cmd *cobra.Command, title string, lines []string, termWidth int) error {
 	panelOutput := tds.Panel(title, lines, termWidth, tds.BorderRounded)
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), panelOutput)
-	return nil
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), panelOutput)
+	return err
 }
 
 func matchesFilterExpr(obj map[string]any, filters []string) bool {

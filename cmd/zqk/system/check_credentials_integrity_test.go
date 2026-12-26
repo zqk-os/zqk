@@ -3,6 +3,7 @@ package system
 import (
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
@@ -30,18 +31,34 @@ func TestCheckCredentialsIntegrity_ValidSignedPassesAndTamperedFlagsViolation(t 
 		t.Fatalf("expected 0 results for valid signed credentials, got %+v", res)
 	}
 
-	// Tampered signed envelope -> Tier 1 integrity violation
+	// Tampered interior signature byte -> Tier 1 integrity violation (100% deterministic)
 	raw := authcred.ReadCredentialToken(credPath)
-	tampered := raw[:len(raw)-2] + "ZZ"
-	if tampered == raw {
-		tampered = raw[:len(raw)-2] + "YY"
+	dotIdx := strings.LastIndexByte(raw, '.')
+	if dotIdx < 0 || dotIdx+1 >= len(raw) {
+		t.Fatalf("expected signed envelope with signature segment, got %q", raw)
 	}
+	sigStart := dotIdx + 1
+	flipped := byte('A')
+	if raw[sigStart] == 'A' {
+		flipped = 'B'
+	}
+	tampered := raw[:sigStart] + string(flipped) + raw[sigStart+1:]
 	if err := fileutil.WriteSecureFile(credPath, []byte(tampered+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	res := checkCredentialsIntegrity(projectRoot)
 	if len(res) != 1 || res[0].ObjectID != credentialsSignatureTamperedID {
-		t.Fatalf("expected %s violation, got %+v", credentialsSignatureTamperedID, res)
+		t.Fatalf("expected %s violation for interior tamper, got %+v", credentialsSignatureTamperedID, res)
+	}
+
+	// Non-canonical trailing base64url bit on valid signature -> Tier 1 integrity violation
+	trailingTampered := mutateEnvelopeTrailingSigBit(t, raw)
+	if err := fileutil.WriteSecureFile(credPath, []byte(trailingTampered+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	res = checkCredentialsIntegrity(projectRoot)
+	if len(res) != 1 || res[0].ObjectID != credentialsSignatureTamperedID {
+		t.Fatalf("expected %s violation for trailing-bit tamper, got %+v", credentialsSignatureTamperedID, res)
 	}
 
 	// Out-of-band rewrite `echo ACC-SYSTEM > .zqk/credentials` -> Tier 1 integrity violation
@@ -66,6 +83,23 @@ func TestCheckCredentialsIntegrity_ValidSignedPassesAndTamperedFlagsViolation(t 
 			t.Fatalf("expected %s violation, got %+v", credentialsPermsInsecureObjID, res)
 		}
 	}
+}
+
+func mutateEnvelopeTrailingSigBit(t *testing.T, raw string) string {
+	t.Helper()
+	const b64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	if len(raw) == 0 {
+		t.Fatalf("empty signed envelope")
+	}
+	idx := strings.IndexByte(b64URL, raw[len(raw)-1])
+	if idx < 0 {
+		t.Fatalf("final signature char %q not in base64url alphabet", raw[len(raw)-1])
+	}
+	mutated := raw[:len(raw)-1] + string(b64URL[idx|1])
+	if mutated == raw {
+		t.Fatalf("trailing-bit mutation did not alter canonical signature char %q", raw[len(raw)-1])
+	}
+	return mutated
 }
 
 func TestCheckCredentialsIntegrity_LegacyWithoutSigningKeyPasses(t *testing.T) {

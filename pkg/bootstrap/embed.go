@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -56,7 +57,12 @@ func openEmbeddedBootstrapTar() (*tar.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, errfmt.Newf("open gzip reader").Wrap(err)
 	}
-	return tar.NewReader(zr), func() { _ = zr.Close() }, nil
+	closeFn := func() {
+		if closeErr := zr.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}
+	return tar.NewReader(newCappedDecompressionReader(zr, maxDecompressedBootstrapBytes)), closeFn, nil
 }
 
 func walkEmbeddedBootstrapTar(fn func(hdr *tar.Header, tr *tar.Reader) (stop bool, err error)) error {

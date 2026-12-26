@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // TokenTracker tracks and validates the token budget per swarm step.
@@ -76,8 +77,11 @@ func (t *TokenTracker) EstimateTokens(messages []llm.Message, tools []llm.ToolDe
 	}
 
 	if len(tools) > 0 {
-		tb, _ := json.Marshal(tools)
-		promptTokens += len(tb) / 4
+		if tb, err := json.Marshal(tools); err != nil {
+			logging.LogSwallowedError(err)
+		} else {
+			promptTokens += len(tb) / 4
+		}
 	}
 
 	total := promptTokens + historyTokens
@@ -88,8 +92,11 @@ func (t *TokenTracker) EstimateTokens(messages []llm.Message, tools []llm.ToolDe
 func (t *TokenTracker) EstimateMessageTokens(m llm.Message) int {
 	tokens := len(m.Content) / 4
 	if len(m.ToolCalls) > 0 {
-		tb, _ := json.Marshal(m.ToolCalls)
-		tokens += len(tb) / 4
+		if tb, err := json.Marshal(m.ToolCalls); err != nil {
+			logging.LogSwallowedError(err)
+		} else {
+			tokens += len(tb) / 4
+		}
 	}
 	return tokens
 }

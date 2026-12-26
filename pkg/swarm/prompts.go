@@ -278,7 +278,7 @@ const contextGatheringBudget = 10
 func groupTurns(history []ToolCallRecord) [][]ToolCallRecord {
 	var turns [][]ToolCallRecord
 	var currentTurn []ToolCallRecord
-	var lastTurn int = -1
+	var lastTurn = -1
 	for _, rec := range history {
 		if rec.Turn != lastTurn {
 			if len(currentTurn) > 0 {
@@ -443,14 +443,14 @@ func ResolvePromptTemplate(ctx context.Context, sp storage.ObjectStorageProvider
 		ctx = context.Background()
 	}
 	if secCtx == nil {
-		secCtx = pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, []string{"*"})
+		secCtx = pkgctx.NewSecurityContext(authcred.DefaultSwarmWorkerAccount, []string{"swarm_worker"}, authcred.DefaultSwarmWorkerPermissions())
 	}
 	obj, err := sp.Read(ctx, secCtx, templateID)
 	if err != nil || obj == nil {
 		return fallback
 	}
-	if body, ok := obj[objects.FieldKeyPromptBody].(string); ok && strings.TrimSpace(body) != "" {
-		return strings.TrimSpace(body)
+	if body := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPromptBody)); body != "" {
+		return body
 	}
 	return fallback
 }

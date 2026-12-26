@@ -10,8 +10,10 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 type testCycle151Subscriber struct {
@@ -169,6 +171,8 @@ func TestCycle151_Coordinator_EmitPipelineExecutionAndShortCircuiting(t *testing
 }
 
 func TestCycle151_Coordinator_EmitPipeline_BestEffortResilience(t *testing.T) {
+	// This test verifies that the audit router is invoked.
+	t.Setenv(metricsrecording.AsyncAuditMetricsEventsEnv(), "1")
 	expectedErr := errors.New("pipeline stage failed")
 
 	logErrRouter := &testCycle151ErrorRouter{errToReturn: expectedErr}
@@ -368,10 +372,9 @@ func TestCycle151_SubscriberTopologies_DefaultOperationalRouterFallback(t *testi
 	if err := opRouterWithNilCoord.Emit(context.Background(), ev, []OperationalEventSubscriber{sub}); err != nil {
 		t.Fatalf("unexpected error from DefaultOperationalRouter.Emit: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if sub.received.Load() != 1 {
-		t.Fatalf("expected sub to receive 1 event via fallback goroutine, got %d", sub.received.Load())
-	}
+	testkit.Eventually(t, time.Second, time.Millisecond, func() bool {
+		return sub.received.Load() == 1
+	})
 }
 
 func TestCycle151_ProgressHelper_ComprehensiveReporting(t *testing.T) {
@@ -476,10 +479,9 @@ func TestCycle151_OperationCallback_WithCustomGlobalCoordinator(t *testing.T) {
 	cb.OnProgress("op-custom-1", 5, 10, "progress")
 	cb.OnComplete("op-custom-1", "custom_res", 100*time.Millisecond)
 
-	time.Sleep(100 * time.Millisecond)
-	if customCoord.emitCalls.Load() == 0 {
-		t.Fatalf("expected custom global coordinator to receive Emit calls")
-	}
+	testkit.Eventually(t, 2*time.Second, time.Millisecond, func() bool {
+		return customCoord.emitCalls.Load() > 0
+	})
 }
 
 func TestCycle151_CLINotifier_AdapterAndHelperComprehensive(t *testing.T) {

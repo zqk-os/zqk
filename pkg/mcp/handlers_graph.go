@@ -60,21 +60,8 @@ func HandleGraphTraversal(ctx context.Context, args map[string]any) (any, error)
 		direction = "outgoing"
 	}
 
-	maxDepth := DefaultGraphMaxDepth
-	switch md := args["max_depth"].(type) {
-	case float64:
-		maxDepth = int(md)
-	case int:
-		maxDepth = md
-	}
-
-	limit := DefaultGraphLimit
-	switch l := args["limit"].(type) {
-	case float64:
-		limit = int(l)
-	case int:
-		limit = l
-	}
+	maxDepth := extractGraphIntArg(args, "max_depth", DefaultGraphMaxDepth)
+	limit := extractGraphIntArg(args, "limit", DefaultGraphLimit)
 
 	filterLabels := []string{}
 	if labels, ok := args["filter_labels"].([]any); ok {
@@ -138,8 +125,19 @@ func getEnabledGraphManager() (*GraphConnectionManager, error) {
 	return graphMgr, nil
 }
 
+func extractGraphIntArg(args map[string]any, key string, defaultVal int) int {
+	switch v := args[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	default:
+		return defaultVal
+	}
+}
+
 func getFormatArg(args map[string]any) string {
-	if format, ok := args[objects.FieldKeyFormat].(string); ok && format != emptyValue {
+	if format := objects.GetString(args, objects.FieldKeyFormat); format != emptyValue {
 		return format
 	}
 	return "json"
@@ -215,21 +213,8 @@ func HandleResolveReferences(ctx context.Context, args map[string]any) (any, err
 	format := getFormatArg(args)
 
 	// Extract depth and timeout parameters (optional)
-	maxDepth := DefaultGraphMaxDepth // Default: only direct relationships
-	switch md := args["max_depth"].(type) {
-	case float64:
-		maxDepth = int(md)
-	case int:
-		maxDepth = md
-	}
-
-	timeoutSeconds := DefaultGraphTimeoutSeconds // Default: 5 second timeout
-	switch ts := args["timeout_seconds"].(type) {
-	case float64:
-		timeoutSeconds = int(ts)
-	case int:
-		timeoutSeconds = ts
-	}
+	maxDepth := extractGraphIntArg(args, "max_depth", DefaultGraphMaxDepth)
+	timeoutSeconds := extractGraphIntArg(args, "timeout_seconds", DefaultGraphTimeoutSeconds)
 
 	// Resolve references via graph backend with depth control and timeout
 	resolved, unresolved, err := graphMgr.ResolveReferences(ctx, references, includeRelated, maxDepth, timeoutSeconds)

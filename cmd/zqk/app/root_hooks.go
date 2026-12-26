@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clitool "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -27,12 +27,16 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 	// Stop CPU profiling and close file if we started it
 	if cpuProfileFile != nil {
 		pprof.StopCPUProfile()
-		_ = cpuProfileFile.Close()
+		if closeErr := cpuProfileFile.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		cpuProfileFile = nil
 	}
 	// Write goroutine profile if requested
 	if goroutineProfilePath != "" {
-		_ = writeGoroutineProfile(goroutineProfilePath)
+		if profErr := writeGoroutineProfile(goroutineProfilePath); profErr != nil {
+			logging.LogSwallowedError(profErr)
+		}
 		goroutineProfilePath = ""
 	}
 	// Skip tracking for help/version commands
@@ -62,7 +66,13 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 					if accountID == EmptyValue {
 						accountID = pkgctx.SystemAccountID
 					}
-					TouchSessionIfNotThrottled(cmdCtx, projectRoot, sessionID, cmd.CommandPath(), accountID, sp)
+					if touchErr := TouchSessionIfNotThrottled(cmdCtx, projectRoot, sessionID, cmd.CommandPath(), accountID, sp); touchErr != nil {
+						logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+						logging.Fluent(logger).Warn("session activity refresh failed").
+							String("session_id", sessionID).
+							String("error", touchErr.Error()).
+							Log()
+					}
 				}
 			}
 		}
@@ -78,18 +88,15 @@ func rootPersistentPostRunE(cmd *cobra.Command, args []string) error {
 	metric := tracker.ToCommandMetric()
 
 	// Record metrics if metrics store is available
-	hook := clitool.GetTimeoutHook()
-	if hook != nil {
-		// Get metrics store from hook (it's set in Execute())
-		// We need to access it, but it's private. For now, we'll record via the hook's method
-		// Actually, we should use the hook's RecordCommandExecution method if available
-		// But since we're in PostRunE, the command has already executed
-		// The timeout hook's WrapCommand already recorded basic metrics
-		// We need to enhance those metrics with the additional context
-
-		// For now, we'll create an audit event with the full tracking information
-		// The metrics store update can happen asynchronously
-	}
+	clitool.GetTimeoutHook()
+	// Get metrics store from hook (it's set in Execute())
+	// We need to access it, but it's private. For now, we'll record via the hook's method
+	// Actually, we should use the hook's RecordCommandExecution method if available
+	// But since we're in PostRunE, the command has already executed
+	// The timeout hook's WrapCommand already recorded basic metrics
+	// We need to enhance those metrics with the additional context
+	// For now, we'll create an audit event with the full tracking information
+	// The metrics store update can happen asynchronously
 
 	// Create audit event only when storage is already available (ignorable operation:
 	// use existing component, never create — see docs/architecture/COMMAND_ORCHESTRATION.md vital vs ignorable).
@@ -246,7 +253,15 @@ func checkSchedulerDaemonStatus(projectRoot string, cmd *cobra.Command, _ *cli.C
 	}).Run()
 
 	if !isRunning && isMutatingCommand(cmd) {
-		ignore, _ := cmd.Flags().GetBool("allow-degraded")
+		ignore := false
+		if cmd.Flags().Lookup("allow-degraded") != nil {
+			flagVal, flagErr := cmd.Flags().GetBool("allow-degraded")
+			if flagErr != nil {
+				logging.LogSwallowedError(flagErr)
+			} else {
+				ignore = flagVal
+			}
+		}
 
 		if !ignore {
 			// POL-CODE-007: user-facing output via logger
@@ -283,6 +298,7 @@ func createCommandAuditEvent(cmd *cobra.Command, projectRoot string, metric *cli
 	operation := buildOperationDescription(metric)
 	severity := determineSeverity(metric)
 	metadata := buildAuditMetadata(projectRoot, metric)
-	//nolint:errcheck // Audit events are fire-and-forget
-	_ = validateAndWriteAuditEvent(cmd, projectRoot, operation, severity, metadata, metric, profile)
+	if err := validateAndWriteAuditEvent(cmd, projectRoot, operation, severity, metadata, metric, profile); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }

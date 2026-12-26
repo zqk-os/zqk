@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -74,30 +76,18 @@ func NewMCPExecutorAt(ctx context.Context, mcpPath, workDir string) (*MCPExecuto
 	cmd.WaitDelay = 3 * time.Second
 
 	workDir = strings.TrimSpace(workDir)
-	projectRoot := getProjectRoot()
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
-	var traceFile, stderrFile string
-	if projectRoot != "" {
-		logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir)
-		_ = fileutil.EnsureDir(logsDir)
-		traceFile = filepath.Join(logsDir, "mcp-trace.log")
-		stderrFile = filepath.Join(logsDir, "mcp-stderr.log")
-	} else {
-		tmpLogsDir, mkErr := fileutil.MkdirTemp("", "zqk-mcp-logs-*")
-		if mkErr != nil {
-			tmpLogsDir = fileutil.TempDir()
-		}
-		traceFile = filepath.Join(tmpLogsDir, "mcp_trace.log")
-		stderrFile = filepath.Join(tmpLogsDir, "mcp_stderr.log")
-	}
+	traceFile, stderrFile := resolveMCPLogPaths(getProjectRoot())
 
 	cmd.Env = mcpChildEnviron(os.Environ(), workDir)
 	cmd.Env = append(cmd.Env, zqkenv.MCPTrace().Name()+"=true", zqkenv.MCPTraceFile().Name()+"="+traceFile)
 
-	f, _ := fileutil.OpenFile(stderrFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
-	if f != nil {
+	f, openErr := fileutil.OpenFile(stderrFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
+	if openErr != nil {
+		logging.LogSwallowedError(openErr)
+	} else if f != nil {
 		cmd.Stderr = f
 	}
 
@@ -105,16 +95,7 @@ func NewMCPExecutorAt(ctx context.Context, mcpPath, workDir string) (*MCPExecuto
 	success := false
 	defer func() {
 		if !success {
-			if client != nil {
-				_ = client.Close()
-			}
-			cancel()
-			if cmd.Process != nil {
-				_ = cmd.Wait()
-			}
-			if f != nil {
-				_ = f.Close()
-			}
+			closeMCPResources(client, cancel, cmd, f, cmd.Process != nil)
 		}
 	}()
 
@@ -132,56 +113,80 @@ func NewMCPExecutorAt(ctx context.Context, mcpPath, workDir string) (*MCPExecuto
 		return nil, errfmt.Newf("failed to start mcp server").Wrap(err)
 	}
 
-	transport := mcp.NewDefaultTransport()
-	client = mcp.NewClient(stdout, stdin, transport)
+	client = mcp.NewClient(stdout, stdin, mcp.NewDefaultTransport())
+	if err := initializeMCPClient(ctx, client); err != nil {
+		return nil, err
+	}
 
-	// Initialize the MCP client
+	success = true
+	return &MCPExecutor{
+		cmd:        cmd,
+		client:     client,
+		cancel:     cancel,
+		stderrFile: f,
+	}, nil
+}
+
+func resolveMCPLogPaths(projectRoot string) (traceFile, stderrFile string) {
+	if projectRoot != "" {
+		logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir)
+		if err := fileutil.EnsureDir(logsDir); err != nil {
+			logging.LogSwallowedError(err)
+		}
+		return filepath.Join(logsDir, "mcp-trace.log"), filepath.Join(logsDir, "mcp-stderr.log")
+	}
+	tmpLogsDir, mkErr := fileutil.MkdirTemp("", "zqk-mcp-logs-*")
+	if mkErr != nil {
+		tmpLogsDir = fileutil.TempDir()
+	}
+	return filepath.Join(tmpLogsDir, "mcp_trace.log"), filepath.Join(tmpLogsDir, "mcp_stderr.log")
+}
+
+func initializeMCPClient(ctx context.Context, client *mcp.Client) error {
 	initParams := mcp.InitializeParams{
 		ProtocolVersion: "2024-11-05",
 		Capabilities:    map[string]any{},
 	}
 
-	clientID := zqkenv.APIKey().Get()
-	if clientID != "" {
+	if clientID := zqkenv.APIKey().Get(); clientID != "" {
 		initParams.Capabilities[objects.FieldKeyClientID] = clientID
 	}
 	initParams.ClientInfo.Name = "IDE"
 	initParams.ClientInfo.Version = "1.0.0"
 
-	_, err = client.Initialize(ctx, initParams)
-	if err != nil {
-		return nil, errfmt.Newf("failed to initialize mcp client").Wrap(err)
+	if _, err := client.Initialize(ctx, initParams); err != nil {
+		return errfmt.Newf("failed to initialize mcp client").Wrap(err)
 	}
-
 	if err := client.Initialized(ctx); err != nil {
-		return nil, errfmt.Newf("failed to send initialized notification").Wrap(err)
+		return errfmt.Newf("failed to send initialized notification").Wrap(err)
 	}
+	return nil
+}
 
-	executor := &MCPExecutor{
-		cmd:        cmd,
-		client:     client,
-		cancel:     cancel,
-		stderrFile: f,
+func closeMCPResources(client *mcp.Client, cancel context.CancelFunc, cmd *exec.Cmd, f *fileutil.File, waitForProcess bool) {
+	if client != nil {
+		if err := client.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
-
-	success = true
-	return executor, nil
+	if cancel != nil {
+		cancel()
+	}
+	if cmd != nil && waitForProcess {
+		if err := cmd.Wait(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+	if f != nil {
+		if err := f.Close(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
 }
 
 // Close shuts down the MCP client and server process.
 func (e *MCPExecutor) Close() error {
-	if e.client != nil {
-		_ = e.client.Close()
-	}
-	if e.cancel != nil {
-		e.cancel()
-	}
-	if e.cmd != nil {
-		_ = e.cmd.Wait() // wait for process to exit
-	}
-	if e.stderrFile != nil {
-		_ = e.stderrFile.Close()
-	}
+	closeMCPResources(e.client, e.cancel, e.cmd, e.stderrFile, e.cmd != nil)
 	return nil
 }
 
@@ -202,8 +207,11 @@ func (e *MCPExecutor) GetTools(ctx context.Context) ([]llm.ToolDefinition, error
 		if t.InputSchema != nil {
 			schemaBytes, err := json.Marshal(t.InputSchema)
 			if err == nil {
-				_ = json.Unmarshal(schemaBytes, &params)
-				compressSchema(params)
+				if uErr := json.Unmarshal(schemaBytes, &params); uErr != nil {
+					logging.LogSwallowedError(uErr)
+				} else {
+					compressSchema(params)
+				}
 			}
 		} else {
 			params = map[string]any{}
@@ -389,7 +397,10 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 				objects.FieldKeyDescription: t.Description,
 			})
 		}
-		b, _ := json.Marshal(summary)
+		b, err := json.Marshal(summary)
+		if err != nil {
+			return "", errfmt.Newf("failed to marshal lazy tool summary").Wrap(err)
+		}
 		return string(b), nil
 	}
 
@@ -401,7 +412,10 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 		toolName, _ := args["tool_name"].(string)
 		if resolved, ok := e.resolveRegisteredToolName(toolName); ok {
 			t := e.allTools[resolved]
-			b, _ := json.MarshalIndent(t, "", "  ")
+			b, err := json.MarshalIndent(t, "", "  ")
+			if err != nil {
+				return "", errfmt.Newf("failed to marshal tool schema for %q", resolved).Wrap(err)
+			}
 			return string(b), nil
 		}
 		return "", errfmt.Errorf("tool '%s' not found", toolName)
@@ -422,7 +436,10 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 			return "", errfmt.Errorf("lazy tool %q is not registered. Use an exact Available Tools name.", toolName)
 		}
 		innerArgs, _ := args["arguments"].(map[string]any)
-		innerArgsBytes, _ := json.Marshal(innerArgs)
+		innerArgsBytes, err := json.Marshal(innerArgs)
+		if err != nil {
+			return "", errfmt.Newf("failed to marshal inner arguments for %q", resolved).Wrap(err)
+		}
 		call.Name = resolved
 		call.Arguments = string(innerArgsBytes)
 	}
@@ -433,7 +450,7 @@ func (e *MCPExecutor) ExecuteToolCall(ctx context.Context, call llm.ToolCall) (s
 	}
 
 	if normalizedName != call.Name {
-		logger := logging.GetLogger()
+		logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 		logging.FluentEvent(logger).Warn("Fuzzy matched tool name").
 			WithFields(
 				logging.String("original", call.Name),
@@ -542,5 +559,5 @@ func (e *MCPExecutor) normalizeToolName(callName string) (string, error) {
 	}
 
 	// Not found
-	return "", fmt.Errorf("tool not found: %q. did you mean: %q? Use exact tool names with underscores.", callName, bestMatch)
+	return "", fmt.Errorf("tool not found: %q%s did you mean: %q%s Use exact tool names with underscores%s", callName, ".", bestMatch, "?", ".")
 }

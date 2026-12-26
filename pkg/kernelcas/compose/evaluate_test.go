@@ -1,10 +1,14 @@
 package compose
 
 import (
+	"context"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 func TestEvalRefuseUnknownFields_CompositionFieldsAllowed(t *testing.T) {
 	t.Parallel()
@@ -48,11 +52,11 @@ func TestEvalPredicateDSL(t *testing.T) {
 			"expression": "field_nonempty:title",
 		},
 	}
-	errs := evalOverlayRule(nil, "backlog_item", map[string]any{"title": "Valid"}, nil, ruleNonEmpty)
+	errs := evalOverlayRule(nilContext, "backlog_item", map[string]any{"title": "Valid"}, nil, ruleNonEmpty)
 	if len(errs) != 0 {
 		t.Fatalf("expected 0 errors for populated title, got: %v", errs)
 	}
-	errs = evalOverlayRule(nil, "backlog_item", map[string]any{"title": ""}, nil, ruleNonEmpty)
+	errs = evalOverlayRule(nilContext, "backlog_item", map[string]any{"title": ""}, nil, ruleNonEmpty)
 	if len(errs) != 1 || errs[0].Field != "title" {
 		t.Fatalf("expected 1 error on field 'title', got: %v", errs)
 	}
@@ -65,11 +69,11 @@ func TestEvalPredicateDSL(t *testing.T) {
 			"expression": "field_cleared:deprecated_field",
 		},
 	}
-	errs = evalOverlayRule(nil, "backlog_item", map[string]any{}, nil, ruleCleared)
+	errs = evalOverlayRule(nilContext, "backlog_item", map[string]any{}, nil, ruleCleared)
 	if len(errs) != 0 {
 		t.Fatalf("expected 0 errors for unset deprecated_field, got: %v", errs)
 	}
-	errs = evalOverlayRule(nil, "backlog_item", map[string]any{"deprecated_field": "val"}, nil, ruleCleared)
+	errs = evalOverlayRule(nilContext, "backlog_item", map[string]any{"deprecated_field": "val"}, nil, ruleCleared)
 	if len(errs) != 1 || errs[0].Field != "deprecated_field" {
 		t.Fatalf("expected 1 error on field 'deprecated_field', got: %v", errs)
 	}
@@ -84,12 +88,12 @@ func TestEvalPredicateDSL(t *testing.T) {
 		},
 	}
 	// In draft status, rule is skipped
-	errs = evalOverlayRule(nil, "backlog_item", map[string]any{"status": "draft"}, nil, ruleStatusScoped)
+	errs = evalOverlayRule(nilContext, "backlog_item", map[string]any{"status": "draft"}, nil, ruleStatusScoped)
 	if len(errs) != 0 {
 		t.Fatalf("expected 0 errors for draft status when rule gates in_progress, got: %v", errs)
 	}
 	// In in_progress status, rule enforces
-	errs = evalOverlayRule(nil, "backlog_item", map[string]any{"status": "in_progress"}, nil, ruleStatusScoped)
+	errs = evalOverlayRule(nilContext, "backlog_item", map[string]any{"status": "in_progress"}, nil, ruleStatusScoped)
 	if len(errs) != 1 || errs[0].Field != "execution_field" {
 		t.Fatalf("expected 1 error for in_progress status without execution_field, got: %v", errs)
 	}
@@ -102,7 +106,7 @@ func TestEvalPredicateDSL(t *testing.T) {
 			"expression": "title, summary, and path are populated",
 		},
 	}
-	errs = evalOverlayRule(nil, "doc_entry", map[string]any{
+	errs = evalOverlayRule(nilContext, "doc_entry", map[string]any{
 		"title":   "Doc Title",
 		"summary": "Doc Summary",
 		"path":    "docs/foo.md",
@@ -110,7 +114,7 @@ func TestEvalPredicateDSL(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("expected 0 errors for fully populated doc_entry, got: %v", errs)
 	}
-	errs = evalOverlayRule(nil, "doc_entry", map[string]any{
+	errs = evalOverlayRule(nilContext, "doc_entry", map[string]any{
 		"title": "Doc Title",
 	}, nil, ruleProse)
 	if len(errs) != 2 { // summary and path missing

@@ -13,10 +13,13 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const maxGitArchiveExtractedBytes = 1 << 30
 
 func validateGitArg(field, value string) error {
 	if err := strutil.ErrorOnBlank(value, "git %s is required", field); err != nil {
@@ -133,9 +136,9 @@ func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message s
 		return nil, errfmt.Errorf("create temp index: %w", err)
 	}
 	tmpIndexPath := tmpIndex.Name()
-	_ = tmpIndex.Close()
-	_ = fileutil.Remove(tmpIndexPath)
-	defer fileutil.Remove(tmpIndexPath)
+	logging.LogSwallowedError(tmpIndex.Close())
+	removeTempIndexFile(tmpIndexPath)
+	defer removeTempIndexFile(tmpIndexPath) // temporary index cleanup is best effort
 
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndexPath)
 
@@ -233,6 +236,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 	}
 
 	tarReader := tar.NewReader(&tarBuf)
+	remainingBytes := int64(maxGitArchiveExtractedBytes)
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -268,7 +272,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 				return errfmt.Errorf("mkdir parent %s: %w", destPath, err)
 			}
 			// Strip special mode bits (SUID/SGID/sticky) from tar headers.
-			fileMode := os.FileMode(header.Mode) & 0o777
+			fileMode := os.FileMode(header.Mode) & 0o777 //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			if fileMode == 0 {
 				fileMode = paths.FilePerm644
 			}
@@ -276,11 +280,19 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 			if err != nil {
 				return errfmt.Errorf("create file %s: %w", destPath, err)
 			}
-			if _, err := io.Copy(outFile, tarReader); err != nil {
-				_ = outFile.Close()
+			written, err := io.Copy(outFile, io.LimitReader(tarReader, remainingBytes+1))
+			if err != nil {
+				logging.LogSwallowedError(outFile.Close())
 				return errfmt.Errorf("write file %s: %w", destPath, err)
 			}
-			_ = outFile.Close()
+			if written > remainingBytes {
+				logging.LogSwallowedError(outFile.Close())
+				return errfmt.Errorf("git archive exceeds extraction limit of %d bytes", maxGitArchiveExtractedBytes)
+			}
+			remainingBytes -= written
+			if closeErr := outFile.Close(); closeErr != nil {
+				return errfmt.Errorf("close file %s: %w", destPath, closeErr)
+			}
 		}
 	}
 
@@ -339,7 +351,10 @@ func (p *PlumbingEngine) ListSnapshots(ctx context.Context) ([]SnapshotInfo, err
 		if len(parts) < 4 {
 			continue
 		}
-		ts, _ := time.Parse("2006-01-02 15:04:05 -0700", parts[2])
+		ts, parseErr := time.Parse("2006-01-02 15:04:05 -0700", parts[2])
+		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
+		}
 		snapshots = append(snapshots, SnapshotInfo{
 			RefName:    parts[0],
 			CommitHash: parts[1],
@@ -348,4 +363,10 @@ func (p *PlumbingEngine) ListSnapshots(ctx context.Context) ([]SnapshotInfo, err
 		})
 	}
 	return snapshots, nil
+}
+
+func removeTempIndexFile(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"gopkg.in/yaml.v3"
 
@@ -75,7 +76,7 @@ func moduleRootFromGoEnvGit(t *testing.T) string {
 	t.Helper()
 	mod := moduleRootFromGoEnvGitOrEmpty(t)
 	if mod == "" {
-		t.Skip("no module root (GOMOD empty or not in module context)")
+		t.Fatalf("no module root (GOMOD empty or not in module context)")
 	}
 	return mod
 }
@@ -118,6 +119,7 @@ func copyObjectSpecYAMLFilesToTestRootGit(testRoot, projectRoot string) error {
 	if _, err := fileutil.Stat(packsDir); err == nil {
 		_ = filepath.Walk(packsDir, func(path string, info fileutil.FileInfo, wErr error) error {
 			if wErr != nil || info == nil || info.IsDir() {
+				logging.LogSwallowedError(wErr)
 				return nil
 			}
 			if !yamlSpecExtensionOKGit(info.Name()) {
@@ -150,6 +152,6 @@ func ensureObjectSpecsForGitIntegrationTest(t *testing.T, testRoot string) {
 	layoutGitIntegrationTestRoot(t, testRoot)
 	mod := moduleRootFromGoEnvGit(t)
 	if err := copyObjectSpecYAMLFilesToTestRootGit(testRoot, mod); err != nil {
-		t.Skipf("copy object specs (run from module checkout): %v", err)
+		t.Fatalf("copy object specs (run from module checkout): %v", err)
 	}
 }

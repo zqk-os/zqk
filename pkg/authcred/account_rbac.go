@@ -77,13 +77,19 @@ func cloneBoundAccount(acc BoundAccount) BoundAccount {
 	return acc
 }
 
+// DefaultSwarmWorkerPermissions returns the least-privilege permission set for the
+// default swarm worker: read access plus writes limited to code, agent tasks, and audit events.
+func DefaultSwarmWorkerPermissions() []string {
+	return []string{"read:*", PermissionWriteCode, PermissionWriteAgentTask, "write:audit_event"}
+}
+
 // DefaultSwarmWorkerBoundAccount returns the default synthetic bound account for DefaultSwarmWorkerAccount.
 func DefaultSwarmWorkerBoundAccount() BoundAccount {
 	return BoundAccount{
 		ID:          DefaultSwarmWorkerAccount,
 		Roles:       []string{"swarm_worker"},
 		PersonaRef:  "PER-SWARM-WORKER",
-		Permissions: []string{"*"},
+		Permissions: DefaultSwarmWorkerPermissions(),
 	}
 }
 
@@ -91,6 +97,37 @@ func DefaultSwarmWorkerBoundAccount() BoundAccount {
 func HasAccountInIndex(projectRoot, accountID string) bool {
 	_, ok := LookupAccountIDInIndex(projectRoot, accountID)
 	return ok
+}
+
+// AgentSeatRoleID is the scoped non-admin role that `zqk system agent-onboard --seats`
+// assigns to per-seat accounts. Those accounts carry roles but no persona_ref.
+const AgentSeatRoleID = "ROL-AGENT-SEAT"
+
+// PersonaLessAgentSeatAllowed reports whether a persona-less account may authenticate
+// as an onboarded agent seat. Only accounts whose assigned roles include the seat role
+// qualify, and only while neither their roles nor their effective permissions grant
+// administrative authority. Permissions still come from the assigned roles.
+func PersonaLessAgentSeatAllowed(roles, rolePermissions, accountPermissions []string) bool {
+	seatRole := false
+	for _, role := range roles {
+		switch strings.ToLower(strings.TrimSpace(role)) {
+		case "admin", "rol-admin", "system":
+			return false
+		}
+		if strings.EqualFold(strings.TrimSpace(role), AgentSeatRoleID) {
+			seatRole = true
+		}
+	}
+	if !seatRole {
+		return false
+	}
+	for _, perm := range append(append([]string{}, rolePermissions...), accountPermissions...) {
+		switch strings.ToLower(strings.TrimSpace(perm)) {
+		case "*", "write:*", "delete:*", "admin", "admin:*":
+			return false
+		}
+	}
+	return true
 }
 
 // LookupAccountIDInIndex returns the canonical account ID stored in the project's

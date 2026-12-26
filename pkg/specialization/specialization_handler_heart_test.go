@@ -148,14 +148,47 @@ func TestGetHandlersForTier(t *testing.T) {
 	}
 }
 
-func TestRegistryLifecycle(t *testing.T) {
-	ctx := context.Background()
+func newSpecializationTestEnv() (context.Context, *mockSpineWithErr, *configurableMockStorage) {
+	return context.Background(), newMockSpineWithErr(), &configurableMockStorage{}
+}
+
+func assertRegistryEngageError(t *testing.T, ctx context.Context, store storage.ObjectStorageProvider, spine infrastructure.SpinalSpine, h Handler, expectedErr error) {
+	t.Helper()
+	reg := NewRegistry()
+	reg.Add(h)
+	err := reg.EngageAll(ctx, store, spine)
+	if !errors.Is(err, expectedErr) {
+		t.Fatalf("expected %v, got %v", expectedErr, err)
+	}
+}
+
+func assertHandlerStartSubscribeError(t *testing.T, ctx context.Context, h Handler, kind string, expectedErr error) {
+	t.Helper()
 	spine := newMockSpineWithErr()
-	store := &configurableMockStorage{}
+	spine.subscribeErr[kind] = expectedErr
+	if err := h.Initialize(ctx, &configurableMockStorage{}, spine); err != nil {
+		t.Fatalf("unexpected init err: %v", err)
+	}
+	if err := h.Start(ctx); !errors.Is(err, expectedErr) {
+		t.Fatalf("expected %v, got %v", expectedErr, err)
+	}
+}
+
+func initHandlerWithTestSpine(t *testing.T, ctx context.Context, h Handler) *mockSpineWithErr {
+	t.Helper()
+	spine := newMockSpineWithErr()
+	if err := h.Initialize(ctx, &configurableMockStorage{}, spine); err != nil {
+		t.Fatalf("unexpected init err: %v", err)
+	}
+	return spine
+}
+
+func TestRegistryLifecycle(t *testing.T) {
+	ctx, spine, store := newSpecializationTestEnv()
 
 	t.Run("EngageAndDisengageSuccess", func(t *testing.T) {
 		h1 := &mockFailingHandler{}
-		h2 := &mockFailingHandler{}
+		h2 := &mockFailingHandler{stopErr: errors.New("stop warning")}
 		reg := NewRegistry()
 		reg.Add(h1)
 		reg.Add(h2)
@@ -173,26 +206,12 @@ func TestRegistryLifecycle(t *testing.T) {
 
 	t.Run("EngageInitError", func(t *testing.T) {
 		expectedErr := errors.New("init failed")
-		h := &mockFailingHandler{initErr: expectedErr}
-		reg := NewRegistry()
-		reg.Add(h)
-
-		err := reg.EngageAll(ctx, store, spine)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertRegistryEngageError(t, ctx, store, spine, &mockFailingHandler{initErr: expectedErr}, expectedErr)
 	})
 
 	t.Run("EngageStartError", func(t *testing.T) {
 		expectedErr := errors.New("start failed")
-		h := &mockFailingHandler{startErr: expectedErr}
-		reg := NewRegistry()
-		reg.Add(h)
-
-		err := reg.EngageAll(ctx, store, spine)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertRegistryEngageError(t, ctx, store, spine, &mockFailingHandler{startErr: expectedErr}, expectedErr)
 	})
 }
 
@@ -230,35 +249,11 @@ func TestHeartHandlerOperations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("StartFailOnAuditEvent", func(t *testing.T) {
-		spine := newMockSpineWithErr()
-		expectedErr := errors.New("audit subscribe fail")
-		spine.subscribeErr[objects.KindAuditEvent] = expectedErr
-
-		hh := &HeartHandler{}
-		err := hh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
-		err = hh.Start(ctx)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertHandlerStartSubscribeError(t, ctx, &HeartHandler{}, objects.KindAuditEvent, errors.New("audit subscribe fail"))
 	})
 
 	t.Run("StartFailOnMetrics", func(t *testing.T) {
-		spine := newMockSpineWithErr()
-		expectedErr := errors.New("metrics subscribe fail")
-		spine.subscribeErr["metrics"] = expectedErr
-
-		hh := &HeartHandler{}
-		err := hh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
-		err = hh.Start(ctx)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertHandlerStartSubscribeError(t, ctx, &HeartHandler{}, "metrics", errors.New("metrics subscribe fail"))
 	})
 
 	t.Run("MetricEventAndStop", func(t *testing.T) {
@@ -398,30 +393,14 @@ func TestNeuronHandlerOperations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("StartSubscribeFailure", func(t *testing.T) {
-		spine := newMockSpineWithErr()
-		expectedErr := errors.New("neuron subscribe failed")
-		spine.subscribeErr[objects.KindConvergenceSession] = expectedErr
-
-		nh := &NeuronHandler{}
-		err := nh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
-		err = nh.Start(ctx)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertHandlerStartSubscribeError(t, ctx, &NeuronHandler{}, objects.KindConvergenceSession, errors.New("neuron subscribe failed"))
 	})
 
 	t.Run("HandleConvergenceUpdateScenarios", func(t *testing.T) {
-		spine := newMockSpineWithErr()
 		nh := &NeuronHandler{}
-		err := nh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
+		spine := initHandlerWithTestSpine(t, ctx, nh)
 
-		err = nh.handleConvergenceUpdate(ctx, infrastructure.Event{
+		err := nh.handleConvergenceUpdate(ctx, infrastructure.Event{
 			Payload: map[string]any{
 				objects.FieldKeyStatus:          "paused",
 				objects.FieldKeyDeltaAssessment: "trending_away",
@@ -447,6 +426,20 @@ func TestNeuronHandlerOperations(t *testing.T) {
 			t.Errorf("expected 0 published events, got %d", len(spine.published))
 		}
 
+		pubErr := errors.New("neuron publish failed")
+		spine.publishErr = pubErr
+		err = nh.handleConvergenceUpdate(ctx, infrastructure.Event{
+			ObjectID: "CVS-ERR-1",
+			Payload: map[string]any{
+				objects.FieldKeyTitle:           "Drift Test",
+				objects.FieldKeyStatus:          "active",
+				objects.FieldKeyDeltaAssessment: "trending_away",
+			},
+		})
+		if !errors.Is(err, pubErr) {
+			t.Fatalf("expected publish error %v, got %v", pubErr, err)
+		}
+
 		err = nh.Stop()
 		if err != nil {
 			t.Fatalf("unexpected stop err: %v", err)
@@ -458,30 +451,14 @@ func TestMuscleHandlerOperations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("StartSubscribeFailure", func(t *testing.T) {
-		spine := newMockSpineWithErr()
-		expectedErr := errors.New("muscle subscribe failed")
-		spine.subscribeErr[objects.KindBacklogItem] = expectedErr
-
-		mh := &MuscleHandler{}
-		err := mh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
-		err = mh.Start(ctx)
-		if !errors.Is(err, expectedErr) {
-			t.Fatalf("expected %v, got %v", expectedErr, err)
-		}
+		assertHandlerStartSubscribeError(t, ctx, &MuscleHandler{}, objects.KindBacklogItem, errors.New("muscle subscribe failed"))
 	})
 
 	t.Run("HandleBacklogProposalScenarios", func(t *testing.T) {
-		spine := newMockSpineWithErr()
 		mh := &MuscleHandler{}
-		err := mh.Initialize(ctx, &configurableMockStorage{}, spine)
-		if err != nil {
-			t.Fatalf("unexpected init err: %v", err)
-		}
+		spine := initHandlerWithTestSpine(t, ctx, mh)
 
-		err = mh.handleBacklogProposal(ctx, infrastructure.Event{
+		err := mh.handleBacklogProposal(ctx, infrastructure.Event{
 			Op: "update",
 			Payload: map[string]any{
 				objects.FieldKeyTitle:        "Task 1",
@@ -507,6 +484,20 @@ func TestMuscleHandlerOperations(t *testing.T) {
 		}
 		if len(spine.published) != 0 {
 			t.Errorf("expected 0 published events for P2 proposal, got %d", len(spine.published))
+		}
+
+		pubErr := errors.New("muscle publish failed")
+		spine.publishErr = pubErr
+		err = mh.handleBacklogProposal(ctx, infrastructure.Event{
+			ObjectID: "BLI-ERR-1",
+			Op:       "propose",
+			Payload: map[string]any{
+				objects.FieldKeyTitle:        "Task P1",
+				objects.FieldKeyPriorityTier: "P1",
+			},
+		})
+		if !errors.Is(err, pubErr) {
+			t.Fatalf("expected publish error %v, got %v", pubErr, err)
 		}
 
 		err = mh.Stop()
@@ -576,9 +567,7 @@ func TestTierTransitionsAndMatrix(t *testing.T) {
 }
 
 func TestSpecializationConcurrency(t *testing.T) {
-	ctx := context.Background()
-	spine := newMockSpineWithErr()
-	store := &configurableMockStorage{}
+	ctx, spine, store := newSpecializationTestEnv()
 
 	hh := &HeartHandler{}
 	nh := &NeuronHandler{}

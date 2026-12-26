@@ -132,14 +132,13 @@ func (pl *progressLogger) write(data []byte) {
 	if isMCPServerServing() || (zqkenv.MCPAccountID().Get() != emptyValue) {
 		// In MCP mode, always use stderr for progress (even if writer is stdout)
 		if pl.writer == os.Stdout {
-			_, _ = os.Stderr.Write(data)
+			writeBestEffort(os.Stderr, data)
 			return
 		}
 	}
 
 	// Normal mode: use configured writer
-	//nolint:errcheck // Progress output errors are non-critical
-	_, _ = pl.writer.Write(data)
+	writeBestEffort(pl.writer, data)
 }
 
 // writeWithOverwrite writes formatted output with \r for line overwriting

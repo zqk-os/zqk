@@ -123,6 +123,80 @@ func NewImprovementReportCmd() *cobra.Command {
 	return cmd
 }
 
+type wave5ImprovementReportFlags struct {
+	reportFile           string
+	emitEvents           bool
+	triggerRemediation   bool
+	applyCadence         bool
+	persistSnapshotAudit bool
+}
+
+func wave5ReadImprovementReportFlags(cmd *cobra.Command) (wave5ImprovementReportFlags, error) {
+	var flags clipkg.FlagBag
+	cfg := wave5ImprovementReportFlags{
+		reportFile:           flags.String(cmd, "report-file"),
+		emitEvents:           flags.Bool(cmd, "emit-events"),
+		triggerRemediation:   flags.Bool(cmd, "trigger-remediation"),
+		applyCadence:         flags.Bool(cmd, "apply-adaptive-cadence"),
+		persistSnapshotAudit: flags.Bool(cmd, "persist-snapshot-audit"),
+	}
+	return cfg, flags.Err()
+}
+
+func wave5ResolveImprovementReportPaths(reportDir, configured string) (txtPath, jsonPath string) {
+	ts := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
+	outputPath := configured
+	if outputPath == emptyValue {
+		outputPath = filepath.Join(reportDir, "improvement-report-"+ts+".txt")
+	}
+	if filepath.Ext(outputPath) != ".txt" && filepath.Ext(outputPath) != ".json" {
+		outputPath = filepath.Join(reportDir, "improvement-report-"+ts+".txt")
+	}
+	jsonPath = strings.TrimSuffix(outputPath, filepath.Ext(outputPath)) + ".json"
+	if filepath.Ext(outputPath) == ".json" {
+		jsonPath = outputPath
+		outputPath = strings.TrimSuffix(outputPath, ".json") + ".txt"
+	}
+	return outputPath, jsonPath
+}
+
+func wave5ApplyImprovementReportSideEffects(
+	cmd *cobra.Command,
+	cfg wave5ImprovementReportFlags,
+	projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	out ImprovementReportOutput,
+	previous *ImprovementReportOutput,
+	logger logging.Logger,
+) {
+	if cfg.emitEvents {
+		// Best-effort: emit completion event for dashboards (same pattern as object-count-report).
+		emitImprovementReportEvent(cmd, projectRoot, out, logger)
+	}
+	if cfg.triggerRemediation && len(out.WorkItems) > 0 {
+		triggerRemediationFromWorkItems(cmd.Context(), storageProvider, projectRoot, out.WorkItems, logger)
+	}
+	if cfg.applyCadence {
+		cadenceResult := applyAdaptiveCadenceRecommendation(cmd.Context(), storageProvider, out, previous, logger)
+		if cadenceResult.Applied {
+			logging.Fluent(logger).Info("Adaptive cadence applied").
+				String("previous", cadenceResult.Previous).
+				String("recommended", cadenceResult.Recommended).
+				String("updated_schedule", cadenceResult.UpdatedSchedule).
+				Log()
+		} else if cadenceResult.SkippedReason != emptyValue {
+			logging.Fluent(logger).Debug("Adaptive cadence not applied").
+				String("reason", cadenceResult.SkippedReason).
+				String("recommended", cadenceResult.Recommended).
+				String("previous", cadenceResult.Previous).
+				Log()
+		}
+	}
+	if cfg.persistSnapshotAudit {
+		persistImprovementSnapshotAuditEvent(cmd.Context(), projectRoot, storageProvider, out, logger)
+	}
+}
+
 func runImprovementReport(cmd *cobra.Command, _ []string) error {
 	projectRoot := ""
 	if ctx := cli.GetContext(cmd); ctx != nil {
@@ -138,19 +212,11 @@ func runImprovementReport(cmd *cobra.Command, _ []string) error {
 		return errfmt.Newf("mkdir reports").Wrap(err)
 	}
 
-	ts := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
-	outputPath, _ := cmd.Flags().GetString("report-file")
-	if outputPath == emptyValue {
-		outputPath = filepath.Join(reportDir, "improvement-report-"+ts+".txt")
+	cfg, err := wave5ReadImprovementReportFlags(cmd)
+	if err != nil {
+		return err
 	}
-	if filepath.Ext(outputPath) != ".txt" && filepath.Ext(outputPath) != ".json" {
-		outputPath = filepath.Join(reportDir, "improvement-report-"+ts+".txt")
-	}
-	jsonPath := strings.TrimSuffix(outputPath, filepath.Ext(outputPath)) + ".json"
-	if filepath.Ext(outputPath) == ".json" {
-		jsonPath = outputPath
-		outputPath = strings.TrimSuffix(outputPath, ".json") + ".txt"
-	}
+	outputPath, jsonPath := wave5ResolveImprovementReportPaths(reportDir, cfg.reportFile)
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	var storageProvider storage.ObjectStorageProvider
@@ -181,9 +247,7 @@ func runImprovementReport(cmd *cobra.Command, _ []string) error {
 	if err := fileutil.WriteFile(outputPath, txtBytes, paths.FilePerm600); err != nil {
 		return errfmt.Newf("write report").Wrap(err)
 	}
-	logging.Fluent(logger).Info("Improvement report written").
-		Path(outputPath).
-		Log()
+	logging.Fluent(logger).Info("Improvement report written").Path(outputPath).Log()
 
 	jsonBytes, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
@@ -192,47 +256,136 @@ func runImprovementReport(cmd *cobra.Command, _ []string) error {
 	if err := fileutil.WriteFile(jsonPath, jsonBytes, paths.FilePerm600); err != nil {
 		return errfmt.Newf("write report json").Wrap(err)
 	}
-	logging.Fluent(logger).Info("Improvement report JSON written").
-		Path(jsonPath).
-		Log()
+	logging.Fluent(logger).Info("Improvement report JSON written").Path(jsonPath).Log()
 
-	emitEvents, _ := cmd.Flags().GetBool("emit-events")
-	if emitEvents {
-		// Best-effort: emit completion event for dashboards (same pattern as object-count-report).
-		emitImprovementReportEvent(cmd, projectRoot, out, logger)
-	}
-
-	triggerRemediation, _ := cmd.Flags().GetBool("trigger-remediation")
-	if triggerRemediation && len(out.WorkItems) > 0 {
-		triggerRemediationFromWorkItems(cmd.Context(), storageProvider, projectRoot, out.WorkItems, logger)
-	}
-	applyCadence, _ := cmd.Flags().GetBool("apply-adaptive-cadence")
-	if applyCadence {
-		cadenceResult := applyAdaptiveCadenceRecommendation(cmd.Context(), storageProvider, out, previous, logger)
-		if cadenceResult.Applied {
-			logging.Fluent(logger).Info("Adaptive cadence applied").
-				String("previous", cadenceResult.Previous).
-				String("recommended", cadenceResult.Recommended).
-				String("updated_schedule", cadenceResult.UpdatedSchedule).
-				Log()
-		} else if cadenceResult.SkippedReason != emptyValue {
-			logging.Fluent(logger).Debug("Adaptive cadence not applied").
-				String("reason", cadenceResult.SkippedReason).
-				String("recommended", cadenceResult.Recommended).
-				String("previous", cadenceResult.Previous).
-				Log()
-		}
-	}
-	persistAudit, _ := cmd.Flags().GetBool("persist-snapshot-audit")
-	if persistAudit {
-		persistImprovementSnapshotAuditEvent(cmd.Context(), projectRoot, storageProvider, out, logger)
-	}
+	wave5ApplyImprovementReportSideEffects(cmd, cfg, projectRoot, storageProvider, out, previous, logger)
 
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
 		return cli.FormatOutput(cmd, out)
 	default:
 		return cli.WriteOutput(cmd, txtBytes)
+	}
+}
+
+func wave5ResolveZQKBinary(projectRoot string) string {
+	zqkBin := filepath.Join(projectRoot, "bin", "zqk")
+	if _, err := fileutil.Stat(zqkBin); err != nil {
+		return "zqk"
+	}
+	return zqkBin
+}
+
+func wave5CollectStatusSnapshot(ctx context.Context, zqkBin, projectRoot string, logger logging.Logger) map[string]any {
+	statusCtx, cancel := context.WithTimeout(ctx, improvementReportStatusTimeout)
+	defer cancel()
+	statusCmd := execwrap.CommandContext(statusCtx, zqkBin, "system", "status", "--format", "json")
+	zqkenv.WireExecForIsolatedProject(statusCmd, projectRoot)
+	statusOut, err := statusCmd.CombinedOutput()
+	timedOut := statusCtx.Err() == context.DeadlineExceeded
+	if err == nil && !timedOut {
+		var statusMap map[string]any
+		if json.Unmarshal(statusOut, &statusMap) == nil {
+			return statusMap
+		}
+	} else if timedOut {
+		logging.Fluent(logger).Warn("system status timed out; snapshot partial").Log()
+	}
+	return nil
+}
+
+func wave5CollectObjectCountSnapshot(
+	ctx context.Context,
+	zqkBin, projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	collectStreamCounts bool,
+	streamCounts map[string]int,
+) map[string]any {
+	if storageProvider != nil {
+		countsByKind := GatherObjectCountByKindForReport(ctx, projectRoot, storageProvider, false)
+		if countsByKind != nil {
+			total := 0
+			for _, n := range countsByKind {
+				total += n
+			}
+			if collectStreamCounts {
+				for _, kind := range StreamBackedKindsForReport() {
+					if n, ok := countsByKind[kind]; ok {
+						streamCounts[kind] = n
+					}
+				}
+			}
+			return map[string]any{
+				"counts_by_kind": countsByKind,
+				"total_objects":  total,
+				"total_kinds":    len(countsByKind),
+			}
+		}
+	}
+	countCtx, cancel := context.WithTimeout(ctx, improvementReportCountTimeout)
+	defer cancel()
+	countCmd := execwrap.CommandContext(countCtx, zqkBin, "object", "count", "--format", "json")
+	zqkenv.WireExecForIsolatedProject(countCmd, projectRoot)
+	countOut, err := countCmd.CombinedOutput()
+	if err == nil {
+		var countMap map[string]any
+		if json.Unmarshal(countOut, &countMap) == nil {
+			return countMap
+		}
+	}
+	return nil
+}
+
+func wave5CollectRetentionSnapshot(ctx context.Context, zqkBin, projectRoot string) map[string]any {
+	retCtx, cancel := context.WithTimeout(ctx, improvementReportRetentionTimeout)
+	defer cancel()
+	retCmd := execwrap.CommandContext(retCtx, zqkBin, "system", "retention-status", "--format", "json")
+	zqkenv.WireExecForIsolatedProject(retCmd, projectRoot)
+	retOut, err := retCmd.CombinedOutput()
+	if err == nil {
+		var retMap map[string]any
+		if json.Unmarshal(retOut, &retMap) == nil {
+			return retMap
+		}
+	}
+	return nil
+}
+
+func wave5CollectHealthSnapshot(projectRoot string, logger logging.Logger) map[string]any {
+	healthData := map[string]any{}
+	quarantine, err := BuildQuarantineReportData(projectRoot)
+	if err != nil {
+		logging.Fluent(logger).Debug("Failed to gather quarantine report data").WithError(err).Log()
+	}
+	if quarantine != nil {
+		healthData["quarantine_total_files"] = quarantine.TotalFiles
+	}
+	if cs := loadCheckSummaryFromSystemHealth(projectRoot); cs != nil {
+		healthData["check_blocking"] = cs.Blocking
+		healthData["check_warnings"] = cs.Warnings
+		healthData["check_total_objects"] = cs.TotalObjects
+	}
+	if sm := loadSchedulerMetricsForHealthData(); sm != nil {
+		healthData["scheduler_pool_declined"] = sm.PoolCreationDeclinedCount
+	}
+	return healthData
+}
+
+func wave5CollectMetricsAnalysisSnapshot(projectRoot string) *improvementMetricsSum {
+	metricsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	store, err := clipkg.NewFileMetricsStore(metricsPath)
+	if err != nil {
+		return nil
+	}
+	analysis, err := clipkg.NewMetricsAnalyzer(store).Analyze()
+	if err != nil {
+		return nil
+	}
+	return &improvementMetricsSum{
+		HighFailureCount: len(analysis.HighFailureRateCommands),
+		TimeoutCount:     len(analysis.FrequentTimeouts),
+		SlowCount:        len(analysis.SlowCommands),
+		ChurnCount:       len(analysis.ChurnIndicators),
 	}
 }
 
@@ -253,119 +406,24 @@ func gatherImprovementSnapshot(
 		StreamCounts: make(map[string]int),
 	}
 
-	zqkBin := filepath.Join(projectRoot, "bin", "zqk")
-	if _, err := fileutil.Stat(zqkBin); err != nil {
-		zqkBin = "zqk"
-	}
-
+	zqkBin := wave5ResolveZQKBinary(projectRoot)
 	if adaptive.CollectStatus {
-		// System status (short timeout)
-		statusCtx, cancel := context.WithTimeout(ctx, improvementReportStatusTimeout)
-		statusCmd := execwrap.CommandContext(statusCtx, zqkBin, "system", "status", "--format", "json")
-		zqkenv.WireExecForIsolatedProject(statusCmd, projectRoot)
-		statusOut, err := statusCmd.CombinedOutput()
-		timedOut := statusCtx.Err() == context.DeadlineExceeded
-		cancel()
-		if err == nil && !timedOut {
-			var statusMap map[string]any
-			if json.Unmarshal(statusOut, &statusMap) == nil {
-				snap.Status = statusMap
-			}
-		} else if timedOut {
-			logging.Fluent(logger).Warn("system status timed out; snapshot partial").Log()
-		}
+		snap.Status = wave5CollectStatusSnapshot(ctx, zqkBin, projectRoot, logger)
 	}
-
-	// Object count: use same source as object-count-report so counts are deterministic and comparable to retention targets.
 	if adaptive.CollectObjectCount {
-		if storageProvider != nil {
-			countsByKind := GatherObjectCountByKindForReport(ctx, projectRoot, storageProvider, false)
-			if countsByKind != nil {
-				var total int
-				for _, n := range countsByKind {
-					total += n
-				}
-				snap.ObjectCount = map[string]any{
-					"counts_by_kind": countsByKind,
-					"total_objects":  total,
-					"total_kinds":    len(countsByKind),
-				}
-				if adaptive.CollectStreamCounts {
-					for _, kind := range StreamBackedKindsForReport() {
-						if n, ok := countsByKind[kind]; ok {
-							snap.StreamCounts[kind] = n
-						}
-					}
-				}
-			}
-		}
-		if snap.ObjectCount == nil {
-			// Fallback: subprocess count (e.g. when no storage in context)
-			countCtx, cancel2 := context.WithTimeout(ctx, improvementReportCountTimeout)
-			countCmd := execwrap.CommandContext(countCtx, zqkBin, "object", "count", "--format", "json")
-			zqkenv.WireExecForIsolatedProject(countCmd, projectRoot)
-			countOut, err := countCmd.CombinedOutput()
-			cancel2()
-			if err == nil {
-				var countMap map[string]any
-				if json.Unmarshal(countOut, &countMap) == nil {
-					snap.ObjectCount = countMap
-				}
-			}
-		}
+		snap.ObjectCount = wave5CollectObjectCountSnapshot(
+			ctx, zqkBin, projectRoot, storageProvider, adaptive.CollectStreamCounts, snap.StreamCounts,
+		)
 	}
-
 	if adaptive.CollectRetention {
-		// Retention status
-		retCtx, cancel3 := context.WithTimeout(ctx, improvementReportRetentionTimeout)
-		retCmd := execwrap.CommandContext(retCtx, zqkBin, "system", "retention-status", "--format", "json")
-		zqkenv.WireExecForIsolatedProject(retCmd, projectRoot)
-		retOut, err := retCmd.CombinedOutput()
-		cancel3()
-		if err == nil {
-			var retMap map[string]any
-			if json.Unmarshal(retOut, &retMap) == nil {
-				snap.Retention = retMap
-			}
-		}
+		snap.Retention = wave5CollectRetentionSnapshot(ctx, zqkBin, projectRoot)
 	}
-
-	// Health data (in-process)
-	quarantine, _ := BuildQuarantineReportData(projectRoot)
-	snap.HealthData = map[string]any{}
-	if quarantine != nil {
-		snap.HealthData["quarantine_total_files"] = quarantine.TotalFiles
-	}
-	if cs := loadCheckSummaryFromSystemHealth(projectRoot); cs != nil {
-		snap.HealthData["check_blocking"] = cs.Blocking
-		snap.HealthData["check_warnings"] = cs.Warnings
-		snap.HealthData["check_total_objects"] = cs.TotalObjects
-	}
-	if sm := loadSchedulerMetricsForHealthData(); sm != nil {
-		snap.HealthData["scheduler_pool_declined"] = sm.PoolCreationDeclinedCount
-	}
-
+	snap.HealthData = wave5CollectHealthSnapshot(projectRoot, logger)
 	if adaptive.CollectMetricsAnalysis {
-		// Metrics analysis
-		metricsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
-		store, err := clipkg.NewFileMetricsStore(metricsPath)
-		if err == nil {
-			analyzer := clipkg.NewMetricsAnalyzer(store)
-			analysis, err := analyzer.Analyze()
-			if err == nil {
-				snap.MetricsAnalysis = &improvementMetricsSum{
-					HighFailureCount: len(analysis.HighFailureRateCommands),
-					TimeoutCount:     len(analysis.FrequentTimeouts),
-					SlowCount:        len(analysis.SlowCommands),
-					ChurnCount:       len(analysis.ChurnIndicators),
-				}
-			}
-		}
+		snap.MetricsAnalysis = wave5CollectMetricsAnalysisSnapshot(projectRoot)
 	}
 
 	// StreamCounts is populated above from the same source as object-count-report (stream-backed kinds only).
-	// We no longer count lines in stream_registry_*.jsonl; that grew unbounded and did not match retention or object counts.
-
 	return snap, nil
 }
 
@@ -513,7 +571,7 @@ func applyAdaptiveCadenceRecommendation(
 	targetCron := cadenceToCron(res.Recommended)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 	filter := storage.ListFilter{
 		Kind: objects.KindSchedulerJob,
 		Filters: map[string]any{
@@ -728,8 +786,22 @@ func retentionOverKinds(ret map[string]any) []string {
 
 func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportComparative, previous *ImprovementReportOutput) []ImprovementWorkItem {
 	var items []ImprovementWorkItem
+	items = wave5AppendHealthWorkItems(items, snap, comp, previous)
+	items = wave5AppendMetricsWorkItems(items, snap)
 
-	// P0: Blocking issues
+	sort.Slice(items, func(i, j int) bool {
+		order := map[string]int{"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+		return order[items[i].Priority] < order[items[j].Priority]
+	})
+	return items
+}
+
+func wave5AppendHealthWorkItems(
+	items []ImprovementWorkItem,
+	snap ImprovementReportSnapshot,
+	comp ImprovementReportComparative,
+	previous *ImprovementReportOutput,
+) []ImprovementWorkItem {
 	if b, ok := snap.HealthData["check_blocking"].(int); ok && b > 0 {
 		items = append(items, ImprovementWorkItem{
 			Priority:        "P0",
@@ -741,8 +813,6 @@ func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportC
 			Value:           fmt.Sprintf("%d", b),
 		})
 	}
-
-	// P1: Retention over target
 	if len(comp.RetentionOver) > 0 {
 		items = append(items, ImprovementWorkItem{
 			Priority:        "P1",
@@ -754,9 +824,47 @@ func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportC
 			Value:           strings.Join(comp.RetentionOver, ";"),
 		})
 	}
+	if w, ok := snap.HealthData["check_warnings"].(int); ok && w > 0 {
+		items = append(items, ImprovementWorkItem{
+			Priority:        "P2",
+			Category:        "quality",
+			Title:           "Reduce validation warnings",
+			Description:     fmt.Sprintf("%d warning(s) from last check.", w),
+			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system check all' and address Tier-2 issues."),
+			Metric:          "warnings",
+			Value:           fmt.Sprintf("%d", w),
+		})
+	}
+	if comp.ObjectCountDelta > 100 && previous != nil {
+		items = append(items, ImprovementWorkItem{
+			Priority:        "P2",
+			Category:        "accuracy",
+			Title:           "Review object count growth",
+			Description:     fmt.Sprintf("Object count increased by %d since last report.", comp.ObjectCountDelta),
+			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system object-count-report' to confirm congruence; run retention if internal kinds grew."),
+			Metric:          "object_count_delta",
+			Value:           fmt.Sprintf("%d", comp.ObjectCountDelta),
+		})
+	}
+	if q, ok := snap.HealthData["quarantine_total_files"].(int); ok && q > 0 {
+		items = append(items, ImprovementWorkItem{
+			Priority:        "P3",
+			Category:        "quality",
+			Title:           "Review quarantine folder",
+			Description:     fmt.Sprintf("%d file(s) in quarantine.", q),
+			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system quarantine-report' and 'zqk system cleanup-quarantine' if appropriate."),
+			Metric:          "quarantine_files",
+			Value:           fmt.Sprintf("%d", q),
+		})
+	}
+	return items
+}
 
-	// P1: High failure or timeout rate (from metrics)
-	if snap.MetricsAnalysis != nil && (snap.MetricsAnalysis.HighFailureCount > 0 || snap.MetricsAnalysis.TimeoutCount > 0) {
+func wave5AppendMetricsWorkItems(items []ImprovementWorkItem, snap ImprovementReportSnapshot) []ImprovementWorkItem {
+	if snap.MetricsAnalysis == nil {
+		return items
+	}
+	if snap.MetricsAnalysis.HighFailureCount > 0 || snap.MetricsAnalysis.TimeoutCount > 0 {
 		desc := ""
 		if snap.MetricsAnalysis.HighFailureCount > 0 {
 			desc += fmt.Sprintf("%d command(s) with high failure rate. ", snap.MetricsAnalysis.HighFailureCount)
@@ -774,22 +882,7 @@ func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportC
 			Value:           fmt.Sprintf("failure=%d timeout=%d", snap.MetricsAnalysis.HighFailureCount, snap.MetricsAnalysis.TimeoutCount),
 		})
 	}
-
-	// P2: Warnings
-	if w, ok := snap.HealthData["check_warnings"].(int); ok && w > 0 {
-		items = append(items, ImprovementWorkItem{
-			Priority:        "P2",
-			Category:        "quality",
-			Title:           "Reduce validation warnings",
-			Description:     fmt.Sprintf("%d warning(s) from last check.", w),
-			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system check all' and address Tier-2 issues."),
-			Metric:          "warnings",
-			Value:           fmt.Sprintf("%d", w),
-		})
-	}
-
-	// P2: Slow commands
-	if snap.MetricsAnalysis != nil && snap.MetricsAnalysis.SlowCount > 0 {
+	if snap.MetricsAnalysis.SlowCount > 0 {
 		items = append(items, ImprovementWorkItem{
 			Priority:        "P2",
 			Category:        "performance",
@@ -800,22 +893,7 @@ func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportC
 			Value:           fmt.Sprintf("%d", snap.MetricsAnalysis.SlowCount),
 		})
 	}
-
-	// P2: Object count growth (comparative)
-	if comp.ObjectCountDelta > 100 && previous != nil {
-		items = append(items, ImprovementWorkItem{
-			Priority:        "P2",
-			Category:        "accuracy",
-			Title:           "Review object count growth",
-			Description:     fmt.Sprintf("Object count increased by %d since last report.", comp.ObjectCountDelta),
-			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system object-count-report' to confirm congruence; run retention if internal kinds grew."),
-			Metric:          "object_count_delta",
-			Value:           fmt.Sprintf("%d", comp.ObjectCountDelta),
-		})
-	}
-
-	// P3: Churn indicators
-	if snap.MetricsAnalysis != nil && snap.MetricsAnalysis.ChurnCount > 0 {
+	if snap.MetricsAnalysis.ChurnCount > 0 {
 		items = append(items, ImprovementWorkItem{
 			Priority:        "P3",
 			Category:        "behavior",
@@ -826,24 +904,6 @@ func prioritizeWorkItems(snap ImprovementReportSnapshot, comp ImprovementReportC
 			Value:           fmt.Sprintf("%d", snap.MetricsAnalysis.ChurnCount),
 		})
 	}
-
-	// P3: Quarantine
-	if q, ok := snap.HealthData["quarantine_total_files"].(int); ok && q > 0 {
-		items = append(items, ImprovementWorkItem{
-			Priority:        "P3",
-			Category:        "quality",
-			Title:           "Review quarantine folder",
-			Description:     fmt.Sprintf("%d file(s) in quarantine.", q),
-			SuggestedAction: paths.RewriteCanonicalCLIInvocations("Run 'zqk system quarantine-report' and 'zqk system cleanup-quarantine' if appropriate."),
-			Metric:          "quarantine_files",
-			Value:           fmt.Sprintf("%d", q),
-		})
-	}
-
-	sort.Slice(items, func(i, j int) bool {
-		order := map[string]int{"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-		return order[items[i].Priority] < order[items[j].Priority]
-	})
 	return items
 }
 

@@ -180,7 +180,11 @@ func drainStorageAsyncComponents(projectRoot string) {
 	ShutdownHashRegistriesForProjectTesting(projectRoot)
 	ShutdownAllAuditBuffersForTesting()
 	logging.LogSwallowedError(filecas.DrainDarwinSyncQueue(2 * time.Second))
+	WaitChangeNotificationsForTest(3 * time.Second)
 	if projectRoot != emptyValue {
+		if err := logging.CloseGlobalRouterForProjectRoot(projectRoot); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		drainCtx, drainCancel := context.WithTimeout(pkgctx.NewSystemContext(), 3*time.Second)
 		logging.LogSwallowedError(DrainChangeJournalForRoot(drainCtx, projectRoot))
 		drainCancel()

@@ -19,7 +19,7 @@ func (nilResultStore) List(ctx context.Context, sec *pkgctx.SecurityContext, sct
 func TestExecuteAutopilot_WhitespacePlanIDAndNilQueryResult(t *testing.T) {
 	t.Parallel()
 
-	err := ExecuteAutopilot(nil, nil, nilResultStore{}, AutopilotOptions{
+	err := ExecuteAutopilot(nilContext, nil, nilResultStore{}, AutopilotOptions{
 		PlanID:       "   ",
 		BudgetTokens: 1000,
 	}, nil)

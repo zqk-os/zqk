@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
@@ -128,8 +129,9 @@ func collectKnownPolicyIDs(projectRoot string) (map[string]bool, bool) {
 			continue
 		}
 		hasAnyDir = true
-		_ = filepath.WalkDir(dir, func(path string, d fileutil.DirEntry, walkErr error) error {
+		if walkErr := filepath.WalkDir(dir, func(path string, d fileutil.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() {
+				logging.LogSwallowedError(walkErr)
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(path))
@@ -138,6 +140,7 @@ func collectKnownPolicyIDs(projectRoot string) (map[string]bool, bool) {
 			}
 			raw, err := fileutil.ReadFile(path)
 			if err != nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			var meta struct {
@@ -147,7 +150,9 @@ func collectKnownPolicyIDs(projectRoot string) (map[string]bool, bool) {
 				known[strings.TrimSpace(meta.ID)] = true
 			}
 			return nil
-		})
+		}); walkErr != nil {
+			logging.LogSwallowedError(walkErr)
+		}
 	}
 
 	return known, hasAnyDir

@@ -62,9 +62,8 @@ func NewDaemonCmd() *cobra.Command {
 			if err := zqkenv.IsDaemon().Set(daemonEnvEnabled); err != nil {
 				return errfmt.Errorf("failed to mark process as privileged writer daemon: %w", err)
 			}
-			// Privileged writer daemon must run under the system service account
-			// so it does not inherit ambient unprivileged sessions from the workspace.
-			_ = zqkenv.APIKey().Set(pkgctx.SystemAccountID)
+			// Privileged writer daemon authenticates via signed credentials / issued
+			// API keys. Bare ACC-* values in ZQK_API_KEY are rejected fail-closed.
 			return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				fileStorage := storage.UnwrapToFileObjectStorage(proc.Storage())
@@ -80,7 +79,9 @@ func NewDaemonCmd() *cobra.Command {
 				if err != nil {
 					var alreadyRunning *singleton.ErrDaemonAlreadyRunning
 					if errors.As(err, &alreadyRunning) {
-						_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("Privileged-writer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID)))
+						if writeErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Privileged-writer daemon is already running for %s (PID: %d). Existing instance retained.\n", projectRoot, alreadyRunning.PID))); writeErr != nil {
+							logging.LogSwallowedError(writeErr)
+						}
 						return nil
 					}
 					return err
@@ -95,7 +96,9 @@ func NewDaemonCmd() *cobra.Command {
 					return errfmt.Errorf("failed to create socket directory: %w", err)
 				}
 				// Clean up old socket if it exists
-				_ = fileutil.Remove(socketPath)
+				if removeErr := fileutil.Remove(socketPath); removeErr != nil && !os.IsNotExist(removeErr) {
+					logging.LogSwallowedError(removeErr)
+				}
 
 				listener, err := storage.StartIPCServer(socketPath, daemon)
 				if err != nil {
@@ -103,19 +106,26 @@ func NewDaemonCmd() *cobra.Command {
 				}
 				defer listener.Close()
 
-				_ = fileutil.Chmod(socketPath, daemonSocketPerm)
+				if chmodErr := fileutil.Chmod(socketPath, daemonSocketPerm); chmodErr != nil {
+					return errfmt.Errorf("failed to set daemon socket permissions: %w", chmodErr)
+				}
 
 				// Structured log start (POL-CODE-007)
 				logging.Fluent(logger).Info("Privileged writer daemon listening").Path(socketPath).Log()
 
 				// Start daemon-hosted reactive accumulator WAL subscribers (Section 8 of REACTIVE_MATERIALIZED_VIEW_ACCUMULATOR_PATTERN.md).
-				daemonCtx, daemonCancel := context.WithCancel(cmd.Context())
-				if cmd.Context() == nil {
-					daemonCtx, daemonCancel = context.WithCancel(pkgctx.NewSystemContext())
+				baseCtx := cmd.Context()
+				if baseCtx == nil {
+					baseCtx = pkgctx.NewSystemContext()
 				}
+				daemonCtx, daemonCancel := context.WithCancel(baseCtx)
 				defer daemonCancel()
 				if projectRoot := proc.ProjectRoot(); projectRoot != "" {
-					accumulator.StartAllSubscribers(daemonCtx, projectRoot)
+					subs := accumulator.StartAllSubscribers(daemonCtx, projectRoot)
+					defer func() {
+						daemonCancel()
+						accumulator.WaitAllSubscribers(subs)
+					}()
 				}
 
 				sigChan := make(chan os.Signal, 1)

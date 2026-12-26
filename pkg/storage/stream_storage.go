@@ -7,6 +7,7 @@ package storage
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -136,6 +138,12 @@ func getSegmentPath(projectRoot, kind string, createdAt time.Time) (string, erro
 	return filepath.Join(dir, filename), nil
 }
 
+func lockStreamKind(kind string) func() {
+	mu := streamMutexForKind(kind)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // AppendToStream appends one record to the kind's segment file (daily window).
 // Returns segment path and byte offset of the start of the written line (for later read by offset).
 // Safe to call from multiple goroutines (per-kind mutex). Creates directory and file if needed.
@@ -161,9 +169,8 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 		record = registry.TranslateFieldKeys(record)
 	}
 
-	mu := streamMutexForKind(kind)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock := lockStreamKind(kind)
+	defer unlock()
 
 	dir := filepath.Dir(segmentPath)
 	if err := fileutil.EnsureDir(dir); err != nil {
@@ -201,11 +208,169 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 		}
 		return "", 0, errfmt.Newf("stream: write").Wrap(err)
 	}
+	if err := filecas.CasPublishSyncFileCoalesced(f); err != nil {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		return "", 0, errfmt.Newf("stream: sync").Wrap(err)
+	}
 	if err := f.Close(); err != nil {
 		return "", 0, errfmt.Newf("stream: close").Wrap(err)
 	}
 	commitStreamChainTip(segmentPath, nextTip)
 	return segmentPath, offset, nil
+}
+
+// StreamBatchRecord describes one record for AppendBatchToStream.
+type StreamBatchRecord struct {
+	ID        string
+	Obj       map[string]any
+	CreatedAt time.Time
+}
+
+// StreamBatchResult reports the persisted segment path and byte offset for a batched stream record.
+type StreamBatchResult struct {
+	ID          string
+	SegmentPath string
+	Offset      int64
+}
+
+type preparedStreamBatchRecord struct {
+	idx         int
+	id          string
+	segmentPath string
+	rec         map[string]any
+}
+
+// AppendBatchToStream appends multiple records for the same kind in a single lock/open/write/sync
+// per target segment file, preserving cryptographic stream chain hashing across all records.
+func AppendBatchToStream(projectRoot, kind string, records []StreamBatchRecord) ([]StreamBatchResult, error) {
+	if projectRoot == emptyValue || kind == emptyValue {
+		return nil, errfmt.Errorf(ConstStreamStreamProjectrootKindAndIdRequired)
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+
+	segOrder, bySeg, err := prepareStreamBatchBySegment(projectRoot, kind, records)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]StreamBatchResult, len(records))
+	unlock := lockStreamKind(kind)
+	defer unlock()
+
+	for _, segPath := range segOrder {
+		if err := appendStreamSegmentBatch(segPath, bySeg[segPath], results); err != nil {
+			return nil, err
+		}
+	}
+
+	return results, nil
+}
+
+func prepareStreamBatchBySegment(projectRoot, kind string, records []StreamBatchRecord) ([]string, map[string][]preparedStreamBatchRecord, error) {
+	policy := GetCompressionPolicy(projectRoot, kind)
+	compressKeys := policy != nil && policy.CompressFieldKeys
+	var fieldReg *FieldRegistry
+	if compressKeys {
+		fieldReg = GetFieldRegistry(projectRoot)
+	}
+
+	segOrder := make([]string, 0, 1)
+	bySeg := make(map[string][]preparedStreamBatchRecord, 1)
+	for i, item := range records {
+		if item.ID == emptyValue {
+			return nil, nil, errfmt.Errorf(ConstStreamStreamProjectrootKindAndIdRequired)
+		}
+		segPath, err := getSegmentPath(projectRoot, kind, item.CreatedAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		rec := recordForStream(projectRoot, kind, item.Obj)
+		rec[objects.FieldKeyID] = item.ID
+		rec[objects.FieldKeyKind] = kind
+		encodeStreamRecordTimestamps(rec)
+		if compressKeys && fieldReg != nil {
+			rec = fieldReg.TranslateFieldKeys(rec)
+		}
+		if _, exists := bySeg[segPath]; !exists {
+			segOrder = append(segOrder, segPath)
+		}
+		bySeg[segPath] = append(bySeg[segPath], preparedStreamBatchRecord{
+			idx:         i,
+			id:          item.ID,
+			segmentPath: segPath,
+			rec:         rec,
+		})
+	}
+	return segOrder, bySeg, nil
+}
+
+func appendStreamSegmentBatch(segPath string, group []preparedStreamBatchRecord, results []StreamBatchResult) error {
+	if err := fileutil.EnsureDir(filepath.Dir(segPath)); err != nil {
+		return errfmt.Newf("stream: mkdir").Wrap(err)
+	}
+	tip := loadStreamChainTipLocked(segPath)
+	if tip.LastHash == emptyValue {
+		tip.LastHash = StreamChainGenesisHash
+	}
+
+	var buf bytes.Buffer
+	relOffsets := make([]int64, len(group))
+	for j, item := range group {
+		item.rec[StreamFieldSigner] = resolveStreamSigner(item.rec)
+		item.rec[StreamFieldPrevHash] = tip.LastHash
+		entryHash, err := ComputeStreamEntryHash(item.rec)
+		if err != nil {
+			return errfmt.Newf("stream: compute entry hash").Wrap(err)
+		}
+		item.rec[StreamFieldEntryHash] = entryHash
+		tip = streamChainTip{
+			Count:    tip.Count + 1,
+			LastHash: entryHash,
+		}
+
+		line, err := json.Marshal(item.rec)
+		if err != nil {
+			return errfmt.Newf(ConstStreamStreamMarshal).Wrap(err)
+		}
+		relOffsets[j] = int64(buf.Len())
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+
+	f, err := fileutil.OpenFile(segPath, fileutil.O_CREATE|fileutil.O_APPEND|fileutil.O_WRONLY, paths.FilePerm600)
+	if err != nil {
+		return errfmt.Newf("stream: open").Wrap(err)
+	}
+	baseOffset, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		logging.LogSwallowedError(f.Close())
+		return errfmt.Newf("stream: seek").Wrap(err)
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		logging.LogSwallowedError(f.Close())
+		return errfmt.Newf("stream: write").Wrap(err)
+	}
+	if err := filecas.CasPublishSyncFileCoalesced(f); err != nil {
+		logging.LogSwallowedError(f.Close())
+		return errfmt.Newf("stream: sync").Wrap(err)
+	}
+	if err := f.Close(); err != nil {
+		return errfmt.Newf("stream: close").Wrap(err)
+	}
+	commitStreamChainTip(segPath, tip)
+
+	for j, item := range group {
+		results[item.idx] = StreamBatchResult{
+			ID:          item.id,
+			SegmentPath: segPath,
+			Offset:      baseOffset + relOffsets[j],
+		}
+	}
+	return nil
 }
 
 // ReadRecordAt reads a single JSONL record from segmentPath at the given byte offset.

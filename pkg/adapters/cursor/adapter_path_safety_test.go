@@ -2,6 +2,7 @@ package cursor_test
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/adapters/cursor"
@@ -14,8 +15,11 @@ func TestIsGlobalMCPConfig_SymlinkedWorkspaceNotMisclassifiedAsGlobal(t *testing
 	realRoot := t.TempDir()
 	symlinkParent := t.TempDir()
 	aliasRoot := filepath.Join(symlinkParent, "proj-link")
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := fileutil.Symlink(realRoot, aliasRoot); err != nil {
-		t.Skipf("symlink creation unavailable: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 
 	// Workspace mcp.json referenced via symlinked alias root (even before .cursor/mcp.json exists)

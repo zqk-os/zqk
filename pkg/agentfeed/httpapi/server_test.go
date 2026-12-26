@@ -55,14 +55,14 @@ func TestServer_SteerAckPending(t *testing.T) {
 
 	// Unauthorized
 	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`)))
+	h.ServeHTTP(rr, newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(`{"message":"x"}`)))
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("want 401, got %d", rr.Code)
 	}
 
 	// Health (no auth)
 	rr = httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, pathHealth, nil))
+	h.ServeHTTP(rr, newLoopbackRequest(http.MethodGet, pathHealth, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("health: %d", rr.Code)
 	}
@@ -74,7 +74,7 @@ func TestServer_SteerAckPending(t *testing.T) {
 		"to_agent_id":           "worker-1",
 		"await_peer_ack":        true,
 	})
-	req := httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewReader(body))
+	req := newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestServer_SteerAckPending(t *testing.T) {
 	}
 
 	// Pending for worker
-	req = httptest.NewRequest(http.MethodGet, pathFeedPending+"?agent_id=worker-1", nil)
+	req = newLoopbackRequest(http.MethodGet, pathFeedPending+"?agent_id=worker-1", nil)
 	req.Header.Set("Authorization", "Bearer secret")
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -113,7 +113,7 @@ func TestServer_SteerAckPending(t *testing.T) {
 		objects.FieldKeyPersonaRef: "PER-TEST",
 		objects.FieldKeySummary:    "got it",
 	})
-	req = httptest.NewRequest(http.MethodPost, pathFeedAck, bytes.NewReader(ackBody))
+	req = newLoopbackRequest(http.MethodPost, pathFeedAck, bytes.NewReader(ackBody))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -147,7 +147,7 @@ func TestServer_Wake(t *testing.T) {
 		"message":               "wake peer",
 		objects.FieldKeyAgentID: "coord",
 	})
-	req := httptest.NewRequest(http.MethodPost, pathFeedWake, bytes.NewReader(wakeBody))
+	req := newLoopbackRequest(http.MethodPost, pathFeedWake, bytes.NewReader(wakeBody))
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -155,7 +155,7 @@ func TestServer_Wake(t *testing.T) {
 	}
 
 	// 200 with auth
-	req = httptest.NewRequest(http.MethodPost, pathFeedWake, bytes.NewReader(wakeBody))
+	req = newLoopbackRequest(http.MethodPost, pathFeedWake, bytes.NewReader(wakeBody))
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
@@ -175,13 +175,13 @@ func TestServer_Wake(t *testing.T) {
 func TestServer_OpenAPI(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, pathOpenAPI, nil)
+	req := newLoopbackRequest(http.MethodGet, pathOpenAPI, nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
@@ -206,7 +206,7 @@ func TestServer_RequiresProjectRoot(t *testing.T) {
 func TestServer_TLSConfig(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{
+	srv, err := New(Config{Token: "test-token",
 		ProjectRoot: root,
 		TLSCertFile: "/tmp/cert.pem",
 		TLSKeyFile:  "/tmp/key.pem",
@@ -222,7 +222,7 @@ func TestServer_TLSConfig(t *testing.T) {
 func TestServer_Timeouts(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

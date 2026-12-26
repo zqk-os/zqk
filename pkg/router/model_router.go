@@ -109,7 +109,7 @@ func (r *ModelRouter) RouteModel(ctx context.Context, req *ModelRequest) (*Model
 			continue
 		}
 
-		subCtx, cancel, _ := r.envelope.WithTimeoutContext(ctx, tier, req)
+		subCtx, cancel, timeoutBudget := r.envelope.WithTimeoutContext(ctx, tier, req)
 		resp, err := handler(subCtx, req)
 		cancel()
 
@@ -121,19 +121,24 @@ func (r *ModelRouter) RouteModel(ctx context.Context, req *ModelRequest) (*Model
 			return resp, nil
 		}
 
-		if errors.Is(subCtx.Err(), context.DeadlineExceeded) || (err != nil && errors.Is(err, context.DeadlineExceeded)) {
-			lastErr = errfmt.Errorf("%w on tier %q: %v", ErrModelTimeout, tier, err)
-		} else if err != nil {
-			lastErr = err
-		} else {
-			lastErr = errfmt.Errorf("empty response on tier %q", tier)
-		}
+		lastErr = classifyModelAttemptError(subCtx, tier, timeoutBudget, err)
 	}
 
 	if lastErr != nil {
 		return nil, errfmt.Errorf("%w (attempts: %d, last error: %v)", ErrAllTiersFailed, attempts, lastErr)
 	}
 	return nil, ErrAllTiersFailed
+}
+
+func classifyModelAttemptError(subCtx context.Context, tier ModelTier, budget time.Duration, err error) error {
+	switch {
+	case errors.Is(subCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+		return errfmt.Errorf("%w on tier %q (budget %s): %v", ErrModelTimeout, tier, budget, err)
+	case err != nil:
+		return err
+	default:
+		return errfmt.Errorf("empty response on tier %q", tier)
+	}
 }
 
 func (r *ModelRouter) resolveHandler(model string, tier ModelTier) ModelHandler {

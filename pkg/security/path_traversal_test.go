@@ -2,6 +2,7 @@ package security
 
 import (
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"sync"
@@ -195,9 +196,15 @@ func TestSandbox_ConcurrentAccess(t *testing.T) {
 			WithWaitGroup(&wg).
 			StartSimple(func() {
 				for j := 0; j < iterations; j++ {
-					_ = sb.Roots()
-					_ = sb.IsAllowed(fmt.Sprintf("/workspace/sub_%d/file_%d.go", workerID, j))
-					_ = sb.IsAllowed(fmt.Sprintf("/etc/secret_%d", j))
+					if len(sb.Roots()) == 0 {
+						t.Errorf("worker %d iter %d: expected non-empty roots", workerID, j)
+					}
+					if !sb.IsAllowed(fmt.Sprintf("/workspace/sub_%d/file_%d.go", workerID, j)) {
+						t.Errorf("worker %d iter %d: expected workspace path to be allowed", workerID, j)
+					}
+					if sb.IsAllowed(fmt.Sprintf("/etc/secret_%d", j)) {
+						t.Errorf("worker %d iter %d: expected /etc path to be denied", workerID, j)
+					}
 
 					if j%10 == 0 {
 						sb.AddRoot(fmt.Sprintf("/tmp/worker_%d", workerID))
@@ -213,7 +220,7 @@ func TestSandbox_SymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+	if err := fileutil.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -35,6 +35,12 @@ func TestHostModelAdapterRegistry_BuiltInMappings(t *testing.T) {
 		{"antigravity_local", "antigravity", router.TierLocal, "inherit"},
 		{"antigravity_alias_agent", "agent", router.TierHeavy, "pro"},
 
+		// cursor & grok_build
+		{"cursor_fast", "cursor", router.TierFast, "inherit"},
+		{"grok_fast", "grok", router.TierFast, "inherit"},
+		{"grok_build_hyphen_standard", "grok-build", router.TierStandard, "inherit"},
+		{"grok_build_heavy", "grok_build", router.TierHeavy, "inherit"},
+
 		// generic & unknown hosts
 		{"generic_fast", "generic", router.TierFast, "inherit"},
 		{"generic_standard", "generic", router.TierStandard, "inherit"},
@@ -77,6 +83,49 @@ func TestHostModelAdapterRegistry_CustomRegistration(t *testing.T) {
 	}
 }
 
+func TestNormalizeHostVendor_CursorAndGrokBuild(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"cursor", "cursor"},
+		{" CURSOR ", "cursor"},
+		{"grok", "grok_build"},
+		{"GROK", "grok_build"},
+		{"grok-build", "grok_build"},
+		{"  Grok-Build  ", "grok_build"},
+		{"grok_build", "grok_build"},
+	}
+	for _, tc := range cases {
+		if got := agentdelivery.NormalizeHostVendor(tc.raw); got != tc.want {
+			t.Errorf("NormalizeHostVendor(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	reg := agentdelivery.NewHostModelAdapterRegistry()
+	reg.Register(agentdelivery.NewStaticHostModelAdapter("cursor", map[router.ModelTier]string{
+		router.TierHeavy: "cursor-heavy",
+	}, "inherit"))
+	reg.Register(agentdelivery.NewStaticHostModelAdapter("grok-build", map[router.ModelTier]string{
+		router.TierFast:  "grok-fast",
+		router.TierHeavy: "grok-heavy",
+	}, "inherit"))
+
+	if got := reg.Resolve("cursor", router.TierHeavy); got != "cursor-heavy" {
+		t.Fatalf("Resolve(cursor, heavy) = %q, want cursor-heavy", got)
+	}
+	for _, alias := range []string{"grok", "grok-build", "grok_build", " GROK-BUILD "} {
+		if got := reg.Resolve(alias, router.TierFast); got != "grok-fast" {
+			t.Fatalf("Resolve(%q, fast) = %q, want grok-fast", alias, got)
+		}
+		if got := reg.Resolve(alias, router.TierHeavy); got != "grok-heavy" {
+			t.Fatalf("Resolve(%q, heavy) = %q, want grok-heavy", alias, got)
+		}
+	}
+}
+
 func TestSubagentDeliverer_ModelRoutingViaTierAndExplicitOverride(t *testing.T) {
 	t.Parallel()
 
@@ -103,21 +152,11 @@ func TestSubagentDeliverer_ModelRoutingViaTierAndExplicitOverride(t *testing.T) 
 
 	t.Run("tier_resolved_for_explicit_claude_code_host", func(t *testing.T) {
 		t.Parallel()
-		var captured agentdelivery.SubagentInvocation
-		invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
-			captured = invocation
-			return agentdelivery.Result{DeliveredTo: "claude_code:ok"}, nil
-		})
-		deliverer := agentdelivery.NewSubagentDeliverer(invoker)
-
-		_, err := deliverer.Deliver(context.Background(), agentdelivery.Prompt{
+		captured := deliverWithCapturingInvoker(t, "claude_code:ok", agentdelivery.Prompt{
 			Markdown: []byte("# Implement feature"),
 			Host:     "claude_code",
 			Tier:     router.TierStandard,
 		})
-		if err != nil {
-			t.Fatalf("unexpected deliver error: %v", err)
-		}
 		if captured.Model != "sonnet" {
 			t.Fatalf("expected claude_code standard tier -> sonnet, got %q", captured.Model)
 		}
@@ -131,24 +170,28 @@ func TestSubagentDeliverer_ModelRoutingViaTierAndExplicitOverride(t *testing.T) 
 
 	t.Run("explicit_model_overrides_tier", func(t *testing.T) {
 		t.Parallel()
-		var captured agentdelivery.SubagentInvocation
-		invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
-			captured = invocation
-			return agentdelivery.Result{DeliveredTo: "claude_code:ok"}, nil
-		})
-		deliverer := agentdelivery.NewSubagentDeliverer(invoker)
-
-		_, err := deliverer.Deliver(context.Background(), agentdelivery.Prompt{
+		captured := deliverWithCapturingInvoker(t, "claude_code:ok", agentdelivery.Prompt{
 			Markdown: []byte("# Override test"),
 			Host:     "claude_code",
 			Tier:     router.TierFast,
 			Model:    "opus",
 		})
-		if err != nil {
-			t.Fatalf("unexpected deliver error: %v", err)
-		}
 		if captured.Model != "opus" {
 			t.Fatalf("expected explicit model override opus, got %q", captured.Model)
 		}
 	})
+}
+
+func deliverWithCapturingInvoker(t *testing.T, deliveredTo string, prompt agentdelivery.Prompt) agentdelivery.SubagentInvocation {
+	t.Helper()
+	var captured agentdelivery.SubagentInvocation
+	invoker := agentdelivery.SubagentInvokerFunc(func(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
+		captured = invocation
+		return agentdelivery.Result{DeliveredTo: deliveredTo}, nil
+	})
+	deliverer := agentdelivery.NewSubagentDeliverer(invoker)
+	if _, err := deliverer.Deliver(context.Background(), prompt); err != nil {
+		t.Fatalf("unexpected deliver error: %v", err)
+	}
+	return captured
 }

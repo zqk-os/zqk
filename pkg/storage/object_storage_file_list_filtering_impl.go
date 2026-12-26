@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 
@@ -238,225 +239,141 @@ func (f *FileObjectStorage) getFieldSemanticType(kind, fieldName string) string 
 // matchesFilterOperator checks if a value matches a filter operator
 // kind and fieldName are used for semantic type detection
 func (f *FileObjectStorage) matchesFilterOperator(actualValue any, fieldExists bool, operator FilterOperator, filterValue any, kind, fieldName string) bool {
-	// Handle timestamp field comparisons for $gte/$lte/$gt/$lt on created_at/updated_at fields
-	// These fields are commonly timestamps even if not explicitly marked with semantic type
-	if fieldExists && (fieldName == "created_at" || fieldName == "updated_at") {
-		if operator == OpGreaterThanOrEqual || operator == OpGreaterThan ||
-			operator == OpLessThanOrEqual || operator == OpLessThan {
-			// Try to parse as timestamps
-			actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
-			filterTime, err2 := crud.ParseTimestampForFilter(filterValue)
-			if err1 == nil && err2 == nil {
-				// Both parsed successfully, use timestamp comparison
-				switch operator {
-				case OpGreaterThan:
-					return actualTime.After(filterTime)
-				case OpGreaterThanOrEqual:
-					return actualTime.After(filterTime) || actualTime.Equal(filterTime)
-				case OpLessThan:
-					return actualTime.Before(filterTime)
-				case OpLessThanOrEqual:
-					return actualTime.Before(filterTime) || actualTime.Equal(filterTime)
-				}
-			}
-		}
+	if matched, handled := matchesTimestampRangeOperator(actualValue, fieldExists, operator, filterValue, fieldName); handled {
+		return matched
 	}
 
-	// Handle semantic date/time operators first
 	switch operator {
 	case OpBefore, OpAfter, OpOn, OpOnOrBefore, OpOnOrAfter:
 		if !fieldExists {
 			return false
 		}
-
-		// Check semantic type if kind and fieldName are available
-		if kind != emptyValue && fieldName != emptyValue {
-			semanticType := f.getFieldSemanticType(kind, fieldName)
-			if crud.IsDateSemanticType(semanticType) {
-				// Parse both values as timestamps
-				actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
-				filterTime, err2 := crud.ParseTimestampForFilter(filterValue)
-				if err1 == nil && err2 == nil {
-					// Both parsed successfully, use semantic comparison
-					switch operator {
-					case OpBefore:
-						return actualTime.Before(filterTime)
-					case OpAfter:
-						return actualTime.After(filterTime)
-					case OpOn:
-						return actualTime.Equal(filterTime)
-					case OpOnOrBefore:
-						return actualTime.Before(filterTime) || actualTime.Equal(filterTime)
-					case OpOnOrAfter:
-						return actualTime.After(filterTime) || actualTime.Equal(filterTime)
-					}
-				}
-			}
+		if matched, ok := f.matchesSemanticDateOperator(actualValue, operator, filterValue, kind, fieldName); ok {
+			return matched
 		}
-
-		// Fallback: try to parse as timestamps even without semantic type
-		actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
-		filterTime, err2 := crud.ParseTimestampForFilter(filterValue)
-		if err1 == nil && err2 == nil {
-			// Both parsed successfully, use timestamp comparison
-			switch operator {
-			case OpBefore:
-				return actualTime.Before(filterTime)
-			case OpAfter:
-				return actualTime.After(filterTime)
-			case OpOn:
-				return actualTime.Equal(filterTime)
-			case OpOnOrBefore:
-				return actualTime.Before(filterTime) || actualTime.Equal(filterTime)
-			case OpOnOrAfter:
-				return actualTime.After(filterTime) || actualTime.Equal(filterTime)
-			}
+		if matched, ok := compareDateValues(actualValue, operator, filterValue); ok {
+			return matched
 		}
-		// If parsing fails, fall through to default case (generic operators)
+		return false
 
 	case OpBetween:
 		if !fieldExists {
 			return false
 		}
-
-		// Filter value should be a slice of two timestamps
-		rangeSlice, ok := filterValue.([]any)
-		if !ok {
-			// Try []string
-			if strSlice, ok := filterValue.([]string); ok {
-				rangeSlice = make([]any, len(strSlice))
-				for i, s := range strSlice {
-					rangeSlice[i] = s
-				}
-			} else {
-				return false
-			}
-		}
-		if len(rangeSlice) != 2 {
-			return false
-		}
-
-		actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
-		startTime, err2 := crud.ParseTimestampForFilter(rangeSlice[0])
-		endTime, err3 := crud.ParseTimestampForFilter(rangeSlice[1])
-		if err1 != nil || err2 != nil || err3 != nil {
-			return false
-		}
-
-		// Between is inclusive on both ends
-		return (actualTime.Equal(startTime) || actualTime.After(startTime)) &&
-			(actualTime.Equal(endTime) || actualTime.Before(endTime))
+		return matchesBetweenOperator(actualValue, filterValue)
 
 	case OpWithin:
-		// OpWithin is more complex - would need range specification
-		// For now, fall back to generic or return false
-		// TODO: Implement $within operator with range specification
 		return false
 
 	default:
-		// Fall through to generic operators
 		return f.matchesFilterOperatorGeneric(actualValue, fieldExists, operator, filterValue)
 	}
+}
 
-	return false
+func parseTimestampPair(actualValue, filterValue any) (time.Time, time.Time, bool) {
+	actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
+	filterTime, err2 := crud.ParseTimestampForFilter(filterValue)
+	if err1 != nil || err2 != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return actualTime, filterTime, true
+}
+
+func matchesTimestampRangeOperator(actualValue any, fieldExists bool, operator FilterOperator, filterValue any, fieldName string) (bool, bool) {
+	if !fieldExists || (fieldName != "created_at" && fieldName != "updated_at") {
+		return false, false
+	}
+	switch operator {
+	case OpGreaterThan, OpGreaterThanOrEqual, OpLessThan, OpLessThanOrEqual:
+	default:
+		return false, false
+	}
+	actualTime, filterTime, ok := parseTimestampPair(actualValue, filterValue)
+	if !ok {
+		return false, false
+	}
+	switch operator {
+	case OpGreaterThan:
+		return actualTime.After(filterTime), true
+	case OpGreaterThanOrEqual:
+		return actualTime.After(filterTime) || actualTime.Equal(filterTime), true
+	case OpLessThan:
+		return actualTime.Before(filterTime), true
+	case OpLessThanOrEqual:
+		return actualTime.Before(filterTime) || actualTime.Equal(filterTime), true
+	default:
+		return false, false
+	}
+}
+
+func (f *FileObjectStorage) matchesSemanticDateOperator(actualValue any, operator FilterOperator, filterValue any, kind, fieldName string) (bool, bool) {
+	if kind == emptyValue || fieldName == emptyValue {
+		return false, false
+	}
+	if !crud.IsDateSemanticType(f.getFieldSemanticType(kind, fieldName)) {
+		return false, false
+	}
+	return compareDateValues(actualValue, operator, filterValue)
+}
+
+func compareDateValues(actualValue any, operator FilterOperator, filterValue any) (bool, bool) {
+	actualTime, filterTime, ok := parseTimestampPair(actualValue, filterValue)
+	if !ok {
+		return false, false
+	}
+	switch operator {
+	case OpBefore:
+		return actualTime.Before(filterTime), true
+	case OpAfter:
+		return actualTime.After(filterTime), true
+	case OpOn:
+		return actualTime.Equal(filterTime), true
+	case OpOnOrBefore:
+		return actualTime.Before(filterTime) || actualTime.Equal(filterTime), true
+	case OpOnOrAfter:
+		return actualTime.After(filterTime) || actualTime.Equal(filterTime), true
+	default:
+		return false, false
+	}
+}
+
+func matchesBetweenOperator(actualValue, filterValue any) bool {
+	rangeSlice, ok := filterValue.([]any)
+	if !ok {
+		strSlice, okStr := filterValue.([]string)
+		if !okStr {
+			return false
+		}
+		rangeSlice = make([]any, len(strSlice))
+		for i, s := range strSlice {
+			rangeSlice[i] = s
+		}
+	}
+	if len(rangeSlice) != 2 {
+		return false
+	}
+	actualTime, err1 := crud.ParseTimestampForFilter(actualValue)
+	startTime, err2 := crud.ParseTimestampForFilter(rangeSlice[0])
+	endTime, err3 := crud.ParseTimestampForFilter(rangeSlice[1])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	return (actualTime.Equal(startTime) || actualTime.After(startTime)) &&
+		(actualTime.Equal(endTime) || actualTime.Before(endTime))
 }
 
 // matchesFilterOperatorGeneric handles generic operators (non-semantic)
 func (f *FileObjectStorage) matchesFilterOperatorGeneric(actualValue any, fieldExists bool, operator FilterOperator, filterValue any) bool {
+	if matched, handled := matchesGenericComparisonOp(actualValue, fieldExists, operator, filterValue); handled {
+		return matched
+	}
+	if matched, handled := matchesGenericStringAndListOp(actualValue, fieldExists, operator, filterValue); handled {
+		return matched
+	}
 	switch operator {
-	case OpEqual: // Default equality
-		if !fieldExists {
-			return false
-		}
-		return crud.CompareEqual(actualValue, filterValue)
-
-	case OpNotEqual:
-		if !fieldExists {
-			return true // Field doesn't exist, so it's not equal
-		}
-		return !crud.CompareEqual(actualValue, filterValue)
-
-	case OpGreaterThan:
-		if !fieldExists {
-			return false
-		}
-		return crud.CompareValues(actualValue, filterValue) == 1 // actualValue > filterValue
-
-	case OpGreaterThanOrEqual:
-		if !fieldExists {
-			return false
-		}
-		cmp := crud.CompareValues(actualValue, filterValue)
-		return cmp == 1 || cmp == 0 // actualValue >= filterValue
-
-	case OpLessThan:
-		if !fieldExists {
-			return false
-		}
-		return crud.CompareValues(actualValue, filterValue) == -1 // actualValue < filterValue
-
-	case OpLessThanOrEqual:
-		if !fieldExists {
-			return false
-		}
-		cmp := crud.CompareValues(actualValue, filterValue)
-		return cmp == -1 || cmp == 0 // actualValue <= filterValue
-
-	case OpContains:
-		if !fieldExists {
-			return false
-		}
-		return crud.StringContains(actualValue, filterValue)
-
-	case OpStartsWith:
-		if !fieldExists {
-			return false
-		}
-		return crud.StringStartsWith(actualValue, filterValue)
-
-	case OpEndsWith:
-		if !fieldExists {
-			return false
-		}
-		return crud.StringEndsWith(actualValue, filterValue)
-
-	case OpIn:
-		if !fieldExists {
-			return false
-		}
-		return crud.ValueInList(actualValue, filterValue)
-
-	case OpNotIn:
-		if !fieldExists {
-			return true // Field doesn't exist, so it's not in the list
-		}
-		return !crud.ValueInList(actualValue, filterValue)
-
-	case OpHas:
-		if !fieldExists {
-			return false
-		}
-		return crud.ArrayContains(actualValue, filterValue)
-
-	case OpHasAll:
-		if !fieldExists {
-			return false
-		}
-		return crud.ArrayContainsAll(actualValue, filterValue)
-
-	case OpHasAny:
-		if !fieldExists {
-			return false
-		}
-		return crud.ArrayContainsAny(actualValue, filterValue)
-
 	case OpExists:
 		exists, ok := filterValue.(bool)
-		if !ok {
-			return false
-		}
-		return fieldExists == exists
-
+		return ok && fieldExists == exists
 	case OpIsNull:
 		isNull, ok := filterValue.(bool)
 		if !ok {
@@ -466,13 +383,64 @@ func (f *FileObjectStorage) matchesFilterOperatorGeneric(actualValue any, fieldE
 			return !fieldExists || actualValue == nil
 		}
 		return fieldExists && actualValue != nil
-
 	default:
-		// Unknown operator, treat as equality for backward compatibility
+		return fieldExists && crud.CompareEqual(actualValue, filterValue)
+	}
+}
+
+func matchesGenericComparisonOp(actualValue any, fieldExists bool, operator FilterOperator, filterValue any) (bool, bool) {
+	switch operator {
+	case OpEqual:
+		return fieldExists && crud.CompareEqual(actualValue, filterValue), true
+	case OpNotEqual:
 		if !fieldExists {
-			return false
+			return true, true
 		}
-		return crud.CompareEqual(actualValue, filterValue)
+		return !crud.CompareEqual(actualValue, filterValue), true
+	case OpGreaterThan:
+		return fieldExists && crud.CompareValues(actualValue, filterValue) == 1, true
+	case OpGreaterThanOrEqual:
+		if !fieldExists {
+			return false, true
+		}
+		cmp := crud.CompareValues(actualValue, filterValue)
+		return cmp == 1 || cmp == 0, true
+	case OpLessThan:
+		return fieldExists && crud.CompareValues(actualValue, filterValue) == -1, true
+	case OpLessThanOrEqual:
+		if !fieldExists {
+			return false, true
+		}
+		cmp := crud.CompareValues(actualValue, filterValue)
+		return cmp == -1 || cmp == 0, true
+	default:
+		return false, false
+	}
+}
+
+func matchesGenericStringAndListOp(actualValue any, fieldExists bool, operator FilterOperator, filterValue any) (bool, bool) {
+	switch operator {
+	case OpContains:
+		return fieldExists && crud.StringContains(actualValue, filterValue), true
+	case OpStartsWith:
+		return fieldExists && crud.StringStartsWith(actualValue, filterValue), true
+	case OpEndsWith:
+		return fieldExists && crud.StringEndsWith(actualValue, filterValue), true
+	case OpIn:
+		return fieldExists && crud.ValueInList(actualValue, filterValue), true
+	case OpNotIn:
+		if !fieldExists {
+			return true, true
+		}
+		return !crud.ValueInList(actualValue, filterValue), true
+	case OpHas:
+		return fieldExists && crud.ArrayContains(actualValue, filterValue), true
+	case OpHasAll:
+		return fieldExists && crud.ArrayContainsAll(actualValue, filterValue), true
+	case OpHasAny:
+		return fieldExists && crud.ArrayContainsAny(actualValue, filterValue), true
+	default:
+		return false, false
 	}
 }
 

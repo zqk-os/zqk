@@ -70,9 +70,9 @@ func TestCacheCheckerTiming_RaceCondition(t *testing.T) {
 	testObjects := []map[string]any{
 		{
 			objects.FieldKeyKind:     "account",
-			objects.FieldKeyID:       "ACC-TEST-USER",
-			objects.FieldKeyTitle:    "Test User",
-			objects.FieldKeyUsername: "test-user",
+			objects.FieldKeyID:       "ACC-SCENARIO-OWNER",
+			objects.FieldKeyTitle:    "Scenario Owner",
+			objects.FieldKeyUsername: "scenario-owner",
 			objects.FieldKeyStatus:   scenarioBuilderStatusActive,
 		},
 		{
@@ -80,8 +80,8 @@ func TestCacheCheckerTiming_RaceCondition(t *testing.T) {
 			objects.FieldKeyID:         "WS-TEST-001",
 			objects.FieldKeyTitle:      "Test Workstream",
 			objects.FieldKeyStatus:     scenarioBuilderStatusActive,
-			objects.FieldKeyEntryPoint: "main",          // Required field
-			objects.FieldKeyOwnerRef:   "ACC-TEST-USER", // References account created in same batch
+			objects.FieldKeyEntryPoint: "main",               // Required field
+			objects.FieldKeyOwnerRef:   "ACC-SCENARIO-OWNER", // References account created in same batch
 		},
 	}
 
@@ -197,9 +197,9 @@ func TestCacheCheckerTiming_CorrectBehavior(t *testing.T) {
 	testObjects := []map[string]any{
 		{
 			objects.FieldKeyKind:     "account",
-			objects.FieldKeyID:       "ACC-TEST-USER",
-			objects.FieldKeyTitle:    "Test User",
-			objects.FieldKeyUsername: "test-user",
+			objects.FieldKeyID:       "ACC-SCENARIO-OWNER",
+			objects.FieldKeyTitle:    "Scenario Owner",
+			objects.FieldKeyUsername: "scenario-owner",
 			objects.FieldKeyStatus:   scenarioBuilderStatusActive,
 		},
 		{
@@ -208,7 +208,7 @@ func TestCacheCheckerTiming_CorrectBehavior(t *testing.T) {
 			objects.FieldKeyTitle:      "Test Workstream",
 			objects.FieldKeyStatus:     scenarioBuilderStatusActive,
 			objects.FieldKeyEntryPoint: "main", // Required field
-			objects.FieldKeyOwnerRef:   "ACC-TEST-USER",
+			objects.FieldKeyOwnerRef:   "ACC-SCENARIO-OWNER",
 		},
 	}
 

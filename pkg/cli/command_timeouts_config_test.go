@@ -251,3 +251,141 @@ func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
 		}
 	}
 }
+
+func writeShippedCommandTimeoutsProject(t *testing.T) string {
+	t.Helper()
+	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
+	if err != nil {
+		t.Fatalf("read shipped command_timeouts.yaml: %v", err)
+	}
+	tmpRoot := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	if err := fileutil.MkdirAll(filepath.Join(tmpRoot, paths.ConfigDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir config: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(tmpRoot, paths.ConfigDir, paths.CommandTimeoutsConfigFile), shippedRaw, paths.FilePerm644); err != nil {
+		t.Fatalf("write command_timeouts.yaml: %v", err)
+	}
+	return tmpRoot
+}
+
+func newShippedCommandTimeoutsHook(t *testing.T, projectRoot string) *TimeoutHook {
+	t.Helper()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", projectRoot)
+	hook := NewTimeoutHook()
+	hook.SetEnabled(true)
+	hook.SetMaxTimeout(30 * time.Minute)
+	return hook
+}
+
+func TestCommandTimeouts_planPruneHonorsExplicitTimeoutExemption(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	const cmd = "zqk plan prune --base origin/main"
+	rule := findMatchingRule(cmd, &cfg)
+	if rule == nil {
+		t.Fatalf("no timeout rule found for %q in config/command_timeouts.yaml", cmd)
+	}
+	if rule.Pattern != "plan prune" {
+		t.Errorf("matched pattern = %q, want %q", rule.Pattern, "plan prune")
+	}
+	to := parseRuleDuration(t, "timeout", rule.Pattern, rule.Timeout)
+	if to < 5*time.Minute {
+		t.Errorf("plan prune timeout = %v, want >= 5m", to)
+	}
+	idle := parseRuleDuration(t, "idle_shutdown_duration", rule.Pattern, rule.IdleShutdownDuration)
+	if idle < 5*time.Minute {
+		t.Errorf("plan prune idle_shutdown_duration = %v, want >= 5m", idle)
+	}
+	if !rule.ChildMaxTimeoutExemptIfExplicit {
+		t.Errorf("plan prune rule must set child_max_timeout_exempt_if_explicit=true")
+	}
+
+	// Verify TimeoutHook enforces child_max_timeout_exempt_if_explicit for both
+	// shipped config/command_timeouts.yaml and built-in fallback (consumer repos).
+	tmpWithCfg := writeShippedCommandTimeoutsProject(t)
+	hook := newShippedCommandTimeoutsHook(t, tmpWithCfg)
+	norm := hook.normalizeCommand("zqk", []string{"plan", "prune", "--base", "origin/main"})
+
+	if hook.isChildMaxTimeoutExempt(norm, false) {
+		t.Errorf("isChildMaxTimeoutExempt(%q, false) = true, want false when --timeout is not explicit", norm)
+	}
+	if !hook.isChildMaxTimeoutExempt(norm, true) {
+		t.Errorf("isChildMaxTimeoutExempt(%q, true) = false, want true when --timeout is explicit", norm)
+	}
+
+	// Built-in fallback (no config/command_timeouts.yaml present).
+	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	if hook.isChildMaxTimeoutExempt(norm, false) {
+		t.Errorf("builtin isChildMaxTimeoutExempt(%q, false) = true, want false", norm)
+	}
+	if !hook.isChildMaxTimeoutExempt(norm, true) {
+		t.Errorf("builtin isChildMaxTimeoutExempt(%q, true) = false, want true", norm)
+	}
+}
+
+func TestCommandTimeouts_objectReadCommandsHaveExplicit60sBudgets(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	cases := []struct {
+		pattern string
+		args    []string
+	}{
+		{pattern: "object get", args: []string{"object", "get", "BLI-123", "--format", "json"}},
+		{pattern: "object show", args: []string{"object", "show", "BLI-123", "--format", "json"}},
+		{pattern: "object list", args: []string{"object", "list", "backlog_item", "--limit", "50"}},
+	}
+
+	// Static floor: shipped config/command_timeouts.yaml defines explicit >=60s rules.
+	for _, tc := range cases {
+		sample := "zqk " + strings.Join(tc.args, " ")
+		rule := findMatchingRule(sample, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q in config/command_timeouts.yaml", sample)
+		}
+		if rule.Pattern != tc.pattern {
+			t.Errorf("matched pattern for %q = %q, want %q", sample, rule.Pattern, tc.pattern)
+		}
+		if to := parseRuleDuration(t, "timeout", rule.Pattern, rule.Timeout); to < 60*time.Second {
+			t.Errorf("rule %q timeout = %v, want >= 60s", rule.Pattern, to)
+		}
+		if idle := parseRuleDuration(t, "idle_shutdown_duration", rule.Pattern, rule.IdleShutdownDuration); idle < 60*time.Second {
+			t.Errorf("rule %q idle_shutdown_duration = %v, want >= 60s", rule.Pattern, idle)
+		}
+	}
+
+	// Operational proof: fast metrics baseline does not clamp object read commands to the 10s floor.
+	tmpRoot := writeShippedCommandTimeoutsProject(t)
+	hook := newShippedCommandTimeoutsHook(t, tmpRoot)
+	metricsMap := make(map[string]*CommandMetrics, len(cases))
+	for _, tc := range cases {
+		norm := hook.normalizeCommand("zqk", tc.args)
+		metricsMap[norm] = &CommandMetrics{BaselineDuration: 100 * time.Millisecond}
+	}
+	hook.SetMetricsStore(&stubTimeoutMetricsStore{metrics: metricsMap})
+
+	for _, tc := range cases {
+		norm := hook.normalizeCommand("zqk", tc.args)
+		res := hook.resolveTimeoutForCommand(norm, tc.args)
+		if res.source != timeoutSourceConfigRule {
+			t.Errorf("resolveTimeoutForCommand(%q).source = %v, want %v", norm, res.source, timeoutSourceConfigRule)
+		}
+		if res.rulePattern != tc.pattern {
+			t.Errorf("resolveTimeoutForCommand(%q).rulePattern = %q, want %q", norm, res.rulePattern, tc.pattern)
+		}
+		if res.duration < 60*time.Second {
+			t.Errorf("resolveTimeoutForCommand(%q).duration = %v, want >= 60s", norm, res.duration)
+		}
+		if idle := hook.getIdleShutdownDuration(norm, 10*time.Second); idle < 60*time.Second {
+			t.Errorf("getIdleShutdownDuration(%q) = %v, want >= 60s", norm, idle)
+		}
+	}
+
+	// Negative boundary: unrelated object subcommand does not match read timeout rules.
+	if rule := findMatchingRule("zqk object nonexistent-subcmd", &cfg); rule != nil {
+		t.Errorf("unexpected rule %q matched unrelated command", rule.Pattern)
+	}
+}

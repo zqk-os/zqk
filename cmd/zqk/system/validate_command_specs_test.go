@@ -28,6 +28,28 @@ func setupMockSpecsHierarchy(t *testing.T) (string, string) {
 	if err := fileutil.WriteFile(alphaSpec, []byte(specContent), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
+
+	// Executing the mock root installs Cobra's default completion command and
+	// its shell subcommands. The mock hierarchy also contains the validation
+	// command itself. Each of those commands needs a specification so an empty
+	// baseline can require full parity.
+	completionDir := filepath.Join(specsDir, "completion")
+	if err := fileutil.MkdirAll(completionDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	mockSpecs := map[string]string{
+		filepath.Join(specsDir, "validate_command_specs_command.yaml"): "name: validate-command-specs\nshort: Validate command specs\n",
+		filepath.Join(specsDir, "completion_command.yaml"):             "name: completion\nshort: Generate shell completion script\n",
+		filepath.Join(completionDir, "bash_command.yaml"):              "name: bash\nshort: Generate bash completion script\n",
+		filepath.Join(completionDir, "fish_command.yaml"):              "name: fish\nshort: Generate fish completion script\n",
+		filepath.Join(completionDir, "powershell_command.yaml"):        "name: powershell\nshort: Generate powershell completion script\n",
+		filepath.Join(completionDir, "zsh_command.yaml"):               "name: zsh\nshort: Generate zsh completion script\n",
+	}
+	for specPath, content := range mockSpecs {
+		if err := fileutil.WriteFile(specPath, []byte(content), paths.FilePerm644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dir, specsDir
 }
 
@@ -38,7 +60,7 @@ func resolveBinaryForTest(t *testing.T) (string, string) {
 		t.Skip("not running inside a valid project root")
 	}
 	binPath := filepath.Join(root, "bin", "zqk")
-	if _, err := fileutil.Stat(binPath); err != nil {
+	if !fileutil.Exists(binPath) {
 		t.Skip("bin/zqk not found, skipping binary execution test")
 	}
 	return root, binPath
@@ -83,13 +105,17 @@ func TestRunValidateCommandSpecs_MockHierarchy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, validateCmd := setupRootWithAlphaAndValidateCmd()
-	validateCmd.SetArgs([]string{
+	root, _ := setupRootWithAlphaAndValidateCmd()
+	// Execute through the root with the subcommand named explicitly. Arguments
+	// set only on the child leave the root reading os.Args, which contains the
+	// test runner flags.
+	root.SetArgs([]string{
+		"validate-command-specs",
 		"--specs-dir", specsDir,
 		"--baseline", baselineFile,
 	})
 
-	if err := validateCmd.Execute(); err != nil {
+	if err := root.Execute(); err != nil {
 		t.Fatalf("validateCmd failed on mock hierarchy: %v", err)
 	}
 }
@@ -201,15 +227,19 @@ func TestRunValidateCommandSpecs_CoverageElevation(t *testing.T) {
 	baselineFile := filepath.Join(dir, "baseline.json")
 
 	// 1. Test --write-baseline
-	_, validateCmd := setupRootWithAlphaAndValidateCmd()
-	validateCmd.SetArgs([]string{
+	writeRoot, _ := setupRootWithAlphaAndValidateCmd()
+	// Execute through the root with the subcommand named explicitly. Arguments
+	// set only on the child leave the root reading os.Args, which contains the
+	// test runner flags.
+	writeRoot.SetArgs([]string{
+		"validate-command-specs",
 		"--specs-dir", specsDir,
 		"--baseline", baselineFile,
 		"--write-baseline",
 		"-v",
 		"-f", "json",
 	})
-	if err := validateCmd.Execute(); err != nil {
+	if err := writeRoot.Execute(); err != nil {
 		t.Fatalf("write-baseline execution failed: %v", err)
 	}
 

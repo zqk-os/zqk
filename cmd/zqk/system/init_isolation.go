@@ -22,6 +22,16 @@ func writeRootIsolationFiles(projectRoot string, force bool, logger logging.Logg
 		absRoot = projectRoot
 	}
 
+	if err := writeRootConfigIsolationFiles(projectRoot, absRoot, force, logger); err != nil {
+		return err
+	}
+	writeAgentRuntimeIsolationFiles(projectRoot, force, logger)
+	writeRemoteHoldIsolationFile(projectRoot, force, logger)
+
+	return nil
+}
+
+func writeRootConfigIsolationFiles(projectRoot, absRoot string, force bool, logger logging.Logger) error {
 	// 1. config/zqk.yaml
 	cfgDir := filepath.Join(projectRoot, paths.ConfigDir)
 	if err := fileutil.EnsureDir(cfgDir); err != nil {
@@ -65,8 +75,13 @@ paths:
 	}
 
 	// 2b. config/command_timeouts.yaml
-	_ = EnsureCommandTimeoutsConfig(projectRoot, force, logger)
+	if err := EnsureCommandTimeoutsConfig(projectRoot, force, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to ensure config/command_timeouts.yaml").WithError(err).Log()
+	}
+	return nil
+}
 
+func writeAgentRuntimeIsolationFiles(projectRoot string, force bool, logger logging.Logger) {
 	// 3. .zqk/agent-runtime/agent_chat_channel.json
 	chatChannelPath := datacell.AgentChatChannelConfigPath(projectRoot)
 	if _, err := fileutil.Stat(chatChannelPath); fileutil.IsNotExist(err) || force {
@@ -116,7 +131,9 @@ ZQK_AGENT_GIT_EMAIL=zqk-community-agent@users.noreply.github.com
 			}
 		}
 	}
+}
 
+func writeRemoteHoldIsolationFile(projectRoot string, force bool, logger logging.Logger) {
 	// 6. .zqk/state/remote_hold.json
 	remoteHoldPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "remote_hold.json")
 	if _, err := fileutil.Stat(remoteHoldPath); fileutil.IsNotExist(err) || force {
@@ -133,6 +150,4 @@ ZQK_AGENT_GIT_EMAIL=zqk-community-agent@users.noreply.github.com
 			}
 		}
 	}
-
-	return nil
 }

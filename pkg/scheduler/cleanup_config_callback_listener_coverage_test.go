@@ -53,7 +53,7 @@ func TestExtended_CleanupConfig_DeepCoverage(t *testing.T) {
 
 	// 2. runDeleteFiles
 	delFile := filepath.Join(tmpDir, "to_delete.txt")
-	_ = os.WriteFile(delFile, []byte("delete me"), 0644)
+	_ = fileutil.WriteFile(delFile, []byte("delete me"), 0644)
 	err = handler.runDeleteFiles(tmpDir, map[string]any{
 		"path": "to_delete.txt",
 	})
@@ -63,7 +63,7 @@ func TestExtended_CleanupConfig_DeepCoverage(t *testing.T) {
 
 	// 3. runTruncateFiles
 	truncFile := filepath.Join(tmpDir, "to_truncate.txt")
-	_ = os.WriteFile(truncFile, []byte("line1\nline2\nline3\nline4\n"), 0644)
+	_ = fileutil.WriteFile(truncFile, []byte("line1\nline2\nline3\nline4\n"), 0644)
 	err = handler.runTruncateFiles(tmpDir, map[string]any{
 		"path":            "to_truncate.txt",
 		"keep_last_lines": 2,
@@ -76,7 +76,7 @@ func TestExtended_CleanupConfig_DeepCoverage(t *testing.T) {
 	locksDir := filepath.Join(tmpDir, "locks")
 	_ = fileutil.MkdirAll(locksDir, 0755)
 	oldLock := filepath.Join(locksDir, "stale.lock")
-	_ = os.WriteFile(oldLock, []byte("pid"), 0644)
+	_ = fileutil.WriteFile(oldLock, []byte("pid"), 0644)
 	oldTime := time.Now().Add(-2 * time.Hour)
 	_ = os.Chtimes(oldLock, oldTime, oldTime)
 	err = handler.runReapStaleLocks(tmpDir, map[string]any{
@@ -91,7 +91,7 @@ func TestExtended_CleanupConfig_DeepCoverage(t *testing.T) {
 	tempDir := filepath.Join(tmpDir, "temp")
 	_ = fileutil.MkdirAll(tempDir, 0755)
 	oldTemp := filepath.Join(tempDir, "temp.tmp")
-	_ = os.WriteFile(oldTemp, []byte("temp"), 0644)
+	_ = fileutil.WriteFile(oldTemp, []byte("temp"), 0644)
 	_ = os.Chtimes(oldTemp, oldTime, oldTime)
 	err = handler.runReapTempFiles(tmpDir, map[string]any{
 		"dir":       "temp",
@@ -105,7 +105,7 @@ func TestExtended_CleanupConfig_DeepCoverage(t *testing.T) {
 	logsDir := filepath.Join(tmpDir, "logs")
 	_ = fileutil.MkdirAll(logsDir, 0755)
 	logFile := filepath.Join(logsDir, "test.log")
-	_ = os.WriteFile(logFile, []byte("log data"), 0644)
+	_ = fileutil.WriteFile(logFile, []byte("log data"), 0644)
 	_ = os.Chtimes(logFile, oldTime, oldTime)
 	err = handler.runEnforceLogRetention(tmpDir, map[string]any{
 		"dir":     "logs",

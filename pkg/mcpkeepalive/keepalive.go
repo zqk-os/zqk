@@ -72,7 +72,7 @@ func (k *KeepAlive) Write() error {
 
 // Read returns the last heartbeat timestamp.
 func (k *KeepAlive) Read() (time.Time, error) {
-	b, err := fileutil.ReadFile(k.path) //nolint:gosec
+	b, err := fileutil.ReadFile(k.path)
 	if err != nil {
 		return time.Time{}, err
 	}

@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ type ServerLifecycleBuilder struct {
 	handler     Handler
 	baseCtx     context.Context
 	mcpCtx      *pkgctx.MCPServerContext
+	tlsState    *tls.ConnectionState
 	initialized bool
 }
 
@@ -58,6 +60,12 @@ func NewServerLifecycleBuilder(server *Server) *ServerLifecycleBuilder {
 func (b *ServerLifecycleBuilder) WithReaderAndWriter(r io.Reader, w io.Writer) *ServerLifecycleBuilder {
 	b.reader = bufio.NewReader(r)
 	b.writer = bufio.NewWriter(w)
+	return b
+}
+
+// WithTLSConnectionState binds the verified TLS connection state for this connection lifecycle.
+func (b *ServerLifecycleBuilder) WithTLSConnectionState(state *tls.ConnectionState) *ServerLifecycleBuilder {
+	b.tlsState = state
 	return b
 }
 
@@ -173,9 +181,7 @@ func (b *ServerLifecycleBuilder) InitializeTraceLogging() *ServerLifecycleBuilde
 
 	if b.trace {
 		b.traceWriter, b.traceCloser = openTraceWriter(b.config, b.server.GetProjectRoot())
-		if b.traceCloser != nil {
-			// Closer will be handled by Cleanup
-		}
+		// Closer will be handled by Cleanup
 		// Thread-safe update of trace writer
 		if err := concurrency.RunInLockWithLogger(
 			&b.server.traceWriterMu, LockNameMcpServerLifecycleSetTraceWriter, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -390,4 +396,9 @@ func (b *ServerLifecycleBuilder) GetTraceWriter() io.Writer {
 // GetConfig returns the loaded config
 func (b *ServerLifecycleBuilder) GetConfig() *ServerConfig {
 	return b.config
+}
+
+// GetTLSConnectionState returns the verified TLS connection state for this connection, or nil for non-TLS transports.
+func (b *ServerLifecycleBuilder) GetTLSConnectionState() *tls.ConnectionState {
+	return b.tlsState
 }

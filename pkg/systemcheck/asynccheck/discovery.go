@@ -367,6 +367,7 @@ func scanFromFilesystemWalk(ctx context.Context, dir, kind string, logger loggin
 			}
 
 			if err != nil || info.IsDir() || appledouble.SkipPathInTreeWalk(path) {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 

@@ -18,12 +18,14 @@ import (
 func TestWebChat_GetServesEmbeddedHTMLWithSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root, SkipMCPProbe: true})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root, SkipMCPProbe: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req := newLoopbackRequest(http.MethodGet, pathWebChat, nil)
+
+	req.Header.Set("Authorization", "Bearer "+srv.cfg.Token)
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
 
@@ -81,14 +83,15 @@ func TestWebChat_ZeroExternalAssetsAndNoInnerHTML(t *testing.T) {
 func TestWebChat_RejectsNonGETMethods(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root, SkipMCPProbe: true})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root, SkipMCPProbe: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 
 	methods := []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch}
 	for _, method := range methods {
-		req := httptest.NewRequest(method, pathWebChat, nil)
+		req := newLoopbackRequest(method, pathWebChat, nil)
+		req.Header.Set("Authorization", "Bearer "+srv.cfg.Token)
 		if method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -109,7 +112,7 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 	}
 
 	// Missing Bearer token -> 401
-	req := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req := newLoopbackRequest(http.MethodGet, pathWebChat, nil)
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
@@ -117,7 +120,7 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 	}
 
 	// Wrong Bearer token -> 401
-	req = httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req = newLoopbackRequest(http.MethodGet, pathWebChat, nil)
 	req.Header.Set("Authorization", "Bearer wrong-token")
 	rr = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
@@ -126,7 +129,7 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 	}
 
 	// Valid Bearer token -> 200 HTML with CSP
-	req = httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req = newLoopbackRequest(http.MethodGet, pathWebChat, nil)
 	req.Header.Set("Authorization", "Bearer chat-secret")
 	rr = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
@@ -138,7 +141,7 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 	}
 
 	// Cross-origin request rejected -> 403
-	req = httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req = newLoopbackRequest(http.MethodGet, pathWebChat, nil)
 	req.Header.Set("Authorization", "Bearer chat-secret")
 	req.Header.Set("Origin", "https://evil.example")
 	rr = httptest.NewRecorder()
@@ -151,12 +154,14 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 func TestWebChat_OpsConsoleControlsAndBridgeHooks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	srv, err := New(Config{ProjectRoot: root, SkipMCPProbe: true})
+	srv, err := New(Config{Token: "test-token", ProjectRoot: root, SkipMCPProbe: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	req := newLoopbackRequest(http.MethodGet, pathWebChat, nil)
+
+	req.Header.Set("Authorization", "Bearer "+srv.cfg.Token)
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
@@ -268,7 +273,7 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 		{http.MethodGet, pathBridgeDLQ + "?limit=20"},
 		{http.MethodPost, pathFeedSteer},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req := newLoopbackRequest(tc.method, tc.path, nil)
 		if tc.method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -280,7 +285,7 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 	}
 
 	// 2. Authenticated GET /chat serves ops console UI with strict CSP.
-	chatReq := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	chatReq := newLoopbackRequest(http.MethodGet, pathWebChat, nil)
 	chatReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	chatRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(chatRec, chatReq)
@@ -292,7 +297,7 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 	}
 
 	// 3. Authenticated GET /v1/bridge/status reflects armed security, channels, and DLQ depth with zero secret leakage.
-	statusReq := httptest.NewRequest(http.MethodGet, pathBridgeStatus, nil)
+	statusReq := newLoopbackRequest(http.MethodGet, pathBridgeStatus, nil)
 	statusReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	statusRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(statusRec, statusReq)
@@ -313,7 +318,7 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 	}
 
 	// 4. Authenticated GET /v1/bridge/dlq?limit=20 returns strictly redacted DLQ entry.
-	dlqReq := httptest.NewRequest(http.MethodGet, pathBridgeDLQ+"?limit=20", nil)
+	dlqReq := newLoopbackRequest(http.MethodGet, pathBridgeDLQ+"?limit=20", nil)
 	dlqReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	dlqRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(dlqRec, dlqReq)
@@ -333,7 +338,7 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 
 	// 5. Authenticated POST /v1/feed/steer dispatches quick-launch prompt template cleanly.
 	steerPayload := `{"message":"zqk go — initialize session and inspect workflow whats-next","agent_id":"webchat-ui","to_agent_id":"cursor-tpm","await_peer_ack":true}`
-	steerReq := httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(steerPayload))
+	steerReq := newLoopbackRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(steerPayload))
 	steerReq.Header.Set("Authorization", "Bearer "+bearerToken)
 	steerReq.Header.Set("Content-Type", "application/json")
 	steerRec := httptest.NewRecorder()

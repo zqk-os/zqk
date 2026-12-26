@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -53,6 +54,7 @@ func scanLifecycleDirectory(lifecyclesDir string, builtInOnly, internalOnly, all
 	var lifecycleObjects []map[string]any
 	walkErr := filepath.Walk(lifecyclesDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info.IsDir() || appledouble.SkipPathInTreeWalk(path) {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if !strings.HasSuffix(info.Name(), ".yaml") && !strings.HasSuffix(info.Name(), ".yml") {
@@ -61,6 +63,7 @@ func scanLifecycleDirectory(lifecyclesDir string, builtInOnly, internalOnly, all
 
 		lifecycleDef, loadErr := loadYAMLDoc(path)
 		if loadErr != nil {
+			logging.LogSwallowedError(loadErr)
 			return nil
 		}
 

@@ -35,5 +35,7 @@ func AppendRollupStatusCoreEvent(projectRoot, convergenceSessionID string, rollu
 	path := RollupStatusCoreEventsFilePath(projectRoot)
 	rollupStatusCoreEventsMu.Lock()
 	defer rollupStatusCoreEventsMu.Unlock()
-	_ = fileutil.AppendJSONLine(path, entry)
+	if err := fileutil.AppendJSONLine(path, entry); err != nil {
+		wave5LogBestEffortErr("Failed to append rollup_status_core event", err)
+	}
 }

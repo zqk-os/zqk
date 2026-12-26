@@ -45,9 +45,13 @@ func updateQueueEmptyTracking(vpc *ValidationProgressContext, queueEmpty bool, q
 	if queueEmpty && vpc.QueueEmptySince == nil {
 		now := time.Now()
 		vpc.QueueEmptySince = &now
+		vpc.Mu.RLock()
+		completed := vpc.Completed
+		failed := vpc.Failed
+		vpc.Mu.RUnlock()
 		logging.Fluent(vpc.Logger).Debug("Queue became empty, starting fallback timeout").
-			Completed(vpc.Completed).
-			FailedOps(vpc.Failed).
+			Completed(completed).
+			FailedOps(failed).
 			TotalTasks(vpc.TotalTasks).
 			Log()
 	} else if !queueEmpty && queueSize > queueEmptyResetThreshold {

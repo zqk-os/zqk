@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"io"
 	"net"
 	"sync"
@@ -47,7 +48,7 @@ func (p *ProxyForwarder) GetProxyForwarderStats() (forwarded, reconnects, errors
 // NewProxyForwarder creates a new ProxyForwarder.
 func NewProxyForwarder(clientIn io.Reader, clientOut io.Writer, dialer BackendDialer, logger *logging.EventLogger) *ProxyForwarder {
 	if logger == nil {
-		logger = logging.GetLogger()
+		logger = logging.NewEventLogger(pkgctx.NewSystemContext())
 	}
 	return &ProxyForwarder{
 		clientIn:       bufio.NewReader(clientIn),
@@ -133,7 +134,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 		for backendActive {
 			select {
 			case <-ctx.Done():
-				_ = conn.Close()
+				logging.LogSwallowedError(conn.Close())
 				return ctx.Err()
 			case <-backendDone:
 				backendActive = false
@@ -141,7 +142,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 			case msg, ok := <-clientMsgs:
 				if !ok {
 					// Client closed
-					_ = conn.Close()
+					logging.LogSwallowedError(conn.Close())
 					return nil
 				}
 				err := transport.WriteMessage(backendWriter, msg.data, msg.format)
@@ -155,7 +156,7 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 			}
 		}
 
-		_ = conn.Close()
+		logging.LogSwallowedError(conn.Close())
 		p.mu.Lock()
 		p.backendConn = nil
 		p.mu.Unlock()

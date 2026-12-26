@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
-
-	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Standard error codes conforming to SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.
@@ -32,432 +29,14 @@ const (
 	keywordCoalesce = "COALESCE"
 )
 
-// TokenType represents lexical token types for ZPARQL.
-type TokenType int
-
-const (
-	TokenEOF TokenType = iota
-	TokenIdent
-	TokenString
-	TokenNumber
-	TokenBool
-	TokenNull
-	TokenLParen    // (
-	TokenRParen    // )
-	TokenLBracket  // [
-	TokenRBracket  // ]
-	TokenLBrace    // {
-	TokenRBrace    // }
-	TokenColon     // :
-	TokenComma     // ,
-	TokenDot       // .
-	TokenSemicolon // ;
-	TokenMinus     // -
-	TokenArrowR    // ->
-	TokenArrowL    // <-
-	TokenStar      // *
-	TokenDotDot    // ..
-	TokenEq        // = or ==
-	TokenNotEq     // !=
-	TokenLt        // <
-	TokenLte       // <=
-	TokenGt        // >
-	TokenGte       // >=
-	TokenRegex     // =~
-
-	// Keywords
-	TokenMatch
-	TokenOptional
-	TokenWhere
-	TokenReturn
-	TokenWith
-	TokenDistinct
-	TokenOrderBy
-	TokenAsc
-	TokenDesc
-	TokenLimit
-	TokenOffset
-	TokenSkip
-	TokenUnion
-	TokenUnwind
-	TokenAnd
-	TokenOr
-	TokenXor
-	TokenNot
-	TokenContains
-	TokenIn
-	TokenExists
-	TokenCount
-	TokenCollect
-	TokenMin
-	TokenMax
-	TokenAs
-	TokenCase
-	TokenWhen
-	TokenThen
-	TokenElse
-	TokenEnd
-	TokenCoalesce
-)
-
-// Token represents a lexical token with source position.
-type Token struct {
-	Type   TokenType
-	Value  string
-	Line   int
-	Column int
-}
-
-// Lexer tokenizes ZPARQL input text.
-type Lexer struct {
-	input []rune
-	pos   int
-	line  int
-	col   int
-}
-
-// NewLexer creates a new ZPARQL lexer.
-func NewLexer(input string) *Lexer {
-	return &Lexer{
-		input: []rune(input),
-		pos:   0,
-		line:  1,
-		col:   1,
-	}
-}
-
-func (l *Lexer) current() rune {
-	if l.pos >= len(l.input) {
-		return 0
-	}
-	return l.input[l.pos]
-}
-
-func (l *Lexer) peek(n int) rune {
-	if l.pos+n >= len(l.input) {
-		return 0
-	}
-	return l.input[l.pos+n]
-}
-
-func (l *Lexer) advance() rune {
-	ch := l.current()
-	l.pos++
-	if ch == '\n' {
-		l.line++
-		l.col = 1
-	} else {
-		l.col++
-	}
-	return ch
-}
-
-func (l *Lexer) lineCol() (int, int) {
-	return l.line, l.col
-}
-
-func (l *Lexer) skipWhitespaceAndComments() {
-	for l.pos < len(l.input) {
-		ch := l.current()
-		if unicode.IsSpace(ch) {
-			l.advance()
-			continue
-		}
-		// Single-line comment // or --
-		if (ch == '/' && l.peek(1) == '/') || (ch == '-' && l.peek(1) == '-') {
-			for l.pos < len(l.input) && l.current() != '\n' {
-				l.advance()
-			}
-			continue
-		}
-		// Multi-line comment /* */
-		if ch == '/' && l.peek(1) == '*' {
-			l.advance()
-			l.advance()
-			for l.pos < len(l.input) {
-				if l.current() == '*' && l.peek(1) == '/' {
-					l.advance()
-					l.advance()
-					break
-				}
-				l.advance()
-			}
-			continue
-		}
-		break
-	}
-}
-
-// NextToken scans the next token.
-func (l *Lexer) NextToken() (Token, error) {
-	l.skipWhitespaceAndComments()
-
-	if l.pos >= len(l.input) {
-		return Token{Type: TokenEOF, Line: l.line, Column: l.col}, nil
-	}
-
-	startLine, startCol := l.lineCol()
-	ch := l.current()
-
-	// Handle arrows and punctuation
-	if ch == '<' {
-		if l.peek(1) == '-' {
-			l.advance()
-			l.advance()
-			return Token{Type: TokenArrowL, Value: "<-", Line: startLine, Column: startCol}, nil
-		}
-		if l.peek(1) == '=' {
-			l.advance()
-			l.advance()
-			return Token{Type: TokenLte, Value: "<=", Line: startLine, Column: startCol}, nil
-		}
-		l.advance()
-		return Token{Type: TokenLt, Value: "<", Line: startLine, Column: startCol}, nil
-	}
-
-	if ch == '-' {
-		if l.peek(1) == '>' {
-			l.advance()
-			l.advance()
-			return Token{Type: TokenArrowR, Value: "->", Line: startLine, Column: startCol}, nil
-		}
-		// Check if it's a negative number
-		if unicode.IsDigit(l.peek(1)) {
-			return l.scanNumber()
-		}
-		l.advance()
-		return Token{Type: TokenMinus, Value: "-", Line: startLine, Column: startCol}, nil
-	}
-
-	if ch == '.' {
-		if l.peek(1) == '.' {
-			l.advance()
-			l.advance()
-			return Token{Type: TokenDotDot, Value: "..", Line: startLine, Column: startCol}, nil
-		}
-		l.advance()
-		return Token{Type: TokenDot, Value: ".", Line: startLine, Column: startCol}, nil
-	}
-
-	if ch == '!' && l.peek(1) == '=' {
-		l.advance()
-		l.advance()
-		return Token{Type: TokenNotEq, Value: "!=", Line: startLine, Column: startCol}, nil
-	}
-
-	if ch == '=' {
-		l.advance()
-		if l.current() == '~' {
-			l.advance()
-			return Token{Type: TokenRegex, Value: "=~", Line: startLine, Column: startCol}, nil
-		}
-		if l.current() == '=' {
-			l.advance()
-		}
-		return Token{Type: TokenEq, Value: "=", Line: startLine, Column: startCol}, nil
-	}
-
-	if ch == '>' {
-		if l.peek(1) == '=' {
-			l.advance()
-			l.advance()
-			return Token{Type: TokenGte, Value: ">=", Line: startLine, Column: startCol}, nil
-		}
-		l.advance()
-		return Token{Type: TokenGt, Value: ">", Line: startLine, Column: startCol}, nil
-	}
-
-	// Single-character delimiters
-	switch ch {
-	case '(':
-		l.advance()
-		return Token{Type: TokenLParen, Value: "(", Line: startLine, Column: startCol}, nil
-	case ')':
-		l.advance()
-		return Token{Type: TokenRParen, Value: ")", Line: startLine, Column: startCol}, nil
-	case '[':
-		l.advance()
-		return Token{Type: TokenLBracket, Value: "[", Line: startLine, Column: startCol}, nil
-	case ']':
-		l.advance()
-		return Token{Type: TokenRBracket, Value: "]", Line: startLine, Column: startCol}, nil
-	case '{':
-		l.advance()
-		return Token{Type: TokenLBrace, Value: "{", Line: startLine, Column: startCol}, nil
-	case '}':
-		l.advance()
-		return Token{Type: TokenRBrace, Value: "}", Line: startLine, Column: startCol}, nil
-	case ':':
-		l.advance()
-		return Token{Type: TokenColon, Value: ":", Line: startLine, Column: startCol}, nil
-	case ',':
-		l.advance()
-		return Token{Type: TokenComma, Value: ",", Line: startLine, Column: startCol}, nil
-	case ';':
-		l.advance()
-		return Token{Type: TokenSemicolon, Value: ";", Line: startLine, Column: startCol}, nil
-	case '*':
-		l.advance()
-		return Token{Type: TokenStar, Value: "*", Line: startLine, Column: startCol}, nil
-	case '"', '\'':
-		return l.scanString(ch)
-	}
-
-	if unicode.IsDigit(ch) {
-		return l.scanNumber()
-	}
-
-	if unicode.IsLetter(ch) || ch == '_' || ch == '$' {
-		return l.scanIdent()
-	}
-
-	l.advance()
-	return Token{}, fmt.Errorf("%s: unexpected character %q at line %d, column %d", ErrCodeZPARQLSyntaxError, ch, startLine, startCol)
-}
-
-func (l *Lexer) scanString(quote rune) (Token, error) {
-	startLine, startCol := l.lineCol()
-	l.advance() // skip open quote
-
-	var sb strings.Builder
-	for l.pos < len(l.input) {
-		ch := l.current()
-		if ch == quote {
-			l.advance() // skip close quote
-			return Token{Type: TokenString, Value: sb.String(), Line: startLine, Column: startCol}, nil
-		}
-		if ch == '\\' {
-			l.advance()
-			if l.pos >= len(l.input) {
-				break
-			}
-			escaped := l.advance()
-			sb.WriteRune(strutil.DecodeEscapeRune(escaped))
-			continue
-		}
-		sb.WriteRune(ch)
-		l.advance()
-	}
-
-	return Token{}, fmt.Errorf("%s: unclosed string literal starting at line %d, column %d", ErrCodeZPARQLSyntaxError, startLine, startCol)
-}
-
-func (l *Lexer) scanNumber() (Token, error) {
-	startLine, startCol := l.lineCol()
-	var sb strings.Builder
-
-	if l.current() == '-' {
-		sb.WriteRune(l.advance())
-	}
-
-	for l.pos < len(l.input) && (unicode.IsDigit(l.current()) || l.current() == '.') {
-		if l.current() == '.' && l.peek(1) == '.' {
-			// Don't consume if range quantifier ..
-			break
-		}
-		sb.WriteRune(l.advance())
-	}
-
-	return Token{Type: TokenNumber, Value: sb.String(), Line: startLine, Column: startCol}, nil
-}
-
-func (l *Lexer) scanIdent() (Token, error) {
-	startLine, startCol := l.lineCol()
-	var sb strings.Builder
-
-	for l.pos < len(l.input) {
-		ch := l.current()
-		if unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '-' || ch == '$' {
-			sb.WriteRune(l.advance())
-		} else {
-			break
-		}
-	}
-
-	val := sb.String()
-	upper := strings.ToUpper(val)
-
-	tokenType := TokenIdent
-	switch upper {
-	case "MATCH":
-		tokenType = TokenMatch
-	case "OPTIONAL":
-		tokenType = TokenOptional
-	case "WHERE":
-		tokenType = TokenWhere
-	case "RETURN":
-		tokenType = TokenReturn
-	case keywordWith:
-		tokenType = TokenWith
-	case "DISTINCT":
-		tokenType = TokenDistinct
-	case "ORDER":
-		// check if next token is BY
-		tokenType = TokenOrderBy
-	case "ASC":
-		tokenType = TokenAsc
-	case "DESC":
-		tokenType = TokenDesc
-	case "LIMIT":
-		tokenType = TokenLimit
-	case "OFFSET":
-		tokenType = TokenOffset
-	case "SKIP":
-		tokenType = TokenSkip
-	case "UNION":
-		tokenType = TokenUnion
-	case "UNWIND":
-		tokenType = TokenUnwind
-	case "AND":
-		tokenType = TokenAnd
-	case "OR":
-		tokenType = TokenOr
-	case "XOR":
-		tokenType = TokenXor
-	case "NOT":
-		tokenType = TokenNot
-	case "CONTAINS":
-		tokenType = TokenContains
-	case "IN":
-		tokenType = TokenIn
-	case "EXISTS":
-		tokenType = TokenExists
-	case "COUNT":
-		tokenType = TokenCount
-	case "COLLECT":
-		tokenType = TokenCollect
-	case "MIN":
-		tokenType = TokenMin
-	case "MAX":
-		tokenType = TokenMax
-	case "AS":
-		tokenType = TokenAs
-	case keywordCase:
-		tokenType = TokenCase
-	case keywordWhen:
-		tokenType = TokenWhen
-	case keywordThen:
-		tokenType = TokenThen
-	case keywordElse:
-		tokenType = TokenElse
-	case keywordEnd:
-		tokenType = TokenEnd
-	case keywordCoalesce:
-		tokenType = TokenCoalesce
-	case "TRUE", "FALSE":
-		tokenType = TokenBool
-	case "NULL":
-		tokenType = TokenNull
-	}
-
-	return Token{Type: tokenType, Value: val, Line: startLine, Column: startCol}, nil
-}
-
 // Parser parses ZPARQL query string into QueryAST.
 type Parser struct {
 	tokens    []Token
 	pos       int
 	boundVars map[string]bool
+	// whereRefs allows a WHERE comparison to use a bound variable or property
+	// on the right-hand side. Comparisons inside projections keep literal operands.
+	whereRefs bool
 }
 
 // NewParser creates a new Parser.
@@ -526,6 +105,14 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	}
 	if err := p.parseOptionalUnion(ast); err != nil {
 		return nil, err
+	}
+	if err := validateWhereReferences(ast); err != nil {
+		return nil, err
+	}
+	for _, arm := range ast.Union {
+		if err := validateWhereReferences(arm); err != nil {
+			return nil, err
+		}
 	}
 
 	// Optional trailing semicolon
@@ -772,7 +359,9 @@ func (p *Parser) parseOptionalWhere(ast *QueryAST) error {
 		return nil
 	}
 	p.advance()
+	p.whereRefs = true
 	whereExpr, err := p.parseBooleanExpr()
+	p.whereRefs = false
 	if err != nil {
 		return err
 	}
@@ -1095,13 +684,14 @@ func (p *Parser) parseEdgePattern() (EdgePattern, error) {
 			return edge, err
 		}
 
-		if p.current().Type == TokenArrowR {
+		switch p.current().Type {
+		case TokenArrowR:
 			p.advance() // consume ->
 			edge.Direction = DirectionOutgoing
-		} else if p.current().Type == TokenMinus {
+		case TokenMinus:
 			p.advance() // consume -
 			edge.Direction = DirectionUndirected
-		} else {
+		default:
 			return edge, fmt.Errorf("%s: line %d, column %d: expected '->' or '-' after ']', got %q",
 				ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 		}
@@ -1136,16 +726,22 @@ func (p *Parser) parseEdgeSpec(edge *EdgePattern) error {
 		maxD := 16
 
 		if p.current().Type == TokenNumber {
-			minD, _ = strconv.Atoi(p.current().Value)
+			parsedMin, err := p.parseEdgeDepthNumber("min")
+			if err != nil {
+				return err
+			}
+			minD = parsedMin
 			maxD = minD
-			p.advance()
 		}
 
 		if p.current().Type == TokenDotDot {
 			p.advance() // consume ..
 			if p.current().Type == TokenNumber {
-				maxD, _ = strconv.Atoi(p.current().Value)
-				p.advance()
+				parsedMax, err := p.parseEdgeDepthNumber("max")
+				if err != nil {
+					return err
+				}
+				maxD = parsedMax
 			} else {
 				maxD = 16
 			}
@@ -1161,6 +757,17 @@ func (p *Parser) parseEdgeSpec(edge *EdgePattern) error {
 	}
 
 	return nil
+}
+
+func (p *Parser) parseEdgeDepthNumber(bound string) (int, error) {
+	tok := p.current()
+	depth, err := strconv.Atoi(tok.Value)
+	if err != nil {
+		return 0, fmt.Errorf("%s: line %d, column %d: invalid %s depth %q: %w",
+			ErrCodeZPARQLInvalidDepthRange, tok.Line, tok.Column, bound, tok.Value, err)
+	}
+	p.advance()
+	return depth, nil
 }
 
 func (p *Parser) parseBooleanExpr() (Expr, error) {
@@ -1242,6 +849,18 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		return nil, err
 	}
 
+	return p.parseComparisonRightHand(prop, op, opTok)
+}
+
+func (p *Parser) parseComparisonRightHand(prop PropertyRef, op ComparisonOp, opTok Token) (Expr, error) {
+	if p.whereRefs && op != OpIn && p.current().Type == TokenIdent {
+		ref, err := p.parseRightHandReference()
+		if err != nil {
+			return nil, err
+		}
+		return ComparisonExpr{Property: prop, Op: op, RightRef: &ref}, nil
+	}
+
 	val, err := p.parseLiteralValue()
 	if err != nil {
 		return nil, err
@@ -1252,12 +871,23 @@ func (p *Parser) parsePredicate() (Expr, error) {
 				ErrCodeZPARQLSyntaxError, opTok.Line, opTok.Column, op, val)
 		}
 	}
+	return ComparisonExpr{Property: prop, Op: op, Value: val}, nil
+}
 
-	return ComparisonExpr{
-		Property: prop,
-		Op:       op,
-		Value:    val,
-	}, nil
+func (p *Parser) parseRightHandReference() (PropertyRef, error) {
+	varTok := p.current()
+	p.advance()
+	ref := PropertyRef{Variable: varTok.Value}
+	if p.current().Type != TokenDot {
+		return ref, nil
+	}
+	p.advance()
+	fieldTok, err := p.expect(TokenIdent, "field name after '.'")
+	if err != nil {
+		return PropertyRef{}, err
+	}
+	ref.Field = fieldTok.Value
+	return ref, nil
 }
 
 func (p *Parser) isNullPredicateStart() bool {
@@ -1462,53 +1092,8 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 		return item, nil
 	}
 
-	// Check if aggregate function
-	cur := p.current()
-	if cur.Type == TokenCount || cur.Type == TokenCollect || cur.Type == TokenMin || cur.Type == TokenMax {
-		item.Aggregate = strings.ToUpper(cur.Value)
-		p.advance()
-		_, err := p.expect(TokenLParen, "'(' after aggregate function")
-		if err != nil {
-			return item, err
-		}
-
-		if p.current().Type == TokenStar {
-			item.Expression = "*"
-			p.advance()
-		} else if p.peek().Type == TokenDot {
-			prop, err := p.parsePropertyRef()
-			if err != nil {
-				return item, err
-			}
-			item.Variable = prop.Variable
-			item.Property = prop.Field
-			item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
-		} else if p.current().Type == TokenIdent {
-			item.Variable = p.current().Value
-			item.Expression = item.Variable
-			p.advance()
-		}
-
-		_, err = p.expect(TokenRParen, "')' to close aggregate function")
-		if err != nil {
-			return item, err
-		}
-	} else if p.peek().Type == TokenDot {
-		// Property reference
-		prop, err := p.parsePropertyRef()
-		if err != nil {
-			return item, err
-		}
-		item.Variable = prop.Variable
-		item.Property = prop.Field
-		item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
-	} else if cur.Type == TokenIdent {
-		item.Variable = cur.Value
-		item.Expression = cur.Value
-		p.advance()
-	} else {
-		return item, fmt.Errorf("%s: line %d, column %d: invalid projection expression %q",
-			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, cur.Value)
+	if err := p.parseProjectionTarget(&item); err != nil {
+		return item, err
 	}
 
 	// Optional AS alias
@@ -1522,6 +1107,122 @@ func (p *Parser) parseProjectionItem() (ProjectionItem, error) {
 	}
 
 	return item, nil
+}
+
+func (p *Parser) parseProjectionTarget(item *ProjectionItem) error {
+	cur := p.current()
+	switch {
+	case isAggregateToken(cur.Type):
+		return p.parseAggregateProjection(item, cur)
+	case isScalarLiteralToken(cur.Type):
+		return p.parseLiteralProjection(item)
+	case p.peek().Type == TokenDot:
+		return p.parsePropertyProjection(item)
+	case cur.Type == TokenIdent:
+		item.Variable = cur.Value
+		item.Expression = cur.Value
+		p.advance()
+		return nil
+	default:
+		return fmt.Errorf("%s: line %d, column %d: invalid projection expression %q",
+			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, cur.Value)
+	}
+}
+
+func isAggregateToken(tt TokenType) bool {
+	return tt == TokenCount || tt == TokenCollect || tt == TokenMin || tt == TokenMax
+}
+
+func (p *Parser) parseAggregateProjection(item *ProjectionItem, cur Token) error {
+	item.Aggregate = strings.ToUpper(cur.Value)
+	p.advance()
+	if _, err := p.expect(TokenLParen, "'(' after aggregate function"); err != nil {
+		return err
+	}
+
+	switch {
+	case p.current().Type == TokenStar:
+		item.Expression = "*"
+		p.advance()
+	case p.peek().Type == TokenDot:
+		if err := p.parsePropertyProjection(item); err != nil {
+			return err
+		}
+	case p.current().Type == TokenIdent:
+		item.Variable = p.current().Value
+		item.Expression = item.Variable
+		p.advance()
+	}
+
+	_, err := p.expect(TokenRParen, "')' to close aggregate function")
+	return err
+}
+
+func (p *Parser) parsePropertyProjection(item *ProjectionItem) error {
+	prop, err := p.parsePropertyRef()
+	if err != nil {
+		return err
+	}
+	item.Variable = prop.Variable
+	item.Property = prop.Field
+	item.Expression = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
+	return nil
+}
+
+func isScalarLiteralToken(tt TokenType) bool {
+	return tt == TokenString || tt == TokenNumber || tt == TokenBool || tt == TokenNull
+}
+
+func literalProjectionExpression(tok Token) string {
+	if tok.Type == TokenString {
+		return strconv.Quote(tok.Value)
+	}
+	return tok.Value
+}
+
+func validProjectionNumber(value string) bool {
+	i := 0
+	if i < len(value) && value[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	if i == len(value) {
+		return true
+	}
+	if value[i] != '.' {
+		return false
+	}
+	i++
+	fraction := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		fraction++
+	}
+	return fraction > 0 && i == len(value)
+}
+
+func (p *Parser) parseLiteralProjection(item *ProjectionItem) error {
+	tok := p.current()
+	if tok.Type == TokenNumber && !validProjectionNumber(tok.Value) {
+		return fmt.Errorf("%s: line %d, column %d: malformed literal projection %q",
+			ErrCodeZPARQLSyntaxError, tok.Line, tok.Column, tok.Value)
+	}
+	value, err := p.parseLiteralValue()
+	if err != nil {
+		return fmt.Errorf("%s: line %d, column %d: malformed literal projection %q: %w",
+			ErrCodeZPARQLSyntaxError, tok.Line, tok.Column, tok.Value, err)
+	}
+	item.IsLiteral = true
+	item.Literal = value
+	item.Expression = literalProjectionExpression(tok)
+	return nil
 }
 
 func (p *Parser) parseCaseExpr() (*CaseExpr, error) {

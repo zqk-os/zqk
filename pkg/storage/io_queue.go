@@ -150,7 +150,7 @@ func getIOQueueStateChangeEventCallback() IOQueueStateChangeEventCallback {
 // cancelled upon command completion.
 func GetGlobalIOQueueManager(ctx context.Context) *IOQueueManager {
 	globalIOQueueOnce.Do(func() {
-		daemonCtx, cancel := context.WithCancel(context.Background())
+		daemonCtx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancellation function is stored on the owner and called during shutdown
 		globalIOQueueManager = &IOQueueManager{
 			queues:   make([]*ioQueue, 0),
 			config:   DefaultIOQueueConfig(),
@@ -176,10 +176,12 @@ func (m *IOQueueManager) SetConfig(config *IOQueueConfig) {
 	if config == nil {
 		config = DefaultIOQueueConfig()
 	}
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueSetConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.config = config
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // effectiveConfigLocked returns the active configuration or defaults if unset.
@@ -251,10 +253,12 @@ func (m *IOQueueManager) GetStorage() any {
 // addQueue creates a new I/O queue and starts its worker under m.mu write lock.
 func (m *IOQueueManager) addQueue(ctx context.Context) *ioQueue {
 	var queue *ioQueue
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerScaleAdd, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		queue = m.addQueueLocked(ctx)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return queue
 }
 
@@ -325,9 +329,12 @@ func (m *IOQueueManager) Enqueue(op *IOOperation) error {
 
 	var enqueueErr error
 	if err := concurrency.RunInLockWithLogger(&m.mu, locknames.LockNameIoQueueGetQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if (zqkenv.TestRoot().Get() == emptyValue || m.testOverride || !m.isGlobal) && m.ctx != nil && m.ctx.Err() != nil {
-			enqueueErr = errfmt.Errorf("shutdown in progress, cannot enqueue I/O operation")
-			return nil
+		if (zqkenv.TestRoot().Get() == emptyValue || m.testOverride || !m.isGlobal) && m.ctx != nil {
+			if ctxErr := m.ctx.Err(); ctxErr != nil {
+				enqueueErr = errfmt.Errorf("shutdown in progress, cannot enqueue I/O operation")
+				logging.LogSwallowedError(ctxErr)
+				return nil
+			}
 		}
 
 		cfg := m.effectiveConfigLocked()
@@ -378,10 +385,12 @@ func (m *IOQueueManager) Enqueue(op *IOOperation) error {
 // selectQueueRoundRobin selects a queue using round-robin strategy
 func (m *IOQueueManager) selectQueueRoundRobin() *ioQueue {
 	var queue *ioQueue
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerSelectRoundRobin, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		queue = m.selectQueueRoundRobinLocked()
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return queue
 }
 
@@ -429,10 +438,12 @@ func (m *IOQueueManager) selectQueueGroupedLocked(groupID string) *ioQueue {
 
 // checkAndScale checks queue depths and creates new queues if needed
 func (m *IOQueueManager) checkAndScale() {
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	if err := concurrency.RunInLockOrLog(&m.mu, locknames.LockNameIoQueueManagerCheckScale, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		m.checkAndScaleLocked(m.effectiveConfigLocked())
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // checkAndScaleLocked checks queue depths and creates a new queue if needed.

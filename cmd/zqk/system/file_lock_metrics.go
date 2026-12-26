@@ -30,7 +30,7 @@ func NewFileLockMetricsCmd() *cobra.Command {
 		AddExample("Flush with custom time window", "%s system metrics file-lock flush --window 1h").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFileLockCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockCommandBuilder(), &cobra.Command{
 		Use: "file-lock",
 	})
 
@@ -51,7 +51,7 @@ func NewFileLockMetricsViewCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemViewCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockViewCommandBuilder(), &cobra.Command{
 		Use:  "view",
 		RunE: runFileLockMetricsView,
 	})
@@ -70,7 +70,7 @@ func NewFileLockMetricsFlushCmd() *cobra.Command {
 	).
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFlushCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemMetricsFileLockFlushCommandBuilder(), &cobra.Command{
 		Use:  "flush",
 		RunE: runFileLockMetricsFlush,
 	})
@@ -135,7 +135,7 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 	}
 
 	// Get window flag
-	windowStr, _ := cmd.Flags().GetString("window") //nolint:errcheck // Flag parsing errors are non-critical
+	windowStr := wave10OptionalFlagString(cmd, "window")
 	var windowDuration time.Duration
 	if windowStr != emptyValue {
 		var err error
@@ -149,12 +149,10 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create storage provider
-	systemCtx := pkgctx.NewSystemContext()
-	storageFactory, err := storagepkg.NewStorageFactory(systemCtx, projectRoot)
+	systemCtx, storageProvider, err := createDefaultSystemStorageProvider(projectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create storage factory").Wrap(err)
+		return err
 	}
-	storageProvider := storageFactory.GetStorage()
 
 	// Create collector
 	collector := storagepkg.NewFileLockMetricsCollector(storageProvider)

@@ -126,29 +126,7 @@ func (h *ConvergenceSessionTickHandler) Execute(ctx context.Context, job *Schedu
 	}
 
 	if res.IsDuplicateWatermark {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if res.AuditUpdateBody != nil {
-			if err := h.storage.Update(ctx, secCtx, sessionID, res.AuditUpdateBody); err != nil {
-				return errfmt.Newf("convergence_session_tick: duplicate-watermark audit append").Wrap(err)
-			}
-		}
-		h.maybeRunOrchestrateRollupAfterTick(ctx, job, sessionID)
-		if cvsMeasurementEventsEnabled(job) {
-			AppendCVSMeasurementEvent(h.projectRoot, map[string]any{
-				KeyCVSEventType:           CVSEventTypeMeasureNoNewWatermark,
-				objects.FieldKeySessionID: sessionID,
-				objects.FieldKeyTickJobID: job.ID,
-				objects.FieldKeyWatermark: res.HealthWatermarkRFC3339,
-			})
-		}
-		ConvergenceSessionTickLog(h.logger).Info(LogEventConvergenceSessionTickAuditNoNewWatermark).
-			JobID(job.ID).
-			SessionID(sessionID).
-			Watermark(res.HealthWatermarkRFC3339).
-			Log()
-		return nil
+		return h.handleDuplicateWatermark(ctx, secCtx, job, sessionID, res.AuditUpdateBody, res.HealthWatermarkRFC3339)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -182,6 +160,39 @@ func (h *ConvergenceSessionTickHandler) Execute(ctx context.Context, job *Schedu
 		JobID(job.ID).
 		SessionID(sessionID).
 		Watermark(res.HealthWatermarkRFC3339).
+		Log()
+	return nil
+}
+
+func (h *ConvergenceSessionTickHandler) handleDuplicateWatermark(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	job *ScheduledJob,
+	sessionID string,
+	auditUpdateBody map[string]any,
+	watermark string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if auditUpdateBody != nil {
+		if err := h.storage.Update(ctx, secCtx, sessionID, auditUpdateBody); err != nil {
+			return errfmt.Newf("convergence_session_tick: duplicate-watermark audit append").Wrap(err)
+		}
+	}
+	h.maybeRunOrchestrateRollupAfterTick(ctx, job, sessionID)
+	if cvsMeasurementEventsEnabled(job) {
+		AppendCVSMeasurementEvent(h.projectRoot, map[string]any{
+			KeyCVSEventType:           CVSEventTypeMeasureNoNewWatermark,
+			objects.FieldKeySessionID: sessionID,
+			objects.FieldKeyTickJobID: job.ID,
+			objects.FieldKeyWatermark: watermark,
+		})
+	}
+	ConvergenceSessionTickLog(h.logger).Info(LogEventConvergenceSessionTickAuditNoNewWatermark).
+		JobID(job.ID).
+		SessionID(sessionID).
+		Watermark(watermark).
 		Log()
 	return nil
 }

@@ -90,28 +90,39 @@ func thresholdMinAxisGrade(thresholds map[string]any) int {
 	return defaultMin
 }
 
-func cefMeasureFromRows(matrixName, csvPath string, rows []map[string]string, minAxis int) (*CEFDiamondMeasureResult, error) {
-	var (
-		lastCompleteEnv int
-		lastCompleteSHA string
-		lastCompleteAt  string
-		haveComplete    bool
-		pendingCount    int
-		inflightSHA     string
-		inflightSeats   []string
-		matrixRowTotal  = len(rows)
-		matrixFullyDone int
-	)
+type cefDiamondRowStats struct {
+	lastCompleteEnv int
+	lastCompleteSHA string
+	lastCompleteAt  string
+	haveComplete    bool
+	pendingCount    int
+	inflightSHA     string
+	inflightSeats   []string
+	matrixRowTotal  int
+	matrixFullyDone int
+}
+
+type cefDiamondOutcome struct {
+	blocked []string
+	ready   bool
+	delta   string
+	outcome string
+	detail  string
+	next    string
+}
+
+func collectCEFDiamondRowStats(rows []map[string]string) cefDiamondRowStats {
+	stats := cefDiamondRowStats{matrixRowTotal: len(rows)}
 	for _, row := range rows {
 		pkg := strings.ToLower(strings.TrimSpace(row[cefColPackageComplete]))
 		role := strings.ToLower(strings.TrimSpace(row[cefColSeatRole]))
 		if pkg == cefPackageCompleteYes || pkg == "na" {
-			matrixFullyDone++
+			stats.matrixFullyDone++
 		}
 		if pkg == cefPackageCompletePending {
-			pendingCount++
-			if inflightSHA == emptyValue {
-				inflightSHA = strings.TrimSpace(row[cefColFreezeSHA])
+			stats.pendingCount++
+			if stats.inflightSHA == emptyValue {
+				stats.inflightSHA = strings.TrimSpace(row[cefColFreezeSHA])
 			}
 			if role != emptyValue && role != cefSeatRoleEnvelope {
 				seat := strings.TrimSpace(row["agent_run_id"])
@@ -119,15 +130,12 @@ func cefMeasureFromRows(matrixName, csvPath string, rows []map[string]string, mi
 					seat = strings.TrimSpace(row[cefColRunID])
 				}
 				if seat != emptyValue {
-					inflightSeats = append(inflightSeats, seat)
+					stats.inflightSeats = append(stats.inflightSeats, seat)
 				}
 			}
 			continue
 		}
-		if role != cefSeatRoleEnvelope {
-			continue
-		}
-		if pkg != cefPackageCompleteYes {
+		if role != cefSeatRoleEnvelope || pkg != cefPackageCompleteYes {
 			continue
 		}
 		envStr := strings.TrimSpace(row[cefColEnvelopeMin])
@@ -139,99 +147,112 @@ func cefMeasureFromRows(matrixName, csvPath string, rows []map[string]string, mi
 			continue
 		}
 		assessed := strings.TrimSpace(row[cefColAssessedAt])
-		if !haveComplete || assessed >= lastCompleteAt {
-			haveComplete = true
-			lastCompleteEnv = env
-			lastCompleteAt = assessed
-			lastCompleteSHA = strings.TrimSpace(row[cefColFreezeSHA])
+		if !stats.haveComplete || assessed >= stats.lastCompleteAt {
+			stats.haveComplete = true
+			stats.lastCompleteEnv = env
+			stats.lastCompleteAt = assessed
+			stats.lastCompleteSHA = strings.TrimSpace(row[cefColFreezeSHA])
 		}
 	}
+	return stats
+}
 
-	blocked := make([]string, 0, 4)
-	ready := false
-	delta := "unknown"
-	outcome := string(convergerollup.MeasurementYieldsAmbiguousOutcome)
-	detail := "no complete envelope row for session"
-	next := "Fill CEF diamond matrix rows (dual-seat remesure) then re-run convergence measure"
-
+func evaluateCEFDiamondOutcome(stats cefDiamondRowStats, minAxis int) cefDiamondOutcome {
+	out := cefDiamondOutcome{
+		blocked: make([]string, 0, 4),
+		delta:   "unknown",
+		outcome: string(convergerollup.MeasurementYieldsAmbiguousOutcome),
+		detail:  "no complete envelope row for session",
+		next:    "Fill CEF diamond matrix rows (dual-seat remesure) then re-run convergence measure",
+	}
 	switch {
-	case pendingCount > 0:
-		blocked = append(blocked, "dual_seat_remesure_in_flight")
-		if haveComplete && lastCompleteEnv < minAxis {
-			blocked = append(blocked, "envelope_min_below_"+strconv.Itoa(minAxis))
-			delta = "trending_toward"
-			outcome = string(convergerollup.MeasurementYieldsDivergence)
-			detail = "inflight remesure; last complete envelope_min below floor"
+	case stats.pendingCount > 0:
+		out.blocked = append(out.blocked, "dual_seat_remesure_in_flight")
+		if stats.haveComplete && stats.lastCompleteEnv < minAxis {
+			out.blocked = append(out.blocked, "envelope_min_below_"+strconv.Itoa(minAxis))
+			out.delta = "trending_toward"
+			out.outcome = string(convergerollup.MeasurementYieldsDivergence)
+			out.detail = "inflight remesure; last complete envelope_min below floor"
 		} else {
-			delta = "neutral"
-			outcome = string(convergerollup.MeasurementYieldsAmbiguousOutcome)
-			detail = "inflight remesure pending package_complete"
+			out.delta = "neutral"
+			out.outcome = string(convergerollup.MeasurementYieldsAmbiguousOutcome)
+			out.detail = "inflight remesure pending package_complete"
 		}
-		next = "Complete dual-seat CEF package for inflight freeze, objectify residuals, remesure"
-	case haveComplete && lastCompleteEnv >= minAxis:
-		ready = true
-		delta = "trending_toward"
-		outcome = string(convergerollup.MeasurementYieldsConvergence)
-		detail = "envelope_min meets min_axis_grade"
-		next = "Verify desired_end_state axes; VDS evaluate before session completion"
-	case haveComplete:
-		blocked = append(blocked, "envelope_min_below_"+strconv.Itoa(minAxis))
-		delta = "trending_away"
-		outcome = string(convergerollup.MeasurementYieldsDivergence)
-		detail = "last complete envelope_min below floor"
-		next = "Remediate weakest diamond axes; remesure dual-seat until envelope_min>=" + strconv.Itoa(minAxis)
+		out.next = "Complete dual-seat CEF package for inflight freeze, objectify residuals, remesure"
+	case stats.haveComplete && stats.lastCompleteEnv >= minAxis:
+		out.ready = true
+		out.delta = "trending_toward"
+		out.outcome = string(convergerollup.MeasurementYieldsConvergence)
+		out.detail = "envelope_min meets min_axis_grade"
+		out.next = "Verify desired_end_state axes; VDS evaluate before session completion"
+	case stats.haveComplete:
+		out.blocked = append(out.blocked, "envelope_min_below_"+strconv.Itoa(minAxis))
+		out.delta = "trending_away"
+		out.outcome = string(convergerollup.MeasurementYieldsDivergence)
+		out.detail = "last complete envelope_min below floor"
+		out.next = "Remediate weakest diamond axes; remesure dual-seat until envelope_min>=" + strconv.Itoa(minAxis)
 	default:
-		blocked = append(blocked, "no_complete_envelope_row")
+		out.blocked = append(out.blocked, "no_complete_envelope_row")
 	}
+	return out
+}
 
+func buildCEFDiamondAfterSnapshot(matrixName string, stats cefDiamondRowStats, out cefDiamondOutcome) map[string]any {
 	after := map[string]any{
-		convSugKeyEvaluationSurface:               EvaluationSurfaceCEFDiamondScorecard,
-		"evaluation_surface_id":                   EvaluationSurfaceCEFDiamondScorecard,
-		"matrix_name":                             matrixName,
-		"matrix_row_total":                        matrixRowTotal,
-		"matrix_fully_done_rows":                  matrixFullyDone,
-		"package_complete_pending":                pendingCount,
-		objects.FieldKeyReadyForSessionCompletion: ready,
-		convSugKeySessionCompletionBlockedReasons: blocked,
-		objects.FieldKeyNote:                      "Out of scope: scheduler test-bundle health.jsonl / failing fingerprints.",
+		convSugKeyEvaluationSurface:                     EvaluationSurfaceCEFDiamondScorecard,
+		"evaluation_surface_id":                         EvaluationSurfaceCEFDiamondScorecard,
+		"matrix_name":                                   matrixName,
+		"matrix_row_total":                              stats.matrixRowTotal,
+		"matrix_fully_done_rows":                        stats.matrixFullyDone,
+		"package_complete_pending":                      stats.pendingCount,
+		objects.FieldKeyReadyForSessionCompletion:       out.ready,
+		convSugKeySessionCompletionBlockedReasons:       out.blocked,
+		objects.FieldKeyNote:                            "Out of scope: scheduler test-bundle health.jsonl / failing fingerprints.",
+		objects.FieldKeyPrimaryMeasurementOutcome:       out.outcome,
+		objects.FieldKeyPrimaryMeasurementOutcomeDetail: out.detail,
 	}
-	if haveComplete {
-		after["last_complete_envelope_min"] = lastCompleteEnv
-		after["last_complete_freeze_sha"] = lastCompleteSHA
-		after["last_complete_assessed_at"] = lastCompleteAt
+	if stats.haveComplete {
+		after["last_complete_envelope_min"] = stats.lastCompleteEnv
+		after["last_complete_freeze_sha"] = stats.lastCompleteSHA
+		after["last_complete_assessed_at"] = stats.lastCompleteAt
 	}
-	if pendingCount > 0 {
-		after["inflight_freeze_sha"] = inflightSHA
-		if len(inflightSeats) > 0 {
-			after["inflight_seats"] = inflightSeats
+	if stats.pendingCount > 0 {
+		after["inflight_freeze_sha"] = stats.inflightSHA
+		if len(stats.inflightSeats) > 0 {
+			after["inflight_seats"] = stats.inflightSeats
 		}
 	}
-	after[objects.FieldKeyPrimaryMeasurementOutcome] = outcome
-	after[objects.FieldKeyPrimaryMeasurementOutcomeDetail] = detail
+	return after
+}
 
-	measuredAt := lastCompleteAt
-	if measuredAt == emptyValue && pendingCount > 0 {
+func cefMeasureFromRows(matrixName, csvPath string, rows []map[string]string, minAxis int) (*CEFDiamondMeasureResult, error) {
+	stats := collectCEFDiamondRowStats(rows)
+	out := evaluateCEFDiamondOutcome(stats, minAxis)
+	after := buildCEFDiamondAfterSnapshot(matrixName, stats, out)
+
+	measuredAt := stats.lastCompleteAt
+	if measuredAt == emptyValue && stats.pendingCount > 0 {
 		measuredAt = "inflight"
 	}
 
 	body := map[string]any{
-		objects.FieldKeyDeltaAssessment:    delta,
+		objects.FieldKeyDeltaAssessment:    out.delta,
 		objects.FieldKeyLastMeasurementAt:  measuredAt,
 		objects.FieldKeyAfterStateSnapshot: after,
-		objects.FieldKeyNextAction:         next,
+		objects.FieldKeyNextAction:         out.next,
 	}
 
 	return &CEFDiamondMeasureResult{
 		EvaluationSurfaceID:             EvaluationSurfaceCEFDiamondScorecard,
 		MatrixName:                      matrixName,
 		CSVPath:                         csvPath,
-		DeltaAssessment:                 delta,
-		PrimaryMeasurementOutcome:       outcome,
-		PrimaryMeasurementOutcomeDetail: detail,
+		DeltaAssessment:                 out.delta,
+		PrimaryMeasurementOutcome:       out.outcome,
+		PrimaryMeasurementOutcomeDetail: out.detail,
 		LastMeasurementAt:               measuredAt,
-		NextAction:                      next,
-		ReadyForSessionCompletion:       ready,
-		SessionCompletionBlockedReasons: blocked,
+		NextAction:                      out.next,
+		ReadyForSessionCompletion:       out.ready,
+		SessionCompletionBlockedReasons: out.blocked,
 		AfterStateSnapshot:              after,
 		ObjectUpdateBody:                body,
 	}, nil

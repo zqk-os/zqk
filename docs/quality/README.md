@@ -2,6 +2,7 @@
 
 Published CEF scorecards:
 
+- **[CEF v0.2.0 Post-114/114 Remesure Comparison](./CEF_V0_2_0_POST_114_COMPARE.md)** — post-114/114 empirical re-measurement (`envelope_min = 4`, Production-Fine) with machine-readable companion [`CEF_V0_2_0_POST_114_SCORECARD.json`](./CEF_V0_2_0_POST_114_SCORECARD.json).
 - **[CEF v0.2.0 Diamond Scale Scorecard](./CEF_V020_DIAMOND_SCALE_SCORECARD.md)** — post-hardening axis grades and baseline delta ([ADR](../architecture/ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 
 Run the independently verifiable launch checks from this checkout:

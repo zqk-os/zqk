@@ -56,6 +56,25 @@ func runGitQueryCommit(cmd *cobra.Command, proc *cli.Processor, commitRef string
 		}
 	}
 
+	identity, carrier, commitMsg := resolveCommitIdentity(ctx, projectRoot, commitRef, resolvedSHA)
+	linked := collectLinkedObjectsForCommit(proc, resolvedSHA, commitRef, commitMsg)
+
+	result := CommitIdentityQueryResult{
+		Commit:        resolvedSHA,
+		Carrier:       carrier,
+		Identity:      identity,
+		LinkedObjects: linked,
+	}
+
+	switch proc.Format() {
+	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+		return cli.FormatOutput(cmd, result)
+	default:
+		return cli.WriteOutput(cmd, formatCommitIdentityText(result))
+	}
+}
+
+func resolveCommitIdentity(ctx context.Context, projectRoot, commitRef, resolvedSHA string) (*pkgctx.IdentityRecord, string, string) {
 	var (
 		identity *pkgctx.IdentityRecord
 		carrier  string
@@ -94,54 +113,43 @@ func runGitQueryCommit(cmd *cobra.Command, proc *cli.Processor, commitRef string
 			}
 		}
 	}
+	return identity, carrier, commitMsg
+}
 
-	linked := collectLinkedObjectsForCommit(proc, resolvedSHA, commitRef, commitMsg)
-
-	result := CommitIdentityQueryResult{
-		Commit:        resolvedSHA,
-		Carrier:       carrier,
-		Identity:      identity,
-		LinkedObjects: linked,
+func formatCommitIdentityText(result CommitIdentityQueryResult) []byte {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "Commit: %s\n", result.Commit)
+	if result.Carrier != emptyValue {
+		fmt.Fprintf(&buf, "Carrier: %s\n", result.Carrier)
 	}
-
-	switch proc.Format() {
-	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
-		return cli.FormatOutput(cmd, result)
-	default:
-		var buf bytes.Buffer
-		fmt.Fprintf(&buf, "Commit: %s\n", result.Commit)
-		if result.Carrier != emptyValue {
-			fmt.Fprintf(&buf, "Carrier: %s\n", result.Carrier)
+	if result.Identity != nil {
+		fmt.Fprintf(&buf, "Account: %s\n", result.Identity.AccountID)
+		if len(result.Identity.Roles) > 0 {
+			fmt.Fprintf(&buf, "Roles: %s\n", strings.Join(result.Identity.Roles, ", "))
 		}
-		if result.Identity != nil {
-			fmt.Fprintf(&buf, "Account: %s\n", result.Identity.AccountID)
-			if len(result.Identity.Roles) > 0 {
-				fmt.Fprintf(&buf, "Roles: %s\n", strings.Join(result.Identity.Roles, ", "))
-			}
-			if result.Identity.PersonaID != emptyValue {
-				fmt.Fprintf(&buf, "Persona: %s\n", result.Identity.PersonaID)
-			}
-			if result.Identity.AgentID != emptyValue {
-				fmt.Fprintf(&buf, "Agent: %s\n", result.Identity.AgentID)
-			}
-			if result.Identity.SessionID != emptyValue {
-				fmt.Fprintf(&buf, "Session: %s\n", result.Identity.SessionID)
-			}
-			if result.Identity.HostSessionID != emptyValue {
-				fmt.Fprintf(&buf, "Host Session: %s\n", result.Identity.HostSessionID)
-			}
-			if result.Identity.ParentSessionID != emptyValue {
-				fmt.Fprintf(&buf, "Parent Session: %s\n", result.Identity.ParentSessionID)
-			}
-		} else {
-			fmt.Fprintf(&buf, "Identity: (none recorded)\n")
+		if result.Identity.PersonaID != emptyValue {
+			fmt.Fprintf(&buf, "Persona: %s\n", result.Identity.PersonaID)
 		}
-		fmt.Fprintf(&buf, "Linked Objects: %d\n", len(result.LinkedObjects))
-		for _, id := range result.LinkedObjects {
-			fmt.Fprintf(&buf, "  - %s\n", id)
+		if result.Identity.AgentID != emptyValue {
+			fmt.Fprintf(&buf, "Agent: %s\n", result.Identity.AgentID)
 		}
-		return cli.WriteOutput(cmd, buf.Bytes())
+		if result.Identity.SessionID != emptyValue {
+			fmt.Fprintf(&buf, "Session: %s\n", result.Identity.SessionID)
+		}
+		if result.Identity.HostSessionID != emptyValue {
+			fmt.Fprintf(&buf, "Host Session: %s\n", result.Identity.HostSessionID)
+		}
+		if result.Identity.ParentSessionID != emptyValue {
+			fmt.Fprintf(&buf, "Parent Session: %s\n", result.Identity.ParentSessionID)
+		}
+	} else {
+		fmt.Fprintf(&buf, "Identity: (none recorded)\n")
 	}
+	fmt.Fprintf(&buf, "Linked Objects: %d\n", len(result.LinkedObjects))
+	for _, id := range result.LinkedObjects {
+		fmt.Fprintf(&buf, "  - %s\n", id)
+	}
+	return buf.Bytes()
 }
 
 func collectLinkedObjectsForCommit(proc *cli.Processor, resolvedSHA, rawRef, commitMsg string) []string {

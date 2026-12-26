@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -81,7 +82,7 @@ func MigrateAuditStreamToCanonicalLocation(projectRoot string) (moved int, regis
 				return moved, false, errfmt.Errorf(ConstAuditMigrateAuditStreamMove, legacyPath, err)
 			}
 			if rErr := fileutil.Remove(legacyPath); rErr != nil && !fileutil.IsNotExist(rErr) {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstAuditFailedToRemoveLegacyAuditStreamFileBackslashn, legacyPath, rErr), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstAuditFailedToRemoveLegacyAuditStreamFileBackslashn, legacyPath, rErr), nil).Log()
 			}
 		}
 		moved++
@@ -129,10 +130,12 @@ func rewriteStreamRegistryPaths(registryPath string, pathMap map[string]string) 
 	}
 	renamed := false
 	defer func() {
-		_ = tmp.Close()
+		if closeErr := tmp.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 		if !renamed {
 			if rErr := fileutil.Remove(tmpPath); rErr != nil && !fileutil.IsNotExist(rErr) {
-				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstAuditFailedToRemoveTempRegistryFileBackslashn, tmpPath, rErr), nil).Log()
+				logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error(fmt.Sprintf(ConstAuditFailedToRemoveTempRegistryFileBackslashn, tmpPath, rErr), nil).Log()
 			}
 		}
 	}()

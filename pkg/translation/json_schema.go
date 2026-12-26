@@ -3,9 +3,9 @@ package translation
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -42,6 +42,7 @@ func (t *jsonSchemaTranslator) Translate(raw []byte, opts *TranslateOptions) (*T
 	var root jsonSchemaRoot
 	if err := json.Unmarshal(raw, &root); err != nil {
 		result.Objects = []TranslatedObject{}
+		logging.LogSwallowedError(err)
 		return result, nil
 	}
 	if len(root.Definitions) == 0 {
@@ -57,59 +58,58 @@ func (t *jsonSchemaTranslator) Translate(raw []byte, opts *TranslateOptions) (*T
 		}
 		names = append(names, name)
 		var node jsonSchemaNode
-		_ = json.Unmarshal(def, &node)
+		if err := json.Unmarshal(def, &node); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		meta[name] = struct{ Title, Desc string }{Title: node.Title, Desc: node.Description}
 	}
-	if len(names) == 0 {
-		result.Objects = []TranslatedObject{}
-		return result, nil
-	}
-	sort.Strings(names)
-	domains := make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		entry := map[string]any{objects.FieldKeyID: name, KeyNamespace: fmt.Sprintf(NamespacePatternDomain, name)}
-		if m := meta[name]; m.Title != emptyValue {
-			entry[KeyTitle] = m.Title
+	return withSortedDomainNames(names, result, func(names []string) (*TranslateResult, error) {
+		domains := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			entry := map[string]any{objects.FieldKeyID: name, KeyNamespace: fmt.Sprintf(NamespacePatternDomain, name)}
+			if m := meta[name]; m.Title != emptyValue {
+				entry[KeyTitle] = m.Title
+			}
+			if m := meta[name]; m.Desc != emptyValue {
+				entry[KeyDescription] = m.Desc
+			}
+			domains = append(domains, entry)
 		}
-		if m := meta[name]; m.Desc != emptyValue {
-			entry[KeyDescription] = m.Desc
-		}
-		domains = append(domains, entry)
-	}
-	now := zqktime.NowRFC3339UTC()
-	reg := map[string]any{
-		objects.FieldKeyID:            DomainRegistryPlaceholderID,
-		objects.FieldKeyKind:          DomainRegistryKind,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyNamespaceID:   DefaultNamespaceID,
-		KeyTitle:                      DomainRegistryTitleFromJSONSchema,
-		KeyDomains:                    domains,
-		objects.FieldKeyStatus:        DefaultStatus,
-		objects.FieldKeyCreatedAt:     now,
-		objects.FieldKeyUpdatedAt:     now,
-		objects.FieldKeyCreatedBy:     CreatedBySystem,
-		objects.FieldKeyUpdatedBy:     UpdatedBySystem,
-	}
-	result.Objects = []TranslatedObject{
-		{Kind: DomainRegistryKind, Data: reg},
-	}
-	result.Specs = make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		spec := map[string]any{
+		now := zqktime.NowRFC3339UTC()
+		reg := map[string]any{
+			objects.FieldKeyID:            DomainRegistryPlaceholderID,
+			objects.FieldKeyKind:          DomainRegistryKind,
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			KeyOntology:                   name,
-			KeyExtends:                    DefaultExtends,
-			KeyVisibility:                 DefaultVisibility,
-			KeyTraits:                     []string{DefaultTrait},
-			KeyFields:                     map[string]any{},
+			objects.FieldKeyNamespaceID:   DefaultNamespaceID,
+			KeyTitle:                      DomainRegistryTitleFromJSONSchema,
+			KeyDomains:                    domains,
+			objects.FieldKeyStatus:        DefaultStatus,
+			objects.FieldKeyCreatedAt:     now,
+			objects.FieldKeyUpdatedAt:     now,
+			objects.FieldKeyCreatedBy:     CreatedBySystem,
+			objects.FieldKeyUpdatedBy:     UpdatedBySystem,
 		}
-		if m := meta[name]; m.Title != emptyValue {
-			spec[KeyTitle] = m.Title
+		result.Objects = []TranslatedObject{
+			{Kind: DomainRegistryKind, Data: reg},
 		}
-		if m := meta[name]; m.Desc != emptyValue {
-			spec[KeyDescription] = m.Desc
+		result.Specs = make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			spec := map[string]any{
+				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+				KeyOntology:                   name,
+				KeyExtends:                    DefaultExtends,
+				KeyVisibility:                 DefaultVisibility,
+				KeyTraits:                     []string{DefaultTrait},
+				KeyFields:                     map[string]any{},
+			}
+			if m := meta[name]; m.Title != emptyValue {
+				spec[KeyTitle] = m.Title
+			}
+			if m := meta[name]; m.Desc != emptyValue {
+				spec[KeyDescription] = m.Desc
+			}
+			result.Specs = append(result.Specs, spec)
 		}
-		result.Specs = append(result.Specs, spec)
-	}
-	return result, nil
+		return result, nil
+	})
 }

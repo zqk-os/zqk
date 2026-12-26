@@ -2,6 +2,7 @@ package storage
 
 import (
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"path/filepath"
@@ -100,6 +101,7 @@ func FindMisplacedObjectFiles(projectRoot string) (map[string][]string, error) {
 		// Try to read the file to get kind
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil // Skip files we can't read
 		}
 

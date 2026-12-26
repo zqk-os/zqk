@@ -5,12 +5,10 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
 	pkgambient "github.com/zqk-os/zqk/pkg/ambient"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const (
@@ -46,7 +44,6 @@ func productCLI(projectRoot string) string {
 
 func schedulerServiceOutput(exe, verb, projectRoot string) ([]byte, error) {
 	cmd := execwrap.Command(exe, "scheduler", "service", verb, "--root", projectRoot)
-	cmd.Env = append(os.Environ(), zqkenv.APIKey().Name()+"="+pkgctx.SystemAccountID)
 	return cmd.CombinedOutput()
 }
 
@@ -57,7 +54,9 @@ func defaultHostDaemons(projectRoot string, logger logging.Logger) []hostDaemonU
 			ID: hostDaemonIDScheduler,
 			Start: func(root string) error {
 				if _, err := hostservice.ResolveEntry(root); err != nil {
-					_, _ = schedulerServiceOutput(exe, "install", root)
+					if _, installErr := schedulerServiceOutput(exe, "install", root); installErr != nil {
+						logging.LogSwallowedError(installErr)
+					}
 				}
 				_, err := schedulerServiceOutput(exe, "start", root)
 				return err

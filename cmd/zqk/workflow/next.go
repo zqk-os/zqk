@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -182,7 +182,7 @@ func resolveWorkflowContexts(ctx context.Context) (*pkgctx.SecurityContext, *pkg
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-	return secCtx, pkgctx.NewStorageContext()
+	return secCtx, pkgctx.GetStorageContext()
 }
 
 func listWorkflowObjects(ctx context.Context, sp workflowStorage, filter storage.ListFilter) (*storage.QueryResult, error) {
@@ -482,7 +482,7 @@ func writeWorkflowNextOutput(cmd *cobra.Command, result workflowNextResult) erro
 			buf.WriteString("Session: " + result.SessionID + " (" + result.SessionSource + ")\n")
 		}
 		if result.OpenQuestionsCount > 0 {
-			buf.WriteString(fmt.Sprintf("Open questions (status=%s): %d\n", statusQuestionOpen, result.OpenQuestionsCount))
+			fmt.Fprintf(&buf, "Open questions (status=%s): %d\n", statusQuestionOpen, result.OpenQuestionsCount)
 		}
 		if result.Decision == decisionPriorityPlanBacklog && (result.PriorityPlanTitle != emptyValue || result.PriorityPlanSummary != emptyValue || result.BacklogItemSummary != emptyValue || result.BacklogPriorityTier != emptyValue || result.ConvergenceSessionRef != emptyValue || result.ConvergenceSessionProfile != emptyValue || len(result.GoalRefs) > 0) {
 			buf.WriteString("\nWork context (from priority plan + backlog item):\n")

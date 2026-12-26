@@ -2,6 +2,7 @@ package mesh_test
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -9,6 +10,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/mesh"
 )
+
+func isMemGraphListening(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	return conn.Close() == nil
+}
 
 func TestStateSync_Integration(t *testing.T) {
 	t.Skip("Skipping flaky UDP broadcast test")
@@ -31,9 +40,13 @@ func TestStateSync_Integration(t *testing.T) {
 		PoolTimeout: 5 * time.Second,
 	}
 
+	if !isMemGraphListening("localhost:7687") {
+		t.Skip("Graph DB not listening on localhost:7687")
+	}
+
 	pool, err := mgProvider.CreatePool(ctx, poolConfig)
 	if err != nil {
-		t.Skipf("Graph DB not available for integration test: %v", err)
+		t.Fatalf("Graph DB pool creation failed: %v", err)
 	}
 	defer pool.Close()
 
@@ -56,27 +69,39 @@ func TestStateSync_Integration(t *testing.T) {
 		received <- e
 	})
 
-	time.Sleep(100 * time.Millisecond)
-
 	event := mesh.SyncEvent{
 		NodeID: "node-2",
 		Kind:   "GraphState",
 		ItemID: "obj-123",
 	}
 
+	// Retry broadcast on a ticker until the multicast listener goroutine delivers the event.
+	bcastTick := time.NewTicker(25 * time.Millisecond)
+	defer bcastTick.Stop()
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+
 	if err := syncer2.Broadcast(ctx, event); err != nil {
 		t.Fatalf("Failed to broadcast: %v", err)
 	}
 
-	select {
-	case e := <-received:
-		if e.NodeID != "node-2" {
-			t.Errorf("Expected node-2, got %v", e.NodeID)
+	var got mesh.SyncEvent
+	for {
+		select {
+		case got = <-received:
+			if got.NodeID != "node-2" {
+				t.Errorf("Expected node-2, got %v", got.NodeID)
+			}
+			if got.ItemID != "obj-123" {
+				t.Errorf("Expected obj-123, got %v", got.ItemID)
+			}
+			return
+		case <-bcastTick.C:
+			if err := syncer2.Broadcast(ctx, event); err != nil {
+				t.Fatalf("Failed to broadcast: %v", err)
+			}
+		case <-deadline.C:
+			t.Fatal("Timeout waiting for sync event")
 		}
-		if e.ItemID != "obj-123" {
-			t.Errorf("Expected obj-123, got %v", e.ItemID)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Timeout waiting for sync event")
 	}
 }

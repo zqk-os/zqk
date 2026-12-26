@@ -54,6 +54,12 @@ func coordinatorEmitIdempotencyKey(ev *EventContext) string {
 	return ev.CorrelationID
 }
 
+func emitRouterBestEffort(ctx context.Context, emit func(context.Context, *EventContext) error, ev *EventContext) {
+	if err := emit(ctx, ev); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // buildEmitPipeline composes only the channels enabled on eventCtx; each stage is a named pipeline step.
 func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeline {
 	b := pipeline.NewBuilder(coordinatorEmitPipelineKind, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
@@ -66,7 +72,7 @@ func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeli
 			b.AddStage(stageCoordinatorEmitTriggerLoggingTerminal, func(pctx *pipeline.Context, payload any) (any, error) {
 				ev := payload.(*EventContext)
 				runCoordinatorRouterSync(pctx.Ctx, func(ctx context.Context) {
-					_ = c.emitLoggingRouter(ctx, ev) //nolint:errcheck // Best-effort; sync so completion/error appear in diagnostics.jsonl
+					emitRouterBestEffort(ctx, c.emitLoggingRouter, ev)
 				})
 				return payload, nil
 			})
@@ -74,19 +80,26 @@ func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeli
 			b.AddStage(stageCoordinatorEmitTriggerLoggingAsync, func(pctx *pipeline.Context, payload any) (any, error) {
 				ev := payload.(*EventContext)
 				c.runRouterAsync(pctx.Ctx, "coordinator_logging_router", "coordination.emit/"+stageCoordinatorEmitTriggerLoggingAsync, func(ctx context.Context) {
-					_ = c.emitLoggingRouter(ctx, ev) //nolint:errcheck // Async, best-effort
+					emitRouterBestEffort(ctx, c.emitLoggingRouter, ev)
 				})
 				return payload, nil
 			})
 		}
 	}
 
-	if eventCtx.EmitAudit {
-		if ar, ok := c.auditRouter.(*StorageAuditRouter); ok && ar.HasCallback() {
+	auditCallback := false
+	if ar, ok := c.auditRouter.(*StorageAuditRouter); ok && ar.HasCallback() {
+		auditCallback = true
+	}
+	// Tests that install an audit callback verify audit persistence, so that
+	// callback keeps audit emission enabled. Other test runs skip asynchronous
+	// audit emission unless they opt in through the audit and metrics event switch.
+	if eventCtx.EmitAudit && (auditCallback || metricsrecording.AsyncAuditMetricsEventsEnabled()) {
+		if auditCallback || metricsrecording.AsyncAuditMetricsEventsRunInline() {
 			b.AddStage(stageCoordinatorEmitTriggerAuditSync, func(pctx *pipeline.Context, payload any) (any, error) {
 				ev := payload.(*EventContext)
 				runCoordinatorRouterSync(pctx.Ctx, func(ctx context.Context) {
-					_ = c.emitAuditRouter(ctx, ev) //nolint:errcheck // Best-effort
+					emitRouterBestEffort(ctx, c.emitAuditRouter, ev)
 				})
 				return payload, nil
 			})
@@ -94,18 +107,24 @@ func (c *Coordinator) buildEmitPipeline(eventCtx *EventContext) *pipeline.Pipeli
 			b.AddStage(stageCoordinatorEmitTriggerAuditAsync, func(pctx *pipeline.Context, payload any) (any, error) {
 				ev := payload.(*EventContext)
 				c.runRouterAsync(pctx.Ctx, "coordinator_audit_router", "coordination.emit/"+stageCoordinatorEmitTriggerAuditAsync, func(ctx context.Context) {
-					_ = c.emitAuditRouter(ctx, ev) //nolint:errcheck // Async, best-effort
+					emitRouterBestEffort(ctx, c.emitAuditRouter, ev)
 				})
 				return payload, nil
 			})
 		}
 	}
 
-	if eventCtx.EmitMetrics && metricsrecording.Enabled() {
+	if eventCtx.EmitMetrics && metricsrecording.Enabled() && metricsrecording.AsyncAuditMetricsEventsEnabled() {
 		b.AddStage(stageCoordinatorEmitTriggerMetrics, func(pctx *pipeline.Context, payload any) (any, error) {
 			ev := payload.(*EventContext)
+			if metricsrecording.AsyncAuditMetricsEventsRunInline() {
+				runCoordinatorRouterSync(pctx.Ctx, func(ctx context.Context) {
+					emitRouterBestEffort(ctx, c.emitMetricsRouter, ev)
+				})
+				return payload, nil
+			}
 			c.runRouterAsync(pctx.Ctx, "coordinator_metrics_router", "coordination.emit/"+stageCoordinatorEmitTriggerMetrics, func(ctx context.Context) {
-				_ = c.emitMetricsRouter(ctx, ev) //nolint:errcheck // Async, best-effort
+				emitRouterBestEffort(ctx, c.emitMetricsRouter, ev)
 			})
 			return payload, nil
 		})

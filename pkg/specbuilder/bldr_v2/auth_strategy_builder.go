@@ -32,6 +32,11 @@ func NewAuthStrategyBuilder() *AuthStrategyBuilder {
 
 // addAuthStrategyFields adds the auth_strategy fields
 func (b *AuthStrategyBuilder) addAuthStrategyFields() {
+	b.addAuthStrategyFieldsPart1()
+	b.addAuthStrategyFieldsPart2()
+}
+
+func (b *AuthStrategyBuilder) addAuthStrategyFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("configuration", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin").
@@ -107,6 +112,9 @@ func (b *AuthStrategyBuilder) addAuthStrategyFields() {
 		WithPermissions("rwx").
 		WithSemanticType("state").
 		WithProfileCode("AUTH-002"))
+}
+
+func (b *AuthStrategyBuilder) addAuthStrategyFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("priority", "integer").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("admin").

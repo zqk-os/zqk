@@ -55,7 +55,10 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 		if !ok || len(rm) == 0 || string(rm) == "null" {
 			return
 		}
-		_ = json.Unmarshal(rm, dest)
+		var s string
+		if err := json.Unmarshal(rm, &s); err == nil {
+			*dest = s
+		}
 	}
 	decodeStrSlice := func(keys ...string) *[]string {
 		for _, key := range keys {

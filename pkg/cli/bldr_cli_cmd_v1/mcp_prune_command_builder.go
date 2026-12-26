@@ -24,6 +24,7 @@ func NewMcpPruneCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("global", "", true, "Scan host-global MCP configs (Claude, Cursor, Gemini, Antigravity, Windsurf, IDE)")
 	builder.AddBoolFlag("dry-run", "", false, "Preview stale entries without modifying any config files")
 	builder.AddStringFlag("format", "f", "table", "Output format: table or json")
+	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	cli.RequireSession(cmd, false)
 	return cmd

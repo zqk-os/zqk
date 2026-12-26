@@ -3,9 +3,9 @@ package verification_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/kernel/verification"
 )
@@ -61,6 +61,33 @@ func TestExecutionOrganizerCriteriaRatioAndSchema(t *testing.T) {
 	})
 }
 
+func makeConcurrentVerificationStage(id string, activeCount, maxConcurrent *int32, twoActive chan struct{}, closeTwoOnce *sync.Once) verification.VerificationStage {
+	return verification.VerificationStage{
+		ID:       id,
+		Category: verification.CategoryOperationalProof,
+		Verify: func(ctx context.Context) error {
+			curr := atomic.AddInt32(activeCount, 1)
+			defer atomic.AddInt32(activeCount, -1)
+			for {
+				oldMax := atomic.LoadInt32(maxConcurrent)
+				if curr <= oldMax || atomic.CompareAndSwapInt32(maxConcurrent, oldMax, curr) {
+					break
+				}
+			}
+			if curr >= 2 {
+				closeTwoOnce.Do(func() { close(twoActive) })
+			} else {
+				select {
+				case <-twoActive:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		},
+	}
+}
+
 // TestExecutionOrganizerDispatchPipelines verifies multi-stage verification dispatch across
 // sequential, concurrent, and hybrid DAG execution topologies.
 func TestExecutionOrganizerDispatchPipelines(t *testing.T) {
@@ -70,26 +97,10 @@ func TestExecutionOrganizerDispatchPipelines(t *testing.T) {
 	t.Run("Concurrent Execution Runs Stages in Parallel", func(t *testing.T) {
 		var activeCount int32
 		var maxConcurrent int32
-
+		twoActive := make(chan struct{})
+		var closeTwoOnce sync.Once
 		makeStage := func(id string) verification.VerificationStage {
-			return verification.VerificationStage{
-				ID:       id,
-				Category: verification.CategoryOperationalProof,
-				Verify: func(ctx context.Context) error {
-					curr := atomic.AddInt32(&activeCount, 1)
-					defer atomic.AddInt32(&activeCount, -1)
-
-					// Track peak concurrency
-					for {
-						oldMax := atomic.LoadInt32(&maxConcurrent)
-						if curr <= oldMax || atomic.CompareAndSwapInt32(&maxConcurrent, oldMax, curr) {
-							break
-						}
-					}
-					time.Sleep(20 * time.Millisecond)
-					return nil
-				},
-			}
+			return makeConcurrentVerificationStage(id, &activeCount, &maxConcurrent, twoActive, &closeTwoOnce)
 		}
 
 		org := &verification.ExecutionOrganizer{
@@ -167,6 +178,7 @@ func TestExecutionOrganizerFaultIsolation(t *testing.T) {
 
 	t.Run("Catches Panic Safely and Reports Atomic Diagnostic", func(t *testing.T) {
 		var siblingCompleted int32
+		panicTriggered := make(chan struct{})
 
 		org := &verification.ExecutionOrganizer{
 			TestCaseID: "TST-PANIC-ISOLATION",
@@ -176,6 +188,7 @@ func TestExecutionOrganizerFaultIsolation(t *testing.T) {
 					ID:       "CRIT-PANIC-RUNNER",
 					Category: verification.CategoryNegativeInvariant,
 					Verify: func(ctx context.Context) error {
+						close(panicTriggered)
 						panic("simulated critical crash or memory corruption in test harness")
 					},
 				},
@@ -183,7 +196,11 @@ func TestExecutionOrganizerFaultIsolation(t *testing.T) {
 					ID:       "CRIT-SIBLING-HEALTHY",
 					Category: verification.CategoryOperationalProof,
 					Verify: func(ctx context.Context) error {
-						time.Sleep(15 * time.Millisecond)
+						select {
+						case <-panicTriggered:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
 						atomic.StoreInt32(&siblingCompleted, 1)
 						return nil
 					},

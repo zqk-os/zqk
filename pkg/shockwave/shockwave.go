@@ -147,7 +147,8 @@ func (r *Neuron) processPayload(ctx context.Context, payload interface{}) {
 	var err error
 
 	// Map Phase 1: Apply splitters or duplicators (if configured)
-	if len(splitters) > 0 {
+	switch {
+	case len(splitters) > 0:
 		for _, s := range splitters {
 			res, e := s.Split(ctx, payload)
 			if e != nil {
@@ -156,7 +157,7 @@ func (r *Neuron) processPayload(ctx context.Context, payload interface{}) {
 			}
 			mappedPayloads = append(mappedPayloads, res...)
 		}
-	} else if len(duplicators) > 0 {
+	case len(duplicators) > 0:
 		for _, d := range duplicators {
 			res, e := d.Duplicate(ctx, payload)
 			if e != nil {
@@ -165,7 +166,7 @@ func (r *Neuron) processPayload(ctx context.Context, payload interface{}) {
 			}
 			mappedPayloads = append(mappedPayloads, res...)
 		}
-	} else {
+	default:
 		mappedPayloads = []interface{}{payload}
 	}
 

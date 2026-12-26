@@ -22,7 +22,7 @@ func TestListingIndexWriteQueue_OnDemandPattern(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	err = queue.EnqueueUpdate("audit_event", "test-001", "hash123", cas)
@@ -70,7 +70,7 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	callbackWaiter := storage.NewCallbackWaiterForTest()
@@ -86,7 +86,6 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 		status string,
 		err error,
 	) {
-		callbackWaiter.Invoke()
 		eventCollector.Add(struct {
 			kind      string
 			batchSize int
@@ -96,10 +95,13 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 			batchSize: batchSize,
 			status:    status,
 		})
+		callbackWaiter.Invoke()
 	})
 	defer caspkg.SetListingIndexBatchEventCallback(nil)
 
-	_ = queue.FlushAll(2 * time.Second)
+	if err := queue.FlushAll(2 * time.Second); err != nil {
+		t.Logf("FlushAll during pre-test drain failed: %v", err)
+	}
 
 	for i := 1; i <= 3; i++ {
 		err := queue.EnqueueUpdate("audit_event", fmt.Sprintf("test-%03d", i), fmt.Sprintf("hash%d", i), cas)
@@ -142,34 +144,6 @@ func TestListingIndexWriteQueue_CoordinatorIntegration(t *testing.T) {
 		events := eventCollector.GetEvents()
 		t.Fatalf("Expected both 'start' and 'complete' events within timeout, but did not observe both. Events: %#v", events)
 	}
-
-	events := eventCollector.GetEvents()
-
-	hasStart := false
-	hasComplete := false
-	for _, event := range events {
-		evt, ok := event.(struct {
-			kind      string
-			batchSize int
-			status    string
-		})
-		if !ok {
-			continue
-		}
-		if evt.status == "start" {
-			hasStart = true
-		}
-		if evt.status == "complete" {
-			hasComplete = true
-		}
-	}
-
-	if !hasStart {
-		t.Error("Expected 'start' event, but didn't get one")
-	}
-	if !hasComplete {
-		t.Error("Expected 'complete' event, but didn't get one")
-	}
 }
 
 // TestListingIndexWriteQueue_IdleShutdown tests that worker shuts down after idle timeout
@@ -182,7 +156,7 @@ func TestListingIndexWriteQueue_IdleShutdown(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	var shutdownEvents atomic.Int32
@@ -233,7 +207,7 @@ func TestListingIndexWriteQueue_NoCallback(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	caspkg.SetListingIndexBatchEventCallback(nil)
@@ -276,10 +250,10 @@ func TestListingIndexStateChangeEventCallback_Invoked(t *testing.T) {
 		_ caspkg.CASFacade,
 		changeType string,
 	) {
-		callbackWaiter.Invoke()
 		mu.Lock()
 		changeTypes = append(changeTypes, changeType)
 		mu.Unlock()
+		callbackWaiter.Invoke()
 	})
 	defer caspkg.SetListingIndexStateChangeEventCallback(nil)
 
@@ -291,7 +265,7 @@ func TestListingIndexStateChangeEventCallback_Invoked(t *testing.T) {
 	}
 
 	mu.Lock()
-	got := changeTypes
+	got := append([]string(nil), changeTypes...)
 	mu.Unlock()
 	if len(got) == 0 {
 		t.Fatal("Expected at least one changeType")
@@ -315,7 +289,7 @@ func TestListingIndexWriteQueue_BatchProcessing(t *testing.T) {
 
 	cas, err := fos.GetContentAddressableStorageForTest("audit_event")
 	if err != nil {
-		t.Skipf("CAS not available for testing: %v", err)
+		t.Fatalf("CAS not available for testing: %v", err)
 	}
 
 	var batchSizesMu sync.Mutex

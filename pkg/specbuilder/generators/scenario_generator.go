@@ -1,7 +1,6 @@
 package generators
 
 import (
-	"context"
 	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
@@ -78,7 +77,7 @@ func (sg *ScenarioGenerator) generateAndWrite(specAdapters []*adapters.ScenarioS
 		return errfmt.Errorf("failed to ensure output directory: %w", err)
 	}
 
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 	g.SetLimit(8)
 
 	for _, specAdapter := range specAdapters {

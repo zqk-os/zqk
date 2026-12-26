@@ -2,13 +2,21 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	orphanReapTestTimeout      = 2 * time.Second
+	orphanReapTestPollInterval = 10 * time.Millisecond
 )
 
 func TestRunningJobLease_ReconcileReapsOrphanedProcessGroupAndRemovesLease(t *testing.T) {
@@ -22,9 +30,20 @@ func TestRunningJobLease_ReconcileReapsOrphanedProcessGroupAndRemovesLease(t *te
 		t.Fatalf("failed to start child process: %v", err)
 	}
 	orphanPID := cmd.Process.Pid
+	var waited bool
 	t.Cleanup(func() {
-		_ = killPID(-orphanPID, syscall.SIGKILL)
-		_ = cmd.Wait()
+		if waited {
+			return
+		}
+		if killErr := killPID(-orphanPID, syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Errorf("cleanup killPID(-%d, SIGKILL) failed: %v", orphanPID, killErr)
+		}
+		if waitErr := cmd.Wait(); waitErr != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) {
+				t.Errorf("cleanup cmd.Wait failed: %v", waitErr)
+			}
+		}
 	})
 
 	// Confirm the child process group is alive before reconciliation.
@@ -65,15 +84,93 @@ func TestRunningJobLease_ReconcileReapsOrphanedProcessGroupAndRemovesLease(t *te
 		t.Errorf("expected started_at=%q, got %q", startedAt, lease.StartedAt)
 	}
 
-	// Wait for the child to be reaped by our test harness so it doesn't linger as a zombie.
-	_ = cmd.Wait()
-	if err := killPID(-orphanPID, syscall.Signal(0)); err == nil {
-		t.Fatalf("expected orphaned process group %d to be terminated by crash recovery", orphanPID)
+	// Wait for the direct child to be reaped by our test harness so it doesn't linger as a zombie.
+	waited = true
+	if waitErr := cmd.Wait(); waitErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			t.Fatalf("unexpected error waiting for terminated orphan child: %v", waitErr)
+		}
+	}
+
+	// Grandchild processes (e.g. sleep 60 spawned by /bin/sh) may take a few milliseconds
+	// after SIGKILL to finish kernel teardown; poll deterministically with a bounded deadline.
+	if err := waitUntilProcessGroupGone(
+		context.Background(),
+		orphanReapTestTimeout,
+		orphanReapTestPollInterval,
+		func() error { return killPID(-orphanPID, syscall.Signal(0)) },
+	); err != nil {
+		t.Fatalf("expected orphaned process group %d to be terminated by crash recovery: %v", orphanPID, err)
 	}
 
 	if _, err := fileutil.Stat(leasePath); err == nil {
 		t.Fatalf("expected lease file %s to be removed after reconciliation", leasePath)
 	}
+}
+
+func TestRunningJobLease_WaitUntilProcessGroupGoneFailsClosedOnTimeout(t *testing.T) {
+	t.Run("timeout_when_pgroup_remains_alive", func(t *testing.T) {
+		var polls atomic.Int32
+		err := waitUntilProcessGroupGone(
+			context.Background(),
+			60*time.Millisecond,
+			10*time.Millisecond,
+			func() error {
+				polls.Add(1)
+				return nil
+			},
+		)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded when pgroup remains alive, got %v", err)
+		}
+		if polls.Load() < 2 {
+			t.Fatalf("expected bounded ticker polling (>=2 probes), got %d", polls.Load())
+		}
+	})
+
+	t.Run("succeeds_once_probe_returns_esrch", func(t *testing.T) {
+		var polls atomic.Int32
+		err := waitUntilProcessGroupGone(
+			context.Background(),
+			500*time.Millisecond,
+			10*time.Millisecond,
+			func() error {
+				if polls.Add(1) < 3 {
+					return nil
+				}
+				return syscall.ESRCH
+			},
+		)
+		if err != nil {
+			t.Fatalf("expected nil once probe returned ESRCH, got %v", err)
+		}
+		if polls.Load() != 3 {
+			t.Fatalf("expected exactly 3 probes before exit, got %d", polls.Load())
+		}
+	})
+
+	t.Run("non_positive_timeout_fails_closed", func(t *testing.T) {
+		err := waitUntilProcessGroupGone(context.Background(), 0, 10*time.Millisecond, func() error { return nil })
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded for non-positive timeout, got %v", err)
+		}
+	})
+
+	t.Run("canceled_context_fails_closed", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := waitUntilProcessGroupGone(ctx, 500*time.Millisecond, 10*time.Millisecond, func() error { return nil })
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled for canceled context, got %v", err)
+		}
+	})
+
+	t.Run("nil_probe_returns_error", func(t *testing.T) {
+		if err := waitUntilProcessGroupGone(context.Background(), 50*time.Millisecond, 10*time.Millisecond, nil); err == nil {
+			t.Fatalf("expected error for nil probe")
+		}
+	})
 }
 
 func TestRunningJobLease_IgnoresCurrentSchedulerPID(t *testing.T) {

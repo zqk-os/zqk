@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -35,109 +34,57 @@ func NewPassiveTestSweeperHandler(storage storagepkg.ObjectStorageProvider, proj
 	}
 }
 
-// Execute scans for in_progress BLIs, finds linked test cases, and executes them.
-func (h *PassiveTestSweeperHandler) Execute(ctx context.Context, job *ScheduledJob) error {
-	SLog(h.logger).Info("passive_test_sweeper_started").JobID(job.ID).Log()
-
-	if h.storage == nil {
-		return nil
-	}
-
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-
-	// 1. List all backlog items
-	res, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
-		Kind: objects.KindBacklogItem,
-	})
-	if err != nil || res == nil {
-		SLog(h.logger).Warn("passive_test_sweeper_list_blis_failed").WithError(err).Log()
-		return nil
-	}
-
+func collectInProgressBacklogItems(objs []map[string]any) []map[string]any {
 	var inProgressBLIs []map[string]any
-	for _, obj := range res.Objects {
-		status, _ := obj[objects.FieldKeyStatus].(string)
-		if status == objects.ObjectStatusInProgress {
+	for _, obj := range objs {
+		if status, _ := obj[objects.FieldKeyStatus].(string); status == objects.ObjectStatusInProgress {
 			inProgressBLIs = append(inProgressBLIs, obj)
 		}
 	}
+	return inProgressBLIs
+}
 
-	if len(inProgressBLIs) == 0 {
-		SLog(h.logger).Debug("passive_test_sweeper_no_in_progress_blis").Log()
-		return nil
-	}
-
-	// 2. List all test cases to find matching ones
-	tcRes, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{
-		Kind: objects.KindTestCase,
-	})
-	if err != nil || tcRes == nil {
-		SLog(h.logger).Warn("passive_test_sweeper_list_test_cases_failed").WithError(err).Log()
-		return nil
-	}
-
-	// Index test cases by ID and by linked BLI / Criteria
+func collectMatchingTestCasesForSweeper(inProgressBLIs, testCases []map[string]any) map[string]map[string]any {
 	testCasesToRun := make(map[string]map[string]any)
-
+	byBacklogItem := make(map[string][]map[string]any)
+	byCriterion := make(map[string][]map[string]any)
+	for _, tc := range testCases {
+		if tcStatus, _ := tc[objects.FieldKeyStatus].(string); tcStatus == objects.ObjectStatusComplete {
+			continue
+		}
+		if tcID, _ := tc[objects.FieldKeyID].(string); tcID != "" {
+			for _, b := range toStringSlice(tc[objects.FieldKeyBacklogItemRefs]) {
+				byBacklogItem[b] = append(byBacklogItem[b], tc)
+			}
+			for _, crit := range toStringSlice(tc[objects.FieldKeyCriteriaRefs]) {
+				if crit != "" {
+					byCriterion[crit] = append(byCriterion[crit], tc)
+				}
+			}
+		}
+	}
 	for _, bli := range inProgressBLIs {
 		bliID, _ := bli[objects.FieldKeyID].(string)
-		bliCritRefs := toStringSlice(bli[objects.FieldKeyCriteriaRefs])
-
-		for _, tc := range tcRes.Objects {
-			tcStatus, _ := tc[objects.FieldKeyStatus].(string)
-			if tcStatus == objects.ObjectStatusComplete {
-				continue
-			}
+		for _, tc := range byBacklogItem[bliID] {
 			tcID, _ := tc[objects.FieldKeyID].(string)
-			if tcID == "" {
-				continue
-			}
-
-			matched := false
-			// Check direct backlog_item_refs
-			for _, b := range toStringSlice(tc[objects.FieldKeyBacklogItemRefs]) {
-				if b == bliID {
-					matched = true
-					break
-				}
-			}
-
-			// Check criteria overlap
-			if !matched && len(bliCritRefs) > 0 {
-				tcCrits := toStringSlice(tc[objects.FieldKeyCriteriaRefs])
-				for _, tcCritStr := range tcCrits {
-					for _, bCrit := range bliCritRefs {
-						if tcCritStr != "" && tcCritStr == bCrit {
-							matched = true
-							break
-						}
-					}
-					if matched {
-						break
-					}
-				}
-			}
-
-			if matched {
+			testCasesToRun[tcID] = tc
+		}
+		for _, crit := range toStringSlice(bli[objects.FieldKeyCriteriaRefs]) {
+			for _, tc := range byCriterion[crit] {
+				tcID, _ := tc[objects.FieldKeyID].(string)
 				testCasesToRun[tcID] = tc
 			}
 		}
 	}
+	return testCasesToRun
+}
 
-	if len(testCasesToRun) == 0 {
-		SLog(h.logger).Debug("passive_test_sweeper_no_matching_test_cases").Log()
-		return nil
-	}
-
-	// 3. Run test cases
+func (h *PassiveTestSweeperHandler) runSweeperTestCases(ctx context.Context, testCases map[string]map[string]any) (int, int) {
 	sweptCount := 0
 	passedCount := 0
-	for tcID := range testCasesToRun {
+	for tcID := range testCases {
 		sweptCount++
-		opts := testrunner.RunOptions{
-			Timeout: 45 * time.Second,
-		}
+		opts := testrunner.RunOptions{Timeout: 45 * time.Second}
 		runRes, runErr := testrunner.RunTestCase(ctx, h.storage, h.projectRoot, tcID, opts)
 		if runErr != nil {
 			SLog(h.logger).Warn("passive_test_sweeper_tc_run_error").
@@ -154,12 +101,46 @@ func (h *PassiveTestSweeperHandler) Execute(ctx context.Context, job *ScheduledJ
 				Log()
 		}
 	}
+	return sweptCount, passedCount
+}
 
+// Execute scans for in_progress BLIs, finds linked test cases, and executes them.
+func (h *PassiveTestSweeperHandler) Execute(ctx context.Context, job *ScheduledJob) error {
+	SLog(h.logger).Info("passive_test_sweeper_started").JobID(job.ID).Log()
+	if h.storage == nil {
+		return nil
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.GetStorageContext()
+
+	res, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: objects.KindBacklogItem})
+	if err != nil || res == nil {
+		SLog(h.logger).Warn("passive_test_sweeper_list_blis_failed").WithError(err).Log()
+		return nil
+	}
+	inProgressBLIs := collectInProgressBacklogItems(res.Objects)
+	if len(inProgressBLIs) == 0 {
+		SLog(h.logger).Debug("passive_test_sweeper_no_in_progress_blis").Log()
+		return nil
+	}
+
+	tcRes, err := h.storage.List(ctx, secCtx, storageCtx, storagepkg.ListFilter{Kind: objects.KindTestCase})
+	if err != nil || tcRes == nil {
+		SLog(h.logger).Warn("passive_test_sweeper_list_test_cases_failed").WithError(err).Log()
+		return nil
+	}
+	testCasesToRun := collectMatchingTestCasesForSweeper(inProgressBLIs, tcRes.Objects)
+	if len(testCasesToRun) == 0 {
+		SLog(h.logger).Debug("passive_test_sweeper_no_matching_test_cases").Log()
+		return nil
+	}
+
+	sweptCount, passedCount := h.runSweeperTestCases(ctx, testCasesToRun)
 	SLog(h.logger).Info("passive_test_sweeper_completed").
 		Count(sweptCount).
+		Int("passed", passedCount).
 		Log()
-
-	_ = fmt.Sprintf("Swept %d test cases, %d passed", sweptCount, passedCount)
 	return nil
 }
 

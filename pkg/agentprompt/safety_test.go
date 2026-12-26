@@ -1,8 +1,10 @@
 package agentprompt
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,19 +14,22 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestSyncASKTwins_NilAndBlankGuards(t *testing.T) {
 	t.Parallel()
 
 	secCtx := pkgctx.NewSystemSecurityContext()
-	if err := SyncASKTwins(nil, nil, secCtx, t.TempDir()); err == nil {
+	if err := SyncASKTwins(nilContext, nil, secCtx, t.TempDir()); err == nil {
 		t.Fatal("expected error for nil storage provider")
 	}
 
 	sp := &testMockSP{objects: map[string]map[string]any{}}
-	if err := SyncASKTwins(nil, sp, secCtx, "   "); err == nil {
+	if err := SyncASKTwins(nilContext, sp, secCtx, "   "); err == nil {
 		t.Fatal("expected error for blank project root")
 	}
-	if err := SyncASKTwins(nil, sp, secCtx, t.TempDir()); err != nil {
+	if err := SyncASKTwins(nilContext, sp, secCtx, t.TempDir()); err != nil {
 		t.Fatalf("expected nil error for nil ctx with missing skills dir, got %v", err)
 	}
 }
@@ -67,7 +72,7 @@ func TestLoadRelevantSkillsOpts_RejectsTraversalPath(t *testing.T) {
 		},
 	}
 
-	_, err := LoadRelevantSkillsOpts(nil, sp, secCtx, SkillLoadOptions{
+	_, err := LoadRelevantSkillsOpts(nilContext, sp, secCtx, SkillLoadOptions{
 		TaskDescription: "escape test",
 		ProjectRoot:     root,
 	})
@@ -95,11 +100,11 @@ func TestSkillAndPolicyEnforcement_NilReceiverGuards(t *testing.T) {
 		t.Fatalf("unexpected nil PolicyEnforcement bodies output: %q", out)
 	}
 
-	active, err := LoadActivePolicies(nil, nil, pkgctx.NewSystemSecurityContext())
+	active, err := LoadActivePolicies(nilContext, nil, pkgctx.NewSystemSecurityContext())
 	if err != nil || active == nil || len(active.ActivePolicies) != 0 {
 		t.Fatalf("expected empty non-nil result for nil sp, got (%v, %v)", active, err)
 	}
-	bound, err := LoadBoundPolicies(nil, nil, pkgctx.NewSystemSecurityContext(), "PER-1")
+	bound, err := LoadBoundPolicies(nilContext, nil, pkgctx.NewSystemSecurityContext(), "PER-1")
 	if err != nil || bound == nil || len(bound.ActivePolicies) != 0 {
 		t.Fatalf("expected empty non-nil result for nil sp, got (%v, %v)", bound, err)
 	}
@@ -126,8 +131,11 @@ func TestDiscoverArchitectureDocs_SkipsAppleDoubleAndSymlinks(t *testing.T) {
 	if err := fileutil.WriteFile(outside, []byte("secret"), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
 	if err := os.Symlink(outside, filepath.Join(archDir, "ADR_002_link.md")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Fatalf("symlink creation failed: %v", err)
 	}
 
 	docs := discoverArchitectureDocs(root, 10)

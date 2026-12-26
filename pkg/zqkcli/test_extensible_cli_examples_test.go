@@ -14,7 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -55,12 +55,6 @@ func TestExtensibleCLIExamples(t *testing.T) {
 	}
 
 	// Get CLI binary path
-	cliBinary := filepath.Join(projectRoot, "zqk")
-	if _, err := fileutil.Stat(cliBinary); err != nil {
-		// Try to find it in PATH
-		cliBinary = "zqk"
-	}
-
 	// Create a temporary directory for test files
 	tmpDir := t.TempDir()
 

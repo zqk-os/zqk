@@ -62,7 +62,7 @@ func run(root string) error {
 
 func productDocPaths(root string) []string {
 	var out []string
-	for _, p := range []string{
+	out = append(out, []string{
 		filepath.Join(root, "README.md"),
 		filepath.Join(root, "CONTRIBUTING.md"),
 		filepath.Join(root, "ZQK_GETTING_STARTED.md"),
@@ -70,9 +70,7 @@ func productDocPaths(root string) []string {
 		filepath.Join(root, ".iderules"),
 		filepath.Join(root, ".clinerules"),
 		filepath.Join(root, ".windsurfrules"),
-	} {
-		out = append(out, p)
-	}
+	}...)
 	onb := filepath.Join(root, "docs", "onboarding")
 	if entries, err := fileutil.ReadDir(onb); err == nil {
 		for _, e := range entries {

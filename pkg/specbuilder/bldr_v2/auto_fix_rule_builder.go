@@ -34,6 +34,12 @@ func NewAutoFixRuleBuilder() *AutoFixRuleBuilder {
 
 // addAutoFixRuleFields adds the auto_fix_rule fields
 func (b *AutoFixRuleBuilder) addAutoFixRuleFields() {
+	b.addAutoFixRuleFieldsPart1()
+	b.addAutoFixRuleFieldsPart2()
+	b.addAutoFixRuleFieldsPart3()
+}
+
+func (b *AutoFixRuleBuilder) addAutoFixRuleFieldsPart1() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("applies_to_kind", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner").
@@ -106,6 +112,9 @@ func (b *AutoFixRuleBuilder) addAutoFixRuleFields() {
 		WithTraits("field_mutable_group").
 		WithPermissions("rwx").
 		WithSemanticType("statement"))
+}
+
+func (b *AutoFixRuleBuilder) addAutoFixRuleFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("condition_rule", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner").
@@ -178,6 +187,9 @@ func (b *AutoFixRuleBuilder) addAutoFixRuleFields() {
 		WithTraits("field_mutable_group", "filterable").
 		WithPermissions("rwx").
 		WithSemanticType("statement"))
+}
+
+func (b *AutoFixRuleBuilder) addAutoFixRuleFieldsPart3() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("fix_command_template", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner").

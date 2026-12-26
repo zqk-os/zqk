@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -134,6 +135,7 @@ func (d *Discoverer) Discover() ([]*MarkdownFile, error) {
 			// is not a regular file, or does not resolve to a .md file (fixes #1966).
 			resolvedPath, rerr := filepath.EvalSymlinks(path)
 			if rerr != nil {
+				logging.LogSwallowedError(rerr)
 				return nil
 			}
 			resolvedPath = filepath.Clean(resolvedPath)
@@ -142,6 +144,7 @@ func (d *Discoverer) Discover() ([]*MarkdownFile, error) {
 			}
 			resolvedInfo, serr := fileutil.Stat(resolvedPath)
 			if serr != nil || !resolvedInfo.Mode().IsRegular() {
+				logging.LogSwallowedError(serr)
 				return nil
 			}
 

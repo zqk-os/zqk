@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,12 +14,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func readFeedJSONLRows(t *testing.T, feedPath string) []map[string]any {
 	t.Helper()
-	f, err := os.Open(feedPath)
+	f, err := fileutil.Open(feedPath)
 	require.NoError(t, err)
 	defer f.Close()
 

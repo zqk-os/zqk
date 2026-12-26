@@ -134,8 +134,34 @@ func BuildCanonicalCEFPack(cefSourceDir string, destPackDir string, privKey ed25
 		return nil, fmt.Errorf("failed to create membranes dir: %w", err)
 	}
 
-	// 4-Wave DAG Definition
-	manifest := pack.SwarmPackage{
+	manifest := buildCanonicalCEFManifest()
+	manifestBytes, err := yaml.Marshal(&manifest)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal code-eval manifest: %w", err)
+	}
+
+	manifestPath := filepath.Join(destPackDir, "swarm.yaml")
+	if err := fileutil.WriteFile(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
+		return nil, fmt.Errorf("failed to write code-eval swarm.yaml: %w", err)
+	}
+
+	// Seal pack
+	if privKey == nil {
+		_, privKey, err = ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate key for pack sealing: %w", err)
+		}
+	}
+
+	if _, err := pack.SealPack(destPackDir, privKey, "support@zqkos.com"); err != nil {
+		return nil, fmt.Errorf("failed to seal code-eval pack: %w", err)
+	}
+
+	return pack.LoadManifestFile(manifestPath)
+}
+
+func buildCanonicalCEFManifest() pack.SwarmPackage {
+	return pack.SwarmPackage{
 		Schema:      "https://zqk.dev/schemas/swarm_package_spec.schema.json",
 		Name:        "code-eval",
 		Version:     "1.0.0",
@@ -189,106 +215,86 @@ func BuildCanonicalCEFPack(cefSourceDir string, destPackDir string, privKey ed25
 				SystemPrompt: "Synthesize multi-agent findings, calculate Diamond Scale envelope, and certify convergence.",
 			},
 		},
-		Tasks: []pack.TaskConfig{
-			// Wave 1: Preflight
-			{
-				ID:    "wave-1-preflight",
-				Title: "Inspect codebase inventory, tool availability, and define run scope",
-				Role:  "lead_integrator",
-			},
-			// Wave 2: Structural & Correctness Lenses
-			{
-				ID:        "wave-2-code-quality",
-				Title:     "Evaluate Code Quality & Maintainability (MNT)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-1-preflight"},
-			},
-			{
-				ID:        "wave-2-code-quality-critique",
-				Title:     "Adversarial critique of Code Quality findings",
-				Role:      "adversarial_auditor",
-				DependsOn: []string{"wave-2-code-quality"},
-			},
-			{
-				ID:        "wave-2-architecture",
-				Title:     "Evaluate Architecture, Package Boundaries & Graph Hygeine (RDB)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-1-preflight"},
-			},
-			{
-				ID:        "wave-2-architecture-critique",
-				Title:     "Adversarial critique of Architecture findings",
-				Role:      "adversarial_auditor",
-				DependsOn: []string{"wave-2-architecture"},
-			},
-			{
-				ID:        "wave-2-security",
-				Title:     "Evaluate Security & Threat Vectors (SEC)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-1-preflight"},
-			},
-			{
-				ID:        "wave-2-security-critique",
-				Title:     "Adversarial verification of Security findings",
-				Role:      "adversarial_auditor",
-				DependsOn: []string{"wave-2-security"},
-			},
-			{
-				ID:        "wave-2-testing",
-				Title:     "Evaluate Test Strategy & Invariant Proofs (TST)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-1-preflight"},
-			},
-			{
-				ID:        "wave-2-testing-critique",
-				Title:     "Adversarial stress-test of Testing assertions",
-				Role:      "adversarial_auditor",
-				DependsOn: []string{"wave-2-testing"},
-			},
-			// Wave 3: Operational & Systemic Lenses
-			{
-				ID:        "wave-3-reliability",
-				Title:     "Evaluate Reliability & Error Recovery (REL/ROB)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-2-code-quality-critique", "wave-2-architecture-critique"},
-			},
-			{
-				ID:        "wave-3-observability",
-				Title:     "Evaluate Observability & Diagnostics (OBS)",
-				Role:      "specialist_evaluator",
-				DependsOn: []string{"wave-2-code-quality-critique"},
-			},
-			// Wave 4: Synthesis & Convergence Certification
-			{
-				ID:        "wave-4-synthesis",
-				Title:     "Synthesize multi-agent findings, calculate Diamond Scale envelope, and check convergence",
-				Role:      "lead_integrator",
-				DependsOn: []string{"wave-3-reliability", "wave-3-observability"},
-			},
+		Tasks: canonicalCEFTasks(),
+	}
+}
+
+func canonicalCEFTasks() []pack.TaskConfig {
+	return []pack.TaskConfig{
+		// Wave 1: Preflight
+		{
+			ID:    "wave-1-preflight",
+			Title: "Inspect codebase inventory, tool availability, and define run scope",
+			Role:  "lead_integrator",
+		},
+		// Wave 2: Structural & Correctness Lenses
+		{
+			ID:        "wave-2-code-quality",
+			Title:     "Evaluate Code Quality & Maintainability (MNT)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-1-preflight"},
+		},
+		{
+			ID:        "wave-2-code-quality-critique",
+			Title:     "Adversarial critique of Code Quality findings",
+			Role:      "adversarial_auditor",
+			DependsOn: []string{"wave-2-code-quality"},
+		},
+		{
+			ID:        "wave-2-architecture",
+			Title:     "Evaluate Architecture, Package Boundaries & Graph Hygeine (RDB)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-1-preflight"},
+		},
+		{
+			ID:        "wave-2-architecture-critique",
+			Title:     "Adversarial critique of Architecture findings",
+			Role:      "adversarial_auditor",
+			DependsOn: []string{"wave-2-architecture"},
+		},
+		{
+			ID:        "wave-2-security",
+			Title:     "Evaluate Security & Threat Vectors (SEC)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-1-preflight"},
+		},
+		{
+			ID:        "wave-2-security-critique",
+			Title:     "Adversarial verification of Security findings",
+			Role:      "adversarial_auditor",
+			DependsOn: []string{"wave-2-security"},
+		},
+		{
+			ID:        "wave-2-testing",
+			Title:     "Evaluate Test Strategy & Invariant Proofs (TST)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-1-preflight"},
+		},
+		{
+			ID:        "wave-2-testing-critique",
+			Title:     "Adversarial stress-test of Testing assertions",
+			Role:      "adversarial_auditor",
+			DependsOn: []string{"wave-2-testing"},
+		},
+		// Wave 3: Operational & Systemic Lenses
+		{
+			ID:        "wave-3-reliability",
+			Title:     "Evaluate Reliability & Error Recovery (REL/ROB)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-2-code-quality-critique", "wave-2-architecture-critique"},
+		},
+		{
+			ID:        "wave-3-observability",
+			Title:     "Evaluate Observability & Diagnostics (OBS)",
+			Role:      "specialist_evaluator",
+			DependsOn: []string{"wave-2-code-quality-critique"},
+		},
+		// Wave 4: Synthesis & Convergence Certification
+		{
+			ID:        "wave-4-synthesis",
+			Title:     "Synthesize multi-agent findings, calculate Diamond Scale envelope, and check convergence",
+			Role:      "lead_integrator",
+			DependsOn: []string{"wave-3-reliability", "wave-3-observability"},
 		},
 	}
-
-	manifestBytes, err := yaml.Marshal(&manifest)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal code-eval manifest: %w", err)
-	}
-
-	manifestPath := filepath.Join(destPackDir, "swarm.yaml")
-	if err := fileutil.WriteFile(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
-		return nil, fmt.Errorf("failed to write code-eval swarm.yaml: %w", err)
-	}
-
-	// Seal pack
-	if privKey == nil {
-		_, privKey, err = ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate key for pack sealing: %w", err)
-		}
-	}
-
-	if _, err := pack.SealPack(destPackDir, privKey, "support@zqkos.com"); err != nil {
-		return nil, fmt.Errorf("failed to seal code-eval pack: %w", err)
-	}
-
-	return pack.LoadManifestFile(manifestPath)
 }

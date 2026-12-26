@@ -283,11 +283,9 @@ func SetContext(cmd *cobra.Command, ctx *Context) {
 
 // GetOutputPath returns the output file path from context or command flags
 func GetOutputPath(cmd *cobra.Command) string {
-	ctx := GetContext(cmd)
-	if ctx != nil {
-		// Context doesn't have output path yet, fall back to flag
-		// TODO: Add output path to context
-	}
+	GetContext(cmd)
+	// Context doesn't have output path yet, fall back to flag
+	// TODO: Add output path to context
 	f := GetFlagFromChain(cmd, FlagOutput)
 	if f == nil {
 		return ""

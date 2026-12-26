@@ -16,7 +16,3 @@ func NewAutoFixRuleLoader() *AutoFixRuleLoader {
 func GetAutoFixRuleLoader() *AutoFixRuleLoader {
 	return autofix.GetAutoFixRuleLoader()
 }
-
-func substituteFixCommandPlaceholders(template, kind, category string, tier int, rule, message, objID, field string) string {
-	return autofix.SubstituteFixCommandPlaceholders(template, kind, category, tier, rule, message, objID, field)
-}

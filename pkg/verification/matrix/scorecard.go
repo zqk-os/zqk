@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -138,7 +139,9 @@ func (e *Engine) EvaluateScorecard(ctx context.Context, sc *FileScorecard, autoM
 	}
 
 	if e.inventory != nil {
-		_ = e.inventory.Save()
+		if saveErr := e.inventory.Save(); saveErr != nil {
+			logging.LogSwallowedError(saveErr)
+		}
 	}
 
 	// 3. Compute Diamond Score
@@ -203,19 +206,19 @@ func (sc *FileScorecard) ToJSON() (string, error) {
 // ToMarkdown formats the scorecard into a portable Markdown report.
 func (sc *FileScorecard) ToMarkdown() string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# File Verification Scorecard: `%s`\n\n", sc.FilePath))
+	fmt.Fprintf(&b, "# File Verification Scorecard: `%s`\n\n", sc.FilePath)
 	b.WriteString("| Property | Value |\n")
 	b.WriteString("| :--- | :--- |\n")
-	b.WriteString(fmt.Sprintf("| **File Class** | `%s` |\n", sc.FileClass))
-	b.WriteString(fmt.Sprintf("| **Evidence SHA-256** | `%s` |\n", sc.ContentHash))
-	b.WriteString(fmt.Sprintf("| **Evaluator** | `%s` |\n", sc.Evaluator))
-	b.WriteString(fmt.Sprintf("| **Dimension** | `%s` |\n", sc.Dimension))
+	fmt.Fprintf(&b, "| **File Class** | `%s` |\n", sc.FileClass)
+	fmt.Fprintf(&b, "| **Evidence SHA-256** | `%s` |\n", sc.ContentHash)
+	fmt.Fprintf(&b, "| **Evaluator** | `%s` |\n", sc.Evaluator)
+	fmt.Fprintf(&b, "| **Dimension** | `%s` |\n", sc.Dimension)
 	if sc.PolicyID != "" {
-		b.WriteString(fmt.Sprintf("| **Policy ID** | `%s` |\n", sc.PolicyID))
+		fmt.Fprintf(&b, "| **Policy ID** | `%s` |\n", sc.PolicyID)
 	}
-	b.WriteString(fmt.Sprintf("| **Score** | %s |\n", sc.DiamondLabel))
-	b.WriteString(fmt.Sprintf("| **Status** | `%s` |\n", sc.Status))
-	b.WriteString(fmt.Sprintf("| **Evaluated At** | `%s` |\n", sc.EvaluatedAt.Format(time.RFC3339)))
+	fmt.Fprintf(&b, "| **Score** | %s |\n", sc.DiamondLabel)
+	fmt.Fprintf(&b, "| **Status** | `%s` |\n", sc.Status)
+	fmt.Fprintf(&b, "| **Evaluated At** | `%s` |\n", sc.EvaluatedAt.Format(time.RFC3339))
 	b.WriteString("\n")
 
 	b.WriteString("## Findings\n\n")
@@ -225,7 +228,7 @@ func (sc *FileScorecard) ToMarkdown() string {
 		b.WriteString("| Line | Severity | Message | Rule ID |\n")
 		b.WriteString("| :--- | :--- | :--- | :--- |\n")
 		for _, f := range sc.Findings {
-			b.WriteString(fmt.Sprintf("| %d | `%s` | %s | `%s` |\n", f.Line, f.Severity, f.Message, f.RuleID))
+			fmt.Fprintf(&b, "| %d | `%s` | %s | `%s` |\n", f.Line, f.Severity, f.Message, f.RuleID)
 		}
 		b.WriteString("\n")
 	}
@@ -238,7 +241,7 @@ func (sc *FileScorecard) ToMarkdown() string {
 		if len(sc.PolicyEvaluation.ThresholdFailures) > 0 {
 			b.WriteString("### Threshold Failures\n")
 			for _, failure := range sc.PolicyEvaluation.ThresholdFailures {
-				b.WriteString(fmt.Sprintf("- ✖ %s\n", failure))
+				fmt.Fprintf(&b, "- ✖ %s\n", failure)
 			}
 			b.WriteString("\n")
 		}
@@ -246,15 +249,15 @@ func (sc *FileScorecard) ToMarkdown() string {
 
 	if sc.PolicyEvaluation.Remediation != nil {
 		b.WriteString("### Remediation\n")
-		b.WriteString(fmt.Sprintf("- Status: `%s`\n", sc.PolicyEvaluation.Remediation.Status))
+		fmt.Fprintf(&b, "- Status: `%s`\n", sc.PolicyEvaluation.Remediation.Status)
 		if sc.PolicyEvaluation.Remediation.TechnicalDebtID != "" {
-			b.WriteString(fmt.Sprintf("- Technical Debt ID: `%s`\n", sc.PolicyEvaluation.Remediation.TechnicalDebtID))
+			fmt.Fprintf(&b, "- Technical Debt ID: `%s`\n", sc.PolicyEvaluation.Remediation.TechnicalDebtID)
 		}
 		if sc.PolicyEvaluation.Remediation.BacklogItemID != "" {
-			b.WriteString(fmt.Sprintf("- Backlog Item ID: `%s`\n", sc.PolicyEvaluation.Remediation.BacklogItemID))
+			fmt.Fprintf(&b, "- Backlog Item ID: `%s`\n", sc.PolicyEvaluation.Remediation.BacklogItemID)
 		}
 		if sc.PolicyEvaluation.Remediation.IssueID != "" {
-			b.WriteString(fmt.Sprintf("- Issue ID: `%s`\n", sc.PolicyEvaluation.Remediation.IssueID))
+			fmt.Fprintf(&b, "- Issue ID: `%s`\n", sc.PolicyEvaluation.Remediation.IssueID)
 		}
 		b.WriteString("\n")
 	}
@@ -268,7 +271,7 @@ func (sc *FileScorecard) FindingsCSV() string {
 	b.WriteString("file,line,severity,rule_id,message\n")
 	for _, f := range sc.Findings {
 		escapedMsg := strings.ReplaceAll(f.Message, `"`, `""`)
-		b.WriteString(fmt.Sprintf("%q,%d,%q,%q,%q\n", sc.FilePath, f.Line, f.Severity, f.RuleID, escapedMsg))
+		fmt.Fprintf(&b, "%q,%d,%q,%q,%q\n", sc.FilePath, f.Line, f.Severity, f.RuleID, escapedMsg)
 	}
 	return b.String()
 }

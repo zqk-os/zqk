@@ -7,6 +7,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -52,7 +53,10 @@ func readOccupiableTask(ctx context.Context, sp storage.ObjectStorageProvider, s
 	if kind == "" {
 		kind = validation.GetIDValidator().InferKindFromID(taskID)
 	}
-	hasTrait, _ := objects.KindHasTrait(kind, objects.TraitOccupiable)
+	hasTrait, err := objects.KindHasTrait(kind, objects.TraitOccupiable)
+	if err != nil {
+		return nil, "", Result{Reason: "not_occupiable"}, errfmt.Newf("check occupiable trait for %s (%s)", taskID, kind).Wrap(err)
+	}
 	if !hasTrait {
 		return nil, "", Result{Reason: "not_occupiable"}, errfmt.Errorf("%s (kind %s) is not occupiable", taskID, kind)
 	}
@@ -66,6 +70,42 @@ func readOccupiableTask(ctx context.Context, sp storage.ObjectStorageProvider, s
 // preliminary realign ("not yet approved for dispatch") and approved → in_progress is
 // "Begin work on task". Claim must refuse origin/preliminary and hop shovel-ready to
 // execution_locked.
+func buildClaimUpdates(task map[string]any, status, claimant, now string, opts []ClaimOptions) map[string]any {
+	updates := map[string]any{
+		objects.FieldKeyClaimedBy: claimant,
+		objects.FieldKeyClaimedAt: now,
+	}
+	if status == objects.ObjectStatusApproved {
+		updates[objects.FieldKeyStatus] = objects.ObjectStatusInProgress
+	}
+	currentEffort := strings.TrimSpace(objects.StringField(task, objects.FieldKeyEstimatedEffort))
+	if currentEffort == "" {
+		effortVal := "2h"
+		if len(opts) > 0 && opts[0].EstimatedEffort != "" {
+			effortVal = opts[0].EstimatedEffort
+		}
+		updates[objects.FieldKeyEstimatedEffort] = effortVal
+	} else if len(opts) > 0 && opts[0].EstimatedEffort != "" {
+		updates[objects.FieldKeyEstimatedEffort] = opts[0].EstimatedEffort
+	}
+	if len(opts) > 0 {
+		opt := opts[0]
+		if opt.ForRef != "" {
+			updates["for_ref"] = opt.ForRef
+		}
+		if opt.CVSRef != "" {
+			updates["cvs_ref"] = opt.CVSRef
+		}
+		if opt.ExitWhenCVSCompleted {
+			updates["exit_when_cvs_completed"] = opt.ExitWhenCVSCompleted
+		}
+		if opt.HourglassOn {
+			updates["hourglass_on"] = opt.HourglassOn
+		}
+	}
+	return updates
+}
+
 func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, opts ...ClaimOptions) (Result, error) {
 	claimant = strings.TrimSpace(claimant)
 	if claimant == "" {
@@ -100,45 +140,15 @@ func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx
 		}, errfmt.Errorf("task %s already claimed by %s", taskID, holder)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-
-	updates := map[string]any{
-		objects.FieldKeyClaimedBy: claimant,
-		objects.FieldKeyClaimedAt: now,
-	}
-	if status == objects.ObjectStatusApproved {
-		updates[objects.FieldKeyStatus] = objects.ObjectStatusInProgress
-	}
-	currentEffort := strings.TrimSpace(objects.StringField(task, objects.FieldKeyEstimatedEffort))
-	if currentEffort == "" {
-		effortVal := "2h"
-		if len(opts) > 0 && opts[0].EstimatedEffort != "" {
-			effortVal = opts[0].EstimatedEffort
-		}
-		updates[objects.FieldKeyEstimatedEffort] = effortVal
-	} else if len(opts) > 0 && opts[0].EstimatedEffort != "" {
-		updates[objects.FieldKeyEstimatedEffort] = opts[0].EstimatedEffort
-	}
-	if len(opts) > 0 {
-		opt := opts[0]
-		if opt.ForRef != "" {
-			updates["for_ref"] = opt.ForRef
-		}
-		if opt.CVSRef != "" {
-			updates["cvs_ref"] = opt.CVSRef
-		}
-		if opt.ExitWhenCVSCompleted {
-			updates["exit_when_cvs_completed"] = opt.ExitWhenCVSCompleted
-		}
-		if opt.HourglassOn {
-			updates["hourglass_on"] = opt.HourglassOn
-		}
-	}
+	updates := buildClaimUpdates(task, status, claimant, now, opts)
 
 	kindName, _ := task[objects.FieldKeyKind].(string)
 
 	if holder != "" && strings.EqualFold(holder, claimant) {
 		// Idempotent re-claim: refresh timestamp and any extra fields.
-		_ = sp.Update(ctx, sec, taskID, updates)
+		if err := sp.Update(ctx, sec, taskID, updates); err != nil {
+			logging.LogSwallowedError(err)
+		}
 		stampClaimProvenance(ctx, sp, sec, task, opts)
 		armCheckin(opts, taskID, claimant, kindName)
 		return Result{Claimed: true, ClaimedBy: claimant, ClaimedAt: now, Reason: "already_held"}, nil
@@ -223,7 +233,9 @@ func armCheckin(opts []ClaimOptions, taskID, claimant, kind string) {
 	if len(opts) == 0 || opts[0].ProjectRoot == "" {
 		return
 	}
-	_ = ArmCheckin(opts[0].ProjectRoot, taskID, claimant, kind, opts[0].CheckinCadence)
+	if err := ArmCheckin(opts[0].ProjectRoot, taskID, claimant, kind, opts[0].CheckinCadence); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Release clears claimed_by/claimed_at when held by claimant (or force).
@@ -235,7 +247,9 @@ func armCheckin(opts []ClaimOptions, taskID, claimant, kind string) {
 func Release(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, force bool, projectRoot ...string) (Result, error) {
 	defer func() {
 		if len(projectRoot) > 0 && projectRoot[0] != "" {
-			_ = ClearCheckin(projectRoot[0], taskID)
+			if cErr := ClearCheckin(projectRoot[0], taskID); cErr != nil {
+				logging.LogSwallowedError(cErr)
+			}
 		}
 	}()
 	task, _, res, err := readOccupiableTask(ctx, sp, sec, taskID)

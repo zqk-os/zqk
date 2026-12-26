@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -72,13 +73,12 @@ func loadAllLifecycleDocs(t *testing.T) []lifecycleYAMLDoc {
 		t.Fatal(err)
 	}
 	dirs := []string{filepath.Join(root, paths.ProcessInternalLifecyclesDir)}
-	for _, extra := range ExtraLifecycleRoots() {
-		dirs = append(dirs, extra)
-	}
+	dirs = append(dirs, ExtraLifecycleRoots()...)
 	var out []lifecycleYAMLDoc
 	for _, dir := range dirs {
 		err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d == nil {
+				logging.LogSwallowedError(err)
 				return nil
 			}
 			if d.IsDir() || filepath.Ext(d.Name()) != ".yaml" {
@@ -394,6 +394,7 @@ func TestLifecycleContract_WorkDoneAndSatisfiedFlags(t *testing.T) {
 		KindRequirement:        ObjectStatusComplete,
 		KindTestCase:           ObjectStatusComplete,
 		KindConvergenceSession: "completed",
+		KindRelease:            "released",
 	}
 	docs := map[string]lifecycleYAMLDoc{}
 	for _, doc := range loadAllLifecycleDocs(t) {
@@ -525,5 +526,198 @@ func TestLifecycleContract_GanttPartnersHaveLifecycleExam(t *testing.T) {
 		if found[kind] == 0 {
 			t.Errorf("%s: missing lifecycle or transitions==0", kind)
 		}
+	}
+}
+
+func TestLifecycleContract_WorkDoneTerminalStaticFloor(t *testing.T) {
+	t.Parallel()
+
+	released := Status{Value: "released", Terminal: true, WorkDone: true}
+	if !IsSuccessLifecycleTerminalStatus("released", released) {
+		t.Fatal("expected IsSuccessLifecycleTerminalStatus(released, terminal+work_done) == true")
+	}
+	if IsNonProgressLifecycleStatus("released", released) {
+		t.Fatal("expected IsNonProgressLifecycleStatus(released, terminal+work_done) == false")
+	}
+
+	published := Status{Value: "published", Terminal: true, WorkDone: true}
+	if !IsSuccessLifecycleTerminalStatus("published", published) {
+		t.Fatal("expected IsSuccessLifecycleTerminalStatus(published, terminal+work_done) == true")
+	}
+	if IsNonProgressLifecycleStatus("published", published) {
+		t.Fatal("expected IsNonProgressLifecycleStatus(published, terminal+work_done) == false")
+	}
+
+	if IsSuccessLifecycleTerminalStatus("released", Status{Value: "released", Terminal: false, WorkDone: true}) {
+		t.Fatal("expected non-terminal work_done status not to be treated as terminal success")
+	}
+
+	for _, status := range []string{
+		ObjectStatusComplete,
+		ObjectStatusCompleted,
+		ObjectStatusImplemented,
+		ObjectStatusSuccess,
+		ObjectStatusResolved,
+		ObjectStatusApproved,
+	} {
+		meta := Status{Value: status, Terminal: true}
+		if !IsSuccessLifecycleTerminalStatus(status, meta) {
+			t.Errorf("expected existing terminal success status %q to remain accepted", status)
+		}
+		if IsNonProgressLifecycleStatus(status, meta) {
+			t.Errorf("expected existing terminal success status %q to remain progress-eligible", status)
+		}
+	}
+
+	for _, doc := range loadAllLifecycleDocs(t) {
+		for _, s := range doc.Statuses {
+			if !s.Terminal || !s.WorkDone || s.Archive || s.System {
+				continue
+			}
+			meta := Status{
+				Value:    s.Value,
+				Terminal: s.Terminal,
+				Archive:  s.Archive,
+				WorkDone: s.WorkDone,
+				System:   s.System,
+			}
+			if !IsSuccessLifecycleTerminalStatus(s.Value, meta) {
+				t.Errorf("%s/%s: terminal work_done status must be recognized as success terminal", doc.ObjectType, s.Value)
+			}
+			if IsNonProgressLifecycleStatus(s.Value, meta) {
+				t.Errorf("%s/%s: terminal work_done status must be forward-progress eligible", doc.ObjectType, s.Value)
+			}
+		}
+	}
+}
+
+func TestLifecycleContract_ReleaseForwardProgressToReleased(t *testing.T) {
+	t.Parallel()
+
+	got, err := NextProgressLifecycleStatus(KindRelease, ObjectStatusInProgress)
+	if err != nil {
+		t.Fatalf("NextProgressLifecycleStatus(release, in_progress): %v", err)
+	}
+	if got != "released" {
+		t.Fatalf("NextProgressLifecycleStatus(release, in_progress) = %q, want %q", got, "released")
+	}
+
+	lc, err := GetGlobalLifecycleLoader().LoadLifecycle(KindRelease)
+	if err != nil {
+		t.Fatalf("LoadLifecycle(release): %v", err)
+	}
+	targets := PromoteTransitionTargets(lc, ObjectStatusInProgress)
+	if _, ok := targets["released"]; !ok {
+		t.Fatalf("expected PromoteTransitionTargets(release, in_progress) to contain released, got %v", targets)
+	}
+	releasedMeta := lifecycleStatusMetaByValue(lc, "released")
+	if IsNonProgressLifecycleStatus("released", releasedMeta) {
+		t.Fatalf("expected release/released to be eligible for forward promotion, meta=%+v", releasedMeta)
+	}
+	cancelledMeta := lifecycleStatusMetaByValue(lc, ObjectStatusCancelled)
+	if !IsNonProgressLifecycleStatus(ObjectStatusCancelled, cancelledMeta) {
+		t.Fatalf("expected release/cancelled to remain non-progress, meta=%+v", cancelledMeta)
+	}
+
+	if next, nextErr := NextProgressLifecycleStatus(KindRelease, "released"); nextErr == nil {
+		t.Fatalf("NextProgressLifecycleStatus(release, released) = %q, want error (must not auto-archive)", next)
+	}
+}
+
+func TestLifecycleContract_WorkDoneTerminalNegativeBoundary(t *testing.T) {
+	t.Parallel()
+
+	adversarial := []struct {
+		name      string
+		candidate string
+		status    Status
+	}{
+		{
+			name:      "archived with Archive=true and WorkDone=true",
+			candidate: ObjectStatusArchived,
+			status:    Status{Value: ObjectStatusArchived, Terminal: true, Archive: true, WorkDone: true},
+		},
+		{
+			name:      "archived with Archive=false and WorkDone=true",
+			candidate: ObjectStatusArchived,
+			status:    Status{Value: ObjectStatusArchived, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "cancelled with WorkDone=true",
+			candidate: ObjectStatusCancelled,
+			status:    Status{Value: ObjectStatusCancelled, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "rejected with WorkDone=true",
+			candidate: ObjectStatusRejected,
+			status:    Status{Value: ObjectStatusRejected, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "error with System=true and WorkDone=true",
+			candidate: ObjectStatusError,
+			status:    Status{Value: ObjectStatusError, Terminal: true, System: true, WorkDone: true},
+		},
+		{
+			name:      "error with System=false and WorkDone=true",
+			candidate: ObjectStatusError,
+			status:    Status{Value: ObjectStatusError, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "deferred with WorkDone=true",
+			candidate: ObjectStatusDeferred,
+			status:    Status{Value: ObjectStatusDeferred, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "blocked with WorkDone=true",
+			candidate: ObjectStatusBlocked,
+			status:    Status{Value: ObjectStatusBlocked, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "paused with WorkDone=true",
+			candidate: ObjectStatusPaused,
+			status:    Status{Value: ObjectStatusPaused, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "roadmap with WorkDone=true",
+			candidate: ObjectStatusRoadmap,
+			status:    Status{Value: ObjectStatusRoadmap, Terminal: true, WorkDone: true},
+		},
+		{
+			name:      "custom system terminal with WorkDone=true",
+			candidate: "quarantined",
+			status:    Status{Value: "quarantined", Terminal: true, System: true, WorkDone: true},
+		},
+		{
+			name:      "custom archive terminal with WorkDone=true",
+			candidate: "vaulted",
+			status:    Status{Value: "vaulted", Terminal: true, Archive: true, WorkDone: true},
+		},
+		{
+			name:      "custom terminal with WorkDone=false",
+			candidate: "abandoned",
+			status:    Status{Value: "abandoned", Terminal: true, WorkDone: false},
+		},
+		{
+			name:      "named success terminal marked archive",
+			candidate: ObjectStatusComplete,
+			status:    Status{Value: ObjectStatusComplete, Terminal: true, Archive: true, WorkDone: true},
+		},
+		{
+			name:      "named success terminal marked system",
+			candidate: ObjectStatusComplete,
+			status:    Status{Value: ObjectStatusComplete, Terminal: true, System: true, WorkDone: true},
+		},
+	}
+
+	for _, tc := range adversarial {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if IsSuccessLifecycleTerminalStatus(tc.candidate, tc.status) {
+				t.Errorf("IsSuccessLifecycleTerminalStatus(%q, %+v) = true, want false", tc.candidate, tc.status)
+			}
+			if !IsNonProgressLifecycleStatus(tc.candidate, tc.status) {
+				t.Errorf("IsNonProgressLifecycleStatus(%q, %+v) = false, want true", tc.candidate, tc.status)
+			}
+		})
 	}
 }

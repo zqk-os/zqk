@@ -168,9 +168,9 @@ func ExportToTurtle(db *DataBook) string {
 	safeDBID := sanitizeTurtleIRI(db.ID)
 
 	// Emit DataBook container
-	buf.WriteString(fmt.Sprintf("<%s> a holon:DataBook ;\n", safeDBID))
-	buf.WriteString(fmt.Sprintf("    holon:generatedAt %s^^xsd:dateTime ;\n", formatTurtleLiteral(db.GeneratedAt)))
-	buf.WriteString(fmt.Sprintf("    holon:generator %s .\n\n", formatTurtleLiteral(db.Generator)))
+	fmt.Fprintf(&buf, "<%s> a holon:DataBook ;\n", safeDBID)
+	fmt.Fprintf(&buf, "    holon:generatedAt %s^^xsd:dateTime ;\n", formatTurtleLiteral(db.GeneratedAt))
+	fmt.Fprintf(&buf, "    holon:generator %s .\n\n", formatTurtleLiteral(db.Generator))
 
 	// Emit each Holon
 	for _, h := range db.Holons {
@@ -184,26 +184,26 @@ func ExportToTurtle(db *DataBook) string {
 			types = []string{HolonType}
 		}
 		typeStr := strings.Join(types, ", ")
-		buf.WriteString(fmt.Sprintf("<%s> a %s ;\n", sanitizeTurtleIRI(h.AtID), typeStr))
-		buf.WriteString(fmt.Sprintf("    holon:id %s ;\n", formatTurtleLiteral(h.ID)))
-		buf.WriteString(fmt.Sprintf("    holon:kind %s ;\n", formatTurtleLiteral(h.Kind)))
+		fmt.Fprintf(&buf, "<%s> a %s ;\n", sanitizeTurtleIRI(h.AtID), typeStr)
+		fmt.Fprintf(&buf, "    holon:id %s ;\n", formatTurtleLiteral(h.ID))
+		fmt.Fprintf(&buf, "    holon:kind %s ;\n", formatTurtleLiteral(h.Kind))
 		if h.Title != "" {
 			lit := formatTurtleLiteral(h.Title)
-			buf.WriteString(fmt.Sprintf("    rdfs:label %s ;\n", lit))
-			buf.WriteString(fmt.Sprintf("    holon:title %s ;\n", lit))
+			fmt.Fprintf(&buf, "    rdfs:label %s ;\n", lit)
+			fmt.Fprintf(&buf, "    holon:title %s ;\n", lit)
 		}
 		if h.Status != "" {
-			buf.WriteString(fmt.Sprintf("    holon:status %s ;\n", formatTurtleLiteral(h.Status)))
+			fmt.Fprintf(&buf, "    holon:status %s ;\n", formatTurtleLiteral(h.Status))
 		}
 
 		for _, p := range h.Parts {
-			buf.WriteString(fmt.Sprintf("    holon:part <%s> ;\n", sanitizeTurtleIRI(p)))
+			fmt.Fprintf(&buf, "    holon:part <%s> ;\n", sanitizeTurtleIRI(p))
 		}
 		for _, w := range h.Wholes {
-			buf.WriteString(fmt.Sprintf("    holon:whole <%s> ;\n", sanitizeTurtleIRI(w)))
+			fmt.Fprintf(&buf, "    holon:whole <%s> ;\n", sanitizeTurtleIRI(w))
 		}
 		for _, inv := range h.Invariants {
-			buf.WriteString(fmt.Sprintf("    holon:invariant %s ;\n", formatTurtleLiteral(inv)))
+			fmt.Fprintf(&buf, "    holon:invariant %s ;\n", formatTurtleLiteral(inv))
 		}
 		buf.WriteString("    holon:memberOf <" + safeDBID + "> .\n\n")
 	}
@@ -311,13 +311,13 @@ func sanitizeTurtleType(t string) string {
 	}
 	for i := 0; i < len(prefix); i++ {
 		c := prefix[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
 			return ""
 		}
 	}
 	for i := 0; i < len(local); i++ {
 		c := local[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.' {
 			return ""
 		}
 	}

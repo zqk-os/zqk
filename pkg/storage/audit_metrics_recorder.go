@@ -5,16 +5,17 @@ import (
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
-// getAuditMetricsRecorder gets a metrics recorder for audit operations
-// This is in a separate file to help manage import cycles
+// getAuditMetricsRecorder gets a metrics recorder for audit operations.
+// When no custom recorder is configured, it resolves the process-wide bounded default
+// recorder dynamically without mutating c.recorder.
 func (c *AuditMetricsCollector) getAuditMetricsRecorder() observability.Recorder {
-	if c.recorder == nil {
-		c.recorder = observability.GetNoOpRecorder()
-	}
-	if recorder, ok := c.recorder.(observability.Recorder); ok {
+	c.mu.RLock()
+	rec := c.recorder
+	c.mu.RUnlock()
+	if recorder, ok := rec.(observability.Recorder); ok && recorder != nil {
 		return recorder
 	}
-	return observability.GetNoOpRecorder()
+	return observability.GetDefaultRecorder("storage_audit")
 }
 
 // buildAuditEventValidationMetric builds a metric for audit event validation using the builder pattern

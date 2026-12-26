@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -107,14 +108,20 @@ func readSignificantCacheChangeLocked(projectRoot string, removeAfterRead bool) 
 	var marker SignificantCacheChange
 	if err := json.Unmarshal(data, &marker); err != nil || marker.Reason == emptyValue {
 		if removeAfterRead {
-			_ = fileutil.Remove(path)
+			removeSignificantCacheChangeFile(path)
 		}
 		return SignificantCacheChange{}, false
 	}
 	if removeAfterRead {
-		_ = fileutil.Remove(path)
+		removeSignificantCacheChangeFile(path)
 	}
 	return marker, true
+}
+
+func removeSignificantCacheChangeFile(path string) {
+	if err := fileutil.Remove(path); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // NoteSignificantCacheChangeDetail is NoteSignificantCacheChange with optional counts.
@@ -139,7 +146,9 @@ func NoteSignificantCacheChangeDetail(projectRoot, reason string, pendingCount, 
 			return
 		}
 		data = append(data, '\n')
-		_ = fileutil.WriteFile(path, data, paths.FilePerm644)
+		if writeErr := fileutil.WriteFile(path, data, paths.FilePerm644); writeErr != nil {
+			logging.LogSwallowedError(writeErr)
+		}
 	})
 }
 
@@ -157,6 +166,6 @@ func ConsumeSignificantCacheChange(projectRoot string) (SignificantCacheChange, 
 // ResetSignificantCacheChangeForTest clears the marker file (tests only).
 func ResetSignificantCacheChangeForTest(projectRoot string) {
 	withSignificantCacheChangeLocked(projectRoot, func(path string) {
-		_ = fileutil.Remove(path)
+		removeSignificantCacheChangeFile(path)
 	})
 }

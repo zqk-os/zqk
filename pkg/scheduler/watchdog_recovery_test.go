@@ -2,9 +2,9 @@ package scheduler
 
 import (
 	"context"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,10 +36,15 @@ func TestWatchdogInterceptor_StalledWorkerAborted(t *testing.T) {
 		t.Fatalf("register failed: %v", err)
 	}
 
-	var notified atomic.Bool
+	// Buffered so the callback can record its notification without blocking
+	// the watchdog when the test has not started waiting yet.
+	notified := make(chan struct{}, 1)
 	interceptor.OnStalledWorker = func(status WorkerStatus) {
 		if status.ID == workerID {
-			notified.Store(true)
+			select {
+			case notified <- struct{}{}:
+			default:
+			}
 		}
 	}
 
@@ -56,7 +61,12 @@ func TestWatchdogInterceptor_StalledWorkerAborted(t *testing.T) {
 		t.Fatalf("timeout: worker context was not cancelled by watchdog")
 	}
 
-	if !notified.Load() {
+	// SweepAndRecover cancels the worker context before it invokes
+	// OnStalledWorker, so observing cancellation does not mean the callback
+	// has run yet. Wait for the callback's notification with a bound.
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
 		t.Fatalf("expected OnStalledWorker callback to be fired")
 	}
 
@@ -76,11 +86,11 @@ func TestWatchdogInterceptor_LockDrainOnStall(t *testing.T) {
 
 	// Create a dummy stale lock file in tempDir
 	lockDir := filepath.Join(tempDir, paths.ProjectDataDir, "locks")
-	if err := os.MkdirAll(lockDir, paths.DirPerm750); err != nil {
+	if err := fileutil.MkdirAll(lockDir, paths.DirPerm750); err != nil {
 		t.Fatalf("failed to create lockdir: %v", err)
 	}
 	staleLockFile := filepath.Join(lockDir, "test_orphan.lock")
-	if err := os.WriteFile(staleLockFile, []byte("stale"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(staleLockFile, []byte("stale"), paths.FilePerm600); err != nil {
 		t.Fatalf("failed to create stale lock file: %v", err)
 	}
 	// Backdate the lock file to be older than threshold

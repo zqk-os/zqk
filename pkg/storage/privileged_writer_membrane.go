@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -93,16 +94,20 @@ func privilegedWriterSocketExists(projectRoots ...string) bool {
 	// In Mode A / standalone, a dead socket left on disk after daemon termination or crash
 	// must not permanently block local operations.
 	if info.Mode()&os.ModeSocket != 0 || strings.HasSuffix(path, socketFileExtension) {
-		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond)
+		conn, dialErr := net.DialTimeout("unix", path, 50*time.Millisecond) //nolint:gosec // G704: connection targets a local Unix domain socket
 		if dialErr != nil {
 			// Socket file exists on disk but no daemon is listening.
 			// If it's a project-scoped socket and not an explicit env override, clean it up.
 			if strings.TrimSpace(zqkenv.PrivilegedWriterSocket().Get()) == "" {
-				_ = fileutil.Remove(path)
+				if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+					logging.LogSwallowedError(rmErr)
+				}
 			}
 			return false
 		}
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
 	return true
 }
@@ -140,7 +145,9 @@ func PrivilegedWriterSocketReachable(projectRoots ...string) bool {
 			if dialErr != nil {
 				continue
 			}
-			_ = conn.Close()
+			if closeErr := conn.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			return true
 		}
 	}
@@ -221,16 +228,6 @@ func errPrivilegedWriterUnavailable(err error) error {
 	return errfmt.Newf("membrane is fail-closed: PrivilegedWriter daemon unavailable").Wrap(err)
 }
 
-// writeObjectViaPrivilegedWriter writes through the PW membrane (fail-closed on dial failure).
-func writeObjectViaPrivilegedWriter(ctx context.Context, id, kind string, data []byte) error {
-	w, err := dialPrivilegedWriter()
-	if err != nil {
-		return errPrivilegedWriterUnavailable(err)
-	}
-	defer w.Close()
-	return w.WriteObject(ctx, id, kind, data, false)
-}
-
 func executeThroughMembrane(localFn func() error, daemonFn func(w *IPCWriter) error, projectRoots ...string) error {
 	if privilegedWriterLocalWriteAllowed(projectRoots...) {
 		return localFn()
@@ -249,22 +246,17 @@ func executeThroughMembrane(localFn func() error, daemonFn func(w *IPCWriter) er
 // the studio tree while the test asserts paths under an isolated root (ghost draft create).
 // TRACK: membrane must not leak test creates into live CAS.
 func (f *FileObjectStorage) writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error) error {
-	if err := caspkg.RefuseCriteriaCASWithoutCategory(kind, isDraft, data); err != nil {
-		return err
-	}
-	if err := caspkg.RefuseCASWithoutDescription(kind, isDraft, data); err != nil {
-		return err
-	}
-	root := ""
 	if f != nil {
-		root = f.projectRoot
+		return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn, f.projectRoot)
 	}
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.WriteObject(ctx, id, kind, data, isDraft)
-	}, root)
+	return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn, "")
 }
 
 func writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error) error {
+	return writeCASThroughMembraneWithRoots(ctx, id, kind, data, isDraft, localFn)
+}
+
+func writeCASThroughMembraneWithRoots(ctx context.Context, id, kind string, data []byte, isDraft bool, localFn func() error, projectRoots ...string) error {
 	if err := caspkg.RefuseCriteriaCASWithoutCategory(kind, isDraft, data); err != nil {
 		return err
 	}
@@ -273,7 +265,7 @@ func writeCASThroughMembrane(ctx context.Context, id, kind string, data []byte, 
 	}
 	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
 		return w.WriteObject(ctx, id, kind, data, isDraft)
-	})
+	}, projectRoots...)
 }
 
 // renameCASThroughMembrane is the ID-change counterpart of writeCASThroughMembrane.
@@ -287,12 +279,6 @@ func (f *FileObjectStorage) renameCASThroughMembrane(ctx context.Context, id, ne
 	}, root)
 }
 
-func renameCASThroughMembrane(ctx context.Context, id, newID, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.RenameObject(ctx, id, newID, kind)
-	})
-}
-
 // deleteCASThroughMembrane is the delete counterpart of writeCASThroughMembrane.
 func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
 	root := ""
@@ -302,10 +288,4 @@ func (f *FileObjectStorage) deleteCASThroughMembrane(ctx context.Context, id, ki
 	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
 		return w.DeleteObject(ctx, id, kind)
 	}, root)
-}
-
-func deleteCASThroughMembrane(ctx context.Context, id, kind string, localFn func() error) error {
-	return executeThroughMembrane(localFn, func(w *IPCWriter) error {
-		return w.DeleteObject(ctx, id, kind)
-	})
 }

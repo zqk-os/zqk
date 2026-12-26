@@ -75,12 +75,12 @@ func (pgm *ProcessGroupManager) RegisterSubprocess(id, jobID, description string
 	if pgm.IsShuttingDown() {
 		// Shutdown already ordered - kill process immediately
 		if killFunc != nil {
-			_ = killFunc() //nolint:errcheck // Best effort
+			logging.LogSwallowedError(killFunc())
 		}
 		return
 	}
 
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&pgm.mu, LockNameProcessGroupRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			pgm.subprocesses[id] = &TrackedSubprocess{
@@ -95,59 +95,60 @@ func (pgm *ProcessGroupManager) RegisterSubprocess(id, jobID, description string
 			}
 			return nil
 		},
-	)
+	))
 }
 
 // UnregisterSubprocess unregisters a subprocess
 func (pgm *ProcessGroupManager) UnregisterSubprocess(id string) {
-	_ = concurrency.RunInLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
 		&pgm.mu, LockNameProcessGroupUnregister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			delete(pgm.subprocesses, id)
 			return nil
 		},
-	)
+	))
 }
 
-// Shutdown orders shutdown of all tracked subprocesses
-// It first attempts graceful shutdown (SIGTERM), then force kills (SIGKILL) if timeout is exceeded
-// Returns error if critical processes didn't complete
-func (pgm *ProcessGroupManager) Shutdown(reason string) error {
-	// Set shutdown flag atomically
-	if !atomic.CompareAndSwapInt32(&pgm.shutdownFlag, 0, 1) {
-		return nil // Already shutting down
-	}
-
-	// Cancel shutdown context to notify all processes
-	pgm.shutdownCancel()
-
-	// Get all tracked subprocesses
-	var subprocesses []*TrackedSubprocess
-	_ = concurrency.RunInRLockWithLogger(
-		&pgm.mu, LockNameProcessGroupShutdownCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+func (pgm *ProcessGroupManager) filterSubprocesses(lockName string, pred func(*TrackedSubprocess) bool) []*TrackedSubprocess {
+	var matched []*TrackedSubprocess
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
+		&pgm.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			subprocesses = make([]*TrackedSubprocess, 0, len(pgm.subprocesses))
+			matched = make([]*TrackedSubprocess, 0, len(pgm.subprocesses))
 			for _, s := range pgm.subprocesses {
-				subprocesses = append(subprocesses, s)
+				if pred == nil || pred(s) {
+					matched = append(matched, s)
+				}
 			}
 			return nil
 		},
-	)
+	))
+	return matched
+}
 
-	// First, send SIGTERM to all process groups (graceful shutdown)
+func sendGracefulSIGTERM(subprocesses []*TrackedSubprocess) {
 	for _, s := range subprocesses {
 		if s.ProcessGroupID != 0 && s.KillFunc == nil {
-			// Create kill function if not provided
 			pgID := s.ProcessGroupID
 			s.KillFunc = func() error {
 				return killPID(pgID, syscall.SIGTERM)
 			}
 		}
 		if s.KillFunc != nil {
-			_ = s.KillFunc() //nolint:errcheck // Best effort - try graceful first
+			logging.LogSwallowedError(s.KillFunc())
 		}
 	}
+}
 
+func forceKillSubprocesses(subprocesses []*TrackedSubprocess) {
+	for _, s := range subprocesses {
+		if s.ProcessGroupID != 0 {
+			logging.LogSwallowedError(killPID(s.ProcessGroupID, syscall.SIGKILL))
+		}
+	}
+}
+
+func (pgm *ProcessGroupManager) waitAndForceKillRemaining(subprocesses []*TrackedSubprocess) {
 	// Wait for graceful shutdown or timeout. Use a fresh context so we actually wait;
 	// pgm.shutdownCtx is already cancelled above, so WithTimeout(pgm.shutdownCtx, ...) would fire immediately.
 	gracefulDone := make(chan bool, 1)
@@ -171,53 +172,34 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 
 	select {
 	case <-gracefulDone:
-		// Check if processes are still running
-		var stillRunning []*TrackedSubprocess
-		_ = concurrency.RunInRLockWithLogger(
-			&pgm.mu, LockNameProcessGroupCheckRunning, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-			func() error {
-				stillRunning = make([]*TrackedSubprocess, 0)
-				for _, s := range pgm.subprocesses {
-					// Check if process is still running (simplified - in real implementation, check process table)
-					stillRunning = append(stillRunning, s)
-				}
-				return nil
-			},
-		)
-
-		// Force kill any remaining processes
-		for _, s := range stillRunning {
-			if s.ProcessGroupID != 0 {
-				// Force kill process group
-				_ = killPID(s.ProcessGroupID, syscall.SIGKILL) //nolint:errcheck // Best effort
-			}
-		}
+		stillRunning := pgm.filterSubprocesses(LockNameProcessGroupCheckRunning, nil)
+		forceKillSubprocesses(stillRunning)
 	case <-time.After(pgm.shutdownTimeout):
-		// Timeout - force kill all
-		for _, s := range subprocesses {
-			if s.ProcessGroupID != 0 {
-				_ = killPID(s.ProcessGroupID, syscall.SIGKILL) //nolint:errcheck // Best effort
-			}
-		}
+		forceKillSubprocesses(subprocesses)
+	}
+}
+
+// Shutdown orders shutdown of all tracked subprocesses
+// It first attempts graceful shutdown (SIGTERM), then force kills (SIGKILL) if timeout is exceeded
+// Returns error if critical processes didn't complete
+func (pgm *ProcessGroupManager) Shutdown(reason string) error {
+	// Set shutdown flag atomically
+	if !atomic.CompareAndSwapInt32(&pgm.shutdownFlag, 0, 1) {
+		return nil // Already shutting down
 	}
 
-	// Check if critical processes are still running
-	var criticalRunning []*TrackedSubprocess
-	_ = concurrency.RunInRLockWithLogger(
-		&pgm.mu, LockNameProcessGroupCheckCritical, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			criticalRunning = make([]*TrackedSubprocess, 0)
-			for _, s := range pgm.subprocesses {
-				if s.Critical {
-					// In real implementation, check if process is actually still running
-					criticalRunning = append(criticalRunning, s)
-				}
-			}
-			return nil
-		},
-	)
+	// Cancel shutdown context to notify all processes
+	pgm.shutdownCancel()
 
-	// If critical subprocesses are still running, return error
+	// Get all tracked subprocesses and send SIGTERM (graceful shutdown)
+	subprocesses := pgm.filterSubprocesses(LockNameProcessGroupShutdownCopy, nil)
+	sendGracefulSIGTERM(subprocesses)
+	pgm.waitAndForceKillRemaining(subprocesses)
+
+	// Check if critical processes are still running
+	criticalRunning := pgm.filterSubprocesses(LockNameProcessGroupCheckCritical, func(s *TrackedSubprocess) bool {
+		return s.Critical
+	})
 	if len(criticalRunning) > 0 {
 		return errfmt.Errorf("critical subprocesses still running after shutdown: %v", criticalRunning)
 	}
@@ -228,7 +210,7 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 // GetStatus returns the current status of all tracked subprocesses
 func (pgm *ProcessGroupManager) GetStatus() ProcessGroupStatus {
 	var subprocessStatuses []SubprocessStatus
-	_ = concurrency.RunInRLockWithLogger(
+	logging.LogSwallowedError(concurrency.RunInRLockWithLogger(
 		&pgm.mu, LockNameProcessGroupGetStatus, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			subprocessStatuses = make([]SubprocessStatus, 0, len(pgm.subprocesses))
@@ -245,7 +227,7 @@ func (pgm *ProcessGroupManager) GetStatus() ProcessGroupStatus {
 			}
 			return nil
 		},
-	)
+	))
 	return ProcessGroupStatus{
 		ShuttingDown:    pgm.IsShuttingDown(),
 		Subprocesses:    subprocessStatuses,

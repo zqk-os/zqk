@@ -171,6 +171,12 @@ func workflowExecContext(ctx context.Context, server *Server, timeout time.Durat
 			base = shutdown
 		}
 	}
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		base = withMCPConnectionState(base, cs)
+	}
+	if secCtx := server.effectiveSecurityContext(ctx); secCtx != nil {
+		base = pkgctx.WithSecurityContext(base, secCtx)
+	}
 	if timeout <= 0 {
 		timeout = workflowObjectListTimeout
 	}
@@ -178,7 +184,7 @@ func workflowExecContext(ctx context.Context, server *Server, timeout time.Durat
 }
 
 func workflowFormat(args map[string]any) string {
-	if f, ok := args[objects.FieldKeyFormat].(string); ok && f != emptyValue {
+	if f := objects.GetString(args, objects.FieldKeyFormat); f != emptyValue {
 		return f
 	}
 	return workflowFormatJSON

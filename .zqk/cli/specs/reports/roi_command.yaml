@@ -16,3 +16,11 @@ description: |-
       zqk reports roi --format markdown --since 30d
       Generate a machine-readable JSON ROI report since an RFC3339 timestamp
       zqk reports roi --format json --since 2026-01-01T00:00:00Z
+flags:
+  - name: benchmark
+    type: bool
+    default: false
+    description: Include single-repo or multi-repo fleet token-savings benchmark scorecard
+  - name: repos
+    type: string_slice
+    description: Comma-separated or repeated repository paths to aggregate fleet ROI telemetry

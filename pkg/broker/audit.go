@@ -8,8 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -169,61 +172,61 @@ func (l *AuditLog) Query(filter AuditQueryFilter) ([]AuditEntry, error) {
 		return nil, errfmt.Errorf("broker audit log is nil")
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	return concurrency.WithLocked2(&l.mu, func() ([]AuditEntry, error) {
 
-	all, err := l.readAllLocked()
-	if err != nil {
-		return nil, err
-	}
+		all, err := l.readAllLocked()
+		if err != nil {
+			return nil, err
+		}
 
-	reqID := strings.TrimSpace(filter.RequestID)
-	principal := strings.TrimSpace(filter.Principal)
-	personaRef := strings.TrimSpace(filter.PersonaRef)
-	role := strings.TrimSpace(filter.Role)
-	capability := strings.TrimSpace(filter.Capability)
-	operation := strings.TrimSpace(filter.Operation)
-	grantID := strings.TrimSpace(filter.GrantID)
-	decision := strings.TrimSpace(filter.Decision)
+		reqID := strings.TrimSpace(filter.RequestID)
+		principal := strings.TrimSpace(filter.Principal)
+		personaRef := strings.TrimSpace(filter.PersonaRef)
+		role := strings.TrimSpace(filter.Role)
+		capability := strings.TrimSpace(filter.Capability)
+		operation := strings.TrimSpace(filter.Operation)
+		grantID := strings.TrimSpace(filter.GrantID)
+		decision := strings.TrimSpace(filter.Decision)
 
-	matched := make([]AuditEntry, 0, len(all))
-	for _, e := range all {
-		if reqID != emptyValue && e.RequestID != reqID {
-			continue
+		matched := make([]AuditEntry, 0, len(all))
+		for _, e := range all {
+			if reqID != emptyValue && e.RequestID != reqID {
+				continue
+			}
+			if principal != emptyValue && e.Principal != principal {
+				continue
+			}
+			if personaRef != emptyValue && e.PersonaRef != personaRef {
+				continue
+			}
+			if role != emptyValue && !strings.EqualFold(e.Role, role) {
+				continue
+			}
+			if capability != emptyValue && e.Capability != capability {
+				continue
+			}
+			if operation != emptyValue && e.Operation != operation {
+				continue
+			}
+			if grantID != emptyValue && e.GrantID != grantID {
+				continue
+			}
+			if decision != emptyValue && e.Decision != decision {
+				continue
+			}
+			if filter.Since != nil && e.Timestamp.Before(filter.Since.UTC()) {
+				continue
+			}
+			if filter.Until != nil && e.Timestamp.After(filter.Until.UTC()) {
+				continue
+			}
+			matched = append(matched, e)
+			if filter.Limit > 0 && len(matched) >= filter.Limit {
+				break
+			}
 		}
-		if principal != emptyValue && e.Principal != principal {
-			continue
-		}
-		if personaRef != emptyValue && e.PersonaRef != personaRef {
-			continue
-		}
-		if role != emptyValue && !strings.EqualFold(e.Role, role) {
-			continue
-		}
-		if capability != emptyValue && e.Capability != capability {
-			continue
-		}
-		if operation != emptyValue && e.Operation != operation {
-			continue
-		}
-		if grantID != emptyValue && e.GrantID != grantID {
-			continue
-		}
-		if decision != emptyValue && e.Decision != decision {
-			continue
-		}
-		if filter.Since != nil && e.Timestamp.Before(filter.Since.UTC()) {
-			continue
-		}
-		if filter.Until != nil && e.Timestamp.After(filter.Until.UTC()) {
-			continue
-		}
-		matched = append(matched, e)
-		if filter.Limit > 0 && len(matched) >= filter.Limit {
-			break
-		}
-	}
-	return matched, nil
+		return matched, nil
+	})
 }
 
 // VerifyChain validates the entire hash chain from genesis to the latest entry,
@@ -233,29 +236,29 @@ func (l *AuditLog) VerifyChain() error {
 		return errfmt.Errorf("broker audit log is nil")
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	return concurrency.WithLocked(&l.mu, func() error {
 
-	all, err := l.readAllLocked()
-	if err != nil {
-		return err
-	}
+		all, err := l.readAllLocked()
+		if err != nil {
+			return err
+		}
 
-	expectedPrev := storage.StreamChainGenesisHash
-	for idx, entry := range all {
-		if entry.PrevHash != expectedPrev {
-			return errfmt.Errorf("broker audit log chain broken at index %d (request_id=%s): prev_hash=%q want %q", idx, entry.RequestID, entry.PrevHash, expectedPrev)
+		expectedPrev := storage.StreamChainGenesisHash
+		for idx, entry := range all {
+			if entry.PrevHash != expectedPrev {
+				return errfmt.Errorf("broker audit log chain broken at index %d (request_id=%s): prev_hash=%q want %q", idx, entry.RequestID, entry.PrevHash, expectedPrev)
+			}
+			computed, hashErr := computeAuditEntryHash(entry)
+			if hashErr != nil {
+				return errfmt.Newf("broker audit log: recompute hash at index %d", idx).Wrap(hashErr)
+			}
+			if entry.EntryHash != computed {
+				return errfmt.Errorf("broker audit log tampered at index %d (request_id=%s): entry_hash=%q want %q", idx, entry.RequestID, entry.EntryHash, computed)
+			}
+			expectedPrev = entry.EntryHash
 		}
-		computed, hashErr := computeAuditEntryHash(entry)
-		if hashErr != nil {
-			return errfmt.Newf("broker audit log: recompute hash at index %d", idx).Wrap(hashErr)
-		}
-		if entry.EntryHash != computed {
-			return errfmt.Errorf("broker audit log tampered at index %d (request_id=%s): entry_hash=%q want %q", idx, entry.RequestID, entry.EntryHash, computed)
-		}
-		expectedPrev = entry.EntryHash
-	}
-	return nil
+		return nil
+	})
 }
 
 func (l *AuditLog) readHeadHashLocked() (string, error) {
@@ -281,7 +284,11 @@ func (l *AuditLog) readAllLocked() ([]AuditEntry, error) {
 		}
 		return nil, errfmt.Newf("broker audit log: open %s", l.logPath).Wrap(err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, auditScanInitialBufLen), auditScanMaxBufLen)

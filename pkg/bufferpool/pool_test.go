@@ -7,8 +7,8 @@ package bufferpool_test
 import (
 	"bufio"
 	"bytes"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
-	"os"
 	"strings"
 	"testing"
 
@@ -69,7 +69,7 @@ func TestLicenseHeaders(t *testing.T) {
 	const expectedCopyright = "// Copyright 2026 ZQK Authors. All rights reserved."
 
 	for _, fname := range files {
-		data, err := os.ReadFile(fname)
+		data, err := fileutil.ReadFile(fname)
 		if err != nil {
 			t.Fatalf("failed to read %s: %v", fname, err)
 		}

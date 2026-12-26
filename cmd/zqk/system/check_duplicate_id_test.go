@@ -188,7 +188,7 @@ enforcement_level: required
 	// Verify correct file has no validation errors
 	correctValidationIssues := findIssuesByCategory(correctFileResult.Issues, "instance_validation")
 	for _, issue := range correctValidationIssues {
-		if contains(issue.Message, "body") || contains(issue.Message, "category") {
+		if strings.Contains(issue.Message, "body") || strings.Contains(issue.Message, "category") {
 			t.Errorf("Correct file should not have validation errors: %s", issue.Message)
 		}
 	}

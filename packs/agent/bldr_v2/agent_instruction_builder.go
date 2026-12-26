@@ -63,6 +63,19 @@ func (b *AgentInstructionBuilder) addAgentInstructionFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("AGI-004"))
+	// Agent instructions identify themselves by their instruction text. The
+	// inherited base title is optional for this kind.
+	b.AddFieldBuilder(builders.NewFieldBuilder("title", "string").
+		WithValidation(builders.NewValidationBuilder().
+			DisplayLength(120).
+			MinLength(5).
+			Pattern("^.+$").
+			Required(false).
+			Build()).
+		WithTraits("listable", "readable", "writable", "modifiable", "filterable", "sortable", "searchable").
+		WithPermissions("rwx").
+		WithSemanticType("statement").
+		WithProfileCode("BSE-002"))
 	b.AddFieldBuilder(builders.NewFieldBuilder("instruction", "text").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").

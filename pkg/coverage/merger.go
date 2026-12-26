@@ -311,7 +311,7 @@ func (p *MergedProfile) Format() []byte {
 	if mode == "" {
 		mode = ModeAtomic
 	}
-	buf.WriteString(fmt.Sprintf("mode: %s\n", mode))
+	fmt.Fprintf(&buf, "mode: %s\n", mode)
 	for _, b := range p.SortedBlocks() {
 		buf.WriteString(b.Format())
 		buf.WriteByte('\n')

@@ -14,7 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -46,21 +47,41 @@ func resolveSystemCliContextWithFallback(cmd *cobra.Command) (*cli.Context, erro
 	return getSystemCliContext(cmd)
 }
 
+var (
+	systemStorageFactoryProvider = storage.NewStorageFactory
+	systemStorageProviderFactory = cli.NewStorageProviderFromFactory
+)
+
+func shutdownStorageProvider(sp storage.ObjectStorageProvider) {
+	if sp != nil {
+		logging.LogSwallowedError(sp.Shutdown(context.Background()))
+	}
+}
+
+func stopAsyncValidatorBestEffort(v *validation.AsyncValidator) {
+	if v != nil {
+		logging.LogSwallowedError(v.Stop())
+	}
+}
+
+func runLocked(mu sync.Locker, fn func()) {
+	logging.LogSwallowedError(concurrency.RunInLock(mu, func() error {
+		fn()
+		return nil
+	}))
+}
+
 // initCheckCoordinationStorage creates a storage provider and cleanup closure for async check coordination.
 func initCheckCoordinationStorage(projectRoot string) (storage.ObjectStorageProvider, func()) {
 	if projectRoot == emptyValue {
 		return nil, func() {}
 	}
-	factory, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), projectRoot)
+	sp, cleanup, err := openStorageProvider(pkgctx.NewSystemContext(), projectRoot)
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return nil, func() {}
 	}
-	sp := factory.GetStorage()
-	return sp, func() {
-		if sp != nil {
-			_ = sp.Shutdown(context.Background())
-		}
-	}
+	return sp, cleanup
 }
 
 // bindSystemCliContextRunner binds an async progress handler that resolves a system CLI context.
@@ -141,15 +162,13 @@ func getCommandSystemContext(cmd *cobra.Command) context.Context {
 
 // openStorageProvider creates a StorageFactory for projectRoot and returns its ObjectStorageProvider along with a deferrable cleanup function.
 func openStorageProvider(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, func(), error) {
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := systemStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, nil, errfmt.Newf("storage factory").Wrap(err)
 	}
 	storageProvider := factory.GetStorage()
 	cleanup := func() {
-		if storageProvider != nil {
-			_ = storageProvider.Shutdown(context.Background())
-		}
+		shutdownStorageProvider(storageProvider)
 	}
 	return storageProvider, cleanup, nil
 }
@@ -159,7 +178,7 @@ func initSeedingStorage(ctx context.Context, projectRoot, purpose string) (stora
 	if projectRoot == emptyValue {
 		return nil, nil, errfmt.Errorf("project root is empty")
 	}
-	factory, ferr := storage.NewStorageFactory(ctx, projectRoot)
+	factory, ferr := systemStorageFactoryProvider(ctx, projectRoot)
 	if ferr != nil {
 		return nil, nil, errfmt.Newf("storage factory for %s", purpose).Wrap(ferr)
 	}
@@ -179,7 +198,7 @@ func openSystemStorageWithContext(cmd *cobra.Command) (*cli.Context, storage.Obj
 
 	if p := cli.GetStorageProvider(cmd.Context()); p != nil {
 		if sp, ok := p.(storage.ObjectStorageProvider); ok {
-			return ctx, sp, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), func() {}, nil
+			return ctx, sp, pkgctx.NewSystemSecurityContext(), pkgctx.GetStorageContext(), func() {}, nil
 		}
 	}
 
@@ -193,7 +212,7 @@ func openSystemStorageWithContext(cmd *cobra.Command) (*cli.Context, storage.Obj
 		return nil, nil, nil, nil, nil, err
 	}
 
-	return ctx, storageProvider, pkgctx.NewSystemSecurityContext(), pkgctx.NewStorageContext(), cleanup, nil
+	return ctx, storageProvider, pkgctx.NewSystemSecurityContext(), pkgctx.GetStorageContext(), cleanup, nil
 }
 
 // initAuditAggregationSetup initializes project root, storage provider, audit aggregation service, and logger from command.
@@ -239,7 +258,7 @@ func openCommandMetricsStore(projectRoot string) (*clipkg.FileMetricsStore, erro
 
 // getFileObjectStorage initializes a storage factory for projectRoot and unwraps its FileObjectStorage.
 func getFileObjectStorage(ctx context.Context, projectRoot string) (*storage.FileObjectStorage, error) {
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	factory, err := systemStorageFactoryProvider(ctx, projectRoot)
 	if err != nil {
 		return nil, errfmt.Newf("failed to create storage factory").Wrap(err)
 	}
@@ -450,6 +469,7 @@ func newConsoleColors() ConsoleColors {
 func walkYAMLFiles(dir string, fn func(path string, info fileutil.FileInfo) error) error {
 	return filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() || appledouble.SkipPathInTreeWalk(path) {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if fileutil.IsYAMLPath(strings.ToLower(path)) {
@@ -485,7 +505,7 @@ func writeGoroutineProfile(filename string, debugLevel ...int) error {
 
 // loadAndExpandSnapshot loads and expands a compressed snapshot from the specified input path flag.
 func loadAndExpandSnapshot(cmd *cobra.Command, projectRoot string) ([]map[string]any, error) {
-	inputPath, _ := cmd.Flags().GetString("input")
+	inputPath := flagutil.String(cmd, "input")
 	if !filepath.IsAbs(inputPath) {
 		inputPath = filepath.Join(projectRoot, inputPath)
 	}
@@ -541,11 +561,10 @@ func processExpandedSnapshotParallel(
 	var firstError error
 
 	recordError := func(err error) {
-		_ = concurrency.RunInLock(&mu, func() error {
+		runLocked(&mu, func() {
 			if firstError == nil {
 				firstError = err
 			}
-			return nil
 		})
 	}
 
@@ -574,25 +593,20 @@ func processExpandedSnapshotParallel(
 					if ctx.Err() != nil {
 						return
 					}
-					kind, ok := obj[objects.FieldKeyKind].(string)
-					if !ok || kind == "" {
-						_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
-						continue
-					}
-					id, ok := obj[objects.FieldKeyID].(string)
-					if !ok || id == "" {
-						_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
+					kind := objects.GetString(obj, objects.FieldKeyKind)
+					id := objects.GetString(obj, objects.FieldKeyID)
+					if kind == "" || id == "" {
+						runLocked(&mu, func() { stats.Skipped++ })
 						continue
 					}
 					if err := processFn(kind, id, obj); err != nil {
 						recordError(err)
 					} else {
-						_ = concurrency.RunInLock(&mu, func() error {
+						runLocked(&mu, func() {
 							stats.Written++
 							if stats.Written%expandedObjectActivityTouchStride == 0 {
 								cli.TouchMeaningfulActivity()
 							}
-							return nil
 						})
 					}
 				}
@@ -683,5 +697,15 @@ func requireProjectRoot(proc *cli.Processor) (string, error) {
 
 // createSystemStorageProvider creates a storage factory and returns its ObjectStorageProvider.
 func createSystemStorageProvider(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
-	return cli.NewStorageProviderFromFactory(ctx, projectRoot)
+	return systemStorageProviderFactory(ctx, projectRoot)
+}
+
+// createDefaultSystemStorageProvider creates a system context and its storage provider for projectRoot.
+func createDefaultSystemStorageProvider(projectRoot string) (context.Context, storage.ObjectStorageProvider, error) {
+	systemCtx := pkgctx.NewSystemContext()
+	storageProvider, err := createSystemStorageProvider(systemCtx, projectRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	return systemCtx, storageProvider, nil
 }

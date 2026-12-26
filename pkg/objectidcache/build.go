@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -60,17 +59,10 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 	// entries unnecessarily. The mtime check has a 1-second tolerance.
 	// CRITICAL: Get entry count before cleanup to detect if cleanup is too aggressive
 	var entryCountBeforeCleanup int
-	_ = concurrency.WithRLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildGetCountBefore,
-		func() error {
-			entryCountBeforeCleanup = len(ctx.Cache.idToKind)
-			return nil
-		},
-	)
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildGetCountBefore, false, func() error {
+		entryCountBeforeCleanup = len(ctx.Cache.idToKind)
+		return nil
+	})
 
 	staleCount := ctx.Cache.ValidateAndCleanStale()
 	if staleCount > 0 {
@@ -96,17 +88,10 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 	}
 
 	var entryCount int
-	_ = concurrency.WithRLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildGetCountAfter,
-		func() error {
-			entryCount = len(ctx.Cache.idToKind)
-			return nil
-		},
-	)
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildGetCountAfter, false, func() error {
+		entryCount = len(ctx.Cache.idToKind)
+		return nil
+	})
 
 	if entryCount > 0 {
 		logging.Fluent(ctx.Logger).Debug("Using cached object ID cache").
@@ -125,26 +110,19 @@ func tryLoadExistingCache(ctx *CacheBuildContext) (bool, error) {
 
 // clearCacheForRebuild clears the cache before rebuilding and sets processDir for the build.
 func clearCacheForRebuild(ctx *CacheBuildContext, kinds []string) {
-	_ = concurrency.WithLockTimeout(
-		&ctx.Cache.mu,
-		pkgctx.NewSystemContext(),
-		nil,
-		logging.NewLockLoggerAdapter(ctx.Logger),
-		LockNameCacheBuildClear,
-		func() error {
-			ctx.Cache.byKind = make(map[string][]KindBucketEntry)
-			for _, kind := range kinds {
-				if !storage.IsHighVolumeKindForCache(kind) && kind != objects.KindBaseMetric {
-					ctx.Cache.byKind[kind] = []KindBucketEntry{}
-				}
+	ctx.Cache.withSystemLockOrLog(LockNameCacheBuildClear, true, func() error {
+		ctx.Cache.byKind = make(map[string][]KindBucketEntry)
+		for _, kind := range kinds {
+			if !storage.IsHighVolumeKindForCache(kind) && kind != objects.KindBaseMetric {
+				ctx.Cache.byKind[kind] = []KindBucketEntry{}
 			}
-			ctx.Cache.idToKind = make(map[string]string)
-			ctx.Cache.idToIndex = make(map[string]int)
-			ctx.Cache.countByKind = nil
-			ctx.Cache.processDir = datacell.ProcessPrimaryDir(ctx.ProjectRoot)
-			return nil
-		},
-	)
+		}
+		ctx.Cache.idToKind = make(map[string]string)
+		ctx.Cache.idToIndex = make(map[string]int)
+		ctx.Cache.countByKind = nil
+		ctx.Cache.processDir = datacell.ProcessPrimaryDir(ctx.ProjectRoot)
+		return nil
+	})
 	storage.InvalidateListCache()
 }
 
@@ -198,21 +176,9 @@ func processCacheJob(ctx *CacheBuildContext, job cacheJob) error {
 		entries[file.ObjectID] = entry
 	}
 
-	// CRITICAL: Call AddEntriesFromBuild in the same goroutine that holds the lock.
-	// WithLockTimeout runs its callback in a new goroutine; if the lock times out the parent
-	// releases the lock while the child still runs, allowing another worker to run and causing
-	// concurrent map writes (fatal error: concurrent map writes). Use RunInLockWithLogger so
-	// the map writes happen while we hold the lock and no other worker can run AddEntriesFromBuild.
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	_ = concurrency.RunInLockWithLogger(
-		&ctx.Cache.mu,
-		LockNameCacheBuildStoreEntries,
-		logging.NewLockLoggerAdapter(logger),
-		func() error {
-			ctx.Cache.AddEntriesFromBuild(ctx.ProjectRoot, entries)
-			return nil
-		},
-	)
+	// AddEntriesFromBuild acquires ctx.Cache.mu via RunInLockWithLogger in the calling goroutine,
+	// guaranteeing serialized map writes across parallel cache build workers.
+	ctx.Cache.AddEntriesFromBuild(ctx.ProjectRoot, entries)
 
 	return nil
 }
@@ -290,6 +256,7 @@ func buildCacheInParallel(ctx *CacheBuildContext, kinds []string) error {
 	for i := 0; i < len(jobs); i++ {
 		if err := <-results; err != nil {
 			// Log but continue
+			logging.LogSwallowedError(err)
 		}
 	}
 	return nil

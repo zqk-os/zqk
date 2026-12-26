@@ -1,6 +1,7 @@
 package cli
 
 import (
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 )
 
 func TestDataLoader_LoadFromString(t *testing.T) {
-	dl := NewDataLoader(logging.GetLogger())
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	// Valid inline YAML
 	data, path, err := dl.LoadFromString("id: GOAL-1\ntitle: My Goal\n")
@@ -32,7 +33,7 @@ func TestDataLoader_LoadFromString(t *testing.T) {
 }
 
 func TestDataLoader_LoadFromFile(t *testing.T) {
-	dl := NewDataLoader(logging.GetLogger())
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
 	tmpDir := t.TempDir()
 
 	validFile := filepath.Join(tmpDir, "valid.yaml")
@@ -69,7 +70,7 @@ func TestDataLoader_LoadFromFile(t *testing.T) {
 }
 
 func TestDataLoader_LoadData_CommandFlags(t *testing.T) {
-	dl := NewDataLoader(logging.GetLogger())
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	cmd := &cobra.Command{Use: "create"}
 	cmd.Flags().String("file", "", "")
@@ -77,7 +78,9 @@ func TestDataLoader_LoadData_CommandFlags(t *testing.T) {
 	cmd.Flags().StringArray("field", nil, "")
 
 	// 1. With --data
-	cmd.Flags().Set("data", "id: REQ-1\ndescription: A requirement")
+	if err := cmd.Flags().Set("data", "id: REQ-1\ndescription: A requirement"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	data, _, err := dl.LoadData(cmd, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -87,8 +90,12 @@ func TestDataLoader_LoadData_CommandFlags(t *testing.T) {
 	}
 
 	// 2. With --field overrides
-	cmd.Flags().Set("data", "id: REQ-1\ntitle: Old Title")
-	cmd.Flags().Set("field", "title=New Title")
+	if err := cmd.Flags().Set("data", "id: REQ-1\ntitle: Old Title"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if err := cmd.Flags().Set("field", "title=New Title"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
 	data, _, err = dl.LoadData(cmd, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -99,7 +106,7 @@ func TestDataLoader_LoadData_CommandFlags(t *testing.T) {
 }
 
 func TestDataLoader_DraftAndStdin(t *testing.T) {
-	dl := NewDataLoader(logging.GetLogger())
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
 
 	// Nil / empty hints
 	p, err := dl.tryLastDraft(nil)

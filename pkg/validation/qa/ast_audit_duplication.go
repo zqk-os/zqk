@@ -161,6 +161,11 @@ func findCommonSubsequence(s1, s2 []statementInfo) (maxStmts int, maxLines int) 
 	return maxStmts, maxLines
 }
 
+type declaredStringMap struct {
+	name string
+	keys map[string]bool
+}
+
 // auditMapKeyReferenceDrift flags functions that test individual keys of a package-level map
 // via sequential comparisons rather than looking them up directly in the map.
 func (a *ASTAuditor) auditMapKeyReferenceDrift(file *ast.File) []Violation {
@@ -168,6 +173,29 @@ func (a *ASTAuditor) auditMapKeyReferenceDrift(file *ast.File) []Violation {
 		return nil
 	}
 
+	constStrings := collectFileConstStrings(file)
+	declaredMaps := collectDeclaredStringMaps(file, constStrings)
+	if len(declaredMaps) == 0 {
+		return nil
+	}
+
+	var violations []Violation
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		for _, m := range declaredMaps {
+			if v := a.auditFuncMapKeyDrift(fn, m, constStrings); v != nil {
+				violations = append(violations, *v)
+			}
+		}
+	}
+
+	return violations
+}
+
+func collectFileConstStrings(file *ast.File) map[string]string {
 	constStrings := make(map[string]string)
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
@@ -180,23 +208,47 @@ func (a *ASTAuditor) auditMapKeyReferenceDrift(file *ast.File) []Violation {
 				continue
 			}
 			for j, name := range valSpec.Names {
-				if j < len(valSpec.Values) {
-					if lit, ok := valSpec.Values[j].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if val, err := strconv.Unquote(lit.Value); err == nil {
-							constStrings[name.Name] = val
-						}
+				if j >= len(valSpec.Values) {
+					continue
+				}
+				if lit, ok := valSpec.Values[j].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if val, err := strconv.Unquote(lit.Value); err == nil {
+						constStrings[name.Name] = val
 					}
 				}
 			}
 		}
 	}
+	return constStrings
+}
 
-	type mapInfo struct {
-		name string
-		keys map[string]bool
+func isStringKeyMapType(expr ast.Expr) bool {
+	mapType, ok := expr.(*ast.MapType)
+	if !ok {
+		return false
 	}
-	var declaredMaps []mapInfo
+	ident, ok := mapType.Key.(*ast.Ident)
+	return ok && ident.Name == "string"
+}
 
+func resolveConstStringExpr(expr ast.Expr, constStrings map[string]string) (string, bool) {
+	switch node := expr.(type) {
+	case *ast.BasicLit:
+		if node.Kind == token.STRING {
+			if val, err := strconv.Unquote(node.Value); err == nil {
+				return val, true
+			}
+		}
+	case *ast.Ident:
+		if val, ok := constStrings[node.Name]; ok {
+			return val, true
+		}
+	}
+	return "", false
+}
+
+func collectDeclaredStringMaps(file *ast.File, constStrings map[string]string) []declaredStringMap {
+	var declaredMaps []declaredStringMap
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -209,149 +261,92 @@ func (a *ASTAuditor) auditMapKeyReferenceDrift(file *ast.File) []Violation {
 			}
 			for i, val := range valSpec.Values {
 				comp, ok := val.(*ast.CompositeLit)
-				if !ok {
+				if !ok || (!isStringKeyMapType(comp.Type) && !isStringKeyMapType(valSpec.Type)) {
 					continue
 				}
-				isStringKeyMap := false
-				if mapType, ok := comp.Type.(*ast.MapType); ok {
-					if ident, ok := mapType.Key.(*ast.Ident); ok && ident.Name == "string" {
-						isStringKeyMap = true
-					}
-				} else if valSpec.Type != nil {
-					if mapType, ok := valSpec.Type.(*ast.MapType); ok {
-						if ident, ok := mapType.Key.(*ast.Ident); ok && ident.Name == "string" {
-							isStringKeyMap = true
-						}
-					}
-				}
-				if !isStringKeyMap {
+				if i >= len(valSpec.Names) || valSpec.Names[i].Name == "" {
 					continue
 				}
-
-				var name string
-				if i < len(valSpec.Names) {
-					name = valSpec.Names[i].Name
-				}
-				if name == "" {
-					continue
-				}
-
-				keys := make(map[string]bool)
-				for _, elt := range comp.Elts {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					switch kNode := kv.Key.(type) {
-					case *ast.BasicLit:
-						if kNode.Kind == token.STRING {
-							if k, err := strconv.Unquote(kNode.Value); err == nil && k != "" {
-								keys[k] = true
-							}
-						}
-					case *ast.Ident:
-						if val, ok := constStrings[kNode.Name]; ok && val != "" {
-							keys[val] = true
-						}
-					}
-				}
-
+				keys := extractCompositeMapStringKeys(comp, constStrings)
 				if len(keys) >= 3 {
-					declaredMaps = append(declaredMaps, mapInfo{
-						name: name,
+					declaredMaps = append(declaredMaps, declaredStringMap{
+						name: valSpec.Names[i].Name,
 						keys: keys,
 					})
 				}
 			}
 		}
 	}
+	return declaredMaps
+}
 
-	if len(declaredMaps) == 0 {
+func extractCompositeMapStringKeys(comp *ast.CompositeLit, constStrings map[string]string) map[string]bool {
+	keys := make(map[string]bool)
+	for _, elt := range comp.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if k, ok := resolveConstStringExpr(kv.Key, constStrings); ok && k != "" {
+			keys[k] = true
+		}
+	}
+	return keys
+}
+
+func (a *ASTAuditor) auditFuncMapKeyDrift(fn *ast.FuncDecl, m declaredStringMap, constStrings map[string]string) *Violation {
+	indexesMap := false
+	matchedEqKeys := make(map[string]bool)
+	matchedReturnKeys := make(map[string]bool)
+
+	recordMatch := func(expr ast.Expr, target map[string]bool) {
+		if s, ok := resolveConstStringExpr(expr, constStrings); ok && m.keys[s] {
+			target[s] = true
+		}
+	}
+
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.Ident:
+			if node.Name == m.name {
+				indexesMap = true
+			}
+		case *ast.BinaryExpr:
+			if node.Op == token.EQL || node.Op == token.NEQ {
+				recordMatch(node.X, matchedEqKeys)
+				recordMatch(node.Y, matchedEqKeys)
+			}
+		case *ast.ReturnStmt:
+			for _, res := range node.Results {
+				recordMatch(res, matchedReturnKeys)
+			}
+		}
+		return true
+	})
+
+	if indexesMap || (len(matchedEqKeys) < 2 && len(matchedReturnKeys) < 3) {
 		return nil
 	}
 
-	var violations []Violation
+	matched := mergeSortedKeySets(matchedEqKeys, matchedReturnKeys)
+	return &Violation{
+		Pos:      a.fset.Position(fn.Pos()),
+		Type:     ViolationTypeDuplication,
+		Message:  fmt.Sprintf("Duplication/drift risk: function '%s' duplicates references to keys of map '%s' (%s). Use map lookup or canonical table.", fn.Name.Name, m.name, strings.Join(matched, ", ")),
+		Severity: "medium",
+	}
+}
 
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-
-		for _, m := range declaredMaps {
-			indexesMap := false
-			matchedEqKeys := make(map[string]bool)
-			matchedReturnKeys := make(map[string]bool)
-
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if n == nil {
-					return true
-				}
-				if id, ok := n.(*ast.Ident); ok && id.Name == m.name {
-					indexesMap = true
-				}
-				if bin, ok := n.(*ast.BinaryExpr); ok {
-					if bin.Op == token.EQL || bin.Op == token.NEQ {
-						checkExpr := func(e ast.Expr) {
-							switch x := e.(type) {
-							case *ast.BasicLit:
-								if x.Kind == token.STRING {
-									if s, err := strconv.Unquote(x.Value); err == nil && m.keys[s] {
-										matchedEqKeys[s] = true
-									}
-								}
-							case *ast.Ident:
-								if s, ok := constStrings[x.Name]; ok && m.keys[s] {
-									matchedEqKeys[s] = true
-								}
-							}
-						}
-						checkExpr(bin.X)
-						checkExpr(bin.Y)
-					}
-				}
-				if ret, ok := n.(*ast.ReturnStmt); ok {
-					for _, res := range ret.Results {
-						switch x := res.(type) {
-						case *ast.BasicLit:
-							if x.Kind == token.STRING {
-								if s, err := strconv.Unquote(x.Value); err == nil && m.keys[s] {
-									matchedReturnKeys[s] = true
-								}
-							}
-						case *ast.Ident:
-							if s, ok := constStrings[x.Name]; ok && m.keys[s] {
-								matchedReturnKeys[s] = true
-							}
-						}
-					}
-				}
-				return true
-			})
-
-			if !indexesMap {
-				if len(matchedEqKeys) >= 2 || len(matchedReturnKeys) >= 3 {
-					var matched []string
-					for k := range matchedEqKeys {
-						matched = append(matched, k)
-					}
-					for k := range matchedReturnKeys {
-						if !matchedEqKeys[k] {
-							matched = append(matched, k)
-						}
-					}
-					sort.Strings(matched)
-
-					violations = append(violations, Violation{
-						Pos:      a.fset.Position(fn.Pos()),
-						Type:     ViolationTypeDuplication,
-						Message:  fmt.Sprintf("Duplication/drift risk: function '%s' duplicates references to keys of map '%s' (%s). Use map lookup or canonical table.", fn.Name.Name, m.name, strings.Join(matched, ", ")),
-						Severity: "medium",
-					})
-				}
-			}
+func mergeSortedKeySets(primary, secondary map[string]bool) []string {
+	matched := make([]string, 0, len(primary))
+	for k := range primary {
+		matched = append(matched, k)
+	}
+	for k := range secondary {
+		if !primary[k] {
+			matched = append(matched, k)
 		}
 	}
-
-	return violations
+	sort.Strings(matched)
+	return matched
 }

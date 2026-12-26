@@ -182,7 +182,7 @@ func (e *DiagnosticsRemedyEngine) diagnoseSeedingPreconditions() []RemedyPlan {
 			Description: "No persona objects found in .zqk/process/personas",
 			ActionType:  ActionSeed,
 			Target:      targetPersonas,
-			Command:     paths.CLICommandName + " system agent-onboard",
+			Command:     paths.CLICommandName + " system agent-onboard --apply",
 			Confidence:  1.0,
 			AutoApply:   e.PersonaSeeder != nil,
 		})

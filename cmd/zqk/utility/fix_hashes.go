@@ -17,7 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -203,6 +203,7 @@ func processFileForHashFix(cmd *cobra.Command, stdCtx context.Context, file, pro
 			}
 			if outErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf(msg, relPath, objID))); outErr != nil {
 				// best effort output
+				logging.LogSwallowedError(outErr)
 			}
 		}
 	}
@@ -334,6 +335,7 @@ func fixHashForFile(stdCtx context.Context, file string, data []byte, kind, objI
 			RecoveryMethod: "force",
 		}); auditErr != nil {
 			// best effort audit logging
+			logging.LogSwallowedError(auditErr)
 		}
 	}
 

@@ -12,12 +12,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
 
 // daemonSession is a private JSON-RPC session to the MCP daemon.
 // Request IDs are owned entirely by this session; IDE never sees them.
@@ -37,10 +42,11 @@ type daemonSession struct {
 	pending   map[int64]chan json.RawMessage
 	pendingMu sync.Mutex
 
-	alive       atomic.Bool
-	subscribed  atomic.Bool
-	initialized atomic.Bool
-	closing     atomic.Bool
+	alive          atomic.Bool
+	subscribed     atomic.Bool
+	initialized    atomic.Bool
+	closing        atomic.Bool
+	heartbeatTicks atomic.Int64
 
 	notifyCh     chan []byte
 	daemonFormat *mcp.MessageFormat
@@ -91,40 +97,32 @@ func (s *daemonSession) Alive() bool {
 // EnsureConnected dials (if needed), initializes, and subscribes.
 // The incoming ctx is ignored for dial/RPC deadlines (see rpcCtx); pass nil-safe.
 func (s *daemonSession) EnsureConnected(_ context.Context) error {
-	s.mu.Lock()
-	if s.conn != nil && s.alive.Load() && s.initialized.Load() {
-		s.mu.Unlock()
-		s.ensureSubscribe()
+	if s.subscribeIfConnected() {
 		return nil
 	}
-	s.mu.Unlock()
 	return s.ensureReconnect()
 }
 
 func (s *daemonSession) ensureReconnect() error {
-	s.reconnectMu.Lock()
-	defer s.reconnectMu.Unlock()
+	return concurrency.WithLocked(&s.reconnectMu, func() error {
 
-	if err := s.lifeCtx.Err(); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	if s.conn != nil && s.alive.Load() && s.initialized.Load() {
-		s.mu.Unlock()
-		s.ensureSubscribe()
-		return nil
-	}
-	s.mu.Unlock()
-	return s.reconnectLocked()
+		if err := s.lifeCtx.Err(); err != nil {
+			return err
+		}
+		if s.subscribeIfConnected() {
+			return nil
+		}
+		return s.reconnectLocked()
+	})
 }
 
 func (s *daemonSession) reconnect() error {
-	s.reconnectMu.Lock()
-	defer s.reconnectMu.Unlock()
-	if err := s.lifeCtx.Err(); err != nil {
-		return err
-	}
-	return s.reconnectLocked()
+	return concurrency.WithLocked(&s.reconnectMu, func() error {
+		if err := s.lifeCtx.Err(); err != nil {
+			return err
+		}
+		return s.reconnectLocked()
+	})
 }
 
 func (s *daemonSession) reconnectLocked() error {
@@ -148,7 +146,7 @@ func (s *daemonSession) reconnectLocked() error {
 	s.mu.Lock()
 	if err := s.lifeCtx.Err(); err != nil {
 		s.mu.Unlock()
-		_ = conn.Close()
+		closeNetConnQuietly(conn)
 		return err
 	}
 	s.conn = conn
@@ -186,7 +184,7 @@ func (s *daemonSession) closeConnIf(target net.Conn) {
 	s.mu.Lock()
 	if target != nil && s.conn != target {
 		s.mu.Unlock()
-		_ = target.Close()
+		closeNetConnQuietly(target)
 		return
 	}
 	s.closing.Store(true)
@@ -198,12 +196,18 @@ func (s *daemonSession) closeConnIf(target net.Conn) {
 	s.resetSessionFlags(false)
 	s.mu.Unlock()
 	if conn != nil {
-		_ = conn.Close()
+		closeNetConnQuietly(conn)
 	}
 	if had {
 		diagf("daemon session closed (failPending)")
 	}
 	s.failPending()
+}
+
+func closeNetConnQuietly(conn net.Conn) {
+	if err := conn.Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (s *daemonSession) failPending() {
@@ -247,7 +251,9 @@ func (s *daemonSession) initialize(ctx context.Context) error {
 	if resp.Error != nil {
 		return errfmt.Errorf("daemon initialize error: %s", resp.Error.Message)
 	}
-	_ = s.notify(ctx, methodInitializedNotification, map[string]any{})
+	if err := s.notify(ctx, methodInitializedNotification, map[string]any{}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	s.initialized.Store(true)
 	return nil
 }
@@ -281,7 +287,7 @@ func (s *daemonSession) ensureSubscribe() {
 // with the daemon id still present (caller rewrites id for IDE).
 // Parent IDE/cmd context is ignored for the wait; control is RequestTimeout + Close().
 func (s *daemonSession) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
-	if err := s.EnsureConnected(nil); err != nil {
+	if err := s.EnsureConnected(nilContext); err != nil {
 		return nil, err
 	}
 	ctx, cancel := s.rpcCtx()
@@ -476,8 +482,11 @@ func (s *daemonSession) HeartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.heartbeatTicks.Add(1)
 			if !s.alive.Load() {
-				_ = s.EnsureConnected(nil)
+				if err := s.EnsureConnected(nilContext); err != nil {
+					logging.LogSwallowedError(err)
+				}
 				continue
 			}
 			if s.pendingCount() > 0 {
@@ -532,4 +541,16 @@ func (s *daemonSession) Close() {
 		s.lifeCancel()
 	}
 	s.closeConn()
+}
+
+// subscribeIfConnected subscribes when the session is already connected and initialized.
+func (s *daemonSession) subscribeIfConnected() bool {
+	s.mu.Lock()
+	if s.conn != nil && s.alive.Load() && s.initialized.Load() {
+		s.mu.Unlock()
+		s.ensureSubscribe()
+		return true
+	}
+	s.mu.Unlock()
+	return false
 }

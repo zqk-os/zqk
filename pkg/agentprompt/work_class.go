@@ -244,10 +244,7 @@ var (
 	}
 )
 
-func personaMatchesRoleTokens(personaRef string, personaObj map[string]any, roleTokens map[string]bool) bool {
-	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
-		return false
-	}
+func collectPersonaCandidates(personaRef string, personaObj map[string]any) []string {
 	candidates := []string{personaRef}
 	if personaObj != nil {
 		candidates = append(candidates,
@@ -256,6 +253,14 @@ func personaMatchesRoleTokens(personaRef string, personaObj map[string]any, role
 			objects.GetString(personaObj, objects.FieldKeyTitle),
 		)
 	}
+	return candidates
+}
+
+func personaMatchesRoleTokens(personaRef string, personaObj map[string]any, roleTokens map[string]bool) bool {
+	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
+		return false
+	}
+	candidates := collectPersonaCandidates(personaRef, personaObj)
 	for _, cand := range candidates {
 		tokens := splitNormalizedTokens(cand)
 		for _, tok := range tokens {
@@ -301,14 +306,7 @@ func IsPersonaProcessAdmin(personaRef string, personaObj map[string]any) bool {
 			}
 		}
 	}
-	candidates := []string{personaRef}
-	if personaObj != nil {
-		candidates = append(candidates,
-			objects.GetString(personaObj, objects.FieldKeyID),
-			objects.GetString(personaObj, objects.FieldKeyRole),
-			objects.GetString(personaObj, objects.FieldKeyTitle),
-		)
-	}
+	candidates := collectPersonaCandidates(personaRef, personaObj)
 	for _, cand := range candidates {
 		tokens := splitNormalizedTokens(cand)
 		for i, tok := range tokens {
@@ -373,14 +371,7 @@ func IsPersonaReadOnly(personaRef string, personaObj map[string]any) bool {
 		return false
 	}
 
-	candidates := []string{personaRef}
-	if personaObj != nil {
-		candidates = append(candidates,
-			objects.GetString(personaObj, objects.FieldKeyID),
-			objects.GetString(personaObj, objects.FieldKeyRole),
-			objects.GetString(personaObj, objects.FieldKeyTitle),
-		)
-	}
+	candidates := collectPersonaCandidates(personaRef, personaObj)
 
 	tokenGroups := make([][]string, 0, len(candidates))
 	for _, cand := range candidates {
@@ -440,6 +431,6 @@ func splitNormalizedTokens(raw string) []string {
 		return nil
 	}
 	return strings.FieldsFunc(lower, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	})
 }

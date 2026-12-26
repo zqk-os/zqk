@@ -9,6 +9,7 @@ import (
 
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -66,20 +67,17 @@ func RunVersion(cmd *cobra.Command, args []string) {
 
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.FormatOutput(cmd, payload)
+		logging.LogSwallowedError(cli.FormatOutput(cmd, payload))
 		return
 	}
 
 	if versionInfo != nil {
 		msg := fmt.Sprintf("Executable: %s\nVersion: %s\nBuild datetime: %s\nCommit hash: %s\n", execName, versionInfo.Version, versionInfo.BuildDate, versionInfo.GitCommit)
-		//nolint:errcheck // Output errors are non-critical
-		_ = cli.WriteOutput(cmd, []byte(msg))
+		logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(msg)))
 		return
 	}
 	msg := fmt.Sprintf("Executable: %s\nVersion: %s\n", execName, cmd.Root().Version)
-	//nolint:errcheck // Output errors are non-critical
-	_ = cli.WriteOutput(cmd, []byte(msg))
+	logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(msg)))
 }
 
 // NewRootVersionCmd returns the top-level `version` command (spec: root/version_command.yaml).

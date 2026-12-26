@@ -122,6 +122,7 @@ func GCOrphanedStreamSegmentsForKind(projectRoot, kind string) GCStreamSegmentRe
 			}
 			continue
 		}
+		removeStreamChainTip(fullPath)
 		res.FilesRemoved++
 		res.BytesFreed += size
 	}

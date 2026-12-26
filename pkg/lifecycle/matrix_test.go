@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -118,11 +119,13 @@ func TestLifecycleMatrix_EdgesPromoteDemoteArchive(t *testing.T) {
 		}
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 
 		var spec LifecycleSpecFile
 		if err := yaml.Unmarshal(data, &spec); err != nil {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 

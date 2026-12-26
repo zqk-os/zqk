@@ -223,15 +223,9 @@ func GuardHostUserConfigWrite(targetPath string) error {
 }
 
 func resolvePathForTempGuard(p string) string {
-	cleaned := filepath.Clean(strings.TrimSpace(p))
-	if cleaned == "" || cleaned == "." {
-		return ""
-	}
-	if abs, err := filepath.Abs(cleaned); err == nil {
-		cleaned = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
+	cleaned, resolved, done := fileutil.ResolveExistingSymlinkPath(p)
+	if done {
+		return resolved
 	}
 	parent := filepath.Dir(cleaned)
 	if parent == cleaned {

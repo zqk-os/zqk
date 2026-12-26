@@ -29,15 +29,15 @@ func AcquireCoordinatorLock(coordPath string, perm fileutil.FileMode) (*fileutil
 		}
 		if err := FileFlock(f, LockEx|LockNB); err != nil {
 			unlinked := !fileutil.SameInode(coordPath, f)
-			_ = f.Close()
+			closeLockFileQuietly(f)
 			if unlinked {
 				continue
 			}
 			return nil, false
 		}
 		if !fileutil.SameInode(coordPath, f) {
-			_ = FileFlock(f, LockUn)
-			_ = f.Close()
+			unlockLockFileQuietly(f)
+			closeLockFileQuietly(f)
 			continue
 		}
 		return f, true
@@ -52,8 +52,22 @@ func ReleaseCoordinatorLock(coordPath string, f *fileutil.File) {
 		return
 	}
 	if fileutil.SameInode(coordPath, f) {
-		_ = fileutil.Remove(coordPath)
+		if err := fileutil.Remove(coordPath); err != nil {
+			fileutil.ObserveSwallowedError(err)
+		}
 	}
-	_ = FileFlock(f, LockUn)
-	_ = f.Close()
+	unlockLockFileQuietly(f)
+	closeLockFileQuietly(f)
+}
+
+func closeLockFileQuietly(f *fileutil.File) {
+	if err := f.Close(); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
+}
+
+func unlockLockFileQuietly(f *fileutil.File) {
+	if err := FileFlock(f, LockUn); err != nil {
+		fileutil.ObserveSwallowedError(err)
+	}
 }

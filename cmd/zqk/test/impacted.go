@@ -28,13 +28,16 @@ func NewImpactedCmd() *cobra.Command {
 func executeTestImpactedCmd(cmd *cobra.Command, proc *cli.Processor) error {
 	clipkg.ResetTimeout()
 
-	diffRef, _ := cmd.Flags().GetString("diff")
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	force, _ := cmd.Flags().GetBool("force")
-	format, _ := cmd.Flags().GetString("format")
-	verbose, _ := cmd.Flags().GetBool("verbose")
+	var flags clipkg.FlagBag
+	diffRef := flags.StringTrimmed(cmd, "diff")
+	dryRun := flags.Bool(cmd, "dry-run")
+	force := flags.Bool(cmd, "force")
+	format := flags.String(cmd, "format")
+	verbose := flags.Bool(cmd, "verbose")
+	if err := flags.Err(); err != nil {
+		return err
+	}
 
-	diffRef = strings.TrimSpace(diffRef)
 	if diffRef == "" {
 		return errfmt.Errorf("--diff <ref> is required")
 	}

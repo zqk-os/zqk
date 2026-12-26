@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/semantic"
@@ -114,8 +114,8 @@ func outputInferences(cmd *cobra.Command, inferences []map[string]any) error {
 		out.WriteString("Strategic Inferences & Proposed Backlog Items\n")
 		out.WriteString("=============================================\n")
 		for _, inf := range inferences {
-			out.WriteString(fmt.Sprintf("- [%s] %s\n", inf[objects.FieldKeyPriorityTier], inf[objects.FieldKeyTitle]))
-			out.WriteString(fmt.Sprintf("  Description: %s\n\n", inf[objects.FieldKeyDescription]))
+			fmt.Fprintf(&out, "- [%s] %s\n", inf[objects.FieldKeyPriorityTier], inf[objects.FieldKeyTitle])
+			fmt.Fprintf(&out, "  Description: %s\n\n", inf[objects.FieldKeyDescription])
 		}
 		out.WriteString("Use --apply to create these items in the Knowledge Kernel.\n")
 		return cli.WriteOutput(cmd, []byte(out.String()))

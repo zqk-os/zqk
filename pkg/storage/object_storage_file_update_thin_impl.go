@@ -38,135 +38,134 @@ func (f *FileObjectStorage) applyUpdateFromBuffer(ctx context.Context, id, kind 
 		}
 		return errfmt.Errorf("applyUpdateFromBuffer: empty data for %s/%s", kind, id)
 	}
+	logicalPath := f.resolveUpdateBufferLogicalPath(id, kind)
+	dirName, err := f.kindDirectoryName(kind)
+	if err != nil {
+		return err
+	}
+
+	if StreamStorageEnabledForKind(kind) {
+		return f.applyStreamUpdateFromBuffer(ctx, id, kind, logicalPath, data, secCtx)
+	}
+	if f.usesContentAddressableStorage(kind) {
+		return f.applyCASUpdateFromBuffer(ctx, id, kind, logicalPath, dirName, data, secCtx)
+	}
+	return f.applyFileUpdateFromBuffer(ctx, id, kind, data, secCtx)
+}
+
+func (f *FileObjectStorage) resolveUpdateBufferLogicalPath(id, kind string) string {
 	logicalPath, err := f.getObjectFilePath(id, kind)
 	if err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
 	if logicalPath == emptyValue {
-		var err error
 		logicalPath, err = f.prepareObjectPath(id, kind)
 		if err != nil && !IsExpectedMissingErr(err) {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
 	}
-	dirName, err := f.kindDirectoryName(kind)
+	return logicalPath
+}
+
+func (f *FileObjectStorage) applyStreamUpdateFromBuffer(
+	ctx context.Context,
+	id, kind, logicalPath string,
+	data []byte,
+	secCtx *pkgctx.SecurityContext,
+) error {
+	var previousState map[string]any
+	if existing, readErr := f.Read(ctx, secCtx, id); readErr == nil {
+		previousState = existing
+	}
+	var newObj map[string]any
+	if err := yaml.Unmarshal(data, &newObj); err != nil {
+		return errfmt.Newf(ErrMsgStreamUpdateUnmarshal).Wrap(err)
+	}
+	updates := crud.ComputeUpdatesMap(previousState, newObj)
+	if err := createChangeJournalEntry(ctx, f.projectRoot, id, kind, logicalPath, OpUpdate, previousState, updates, secCtx, f); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	if err := WriteStreamBackedCurrentState(f.projectRoot, kind, id, data); err != nil {
+		return errfmt.Newf(ErrMsgStreamUpdateWriteState).Wrap(err)
+	}
+	f.InvalidateCachesForKind(kind)
+	executeChangeNotification(ctx, OpUpdate, kind, id, nil)
+	f.fireUpdateBufferLifecycleHook(ctx, kind, previousState, newObj)
+	return nil
+}
+
+func (f *FileObjectStorage) applyCASUpdateFromBuffer(
+	ctx context.Context,
+	id, kind, logicalPath, dirName string,
+	data []byte,
+	secCtx *pkgctx.SecurityContext,
+) error {
+	cas, err := f.getContentAddressableStorage(kind)
 	if err != nil {
-		return err
+		return errfmt.Newf(ErrMsgGetCAS).Wrap(err)
+	}
+	var oldObj map[string]any
+	if existing, readErr := f.Read(ctx, secCtx, id); readErr == nil {
+		oldObj = existing
+	}
+	var newObj map[string]any
+	if err := yaml.Unmarshal(data, &newObj); err != nil {
+		return errfmt.Newf(ErrMsgUnmarshalUpdateBuf).Wrap(err)
+	}
+	if updateIsRuntimeDeltaOnly(f.projectRoot, kind, crud.ComputeUpdatesMap(oldObj, newObj)) {
+		return f.applyCASRuntimeDeltaUpdateFromBuffer(ctx, id, kind, logicalPath, data, secCtx, oldObj, newObj)
+	}
+	if err := cas.Update(id, data); err != nil {
+		return errfmt.Newf(ErrMsgUpdateCAS).Wrap(err)
 	}
 	config := GetStorageConfig()
-
-	// Stream-backed: persist via change journal (audit) + stream_current overlay only; no CAS.
-	if StreamStorageEnabledForKind(kind) {
-		var previousState map[string]any
-		if existing, readErr := f.Read(ctx, secCtx, id); readErr == nil {
-			previousState = existing
-		}
-		var newObj map[string]any
-		if err := yaml.Unmarshal(data, &newObj); err != nil {
-			return errfmt.Newf(ErrMsgStreamUpdateUnmarshal).Wrap(err)
-		}
-		updates := crud.ComputeUpdatesMap(previousState, newObj)
-		if err := createChangeJournalEntry(ctx, f.projectRoot, id, kind, logicalPath, OpUpdate, previousState, updates, secCtx, f); err != nil && !IsExpectedMissingErr(err) {
+	kindDir := filepath.Join(f.processDir, dirName)
+	hashRegistry := f.newHashRegistry(ctx, kind, kindDir)
+	if err := hashRegistry.Load(); err == nil {
+		hash := CalculateSHA256Hash(data)
+		filename := fmt.Sprintf("%s%s", id, config.YAMLExtension)
+		hashRegistry.SetHash(filename, hash)
+		if err := f.saveHashRegistry(hashRegistry); err != nil && !IsExpectedMissingErr(err) {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
-		if err := WriteStreamBackedCurrentState(f.projectRoot, kind, id, data); err != nil {
-			return errfmt.Newf(ErrMsgStreamUpdateWriteState).Wrap(err)
-		}
-		f.InvalidateCachesForKind(kind)
-		executeChangeNotification(ctx, OpUpdate, kind, id, nil)
-		oldState, _ := previousState[objects.FieldKeyStatus].(string)
-		newState, _ := newObj[objects.FieldKeyStatus].(string)
-		if newState != emptyValue && oldState != newState {
-			hookCtx := pkgctx.WithLifecycleProjectRoot(ctx, f.projectRoot)
-			if err := executeLifecycleHook(hookCtx, kind, oldState, newState, newObj); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-		return nil
 	}
-
-	if f.usesContentAddressableStorage(kind) {
-		cas, err := f.getContentAddressableStorage(kind)
-		if err != nil {
-			return errfmt.Newf(ErrMsgGetCAS).Wrap(err)
-		}
-		// Read old object before write to compute delta-only updates and lifecycle transitions.
-		var oldObj map[string]any
-		if existing, readErr := f.Read(ctx, secCtx, id); readErr == nil {
-			oldObj = existing
-		}
-		var newObj map[string]any
-		if err := yaml.Unmarshal(data, &newObj); err != nil {
-			return errfmt.Newf(ErrMsgUnmarshalUpdateBuf).Wrap(err)
-		}
-		runtimeDeltaOnly := updateIsRuntimeDeltaOnly(f.projectRoot, kind, crud.ComputeUpdatesMap(oldObj, newObj))
-		if runtimeDeltaOnly {
-			if err := WriteRuntimeDeltaCurrentState(f.projectRoot, kind, id, data); err != nil {
-				return errfmt.Newf(ErrMsgWriteRuntimeDelta).Wrap(err)
-			}
-			if err := createChangeJournalEntry(ctx, f.projectRoot, id, kind, logicalPath, OpUpdate, oldObj, crud.ComputeUpdatesMap(oldObj, newObj), secCtx, f); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			if err := createUpdateAuditEvent(ctx, f.projectRoot, id, kind, logicalPath, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-			f.InvalidateCachesForKind(kind)
-			f.InvalidateCASCacheForKind(kind)
-			executeChangeNotification(ctx, OpUpdate, kind, id, nil)
-			oldState, _ := oldObj[objects.FieldKeyStatus].(string)
-			newState, _ := newObj[objects.FieldKeyStatus].(string)
-			if newState != emptyValue && oldState != newState {
-				hookCtx := pkgctx.WithLifecycleProjectRoot(ctx, f.projectRoot)
-				if err := executeLifecycleHook(hookCtx, kind, oldState, newState, newObj); err != nil && !IsExpectedMissingErr(err) {
-					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-				}
-			}
-			return nil
-		}
-		if err := cas.Update(id, data); err != nil {
-			return errfmt.Newf(ErrMsgUpdateCAS).Wrap(err)
-		}
-		kindDir := filepath.Join(f.processDir, dirName)
-		hashRegistry := f.newHashRegistry(ctx, kind, kindDir)
-		if err := hashRegistry.Load(); err == nil {
-			hash := CalculateSHA256Hash(data)
-			filename := fmt.Sprintf("%s%s", id, config.YAMLExtension)
-			hashRegistry.SetHash(filename, hash)
-			if err := f.saveHashRegistry(hashRegistry); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-					// Update reverse reference index (best effort)
-					Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-
-		if newObj != nil {
-			updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, oldObj, newObj)
-		}
-		if err := RemoveRuntimeDeltaCurrentState(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		if err := createUpdateAuditEvent(ctx, f.projectRoot, id, kind, logicalPath, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-		}
-		f.InvalidateCachesForKind(kind)
-		executeChangeNotification(ctx, OpUpdate, kind, id, nil)
-		oldState, _ := oldObj[objects.FieldKeyStatus].(string)
-		newState, _ := newObj[objects.FieldKeyStatus].(string)
-		if newState != emptyValue && oldState != newState {
-			hookCtx := pkgctx.WithLifecycleProjectRoot(ctx, f.projectRoot)
-			if err := executeLifecycleHook(hookCtx, kind, oldState, newState, newObj); err != nil && !IsExpectedMissingErr(err) {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-		return nil
+	if newObj != nil {
+		updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, oldObj, newObj)
 	}
+	if err := RemoveRuntimeDeltaCurrentState(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	f.finalizeUpdateBufferPersistence(ctx, id, kind, logicalPath, secCtx, oldObj, newObj, false)
+	return nil
+}
 
+func (f *FileObjectStorage) applyCASRuntimeDeltaUpdateFromBuffer(
+	ctx context.Context,
+	id, kind, logicalPath string,
+	data []byte,
+	secCtx *pkgctx.SecurityContext,
+	oldObj, newObj map[string]any,
+) error {
+	if err := WriteRuntimeDeltaCurrentState(f.projectRoot, kind, id, data); err != nil {
+		return errfmt.Newf(ErrMsgWriteRuntimeDelta).Wrap(err)
+	}
+	if err := createChangeJournalEntry(ctx, f.projectRoot, id, kind, logicalPath, OpUpdate, oldObj, crud.ComputeUpdatesMap(oldObj, newObj), secCtx, f); err != nil && !IsExpectedMissingErr(err) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+	f.finalizeUpdateBufferPersistence(ctx, id, kind, logicalPath, secCtx, oldObj, newObj, true)
+	return nil
+}
+
+func (f *FileObjectStorage) applyFileUpdateFromBuffer(
+	ctx context.Context,
+	id, kind string,
+	data []byte,
+	secCtx *pkgctx.SecurityContext,
+) error {
 	filePath, err := f.getObjectFilePath(id, kind)
 	if err != nil {
 		return err
 	}
-	// Read old object for reverse reference index update
 	var oldObj map[string]any
 	if existing, readErr := f.Read(ctx, secCtx, id); readErr == nil {
 		oldObj = existing
@@ -174,17 +173,33 @@ func (f *FileObjectStorage) applyUpdateFromBuffer(ctx context.Context, id, kind 
 	if err := f.writeObjectToFile(ctx, id, kind, filePath, data); err != nil {
 		return errfmt.Newf(ErrMsgWriteUpdatedObjFile).Wrap(err)
 	}
-	// Update reverse reference index (best effort - unmarshal new object data)
 	var newObj map[string]any
 	if err := yaml.Unmarshal(data, &newObj); err == nil {
 		updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, oldObj, newObj)
 	}
-	if err := createUpdateAuditEvent(ctx, f.projectRoot, id, kind, filePath, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
+	f.finalizeUpdateBufferPersistence(ctx, id, kind, filePath, secCtx, oldObj, newObj, true)
+	return nil
+}
+
+func (f *FileObjectStorage) finalizeUpdateBufferPersistence(
+	ctx context.Context,
+	id, kind, auditPath string,
+	secCtx *pkgctx.SecurityContext,
+	oldObj, newObj map[string]any,
+	invalidateCAS bool,
+) {
+	if err := createUpdateAuditEvent(ctx, f.projectRoot, id, kind, auditPath, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
 	f.InvalidateCachesForKind(kind)
-	f.InvalidateCASCacheForKind(kind)
+	if invalidateCAS {
+		f.InvalidateCASCacheForKind(kind)
+	}
 	executeChangeNotification(ctx, OpUpdate, kind, id, nil)
+	f.fireUpdateBufferLifecycleHook(ctx, kind, oldObj, newObj)
+}
+
+func (f *FileObjectStorage) fireUpdateBufferLifecycleHook(ctx context.Context, kind string, oldObj, newObj map[string]any) {
 	oldState, _ := oldObj[objects.FieldKeyStatus].(string)
 	newState, _ := newObj[objects.FieldKeyStatus].(string)
 	if newState != emptyValue && oldState != newState {
@@ -193,7 +208,6 @@ func (f *FileObjectStorage) applyUpdateFromBuffer(ctx context.Context, id, kind 
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
 	}
-	return nil
 }
 
 // dispatchStatusGateway is kept on the update path for binary compatibility.

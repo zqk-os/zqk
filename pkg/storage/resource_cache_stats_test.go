@@ -207,8 +207,12 @@ func TestResourceCache_ConcurrentRetryOnTransientFailure(t *testing.T) {
 		})
 	}
 
-	// Small pause so concurrent callers join the wait on ready channel
-	time.Sleep(20 * time.Millisecond)
+	// Wait deterministically until all 4 concurrent callers have entered GetOrCreate and blocked on ready.
+	if !waitForConditionWithTimeout(ctx, func() bool {
+		return rc.waiters.Load() == 4
+	}, 2*time.Second, time.Millisecond) {
+		t.Fatalf("timed out waiting for 4 concurrent callers to block on ready; observed waiters=%d", rc.waiters.Load())
+	}
 
 	// Release goroutine 0 to fail
 	close(firstAttemptBlock)

@@ -2,4 +2,4 @@
 
 package testutil
 
-func reapIfDirectChild(_ int) {}
+func reapIfDirectChild(_ int) bool { return false }

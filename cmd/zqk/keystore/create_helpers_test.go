@@ -110,7 +110,8 @@ func TestParseCreateFlags(t *testing.T) {
 	_ = cmd.Flags().Set("description", "Token description")
 	_ = cmd.Flags().Set("expires-at", "2027-01-01T00:00:00Z")
 
-	flags := parseCreateFlags(cmd)
+	flags, err := parseCreateFlags(cmd)
+	require.NoError(t, err)
 	assert.Equal(t, "ACC-TEST-001", flags.AccountID)
 	assert.Equal(t, "personal_access_token", flags.KeyType)
 	assert.Equal(t, "secret-token", flags.KeyData)

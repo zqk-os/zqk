@@ -14,7 +14,7 @@ import (
 
 // NewPendingCmd creates zqk feed pending (diagnostic inbox/outbox).
 func NewPendingCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewPendingCommandBuilder()
+	cmd := bldr_cli_cmd_v1.NewFeedPendingCommandBuilder()
 	cmd.RunE = runFeedPending
 	return cmd
 }
@@ -27,8 +27,8 @@ func runFeedPending(cmd *cobra.Command, args []string) error {
 		if err := flags.Err(); err != nil {
 			return err
 		}
-		if agentID == "" {
-			return errfmt.Errorf("--agent-id is required")
+		if err := requireAuthorizedAgentID(proc, agentID); err != nil {
+			return err
 		}
 		snap, err := agentfeed.LoadCorrespondence(root, agentfeed.Seat{
 			AgentID:    agentID,

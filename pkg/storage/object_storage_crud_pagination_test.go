@@ -79,8 +79,7 @@ func testKindCRUD(t *testing.T, storage *FileObjectStorage, ctx context.Context,
 	// Get field information
 	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
-		t.Skipf("skipping %s: failed to get fields: %v", kind, err)
-		return
+		t.Fatalf("failed to get fields for %s: %v", kind, err)
 	}
 
 	// Generate test ID
@@ -91,7 +90,7 @@ func testKindCRUD(t *testing.T, storage *FileObjectStorage, ctx context.Context,
 	switch kind {
 	case "workstream":
 		// Create referenced account for owner_ref (use valid username that matches validation pattern)
-		accountID := ConstMiscAccountTestuser
+		accountID := "ACC-SYSTEM"
 		accountObj := map[string]any{
 			objects.FieldKeyID:            accountID, // Use account:username format
 			objects.FieldKeyKind:          "account",
@@ -102,6 +101,18 @@ func testKindCRUD(t *testing.T, storage *FileObjectStorage, ctx context.Context,
 		}
 		//
 		EnsureCASVisibleRef(t, storage, cliCtx, secCtx, accountObj, "active")
+	case "pipeline_stage":
+		// pipeline_ref is required and the generated fixture references PIP-999.
+		pipelineID := "PIP-999"
+		pipelineFields, pipelineFieldsErr := fieldRegistry.GetFieldsForKind("pipeline")
+		if pipelineFieldsErr != nil {
+			t.Fatalf("failed to load pipeline fields for pipeline_stage reference: %v", pipelineFieldsErr)
+		}
+		pipelineObj := createTestObjectForCRUD("pipeline", pipelineID, pipelineFields, 0)
+		if pipelineObj[objects.FieldKeyDescription] == nil || pipelineObj[objects.FieldKeyDescription] == "" {
+			pipelineObj[objects.FieldKeyDescription] = "Substantive description for test pipeline referenced by pipeline_stage."
+		}
+		EnsureCASVisibleRef(t, storage, cliCtx, secCtx, pipelineObj, DistinctLeaveStatusForTest("pipeline", objects.GetString(pipelineObj, objects.FieldKeyStatus)))
 	case "agent_onboarding_preparation":
 		// Create referenced account and workstream for agent_onboarding_preparation
 		accountID := "ACC-9999999999999999999-abcdef12"
@@ -622,8 +633,7 @@ func testKindPagination(t *testing.T, tmpDir string, storage *FileObjectStorage,
 	// Create multiple test objects (at least 10 for pagination tests)
 	kindFields, err := fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
-		t.Skipf("skipping %s: failed to get fields: %v", kind, err)
-		return
+		t.Fatalf("failed to get fields for %s: %v", kind, err)
 	}
 
 	numObjects := 15
@@ -911,6 +921,17 @@ func createTestObjectForCRUD(kind, id string, kindFields *objects.KindFields, in
 		if instance["agent_skill_refs"] == nil {
 			instance["agent_skill_refs"] = []string{"ASK-999"}
 		}
+	}
+	// These fields reject empty values. Use the defaults declared by their specs,
+	// and a real field name for the optional sampler field reference.
+	if kind == "library" && objects.GetString(instance, "library_type") == "" {
+		instance["library_type"] = "architectural_patterns"
+	}
+	if kind == "brand" && objects.GetString(instance, "brand_variant") == "" {
+		instance["brand_variant"] = "primary"
+	}
+	if kind == "base_sampler" && objects.GetString(instance, "field_name") == "" {
+		instance["field_name"] = objects.FieldKeyTitle
 	}
 	return instance
 }

@@ -162,8 +162,8 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
 	totalH := int(topBarH + padY*2 + float64(len(lines))*lineHeight + 10)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`+"\n",
-		totalW, totalH, totalW, totalH))
+	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`+"\n",
+		totalW, totalH, totalW, totalH)
 	sb.WriteString(`  <defs>
     <style>
       .window-bg { fill: #1e1e2e; rx: 12px; }
@@ -183,20 +183,20 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
   </defs>
 `)
 
-	sb.WriteString(fmt.Sprintf(`  <rect x="4" y="4" width="%d" height="%d" class="window-bg" filter="url(#shadow)" stroke="#313244" stroke-width="1"/>`+"\n",
-		totalW-8, totalH-8))
-	sb.WriteString(fmt.Sprintf(`  <path d="M 4 14 A 10 10 0 0 1 14 4 L %d 4 A 10 10 0 0 1 %d 14 L %d %d L 4 %d Z" class="top-bar"/>`+"\n",
-		totalW-14, totalW-4, totalW-4, int(topBarH), int(topBarH)))
-	sb.WriteString(fmt.Sprintf(`  <line x1="4" y1="%d" x2="%d" y2="%d" stroke="#313244" stroke-width="1"/>`+"\n",
-		int(topBarH), totalW-4, int(topBarH)))
+	fmt.Fprintf(&sb, `  <rect x="4" y="4" width="%d" height="%d" class="window-bg" filter="url(#shadow)" stroke="#313244" stroke-width="1"/>`+"\n",
+		totalW-8, totalH-8)
+	fmt.Fprintf(&sb, `  <path d="M 4 14 A 10 10 0 0 1 14 4 L %d 4 A 10 10 0 0 1 %d 14 L %d %d L 4 %d Z" class="top-bar"/>`+"\n",
+		totalW-14, totalW-4, totalW-4, int(topBarH), int(topBarH))
+	fmt.Fprintf(&sb, `  <line x1="4" y1="%d" x2="%d" y2="%d" stroke="#313244" stroke-width="1"/>`+"\n",
+		int(topBarH), totalW-4, int(topBarH))
 	sb.WriteString(`  <circle cx="22" cy="22" r="5.5" class="dot-red"/>
   <circle cx="40" cy="22" r="5.5" class="dot-yellow"/>
   <circle cx="58" cy="22" r="5.5" class="dot-green"/>
 `)
-	sb.WriteString(fmt.Sprintf(`  <text x="%f" y="26" class="title-text">%s</text>`+"\n",
-		float64(totalW)/2.0, html.EscapeString(title)))
+	fmt.Fprintf(&sb, `  <text x="%f" y="26" class="title-text">%s</text>`+"\n",
+		float64(totalW)/2.0, html.EscapeString(title))
 
-	sb.WriteString(fmt.Sprintf(`  <g transform="translate(%f, %f)">`+"\n", padX, topBarH+padY))
+	fmt.Fprintf(&sb, `  <g transform="translate(%f, %f)">`+"\n", padX, topBarH+padY)
 
 	for rowIdx, line := range lines {
 		spans := parseANSILine(line)
@@ -234,12 +234,12 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
 		for _, p := range pills {
 			pillX := float64(p.startCol)*charWidth - 1.5
 			pillW := float64(p.endCol-p.startCol)*charWidth + 3.0
-			sb.WriteString(fmt.Sprintf(`    <rect x="%.1f" y="%.1f" width="%.1f" height="17.5" rx="3" class="term-bg-reverse"/>`+"\n",
-				pillX, yPos-13.0, pillW))
+			fmt.Fprintf(&sb, `    <rect x="%.1f" y="%.1f" width="%.1f" height="17.5" rx="3" class="term-bg-reverse"/>`+"\n",
+				pillX, yPos-13.0, pillW)
 		}
 
 		// Pass 2: Render character-grid aligned monospace spans
-		sb.WriteString(fmt.Sprintf(`    <text y="%.1f" class="term-text" xml:space="preserve">`, yPos))
+		fmt.Fprintf(&sb, `    <text y="%.1f" class="term-text" xml:space="preserve">`, yPos)
 		for _, sp := range spans {
 			var attrs []string
 			spanX := float64(sp.Col) * charWidth
@@ -261,7 +261,7 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
 			escapedText := html.EscapeString(sp.Text)
 			escapedText = strings.ReplaceAll(escapedText, "\x1b", "")
 
-			sb.WriteString(fmt.Sprintf(`<tspan %s>%s</tspan>`, strings.Join(attrs, " "), escapedText))
+			fmt.Fprintf(&sb, `<tspan %s>%s</tspan>`, strings.Join(attrs, " "), escapedText)
 		}
 		sb.WriteString("</text>\n")
 	}
@@ -280,12 +280,12 @@ func RenderScreenToSVG(filename, title string, screenText string, widthCols int)
 }
 
 func renderSVGHeader(sb *strings.Builder, width, height int) {
-	sb.WriteString(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`+"\n",
-		width, height, width, height))
+	fmt.Fprintf(sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`+"\n",
+		width, height, width, height)
 }
 
 func renderBrowserWindowFrame(sb *strings.Builder, shadowFilterID, urlPath string) {
-	sb.WriteString(fmt.Sprintf(`  <!-- Browser Window Frame -->
+	fmt.Fprintf(sb, `  <!-- Browser Window Frame -->
   <rect x="4" y="4" width="1092" height="692" class="browser-bg" filter="url(#%s)" stroke="#30363d" stroke-width="1"/>
   <path d="M 4 16 A 12 12 0 0 1 16 4 L 1084 4 A 12 12 0 0 1 1096 16 L 1096 42 L 4 42 Z" class="browser-top"/>
   <line x1="4" y1="42" x2="1096" y2="42" stroke="#30363d" stroke-width="1"/>
@@ -298,7 +298,7 @@ func renderBrowserWindowFrame(sb *strings.Builder, shadowFilterID, urlPath strin
   <!-- Browser URL Bar -->
   <rect x="280" y="8" width="540" height="26" class="url-bar"/>
   <text x="296" y="25" class="url-text"><tspan fill="#3fb950">🔒 </tspan><tspan class="url-host">http://127.0.0.1:8080%s</tspan></text>
-`, shadowFilterID, urlPath))
+`, shadowFilterID, urlPath)
 }
 
 func RenderWebStudioSVG(filename string) error {
@@ -1594,15 +1594,15 @@ func main() {
 		buf.WriteString(cyanBold(strings.Repeat("=", termWidth)) + "\n")
 		buf.WriteString(cyanBold("🚀 ZQK TEST & DEFINITION OF DONE (DoD) DASHBOARD | [ACTIVE WORKING SET]") + "\n")
 		buf.WriteString(cyanBold(strings.Repeat("=", termWidth)) + "\n")
-		buf.WriteString(fmt.Sprintf("Working Set: 3 In-Flight Tests │ Regression Pool: 160 Verified Chains (Green) │ DoD: %s\n\n", greenBold("100% PASS")))
+		fmt.Fprintf(&buf, "Working Set: 3 In-Flight Tests │ Regression Pool: 160 Verified Chains (Green) │ DoD: %s\n\n", greenBold("100% PASS"))
 
-		buf.WriteString(fmt.Sprintf("▶ %s  %s  %s\n", cyanBold("TST-STORAGE-PUREGO-001"), yellowBold("[ACTIVE]"), "Verify Pure-Go Indexing Engine Performance"))
+		fmt.Fprintf(&buf, "▶ %s  %s  %s\n", cyanBold("TST-STORAGE-PUREGO-001"), yellowBold("[ACTIVE]"), "Verify Pure-Go Indexing Engine Performance")
 		buf.WriteString("    Lineage  : [🟢 GOAL-STORAGE] ➔ [🟢 REQ-STORAGE] ➔ [🟢 BLI-STORAGE] ➔ [🟡 TST-STORAGE-001]  " + greenBold("✓ Chain Intact") + "\n")
 		buf.WriteString("    Target   : pkg/storage/purego_index_test.go:TestPureGoIndex (integration)\n")
 		buf.WriteString("    Criteria : [🟢 CRIT-STORAGE-PUREGO-EMBEDDED-001] (satisfied)\n")
 		buf.WriteString("    Progress : [" + greenBold("████████████████████") + "] 100% (1/1 satisfied, 0 open)\n\n")
 
-		buf.WriteString(fmt.Sprintf("▶ %s  %s  %s\n", cyanBold("TST-ZQL-ACID-TRANSACT-01"), yellowBold("[ACTIVE]"), "Verify Multi-Object Atomic Rollbacks"))
+		fmt.Fprintf(&buf, "▶ %s  %s  %s\n", cyanBold("TST-ZQL-ACID-TRANSACT-01"), yellowBold("[ACTIVE]"), "Verify Multi-Object Atomic Rollbacks")
 		buf.WriteString("    Lineage  : [🟢 GOAL-ZQL] ➔ [🟢 REQ-ZQL-ACID] ➔ [🟢 BLI-ZQL] ➔ [🟡 TST-ZQL-ACID-01]  " + greenBold("✓ Chain Intact") + "\n")
 		buf.WriteString("    Target   : pkg/zql/transaction_test.go:TestAtomicRollback (unit)\n")
 		buf.WriteString("    Criteria : [🟢 CRIT-ZQL-STAGED-ISOLATION] [🟢 CRIT-ZQL-ROLLBACK-JOURNAL] (satisfied)\n")

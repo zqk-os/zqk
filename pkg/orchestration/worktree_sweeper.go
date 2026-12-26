@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,7 +26,9 @@ func (s *WorktreeSweeper) Sweep(now time.Time) (int, error) {
 	pruned := 0
 	for id, handle := range s.pool.allocations {
 		if now.After(handle.LeaseExpiry) {
-			_ = fileutil.RemoveAll(handle.Path)
+			if removeErr := fileutil.RemoveAll(handle.Path); removeErr != nil {
+				logging.LogSwallowedError(removeErr)
+			}
 			delete(s.pool.allocations, id)
 			pruned++
 		}

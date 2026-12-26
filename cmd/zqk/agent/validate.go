@@ -5,7 +5,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/validate"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 func NewValidateCmd() *cobra.Command {

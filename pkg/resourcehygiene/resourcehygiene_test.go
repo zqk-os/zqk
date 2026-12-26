@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,9 +16,12 @@ import (
 )
 
 func TestGetProcessFDUsage(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("FD inspection only supported on darwin/linux")
+	}
 	fds, limit, err := GetProcessFDUsage()
 	if err != nil {
-		t.Skipf("FD inspection unsupported or unavailable on this platform: %v", err)
+		t.Fatalf("GetProcessFDUsage failed on %s: %v", runtime.GOOS, err)
 	}
 	if fds < 0 {
 		t.Errorf("expected non-negative open FDs, got %d", fds)
@@ -562,7 +566,7 @@ func TestReapAgedMetrics(t *testing.T) {
 	}
 
 	// Live run
-	cnt, bytes, reaped, err = ReapAgedMetrics(tmpDir, 14*24*time.Hour, false)
+	cnt, _, reaped, err = ReapAgedMetrics(tmpDir, 14*24*time.Hour, false)
 	if err != nil {
 		t.Fatalf("live run failed: %v", err)
 	}

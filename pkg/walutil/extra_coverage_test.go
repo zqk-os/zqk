@@ -101,6 +101,30 @@ func TestReplayCursorCheckpointAndMissingWAL(t *testing.T) {
 	}
 }
 
+func parseTestJSONMap(b []byte) (*map[string]any, error) {
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func extractTestJSONMapSeq(m *map[string]any) int64 {
+	return int64((*m)["seq"].(float64))
+}
+
+func syncAndCloseTestWAL(t *testing.T, w *JSONLineWAL[map[string]any]) string {
+	t.Helper()
+	if err := w.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	walPath := w.Path()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return walPath
+}
+
 func TestJSONLineWAL_AppendReplayRoundTrip(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -121,25 +145,13 @@ func TestJSONLineWAL_AppendReplayRoundTrip(t *testing.T) {
 	}, 1); err == nil {
 		t.Fatal("line too large")
 	}
-	if err := w.Sync(); err != nil {
-		t.Fatal(err)
-	}
-	walPath := w.Path()
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
+	walPath := syncAndCloseTestWAL(t, w)
 	var got []int64
 	err = ReplayFrom[map[string]any](walPath, 0, 0,
-		func(b []byte) (*map[string]any, error) {
-			var m map[string]any
-			if uerr := json.Unmarshal(b, &m); uerr != nil {
-				return nil, uerr
-			}
-			return &m, nil
-		},
-		func(m *map[string]any) int64 { return int64((*m)["seq"].(float64)) },
+		parseTestJSONMap,
+		extractTestJSONMapSeq,
 		func(m *map[string]any) error {
-			got = append(got, int64((*m)["seq"].(float64)))
+			got = append(got, extractTestJSONMapSeq(m))
 			return nil
 		},
 	)
@@ -182,13 +194,7 @@ func TestJSONLineWAL_NextSeqFnNilAndReplayEdges(t *testing.T) {
 	}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Sync(); err != nil {
-		t.Fatal(err)
-	}
-	walPath := w.Path()
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
+	walPath := syncAndCloseTestWAL(t, w)
 	last, err := ReadLastSeqFromJSONLines(walPath, 0)
 	if err != nil || last < 1 {
 		t.Fatalf("last=%d %v", last, err)
@@ -199,25 +205,17 @@ func TestJSONLineWAL_NextSeqFnNilAndReplayEdges(t *testing.T) {
 	if err == nil {
 		t.Fatal("nextSeq err")
 	}
-	parse := func(b []byte) (*map[string]any, error) {
-		var m map[string]any
-		if uerr := json.Unmarshal(b, &m); uerr != nil {
-			return nil, uerr
-		}
-		return &m, nil
-	}
-	extract := func(m *map[string]any) int64 { return int64((*m)["seq"].(float64)) }
-	_, err = ReplayFromCursor[map[string]any](walPath, 0, ReplayCursor{Offset: 1 << 20}, parse, extract, func(*map[string]any) error { return nil })
+	_, err = ReplayFromCursor[map[string]any](walPath, 0, ReplayCursor{Offset: 1 << 20}, parseTestJSONMap, extractTestJSONMapSeq, func(*map[string]any) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = ReplayFromCursor[map[string]any](walPath, 0, ReplayCursor{}, func([]byte) (*map[string]any, error) {
 		return nil, errSentinelWAL{}
-	}, extract, func(*map[string]any) error { return nil })
+	}, extractTestJSONMapSeq, func(*map[string]any) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = ReplayFromCursor[map[string]any](walPath, 0, ReplayCursor{}, parse, extract, func(*map[string]any) error {
+	_, err = ReplayFromCursor[map[string]any](walPath, 0, ReplayCursor{}, parseTestJSONMap, extractTestJSONMapSeq, func(*map[string]any) error {
 		return errSentinelWAL{}
 	})
 	if err == nil {

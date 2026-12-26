@@ -18,8 +18,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/config"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 
 	"gopkg.in/yaml.v3"
@@ -112,20 +114,24 @@ func loadHighVolumeKindMapsFrom(configPath string) (stream map[string]bool, all 
 	return stream, all
 }
 
-func loadHighVolumeKindMaps() (stream map[string]bool, all map[string]bool) {
-	return loadHighVolumeKindMapsFrom(findHighVolumeKindsConfig())
-}
-
-func memoizedHighVolumeKindMaps(path string) hvKindMaps {
-	cached, _ := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
+func loadMemoizedHighVolumeKindMapsReadOnly(path string) hvKindMaps {
+	cached, loadErr := hvKindMemo.Load(path, stampmemo.Of(path), func() (hvKindMaps, error) {
 		stream, all := loadHighVolumeKindMapsFrom(path)
 		return hvKindMaps{stream: stream, all: all}, nil
 	})
+	if loadErr != nil {
+		logging.LogSwallowedError(loadErr)
+	}
+	return cached
+}
+
+func memoizedHighVolumeKindMaps(path string) hvKindMaps {
+	cached := loadMemoizedHighVolumeKindMapsReadOnly(path)
 	return hvKindMaps{stream: maps.Clone(cached.stream), all: maps.Clone(cached.all)}
 }
 
 func loadMemoizedHighVolumeKindMaps() hvKindMaps {
-	return memoizedHighVolumeKindMaps(findHighVolumeKindsConfig())
+	return loadMemoizedHighVolumeKindMapsReadOnly(findHighVolumeKindsConfig())
 }
 
 func getStreamStorageEnabledKinds() map[string]bool {
@@ -136,19 +142,20 @@ func getHighVolumeKinds() map[string]bool {
 	return loadMemoizedHighVolumeKindMaps().all
 }
 
-// findHighVolumeKindsConfig walks up from cwd looking for the project root and returns
-// the path to .zqk/specs/configs/high_volume_kinds.yaml, or "" if not found.
-func findHighVolumeKindsConfig() string {
-	return paths.FirstExistingFromCwd(filepath.Join(paths.ProcessInternalConfigsDir, paths.HighVolumeKindsConfigFile))
-}
-
-// StreamStorageEnabledForKind returns true when stream storage is enabled for the kind.
-// Default: on (opt-out via ZQK_STREAM_STORAGE_ENABLED=false or 0). When true, Create writes to
-// append-only segment files instead of CAS. See BYPASS_KIND_STORAGE.md, HIGH_VOLUME_STORAGE_DEPRECATION.md.
-func StreamStorageEnabledForKind(kind string) bool {
-	if !getStreamStorageEnabledKinds()[kind] {
+// StreamStorageEnabledForKindInProject checks stream storage enablement using projectRoot
+// directly when available, avoiding per-call os.Getwd syscalls on hot read/list paths.
+func StreamStorageEnabledForKindInProject(projectRoot, kind string) bool {
+	if projectRoot == emptyValue {
+		return StreamStorageEnabledForKind(kind)
+	}
+	cfgPath := filepath.Join(projectRoot, highVolumeKindsConfigRelPath())
+	if !loadMemoizedHighVolumeKindMapsReadOnly(cfgPath).stream[kind] {
 		return false
 	}
+	return streamStorageEnabledByEnvOrConfig()
+}
+
+func streamStorageEnabledByEnvOrConfig() bool {
 	if v, ok := os.LookupEnv(zqkenv.StreamStorageEnabled().Name()); ok {
 		v = strings.TrimSpace(v)
 		if b, err := strconv.ParseBool(v); err == nil {
@@ -166,6 +173,60 @@ func StreamStorageEnabledForKind(kind string) bool {
 		return true
 	}
 	return *v
+}
+
+// findHighVolumeKindsConfig walks up from cwd looking for the project root and returns
+// the path to .zqk/specs/configs/high_volume_kinds.yaml, or "" if not found.
+func findHighVolumeKindsConfig() string {
+	wd, err := fileutil.Getwd()
+	if err != nil {
+		return paths.FirstExistingFromCwd(highVolumeKindsConfigRelPath())
+	}
+	highVolumeConfigPath.mu.Lock()
+	defer highVolumeConfigPath.mu.Unlock()
+	if highVolumeConfigPath.loaded && highVolumeConfigPath.cwd == wd && highVolumeConfigPath.path != emptyValue {
+		return highVolumeConfigPath.path
+	}
+	found := paths.FirstExistingFromCwd(highVolumeKindsConfigRelPath())
+	highVolumeConfigPath.cwd = wd
+	highVolumeConfigPath.path = found
+	highVolumeConfigPath.loaded = true
+	return found
+}
+
+func highVolumeKindsConfigRelPath() string {
+	return filepath.Join(paths.ProcessInternalConfigsDir, paths.HighVolumeKindsConfigFile)
+}
+
+type highVolumeConfigPathCache struct {
+	mu     sync.Mutex
+	cwd    string
+	path   string
+	loaded bool
+}
+
+var highVolumeConfigPath highVolumeConfigPathCache
+
+func resetHighVolumeConfigPath() {
+	highVolumeConfigPath.mu.Lock()
+	highVolumeConfigPath.cwd = ""
+	highVolumeConfigPath.path = ""
+	highVolumeConfigPath.loaded = false
+	highVolumeConfigPath.mu.Unlock()
+}
+
+func init() {
+	paths.RegisterCwdDiscoveryReset(resetHighVolumeConfigPath)
+}
+
+// StreamStorageEnabledForKind returns true when stream storage is enabled for the kind.
+// Default: on (opt-out via ZQK_STREAM_STORAGE_ENABLED=false or 0). When true, Create writes to
+// append-only segment files instead of CAS. See BYPASS_KIND_STORAGE.md, HIGH_VOLUME_STORAGE_DEPRECATION.md.
+func StreamStorageEnabledForKind(kind string) bool {
+	if !getStreamStorageEnabledKinds()[kind] {
+		return false
+	}
+	return streamStorageEnabledByEnvOrConfig()
 }
 
 // IsHighVolumeKindForCache returns true for kinds that participate in the high-volume event cache

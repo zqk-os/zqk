@@ -85,7 +85,15 @@ PYEOF
   exit 0
 fi
 
-VERSION="${1:-v2.7.0}"
+if [[ -n "${1:-}" ]]; then
+  VERSION="$1"
+else
+  VERSION="$(git -C "$REPO_ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+fi
+if [[ -z "${VERSION}" ]]; then
+  echo "Error: release version is required; pass it as the first argument or create a git tag" >&2
+  exit 1
+fi
 VER_NUM="${VERSION#v}"
 OUTPUT_FILE="${2:-${REPO_ROOT}/dist/openvex.json}"
 
@@ -100,60 +108,105 @@ GIT_COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo 'un
 
 echo "🛡️ Generating OpenVEX attestation document for ZQK ${VERSION} into ${OUTPUT_FILE}..."
 
-cat <<EOF > "$OUTPUT_FILE"
-{
-  "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://openvex.dev/docs/public/vex/zqk-${VER_NUM}",
-  "author": "Zen Quantum Kernel Security Response Team <support@zqkos.com>",
-  "role": "Project Maintainer",
-  "timestamp": "${TIMESTAMP}",
-  "version": 1,
-  "tooling": "zqk-openvex-generator/1.0",
-  "statements": [
-    {
-      "vulnerability": {
-        "name": "CVE-2023-45288"
-      },
-      "products": [
-        {
-          "@id": "pkg:golang/github.com/zqk-os/zqk@${VER_NUM}",
-          "subcomponents": []
-        }
-      ],
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_present",
-      "impact_statement": "ZQK does not parse untrusted HTTP/2 CONTINUATION frames from public ingress."
-    },
-    {
-      "vulnerability": {
-        "name": "CVE-2024-24790"
-      },
-      "products": [
-        {
-          "@id": "pkg:golang/github.com/zqk-os/zqk@${VER_NUM}",
-          "subcomponents": []
-        }
-      ],
-      "status": "not_affected",
-      "justification": "component_not_present",
-      "impact_statement": "net/netip IPv4-mapped IPv6 address parsing vulnerability is not triggered in offline kernel operations."
-    },
-    {
-      "vulnerability": {
-        "name": "CVE-2024-34156"
-      },
-      "products": [
-        {
-          "@id": "pkg:golang/github.com/zqk-os/zqk@${VER_NUM}",
-          "subcomponents": []
-        }
-      ],
-      "status": "fixed",
-      "action_statement": "Compiled with Go 1.24 toolchain containing fixed encoding/gob recursive type limits."
+SCAN_JSON="$(mktemp)"
+trap 'rm -f "$SCAN_JSON"' EXIT
+if command -v govulncheck >/dev/null 2>&1; then
+  (cd "$REPO_ROOT" && govulncheck -json ./...) > "$SCAN_JSON" || scan_status=$?
+else
+  (cd "$REPO_ROOT" && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -json ./...) > "$SCAN_JSON" || scan_status=$?
+fi
+scan_status="${scan_status:-0}"
+if [[ "$scan_status" != "0" && "$scan_status" != "3" ]]; then
+  echo "Error: govulncheck failed with status ${scan_status}; refusing to emit static vulnerability assertions" >&2
+  exit 1
+fi
+
+GO_VERSION="$(awk '/^go / { print $2; exit }' "$REPO_ROOT/go.mod")"
+
+python3 - "$SCAN_JSON" "$OUTPUT_FILE" "$VER_NUM" "$TIMESTAMP" "$GIT_COMMIT" "$GO_VERSION" <<'PYEOF'
+import json
+import sys
+
+scan_path, output_path, ver_num, timestamp, commit, go_version = sys.argv[1:]
+findings = {}
+with open(scan_path, encoding="utf-8") as handle:
+    content = handle.read()
+
+decoder = json.JSONDecoder()
+events = []
+index = 0
+while index < len(content):
+    while index < len(content) and content[index].isspace():
+        index += 1
+    if index >= len(content):
+        break
+    try:
+        event, index = decoder.raw_decode(content, index)
+    except json.JSONDecodeError:
+        newline = content.find("\n", index)
+        if newline < 0:
+            break
+        index = newline + 1
+        continue
+    events.append(event)
+
+for event in events:
+    if not isinstance(event, dict):
+        continue
+    finding = event.get("finding")
+    if not isinstance(finding, dict):
+        continue
+    osv = finding.get("osv")
+    if not osv:
+        continue
+    trace = finding.get("trace") or []
+    called = any(isinstance(frame, dict) and frame.get("function") for frame in trace)
+    entry = findings.setdefault(osv, {"called": False, "fixed": ""})
+    entry["called"] = entry["called"] or called
+    if finding.get("fixed_version"):
+        entry["fixed"] = finding["fixed_version"]
+
+product = {"@id": f"pkg:golang/github.com/zqk-os/zqk@{ver_num}", "subcomponents": []}
+statements = []
+for osv in sorted(findings):
+    info = findings[osv]
+    stmt = {
+        "vulnerability": {"name": osv},
+        "products": [product],
     }
-  ]
+    if info["called"]:
+        stmt["status"] = "affected"
+        action = f"Upgrade the affected module to {info['fixed']}." if info["fixed"] else "Review the govulncheck finding and upgrade the affected module."
+        stmt["action_statement"] = action
+    else:
+        stmt["status"] = "not_affected"
+        stmt["justification"] = "vulnerable_code_not_in_execute_path"
+        stmt["impact_statement"] = "govulncheck found the vulnerable module, but the vulnerable code is not called."
+    statements.append(stmt)
+
+if not statements:
+    statements.append({
+        "vulnerability": {"name": "GOVULNCHECK-NO-KNOWN-VULNERABILITIES"},
+        "products": [product],
+        "status": "not_affected",
+        "justification": "vulnerable_code_not_present",
+        "impact_statement": f"govulncheck reported no known vulnerabilities for commit {commit} built with Go {go_version}.",
+    })
+
+doc = {
+    "@context": "https://openvex.dev/ns/v0.2.0",
+    "@id": f"https://openvex.dev/docs/public/vex/zqk-{ver_num}",
+    "author": "Zen Quantum Kernel Security Response Team <support@zqkos.com>",
+    "role": "Project Maintainer",
+    "timestamp": timestamp,
+    "version": 1,
+    "tooling": "zqk-openvex-generator/govulncheck",
+    "statements": statements,
 }
-EOF
+with open(output_path, "w", encoding="utf-8") as handle:
+    json.dump(doc, handle, indent=2)
+    handle.write("\n")
+PYEOF
 
 # Validate newly generated document
 "$0" --verify "$OUTPUT_FILE"

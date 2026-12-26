@@ -148,9 +148,14 @@ func ResolveCommandProjectRoot(cmd *cobra.Command) (string, error) {
 	return projectRoot, nil
 }
 
+// ContextManagerProvider constructs a ContextManager instance.
+type ContextManagerProvider func() *ContextManager
+
+var defaultContextManagerProvider ContextManagerProvider = context.NewContextManager
+
 // NewContextManager creates a new context manager
 func NewContextManager() *ContextManager {
-	return context.NewContextManager()
+	return defaultContextManagerProvider()
 }
 
 // ContextForProjectRoot returns a minimal *Context for tests and integration fixtures:

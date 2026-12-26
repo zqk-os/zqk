@@ -15,6 +15,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// nilContext is a nil context for calls that intentionally pass or clear a nil context.
+var nilContext context.Context
+
 func TestExtraCorrespondenceWakeAndSeats(t *testing.T) {
 	root := t.TempDir()
 	seat := Seat{AgentID: "peer-1", PersonaRef: "operator", RoleHints: []string{"agy"}}
@@ -76,7 +79,7 @@ func TestExtraCorrespondenceWakeAndSeats(t *testing.T) {
 	}
 	res = WakePeer(context.Background(), root, "hello")
 	_ = res
-	res = WakePeerOpts(nil, WakePeerOptions{ProjectRoot: root, Message: "m", ToAgentID: "peer-1", FromAgentID: "peer-1"})
+	res = WakePeerOpts(nilContext, WakePeerOptions{ProjectRoot: root, Message: "m", ToAgentID: "peer-1", FromAgentID: "peer-1"})
 	if !res.WakeAuthorExcluded {
 		t.Fatal("self wake")
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-func CountAllKindsParallel(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, kinds []string, flags *CountFlags) (map[string]int, error) {
+func CountAllKindsParallel(proc *cli.Processor, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, storageCtx *internalQueryContext, kinds []string, flags *CountFlags) (map[string]int, error) {
 	if len(kinds) == 0 {
 		return map[string]int{}, nil
 	}

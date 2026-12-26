@@ -74,7 +74,14 @@ install_file "$SKU/NOTICE" "$DEST/NOTICE"
 install_file "$SKU/SECURITY.md" "$DEST/SECURITY.md"
 install_file "$SKU/CI.yml" "$DEST/.github/workflows/ci.yml"
 install_file "$SKU/config/zqk.yaml" "$DEST/config/zqk.yaml"
-install_file "$SKU/README.md" "$DEST/README.md"
+# README.md is destination-owned first-run copy. Install the SKU README only
+# when the destination does not already have one, so a later overlay cannot
+# replace a customized destination README.
+if [ -f "$DEST/README.md" ]; then
+  echo "sku-overlay: preserve destination README.md"
+else
+  install_file "$SKU/README.md" "$DEST/README.md"
+fi
 install_file "$SKU/ARCHITECTURE_README.md" "$DEST/docs/architecture/README.md"
 install_file "$SKU/ARCHITECTURE_INDEX.md" "$DEST/docs/architecture/INDEX.md"
 install_file "$SKU/GETTING_STARTED.md" "$DEST/docs/getting-started.md"

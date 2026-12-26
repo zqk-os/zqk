@@ -171,11 +171,30 @@ func (p *Pool) Start(ctx context.Context) {
 	}
 }
 
+var (
+	poolTaskPanicsTotal atomic.Int64
+	poolTaskErrorsTotal atomic.Int64
+)
+
 func runWorkItemSafely(w poolWork) {
 	defer func() {
-		_ = recover()
+		if r := recover(); r != nil {
+			poolTaskPanicsTotal.Add(1)
+		}
 	}()
-	_ = w.fn(w.ctx) //nolint:errcheck // best-effort per task
+	if err := w.fn(w.ctx); err != nil {
+		poolTaskErrorsTotal.Add(1)
+	}
+}
+
+func normalizePoolSubmitArgs(ctx context.Context, fn func(context.Context) error) (context.Context, error) {
+	if fn == nil {
+		return nil, errfmt.Errorf("pool work function is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return ctx, nil
 }
 
 // Submit enqueues a task to be run by a pool worker. It is non-blocking if the queue has capacity;
@@ -196,20 +215,18 @@ func (p *Pool) withSubmissionContext(fn func(runCtx context.Context) error) erro
 
 // If the pool is stopped or the context is cancelled, Submit returns the context error.
 func (p *Pool) Submit(ctx context.Context, fn func(context.Context) error) error {
-	if fn == nil {
-		return errfmt.Errorf("pool work function is nil")
+	normCtx, err := normalizePoolSubmitArgs(ctx, fn)
+	if err != nil {
+		return err
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
+	if err := normCtx.Err(); err != nil {
 		return err
 	}
 	return p.withSubmissionContext(func(runCtx context.Context) error {
-		w := poolWork{ctx: ctx, fn: fn}
+		w := poolWork{ctx: normCtx, fn: fn}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-normCtx.Done():
+			return normCtx.Err()
 		case <-runCtx.Done():
 			return runCtx.Err()
 		case p.work <- w:
@@ -221,14 +238,12 @@ func (p *Pool) Submit(ctx context.Context, fn func(context.Context) error) error
 // SubmitNonBlocking enqueues a task if the queue has capacity and returns immediately.
 // Returns ErrPoolFull if the work channel is full or the pool is stopped.
 func (p *Pool) SubmitNonBlocking(ctx context.Context, fn func(context.Context) error) error {
-	if fn == nil {
-		return errfmt.Errorf("pool work function is nil")
-	}
-	if ctx == nil {
-		ctx = context.Background()
+	normCtx, err := normalizePoolSubmitArgs(ctx, fn)
+	if err != nil {
+		return err
 	}
 	return p.withSubmissionContext(func(runCtx context.Context) error {
-		w := poolWork{ctx: ctx, fn: fn}
+		w := poolWork{ctx: normCtx, fn: fn}
 		select {
 		case <-runCtx.Done():
 			return runCtx.Err()
@@ -242,6 +257,16 @@ func (p *Pool) SubmitNonBlocking(ctx context.Context, fn func(context.Context) e
 
 // ErrPoolFull is returned when SubmitNonBlocking cannot enqueue because the pool is full.
 var ErrPoolFull = errfmt.Errorf("pool work queue full")
+
+// IsStopped reports whether Stop has been called on the pool.
+func (p *Pool) IsStopped() bool {
+	if p == nil {
+		return true
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.stopped
+}
 
 // Stop cancels the pool context, closes the work channel, waits for all workers to exit,
 // and releases the reserved budget slots. Idempotent; safe to call multiple times.

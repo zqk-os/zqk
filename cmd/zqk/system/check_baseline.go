@@ -1,11 +1,9 @@
 package system
 
 import (
-	"runtime"
-
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"runtime"
 
 	"encoding/json"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/flagutil"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -43,10 +42,10 @@ func runCheckBaseline(cmd *cobra.Command, ctx *cli.Context, _ []string) error {
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	// Check if we should include full results
-	includeResults, _ := cmd.Flags().GetBool("include-results") //nolint:errcheck // Flag parsing errors are non-critical
+	includeResults := flagutil.Bool(cmd, "include-results")
 
 	// Check output file
-	outputFile, _ := cmd.Flags().GetString("baseline-output") //nolint:errcheck // Flag parsing errors are non-critical
+	outputFile := flagutil.String(cmd, "baseline-output")
 
 	logging.Fluent(logger).Info("Starting synchronous check baseline collection").
 		ProjectRoot(projectRoot).
@@ -123,8 +122,8 @@ func runCheckAllSynchronous(projectRoot string, cmd *cobra.Command, ctx *cli.Con
 	// Discover all object kinds
 	kinds := discoverObjectKinds(processDir)
 	res := initCheckSharedResources()
-	checkRefs, _ := cmd.Flags().GetBool("check-refs") //nolint:errcheck // Flag parsing errors are non-critical
-	fastMode, _ := cmd.Flags().GetBool("fast")        //nolint:errcheck // Flag parsing errors are non-critical
+	checkRefs := flagutil.Bool(cmd, "check-refs")
+	fastMode := flagutil.Bool(cmd, "fast")
 	if checkRefs && !fastMode {
 		loadCtx := pkgctx.NewSystemContext()
 		if cmd != nil && cmd.Context() != nil {
@@ -280,7 +279,7 @@ func NewCheckBaselineCmd() *cobra.Command {
 		AddExample("Include full results in output", "%s system check-baseline --baseline-output baseline.json --include-results").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCheckBaselineCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("check-baseline").WithShort("Collect baseline metrics from synchronous check command").Build(), &cobra.Command{
 		Use: "check-baseline",
 	})
 	bindSystemCliContextRunner(cmd, runCheckBaseline)

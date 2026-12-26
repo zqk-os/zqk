@@ -21,6 +21,13 @@ const (
 	parentDirMarker    = ".."
 )
 
+var (
+	absFn          = filepath.Abs
+	relFn          = filepath.Rel
+	readlinkFn     = fileutil.Readlink
+	evalSymlinksFn = filepath.EvalSymlinks
+)
+
 // JoinUnderRoot is filepath.Join(root, elems...) followed by a containment check:
 // the result must be lexically under root (after Clean). Rejects empty root or any
 // ".." segment that would escape root.
@@ -30,7 +37,7 @@ func JoinUnderRoot(root string, elems ...string) (string, error) {
 	}
 	root = filepath.Clean(root)
 	if !filepath.IsAbs(root) {
-		abs, err := filepath.Abs(root)
+		abs, err := absFn(root)
 		if err != nil {
 			return emptyValue, errfmt.Errorf(errAbsRootFmt, err)
 		}
@@ -39,7 +46,7 @@ func JoinUnderRoot(root string, elems ...string) (string, error) {
 	parts := append([]string{root}, elems...)
 	p := filepath.Join(parts...)
 	p = filepath.Clean(p)
-	rel, err := filepath.Rel(root, p)
+	rel, err := relFn(root, p)
 	if err != nil {
 		return emptyValue, errfmt.Errorf(errRelPathFmt, err)
 	}
@@ -65,14 +72,15 @@ func isContainedUnder(base, candidate string) bool {
 }
 
 func verifySymlinkContainment(root, p string) error {
-	realRoot, rErr := filepath.EvalSymlinks(root)
+	realRoot, rErr := evalSymlinksFn(root)
 	if rErr != nil {
+		observeSwallowedError(rErr)
 		return nil
 	}
 
 	curr := p
 	for {
-		if realPath, err := filepath.EvalSymlinks(curr); err == nil {
+		if realPath, err := evalSymlinksFn(curr); err == nil {
 			if !isContainedUnder(realRoot, realPath) {
 				return errors.New(errPathEscapesRoot)
 			}
@@ -80,7 +88,7 @@ func verifySymlinkContainment(root, p string) error {
 		}
 
 		if fi, lErr := fileutil.Lstat(curr); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			target, rlErr := fileutil.Readlink(curr)
+			target, rlErr := readlinkFn(curr)
 			if rlErr != nil {
 				return errors.New(errPathEscapesRoot)
 			}
@@ -103,4 +111,9 @@ func verifySymlinkContainment(root, p string) error {
 		}
 		curr = parent
 	}
+}
+
+// observeSwallowedError records that an error was intentionally not returned.
+func observeSwallowedError(err error) {
+	fileutil.ObserveSwallowedError(err)
 }

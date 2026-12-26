@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
@@ -19,6 +21,7 @@ type mcpConnectionState struct {
 	clientID       string
 	sessionID      string
 	allowedFormats []string
+	tlsState       *tls.ConnectionState
 }
 
 func newMCPConnectionState() *mcpConnectionState {
@@ -47,18 +50,18 @@ func (cs *mcpConnectionState) getSecurityContext() *pkgctx.SecurityContext {
 	if cs == nil {
 		return nil
 	}
-	cs.mu.RLock()
-	defer cs.mu.RUnlock()
-	return cs.secCtx
+	return concurrency.WithRLocked(&cs.mu, func() *pkgctx.SecurityContext {
+		return cs.secCtx
+	})
 }
 
 func (cs *mcpConnectionState) setSecurityContext(secCtx *pkgctx.SecurityContext) {
 	if cs == nil {
 		return
 	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	cs.secCtx = secCtx
+	concurrency.DoLocked(&cs.mu, func() {
+		cs.secCtx = secCtx
+	})
 }
 
 func (cs *mcpConnectionState) getClientID() string {
@@ -74,56 +77,65 @@ func (cs *mcpConnectionState) setClientID(clientID string) {
 	if cs == nil {
 		return
 	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	cs.clientID = clientID
-}
-
-func (cs *mcpConnectionState) getSessionID() string {
-	if cs == nil {
-		return emptyValue
-	}
-	cs.mu.RLock()
-	defer cs.mu.RUnlock()
-	return cs.sessionID
+	concurrency.DoLocked(&cs.mu, func() {
+		cs.clientID = clientID
+	})
 }
 
 func (cs *mcpConnectionState) setSessionID(sessionID string) {
 	if cs == nil {
 		return
 	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	cs.sessionID = sessionID
+	concurrency.DoLocked(&cs.mu, func() {
+		cs.sessionID = sessionID
+	})
 }
 
 func (cs *mcpConnectionState) getAllowedFormats() []string {
 	if cs == nil {
 		return nil
 	}
-	cs.mu.RLock()
-	defer cs.mu.RUnlock()
-	if len(cs.allowedFormats) == 0 {
-		return nil
-	}
-	out := make([]string, len(cs.allowedFormats))
-	copy(out, cs.allowedFormats)
-	return out
+	return concurrency.WithRLocked(&cs.mu, func() []string {
+		if len(cs.allowedFormats) == 0 {
+			return nil
+		}
+		out := make([]string, len(cs.allowedFormats))
+		copy(out, cs.allowedFormats)
+		return out
+	})
 }
 
 func (cs *mcpConnectionState) setAllowedFormats(formats []string) {
 	if cs == nil {
 		return
 	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if len(formats) == 0 {
-		cs.allowedFormats = nil
+	concurrency.DoLocked(&cs.mu, func() {
+		if len(formats) == 0 {
+			cs.allowedFormats = nil
+			return
+		}
+		copied := make([]string, len(formats))
+		copy(copied, formats)
+		cs.allowedFormats = copied
+	})
+}
+
+func (cs *mcpConnectionState) getTLSConnectionState() *tls.ConnectionState {
+	if cs == nil {
+		return nil
+	}
+	return concurrency.WithRLocked(&cs.mu, func() *tls.ConnectionState {
+		return cs.tlsState
+	})
+}
+
+func (cs *mcpConnectionState) setTLSConnectionState(state *tls.ConnectionState) {
+	if cs == nil {
 		return
 	}
-	copied := make([]string, len(formats))
-	copy(copied, formats)
-	cs.allowedFormats = copied
+	concurrency.DoLocked(&cs.mu, func() {
+		cs.tlsState = state
+	})
 }
 
 // ExtractActorContext extracts actor information (SecurityContext) from MCP request parameters

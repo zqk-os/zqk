@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -41,13 +42,15 @@ func TestWaitGroupManager_BasicOperations(t *testing.T) {
 	var op string
 	var createdAt, lastAccess time.Time
 	var exists bool
+	infoTicker := time.NewTicker(10 * time.Millisecond)
 	for i := 0; i < 10; i++ {
 		op, createdAt, lastAccess, exists = manager.GetGroupInfo(wgID)
 		if exists {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		<-infoTicker.C
 	}
+	infoTicker.Stop()
 	if exists {
 		// Only check details if GetGroupInfo succeeded
 		if op != operation {
@@ -72,8 +75,7 @@ func TestWaitGroupManager_BasicOperations(t *testing.T) {
 	// Note: We need to ensure Done() is called, so we'll do it explicitly
 	goroutinelabels.NewGoroutine("test_worker", "testing WaitGroupManager").
 		StartSimple(func() {
-			// Work here
-			time.Sleep(10 * time.Millisecond)
+			runtime.Gosched()
 			// Explicitly call Done() when work is complete
 			manager.Done(wgID)
 		})
@@ -113,12 +115,12 @@ func TestWaitGroupManager_CreateGroupForGoroutine(t *testing.T) {
 	operation := "test_create_for_goroutine"
 	wg := manager.CreateGroupForGoroutine(wgID, operation)
 	if wg == nil {
-		t.Skip("CreateGroupForGoroutine returned nil (lock timeout under load)")
+		t.Fatal("CreateGroupForGoroutine returned nil")
 	}
 	goroutinelabels.NewGoroutine("create_for_goroutine_worker", "testing CreateGroupForGoroutine").
 		WithWaitGroup(wg).
 		StartSimple(func() {
-			time.Sleep(10 * time.Millisecond)
+			runtime.Gosched()
 		})
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine("storage_test", "wait for waitgroup manager create for goroutine completion").StartSimple(func() {
@@ -150,7 +152,7 @@ func TestWaitGroupManager_Observer(t *testing.T) {
 	manager.Add(wgID, 1)
 	goroutinelabels.NewGoroutine("observed_worker", "testing observer").
 		StartSimple(func() {
-			time.Sleep(10 * time.Millisecond)
+			runtime.Gosched()
 			manager.Done(wgID)
 		})
 
@@ -160,10 +162,7 @@ func TestWaitGroupManager_Observer(t *testing.T) {
 	// Verify stats
 	op, addCount, _, waitCount, exists := observer.GetStats(wgID)
 	if !exists {
-		// Under heavy concurrent test load the observer may miss tracking this
-		// short-lived group; log and skip detailed assertions rather than
-		// failing the suite.
-		t.Skip("Observer did not track group in this run (known flakiness under concurrent load)")
+		t.Fatalf("observer did not track group %q", wgID)
 	}
 	if op != "observed_operation" {
 		t.Errorf("Expected operation %q, got %q", "observed_operation", op)
@@ -208,17 +207,19 @@ func TestWaitGroupManager_ConcurrentAccess(t *testing.T) {
 	var startWg sync.WaitGroup
 	startWg.Add(numGoroutines)
 
+	releaseWorkers := make(chan struct{})
 	for i := 0; i < numGoroutines; i++ {
 		goroutinelabels.NewGoroutine("concurrent_worker", "testing concurrent access").
 			WithWaitGroup(wg).
 			StartSimple(func() {
 				startWg.Done()
-				time.Sleep(10 * time.Millisecond)
+				<-releaseWorkers
 			})
 	}
 
 	// Wait for all to start
 	startWg.Wait()
+	close(releaseWorkers)
 
 	// Wait for all to complete
 	manager.Wait(wgID)

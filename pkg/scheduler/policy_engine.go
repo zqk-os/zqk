@@ -57,8 +57,7 @@ type PolicyEngine struct {
 
 	mu sync.RWMutex
 
-	negotiator NegotiatorInterface
-	qaGate     qa.Gate
+	qaGate qa.Gate
 
 	storage storagepkg.ObjectStorageProvider
 
@@ -95,7 +94,7 @@ func NewPolicyEngine(stateRegistry JobStateRegistryInterface, projectRoot string
 		storage:       s,
 	}
 	// Initial load
-	_ = pe.Reload()
+	logging.LogSwallowedError(pe.Reload())
 	return pe
 }
 
@@ -136,6 +135,7 @@ func (pe *PolicyEngine) EvaluateWithContext(ctx context.Context, jobID string, j
 			return &ExecutionDecision{Action: decisionSkip, Reason: "QA Gate Fail: QA Gate is not configured"}, nil
 		}
 		if err := pe.qaGate.VerifyComplete(ctx, jobID); err != nil {
+			logging.LogSwallowedError(err)
 			return &ExecutionDecision{Action: decisionSkip, Reason: "QA Gate Fail: " + err.Error()}, nil
 		}
 	}
@@ -156,7 +156,7 @@ func (pe *PolicyEngine) EvaluateWithContext(ctx context.Context, jobID string, j
 					Int("current_process_id", os.Getpid()).
 					String("started_at", st.StartedAt.Format(time.RFC3339)).
 					Log()
-				_ = pe.stateRegistry.CompleteExecution(jobID, st.ExecutionID, "failed_stale_orphan")
+				logging.LogSwallowedError(pe.stateRegistry.CompleteExecution(jobID, st.ExecutionID, "failed_stale_orphan"))
 				// Fall through to default execute path below.
 			} else {
 				return &ExecutionDecision{Action: decisionSkip, Reason: "job already in_progress"}, nil
@@ -169,7 +169,9 @@ func (pe *PolicyEngine) EvaluateWithContext(ctx context.Context, jobID string, j
 	// Optional .zqk/scheduler/skip_window.yaml — skip matching jobs until `until` (instability / bulk pause).
 	if job != nil && pe.policiesDir != emptyValue {
 		schedDir := filepath.Dir(pe.policiesDir)
-		if sw, _ := LoadSchedulerSkipWindow(schedDir, time.Now().UTC()); JobMatchesSchedulerSkipWindow(job, sw) {
+		sw, swErr := LoadSchedulerSkipWindow(schedDir, time.Now().UTC())
+		logging.LogSwallowedError(swErr)
+		if JobMatchesSchedulerSkipWindow(job, sw) {
 			return &ExecutionDecision{Action: decisionSkip, Reason: FormatSkipWindowReason(sw)}, nil
 		}
 	}
@@ -333,12 +335,12 @@ func (pe *PolicyEngine) SavePolicy(policy *ExecutionPolicy) error {
 		return nil
 	}()
 	if writeErr != nil {
-		_ = fileutil.Remove(tmpPath)
+		logging.LogSwallowedError(fileutil.Remove(tmpPath))
 		return writeErr
 	}
 
 	if err := fileutil.Rename(tmpPath, targetPath); err != nil {
-		_ = fileutil.Remove(tmpPath)
+		logging.LogSwallowedError(fileutil.Remove(tmpPath))
 		return errfmt.Newf("rename temp policy file").Wrap(err)
 	}
 

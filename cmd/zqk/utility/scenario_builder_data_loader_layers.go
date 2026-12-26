@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/system"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 )
@@ -24,6 +25,231 @@ type layerProcessingState struct {
 	validationCounterMu *sync.Mutex
 }
 
+func buildLayerObjectMeta(kind, objID string, objIndex, layerIndex int, err error) map[string]any {
+	meta := map[string]any{
+		objects.FieldKeyKind: kind,
+		objects.FieldKeyID:   objID,
+		"error":              err.Error(),
+	}
+	if layerIndex >= 0 {
+		meta[objects.FieldKeyLayer] = layerIndex + 1
+		meta["object_index"] = objIndex
+	} else {
+		meta["index"] = objIndex
+	}
+	return meta
+}
+
+func (sb *ScenarioBuilder) prepareAndValidateLayerObject(
+	ctx context.Context,
+	obj map[string]any,
+	kind, objID string,
+	objIndex, layerIndex int,
+) error {
+	if err := sb.prepareObjectFromDataFile(obj, kind); err != nil {
+		status := scenarioBuilderStatusWarning
+		msg := "Failed to prepare object"
+		if strings.Contains(err.Error(), "missing required fields") ||
+			strings.Contains(err.Error(), "validation failed") ||
+			strings.Contains(err.Error(), "cannot create") {
+			status = scenarioBuilderStatusError
+			msg = "Object validation failed, skipping"
+		}
+		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, status, msg,
+			buildLayerObjectMeta(kind, objID, objIndex, layerIndex, err))
+		return err
+	}
+
+	if err := sb.validateObjectBeforeCreation(obj, kind); err != nil {
+		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
+			"Object validation failed after preparation, skipping",
+			buildLayerObjectMeta(kind, objID, objIndex, layerIndex, err))
+		return err
+	}
+	return nil
+}
+
+func (sb *ScenarioBuilder) createObjectWithPanicRecovery(
+	ctx, createCtx context.Context,
+	obj map[string]any,
+	kind, objID string,
+	layerIndex int,
+) (createErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicStr := fmt.Sprintf("%v", r)
+			if strings.Contains(panicStr, "negative WaitGroup counter") {
+				createErr = errfmt.Errorf("storage operation panicked (WaitGroup error): %v", r)
+				meta := map[string]any{
+					objects.FieldKeyKind: kind,
+					"panic":              panicStr,
+				}
+				if layerIndex >= 0 {
+					meta["object_id"] = objID
+					meta[objects.FieldKeyLayer] = layerIndex + 1
+				} else {
+					meta[objects.FieldKeyID] = objID
+				}
+				sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
+					fmt.Sprintf("Recovered WaitGroup panic from storage.Create: %v", r), meta)
+			} else {
+				panic(r)
+			}
+		}
+	}()
+	return sb.storage.Create(createCtx, sb.secCtx, obj)
+}
+
+func recordObjectIDsInState(state *layerProcessingState, obj map[string]any, kind, objID, finalID string) {
+	withLock(state.idStreamMu, func() {
+		state.idStream[finalID] = finalID
+		if objID != emptyValue && objID != finalID {
+			state.idStream[objID] = finalID
+		}
+		if kind == objects.KindAccount {
+			if username := objects.GetString(obj, objects.FieldKeyUsername); username != emptyValue {
+				accountID := "" // ACC-* from storage;
+				if accountID == finalID {
+					state.idStream[username] = finalID
+				}
+			}
+		}
+	})
+
+	withLock(state.referenceCacheMu, func() {
+		state.referenceCache[finalID] = true
+	})
+}
+
+func (sb *ScenarioBuilder) ensureCreatedObjectIDCache(ctx, createCtx context.Context, kind, finalID string) {
+	cache := system.GetGlobalObjectIDCache()
+	entry, exists := cache.Get(finalID)
+	if exists && entry != nil && entry.FilePath != emptyValue {
+		return
+	}
+
+	filePath := emptyValue
+	if cacheCtx := pkgctx.GetCacheContext(createCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
+		filePath = cacheCtx.FilePath
+	}
+	if filePath == emptyValue {
+		filePath = sb.reconstructFilePath(finalID, kind)
+	}
+	if filePath != emptyValue {
+		if err := sb.updateObjectIDCacheSync(finalID, kind, filePath); err != nil {
+			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
+				"Failed to update ObjectIDCache after creation",
+				map[string]any{
+					"object_id":              finalID,
+					objects.FieldKeyKind:     kind,
+					objects.FieldKeyFilePath: filePath,
+					"error":                  err.Error(),
+				})
+		}
+	}
+}
+
+func isDuplicateStorageError(err error) bool {
+	return strings.Contains(err.Error(), "already exists") ||
+		strings.Contains(err.Error(), "duplicate") ||
+		err == storagepkg.ErrObjectExists
+}
+
+func (sb *ScenarioBuilder) handleDuplicateObjectCreation(
+	ctx context.Context,
+	obj map[string]any,
+	kind, objKind, objID string,
+	objIndex, layerIndex int,
+	state *layerProcessingState,
+	createErr error,
+) (bool, error) {
+	if !sb.force {
+		return false, nil
+	}
+
+	updateID := objID
+	if idFromObj := objects.GetString(obj, objects.FieldKeyID); idFromObj != emptyValue {
+		updateID = idFromObj
+	}
+	if updateID == emptyValue {
+		meta := map[string]any{objects.FieldKeyKind: kind}
+		if layerIndex >= 0 {
+			meta[objects.FieldKeyLayer] = layerIndex + 1
+			meta["object_index"] = objIndex
+		} else {
+			meta["index"] = objIndex
+		}
+		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
+			"Cannot update object with --force: no ID available", meta)
+		return false, createErr
+	}
+
+	updateCtx := pkgctx.WithCacheUpdate(ctx, updateID, objKind, "")
+	cleanUpdates := cleanObjectForUpdate(obj)
+	if updateErr := sb.storage.Update(updateCtx, sb.secCtx, updateID, cleanUpdates); updateErr != nil {
+		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
+			"Failed to update existing object with --force",
+			map[string]any{
+				"object_id":          updateID,
+				objects.FieldKeyKind: kind,
+				"error":              updateErr.Error(),
+			})
+		return false, updateErr
+	}
+
+	recordObjectIDsInState(state, obj, kind, objID, updateID)
+	withLock(&sb.generatedMu, func() {
+		sb.generated[kind]++
+	})
+	if cacheCtx := pkgctx.GetCacheContext(updateCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
+		if err := sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+	return true, nil
+}
+
+func (sb *ScenarioBuilder) persistObjectInScope(
+	ctx context.Context,
+	obj map[string]any,
+	kind, objID string,
+	objIndex, layerIndex int,
+	state *layerProcessingState,
+) (bool, error) {
+	objKind := objects.GetString(obj, objects.FieldKeyKind)
+	if objKind == emptyValue {
+		objKind = kind
+	}
+
+	createCtx := pkgctx.WithCacheUpdate(ctx, objID, objKind, "")
+	defer sb.trackValidationScope(ctx, state, kind, objID, layerIndex)()
+
+	createErr := sb.createObjectWithPanicRecovery(ctx, createCtx, obj, kind, objID, layerIndex)
+	if createErr != nil {
+		if isDuplicateStorageError(createErr) {
+			return sb.handleDuplicateObjectCreation(ctx, obj, kind, objKind, objID, objIndex, layerIndex, state, createErr)
+		}
+		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
+			fmt.Sprintf("Failed to create object: %v", createErr),
+			buildLayerObjectMeta(kind, objID, objIndex, layerIndex, createErr))
+		return false, createErr
+	}
+
+	finalID := objects.GetString(obj, objects.FieldKeyID)
+	if finalID == emptyValue {
+		finalID = objID
+	}
+	if finalID != emptyValue {
+		recordObjectIDsInState(state, obj, kind, objID, finalID)
+		sb.ensureCreatedObjectIDCache(ctx, createCtx, kind, finalID)
+	}
+
+	withLock(&sb.generatedMu, func() {
+		sb.generated[kind]++
+	})
+	return true, nil
+}
+
 // createObjectInLayer creates a single object within a layer (goroutine body)
 // This function is called from within a goroutine for parallel processing
 func (sb *ScenarioBuilder) createObjectInLayer(
@@ -34,255 +260,25 @@ func (sb *ScenarioBuilder) createObjectInLayer(
 	layerCreatedMu, layerSkippedMu *sync.Mutex,
 	layerCreated *int,
 ) error {
-	kind, _ := obj[objects.FieldKeyKind].(string)
-	objID, _ := obj[objects.FieldKeyID].(string)
+	kind := objects.GetString(obj, objects.FieldKeyKind)
+	objID := objects.GetString(obj, objects.FieldKeyID)
 
-	// Resolve references from ID stream (for objects already created in previous layers)
 	sb.resolveReferencesFromIDStream(obj, state.idStream, state.idStreamMu)
 
-	// Note: We skip pre-validation of references here because:
-	// 1. Storage layer has cache checker set (batch creation mode)
-	// 2. Storage will allow non-blocking reference errors during batch creation
-	// 3. Objects are created in dependency order (layers), so references will resolve
-	// 4. When we control the data, all references should be valid
-	// Storage layer validation will catch any real issues and log them as warnings
-
-	// Ensure required fields are set
-	if err := sb.prepareObjectFromDataFile(obj, kind); err != nil {
-		// Check if error indicates object should be skipped (validation failure)
-		if strings.Contains(err.Error(), "missing required fields") ||
-			strings.Contains(err.Error(), "validation failed") ||
-			strings.Contains(err.Error(), "cannot create") {
-			// Object is invalid - emit error and skip
-			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-				"Object validation failed, skipping",
-				map[string]any{
-					objects.FieldKeyKind:  kind,
-					objects.FieldKeyLayer: layerIndex + 1,
-					"object_index":        objIndex,
-					objects.FieldKeyID:    objID,
-					"error":               err.Error(),
-				})
-			return err
-		}
-		// Other preparation errors - emit warning
-		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-			"Failed to prepare object",
-			map[string]any{
-				objects.FieldKeyKind:  kind,
-				objects.FieldKeyLayer: layerIndex + 1,
-				"object_index":        objIndex,
-				objects.FieldKeyID:    objID,
-				"error":               err.Error(),
-			})
+	if err := sb.prepareAndValidateLayerObject(ctx, obj, kind, objID, objIndex, layerIndex); err != nil {
 		return err
 	}
 
-	// Final validation before creation
-	if err := sb.validateObjectBeforeCreation(obj, kind); err != nil {
-		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-			"Object validation failed after preparation, skipping",
-			map[string]any{
-				objects.FieldKeyKind:  kind,
-				objects.FieldKeyLayer: layerIndex + 1,
-				"object_index":        objIndex,
-				objects.FieldKeyID:    objID,
-				"error":               err.Error(),
-			})
+	created, err := sb.persistObjectInScope(ctx, obj, kind, objID, objIndex, layerIndex, state)
+	if err != nil {
 		return err
 	}
-
-	// Create object - objects in same layer have no dependencies on each other
-	objKind, _ := obj[objects.FieldKeyKind].(string)
-	if objKind == emptyValue {
-		objKind = kind
-	}
-
-	// Set cache context to ensure Object ID Cache is updated when object is created
-	createCtx := pkgctx.WithCacheUpdate(ctx, objID, objKind, "")
-
-	defer sb.trackValidationScope(ctx, state, kind, objID, layerIndex)()
-
-	// Create object - the cache callback will update the cache synchronously
-	// Wrap in recover to catch any panics from storage.Create() (e.g., WaitGroup panics from audit events)
-	var createErr error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				// Convert panic to error - this handles WaitGroup panics from storage layer
-				panicStr := fmt.Sprintf("%v", r)
-				if strings.Contains(panicStr, "negative WaitGroup counter") {
-					// WaitGroup panic from storage layer - convert to error
-					createErr = errfmt.Errorf("storage operation panicked (WaitGroup error): %v", r)
-					sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-						fmt.Sprintf("Recovered WaitGroup panic from storage.Create: %v", r),
-						map[string]any{
-							objects.FieldKeyKind:  kind,
-							"object_id":           objID,
-							objects.FieldKeyLayer: layerIndex + 1,
-							"panic":               panicStr,
-						})
-				} else {
-					// Other panics - re-panic to let goroutinelabels handle it
-					panic(r)
-				}
-			}
-		}()
-		createErr = sb.storage.Create(createCtx, sb.secCtx, obj)
-	}()
-
-	if createErr != nil {
-		// Handle duplicate objects
-		if strings.Contains(createErr.Error(), "already exists") || strings.Contains(createErr.Error(), "duplicate") || createErr == storagepkg.ErrObjectExists {
-			// If --force flag is set, update the existing object instead of skipping
-			if sb.force {
-				// Get ID from object (may have been set during Create attempt or was already in object)
-				updateID := objID
-				if idFromObj, ok := obj[objects.FieldKeyID].(string); ok && idFromObj != emptyValue {
-					updateID = idFromObj
-				}
-				// If we have an ID, update the object
-				if updateID != emptyValue {
-					updateCtx := pkgctx.WithCacheUpdate(ctx, updateID, objKind, "")
-					cleanUpdates := cleanObjectForUpdate(obj)
-					if updateErr := sb.storage.Update(updateCtx, sb.secCtx, updateID, cleanUpdates); updateErr != nil {
-						sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-							"Failed to update existing object with --force",
-							map[string]any{
-								"object_id":          updateID,
-								objects.FieldKeyKind: kind,
-								"error":              updateErr.Error(),
-							})
-						return updateErr
-					}
-					// Update succeeded - treat as created
-					withLock(layerCreatedMu, func() {
-						*layerCreated++
-					})
-					// Add to ID stream and cache (thread-safe)
-					withLock(state.idStreamMu, func() {
-						state.idStream[updateID] = updateID
-						if objID != emptyValue && objID != updateID {
-							state.idStream[objID] = updateID
-						}
-					})
-					withLock(state.referenceCacheMu, func() {
-						state.referenceCache[updateID] = true
-					})
-					// Update generated count (thread-safe)
-					withLock(&sb.generatedMu, func() {
-						sb.generated[kind]++
-					})
-					// Update cache entry
-					if cacheCtx := pkgctx.GetCacheContext(updateCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-						_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck
-					}
-					return nil // Success
-				}
-				// No ID available - skip (shouldn't happen, but handle gracefully)
-				sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-					"Cannot update object with --force: no ID available",
-					map[string]any{
-						objects.FieldKeyKind:  kind,
-						objects.FieldKeyLayer: layerIndex + 1,
-						"object_index":        objIndex,
-					})
-				return createErr
-			}
-			// No --force flag - skip duplicate
-			// Don't return error (not a failure), but don't count as created either
-			// The object already exists, so we skip it
-			return nil // Success (object already exists, skip silently)
-		}
-		// Emit error for creation failure
-		sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-			fmt.Sprintf("Failed to create object: %v", createErr),
-			map[string]any{
-				objects.FieldKeyKind:  kind,
-				objects.FieldKeyLayer: layerIndex + 1,
-				"object_index":        objIndex,
-				objects.FieldKeyID:    objID,
-				"error":               createErr.Error(),
-			})
-		return createErr
-	}
-
-	// After successful creation, add object ID to ID stream and update cache
-	finalID, _ := obj[objects.FieldKeyID].(string)
-	if finalID == emptyValue {
-		finalID = objID // Use original ID if storage didn't generate one
-	}
-	if finalID != emptyValue {
-		withLock(state.idStreamMu, func() {
-			state.idStream[finalID] = finalID
-			if objID != emptyValue && objID != finalID {
-				state.idStream[objID] = finalID
-			}
-			// For accounts, also map username to the full account ID
-			if kind == objects.KindAccount {
-				if username, ok := obj[objects.FieldKeyUsername].(string); ok && username != emptyValue {
-					accountID := "" // ACC-* from storage;
-					if accountID == finalID {
-						state.idStream[username] = finalID
-					}
-				}
-			}
+	if created {
+		withLock(layerCreatedMu, func() {
+			*layerCreated++
 		})
-
-		// Update reference cache (thread-safe)
-		withLock(state.referenceCacheMu, func() {
-			state.referenceCache[finalID] = true
-		})
-
-		// Ensure ObjectIDCache is updated for reference validation
-		// The cache should be updated automatically during storage.Create via finalizeObjectCreation
-		// (for non-CAS objects) or PostSyncCallback (for CAS objects), but we verify and update
-		// if needed to ensure system check can find referenced objects immediately
-		cache := system.GetGlobalObjectIDCache()
-		entry, exists := cache.Get(finalID)
-		if !exists || entry == nil || entry.FilePath == emptyValue {
-			// Cache entry missing or incomplete - update it
-			// First, check cache context from creation (should have been set by storage layer)
-			filePath := ""
-			if cacheCtx := pkgctx.GetCacheContext(createCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-				filePath = cacheCtx.FilePath
-			}
-			// If cache context doesn't have path, try to reconstruct it
-			// Note: This may not be accurate for bucketed storage, but it's better than nothing
-			if filePath == emptyValue {
-				filePath = sb.reconstructFilePath(finalID, kind)
-			}
-			// Update cache if we have a file path
-			if filePath != emptyValue {
-				if err := sb.updateObjectIDCacheSync(finalID, kind, filePath); err != nil {
-					// Log warning but don't fail - cache update is best effort
-					sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-						"Failed to update ObjectIDCache after creation",
-						map[string]any{
-							"object_id":              finalID,
-							objects.FieldKeyKind:     kind,
-							objects.FieldKeyFilePath: filePath,
-							"error":                  err.Error(),
-						})
-				}
-			}
-			// Note: For CAS objects, the PostSyncCallback should have updated the cache,
-			// but if it didn't (e.g., callback not registered or failed), the manual update above
-			// will use the reconstructed path which may not be accurate for hash-based filenames.
-			// This is acceptable as a fallback - the cache will be rebuilt on next system check.
-		}
 	}
-
-	// Object created successfully
-	withLock(layerCreatedMu, func() {
-		*layerCreated++
-	})
-	// Update generated count (thread-safe)
-	withLock(&sb.generatedMu, func() {
-		sb.generated[kind]++
-	})
-
-	return nil // Success - object created
+	return nil
 }
 
 // processObjectsSequentially processes objects sequentially (legacy fallback)
@@ -290,258 +286,30 @@ func (sb *ScenarioBuilder) createObjectInLayer(
 // Returns the number of objects created and skipped
 func (sb *ScenarioBuilder) processObjectsSequentially(ctx context.Context, state *layerProcessingState) (created, skipped int) {
 	for i, obj := range sb.dataFileObjects {
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		objID, _ := obj[objects.FieldKeyID].(string)
+		kind := objects.GetString(obj, objects.FieldKeyKind)
+		objID := objects.GetString(obj, objects.FieldKeyID)
 
-		// Resolve references from ID stream (for objects already created)
 		sb.resolveReferencesFromIDStream(obj, state.idStream, state.idStreamMu)
 
-		// Verify all referenced objects exist (using memoized cache)
 		if err := sb.verifyReferencedObjectsExistMemoized(ctx, obj, kind, state.idStream, state.idStreamMu, state.referenceCache, state.referenceCacheMu); err != nil {
 			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
 				fmt.Sprintf("Referenced objects do not exist: %v", err),
-				map[string]any{
-					objects.FieldKeyKind: kind,
-					"index":              i,
-					objects.FieldKeyID:   objID,
-					"error":              err.Error(),
-				})
-			skipped++
-			continue // Skip this object - it references non-existent objects
-		}
-
-		// Ensure required fields are set
-		if err := sb.prepareObjectFromDataFile(obj, kind); err != nil {
-			// Check if error indicates object should be skipped (validation failure)
-			if strings.Contains(err.Error(), "missing required fields") ||
-				strings.Contains(err.Error(), "validation failed") ||
-				strings.Contains(err.Error(), "cannot create") {
-				// Object is invalid - emit error and skip
-				sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-					"Object validation failed, skipping",
-					map[string]any{
-						objects.FieldKeyKind: kind,
-						"index":              i,
-						objects.FieldKeyID:   objID,
-						"error":              err.Error(),
-					})
-				skipped++
-				continue
-			}
-			// Other preparation errors - emit warning
-			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-				"Failed to prepare object",
-				map[string]any{
-					objects.FieldKeyKind: kind,
-					"index":              i,
-					objects.FieldKeyID:   objID,
-					"error":              err.Error(),
-				})
-			skipped++
-			continue
-		}
-		// Final validation before creation
-		if err := sb.validateObjectBeforeCreation(obj, kind); err != nil {
-			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-				"Object validation failed after preparation, skipping",
-				map[string]any{
-					objects.FieldKeyKind: kind,
-					"index":              i,
-					objects.FieldKeyID:   objID,
-					"error":              err.Error(),
-				})
+				buildLayerObjectMeta(kind, objID, i, -1, err))
 			skipped++
 			continue
 		}
 
-		// Create object - objects are already in topological order (dependencies first)
-		objKind, _ := obj[objects.FieldKeyKind].(string)
-		if objKind == emptyValue {
-			objKind = kind
-		}
-
-		// Extract to function to avoid deferInLoop lint warning
-		// Returns createCtx (needed for cache update after creation) and error
-		createCtx, err := func() (context.Context, error) {
-			// Set cache context to ensure Object ID Cache is updated when object is created
-			createCtx := pkgctx.WithCacheUpdate(ctx, objID, objKind, "")
-
-			defer sb.trackValidationScope(ctx, state, kind, objID, -1)()
-
-			// Create object - the cache callback will update the cache synchronously
-			// Wrap in recover to catch any panics from storage.Create() (e.g., WaitGroup panics from audit events)
-			var createErr error
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						// Convert panic to error - this handles WaitGroup panics from storage layer
-						panicStr := fmt.Sprintf("%v", r)
-						if strings.Contains(panicStr, "negative WaitGroup counter") {
-							// WaitGroup panic from storage layer - convert to error
-							createErr = errfmt.Errorf("storage operation panicked (WaitGroup error): %v", r)
-							sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-								fmt.Sprintf("Recovered WaitGroup panic from storage.Create: %v", r),
-								map[string]any{
-									objects.FieldKeyKind: kind,
-									objects.FieldKeyID:   objID,
-									"panic":              panicStr,
-								})
-						} else {
-							// Other panics - re-panic (sequential path doesn't have goroutinelabels protection)
-							panic(r)
-						}
-					}
-				}()
-				createErr = sb.storage.Create(createCtx, sb.secCtx, obj)
-			}()
-			return createCtx, createErr
-		}()
-
-		if err != nil {
-			// Handle duplicate objects
-			if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "duplicate") || err == storagepkg.ErrObjectExists {
-				// If --force flag is set, update the existing object instead of skipping
-				if sb.force {
-					// Get ID from object (may have been set during Create attempt or was already in object)
-					updateID := objID
-					if idFromObj, ok := obj[objects.FieldKeyID].(string); ok && idFromObj != emptyValue {
-						updateID = idFromObj
-					}
-					// If we have an ID, update the object
-					if updateID != emptyValue {
-						updateCtx := pkgctx.WithCacheUpdate(ctx, updateID, objKind, "")
-						cleanUpdates := cleanObjectForUpdate(obj)
-						if updateErr := sb.storage.Update(updateCtx, sb.secCtx, updateID, cleanUpdates); updateErr != nil {
-							sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-								"Failed to update existing object with --force",
-								map[string]any{
-									"object_id":          updateID,
-									objects.FieldKeyKind: kind,
-									"error":              updateErr.Error(),
-								})
-							skipped++
-							continue
-						}
-						// Update succeeded - treat as created
-						created++
-						// Add to ID stream and cache
-						withLock(state.idStreamMu, func() {
-							state.idStream[updateID] = updateID
-							if objID != emptyValue && objID != updateID {
-								state.idStream[objID] = updateID
-							}
-						})
-						withLock(state.referenceCacheMu, func() {
-							state.referenceCache[updateID] = true
-						})
-						withLock(&sb.generatedMu, func() {
-							sb.generated[kind]++
-						})
-						// Update cache entry
-						if cacheCtx := pkgctx.GetCacheContext(updateCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-							_ = sb.updateObjectIDCacheSync(updateID, kind, cacheCtx.FilePath) //nolint:errcheck
-						}
-						continue
-					}
-					// No ID available - skip (shouldn't happen, but handle gracefully)
-					sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-						"Cannot update object with --force: no ID available",
-						map[string]any{
-							objects.FieldKeyKind: kind,
-							"index":              i,
-						})
-					skipped++
-					continue
-				}
-				// No --force flag - skip duplicate
-				skipped++
-				continue
-			}
-			// Emit error for creation failure
-			sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusError,
-				fmt.Sprintf("Failed to create object: %v", err),
-				map[string]any{
-					objects.FieldKeyKind: kind,
-					"index":              i,
-					objects.FieldKeyID:   objID,
-					"error":              err.Error(),
-				})
+		if err := sb.prepareAndValidateLayerObject(ctx, obj, kind, objID, i, -1); err != nil {
 			skipped++
 			continue
 		}
 
-		// After successful creation, add object ID to ID stream and update cache
-		// Note: activeValidations.Done() is called via defer above
-		finalID, _ := obj[objects.FieldKeyID].(string)
-		if finalID == emptyValue {
-			finalID = objID // Use original ID if storage didn't generate one
+		persisted, err := sb.persistObjectInScope(ctx, obj, kind, objID, i, -1, state)
+		if err != nil || !persisted {
+			skipped++
+			continue
 		}
-		if finalID != emptyValue {
-			withLock(state.idStreamMu, func() {
-				state.idStream[finalID] = finalID
-				if objID != emptyValue && objID != finalID {
-					state.idStream[objID] = finalID
-				}
-				// For accounts, also map username to the full account ID
-				if kind == objects.KindAccount {
-					if username, ok := obj[objects.FieldKeyUsername].(string); ok && username != emptyValue {
-						accountID := "" // ACC-* from storage;
-						if accountID == finalID {
-							state.idStream[username] = finalID
-						}
-					}
-				}
-			})
-
-			// Update reference cache
-			withLock(state.referenceCacheMu, func() {
-				state.referenceCache[finalID] = true
-			})
-
-			// Ensure ObjectIDCache is updated for reference validation
-			// The cache should be updated automatically during storage.Create via finalizeObjectCreation
-			// (for non-CAS objects) or PostSyncCallback (for CAS objects), but we verify and update
-			// if needed to ensure system check can find referenced objects immediately
-			cache := system.GetGlobalObjectIDCache()
-			entry, exists := cache.Get(finalID)
-			if !exists || entry == nil || entry.FilePath == emptyValue {
-				// Cache entry missing or incomplete - update it
-				// First, check cache context from creation (should have been set by storage layer)
-				filePath := ""
-				if cacheCtx := pkgctx.GetCacheContext(createCtx); cacheCtx != nil && cacheCtx.FilePath != emptyValue {
-					filePath = cacheCtx.FilePath
-				}
-				// If cache context doesn't have path, try to reconstruct it
-				// Note: This may not be accurate for bucketed storage, but it's better than nothing
-				if filePath == emptyValue {
-					filePath = sb.reconstructFilePath(finalID, kind)
-				}
-				// Update cache if we have a file path
-				if filePath != emptyValue {
-					if err := sb.updateObjectIDCacheSync(finalID, kind, filePath); err != nil {
-						// Log warning but don't fail - cache update is best effort
-						sb.emitCoordinatorEvent(ctx, ScenarioBuilderProfileName, scenarioBuilderStatusWarning,
-							"Failed to update ObjectIDCache after creation",
-							map[string]any{
-								"object_id":              finalID,
-								objects.FieldKeyKind:     kind,
-								objects.FieldKeyFilePath: filePath,
-								"error":                  err.Error(),
-							})
-					}
-				}
-				// Note: For CAS objects, the PostSyncCallback should have updated the cache,
-				// but if it didn't (e.g., callback not registered or failed), the manual update above
-				// will use the reconstructed path which may not be accurate for hash-based filenames.
-				// This is acceptable as a fallback - the cache will be rebuilt on next system check.
-			}
-		}
-
 		created++
-		// Update generated count (thread-safe)
-		withLock(&sb.generatedMu, func() {
-			sb.generated[kind]++
-		})
 	}
 	return created, skipped
 }

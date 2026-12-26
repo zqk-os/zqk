@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -131,12 +132,9 @@ func DetectRawFindNonCompliance(commandLine, projectRoot string) (bool, string) 
 			return true, buildFindSteeringNudge(".")
 		}
 		target := "."
-		for _, tok := range args {
-			if strings.HasPrefix(tok, "-") || tok == "!" || tok == "(" {
-				break
-			}
+		tok := args[0]
+		if !strings.HasPrefix(tok, "-") && tok != "!" && tok != "(" {
 			target = tok
-			break
 		}
 		if isOutsideRepoTarget(target, projectRoot) {
 			return false, ""
@@ -430,12 +428,7 @@ func appendLineToFile(path string, line []byte) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(line)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+	return fileutil.WriteAndClose(f, line)
 }
 
 // ParseSinceWindow parses a relative duration ("7d", "24h", "30m") or RFC3339 timestamp
@@ -531,7 +524,11 @@ func SummarizeComplianceSince(projectRoot string, since time.Time) (ComplianceSu
 		}
 		return summary, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, complianceScannerInitBufSize), complianceScannerMaxBufSize)

@@ -196,7 +196,7 @@ This payload is maintained best-effort by `WriteIdentityStatus` and cached via f
 #### Seating an Agent
 To provision a local worker seat credential:
 ```bash
-zqk agent seat-worker --account-id ACC-SWARM-WORKER
+zqk agent seat-worker --agent-id ACC-SWARM-WORKER
 ```
 
 ### 6.3 Troubleshooting & Failure Modes
@@ -208,7 +208,8 @@ zqk agent seat-worker --account-id ACC-SWARM-WORKER
 | `permission denied: doer seats cannot orchestrate peers (POL-AGENT-PLANNER-DOER-001)` | An agent with doer permissions attempted peer orchestration | Reassign role to a planner role (e.g. `cap_orchestrator`) or use a designated planner seat. |
 | `owner_ref is a prototype/test account and is not allowed in production` | An object declared a test account (e.g. `ACC-TEST-USER`) in production | Use a legitimate non-prototype production account (e.g. `ACC-LEAD-ENGINEER`). |
 | `project root mismatch (cross-project replay rejected)` or `project identity mismatch` | Legacy path-bound envelope after a directory rename/move, or credentials copied from another project | Preview with `zqk auth rebind --dry-run`, then rebind with `zqk auth rebind --confirm` (interactive TTYs can omit `--confirm` and type `rebind`). |
-| `out-of-tree signing key unavailable` or `invalid credential signature` | Repository cloned to a new machine or `$HOME/.zqk/keystore/cred_signing.key` lost/rotated | Run `zqk auth rebind --dry-run`, then `zqk auth rebind --confirm` (or `zqk auth rebind --reissue-keystore --confirm` for lost-keystore disaster recovery). |
+| `out-of-tree signing key unavailable` or `invalid credential signature` on a second host or container that shares the project directory | The second host does not hold the out-of-tree signing key that signed the shared `.zqk/credentials` | Authenticate that host with its own per-seat API key through `ZQK_API_KEY`. See [Second host or container access with a per-seat credential](#9-second-host-or-container-access-with-a-per-seat-credential). Rebinding on the second host re-signs the shared credentials with that host's key and stops the original host from verifying them. |
+| `out-of-tree signing key unavailable` or `invalid credential signature` on the host that owns the kernel | `$HOME/.zqk/keystore/cred_signing.key` lost or rotated | Run `zqk auth rebind --dry-run`, then `zqk auth rebind --confirm` (or `zqk auth rebind --reissue-keystore --confirm` for lost-keystore disaster recovery). Reissuing the keystore key invalidates signed credentials of other repositories on the same workstation that used the previous key. |
 
 ---
 
@@ -233,7 +234,8 @@ Project credentials (`.zqk/credentials`) are signed HMAC-SHA256 v1 envelopes bou
   ```bash
   zqk auth rebind --reissue-keystore --confirm --reason "keystore recovery"
   ```
-  Existing CAS objects and journal history remain intact. Any other repositories on the same workstation that relied on the previous signing key can be rebound with `zqk auth rebind --confirm`.
+  Existing CAS objects and journal history remain intact. Reissuing replaces the workstation key, so any other repositories on the same workstation that relied on the previous signing key must be rebound with `zqk auth rebind --confirm`.
+- **Rebinding and other holders of shared credentials:** `.zqk/credentials` is shared by every host that mounts the project directory, and it is signed by one host's out-of-tree key. `zqk auth rebind` rewrites that file and signs it with the signing key of the host that runs it. If that host uses a different key, every other holder that verifies the file with the previous key, including the host that owns the kernel, can no longer verify it. `zqk auth rebind --reissue-keystore --confirm` additionally replaces `~/.zqk/keystore/cred_signing.key` on the workstation that runs it. Rebinding is therefore a recovery action for the owning host. It is not the way to give another host access; use a per-seat credential as described in section 9.
 - **Least-privilege per-seat agent accounts:** Run `zqk system agent-onboard` to provision and idempotently converge scoped non-admin per-seat accounts (`ROL-AGENT-SEAT`, without `write:*` or `admin`) in `.zqk/state/agent_seats.json` and reconcile active agent worker sessions off `ACC-SYSTEM`, clearing `AGENT-SEAT-WRITE-STAR-WARNING` in `zqk system check`.
 
 ---
@@ -249,3 +251,68 @@ The `pkg/authcred` subsystem maintains strict continuous verification invariants
 | **Memory & Cache Hygiene** | Stamp-invalidated memoization | **PASS** | `stampmemo.Table` & `stampmemo.View` |
 | **Fail-Closed Security** | Prototype rejection & lane segregation | **PASS** | `ValidateOwnerRefProduction`, `DenyOrchestrateIfDoer` |
 | **Open-Core Payload Integrity** | Zero literal nanosecond IDs | **PASS** | `sh scripts/open-core/check-public-release-payload.sh .` |
+
+---
+
+## 9. Second Host or Container Access with a Per-Seat Credential
+
+A second host or container that mounts the same project directory does not need the project's out-of-tree signing key `~/.zqk/keystore/cred_signing.key`. The supported way to give it access is a per-seat API key issued for a non-admin seat account. The signing key stays on the host that owns the kernel.
+
+The project keystore stores only the SHA-256 fingerprint of each issued key. A presented `ZQK_API_KEY` is accepted only when its fingerprint matches an active, unrevoked, unexpired keystore entry, and the session then uses the account bound to that entry with that account's roles. Verification of the signed `.zqk/credentials` envelope is unchanged and still fails closed when the signing key is missing.
+
+## 9.1 Provision the seat on the host that owns the kernel
+
+1. Create non-admin seat accounts. Each seat gets `ROL-AGENT-SEAT`, which grants `read:*` and scoped writes and excludes `write:*` and `admin`:
+
+   ```bash
+   zqk system agent-onboard --apply --skip-prime --seats worker-a,worker-b
+   zqk object list account
+   ```
+
+2. Issue one key per seat. `--no-seating-file` keeps the plaintext key out of `.zqk/seating/credentials/` inside the shared project directory. Write the command output to a private file with owner-only permissions, outside the shared project directory:
+
+   ```bash
+   umask 077
+   mkdir -p "$HOME/.zqk/seat-credentials"
+   zqk keystore issue --account-id ACC-AGENT-WORKER-A --title seat-worker-a --no-seating-file --format json > "$HOME/.zqk/seat-credentials/worker-a.json"
+   ```
+
+   The key is shown only once. Record the `id` of the keystore entry (`KEY-...`) so the key can be revoked or rotated later. Use shell redirection for this file. The `--output` flag refuses paths outside the project root, and a failed `--output` can still leave the issued keystore entry behind.
+
+   `zqk system agent-onboard --skip-seat` skips only the default seating seed. Per-seat accounts from `--seats` are still provisioned (#3118).
+
+3. Transfer only that seat's key to the second host, into a private location on that host. Do not copy the signing key, `.zqk/credentials`, or another seat's key.
+
+Without `--no-seating-file`, the issued key is also written to `.zqk/seating/credentials/<account_id>` in the project directory. Every host that can read the shared directory can then read every seat key stored there.
+
+## 9.2 Authenticate on the second host
+
+On the second host, set `ZQK_API_KEY` to the seat key for that process and run kernel commands from the shared project directory:
+
+```bash
+export ZQK_API_KEY="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["api_key"])' /private/path/worker-a.json)"
+zqk auth whoami -f json
+zqk feed pending --agent-id worker-a -f json
+zqk feed ack --in-reply-to AFE-... --agent-id worker-a --summary "received"
+zqk object list backlog_item
+```
+
+When `ZQK_API_KEY` is set, authentication uses the keystore fingerprint and does not verify the shared `.zqk/credentials` file. `auth whoami`, `attest record`, and `agent hook pre-edit` report the seat account bound to the key, for example `ACC-AGENT-WORKER-A` with role `ROL-AGENT-SEAT`. An unknown, revoked, or expired key is rejected with `unauthorized: invalid API key`, including by `auth whoami`, `attest record`, and `agent hook pre-edit`. Those commands also reject a request that presents no valid credential, so they do not record or report the admin account for an unauthenticated caller.
+
+The seat can read the kernel and write only the kinds allowed by `ROL-AGENT-SEAT`. Administrative operations remain restricted to admin accounts.
+
+## 9.3 Revoke or rotate one seat
+
+Each seat key is an independent keystore entry. Revoking or rotating one seat leaves the other seats and the project signing key unchanged:
+
+```bash
+zqk keystore list
+zqk keystore rotate KEY-... --revoke
+zqk keystore issue --account-id ACC-AGENT-WORKER-A --title seat-worker-a-rotated --no-seating-file --format json > "$HOME/.zqk/seat-credentials/worker-a.json"
+```
+
+After revocation, the second host's previous key is rejected. Give that host the replacement key.
+
+## 9.4 What remains unsupported
+
+Copying `~/.zqk/keystore/cred_signing.key` to the second host lets that host verify the shared credentials, and it then acts as the admin account named by those credentials. That shares administrative authority and is not the per-seat access path.

@@ -167,8 +167,19 @@ func TestRunProjectTestTeardown_DrainsAsyncAndDebounceTimers(t *testing.T) {
 		t.Fatalf("RunProjectTestTeardown: %v", err)
 	}
 
-	// Verify the directory remains completely clean and no background goroutine recreated anything
-	time.Sleep(300 * time.Millisecond) // exceeds 250ms debounce
+	// Deterministically verify teardown cancelled both pending debounce persist timers and unbound tmp.
+	if revRefPersistTimer.Load() != nil {
+		t.Fatal("expected reverse-reference persist debounce timer to be cancelled and cleared")
+	}
+	hvePersistMu.Lock()
+	hveTimerPending := hvePersistTimer != nil
+	hvePersistMu.Unlock()
+	if hveTimerPending {
+		t.Fatal("expected high-volume event cache persist debounce timer to be cancelled and cleared")
+	}
+	if !isTestProjectRootUnbound(tmp) {
+		t.Fatal("expected temp project root to be marked unbound after teardown")
+	}
 	entries, err := fileutil.ReadDir(tmp)
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)

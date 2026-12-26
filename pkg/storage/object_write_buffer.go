@@ -10,19 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
-
-// objectWriteBufferLockLogger returns the instrumented lock logger used for ObjectWriteBuffer
-// critical sections (same profile as other storage mutex instrumentation).
-func objectWriteBufferLockLogger() concurrency.LockLogger {
-	return logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
-}
 
 // PendingOp represents one buffered write (create, update, or delete).
 type PendingOp struct {
@@ -57,12 +48,11 @@ func NewObjectWriteBuffer() *ObjectWriteBuffer {
 // SetMaxBacklog sets the maximum pending ops; Enqueue blocks when len >= n until the worker drains.
 // Pass 0 to disable back-pressure. Call once after construction (e.g. from write-behind worker).
 func (b *ObjectWriteBuffer) SetMaxBacklog(n int) {
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferSetMaxBacklog, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferSetMaxBacklog, func() {
 		b.maxLen = n
 		if b.cond != nil && n > 0 {
 			b.cond.Broadcast()
 		}
-		return nil
 	})
 }
 
@@ -72,35 +62,33 @@ func key(kind, id string) string { return kind + "\x00" + id }
 // For create/update, data is the YAML bytes; for delete, data is nil.
 // If SetMaxBacklog(n) was set and len(queue) >= n, blocks until the worker removes an op.
 func (b *ObjectWriteBuffer) Enqueue(op, kind, id string, seq int64, data []byte) {
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferEnqueue, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferEnqueue, func() {
 		for b.maxLen > 0 && len(b.queue) >= b.maxLen {
 			b.cond.Wait()
 		}
 		entry := &PendingOp{Op: op, Kind: kind, ID: id, Seq: seq, Data: data}
 		b.queue = append(b.queue, entry)
 		b.byKey[key(kind, id)] = entry
-		return nil
 	})
 }
 
 // Peek returns the next op to apply without removing it, or nil if empty.
 func (b *ObjectWriteBuffer) Peek() *PendingOp {
 	var out *PendingOp
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferPeek, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferPeek, func() {
 		if len(b.queue) == 0 {
-			return nil
+			return
 		}
 		out = b.queue[0]
-		return nil
 	})
 	return out
 }
 
 // RemoveFront removes the front op (after worker applied it). Call with the same op as Peek.
 func (b *ObjectWriteBuffer) RemoveFront(op *PendingOp) {
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferRemoveFront, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferRemoveFront, func() {
 		if len(b.queue) == 0 || b.queue[0] != op {
-			return nil
+			return
 		}
 		k := key(op.Kind, op.ID)
 		if b.byKey[k] == op {
@@ -110,7 +98,6 @@ func (b *ObjectWriteBuffer) RemoveFront(op *PendingOp) {
 		if b.cond != nil {
 			b.cond.Signal()
 		}
-		return nil
 	})
 }
 
@@ -118,9 +105,8 @@ func (b *ObjectWriteBuffer) RemoveFront(op *PendingOp) {
 // Used by Read: if create/update return data; if delete return not-found.
 func (b *ObjectWriteBuffer) GetPending(kind, id string) *PendingOp {
 	var out *PendingOp
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferGetPending, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferGetPending, func() {
 		out = b.byKey[key(kind, id)]
-		return nil
 	})
 	return out
 }
@@ -129,10 +115,10 @@ func (b *ObjectWriteBuffer) GetPending(kind, id string) *PendingOp {
 // Used after a synchronous CLI delete that already persisted to disk so Read/List do not
 // merge stale create/update from the buffer (the WAL may still replay; worker skips no-ops).
 func (b *ObjectWriteBuffer) ClearPendingForKey(kind, id string) {
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferClearPendingForKey, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferClearPendingForKey, func() {
 		delete(b.byKey, key(kind, id))
 		if len(b.queue) == 0 {
-			return nil
+			return
 		}
 		out := b.queue[:0]
 		for _, op := range b.queue {
@@ -150,7 +136,6 @@ func (b *ObjectWriteBuffer) ClearPendingForKey(kind, id string) {
 		if b.cond != nil {
 			b.cond.Broadcast()
 		}
-		return nil
 	})
 }
 
@@ -158,14 +143,12 @@ func (b *ObjectWriteBuffer) ClearPendingForKey(kind, id string) {
 // (used to merge with index for List). Caller should exclude PendingDeletesForKind when merging.
 func (b *ObjectWriteBuffer) ListPendingIDs(kind string) []string {
 	var ids []string
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferListPendingIds, objectWriteBufferLockLogger(), func() error {
-		for k, op := range b.byKey {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferListPendingIds, func() {
+		for _, op := range b.byKey {
 			if op.Kind == kind && (op.Op == "create" || op.Op == "update") {
-				_ = k
 				ids = append(ids, op.ID)
 			}
 		}
-		return nil
 	})
 	return ids
 }
@@ -173,13 +156,12 @@ func (b *ObjectWriteBuffer) ListPendingIDs(kind string) []string {
 // PendingDeletesForKind returns IDs whose latest pending op for the kind is delete.
 func (b *ObjectWriteBuffer) PendingDeletesForKind(kind string) map[string]bool {
 	m := make(map[string]bool)
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferPendingDeletesForKind, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferPendingDeletesForKind, func() {
 		for _, op := range b.byKey {
 			if op.Kind == kind && op.Op == "delete" {
 				m[op.ID] = true
 			}
 		}
-		return nil
 	})
 	return m
 }
@@ -187,9 +169,8 @@ func (b *ObjectWriteBuffer) PendingDeletesForKind(kind string) map[string]bool {
 // Len returns the number of pending ops (for drain and metrics).
 func (b *ObjectWriteBuffer) Len() int {
 	var n int
-	_ = concurrency.RunInLockOrLog(&b.mu, locknames.LockNameObjectWriteBufferLen, objectWriteBufferLockLogger(), func() error {
+	runStorageLock(&b.mu, locknames.LockNameObjectWriteBufferLen, func() {
 		n = len(b.queue)
-		return nil
 	})
 	return n
 }

@@ -11,6 +11,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -100,6 +101,7 @@ func readCachedLivePath(f FileStorageReadFacade, ctx context.Context, secCtx *pk
 			cas.RefreshIfStale()
 			if idx := cas.GetIndex(); idx != nil {
 				if idxHash, idxErr := idx.GetHash(id); idxErr != nil || idxHash != hash {
+					logging.LogSwallowedError(idxErr)
 					return nil, nil
 				}
 			}

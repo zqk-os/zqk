@@ -11,7 +11,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
@@ -46,13 +45,8 @@ func CanonicalStarterSpineObjects() []StarterSpineObjectSpec {
 	}
 }
 
-func seedStarterKernelGraph(projectRoot string, logger logging.Logger) error {
-	nowTime := time.Now().UTC()
-	now := nowTime.Format(time.RFC3339)
-	targetDate := nowTime.AddDate(0, 0, 14).Format("2006-01-02")
-	accID := pkgctx.SystemAccountID
-
-	specs := []starterObjectSpec{
+func buildStarterFoundationSpecs(accID, now string) []starterObjectSpec {
+	return []starterObjectSpec{
 		{
 			kind: objects.KindOrganization,
 			id:   "ORG-STARTER-COMMUNITY-001",
@@ -118,6 +112,11 @@ goal_refs:
   - GOAL-STARTER-COMMUNITY-001
 `, accID, accID, now, now),
 		},
+	}
+}
+
+func buildStarterStrategySpecs(accID, now string) []starterObjectSpec {
+	return []starterObjectSpec{
 		{
 			kind: objects.KindGoal,
 			id:   "GOAL-STARTER-COMMUNITY-001",
@@ -204,6 +203,11 @@ created_at: %s
 updated_at: %s
 `, accID, accID, now, now),
 		},
+	}
+}
+
+func buildStarterDeliverySpecs(accID, now, targetDate string) []starterObjectSpec {
+	return []starterObjectSpec{
 		{
 			kind: objects.KindCriteria,
 			id:   "CRIT-STARTER-COMMUNITY-001",
@@ -271,10 +275,15 @@ created_at: %s
 updated_at: %s
 `, targetDate, accID, accID, now, now),
 		},
-		{
-			kind: objects.KindBacklogItem,
-			id:   "BLI-STARTER-COMMUNITY-001",
-			content: paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(`id: BLI-STARTER-COMMUNITY-001
+		buildStarterBacklogSpec(accID, now),
+	}
+}
+
+func buildStarterBacklogSpec(accID, now string) starterObjectSpec {
+	return starterObjectSpec{
+		kind: objects.KindBacklogItem,
+		id:   "BLI-STARTER-COMMUNITY-001",
+		content: paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(`id: BLI-STARTER-COMMUNITY-001
 kind: backlog_item
 schema_version: 2.0.0
 namespace_id: zqk:kernel
@@ -306,15 +315,25 @@ updated_by: %s
 created_at: %s
 updated_at: %s
 `, objects.ConstPersonaDefaultOperator, accID, accID, now, now)),
-		},
 	}
+}
+
+func seedStarterKernelGraph(projectRoot string, logger logging.Logger) error {
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	targetDate := nowTime.AddDate(0, 0, 14).Format("2006-01-02")
+	accID := pkgctx.SystemAccountID
+
+	specs := buildStarterFoundationSpecs(accID, now)
+	specs = append(specs, buildStarterStrategySpecs(accID, now)...)
+	specs = append(specs, buildStarterDeliverySpecs(accID, now, targetDate)...)
 
 	for _, spec := range specs {
 		dir := filepath.Join(projectRoot, paths.ProcessDir, objects.GetDirectoryFromKind(spec.kind))
 		if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
 			return err
 		}
-		cas := filecas.NewContentAddressableStorage(dir, spec.kind)
+		cas := wave10OpenFileCAS(dir, spec.kind)
 		// If object file already exists on disk, preserve idempotency
 		if filePath, err := cas.GetFilePathForID(spec.id); err == nil && filePath != "" {
 			if _, statErr := fileutil.Stat(filePath); statErr == nil {

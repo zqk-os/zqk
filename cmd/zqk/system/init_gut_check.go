@@ -96,6 +96,10 @@ rules:
     idle_shutdown_duration: 5m
     child_max_timeout_exempt: true
     child_max_timeout_exempt_if_explicit: true
+  - pattern: "plan prune"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt_if_explicit: true
   - pattern: "mcp doctor"
     timeout: 2m
     idle_shutdown_duration: 2m

@@ -138,14 +138,22 @@ func (tx *memgraphTransaction) finalizeState(lockName string, markCommitted bool
 	)
 }
 
-// Commit commits the transaction
-func (tx *memgraphTransaction) Commit(ctx context.Context) error {
-	explicitTx, alreadyCommitted, alreadyRolledBack, err := tx.inspectState(LockNameMemgraphTxCommitCheck)
+func (tx *memgraphTransaction) prepareMutableTx(lockName string) (neo4j.ExplicitTransaction, bool, error) {
+	explicitTx, alreadyCommitted, alreadyRolledBack, err := tx.inspectState(lockName)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if alreadyCommitted {
-		return errfmt.Errorf("transaction already committed")
+		return nil, false, errfmt.Errorf("transaction already committed")
+	}
+	return explicitTx, alreadyRolledBack, nil
+}
+
+// Commit commits the transaction
+func (tx *memgraphTransaction) Commit(ctx context.Context) error {
+	explicitTx, alreadyRolledBack, err := tx.prepareMutableTx(LockNameMemgraphTxCommitCheck)
+	if err != nil {
+		return err
 	}
 	if alreadyRolledBack {
 		return errfmt.Errorf("transaction already rolled back")
@@ -157,7 +165,9 @@ func (tx *memgraphTransaction) Commit(ctx context.Context) error {
 	// Commit the Bolt transaction (I/O outside lock)
 	commitErr := explicitTx.Commit(ctx)
 	if commitErr != nil {
-		_ = tx.finalizeState(LockNameMemgraphTxCommitFailed, false)
+		if finalizeErr := tx.finalizeState(LockNameMemgraphTxCommitFailed, false); finalizeErr != nil {
+			logging.LogSwallowedError(finalizeErr)
+		}
 		return errfmt.Newf("failed to commit transaction").Wrap(commitErr)
 	}
 
@@ -166,19 +176,15 @@ func (tx *memgraphTransaction) Commit(ctx context.Context) error {
 
 // Rollback rolls back the transaction
 func (tx *memgraphTransaction) Rollback(ctx context.Context) error {
-	explicitTx, alreadyCommitted, alreadyRolledBack, err := tx.inspectState(LockNameMemgraphTxRollbackCheck)
+	explicitTx, alreadyRolledBack, err := tx.prepareMutableTx(LockNameMemgraphTxRollbackCheck)
 	if err != nil {
 		return err
-	}
-	if alreadyCommitted {
-		return errfmt.Errorf("transaction already committed")
 	}
 	if alreadyRolledBack {
 		return nil // Already rolled back
 	}
 	if explicitTx == nil {
-		_ = tx.finalizeState(LockNameMemgraphTxRollbackNoTx, false)
-		return nil
+		return tx.finalizeState(LockNameMemgraphTxRollbackNoTx, false)
 	}
 
 	// Rollback the Bolt transaction (I/O outside lock)
@@ -211,13 +217,15 @@ func (tx *memgraphTransaction) GetParent() provider.GraphTransaction {
 
 func (tx *memgraphTransaction) readStateBool(lockName string, getter func() bool) bool {
 	var val bool
-	_ = concurrency.RunInLockWithLogger(
+	if err := concurrency.RunInLockWithLogger(
 		&tx.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			val = getter()
 			return nil
 		},
-	)
+	); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return val
 }
 

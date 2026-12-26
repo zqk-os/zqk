@@ -8,13 +8,13 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/featureflags"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -111,9 +111,9 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 	}
 
 	// Get current value for audit (fast - in-memory)
-	currentFlag, _ := flags.GetFlag(name)
+	currentFlag, found := flags.GetFlag(name)
 	previousValue := false
-	if currentFlag != nil {
+	if found && currentFlag != nil {
 		previousValue = currentFlag.Enabled
 	}
 
@@ -136,16 +136,23 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 		String("account", secCtx.AccountID).
 		Log()
 
-	// Create audit event asynchronously (non-blocking, doesn't delay response)
+	// Create audit event asynchronously (non-blocking, doesn't delay response).
+	// Tests disable this asynchronous audit write through
+	// metricsrecording.AsyncAuditMetricsEventsEnabled unless they opt in.
 	// Use goroutine with proper error handling to prevent hangs
 	projectRoot := ProjectRootOrResolve("")
-	bud := goroutinelabels.DefaultBudget()
-	auditBuilder := goroutinelabels.NewGoroutine("feature_flag_audit_creator", fmt.Sprintf("creating audit event for feature flag %s", name))
-	if bud != nil {
-		auditBuilder = auditBuilder.WithBudget(bud)
-	}
-	auditBuilder.StartWithContext(pkgctx.NewSystemContext(), func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
+		bud := goroutinelabels.DefaultBudget()
+		auditBuilder := goroutinelabels.NewGoroutine("feature_flag_audit_creator", fmt.Sprintf("creating audit event for feature flag %s", name))
+		if bud != nil {
+			auditBuilder = auditBuilder.WithBudget(bud)
+		}
+		auditBuilder.StartWithContext(pkgctx.NewSystemContext(), func(ctx context.Context) error {
+			work()
+			return nil
+		})
+	}, func() {
+		ctx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 10*time.Second)
 		defer cancel()
 
 		if err := createFeatureFlagAuditEventAsync(ctx, projectRoot, secCtx, name, previousValue, enabled); err != nil {
@@ -154,7 +161,6 @@ func setFeatureFlag(cmd *cobra.Command, flags *featureflags.FeatureFlags, name s
 				WithError(err).
 				Log()
 		}
-		return nil
 	})
 
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Feature flag '%s' %s\n", name, action)))
@@ -273,7 +279,7 @@ func NewFeatureFlagsCmd() *cobra.Command {
 		AddExample("Disable async validation", "%s system feature-flags disable async_validation").
 		ExcludeCommonFlags()
 
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemFeatureFlagsCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(clipkg.NewCommandBuilder("feature-flags [command] [flag-name]").WithShort("Manage feature flags").Build(), &cobra.Command{
 		Use:  "feature-flags [command] [flag-name]",
 		Args: cobra.MinimumNArgs(0),
 	})

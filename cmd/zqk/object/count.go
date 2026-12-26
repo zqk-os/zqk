@@ -26,8 +26,12 @@ func NewCountCmd() *cobra.Command {
 	cmd.ValidArgsFunction = kindCompletion
 
 	// Field-aware flag completions for count (group-by + filter).
-	_ = cmd.RegisterFlagCompletionFunc("group-by", completeGroupBy)
-	_ = cmd.RegisterFlagCompletionFunc("filter", completeFilterField)
+	if err := cmd.RegisterFlagCompletionFunc("group-by", completeGroupBy); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := cmd.RegisterFlagCompletionFunc("filter", completeFilterField); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	ensureCmdAnnotations(cmd)
 	cmd.Annotations[AnnotationKindValidate] = KindValidateCountArg0
@@ -42,8 +46,12 @@ func runCount(cmd *cobra.Command, args []string) error {
 			return cli.Guard(cmd).Err(err).Return()
 		}
 
-		// Get group-by option
-		groupBy, _ := cmd.Flags().GetString("group-by") //nolint:errcheck
+		var flags clipkg.FlagBag
+		groupBy := flags.String(cmd, "group-by")
+		includeZeroCount := flags.Bool(cmd, "include-zero-count")
+		if err := flags.Err(); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 
 		var multiKinds []string
 		var singleKind string
@@ -84,8 +92,6 @@ func runCount(cmd *cobra.Command, args []string) error {
 				return cli.Guard(cmd).Err(err).Return()
 			}
 		}
-
-		includeZeroCount, _ := cmd.Flags().GetBool("include-zero-count") //nolint:errcheck
 
 		// If no kind specified or wildcard, count all discoverable kinds
 		if kindArg == "" || kindArg == "*" || kindArg == "all" {

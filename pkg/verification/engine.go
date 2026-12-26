@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -74,7 +75,7 @@ func (s *CommandExitCodeStrategy) Verify(ctx context.Context, secCtx *storage.Se
 
 	// Propagate task ID and target artifacts to command environment
 	env := os.Environ()
-	if taskID, ok := step["task_id"].(string); ok && taskID != "" {
+	if taskID := objects.GetString(step, "task_id"); taskID != "" {
 		env = append(env, zqkenv.TaskID().Name()+"="+taskID)
 	}
 	if arts, ok := step[objects.FieldKeyArtifacts]; ok {
@@ -143,17 +144,21 @@ func (s *ASTSemanticMatchStrategy) Verify(ctx context.Context, secCtx *storage.S
 	forbiddenPatternsRaw, ok := config["forbidden_patterns"].([]any)
 	if ok && len(forbiddenPatternsRaw) > 0 {
 		for _, searchPath := range paths {
-			if ctx != nil && ctx.Err() != nil {
-				return VerificationResult{
-					Passed:   false,
-					Feedback: fmt.Sprintf("Verification Failed: %v", ctx.Err()),
-				}, nil
+			if ctx != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					logging.LogSwallowedError(ctxErr)
+					return VerificationResult{
+						Passed:   false,
+						Feedback: fmt.Sprintf("Verification Failed: %v", ctxErr),
+					}, nil
+				}
 			}
 			err := filepath.WalkDir(searchPath, func(p string, d fs.DirEntry, err error) error {
 				if ctx != nil && ctx.Err() != nil {
 					return ctx.Err()
 				}
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil // Skip files we can't access
 				}
 				if d.IsDir() || !strings.HasSuffix(p, ".go") {
@@ -162,6 +167,7 @@ func (s *ASTSemanticMatchStrategy) Verify(ctx context.Context, secCtx *storage.S
 
 				content, err := fileutil.ReadFile(p)
 				if err != nil {
+					logging.LogSwallowedError(err)
 					return nil
 				}
 

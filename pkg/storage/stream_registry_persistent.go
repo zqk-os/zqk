@@ -154,9 +154,7 @@ func streamDeletedPath(projectRoot, kind string) string {
 // Call from writeObjectToStream so retention/List in another process can resolve the ID.
 func AppendStreamLocationToRegistry(projectRoot, kind, id, loc string) error {
 	err := appendStreamLocationToRegistryInternal(projectRoot, kind, id, loc)
-	if err != nil {
-		// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
-	}
+	// fmt.Printf("DEBUG AppendStreamLocationToRegistry FAILED: %v\n", err)
 	return err
 }
 
@@ -185,6 +183,73 @@ func appendStreamLocationToRegistryInternal(projectRoot, kind, id, loc string) e
 		return errfmt.Newf(ConstStreamStreamRegistryWrite).Wrap(err)
 	}
 	mergeAppendIntoRegistryCacheLocked(projectRoot, kind, id, loc)
+	return nil
+}
+
+// StreamLocationEntry represents one id->location record for BatchAppendStreamLocationsToRegistry.
+type StreamLocationEntry struct {
+	ID  string
+	Loc string
+}
+
+// BatchAppendStreamLocationsToRegistry appends multiple id->location entries per registry shard
+// in one lock and one file open/write/close per shard.
+func BatchAppendStreamLocationsToRegistry(projectRoot, kind string, entries []StreamLocationEntry) error {
+	if projectRoot == emptyValue || kind == emptyValue || len(entries) == 0 {
+		return nil
+	}
+	stateDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir)
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
+		return errfmt.Newf(ConstStreamStreamRegistryMkdir).Wrap(err)
+	}
+
+	pathOrder := make([]string, 0, 1)
+	byPath := make(map[string][]StreamLocationEntry, 1)
+	for _, e := range entries {
+		if e.ID == emptyValue || e.Loc == emptyValue {
+			continue
+		}
+		regPath := GetRegistryPathForID(projectRoot, kind, e.ID)
+		if _, exists := byPath[regPath]; !exists {
+			pathOrder = append(pathOrder, regPath)
+		}
+		byPath[regPath] = append(byPath[regPath], e)
+	}
+	if len(pathOrder) == 0 {
+		return nil
+	}
+
+	streamRegistryMu.Lock()
+	defer streamRegistryMu.Unlock()
+
+	for _, regPath := range pathOrder {
+		group := byPath[regPath]
+		var buf bytes.Buffer
+		for _, e := range group {
+			line, err := json.Marshal(map[string]string{objects.FieldKeyID: e.ID, "loc": e.Loc})
+			if err != nil {
+				return err
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+		}
+		f, err := fileutil.OpenFile(regPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
+		if err != nil {
+			return errfmt.Newf(ConstStreamStreamRegistryOpen).Wrap(err)
+		}
+		_, writeErr := f.Write(buf.Bytes())
+		closeErr := f.Close()
+		if writeErr != nil {
+			logging.LogSwallowedError(closeErr)
+			return errfmt.Newf(ConstStreamStreamRegistryWrite).Wrap(writeErr)
+		}
+		if closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		for _, e := range group {
+			mergeAppendIntoRegistryCacheLocked(projectRoot, kind, e.ID, e.Loc)
+		}
+	}
 	return nil
 }
 
@@ -248,6 +313,12 @@ func invalidateStreamRegistryCache(projectRoot, kind string) {
 
 func InvalidateStreamRegistryCacheForKind(projectRoot, kind string) {
 	invalidateStreamRegistryCache(projectRoot, kind)
+}
+
+// StreamLocationFromPersistentRegistry returns the registered stream location
+// "<segmentPath>::<offset>" for a stream-backed object, or "" when absent.
+func StreamLocationFromPersistentRegistry(projectRoot, kind, id string) string {
+	return getStreamLocationFromPersistentRegistry(projectRoot, kind, id)
 }
 
 // getStreamLocationFromPersistentRegistry returns the segmentPath::offset for id if it exists in the

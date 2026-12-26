@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -41,80 +42,35 @@ func (g *StorageBoundariesGate) Run(ctx context.Context, opts RunOptions) (*Resu
 	var violations []string
 	fset := token.NewFileSet()
 
-	getImports := func(filePath string) ([]string, error) {
-		node, err := parser.ParseFile(fset, filePath, nil, parser.ImportsOnly)
-		if err != nil {
-			return nil, err
-		}
-		var imports []string
-		for _, imp := range node.Imports {
-			if imp.Path != nil {
-				pathVal := strings.Trim(imp.Path.Value, `"`)
-				imports = append(imports, pathVal)
-			}
-		}
-		return imports, nil
-	}
-
 	err = filepath.WalkDir(storageDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
-		if d.IsDir() {
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 
-		rel, _ := filepath.Rel(root, path)
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			logging.LogSwallowedError(relErr)
+			return nil
+		}
+
 		parts := strings.Split(filepath.ToSlash(rel), "/")
 		if len(parts) < 4 {
 			return nil
 		}
 
-		subpkg := parts[2]
-
-		imports, parseErr := getImports(path)
+		imports, parseErr := parseFileImports(fset, path)
 		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
 			return nil
 		}
 
-		for _, imp := range imports {
-			// Rule 1: Subpackages in pkg/storage/* must never import root pkg/storage (except cas, crud, migration allowlisted during refactor)
-			if imp == "github.com/zqk-os/zqk/pkg/storage" {
-				if subpkg != "cas" && subpkg != "crud" && subpkg != "migration" {
-					violations = append(violations, fmt.Sprintf("%s imports root pkg/storage (subpackages must use interfaces or lower layers)", rel))
-				}
-			}
-
-			// Rule 3: pkg/storage/wal must not import higher-level engines (file, graph, cache)
-			if subpkg == "wal" {
-				if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/file") ||
-					strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/graph") ||
-					strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
-					violations = append(violations, fmt.Sprintf("%s (wal) imports sibling/higher engine %s", rel, imp))
-				}
-			}
-
-			// Rule 4: Engine isolation: file, graph, cache must not import each other
-			if subpkg == "file" {
-				if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/graph") ||
-					strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
-					violations = append(violations, fmt.Sprintf("%s (file) imports sibling engine %s", rel, imp))
-				}
-			}
-			if subpkg == "graph" {
-				if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/file") ||
-					strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
-					violations = append(violations, fmt.Sprintf("%s (graph) imports sibling engine %s", rel, imp))
-				}
-			}
-		}
-
+		violations = append(violations, checkStorageImportBoundaries(rel, parts[2], imports)...)
 		return nil
 	})
-
 	if err != nil {
 		return nil, fmt.Errorf("failed to walk pkg/storage: %w", err)
 	}
@@ -133,4 +89,50 @@ func (g *StorageBoundariesGate) Run(ctx context.Context, opts RunOptions) (*Resu
 		Passed:   true,
 		Message:  "All storage package boundary rules respected",
 	}, nil
+}
+
+func parseFileImports(fset *token.FileSet, filePath string) ([]string, error) {
+	node, err := parser.ParseFile(fset, filePath, nil, parser.ImportsOnly)
+	if err != nil {
+		return nil, err
+	}
+	var imports []string
+	for _, imp := range node.Imports {
+		if imp.Path != nil {
+			imports = append(imports, strings.Trim(imp.Path.Value, `"`))
+		}
+	}
+	return imports, nil
+}
+
+func checkStorageImportBoundaries(rel, subpkg string, imports []string) []string {
+	var violations []string
+	for _, imp := range imports {
+		// Rule 1: Subpackages in pkg/storage/* must never import root pkg/storage (except cas, crud, migration allowlisted during refactor)
+		if imp == "github.com/zqk-os/zqk/pkg/storage" && subpkg != "cas" && subpkg != "crud" && subpkg != "migration" {
+			violations = append(violations, fmt.Sprintf("%s imports root pkg/storage (subpackages must use interfaces or lower layers)", rel))
+		}
+
+		switch subpkg {
+		case "wal":
+			// Rule 3: pkg/storage/wal must not import higher-level engines (file, graph, cache)
+			if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/file") ||
+				strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/graph") ||
+				strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
+				violations = append(violations, fmt.Sprintf("%s (wal) imports sibling/higher engine %s", rel, imp))
+			}
+		case "file":
+			// Rule 4: Engine isolation: file, graph, cache must not import each other
+			if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/graph") ||
+				strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
+				violations = append(violations, fmt.Sprintf("%s (file) imports sibling engine %s", rel, imp))
+			}
+		case "graph":
+			if strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/file") ||
+				strings.HasPrefix(imp, "github.com/zqk-os/zqk/pkg/storage/cache") {
+				violations = append(violations, fmt.Sprintf("%s (graph) imports sibling engine %s", rel, imp))
+			}
+		}
+	}
+	return violations
 }

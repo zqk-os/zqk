@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -13,36 +12,24 @@ import (
 )
 
 // Aggregate performs aggregations on objects matching the filter using Cypher
-//
-//nolint:gocyclo // Function orchestrates query building and execution; complexity reduced via helper methods
-func (g *GraphObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) { //nolint:gocritic // Interface requires value semantics for ListFilter
-	ctx, cancel := pkgctx.EnforceTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	// Check permission
-	if err := g.checkPermission(secCtx, "read", filter.Kind); err != nil {
-		return nil, err
-	}
-
-	// Validate aggregations
-	if err := g.validateAggregations(aggregations); err != nil {
-		return nil, err
-	}
-
-	// Build Cypher query
-	query, params, err := g.buildAggregationQuery(&filter, aggregations)
-	if err != nil {
-		return nil, err
-	}
-
-	// Execute query
-	result, err := g.executeAggregationQuery(ctx, query, params)
-	if err != nil {
-		return nil, err
-	}
-
-	// Process results
-	return g.processAggregationResults(result, aggregations, filter.GroupBy != emptyValue)
+func (g *GraphObjectStorage) Aggregate(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *StorageContext, filter ListFilter, aggregations []Aggregation) (*AggregateResult, error) {
+	var out *AggregateResult
+	err := g.runReadQuery(ctx, secCtx, filter.Kind, func(qCtx context.Context) error {
+		if err := g.validateAggregations(aggregations); err != nil {
+			return err
+		}
+		query, params, err := g.buildAggregationQuery(&filter, aggregations)
+		if err != nil {
+			return err
+		}
+		result, err := g.executeAggregationQuery(qCtx, query, params)
+		if err != nil {
+			return err
+		}
+		out, err = g.processAggregationResults(result, aggregations, filter.GroupBy != emptyValue)
+		return err
+	})
+	return out, err
 }
 
 // validateAggregations validates that at least one aggregation is provided
@@ -55,11 +42,7 @@ func (g *GraphObjectStorage) validateAggregations(aggregations []Aggregation) er
 
 // buildAggregationQuery builds the Cypher query for aggregation
 func (g *GraphObjectStorage) buildAggregationQuery(filter *ListFilter, aggregations []Aggregation) (query string, params map[string]any, err error) {
-	label := toLabel(filter.Kind)
-	query = fmt.Sprintf(ConstStreamMatchNStrEntity, label)
-
-	// Build parameters map
-	params = make(map[string]any)
+	query, params = initEntityCypherQuery(filter.Kind)
 
 	// Add filters
 	query = g.addFiltersToAggregationQuery(query, filter, params)
@@ -195,7 +178,7 @@ func (g *GraphObjectStorage) executeAggregationQuery(ctx context.Context, query 
 	})
 	if err != nil {
 		if isGraphRetryable(err) {
-			logging.FluentEvent(logging.GetLogger()).Error("Transient error in GraphObjectStorage.executeAggregationQuery", err).Log()
+			logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Error("Transient error in GraphObjectStorage.executeAggregationQuery", err).Log()
 		}
 		return nil, errfmt.Newf(ConstStreamFailedToExecuteAggregationQuery).Wrap(err)
 	}

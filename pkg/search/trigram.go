@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -35,7 +36,9 @@ const (
 
 func hashFileContent(data []byte) uint64 {
 	h := fnv.New64a()
-	_, _ = h.Write(data)
+	if _, err := h.Write(data); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return h.Sum64()
 }
 
@@ -130,27 +133,46 @@ type indexedTarget struct {
 	data  []byte // optional pre-read content (e.g. from racy-mtime verification)
 }
 
+type trigramFileResult struct {
+	docID       int32
+	contentHash uint64
+	tgs         map[uint32]struct{}
+}
+
 func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMeta, postings map[uint32][]int32) {
 	if len(targets) == 0 {
 		return
 	}
 
-	type fileTrigrams struct {
-		docID       int32
-		contentHash uint64
-		tgs         map[uint32]struct{}
-	}
-
-	results := make(chan fileTrigrams, trigramResultsBufSize)
+	results := make(chan trigramFileResult, trigramResultsBufSize)
 	stopCh := make(chan struct{})
-	var wg sync.WaitGroup
-
-	numWorkers := trigramWorkerCount
-	if len(targets) < numWorkers {
-		numWorkers = len(targets)
-	}
 	targetChan := make(chan indexedTarget, trigramFileChanBufSize)
 
+	waitDone := startTrigramIndexWorkers(len(targets), targetChan, results, stopCh)
+	feedTrigramIndexTargets(targets, targetChan, waitDone, stopCh)
+
+	for ft := range results {
+		if int(ft.docID) >= 0 && int(ft.docID) < len(fileMeta) {
+			fileMeta[ft.docID].ContentHash = ft.contentHash
+		}
+		for tg := range ft.tgs {
+			postings[tg] = append(postings[tg], ft.docID)
+		}
+	}
+}
+
+func startTrigramIndexWorkers(
+	targetCount int,
+	targetChan <-chan indexedTarget,
+	results chan<- trigramFileResult,
+	stopCh <-chan struct{},
+) <-chan struct{} {
+	numWorkers := trigramWorkerCount
+	if targetCount < numWorkers {
+		numWorkers = targetCount
+	}
+
+	var wg sync.WaitGroup
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("search.trigram_worker", "extract trigrams from candidate files").
@@ -162,19 +184,9 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 						return
 					default:
 					}
-					data := target.data
-					if data == nil {
-						var err error
-						data, err = fileutil.ReadFile(target.path)
-						if err != nil {
-							continue
-						}
-					}
-					contentHash := hashFileContent(data)
-					ft := fileTrigrams{docID: target.docID, contentHash: contentHash}
-					if !IsBinary(data) {
-						// Always index in case-insensitive lowercase form for universal lookup
-						ft.tgs = ExtractTrigrams(data, true)
+					ft, ok := buildTrigramFileResult(target)
+					if !ok {
+						continue
 					}
 					select {
 					case results <- ft:
@@ -192,7 +204,35 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 			close(waitDone)
 			close(results)
 		})
+	return waitDone
+}
 
+func buildTrigramFileResult(target indexedTarget) (trigramFileResult, bool) {
+	data := target.data
+	if data == nil {
+		var err error
+		data, err = fileutil.ReadFile(target.path)
+		if err != nil {
+			return trigramFileResult{}, false
+		}
+	}
+	ft := trigramFileResult{
+		docID:       target.docID,
+		contentHash: hashFileContent(data),
+	}
+	if !IsBinary(data) {
+		// Always index in case-insensitive lowercase form for universal lookup
+		ft.tgs = ExtractTrigrams(data, true)
+	}
+	return ft, true
+}
+
+func feedTrigramIndexTargets(
+	targets []indexedTarget,
+	targetChan chan<- indexedTarget,
+	waitDone <-chan struct{},
+	stopCh chan<- struct{},
+) {
 	goroutinelabels.NewGoroutine("search.trigram_feed", "feed files to trigram workers").
 		StartSimple(func() {
 			timer := time.NewTimer(trigramBuildWaitTimeout)
@@ -224,15 +264,6 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 				signalStop()
 			}
 		})
-
-	for ft := range results {
-		if int(ft.docID) >= 0 && int(ft.docID) < len(fileMeta) {
-			fileMeta[ft.docID].ContentHash = ft.contentHash
-		}
-		for tg := range ft.tgs {
-			postings[tg] = append(postings[tg], ft.docID)
-		}
-	}
 }
 
 // BuildIndex builds a trigram index over a collection of file paths.
@@ -363,7 +394,7 @@ func (idx *TrigramIndex) Refresh(currentFiles []collectedFile, pruneScope func(c
 	if len(deletedDocIDs) == 0 && len(modifiedFiles) == 0 {
 		targets := make([]indexedTarget, 0, len(addedFiles))
 		for _, cf := range addedFiles {
-			newID := int32(len(idx.files))
+			newID := int32(len(idx.files)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 			idx.files = append(idx.files, cf.path)
 			idx.fileMeta = append(idx.fileMeta, cf.meta)
 			targets = append(targets, indexedTarget{docID: newID, path: cf.path})
@@ -400,20 +431,20 @@ func (idx *TrigramIndex) compactAndReindex(
 		if _, isModified := modifiedDocIDs[oldID]; isModified {
 			continue
 		}
-		oldToNew[i] = int32(len(newFiles))
+		oldToNew[i] = int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, p)
 		newMeta = append(newMeta, idx.fileMeta[i])
 	}
 
 	var targets []indexedTarget
 	for _, mf := range modifiedFiles {
-		newID := int32(len(newFiles))
+		newID := int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, mf.file.path)
 		newMeta = append(newMeta, mf.file.meta)
 		targets = append(targets, indexedTarget{docID: newID, path: mf.file.path, data: mf.data})
 	}
 	for _, cf := range addedFiles {
-		newID := int32(len(newFiles))
+		newID := int32(len(newFiles)) //nolint:gosec // G115: conversion preserves the intended bit pattern or the value is bounded by its source
 		newFiles = append(newFiles, cf.path)
 		newMeta = append(newMeta, cf.meta)
 		targets = append(targets, indexedTarget{docID: newID, path: cf.path})
@@ -460,9 +491,13 @@ func (idx *TrigramIndex) FilterCandidates(query string) []string {
 		return res
 	}
 
-	// Intersect posting lists
+	// Intersect posting lists, starting with the smallest posting list.
+	ordered := append([]uint32(nil), queryTgs...)
+	sort.Slice(ordered, func(i, j int) bool {
+		return len(idx.postings[ordered[i]]) < len(idx.postings[ordered[j]])
+	})
 	var candidateSet map[int32]struct{}
-	for i, tg := range queryTgs {
+	for i, tg := range ordered {
 		postings, ok := idx.postings[tg]
 		if !ok || len(postings) == 0 {
 			// A required trigram is absent anywhere in the index: 0 matches
@@ -474,20 +509,18 @@ func (idx *TrigramIndex) FilterCandidates(query string) []string {
 			for _, docID := range postings {
 				candidateSet[docID] = struct{}{}
 			}
-		} else {
-			// Retain only docIDs present in this posting list
-			currentSet := make(map[int32]struct{}, len(postings))
-			for _, docID := range postings {
-				currentSet[docID] = struct{}{}
+			continue
+		}
+		// Retain candidates present in this posting list without allocating another map.
+		present := make(map[int32]struct{}, min(len(candidateSet), len(postings)))
+		for _, docID := range postings {
+			if _, found := candidateSet[docID]; found {
+				present[docID] = struct{}{}
 			}
-			for docID := range candidateSet {
-				if _, found := currentSet[docID]; !found {
-					delete(candidateSet, docID)
-				}
-			}
-			if len(candidateSet) == 0 {
-				return nil
-			}
+		}
+		candidateSet = present
+		if len(candidateSet) == 0 {
+			return nil
 		}
 	}
 

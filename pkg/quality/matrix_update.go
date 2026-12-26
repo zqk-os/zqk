@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -424,28 +425,35 @@ func writeCSVAtomic(csvPath string, header []string, rows [][]string) error {
 		return errfmt.Newf("matrix update: temp file").Wrap(err)
 	}
 	tmpPath := tmp.Name()
-	defer func() { _ = fileutil.Remove(tmpPath) }()
+	closed := false
+	defer func() {
+		if !closed {
+			if closeErr := tmp.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}
+		if removeErr := fileutil.Remove(tmpPath); removeErr != nil && !fileutil.IsNotExist(removeErr) {
+			logging.LogSwallowedError(removeErr)
+		}
+	}()
 
 	w := csv.NewWriter(tmp)
 	if err := w.Write(header); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	for _, row := range rows {
 		if err := w.Write(row); err != nil {
-			_ = tmp.Close()
 			return err
 		}
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
 		return err
 	}
+	closed = true
 	if err := tmp.Close(); err != nil {
 		return err
 	}

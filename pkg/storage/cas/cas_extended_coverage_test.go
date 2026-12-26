@@ -223,7 +223,7 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	if DefaultCASDuplicateQuarantineDir("") != "" {
 		t.Error("expected empty quarantine dir for empty root")
 	}
-	invEmpty := InventoryCASDuplicateIDs(nil, "")
+	invEmpty := InventoryCASDuplicateIDs(nilContext, "")
 	if invEmpty.DuplicateCount != 0 {
 		t.Errorf("expected 0 for empty root, got %d", invEmpty.DuplicateCount)
 	}
@@ -238,7 +238,7 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	}
 
 	// Validation errors for QuarantineCASDuplicateLosers
-	_, errs := QuarantineCASDuplicateLosers(nil, "", "", "", false)
+	_, errs := QuarantineCASDuplicateLosers(nilContext, "", "", "", false)
 	if len(errs) == 0 {
 		t.Error("expected error for empty args in QuarantineCASDuplicateLosers")
 	}
@@ -263,7 +263,10 @@ func TestCAS_DuplicateIDInventory_Comprehensive(t *testing.T) {
 	if err := fileutil.WriteFile(p1, data, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
+	olderTime := time.Now().Add(-2 * time.Second)
+	if err := fileutil.Chtimes(p1, olderTime, olderTime); err != nil {
+		t.Fatal(err)
+	}
 	if err := fileutil.WriteFile(p2, data2, paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
@@ -550,13 +553,13 @@ func TestCAS_OrphanGuard_GitStagedDeletions(t *testing.T) {
 	}
 
 	if err := runGit("init"); err != nil {
-		t.Skipf("git init not available: %v", err)
+		t.Fatalf("git init failed: %v", err)
 	}
 	if err := runGit("config", "user.email", "test@test.com"); err != nil {
-		t.Skip(err)
+		t.Fatalf("git config user.email failed: %v", err)
 	}
 	if err := runGit("config", "user.name", "Test"); err != nil {
-		t.Skip(err)
+		t.Fatalf("git config user.name failed: %v", err)
 	}
 
 	guard := NewCASOrphanGuard(repoDir)
@@ -989,8 +992,13 @@ func TestCAS_AdditionalCoverageBoost(t *testing.T) {
 
 	// 7. State change callbacks and queue factories
 	var stateCalled atomic.Bool
+	stateCh := make(chan struct{}, 2)
 	SetListingIndexStateChangeEventCallback(func(ctx context.Context, projectRoot string, storageProvider CASFacade, changeType string) {
 		stateCalled.Store(true)
+		select {
+		case stateCh <- struct{}{}:
+		default:
+		}
 	})
 	scb := getListingIndexStateChangeEventCallback()
 	if scb == nil {
@@ -1003,7 +1011,10 @@ func TestCAS_AdditionalCoverageBoost(t *testing.T) {
 	}
 	q.SetStorage(nil)
 	_ = q.GetStorage()
-	time.Sleep(10 * time.Millisecond) // let background state change goroutine fire
+	select {
+	case <-stateCh:
+	case <-time.After(500 * time.Millisecond):
+	}
 	_ = stateCalled.Load()
 	SetListingIndexStateChangeEventCallback(nil)
 

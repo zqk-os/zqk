@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,8 +25,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -132,92 +136,67 @@ type DoctorReport struct {
 	SideEffects     *DoctorSideEffectsReport `json:"side_effects,omitempty"`
 }
 
-// RunDoctor executes host-faithful MCP diagnostics for the given project root.
-func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	projectRoot := strings.TrimSpace(opts.ProjectRoot)
+func normalizeDoctorInputs(opts DoctorOptions) (projectRoot, homeDir string, err error) {
+	projectRoot = strings.TrimSpace(opts.ProjectRoot)
 	if projectRoot == "" {
-		return nil, fmt.Errorf("project root is required")
+		return "", "", fmt.Errorf("project root is required")
 	}
-	if abs, err := filepath.Abs(projectRoot); err == nil {
+	if abs, absErr := filepath.Abs(projectRoot); absErr == nil {
 		projectRoot = filepath.Clean(abs)
 	}
-	homeDir := strings.TrimSpace(opts.HomeDir)
+	homeDir = strings.TrimSpace(opts.HomeDir)
 	if homeDir == "" {
-		if h, err := fileutil.UserHomeDir(); err == nil {
+		if h, homeErr := fileutil.UserHomeDir(); homeErr == nil {
 			homeDir = h
 		}
 	}
+	return projectRoot, homeDir, nil
+}
 
-	host := resolveDoctorHost(projectRoot, opts.Host)
-	report := &DoctorReport{
-		OK:          true,
-		Host:        host,
-		ProjectRoot: projectRoot,
-		Sovereignty: nodesovereignty.AssessForHost(projectRoot, host),
-	}
-
-	// Side-effects mode can be run standalone or alongside normal checks.
-	if opts.SideEffects {
-		if len(opts.SideEffectCmd) == 0 {
-			return nil, fmt.Errorf("--side-effects requires a command after '--'")
-		}
-		seTimeout := opts.SideEffectTimeout
-		if seTimeout <= 0 {
-			seTimeout = DefaultDoctorSideEffectTimeout
-		}
-		seReport := runDoctorSideEffects(ctx, projectRoot, homeDir, opts.SideEffectCmd, seTimeout)
-		report.SideEffects = seReport
-		if !seReport.OK {
-			report.OK = false
-		}
-		return report, nil
-	}
-
-	// 1. Config shape validation.
-	configPath := doctorConfigPathForHost(projectRoot, host)
-	report.ConfigPath = configPath
-	serverKey, serverCfg, configChecks, configValid := validateDoctorConfigShape(projectRoot, host, configPath)
-	report.ServerKey = serverKey
-	report.Checks = append(report.Checks, configChecks...)
-	if !configValid {
-		report.OK = false
-	}
-
-	// 2. Host-faithful pipelined stdio handshake probes.
+func runDoctorProbes(
+	ctx context.Context,
+	opts DoctorOptions,
+	host, projectRoot string,
+	serverCfg *mcpServerConfig,
+	configValid bool,
+	report *DoctorReport,
+) {
 	probeCount := opts.Probes
 	if !opts.ProbesSet && probeCount == 0 {
 		probeCount = DefaultDoctorProbes
+	}
+	if probeCount <= 0 {
+		return
 	}
 	probeTimeout := opts.ProbeTimeout
 	if probeTimeout <= 0 {
 		probeTimeout = DefaultDoctorProbeTimeout
 	}
-	if probeCount > 0 && configValid && serverCfg != nil {
-		clientName := doctorClientNameForHost(host)
-		for i := 1; i <= probeCount; i++ {
-			pr := runPipelinedStdioProbe(ctx, i, projectRoot, clientName, *serverCfg, probeTimeout)
-			report.Probes = append(report.Probes, pr)
-			if !pr.OK {
-				report.OK = false
-			} else if report.ToolCount == 0 && report.SchemaBytes == 0 {
-				report.ToolCount = pr.ToolCount
-				report.SchemaBytes = pr.SchemaBytes
-				report.EstimatedTokens = pr.EstimatedTokens
-			}
-		}
-	} else if probeCount > 0 && !configValid {
+	if !configValid || serverCfg == nil {
 		report.Checks = append(report.Checks, DoctorCheck{
 			Name:   "stdio_probe",
 			Status: doctorStatusFail,
 			Detail: "skipped stdio handshake probes because host config validation failed",
 		})
 		report.OK = false
+		return
 	}
 
-	// 3. Cross-root pin audit.
+	clientName := doctorClientNameForHost(host)
+	for i := 1; i <= probeCount; i++ {
+		pr := runPipelinedStdioProbe(ctx, i, projectRoot, clientName, *serverCfg, probeTimeout)
+		report.Probes = append(report.Probes, pr)
+		if !pr.OK {
+			report.OK = false
+		} else if report.ToolCount == 0 && report.SchemaBytes == 0 {
+			report.ToolCount = pr.ToolCount
+			report.SchemaBytes = pr.SchemaBytes
+			report.EstimatedTokens = pr.EstimatedTokens
+		}
+	}
+}
+
+func appendDoctorCrossRootAndSovereigntyChecks(projectRoot, homeDir string, report *DoctorReport) {
 	audit := runDoctorCrossRootAudit(projectRoot, homeDir)
 	report.CrossRootAudit = audit
 	if len(audit.ForeignProjectPins) > 0 {
@@ -249,6 +228,57 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
 			Detail: fmt.Sprintf("severity=%s active_host=%s", report.Sovereignty.Severity, report.Sovereignty.ActiveHost),
 		})
 	}
+}
+
+// RunDoctor executes host-faithful MCP diagnostics for the given project root.
+func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	projectRoot, homeDir, err := normalizeDoctorInputs(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	host := resolveDoctorHost(projectRoot, opts.Host)
+	report := &DoctorReport{
+		OK:          true,
+		Host:        host,
+		ProjectRoot: projectRoot,
+		Sovereignty: nodesovereignty.AssessForHost(projectRoot, host),
+	}
+
+	if opts.SideEffects {
+		if len(opts.SideEffectCmd) == 0 {
+			return nil, fmt.Errorf("--side-effects requires a command after '--'")
+		}
+		seTimeout := opts.SideEffectTimeout
+		if seTimeout <= 0 {
+			seTimeout = DefaultDoctorSideEffectTimeout
+		}
+		seReport := runDoctorSideEffects(ctx, projectRoot, homeDir, opts.SideEffectCmd, seTimeout)
+		report.SideEffects = seReport
+		if !seReport.OK {
+			report.OK = false
+		}
+		return report, nil
+	}
+
+	// 1. Config shape validation.
+	configPath := doctorConfigPathForHost(projectRoot, host)
+	report.ConfigPath = configPath
+	serverKey, serverCfg, configChecks, configValid := validateDoctorConfigShape(projectRoot, host, configPath)
+	report.ServerKey = serverKey
+	report.Checks = append(report.Checks, configChecks...)
+	if !configValid {
+		report.OK = false
+	}
+
+	// 2. Host-faithful pipelined stdio handshake probes.
+	runDoctorProbes(ctx, opts, host, projectRoot, serverCfg, configValid, report)
+
+	// 3. Cross-root pin audit and node sovereignty checks.
+	appendDoctorCrossRootAndSovereigntyChecks(projectRoot, homeDir, report)
 
 	// 4. Claude Code host artifacts (hooks, skills, agents) (#2701).
 	if host == nodesovereignty.HostClaudeCode {
@@ -260,6 +290,42 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
 	}
 
 	return report, nil
+}
+
+func validateClaudeHooksSettings(claudeDir, missingStatus string, strict bool) (DoctorCheck, bool) {
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	data, err := fileutil.ReadFile(settingsPath)
+	if err != nil {
+		return DoctorCheck{
+			Name:   "claude_hooks",
+			Status: missingStatus,
+			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard --apply')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
+		}, !strict
+	}
+
+	var parsed map[string]any
+	if jErr := json.Unmarshal(data, &parsed); jErr != nil {
+		return DoctorCheck{
+			Name:   "claude_hooks",
+			Status: doctorStatusFail,
+			Detail: fmt.Sprintf("invalid JSON in .claude/settings.json: %v", jErr),
+		}, false
+	}
+
+	hooksObj, hasHooks := parsed["hooks"].(map[string]any)
+	if !hasHooks || len(hooksObj) == 0 {
+		return DoctorCheck{
+			Name:   "claude_hooks",
+			Status: missingStatus,
+			Detail: ".claude/settings.json has no hooks configured",
+		}, !strict
+	}
+
+	return DoctorCheck{
+		Name:   "claude_hooks",
+		Status: doctorStatusPass,
+		Detail: fmt.Sprintf(".claude/settings.json present (%d hook event(s))", len(hooksObj)),
+	}, true
 }
 
 // validateClaudeCodeHostArtifacts checks that Claude Code native hooks (.claude/settings.json),
@@ -278,41 +344,10 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 	ok := true
 
 	// 1. .claude/settings.json hooks
-	settingsPath := filepath.Join(claudeDir, "settings.json")
-	if data, err := fileutil.ReadFile(settingsPath); err != nil {
-		checks = append(checks, DoctorCheck{
-			Name:   "claude_hooks",
-			Status: missingStatus,
-			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
-		})
-		if strict {
-			ok = false
-		}
-	} else {
-		var parsed map[string]any
-		if jErr := json.Unmarshal(data, &parsed); jErr != nil {
-			checks = append(checks, DoctorCheck{
-				Name:   "claude_hooks",
-				Status: doctorStatusFail,
-				Detail: fmt.Sprintf("invalid JSON in .claude/settings.json: %v", jErr),
-			})
-			ok = false
-		} else if hooksObj, hasHooks := parsed["hooks"].(map[string]any); !hasHooks || len(hooksObj) == 0 {
-			checks = append(checks, DoctorCheck{
-				Name:   "claude_hooks",
-				Status: missingStatus,
-				Detail: ".claude/settings.json has no hooks configured",
-			})
-			if strict {
-				ok = false
-			}
-		} else {
-			checks = append(checks, DoctorCheck{
-				Name:   "claude_hooks",
-				Status: doctorStatusPass,
-				Detail: fmt.Sprintf(".claude/settings.json present (%d hook event(s))", len(hooksObj)),
-			})
-		}
+	hooksCheck, hooksOK := validateClaudeHooksSettings(claudeDir, missingStatus, strict)
+	checks = append(checks, hooksCheck)
+	if !hooksOK {
+		ok = false
 	}
 
 	// 2. .claude/skills
@@ -321,7 +356,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_skills",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -340,7 +375,7 @@ func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
 		checks = append(checks, DoctorCheck{
 			Name:   "claude_agents",
 			Status: missingStatus,
-			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard')", brand.ExecutableName()),
+			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard --apply')", brand.ExecutableName()),
 		})
 		if strict {
 			ok = false
@@ -403,6 +438,92 @@ func doctorClientNameForHost(host string) string {
 	}
 }
 
+func findDoctorServerEntry(servers map[string]mcpServerConfig, exeName string) (string, mcpServerConfig) {
+	if e, exists := servers[exeName]; exists {
+		return exeName, e
+	}
+	prefix := exeName + "-"
+	for _, k := range slices.Sorted(maps.Keys(servers)) {
+		if strings.HasPrefix(k, prefix) {
+			return k, servers[k]
+		}
+	}
+	return "", mcpServerConfig{}
+}
+
+func validateDoctorCommand(projectRoot, exeName, cmdStr string, portable bool) DoctorCheck {
+	if cmdStr == "" {
+		return DoctorCheck{Name: "config_command", Status: doctorStatusFail, Detail: "command is empty"}
+	}
+	if portable {
+		if _, lookErr := exec.LookPath(cmdStr); lookErr != nil {
+			return DoctorCheck{
+				Name:   "config_command",
+				Status: doctorStatusFail,
+				Detail: fmt.Sprintf("portable launcher shell %q not found on PATH", cmdStr),
+			}
+		}
+		if resolvedBin, binOK := resolvePortableMCPBinary(projectRoot, exeName); binOK {
+			return DoctorCheck{
+				Name:   "config_command",
+				Status: doctorStatusPass,
+				Detail: fmt.Sprintf("portable (%s) -> %s", cmdStr, resolvedBin),
+			}
+		}
+		return DoctorCheck{
+			Name:   "config_command",
+			Status: doctorStatusFail,
+			Detail: fmt.Sprintf("portable .mcp.json could not resolve %s in project bin/, git-common-dir bin/, or PATH", exeName),
+		}
+	}
+	if filepath.IsAbs(cmdStr) {
+		if fileutil.IsRegularFile(cmdStr) {
+			return DoctorCheck{Name: "config_command", Status: doctorStatusPass, Detail: cmdStr}
+		}
+		return DoctorCheck{
+			Name:   "config_command",
+			Status: doctorStatusFail,
+			Detail: fmt.Sprintf("configured absolute command does not exist: %s", cmdStr),
+		}
+	}
+	if resolved, lookErr := exec.LookPath(cmdStr); lookErr == nil {
+		return DoctorCheck{
+			Name:   "config_command",
+			Status: doctorStatusPass,
+			Detail: fmt.Sprintf("%s -> %s", cmdStr, resolved),
+		}
+	}
+	return DoctorCheck{
+		Name:   "config_command",
+		Status: doctorStatusFail,
+		Detail: fmt.Sprintf("configured command %q not found on PATH", cmdStr),
+	}
+}
+
+func validateDoctorArgs(host string, args []string, portable bool) DoctorCheck {
+	if portable {
+		return DoctorCheck{Name: "config_args", Status: doctorStatusPass, Detail: "portable sh -c launcher -> mcp serve"}
+	}
+	if host == nodesovereignty.HostClaudeCode {
+		if len(args) == 2 && args[0] == "mcp" && args[1] == "serve" {
+			return DoctorCheck{Name: "config_args", Status: doctorStatusPass, Detail: "args=[mcp serve]"}
+		}
+		return DoctorCheck{
+			Name:   "config_args",
+			Status: doctorStatusFail,
+			Detail: fmt.Sprintf("expected args=[mcp serve] for %s, got %v", host, args),
+		}
+	}
+	if len(args) >= 2 && args[0] == "mcp" && (args[1] == "serve" || args[1] == "ide-adapter") {
+		return DoctorCheck{Name: "config_args", Status: doctorStatusPass, Detail: fmt.Sprintf("args=%v", args)}
+	}
+	return DoctorCheck{
+		Name:   "config_args",
+		Status: doctorStatusFail,
+		Detail: fmt.Sprintf("unexpected MCP args for %s: %v", host, args),
+	}
+}
+
 func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *mcpServerConfig, []DoctorCheck, bool) {
 	var checks []DoctorCheck
 	ok := true
@@ -435,33 +556,13 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	exeName := brand.ExecutableName()
-	serverKey := ""
-	var entry mcpServerConfig
-	if e, exists := parsed.MCPServers[exeName]; exists {
-		serverKey = exeName
-		entry = e
-	} else {
-		// Fall back to a prefixed server entry (e.g. "<brand>-<project>") if present.
-		keys := make([]string, 0, len(parsed.MCPServers))
-		for k := range parsed.MCPServers {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if strings.HasPrefix(k, exeName+"-") {
-				serverKey = k
-				entry = parsed.MCPServers[k]
-				break
-			}
-		}
-	}
+	serverKey, entry := findDoctorServerEntry(parsed.MCPServers, exeName)
 	if serverKey == "" {
 		addCheck("config_server_entry", doctorStatusFail, fmt.Sprintf("no %q server entry found in mcpServers", exeName))
 		return "", nil, checks, false
 	}
 	addCheck("config_server_entry", doctorStatusPass, fmt.Sprintf("found server key %q", serverKey))
 
-	// Validate type: "stdio"
 	if entry.Type != mcpTransportStdio {
 		addCheck("config_type", doctorStatusFail, fmt.Sprintf("expected type=%q, got %q", mcpTransportStdio, entry.Type))
 	} else {
@@ -469,49 +570,12 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	portable := IsPortableProjectMCPJSON(configPath) && IsPortableMCPServeCommand(entry.Command, entry.Args)
+	cmdCheck := validateDoctorCommand(projectRoot, exeName, strings.TrimSpace(entry.Command), portable)
+	addCheck(cmdCheck.Name, cmdCheck.Status, cmdCheck.Detail)
 
-	// Validate command exists/resolves
-	cmdStr := strings.TrimSpace(entry.Command)
-	if cmdStr == "" {
-		addCheck("config_command", doctorStatusFail, "command is empty")
-	} else if portable {
-		if _, lookErr := exec.LookPath(cmdStr); lookErr != nil {
-			addCheck("config_command", doctorStatusFail, fmt.Sprintf("portable launcher shell %q not found on PATH", cmdStr))
-		} else if resolvedBin, binOK := resolvePortableMCPBinary(projectRoot, exeName); binOK {
-			addCheck("config_command", doctorStatusPass, fmt.Sprintf("portable (%s) -> %s", cmdStr, resolvedBin))
-		} else {
-			addCheck("config_command", doctorStatusFail, fmt.Sprintf("portable .mcp.json could not resolve %s in project bin/, git-common-dir bin/, or PATH", exeName))
-		}
-	} else if filepath.IsAbs(cmdStr) {
-		if fileutil.IsRegularFile(cmdStr) {
-			addCheck("config_command", doctorStatusPass, cmdStr)
-		} else {
-			addCheck("config_command", doctorStatusFail, fmt.Sprintf("configured absolute command does not exist: %s", cmdStr))
-		}
-	} else if resolved, lookErr := exec.LookPath(cmdStr); lookErr == nil {
-		addCheck("config_command", doctorStatusPass, fmt.Sprintf("%s -> %s", cmdStr, resolved))
-	} else {
-		addCheck("config_command", doctorStatusFail, fmt.Sprintf("configured command %q not found on PATH", cmdStr))
-	}
+	argsCheck := validateDoctorArgs(host, entry.Args, portable)
+	addCheck(argsCheck.Name, argsCheck.Status, argsCheck.Detail)
 
-	// Validate args shape
-	if portable {
-		addCheck("config_args", doctorStatusPass, "portable sh -c launcher -> mcp serve")
-	} else if host == nodesovereignty.HostClaudeCode {
-		if len(entry.Args) == 2 && entry.Args[0] == "mcp" && entry.Args[1] == "serve" {
-			addCheck("config_args", doctorStatusPass, "args=[mcp serve]")
-		} else {
-			addCheck("config_args", doctorStatusFail, fmt.Sprintf("expected args=[mcp serve] for %s, got %v", host, entry.Args))
-		}
-	} else {
-		if len(entry.Args) >= 2 && entry.Args[0] == "mcp" && (entry.Args[1] == "serve" || entry.Args[1] == "ide-adapter") {
-			addCheck("config_args", doctorStatusPass, fmt.Sprintf("args=%v", entry.Args))
-		} else {
-			addCheck("config_args", doctorStatusFail, fmt.Sprintf("unexpected MCP args for %s: %v", host, entry.Args))
-		}
-	}
-
-	// Validate env.ZQK_PROJECT_ROOT matches projectRoot (or is omitted in portable .mcp.json)
 	scopeRes := VerifyServerProjectRootScope(configPath, projectRoot, entry.Command, entry.Args, entry.Env, entry.Cwd, false)
 	if scopeRes.OK {
 		addCheck("config_project_root_env", doctorStatusPass, scopeRes.Detail)
@@ -522,9 +586,11 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	return serverKey, &entry, checks, ok
 }
 
+const portableBinaryProbeTimeout = 3 * time.Second
+
 func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
 	localBin := filepath.Join(projectRoot, "bin", exeName)
-	if isExecutableFile(localBin) {
+	if isRunnableMCPBinary(localBin) {
 		return localBin, true
 	}
 	gitCmd := execwrap.Command("git", "-C", projectRoot, "rev-parse", "--git-common-dir")
@@ -536,15 +602,28 @@ func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
 			}
 			mainRoot := filepath.Clean(filepath.Dir(gdir))
 			mainBin := filepath.Join(mainRoot, "bin", exeName)
-			if isExecutableFile(mainBin) {
+			if isRunnableMCPBinary(mainBin) {
 				return mainBin, true
 			}
 		}
 	}
-	if resolved, err := exec.LookPath(exeName); err == nil {
+	if resolved, err := exec.LookPath(exeName); err == nil && isRunnableMCPBinary(resolved) {
 		return resolved, true
 	}
 	return "", false
+}
+
+func isRunnableMCPBinary(path string) bool {
+	if !isExecutableFile(path) {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(context.Background(), portableBinaryProbeTimeout)
+	defer cancel()
+	cmd := execwrap.CommandContext(probeCtx, path, "--version")
+	cmd.Stdin = nil
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	return cmd.Run() == nil
 }
 
 func isExecutableFile(path string) bool {
@@ -599,25 +678,7 @@ func parentCancelProbeError(parentErr error, skipped bool) string {
 	return "parent context canceled during probe"
 }
 
-func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clientName string, cfg mcpServerConfig, timeout time.Duration) DoctorProbeResult {
-	start := time.Now()
-	res := DoctorProbeResult{ProbeIndex: probeIdx}
-
-	if parentErr := ctx.Err(); parentErr != nil {
-		res.Skipped = true
-		res.Error = parentCancelProbeError(parentErr, true)
-		return res
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	cmd := execwrap.CommandContext(probeCtx, cfg.Command, cfg.Args...)
-	if strings.TrimSpace(cfg.Cwd) != "" {
-		cmd.Dir = cfg.Cwd
-	} else {
-		cmd.Dir = projectRoot
-	}
+func buildDoctorProbeEnv(projectRoot string, cfg mcpServerConfig) []string {
 	baseEnv := os.Environ()
 	var env []string
 	portableProbe := IsPortableMCPServeCommand(cfg.Command, cfg.Args)
@@ -633,42 +694,10 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	for k, v := range cfg.Env {
 		env = append(env, k+"="+v)
 	}
-	cmd.Env = env
+	return env
+}
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		res.Error = fmt.Sprintf("stdin pipe: %v", err)
-		res.DurationMS = time.Since(start).Milliseconds()
-		return res
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		res.Error = fmt.Sprintf("stdout pipe: %v", err)
-		res.DurationMS = time.Since(start).Milliseconds()
-		return res
-	}
-	var stderrBuf lockedDoctorBuffer
-	cmd.Stderr = &stderrBuf
-
-	if err := cmd.Start(); err != nil {
-		if parentErr := ctx.Err(); parentErr != nil {
-			res.Skipped = true
-			res.Error = parentCancelProbeError(parentErr, true)
-		} else {
-			res.Error = fmt.Sprintf("spawn failed: %v", err)
-		}
-		res.DurationMS = time.Since(start).Milliseconds()
-		return res
-	}
-	defer func() {
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	}()
-
-	// Pipeline initialize + notifications/initialized + tools/list back-to-back.
+func marshalDoctorProbePayload(clientName string) ([]byte, error) {
 	initReq := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -697,91 +726,178 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	for _, msg := range []any{initReq, initializedNotif, toolsListReq} {
 		b, mErr := json.Marshal(msg)
 		if mErr != nil {
-			res.Error = fmt.Sprintf("marshal probe request: %v", mErr)
-			res.DurationMS = time.Since(start).Milliseconds()
-			return res
+			return nil, mErr
 		}
 		payload.Write(b)
 		payload.WriteByte('\n')
 	}
+	return payload.Bytes(), nil
+}
+
+func cleanupDoctorProbeProcess(stdin io.Closer, cmd *exec.Cmd) {
+	if err := stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		logging.LogSwallowedError(err)
+	}
+	if cmd.Process != nil {
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			logging.LogSwallowedError(err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func handleDoctorProbeLine(line []byte, rr *doctorProbeReadResult) bool {
+	var msg jsonRPCProbeMsg
+	if err := json.Unmarshal(line, &msg); err != nil {
+		rr.err = classifyMalformedStdioLine(line)
+		rr.hasDiagnostic = true
+		return true
+	}
+	idStr := strings.TrimSpace(string(msg.ID))
+	if idStr == "" || idStr == "null" {
+		return false
+	}
+	if msg.Error != nil {
+		rr.err = fmt.Errorf("JSON-RPC error (id=%s, code=%d): %s", idStr, msg.Error.Code, msg.Error.Message)
+		rr.hasDiagnostic = true
+		return true
+	}
+
+	switch idStr {
+	case "1":
+		var initRes struct {
+			ServerInfo struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"serverInfo"`
+		}
+		if len(msg.Result) > 0 {
+			if err := json.Unmarshal(msg.Result, &initRes); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
+		rr.serverName = initRes.ServerInfo.Name
+		rr.serverVersion = initRes.ServerInfo.Version
+		rr.gotInit = true
+	case "2":
+		var toolsRes struct {
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if err := json.Unmarshal(msg.Result, &toolsRes); err != nil {
+			rr.err = fmt.Errorf("decode tools/list result: %w", err)
+			rr.hasDiagnostic = true
+			return true
+		}
+		rr.toolCount = len(toolsRes.Tools)
+		rr.schemaBytes = len(msg.Result)
+		rr.gotTools = true
+	}
+	return rr.gotInit && rr.gotTools
+}
+
+func readDoctorProbeResponses(stdout io.Reader) doctorProbeReadResult {
+	var rr doctorProbeReadResult
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, doctorScannerInitBufBytes), doctorScannerMaxBufBytes)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if handleDoctorProbeLine(line, &rr) {
+			return rr
+		}
+	}
+	if err := scanner.Err(); err != nil && err != io.EOF {
+		rr.err = fmt.Errorf("stdout scan error: %w", err)
+	} else if !rr.gotInit || !rr.gotTools {
+		rr.err = fmt.Errorf("server closed stdio before completing handshake (init=%v tools=%v)", rr.gotInit, rr.gotTools)
+	}
+	return rr
+}
+
+func formatDoctorProbeError(ctx, probeCtx context.Context, timeout time.Duration, probeErr error, stderrBuf *lockedDoctorBuffer) string {
+	if parentErr := ctx.Err(); parentErr != nil {
+		return parentCancelProbeError(parentErr, false)
+	}
+	if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Sprintf("probe timed out after %s", timeout)
+	}
+	errMsg := probeErr.Error()
+	if se := strings.TrimSpace(stderrBuf.String()); se != "" {
+		errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
+	}
+	return errMsg
+}
+
+func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clientName string, cfg mcpServerConfig, timeout time.Duration) DoctorProbeResult {
+	start := time.Now()
+	res := DoctorProbeResult{ProbeIndex: probeIdx}
+
+	if parentErr := ctx.Err(); parentErr != nil {
+		res.Skipped = true
+		res.Error = parentCancelProbeError(parentErr, true)
+		return res
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := execwrap.CommandContext(probeCtx, cfg.Command, cfg.Args...)
+	if strings.TrimSpace(cfg.Cwd) != "" {
+		cmd.Dir = cfg.Cwd
+	} else {
+		cmd.Dir = projectRoot
+	}
+	cmd.Env = buildDoctorProbeEnv(projectRoot, cfg)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		res.Error = fmt.Sprintf("stdin pipe: %v", err)
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		res.Error = fmt.Sprintf("stdout pipe: %v", err)
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
+	var stderrBuf lockedDoctorBuffer
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		if parentErr := ctx.Err(); parentErr != nil {
+			res.Skipped = true
+			res.Error = parentCancelProbeError(parentErr, true)
+		} else {
+			res.Error = fmt.Sprintf("spawn failed: %v", err)
+		}
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
+	defer cleanupDoctorProbeProcess(stdin, cmd)
+
+	payloadBytes, mErr := marshalDoctorProbePayload(clientName)
+	if mErr != nil {
+		res.Error = fmt.Sprintf("marshal probe request: %v", mErr)
+		res.DurationMS = time.Since(start).Milliseconds()
+		return res
+	}
 
 	var writeErr error
-	if _, err := stdin.Write(payload.Bytes()); err != nil {
-		// The server may have exited early after printing non-JSON stdout
-		// pollution or a diagnostic frame. Close stdin and still drain stdout
-		// so stdout diagnostics are not masked by EPIPE / broken pipe.
+	if _, err := stdin.Write(payloadBytes); err != nil {
 		writeErr = err
-		_ = stdin.Close()
+		if closeErr := stdin.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			logging.LogSwallowedError(closeErr)
+		}
 	}
 
 	doneCh := make(chan doctorProbeReadResult, 1)
-
 	goroutinelabels.NewGoroutine("mcp_doctor_probe_reader", "reading pipelined stdio MCP probe responses").StartSimple(func() {
-		var rr doctorProbeReadResult
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, doctorScannerInitBufBytes), doctorScannerMaxBufBytes)
-		for scanner.Scan() {
-			line := bytes.TrimSpace(scanner.Bytes())
-			if len(line) == 0 {
-				continue
-			}
-			var msg jsonRPCProbeMsg
-			if err := json.Unmarshal(line, &msg); err != nil {
-				rr.err = classifyMalformedStdioLine(line)
-				rr.hasDiagnostic = true
-				doneCh <- rr
-				return
-			}
-			idStr := strings.TrimSpace(string(msg.ID))
-			if idStr == "" || idStr == "null" {
-				// Server notification; ignore.
-				continue
-			}
-			if msg.Error != nil {
-				rr.err = fmt.Errorf("JSON-RPC error (id=%s, code=%d): %s", idStr, msg.Error.Code, msg.Error.Message)
-				rr.hasDiagnostic = true
-				doneCh <- rr
-				return
-			}
-			switch idStr {
-			case "1":
-				var initRes struct {
-					ServerInfo struct {
-						Name    string `json:"name"`
-						Version string `json:"version"`
-					} `json:"serverInfo"`
-				}
-				if len(msg.Result) > 0 {
-					_ = json.Unmarshal(msg.Result, &initRes)
-				}
-				rr.serverName = initRes.ServerInfo.Name
-				rr.serverVersion = initRes.ServerInfo.Version
-				rr.gotInit = true
-			case "2":
-				var toolsRes struct {
-					Tools []json.RawMessage `json:"tools"`
-				}
-				if err := json.Unmarshal(msg.Result, &toolsRes); err != nil {
-					rr.err = fmt.Errorf("decode tools/list result: %w", err)
-					rr.hasDiagnostic = true
-					doneCh <- rr
-					return
-				}
-				rr.toolCount = len(toolsRes.Tools)
-				rr.schemaBytes = len(msg.Result)
-				rr.gotTools = true
-			}
-			if rr.gotInit && rr.gotTools {
-				doneCh <- rr
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil && err != io.EOF {
-			rr.err = fmt.Errorf("stdout scan error: %w", err)
-		} else if !rr.gotInit || !rr.gotTools {
-			rr.err = fmt.Errorf("server closed stdio before completing handshake (init=%v tools=%v)", rr.gotInit, rr.gotTools)
-		}
-		doneCh <- rr
+		doneCh <- readDoctorProbeResponses(stdout)
 	})
 
 	select {
@@ -794,17 +910,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	case rr := <-doneCh:
 		probeErr := resolveDoctorProbeError(writeErr, rr)
 		if probeErr != nil {
-			if parentErr := ctx.Err(); parentErr != nil {
-				res.Error = parentCancelProbeError(parentErr, false)
-			} else if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-				res.Error = fmt.Sprintf("probe timed out after %s", timeout)
-			} else {
-				errMsg := probeErr.Error()
-				if se := strings.TrimSpace(stderrBuf.String()); se != "" {
-					errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
-				}
-				res.Error = errMsg
-			}
+			res.Error = formatDoctorProbeError(ctx, probeCtx, timeout, probeErr, &stderrBuf)
 		} else {
 			res.OK = true
 			res.ToolCount = rr.toolCount
@@ -853,15 +959,7 @@ func classifyMalformedStdioLine(line []byte) error {
 }
 
 func truncateDoctorLine(s string, maxLen int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	return string(runes[:maxLen]) + "..."
+	return strutil.TruncateRunesWithSuffix(strings.ReplaceAll(s, "\n", " "), maxLen)
 }
 
 func runDoctorCrossRootAudit(projectRoot, homeDir string) DoctorCrossRootAudit {
@@ -937,9 +1035,10 @@ func collectGlobalConfigSnapshotTargets(homeDir string) map[string]string {
 		return targets
 	}
 	cleanHome := filepath.Clean(homeDir)
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		targets["Claude Desktop"] = filepath.Join(cleanHome, "Library", "Application Support", "Claude", "claude_desktop_config.json")
-	} else if runtime.GOOS == "windows" {
+	case "windows":
 		if appData := zqkenv.OSAppData().Get(); appData != "" {
 			targets["Claude Desktop"] = filepath.Join(appData, "Claude", "claude_desktop_config.json")
 		}

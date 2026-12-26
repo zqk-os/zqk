@@ -15,15 +15,19 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 )
 
 const (
 	// UsageVendorClaudeCode identifies Claude Code JSONL host transcripts.
-	UsageVendorClaudeCode = "claude_code"
+	UsageVendorClaudeCode = vendorregistry.VendorClaudeCode
 	// UsageVendorCursor identifies Cursor host hook attributions.
-	UsageVendorCursor = "cursor"
+	UsageVendorCursor = vendorregistry.VendorCursor
+	// UsageVendorGrokBuild identifies Grok Build host hook attributions.
+	UsageVendorGrokBuild = vendorregistry.VendorGrokBuild
 
 	// UsageScopeMain identifies usage records originating from a host's main session transcript.
 	UsageScopeMain = "main"
@@ -213,14 +217,14 @@ func ExtractKernelAttributionFromText(text string) SubagentAttributionRecord {
 
 // NormalizeUsageVendor canonicalizes a --vendor flag value for usage ingestion.
 func NormalizeUsageVendor(raw string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "claude_code", "claude-code", "claude":
-		return UsageVendorClaudeCode, nil
-	case "":
+	norm := vendorregistry.Normalize(raw)
+	if norm == "" {
 		return "", errfmt.Errorf("--vendor is required (supported: %s)", UsageVendorClaudeCode)
-	default:
-		return "", errfmt.Errorf("unsupported --vendor %q (supported: %s)", raw, UsageVendorClaudeCode)
 	}
+	if vendorregistry.SupportsUsageIngest(norm) {
+		return norm, nil
+	}
+	return "", errfmt.Errorf("unsupported --vendor %q (supported: %s)", raw, UsageVendorClaudeCode)
 }
 
 // ResolveClaudeCodeProjectTranscriptDir resolves Claude Code's per-project JSONL transcript directory
@@ -301,7 +305,10 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 		return UsageIngestResult{}, errfmt.Errorf("transcript path %q is not a directory", transcriptDir)
 	}
 
-	attributions, _ := ReadSubagentAttributions(root)
+	attributions, attrErr := ReadSubagentAttributions(root)
+	if attrErr != nil {
+		logging.LogSwallowedError(attrErr)
+	}
 
 	pricingTable, err := LoadModelPricingTable(root)
 	if err != nil {
@@ -325,16 +332,23 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 		MalformedLines:       scanRes.malformedLines,
 	}
 
+	if err := appendIngestedUsageRecords(ledgerPath, scanRes.records, pricingTable, &res); err != nil {
+		return UsageIngestResult{}, err
+	}
+	return res, nil
+}
+
+func appendIngestedUsageRecords(ledgerPath string, records []UsageRecord, pricingTable *ModelPricingTable, res *UsageIngestResult) error {
 	usageLedgerMu.Lock()
 	defer usageLedgerMu.Unlock()
 
 	seenMessageIDs, err := loadExistingUsageMessageIDs(ledgerPath)
 	if err != nil {
-		return UsageIngestResult{}, err
+		return err
 	}
 
-	toAppend := make([]UsageRecord, 0, len(scanRes.records))
-	for _, rec := range scanRes.records {
+	toAppend := make([]UsageRecord, 0, len(records))
+	for _, rec := range records {
 		msgID := strings.TrimSpace(rec.MessageID)
 		if msgID != "" {
 			if _, exists := seenMessageIDs[msgID]; exists {
@@ -349,7 +363,7 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 
 	if len(toAppend) > 0 {
 		if err := appendUsageRecordsLocked(ledgerPath, toAppend); err != nil {
-			return UsageIngestResult{}, err
+			return err
 		}
 	}
 
@@ -370,8 +384,7 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 		}
 	}
 	res.IngestedCostUSD = roundCostUSD(res.IngestedCostUSD)
-
-	return res, nil
+	return nil
 }
 
 func loadExistingUsageMessageIDs(ledgerPath string) (map[string]struct{}, error) {
@@ -420,7 +433,9 @@ func appendUsageRecordsLocked(ledgerPath string, records []UsageRecord) error {
 	for _, rec := range records {
 		line, mErr := json.Marshal(rec)
 		if mErr != nil {
-			_ = f.Close()
+			if closeErr := f.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
 			return errfmt.Newf("marshal ingested usage record").Wrap(mErr)
 		}
 		buf.Write(line)
@@ -484,6 +499,7 @@ func scanClaudeCodeTranscriptDir(rootDir string, attributions []SubagentAttribut
 
 	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d == nil {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
 		if d.IsDir() {
@@ -616,59 +632,9 @@ func parseClaudeCodeTranscriptFile(filePath string, isSubagentPath bool, attribu
 			}
 		}
 
-		if !strings.EqualFold(line.Type, "assistant") || line.Message == nil || line.Message.Usage == nil {
-			continue
+		if rec, ok := buildClaudeCodeUsageRecord(&line, isSubagentPath, fileSessionID, fallbackSessionID, metaAgentType, metaPersona); ok {
+			mergeClaudeCodeUsageRecord(perFileDedup, rec)
 		}
-		msgID := strings.TrimSpace(line.Message.ID)
-		if msgID == "" {
-			continue
-		}
-
-		u := line.Message.Usage
-		totalTokens := u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
-		if totalTokens <= 0 {
-			continue
-		}
-
-		scope := UsageScopeMain
-		if isSubagentPath || line.IsSidechain || strings.TrimSpace(line.AgentID) != "" {
-			scope = UsageScopeSubagent
-		}
-
-		tsStr := strings.TrimSpace(line.Timestamp)
-		day := ""
-		if ts, ok := parseUsageTimestamp(tsStr); ok {
-			day = ts.UTC().Format("2006-01-02")
-		}
-
-		sessionID := strings.TrimSpace(line.SessionID)
-		if sessionID == "" {
-			sessionID = fileSessionID
-		}
-		if sessionID == "" {
-			sessionID = fallbackSessionID
-		}
-
-		rec := UsageRecord{
-			Timestamp:           tsStr,
-			ExecutionID:         msgID,
-			MessageID:           msgID,
-			Day:                 day,
-			SessionID:           sessionID,
-			Scope:               scope,
-			AgentType:           metaAgentType,
-			Persona:             metaPersona,
-			Vendor:              UsageVendorClaudeCode,
-			Provider:            claudeCodeProviderName,
-			Model:               strings.TrimSpace(line.Message.Model),
-			PromptTokens:        u.InputTokens,
-			CompletionTokens:    u.OutputTokens,
-			CacheCreationTokens: u.CacheCreationInputTokens,
-			CacheReadTokens:     u.CacheReadInputTokens,
-			TotalTokens:         totalTokens,
-			Status:              "success",
-		}
-		mergeClaudeCodeUsageRecord(perFileDedup, rec)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, malformed, err
@@ -691,6 +657,61 @@ func parseClaudeCodeTranscriptFile(filePath string, isSubagentPath bool, attribu
 		out = append(out, rec)
 	}
 	return out, malformed, nil
+}
+
+func buildClaudeCodeUsageRecord(line *claudeCodeJSONLLine, isSubagentPath bool, fileSessionID, fallbackSessionID, metaAgentType, metaPersona string) (UsageRecord, bool) {
+	if !strings.EqualFold(line.Type, "assistant") || line.Message == nil || line.Message.Usage == nil {
+		return UsageRecord{}, false
+	}
+	msgID := strings.TrimSpace(line.Message.ID)
+	if msgID == "" {
+		return UsageRecord{}, false
+	}
+
+	u := line.Message.Usage
+	totalTokens := u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+	if totalTokens <= 0 {
+		return UsageRecord{}, false
+	}
+
+	scope := UsageScopeMain
+	if isSubagentPath || line.IsSidechain || strings.TrimSpace(line.AgentID) != "" {
+		scope = UsageScopeSubagent
+	}
+
+	tsStr := strings.TrimSpace(line.Timestamp)
+	day := ""
+	if ts, ok := parseUsageTimestamp(tsStr); ok {
+		day = ts.UTC().Format("2006-01-02")
+	}
+
+	sessionID := strings.TrimSpace(line.SessionID)
+	if sessionID == "" {
+		sessionID = fileSessionID
+	}
+	if sessionID == "" {
+		sessionID = fallbackSessionID
+	}
+
+	return UsageRecord{
+		Timestamp:           tsStr,
+		ExecutionID:         msgID,
+		MessageID:           msgID,
+		Day:                 day,
+		SessionID:           sessionID,
+		Scope:               scope,
+		AgentType:           metaAgentType,
+		Persona:             metaPersona,
+		Vendor:              UsageVendorClaudeCode,
+		Provider:            claudeCodeProviderName,
+		Model:               strings.TrimSpace(line.Message.Model),
+		PromptTokens:        u.InputTokens,
+		CompletionTokens:    u.OutputTokens,
+		CacheCreationTokens: u.CacheCreationInputTokens,
+		CacheReadTokens:     u.CacheReadInputTokens,
+		TotalTokens:         totalTokens,
+		Status:              "success",
+	}, true
 }
 
 func mergeClaudeCodeUsageRecord(dest map[string]UsageRecord, candidate UsageRecord) {

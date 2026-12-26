@@ -23,9 +23,6 @@ type WaitGroupManager struct {
 	observer WaitGroupObserver // Optional observer for tracking
 }
 
-// waitGroupEntry tracks a WaitGroup and its metadata
-type waitGroupEntry = concurrency.WaitGroupEntry
-
 // WaitGroupObserver can be implemented to track WaitGroup lifecycle events
 type WaitGroupObserver = concurrency.WaitGroupObserver
 
@@ -38,9 +35,8 @@ func NewWaitGroupManager() *WaitGroupManager {
 
 // SetObserver sets an observer for tracking WaitGroup lifecycle events
 func (m *WaitGroupManager) SetObserver(observer WaitGroupObserver) {
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameWaitgroupManagerSetObserver, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&m.mu, locknames.LockNameWaitgroupManagerSetObserver, func() {
 		m.observer = observer
-		return nil
 	})
 }
 
@@ -97,28 +93,22 @@ func (m *WaitGroupManager) GetGroup(id string) *sync.WaitGroup {
 }
 
 func (m *WaitGroupManager) getGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
-	var entry *concurrency.WaitGroupEntry
-	var exists bool
-	var observer WaitGroupObserver
-	_ = concurrency.RunInRLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	entry, exists, observer := newGroupEntryLookup()
+	runStorageRLock(&m.mu, lockName, func() {
 		entry, exists = m.wgs[id]
 		observer = m.observer
-		return nil
 	})
 	return entry, observer, exists
 }
 
 func (m *WaitGroupManager) getAndTouchGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
-	var entry *concurrency.WaitGroupEntry
-	var exists bool
-	var observer WaitGroupObserver
-	_ = concurrency.RunInLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	entry, exists, observer := newGroupEntryLookup()
+	runStorageLock(&m.mu, lockName, func() {
 		entry, exists = m.wgs[id]
 		observer = m.observer
 		if exists {
 			entry.Touch()
 		}
-		return nil
 	})
 	return entry, observer, exists
 }
@@ -226,9 +216,8 @@ func (m *WaitGroupManager) Wait(id string) {
 // DeleteGroup removes a WaitGroup from the manager
 // Should only be called after Wait() has completed
 func (m *WaitGroupManager) DeleteGroup(id string) {
-	_ = concurrency.RunInLockOrLog(&m.mu, locknames.LockNameWaitgroupManagerDeleteGroup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageLock(&m.mu, locknames.LockNameWaitgroupManagerDeleteGroup, func() {
 		delete(m.wgs, id)
-		return nil
 	})
 }
 
@@ -266,12 +255,11 @@ func (m *WaitGroupManager) GetGroupInfo(id string) (operation string, createdAt,
 // ListGroups returns all WaitGroup IDs currently tracked
 func (m *WaitGroupManager) ListGroups() []string {
 	var ids []string
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameWaitgroupManagerListGroups, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&m.mu, locknames.LockNameWaitgroupManagerListGroups, func() {
 		ids = make([]string, 0, len(m.wgs))
 		for id := range m.wgs {
 			ids = append(ids, id)
 		}
-		return nil
 	})
 	slices.Sort(ids)
 	return ids
@@ -280,9 +268,8 @@ func (m *WaitGroupManager) ListGroups() []string {
 // Count returns the number of WaitGroups currently tracked
 func (m *WaitGroupManager) Count() int {
 	var count int
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameWaitgroupManagerCount, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	runStorageRLock(&m.mu, locknames.LockNameWaitgroupManagerCount, func() {
 		count = len(m.wgs)
-		return nil
 	})
 	return count
 }

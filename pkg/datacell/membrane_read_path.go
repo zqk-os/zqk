@@ -14,10 +14,11 @@ func (p MembraneReadPaths) active() bool {
 }
 
 // touchProfile records that the membrane was consulted (future: profile-specific routing).
-func (p MembraneReadPaths) touchProfile() {
+func (p MembraneReadPaths) touchProfile() StorageProfile {
 	if p.Membrane != nil {
-		_ = p.Membrane.StorageProfile()
+		return p.Membrane.StorageProfile()
 	}
+	return ""
 }
 
 // withActivePath runs fn with ProjectRoot when the membrane is active; otherwise returns the zero value of T.

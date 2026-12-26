@@ -6,8 +6,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -16,20 +17,22 @@ func newJournalCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewStateJournalCommandBuilder()
 	cmd.Aliases = []string{"log", "history"}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		limit, _ := cmd.Flags().GetInt("limit")
-		verify, _ := cmd.Flags().GetBool("verify")
-		accountFilter, _ := cmd.Flags().GetString("account")
-		personaFilter, _ := cmd.Flags().GetString("persona")
-		sessionFilter, _ := cmd.Flags().GetString("session")
-		hostSessionFilter, _ := cmd.Flags().GetString("host-session")
+		var flags clipkg.FlagBag
+		limit := flags.Int(cmd, "limit")
+		verify := flags.Bool(cmd, "verify")
+		accountFilter := flags.String(cmd, "account")
+		personaFilter := flags.String(cmd, "persona")
+		sessionFilter := flags.String(cmd, "session")
+		hostSessionFilter := flags.String(cmd, "host-session")
+		format := flags.String(cmd, "format")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-			projectRoot := proc.ProjectRoot()
-			if projectRoot == "" {
-				projectRoot = cli.ResolveProjectRoot(".")
-			}
+			projectRoot := resolveStateProjectRoot(proc)
 
 			if verify {
-				return runStateJournalVerify(cmd, projectRoot)
+				return runStateJournalVerify(cmd, projectRoot, format)
 			}
 
 			hasFilter := accountFilter != "" || personaFilter != "" || sessionFilter != "" || hostSessionFilter != ""
@@ -42,7 +45,6 @@ func newJournalCmd() *cobra.Command {
 				mutations = filterJournalMutations(mutations, accountFilter, personaFilter, sessionFilter, hostSessionFilter, limit)
 			}
 
-			format, _ := cmd.Flags().GetString("format")
 			if outFmt, ok := parseStateStructuredFormat(format); ok {
 				return cli.FormatOutputAs(cmd, outFmt, map[string]any{
 					"count":     len(mutations),
@@ -51,9 +53,9 @@ func newJournalCmd() *cobra.Command {
 			}
 
 			var buf strings.Builder
-			buf.WriteString(fmt.Sprintf("\n📜 Recent Change Journal Mutations (Total: %d)\n", len(mutations)))
+			fmt.Fprintf(&buf, "\n📜 Recent Change Journal Mutations (Total: %d)\n", len(mutations))
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
-			buf.WriteString(fmt.Sprintf("%-12s %-8s %-36s %s\n", "ID", "TYPE", "OBJECT REF", "DIFF / SUMMARY"))
+			fmt.Fprintf(&buf, "%-12s %-8s %-36s %s\n", "ID", "TYPE", "OBJECT REF", "DIFF / SUMMARY")
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
 
 			for _, m := range mutations {
@@ -73,7 +75,7 @@ func newJournalCmd() *cobra.Command {
 				if len([]rune(ref)) > 35 {
 					ref = truncateRunes(ref, 35)
 				}
-				buf.WriteString(fmt.Sprintf("%-12s %-8s %-36s %s (%s)\n", m.ID, m.ChangeType, ref, diff, timeStr))
+				fmt.Fprintf(&buf, "%-12s %-8s %-36s %s (%s)\n", m.ID, m.ChangeType, ref, diff, timeStr)
 			}
 			buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n\n")
 
@@ -135,13 +137,12 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(runes[:maxRunes-3]) + "..."
 }
 
-func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
+func runStateJournalVerify(cmd *cobra.Command, projectRoot, format string) error {
 	res, err := storage.VerifyStreamChains(projectRoot, trackedStreamKinds...)
 	if err != nil {
 		return err
 	}
 
-	format, _ := cmd.Flags().GetString("format")
 	if outFmt, ok := parseStateStructuredFormat(format); ok {
 		if fmtErr := cli.FormatOutputAs(cmd, outFmt, res); fmtErr != nil {
 			return fmtErr
@@ -154,16 +155,16 @@ func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
 
 	var buf strings.Builder
 	if res.Valid {
-		buf.WriteString(fmt.Sprintf("Journal chain verification PASSED (%d entries across %d file(s)).\n", res.EntriesVerified, res.FilesChecked))
+		fmt.Fprintf(&buf, "Journal chain verification PASSED (%d entries across %d file(s)).\n", res.EntriesVerified, res.FilesChecked)
 		return cli.WriteOutput(cmd, []byte(buf.String()))
 	}
 
-	buf.WriteString(fmt.Sprintf("Journal chain verification FAILED (%d violation(s) across %d file(s)):\n", len(res.Violations), res.FilesChecked))
+	fmt.Fprintf(&buf, "Journal chain verification FAILED (%d violation(s) across %d file(s)):\n", len(res.Violations), res.FilesChecked)
 	for _, v := range res.Violations {
 		if v.Line > 0 {
-			buf.WriteString(fmt.Sprintf("  - [%s] %s:%d (%s): %s\n", v.StreamKind, v.File, v.Line, v.EntryID, v.Reason))
+			fmt.Fprintf(&buf, "  - [%s] %s:%d (%s): %s\n", v.StreamKind, v.File, v.Line, v.EntryID, v.Reason)
 		} else {
-			buf.WriteString(fmt.Sprintf("  - [%s] %s: %s\n", v.StreamKind, v.File, v.Reason))
+			fmt.Fprintf(&buf, "  - [%s] %s: %s\n", v.StreamKind, v.File, v.Reason)
 		}
 	}
 	if wErr := cli.WriteOutput(cmd, []byte(buf.String())); wErr != nil {

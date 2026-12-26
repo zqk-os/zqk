@@ -13,7 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
@@ -193,64 +193,62 @@ func NewGoCmd() *cobra.Command {
 }
 
 func runBoot(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-	ctx, sec, sp := procStorageTuple(proc)
-	if sp == nil {
-		return errfmt.Errorf("storage unavailable")
-	}
+	return withProcStorage(proc, func(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) error {
 
-	var flags clipkg.FlagBag
-	templateFlag := flags.String(cmd, "template")
-	personaRef := flags.String(cmd, "persona-ref")
-	agentID := flags.String(cmd, "agent-id")
-	planID := flags.String(cmd, "plan-id")
-	hostFlag := flags.String(cmd, "host")
-	scopeFlag := flags.String(cmd, "scope")
-	tierFlag := flags.String(cmd, "tier")
-	modelFlag := flags.String(cmd, "model")
-	limit := flags.Int(cmd, "limit")
-	if err := flags.Err(); err != nil {
-		return err
-	}
-
-	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
-		return err
-	}
-	if err := agentprompt.ValidateContextScope(scopeFlag); err != nil {
-		return err
-	}
-	if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
-		if _, ok := router.ParseModelTier(trimmedTier); !ok {
-			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+		var flags clipkg.FlagBag
+		templateFlag := flags.String(cmd, "template")
+		personaRef := flags.String(cmd, "persona-ref")
+		agentID := flags.String(cmd, "agent-id")
+		planID := flags.String(cmd, "plan-id")
+		hostFlag := flags.String(cmd, "host")
+		scopeFlag := flags.String(cmd, "scope")
+		tierFlag := flags.String(cmd, "tier")
+		modelFlag := flags.String(cmd, "model")
+		limit := flags.Int(cmd, "limit")
+		if err := flags.Err(); err != nil {
+			return err
 		}
-	}
 
-	resolvedAgentID := strings.TrimSpace(agentID)
-	if resolvedAgentID == "" {
-		resolvedAgentID = strings.TrimSpace(zqkenv.AgentID().Get())
-	}
+		if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
+			return err
+		}
+		if err := agentprompt.ValidateContextScope(scopeFlag); err != nil {
+			return err
+		}
+		if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
+			if _, ok := router.ParseModelTier(trimmedTier); !ok {
+				return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+			}
+		}
 
-	templateExplicit := cmd.Flags().Changed("template") || strings.TrimSpace(templateFlag) != ""
-	out, err := AssembleBootDirective(ctx, sec, sp, BootInput{
-		TemplateID:       strings.TrimSpace(templateFlag),
-		TemplateExplicit: templateExplicit,
-		PersonaRef:       strings.TrimSpace(personaRef),
-		AgentID:          resolvedAgentID,
-		PlanID:           strings.TrimSpace(planID),
-		ProjectRoot:      proc.ProjectRoot(),
-		Host:             strings.TrimSpace(hostFlag),
-		Scope:            agentprompt.NormalizeContextScope(scopeFlag),
-		Tier:             strings.TrimSpace(tierFlag),
-		Model:            strings.TrimSpace(modelFlag),
-		FeedLimit:        limit,
+		resolvedAgentID := strings.TrimSpace(agentID)
+		if resolvedAgentID == "" {
+			resolvedAgentID = strings.TrimSpace(zqkenv.AgentID().Get())
+		}
+
+		templateExplicit := cmd.Flags().Changed("template") || strings.TrimSpace(templateFlag) != ""
+		out, err := AssembleBootDirective(ctx, sec, sp, BootInput{
+			TemplateID:       strings.TrimSpace(templateFlag),
+			TemplateExplicit: templateExplicit,
+			PersonaRef:       strings.TrimSpace(personaRef),
+			AgentID:          resolvedAgentID,
+			PlanID:           strings.TrimSpace(planID),
+			ProjectRoot:      proc.ProjectRoot(),
+			Host:             strings.TrimSpace(hostFlag),
+			Scope:            agentprompt.NormalizeContextScope(scopeFlag),
+			Tier:             strings.TrimSpace(tierFlag),
+			Model:            strings.TrimSpace(modelFlag),
+			FeedLimit:        limit,
+		})
+		if err != nil {
+			return err
+		}
+
+		if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
+			return cli.WriteOutput(cmd, []byte(out.BootPrompt+"\n"))
+		}
+		return cli.FormatOutput(cmd, out.ToOutputMap())
 	})
-	if err != nil {
-		return err
-	}
-
-	if cli.GetFormat(cmd) == cli.FormatAgentPrompt {
-		return cli.WriteOutput(cmd, []byte(out.BootPrompt+"\n"))
-	}
-	return cli.FormatOutput(cmd, out.ToOutputMap())
 }
 
 // AssembleBootDirective composes prompt_template + whats-next + feed pending + prepare-context + fan-out manifest.
@@ -269,87 +267,17 @@ func AssembleBootDirective(
 		personaRef = defaultBootPersonaRef
 	}
 
-	// 1. Resolve TPM boot prompt_template (fail-closed if explicit & missing; graceful fallback if default & unseeded).
-	bootTmpl, err := agentprompt.ResolvePromptTemplate(ctx, sp, sec, in.TemplateID, in.TemplateExplicit)
+	// 1. Resolve TPM boot and worker fan-out prompt_templates.
+	bootTmpl, fanoutTmpl, warnings, err := resolveBootTemplates(ctx, sec, sp, in)
 	if err != nil {
 		return nil, err
-	}
-	var warnings []string
-	if bootTmpl.Warning != "" {
-		warnings = append(warnings, bootTmpl.Warning)
-	}
-
-	// Resolve worker fan-out prompt_template (graceful fallback with warning if unseeded).
-	fanoutTmpl, err := agentprompt.ResolvePromptTemplate(ctx, sp, sec, agentprompt.FanoutSubagentWorkerTemplateID, false)
-	if err != nil {
-		return nil, err
-	}
-	if fanoutTmpl.Warning != "" {
-		warnings = append(warnings, fanoutTmpl.Warning)
 	}
 
 	// 2. Resolve live kernel state: whats-next + open BLIs + feed pending.
-	wnOut, wnErr := whatsnext.Execute(ctx, sp, in.ProjectRoot, &whatsnext.QueryRequest{
-		PriorityPlanID:    strings.TrimSpace(in.PlanID),
-		SkipMeasure:       true,
-		AgentID:           strings.TrimSpace(in.AgentID),
-		SkipPersonaFilter: true,
-	})
-	if wnErr != nil {
-		warnings = append(warnings, fmt.Sprintf("whats-next degraded: %v", wnErr))
-		wnOut = &whatsnext.WhatsNextOut{BacklogCountsByStatus: map[string]int{}}
-	}
-
-	activePlanID := ""
-	activePlanLabel := "no active priority plan"
-	if wnOut.PriorityPlan != nil && wnOut.PriorityPlan.ID != "" {
-		activePlanID = wnOut.PriorityPlan.ID
-		activePlanLabel = fmt.Sprintf("%s (%s, status=%s)", wnOut.PriorityPlan.ID, wnOut.PriorityPlan.Title, wnOut.PriorityPlan.Status)
-	}
-
-	openBLIs := listOpenPlanBLIs(ctx, sec, sp, activePlanID)
-
-	feedLimit := in.FeedLimit
-	if feedLimit <= 0 {
-		feedLimit = defaultFeedPendingLimit
-	}
-	feedSummary := loadBootFeedSummary(in.ProjectRoot, in.AgentID, personaRef, feedLimit, &warnings)
-
-	liveState := BootLiveState{
-		ActivePlan:                wnOut.PriorityPlan,
-		ActivePlans:               wnOut.ActivePlans,
-		RunwayDepth:               wnOut.RunwayDepth,
-		BacklogCountsByStatus:     wnOut.BacklogCountsByStatus,
-		OpenBLIs:                  openBLIs,
-		AgentInstruction:          wnOut.AgentInstruction,
-		PackagingCue:              wnOut.PackagingCue,
-		StrategicReplenishmentCue: wnOut.StrategicReplenishmentCue,
-		FeedPending:               feedSummary,
-	}
+	liveState, activePlanLabel := loadBootLiveState(ctx, sec, sp, in, personaRef, &warnings)
 
 	// 3. Compose prepare-context with persona, skills, active policies, and model routing.
-	bootDesc := fmt.Sprintf(
-		"One-signal TPM boot directive for %s (runway_depth=%d, open_blis=%d, pending_inbox=%d). Coordinate atomic subagent fan-out via %s while honoring %s.",
-		activePlanLabel,
-		wnOut.RunwayDepth,
-		len(openBLIs),
-		feedSummary.InboxUnackedCount,
-		agentprompt.FanoutSubagentWorkerTemplateID,
-		paths.CLIInvocation(agentprompt.PreSubagentHookSubcommand),
-	)
-
-	prepared, err := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		Persona:          personaRef,
-		Description:      bootDesc,
-		ProjectRoot:      in.ProjectRoot,
-		Depth:            1,
-		IncludeTDD:       true,
-		Host:             strings.TrimSpace(in.Host),
-		Tier:             strings.TrimSpace(in.Tier),
-		Model:            strings.TrimSpace(in.Model),
-		Scope:            agentprompt.NormalizeContextScope(string(in.Scope)),
-		SkipAuditPersist: true,
-	})
+	prepared, err := assembleBootPreparedContext(ctx, sec, sp, in, personaRef, activePlanLabel, liveState)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +292,7 @@ func AssembleBootDirective(
 
 	// 4. Build model routing policy and structured subagent fan-out manifest.
 	routingPolicy := buildBootModelRoutingPolicy(resolvedHost)
-	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, openBLIs, routingPolicy)
+	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, liveState.OpenBLIs, routingPolicy)
 
 	// 5. Render composite agent-prompt directive.
 	bootPrompt := renderBootPrompt(bootTmpl, personaRef, resolvedHost, recommendedTier, recommendedModel, liveState, fanOutManifest, warnings, prepared.Prompt)
@@ -387,6 +315,112 @@ func AssembleBootDirective(
 		RootID:           hostservice.RootID(in.ProjectRoot),
 		NodeSovereignty:  nodesovereignty.Assess(in.ProjectRoot),
 	}, nil
+}
+
+func resolveBootTemplates(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+) (bootTmpl, fanoutTmpl agentprompt.PromptTemplateResolution, warnings []string, err error) {
+	// Resolve TPM boot prompt_template (fail-closed if explicit & missing; graceful fallback if default & unseeded).
+	bootTmpl, err = agentprompt.ResolvePromptTemplate(ctx, sp, sec, in.TemplateID, in.TemplateExplicit)
+	if err != nil {
+		return agentprompt.PromptTemplateResolution{}, agentprompt.PromptTemplateResolution{}, nil, err
+	}
+	if bootTmpl.Warning != "" {
+		warnings = append(warnings, bootTmpl.Warning)
+	}
+
+	// Resolve worker fan-out prompt_template (graceful fallback with warning if unseeded).
+	fanoutTmpl, err = agentprompt.ResolvePromptTemplate(ctx, sp, sec, agentprompt.FanoutSubagentWorkerTemplateID, false)
+	if err != nil {
+		return agentprompt.PromptTemplateResolution{}, agentprompt.PromptTemplateResolution{}, nil, err
+	}
+	if fanoutTmpl.Warning != "" {
+		warnings = append(warnings, fanoutTmpl.Warning)
+	}
+	return bootTmpl, fanoutTmpl, warnings, nil
+}
+
+func loadBootLiveState(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+	personaRef string,
+	warnings *[]string,
+) (BootLiveState, string) {
+	wnOut, wnErr := whatsnext.Execute(ctx, sp, in.ProjectRoot, &whatsnext.QueryRequest{
+		PriorityPlanID:    strings.TrimSpace(in.PlanID),
+		SkipMeasure:       true,
+		AgentID:           strings.TrimSpace(in.AgentID),
+		SkipPersonaFilter: true,
+	})
+	if wnErr != nil {
+		*warnings = append(*warnings, fmt.Sprintf("whats-next degraded: %v", wnErr))
+		wnOut = &whatsnext.WhatsNextOut{BacklogCountsByStatus: map[string]int{}}
+	}
+
+	activePlanID := ""
+	activePlanLabel := "no active priority plan"
+	if wnOut.PriorityPlan != nil && wnOut.PriorityPlan.ID != "" {
+		activePlanID = wnOut.PriorityPlan.ID
+		activePlanLabel = fmt.Sprintf("%s (%s, status=%s)", wnOut.PriorityPlan.ID, wnOut.PriorityPlan.Title, wnOut.PriorityPlan.Status)
+	}
+
+	openBLIs := listOpenPlanBLIs(ctx, sec, sp, activePlanID)
+
+	feedLimit := in.FeedLimit
+	if feedLimit <= 0 {
+		feedLimit = defaultFeedPendingLimit
+	}
+	feedSummary := loadBootFeedSummary(in.ProjectRoot, in.AgentID, personaRef, feedLimit, warnings)
+
+	return BootLiveState{
+		ActivePlan:                wnOut.PriorityPlan,
+		ActivePlans:               wnOut.ActivePlans,
+		RunwayDepth:               wnOut.RunwayDepth,
+		BacklogCountsByStatus:     wnOut.BacklogCountsByStatus,
+		OpenBLIs:                  openBLIs,
+		AgentInstruction:          wnOut.AgentInstruction,
+		PackagingCue:              wnOut.PackagingCue,
+		StrategicReplenishmentCue: wnOut.StrategicReplenishmentCue,
+		FeedPending:               feedSummary,
+	}, activePlanLabel
+}
+
+func assembleBootPreparedContext(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	in BootInput,
+	personaRef string,
+	activePlanLabel string,
+	liveState BootLiveState,
+) (PreparedContext, error) {
+	bootDesc := fmt.Sprintf(
+		"One-signal TPM boot directive for %s (runway_depth=%d, open_blis=%d, pending_inbox=%d). Coordinate atomic subagent fan-out via %s while honoring %s.",
+		activePlanLabel,
+		liveState.RunwayDepth,
+		len(liveState.OpenBLIs),
+		liveState.FeedPending.InboxUnackedCount,
+		agentprompt.FanoutSubagentWorkerTemplateID,
+		paths.CLIInvocation(agentprompt.PreSubagentHookSubcommand),
+	)
+
+	return AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
+		Persona:          personaRef,
+		Description:      bootDesc,
+		ProjectRoot:      in.ProjectRoot,
+		Depth:            1,
+		IncludeTDD:       true,
+		Host:             strings.TrimSpace(in.Host),
+		Tier:             strings.TrimSpace(in.Tier),
+		Model:            strings.TrimSpace(in.Model),
+		Scope:            agentprompt.NormalizeContextScope(string(in.Scope)),
+		SkipAuditPersist: true,
+	})
 }
 
 func loadBootFeedSummary(projectRoot, agentID, personaRef string, limit int, warnings *[]string) BootFeedSummary {
@@ -419,7 +453,7 @@ func listOpenPlanBLIs(ctx context.Context, _ *pkgctx.SecurityContext, sp storage
 		return []BootOpenBLI{}
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := &pkgctx.StorageContext{}
 	qb := storage.DefaultQueryFactory.
 		NotArchived(objects.KindBacklogItem).
 		AndFilter(objects.FieldKeyPriorityPlanRef, planID)
@@ -655,8 +689,8 @@ func renderBootPrompt(
 ) string {
 	var sb strings.Builder
 	sb.WriteString("# One-Signal TPM Boot Directive\n")
-	sb.WriteString(fmt.Sprintf("template_id: %s (source: %s)\n", bootTmpl.TemplateID, bootTmpl.Source))
-	sb.WriteString(fmt.Sprintf("persona_ref: %s | host: %s | model_tier: %s | recommended_model: %s\n\n", personaRef, host, tier, model))
+	fmt.Fprintf(&sb, "template_id: %s (source: %s)\n", bootTmpl.TemplateID, bootTmpl.Source)
+	fmt.Fprintf(&sb, "persona_ref: %s | host: %s | model_tier: %s | recommended_model: %s\n\n", personaRef, host, tier, model)
 
 	if len(warnings) > 0 {
 		sb.WriteString("## Boot Warnings\n")
@@ -672,43 +706,43 @@ func renderBootPrompt(
 
 	sb.WriteString("## Live Kernel State (whats-next + feed pending)\n")
 	if live.ActivePlan != nil {
-		sb.WriteString(fmt.Sprintf("- active_plan: %s (%s) [%s]\n", live.ActivePlan.ID, live.ActivePlan.Title, live.ActivePlan.Status))
+		fmt.Fprintf(&sb, "- active_plan: %s (%s) [%s]\n", live.ActivePlan.ID, live.ActivePlan.Title, live.ActivePlan.Status)
 	} else {
 		sb.WriteString("- active_plan: none\n")
 	}
-	sb.WriteString(fmt.Sprintf("- runway_depth: %d\n", live.RunwayDepth))
+	fmt.Fprintf(&sb, "- runway_depth: %d\n", live.RunwayDepth)
 	if live.AgentInstruction != "" {
-		sb.WriteString(fmt.Sprintf("- agent_instruction: %s\n", live.AgentInstruction))
+		fmt.Fprintf(&sb, "- agent_instruction: %s\n", live.AgentInstruction)
 	}
 	if live.StrategicReplenishmentCue != "" {
-		sb.WriteString(fmt.Sprintf("- strategic_replenishment_cue: %s\n", live.StrategicReplenishmentCue))
+		fmt.Fprintf(&sb, "- strategic_replenishment_cue: %s\n", live.StrategicReplenishmentCue)
 	}
-	sb.WriteString(fmt.Sprintf("- open_blis: %d\n", len(live.OpenBLIs)))
+	fmt.Fprintf(&sb, "- open_blis: %d\n", len(live.OpenBLIs))
 	for _, bli := range live.OpenBLIs {
-		sb.WriteString(fmt.Sprintf("  - %s [%s]: %s\n", bli.ID, bli.Status, bli.Title))
+		fmt.Fprintf(&sb, "  - %s [%s]: %s\n", bli.ID, bli.Status, bli.Title)
 	}
-	sb.WriteString(fmt.Sprintf("- feed_pending: inbox_unacked=%d, outbox_awaiting_peer_ack=%d", live.FeedPending.InboxUnackedCount, live.FeedPending.OutboxAwaitingCount))
+	fmt.Fprintf(&sb, "- feed_pending: inbox_unacked=%d, outbox_awaiting_peer_ack=%d", live.FeedPending.InboxUnackedCount, live.FeedPending.OutboxAwaitingCount)
 	if live.FeedPending.SkipReason != "" {
-		sb.WriteString(fmt.Sprintf(" (skip_reason=%s)", live.FeedPending.SkipReason))
+		fmt.Fprintf(&sb, " (skip_reason=%s)", live.FeedPending.SkipReason)
 	}
 	sb.WriteString("\n\n")
 
 	sb.WriteString("## Model Routing Policy\n")
 	for _, key := range []string{"tpm_arch", "implementation", "search_triage"} {
 		if route, ok := manifest.ModelRoutingPolicy[key]; ok {
-			sb.WriteString(fmt.Sprintf("- %s: tier=%s, model=%s — %s\n", key, route.Tier, route.RecommendedModel, route.RoleScope))
+			fmt.Fprintf(&sb, "- %s: tier=%s, model=%s — %s\n", key, route.Tier, route.RecommendedModel, route.RoleScope)
 		}
 	}
 	sb.WriteString("\n")
 
 	sb.WriteString("## Subagent Fan-Out Manifest\n")
-	sb.WriteString(fmt.Sprintf("- worker_prompt_template_id: %s (source: %s)\n", manifest.WorkerPromptTemplateID, manifest.WorkerPromptSource))
-	sb.WriteString(fmt.Sprintf("- pre_subagent_hook: REQUIRED (`PreToolUse` `%s`; bypass prohibited)\n", manifest.PreSubagentHookCommand))
+	fmt.Fprintf(&sb, "- worker_prompt_template_id: %s (source: %s)\n", manifest.WorkerPromptTemplateID, manifest.WorkerPromptSource)
+	fmt.Fprintf(&sb, "- pre_subagent_hook: REQUIRED (`PreToolUse` `%s`; bypass prohibited)\n", manifest.PreSubagentHookCommand)
 	for _, w := range manifest.Workers {
 		if w.BLIID != "" {
-			sb.WriteString(fmt.Sprintf("- [%s] %s (%s, tier=%s, model=%s) -> `%s`\n", w.BLIID, w.Title, w.PersonaRef, w.ModelTier, w.RecommendedModel, w.PrepareContextCmd))
+			fmt.Fprintf(&sb, "- [%s] %s (%s, tier=%s, model=%s) -> `%s`\n", w.BLIID, w.Title, w.PersonaRef, w.ModelTier, w.RecommendedModel, w.PrepareContextCmd)
 		} else {
-			sb.WriteString(fmt.Sprintf("- [%s] %s (%s, tier=%s, model=%s) -> `%s`\n", w.Role, w.Title, w.PersonaRef, w.ModelTier, w.RecommendedModel, w.PrepareContextCmd))
+			fmt.Fprintf(&sb, "- [%s] %s (%s, tier=%s, model=%s) -> `%s`\n", w.Role, w.Title, w.PersonaRef, w.ModelTier, w.RecommendedModel, w.PrepareContextCmd)
 		}
 	}
 	sb.WriteString("\n")

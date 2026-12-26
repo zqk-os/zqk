@@ -5,6 +5,8 @@ package mcp
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 func setCommandProcessGroup(cmd *exec.Cmd) {
@@ -12,5 +14,5 @@ func setCommandProcessGroup(cmd *exec.Cmd) {
 }
 
 func killProcessGroupNeg(pid int) {
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	logging.LogSwallowedError(syscall.Kill(-pid, syscall.SIGKILL))
 }

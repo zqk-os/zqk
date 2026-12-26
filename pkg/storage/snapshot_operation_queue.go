@@ -112,13 +112,13 @@ func (q *SnapshotOperationQueue) Enqueue(op *SnapshotOperation) error {
 // HasPendingWrite checks if an object has pending write operations
 func (q *SnapshotOperationQueue) HasPendingWrite(objectID string) bool {
 	var hasPending bool
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&q.mu, locknames.LockNameSnapshotQueueHasPendingWrite, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			hasPending = q.pendingWrites[objectID]
 			return nil
 		},
-	)
+	))
 	return hasPending
 }
 
@@ -255,23 +255,23 @@ func (q *SnapshotOperationQueue) clearLocked() {
 // Size returns the current queue size
 func (q *SnapshotOperationQueue) Size() int {
 	var size int
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&q.mu, locknames.LockNameSnapshotQueueSize, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			size = len(q.operations)
 			return nil
 		},
-	)
+	))
 	return size
 }
 
 // Clear clears all queued operations
 func (q *SnapshotOperationQueue) Clear() {
-	_ = concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		&q.mu, locknames.LockNameSnapshotQueueClear, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			q.clearLocked()
 			return nil
 		},
-	)
+	))
 }

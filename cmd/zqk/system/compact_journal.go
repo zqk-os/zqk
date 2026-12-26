@@ -51,12 +51,12 @@ func runCompactJournal(cmd *cobra.Command, windowHours int, outputDir string) er
 		return errfmt.Errorf("project root not found")
 	}
 
-	factory, err := storage.NewStorageFactory(cmd.Context(), projectRoot)
+	storageProvider, err := createSystemStorageProvider(cmd.Context(), projectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create storage factory").Wrap(err)
+		return err
 	}
 
-	compactor := storage.NewChangeJournalCompactionService(factory.GetStorage())
+	compactor := storage.NewChangeJournalCompactionService(storageProvider)
 	now := time.Now()
 	windowStart := now.Add(-1 * time.Duration(windowHours) * time.Hour)
 
@@ -76,7 +76,7 @@ func runCompactJournal(cmd *cobra.Command, windowHours int, outputDir string) er
 			Path(res.ArtifactPath).
 			Log()
 
-		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Compaction complete: %d entries compacted into %s\n", res.EntryCount, res.ArtifactPath)))
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Compaction complete: %d entries compacted into %s\n", res.EntryCount, res.ArtifactPath)))
 	}
 
 	return nil

@@ -3,10 +3,9 @@ package broker
 import (
 	"fmt"
 	"path"
-	"strconv"
 	"strings"
 
-	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -108,111 +107,27 @@ func MaxOutputFromConstraints(constraints map[string]any, defaultMax int) int {
 }
 
 func stringArg(args map[string]any, key string) string {
-	if args == nil {
-		return emptyValue
-	}
-	v, ok := args[key]
-	if !ok || v == nil {
-		return emptyValue
-	}
-	switch t := v.(type) {
-	case string:
-		return strings.TrimSpace(t)
-	default:
-		return strings.TrimSpace(fmt.Sprint(t))
-	}
+	return strutil.StringFromMap(args, key)
 }
 
 func boolArg(args map[string]any, key string) bool {
-	if args == nil {
-		return false
-	}
-	v, ok := args[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return strutil.BoolFromMap(args, key)
 }
 
 func boolConstraint(constraints map[string]any, key string) bool {
-	v, ok := constraints[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return strutil.BoolFromMap(constraints, key)
 }
 
 func stringSliceConstraint(constraints map[string]any, key string) []string {
-	v, ok := constraints[key]
-	if !ok || v == nil {
-		return nil
-	}
-	switch t := v.(type) {
-	case []string:
-		out := make([]string, 0, len(t))
-		for _, s := range t {
-			if trimmed := strings.TrimSpace(s); trimmed != emptyValue {
-				out = append(out, trimmed)
-			}
-		}
-		return out
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, elem := range t {
-			s := strings.TrimSpace(fmt.Sprint(elem))
-			if s != emptyValue && s != "<nil>" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
+	return strutil.StringSliceFromMap(constraints, key)
 }
 
 func bindMountArgs(args map[string]any) []string {
 	var mounts []string
-	if single := stringArg(args, argBindMount); single != emptyValue {
+	if single := strutil.StringFromMap(args, argBindMount); single != emptyValue {
 		mounts = append(mounts, single)
 	}
-	if args == nil {
-		return mounts
-	}
-	raw, ok := args[argBindMounts]
-	if !ok || raw == nil {
-		return mounts
-	}
-	switch t := raw.(type) {
-	case []string:
-		for _, s := range t {
-			if trimmed := strings.TrimSpace(s); trimmed != emptyValue {
-				mounts = append(mounts, trimmed)
-			}
-		}
-	case []any:
-		for _, elem := range t {
-			s := strings.TrimSpace(fmt.Sprint(elem))
-			if s != emptyValue && s != "<nil>" {
-				mounts = append(mounts, s)
-			}
-		}
-	}
+	mounts = append(mounts, strutil.StringSliceFromMap(args, argBindMounts)...)
 	return mounts
 }
 
@@ -235,13 +150,7 @@ func registryHost(image string) string {
 }
 
 func stringInFold(list []string, want string) bool {
-	want = strings.ToLower(strings.TrimSpace(want))
-	for _, item := range list {
-		if strings.ToLower(strings.TrimSpace(item)) == want {
-			return true
-		}
-	}
-	return false
+	return strutil.ContainsFold(list, want)
 }
 
 func pathUnderRoots(mount string, roots []string) bool {
@@ -259,22 +168,5 @@ func pathUnderRoots(mount string, roots []string) bool {
 }
 
 func asPositiveInt(v any) (int, error) {
-	switch t := v.(type) {
-	case int:
-		return t, nil
-	case int64:
-		return int(t), nil
-	case float64:
-		return int(t), nil
-	case float32:
-		return int(t), nil
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(t))
-		if err != nil {
-			return 0, errfmt.Newf("parse int").Wrap(err)
-		}
-		return n, nil
-	default:
-		return 0, errfmt.Errorf("unsupported numeric type %T", v)
-	}
+	return strutil.IntFromAny(v)
 }

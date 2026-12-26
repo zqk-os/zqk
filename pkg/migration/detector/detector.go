@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -35,8 +36,10 @@ type BinaryDetector struct {
 
 // NewBinaryDetector creates a new binary detector
 func NewBinaryDetector() *BinaryDetector {
-	//nolint:errcheck // Executable path - error acceptable
-	execPath, _ := fileutil.Executable()
+	execPath, err := fileutil.Executable()
+	if err != nil {
+		logging.LogSwallowedError(err)
+	}
 	baseName := brand.ExecutableName()
 	if baseName == "" {
 		baseName = "zqk"
@@ -143,6 +146,7 @@ func (d *BinaryDetector) GetPath() (string, error) {
 func (d *BinaryDetector) GetCapabilities() (*Capabilities, error) {
 	path, err := d.GetPath()
 	if err != nil {
+		logging.LogSwallowedError(err)
 		return &Capabilities{
 			Available: false,
 		}, nil
@@ -432,7 +436,11 @@ func GetBinaryHash(binaryPath string) (string, error) {
 	if err != nil {
 		return "", errfmt.Newf("failed to open binary").Wrap(err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	hasher := sha256.New()
 	if _, err := io.Copy(hasher, file); err != nil {

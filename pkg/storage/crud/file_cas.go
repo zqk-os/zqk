@@ -3,10 +3,14 @@ package crud
 import (
 	"path/filepath"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+var (
+	casStorageProvider          = filecas.NewContentAddressableStorage
+	casStorageWithIndexProvider = filecas.NewContentAddressableStorageWithIndex
 )
 
 type ContentAddressableStorage = filecas.ContentAddressableStorage
@@ -47,10 +51,7 @@ func RemoveOrphanCASFilesForObjectIDs(want map[string]struct{}, kindDir string) 
 			if _, ok := want[id]; !ok {
 				continue
 			}
-			var _err_83295028 = fileutil.Remove(path)
-			if _err_83295028 != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("swallowed error", _err_83295028).Log()
-			}
+			logging.LogSwallowedError(fileutil.Remove(path))
 		}
 	}
 	removeMatchesInDir(kindDir)
@@ -68,16 +69,18 @@ func RemoveOrphanCASFilesForObjectIDs(want map[string]struct{}, kindDir string) 
 
 func NewContentAddressableStorage(kindDir, kind string, writeQueue ...IndexWriteQueue) *ContentAddressableStorage {
 	var q []filecas.IndexWriteQueue
-	for _, wq := range writeQueue {
-		q = append(q, wq)
-	}
-	return filecas.NewContentAddressableStorage(kindDir, kind, q...)
+	q = append(q, writeQueue...)
+	return casStorageProvider(kindDir, kind, q...)
 }
 
 func NewContentAddressableStorageWithIndex(idx *IDIndex) *ContentAddressableStorage {
-	return filecas.NewContentAddressableStorageWithIndex(idx)
+	return casStorageWithIndexProvider(idx)
 }
 
 func SetSkipIndexUpdateWait(skip bool) {
 	filecas.SetSkipIndexUpdateWait(skip)
+}
+
+func AcquireSkipIndexUpdateWait() func() {
+	return filecas.AcquireSkipIndexUpdateWait()
 }

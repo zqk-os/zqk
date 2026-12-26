@@ -255,8 +255,11 @@ func TestObjectWriteBehindWorker_NoNilPointerDereference(t *testing.T) {
 			t.Fatalf("Create %s: %v", id, err)
 		}
 
-		// Wait a bit, then update (triggers Read in applyUpdateFromBuffer)
-		time.Sleep(50 * time.Millisecond)
+		// Wait deterministically for create to become readable before applying update.
+		_ = concurrency.PollTimeout(2*time.Second, 5*time.Millisecond, func() bool {
+			_, rerr := st.Read(ctx, secCtx, id)
+			return rerr == nil
+		})
 		updateCtx := pkgctx.WithCacheUpdate(ctx, id, "backlog_item", "")
 		updates := map[string]any{objects.FieldKeyTitle: "Updated"}
 		if err := st.Update(updateCtx, secCtx, id, updates); err != nil {
@@ -351,22 +354,18 @@ func TestObjectWriteBehindWorker_PostStartupCompaction(t *testing.T) {
 		_ = st.Shutdown(shutdownCtx)
 	}()
 
-	// Give the replay goroutine time to complete and compact.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	// Wait deterministically for the replay goroutine to complete and compact.
+	_ = concurrency.PollTimeout(3*time.Second, 20*time.Millisecond, func() bool {
 		info, err = fileutil.Stat(walPath)
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				// Compacted WAL may be recreated empty by next append; treat as 0 size.
-				break
+				return true
 			}
 			t.Fatalf("stat WAL: %v", err)
 		}
-		if info.Size() == 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return info.Size() == 0
+	})
 
 	// The WAL must be empty (or not exist) after post-startup compaction.
 	info2, err2 := fileutil.Stat(walPath)

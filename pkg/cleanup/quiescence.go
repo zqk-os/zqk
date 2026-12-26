@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -42,6 +43,10 @@ var agentProcRegexp = regexp.MustCompile(agentProcPattern)
 // openAgentFDsFn overrides HasOpenAgentFDs for deterministic fail-closed tests.
 // Production uses the platform agent FD scan. Pass nil via SetOpenAgentFDsProbe to restore.
 var openAgentFDsFn func(ctx context.Context, targetRoot string) (bool, error)
+
+// afterQuiescenceSnapshot1Fn is a test-only hook invoked right after Gate 3's initial tree snapshot
+// and before the byte-delta stability wait.
+var afterQuiescenceSnapshot1Fn func()
 
 // SetOpenAgentFDsProbe overrides the Gate 2/3 agent FD scan used by HasOpenAgentFDs.
 // Pass nil to restore the platform implementation.
@@ -125,6 +130,7 @@ func snapshotTree(root string) (treeSnapshot, error) {
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			logging.LogSwallowedError(infoErr)
 			return nil
 		}
 		if info.ModTime().After(snap.latestMod) {
@@ -168,6 +174,9 @@ func WaitPathQuiescent(ctx context.Context, root string, quietWindow time.Durati
 	if time.Since(s1.latestMod) < quietWindow {
 		return false, nil
 	}
+	if afterQuiescenceSnapshot1Fn != nil {
+		afterQuiescenceSnapshot1Fn()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -194,11 +203,9 @@ func WaitPathQuiescent(ctx context.Context, root string, quietWindow time.Durati
 // PRAGMA busy_timeout=0 and BEGIN IMMEDIATE. Callers must supply a DB opened
 // with a SQLite driver; a busy result is wrapped as ErrSQLiteBusy.
 func ProbeSQLiteUnlocked(ctx context.Context, db *sql.DB) (probeErr error) {
-	if db == nil {
-		return errfmt.Errorf("%s", errNilSQLiteDB)
-	}
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, probeErr = prepareSQLiteContext(ctx, db)
+	if probeErr != nil {
+		return probeErr
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {

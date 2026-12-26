@@ -47,7 +47,9 @@ func writeDraft(cmd *cobra.Command, outFlag, defaultBaseName string, content []b
 	if root != emptyValue && draftScope != emptyValue && draftKind != emptyValue {
 		absOut, err := filepath.Abs(out)
 		if err == nil {
-			_ = cli.WriteLastDraftPointer(root, draftScope, draftKind, absOut)
+			if ptrErr := cli.WriteLastDraftPointer(root, draftScope, draftKind, absOut); ptrErr != nil {
+				logging.LogSwallowedError(ptrErr)
+			}
 		}
 	}
 	log := logging.GetLoggerFromProfile(string(pkgctx.ProfileHuman))

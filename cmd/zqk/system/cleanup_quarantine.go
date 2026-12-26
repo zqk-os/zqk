@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -13,7 +14,6 @@ import (
 )
 
 // NewCleanupQuarantineCmd creates a command to remove old files from the quarantine folder.
-// Follows cleanup-duplicates pattern: dry-run, verbose, explicit defaults.
 func NewCleanupQuarantineCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Remove old files from the quarantine folder",

@@ -43,7 +43,11 @@ func NewAuditEventLifecycleBuilder() *AuditEventLifecycleBuilder {
 
 // addAuditEventLifecycleData adds the audit_event lifecycle statuses and transitions
 func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
+	b.addAuditEventLifecycleDataPart1()
+	b.addAuditEventLifecycleDataPart2()
+}
 
+func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -91,7 +95,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		System:      true,
 		Description: "audit event status 'error' (Error): paused or system-held for repair; resolve before advancing. Flags: system-assigned.",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -99,7 +102,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "pending",
@@ -107,7 +109,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      true,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "pending",
 		To:          "completed",
@@ -115,7 +116,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "pending",
 		To:          "failed",
@@ -123,7 +123,9 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      false,
 		Auto:        false,
 	})
+}
 
+func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "completed",
 		To:          "reverted",
@@ -131,7 +133,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
@@ -139,7 +140,6 @@ func (b *AuditEventLifecycleBuilder) addAuditEventLifecycleData() {
 		Manual:      false,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "error",

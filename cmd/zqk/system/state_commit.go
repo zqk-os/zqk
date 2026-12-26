@@ -67,21 +67,24 @@ func runStateCommit(cmd *cobra.Command, args []string) error {
 		ctx, secCtx, projectRoot := processorContexts(proc)
 		logger := proc.Logger()
 
-		outputPath, _ := cmd.Flags().GetString("snapshot-file")
+		var flags clipkg.FlagBag
+		outputPath := flags.String(cmd, "snapshot-file")
+		allowShrink := flags.Bool(cmd, "allow-shrink")
+		skipArchive := flags.Bool(cmd, "skip-archive")
+		backupDirFlag := flags.String(cmd, "backup-dir")
+		backupKeepFlag := flags.Int(cmd, "backup-keep")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		if !filepath.IsAbs(outputPath) {
 			outputPath = filepath.Join(projectRoot, outputPath)
 		}
-		allowShrink, _ := cmd.Flags().GetBool("allow-shrink")
-		skipArchive, _ := cmd.Flags().GetBool("skip-archive")
-		backupDirFlag, _ := cmd.Flags().GetString("backup-dir")
-		backupKeepFlag, _ := cmd.Flags().GetInt("backup-keep")
 		backupDir, backupKeep := resolveStateCommitBackup(projectRoot, backupDirFlag, backupKeepFlag)
 
-		sf, err := storage.NewStorageFactory(ctx, projectRoot)
+		storageProvider, err := createSystemStorageProvider(ctx, projectRoot)
 		if err != nil {
 			return errfmt.Newf("failed to initialize storage").Wrap(err)
 		}
-		storageProvider := sf.GetStorage()
 		if storageProvider == nil {
 			return errfmt.Errorf("failed to get storage provider: storage is nil")
 		}

@@ -233,7 +233,7 @@ func TestWhatsNextExtended_ResolvePriorityPlan(t *testing.T) {
 	mock.add(p1)
 	mock.add(p2)
 
-	planID, planSumm, activePlans := resolvePriorityPlanForWhatsNext(ctx, mock, "", nil)
+	planID, _, activePlans := resolvePriorityPlanForWhatsNext(ctx, mock, "", nil)
 	if planID != "PRI-ACTIVE" {
 		t.Fatalf("expected PRI-ACTIVE selected as best eligible, got %s", planID)
 	}

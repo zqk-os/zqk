@@ -43,7 +43,11 @@ func NewBaseObjectLifecycleBuilder() *BaseObjectLifecycleBuilder {
 
 // addBaseObjectLifecycleData adds the base_object lifecycle statuses and transitions
 func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
+	b.addBaseObjectLifecycleDataPart1()
+	b.addBaseObjectLifecycleDataPart2()
+}
 
+func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleDataPart1() {
 	b.AddStatus(objects.Status{
 		Value:       "conceptual",
 		Display:     "Conceptual",
@@ -93,7 +97,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		System:      true,
 		Description: "Object encountered an error during processing",
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "conceptual",
 		To:          "originated",
@@ -101,7 +104,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "originated",
 		To:          "proposed",
@@ -109,7 +111,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "proposed",
 		To:          "approved",
@@ -117,7 +118,9 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
+}
 
+func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleDataPart2() {
 	b.AddTransition(objects.Transition{
 		From:        "approved",
 		To:          "in_progress",
@@ -125,7 +128,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "in_progress",
 		To:          "implemented",
@@ -133,7 +135,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
@@ -141,7 +142,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      true,
 		Auto:        false,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "error",
@@ -149,7 +149,6 @@ func (b *BaseObjectLifecycleBuilder) addBaseObjectLifecycleData() {
 		Manual:      false,
 		Auto:        true,
 	})
-
 	b.AddTransition(objects.Transition{
 		From:        "error",
 		To:          "approved",

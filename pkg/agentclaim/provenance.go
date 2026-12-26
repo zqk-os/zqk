@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -58,7 +59,9 @@ func stampProvenanceOn(ctx context.Context, sp storage.ObjectStorageProvider, se
 		updates[objects.FieldKeyBaseSha] = sha
 	}
 	if len(updates) > 0 {
-		_ = sp.Update(ctx, sec, id, updates)
+		if err := sp.Update(ctx, sec, id, updates); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	}
 	if kind, _ := obj[objects.FieldKeyKind].(string); kind == objects.KindBacklogItem {
 		if pri := strings.TrimSpace(objects.StringField(obj, objects.FieldKeyPriorityPlanRef)); pri != "" {

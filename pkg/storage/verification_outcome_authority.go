@@ -34,14 +34,18 @@ func checkCriteriaVerificationOutcomeAuthority(kind string, secCtx *pkgctx.Secur
 	return checkCriteriaVerificationOutcomeAuthorityWithTestMode(kind, secCtx, newStatus, testing.Testing())
 }
 
+func hasSystemVerificationAuthority(secCtx *pkgctx.SecurityContext, inTesting bool) bool {
+	if secCtx != nil && (secCtx.AccountID == pkgctx.SystemAccountID || secCtx.AccountID == pkgctx.TestHarnessAccountID) {
+		return true
+	}
+	return allowVerificationOutcomeTestBypass(inTesting)
+}
+
 func checkCriteriaVerificationOutcomeAuthorityWithTestMode(kind string, secCtx *pkgctx.SecurityContext, newStatus string, inTesting bool) error {
 	if kind != objects.KindCriteria || !isCriteriaVerificationOutcomeStatus(newStatus) {
 		return nil
 	}
-	if secCtx != nil && (secCtx.AccountID == pkgctx.SystemAccountID || secCtx.AccountID == pkgctx.TestHarnessAccountID) {
-		return nil
-	}
-	if allowVerificationOutcomeTestBypass(inTesting) {
+	if hasSystemVerificationAuthority(secCtx, inTesting) {
 		return nil
 	}
 
@@ -65,10 +69,7 @@ func checkConvergenceSessionErrorStatusAuthorityWithTestMode(kind string, secCtx
 	if ls != objects.ObjectStatusError {
 		return nil
 	}
-	if secCtx != nil && (secCtx.AccountID == pkgctx.SystemAccountID || secCtx.AccountID == pkgctx.TestHarnessAccountID) {
-		return nil
-	}
-	if allowVerificationOutcomeTestBypass(inTesting) {
+	if hasSystemVerificationAuthority(secCtx, inTesting) {
 		return nil
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"math"
 	"time"
 
@@ -51,76 +52,95 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 		return errors.New("reputation deltas must be finite numbers")
 	}
 
-	// REQ-502: Mandatory Delta Verification (Crystalline Fortress)
-	// We verify that the reputation update was signed by a trusted authority (or self).
-	if signature != "" {
-		if crypto.GlobalVerifier == nil {
-			return errors.New("global verifier is not configured")
-		}
-		data := []byte(fmt.Sprintf("%s|%v|%v|%v", entityID, integrityDelta, utilityDelta, fitnessDelta))
-		valid, err := crypto.GlobalVerifier.Verify(data, signature, publicKey)
-		if err != nil || !valid {
-			msg := fmt.Sprintf("ABORT: Dropping unsigned/forged reputation update for %s", entityID)
-			logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] system: %s\n", msg)).Log()
-			return fmt.Errorf("invalid reputation update signature")
-		}
+	if err := verifyUpdateSignature(entityID, integrityDelta, utilityDelta, fitnessDelta, signature, publicKey); err != nil {
+		return err
 	}
 
 	id := fmt.Sprintf("REP-%s", entityID)
-	scoreObj, err := m.store.Read(ctx, nil, id)
-	var newScore map[string]any
-	now := zqktime.NowRFC3339UTC()
-
-	if err != nil {
-		if errors.Is(err, storage.ErrObjectNotFound) {
-			// Create new reputation object
-			newScore = map[string]any{
-				objects.FieldKeyKind:              objects.KindReputationScore,
-				objects.FieldKeyID:                id,
-				"entity_id":                       entityID,
-				"integrity_delta":                 integrityDelta,
-				"utility_delta":                   utilityDelta,
-				"fitness_delta":                   fitnessDelta,
-				"reputation_score":                m.calculateScore(integrityDelta, utilityDelta, fitnessDelta),
-				objects.FieldKeyLastCalculationAt: now,
-			}
-			err = m.store.Create(ctx, nil, newScore)
-		} else {
-			return fmt.Errorf("failed to read reputation: %w", err)
-		}
-	} else {
-		// Calculate elapsed time for decay
-		decay := 1.0
-		if lastCalcStr, ok := scoreObj[objects.FieldKeyLastCalculationAt].(string); ok && lastCalcStr != "" {
-			if lastCalc, parseErr := time.Parse(time.RFC3339, lastCalcStr); parseErr == nil {
-				elapsedDays := time.Since(lastCalc).Hours() / 24.0
-				if elapsedDays > 0 {
-					decay = math.Exp(-ReputationDecayFactor * elapsedDays)
-				}
-			}
-		}
-
-		integrity := (toFloat64(scoreObj["integrity_delta"]) * decay) + integrityDelta
-		utility := (toFloat64(scoreObj["utility_delta"]) * decay) + utilityDelta
-		fitness := (toFloat64(scoreObj["fitness_delta"]) * decay) + fitnessDelta
-
-		updates := map[string]any{
-			"integrity_delta":                 integrity,
-			"utility_delta":                   utility,
-			"fitness_delta":                   fitness,
-			"reputation_score":                m.calculateScore(integrity, utility, fitness),
-			objects.FieldKeyLastCalculationAt: now,
-		}
-
-		err = m.store.Update(ctx, nil, id, updates)
-		newScore, _ = m.store.Read(ctx, nil, id)
-	}
-
+	newScore, err := m.upsertReputationScore(ctx, id, entityID, integrityDelta, utilityDelta, fitnessDelta)
 	if err != nil {
 		return err
 	}
 
-	// Broadcast HIVE PULSE
+	return m.publishReputationPulse(ctx, id, entityID, newScore, integrityDelta, utilityDelta, fitnessDelta)
+}
+
+func verifyUpdateSignature(entityID string, integrityDelta, utilityDelta, fitnessDelta float64, signature, publicKey string) error {
+	if signature == "" {
+		return nil
+	}
+	// REQ-502: Mandatory Delta Verification (Crystalline Fortress)
+	// We verify that the reputation update was signed by a trusted authority (or self).
+	if crypto.GlobalVerifier == nil {
+		return errors.New("global verifier is not configured")
+	}
+	data := []byte(fmt.Sprintf("%s|%v|%v|%v", entityID, integrityDelta, utilityDelta, fitnessDelta))
+	valid, err := crypto.GlobalVerifier.Verify(data, signature, publicKey)
+	if err != nil || !valid {
+		msg := fmt.Sprintf("ABORT: Dropping unsigned/forged reputation update for %s", entityID)
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] system: %s\n", msg)).Log()
+		return fmt.Errorf("invalid reputation update signature")
+	}
+	return nil
+}
+
+func (m *ReputationManager) upsertReputationScore(ctx context.Context, id, entityID string, integrityDelta, utilityDelta, fitnessDelta float64) (map[string]any, error) {
+	scoreObj, err := m.store.Read(ctx, nil, id)
+	now := zqktime.NowRFC3339UTC()
+
+	if err != nil {
+		if !errors.Is(err, storage.ErrObjectNotFound) {
+			return nil, fmt.Errorf("failed to read reputation: %w", err)
+		}
+		newScore := map[string]any{
+			objects.FieldKeyKind:              objects.KindReputationScore,
+			objects.FieldKeyID:                id,
+			"entity_id":                       entityID,
+			"integrity_delta":                 integrityDelta,
+			"utility_delta":                   utilityDelta,
+			"fitness_delta":                   fitnessDelta,
+			"reputation_score":                m.calculateScore(integrityDelta, utilityDelta, fitnessDelta),
+			objects.FieldKeyLastCalculationAt: now,
+		}
+		if createErr := m.store.Create(ctx, nil, newScore); createErr != nil {
+			return nil, createErr
+		}
+		return newScore, nil
+	}
+
+	decay := 1.0
+	if lastCalcStr := objects.GetString(scoreObj, objects.FieldKeyLastCalculationAt); lastCalcStr != "" {
+		if lastCalc, parseErr := time.Parse(time.RFC3339, lastCalcStr); parseErr == nil {
+			elapsedDays := time.Since(lastCalc).Hours() / 24.0
+			if elapsedDays > 0 {
+				decay = math.Exp(-ReputationDecayFactor * elapsedDays)
+			}
+		}
+	}
+
+	integrity := (toFloat64(scoreObj["integrity_delta"]) * decay) + integrityDelta
+	utility := (toFloat64(scoreObj["utility_delta"]) * decay) + utilityDelta
+	fitness := (toFloat64(scoreObj["fitness_delta"]) * decay) + fitnessDelta
+
+	updates := map[string]any{
+		"integrity_delta":                 integrity,
+		"utility_delta":                   utility,
+		"fitness_delta":                   fitness,
+		"reputation_score":                m.calculateScore(integrity, utility, fitness),
+		objects.FieldKeyLastCalculationAt: now,
+	}
+
+	if updateErr := m.store.Update(ctx, nil, id, updates); updateErr != nil {
+		return nil, updateErr
+	}
+	reloaded, readErr := m.store.Read(ctx, nil, id)
+	if readErr != nil {
+		return nil, fmt.Errorf("failed to reload updated reputation %s: %w", id, readErr)
+	}
+	return reloaded, nil
+}
+
+func (m *ReputationManager) publishReputationPulse(ctx context.Context, id, entityID string, newScore map[string]any, integrityDelta, utilityDelta, fitnessDelta float64) error {
 	sigStatus := "unsigned"
 	if m.signer != nil {
 		sig, sigErr := m.signer.Sign([]byte(fmt.Sprintf("%s:%v", entityID, newScore["reputation_score"])))
@@ -130,17 +150,18 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 		}
 	}
 
-	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [reputation] [%s] system: [Crystalline Fortress] Updated reputation for %s to %v (Δi:%v, Δu:%v, Δf:%v)\n", sigStatus, entityID, newScore["reputation_score"], integrityDelta, utilityDelta, fitnessDelta)).Log()
+	logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).Info(fmt.Sprintf("⚡ [HIVE PULSE] [reputation] [%s] system: [Crystalline Fortress] Updated reputation for %s to %v (Δi:%v, Δu:%v, Δf:%v)\n", sigStatus, entityID, newScore["reputation_score"], integrityDelta, utilityDelta, fitnessDelta)).Log()
 
 	if m.spine != nil {
-		_ = m.spine.Publish(ctx, infrastructure.Event{
+		if pubErr := m.spine.Publish(ctx, infrastructure.Event{
 			ObjectID: id,
 			Kind:     "reputation_update",
 			Op:       "updated",
 			Payload:  newScore,
-		})
+		}); pubErr != nil {
+			return fmt.Errorf("failed to publish reputation update for %s: %w", entityID, pubErr)
+		}
 	}
-
 	return nil
 }
 

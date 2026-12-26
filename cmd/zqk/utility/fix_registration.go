@@ -82,9 +82,9 @@ func runFixRegistration(cmd *cobra.Command, args []string, kind string, all bool
 	}
 
 	// Get ID validator
-	idValidator := validation.GetIDValidator()
-	if err := idValidator.LoadPatterns(); err != nil {
-		return errfmt.Newf("failed to load ID patterns").Wrap(err)
+	idValidator, err := loadUtilityIDValidator()
+	if err != nil {
+		return err
 	}
 
 	issues := scanRegistrationIssues(cmd, projectRoot, kind, all, quiet, args, idValidator, logger)

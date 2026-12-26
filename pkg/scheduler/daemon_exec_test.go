@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -25,7 +25,7 @@ func TestDaemonizationWithExec(t *testing.T) {
 	}
 
 	// Create a temporary directory for test artifacts
-	testDir, err := ioutil.TempDir("", "zqk-daemon-test-")
+	testDir, err := os.MkdirTemp("", "zqk-daemon-test-")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
@@ -72,7 +72,7 @@ func main() {
 }
 `
 	childSrcPath := filepath.Join(testDir, "child_daemon.go")
-	if err := ioutil.WriteFile(childSrcPath, []byte(childSource), 0o600); err != nil {
+	if err := fileutil.WriteFile(childSrcPath, []byte(childSource), 0o600); err != nil {
 		t.Fatalf("Failed to write child source: %v", err)
 	}
 
@@ -122,19 +122,13 @@ Output:
 	// In a real CLI, the parent would simply exit here.
 	t.Logf("Parent: Daemonized child started with PID %d", cmd.Process.Pid)
 
-	// Give the child a moment to write its PID/PGID file
+	// Poll deterministically for child to write its PID/PGID file
 	var pidPGIDContent []byte
-	var readErr error
-	for i := 0; i < 20; i++ {
-		time.Sleep(200 * time.Millisecond)
-		pidPGIDContent, readErr = ioutil.ReadFile(pidFile) //nolint:gosec
-		if readErr == nil {
-			break
-		}
-	}
-	if readErr != nil {
-		t.Fatalf("Failed to read PID/PGID file after retries: %v", readErr)
-	}
+	require.Eventually(t, func() bool {
+		var readErr error
+		pidPGIDContent, readErr = fileutil.ReadFile(pidFile) //nolint:gosec
+		return readErr == nil && len(pidPGIDContent) > 0
+	}, 4*time.Second, 20*time.Millisecond, "Failed to read PID/PGID file after retries")
 
 	parts := bytes.SplitN(pidPGIDContent, []byte(":"), 2)
 	if len(parts) != 2 {
@@ -170,7 +164,7 @@ Output:
 	}
 
 	// Verify log file content (optional, but good for confidence)
-	logContent, err := ioutil.ReadFile(logFile) //nolint:gosec
+	logContent, err := fileutil.ReadFile(logFile) //nolint:gosec
 	if err != nil {
 		t.Errorf("Failed to read child log file: %v", err)
 	}

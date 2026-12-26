@@ -17,20 +17,44 @@ func writeFileHelper(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	_, writeErr := f.Write(data)
-	return writeErr
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
-func TestRuntimeBrandDiscovery_ExecutableInspection(t *testing.T) {
+type executableDiscoveryCase struct {
+	name     string
+	args     []string
+	expected string
+}
+
+func assertDefaultExecutableCases(t *testing.T, cases []executableDiscoveryCase) {
+	t.Helper()
 	origArgs := os.Args
 	t.Cleanup(func() { os.Args = origArgs })
 
-	testCases := []struct {
-		name     string
-		args     []string
-		expected string
-	}{
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Args = tc.args
+			got := defaultExecutableName()
+			if got != tc.expected {
+				t.Fatalf("defaultExecutableName() for %v = %q, want %q", tc.args, got, tc.expected)
+			}
+		})
+	}
+}
+
+func restoreExecutableName(t *testing.T) {
+	t.Helper()
+	origExe := ExecutableName()
+	t.Cleanup(func() { SetExecutableName(origExe) })
+}
+
+func TestRuntimeBrandDiscovery_ExecutableInspection(t *testing.T) {
+	testCases := []executableDiscoveryCase{
 		{
 			name:     "empty os.Args slice",
 			args:     []string{},
@@ -83,26 +107,11 @@ func TestRuntimeBrandDiscovery_ExecutableInspection(t *testing.T) {
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			os.Args = tc.args
-			got := defaultExecutableName()
-			if got != tc.expected {
-				t.Fatalf("defaultExecutableName() for %v = %q, want %q", tc.args, got, tc.expected)
-			}
-		})
-	}
+	assertDefaultExecutableCases(t, testCases)
 }
 
 func TestRuntimeBrandDiscovery_GoHarnessAndDynamicOverrides(t *testing.T) {
-	origArgs := os.Args
-	t.Cleanup(func() { os.Args = origArgs })
-
-	testCases := []struct {
-		name     string
-		args     []string
-		expected string
-	}{
+	testCases := []executableDiscoveryCase{
 		{
 			name:     "go run binary name main",
 			args:     []string{"/tmp/go-runner/main"},
@@ -150,20 +159,11 @@ func TestRuntimeBrandDiscovery_GoHarnessAndDynamicOverrides(t *testing.T) {
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			os.Args = tc.args
-			got := defaultExecutableName()
-			if got != tc.expected {
-				t.Fatalf("defaultExecutableName() for %v = %q, want %q", tc.args, got, tc.expected)
-			}
-		})
-	}
+	assertDefaultExecutableCases(t, testCases)
 }
 
 func TestExecutableName_FallbackAndSetterNormalization(t *testing.T) {
-	origExe := ExecutableName()
-	t.Cleanup(func() { SetExecutableName(origExe) })
+	restoreExecutableName(t)
 
 	// Empty string should be ignored by SetExecutableName
 	SetExecutableName("acme")
@@ -207,8 +207,7 @@ func TestExecutableName_FallbackAndSetterNormalization(t *testing.T) {
 }
 
 func TestStableExecutableAndPrefixNaming_Variations(t *testing.T) {
-	origExe := ExecutableName()
-	t.Cleanup(func() { SetExecutableName(origExe) })
+	restoreExecutableName(t)
 
 	// When executable is zcom
 	SetExecutableName("zcom")
@@ -248,8 +247,7 @@ func TestStableExecutableAndPrefixNaming_Variations(t *testing.T) {
 }
 
 func TestDaemonExecutableNames_DefaultAndCustomBrand(t *testing.T) {
-	origExe := ExecutableName()
-	t.Cleanup(func() { SetExecutableName(origExe) })
+	restoreExecutableName(t)
 
 	// Test default brand
 	SetExecutableName("zqk")
@@ -301,8 +299,7 @@ func TestDaemonExecutableNames_DefaultAndCustomBrand(t *testing.T) {
 }
 
 func TestRoleDifferentiatorNames_ComprehensiveRoles(t *testing.T) {
-	origExe := ExecutableName()
-	t.Cleanup(func() { SetExecutableName(origExe) })
+	restoreExecutableName(t)
 
 	// Test empty / whitespace role
 	if got := RoleDifferentiatorNames(""); got != nil {
@@ -359,8 +356,7 @@ func TestRoleDifferentiatorNames_ComprehensiveRoles(t *testing.T) {
 }
 
 func TestIsProductExecutable_ExtensiveMatrix(t *testing.T) {
-	origExe := ExecutableName()
-	t.Cleanup(func() { SetExecutableName(origExe) })
+	restoreExecutableName(t)
 
 	SetExecutableName("acme")
 

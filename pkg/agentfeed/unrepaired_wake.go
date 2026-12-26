@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 )
 
 // UnrepairedWakeReason classifies why a peer wake did not succeed after feed append.
@@ -38,7 +39,9 @@ func AlertUnrepairedWake(eventID, detail string, reason UnrepairedWakeReason) st
 	desktopNotifyMu.Lock()
 	fn := desktopNotifyFn
 	desktopNotifyMu.Unlock()
-	_ = fn(title, body)
+	if err := fn(title, body); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	return string(reason)
 }
 

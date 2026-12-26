@@ -18,10 +18,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/authcred"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -55,12 +57,16 @@ func NewOrchestrateCmd() *cobra.Command {
 		cmd.Flags().String("plan-id", "", "Explicit priority_plan, pipeline, or strategic_plan ID to orchestrate")
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		sessionID, _ := cmd.Flags().GetString("session-id")
-		ambientContext, _ := cmd.Flags().GetString("ambient-context")
-		personaID, _ := cmd.Flags().GetString("persona-id")
-		noExecute, _ := cmd.Flags().GetBool("no-execute")
-		batchPlan, _ := cmd.Flags().GetBool("batch-plan")
-		planIDFlag, _ := cmd.Flags().GetString("plan-id")
+		var flags clipkg.FlagBag
+		sessionID := flags.String(cmd, "session-id")
+		ambientContext := flags.String(cmd, "ambient-context")
+		personaID := flags.String(cmd, "persona-id")
+		noExecute := flags.Bool(cmd, "no-execute")
+		batchPlan := flags.Bool(cmd, "batch-plan")
+		planIDFlag := flags.String(cmd, "plan-id")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 		timeout := cli.GetTimeout(cmd)
 		opts := OrchestrateOptions{
 			SessionID:      sessionID,
@@ -246,8 +252,6 @@ type orchestratorState struct {
 	title           string
 	items           []map[string]any
 	personaRole     string
-	policySection   string
-	feedbackSection string
 	ambientSection  string
 	processedItems  []string
 	routingPlan     map[string]any
@@ -256,7 +260,6 @@ type orchestratorState struct {
 	releaseGuard    func()
 }
 
-//nolint:gocyclo
 func hasAnyPersonaAssignment(obj map[string]any) bool {
 	if obj == nil {
 		return false
@@ -419,18 +422,8 @@ func persistOrchestratedTaskOutcome(
 	}
 	task[objects.FieldKeyStatus] = status
 	if status == objects.ObjectStatusInProgress {
-		if curClaimed, _ := task[objects.FieldKeyClaimedBy].(string); strings.TrimSpace(curClaimed) == "" {
-			claimant := state.opts.PersonaID
-			if claimant == "" {
-				if pRef, ok := task[objects.FieldKeyAssigneePersonaRef].(string); ok && pRef != "" {
-					claimant = pRef
-				} else if pRef, ok := task[objects.FieldKeyPersonaRef].(string); ok && pRef != "" {
-					claimant = pRef
-				} else {
-					claimant = authcred.DefaultSwarmWorkerAccount
-				}
-			}
-			task[objects.FieldKeyClaimedBy] = claimant
+		if curClaimed := objects.GetString(task, objects.FieldKeyClaimedBy); strings.TrimSpace(curClaimed) == "" {
+			task[objects.FieldKeyClaimedBy] = resolveOrchestratedTaskClaimant(task, state.opts.PersonaID)
 			task[objects.FieldKeyClaimedAt] = time.Now().UTC().Format(time.RFC3339)
 		}
 	}
@@ -448,6 +441,19 @@ func persistOrchestratedTaskOutcome(
 		return errfmt.Newf("persist orchestrated task %s as %s", taskID, status).Wrap(err)
 	}
 	return nil
+}
+
+func resolveOrchestratedTaskClaimant(task map[string]any, fallbackPersona string) string {
+	if fallbackPersona != "" {
+		return fallbackPersona
+	}
+	if pRef := objects.GetString(task, objects.FieldKeyAssigneePersonaRef); pRef != "" {
+		return pRef
+	}
+	if pRef := objects.GetString(task, objects.FieldKeyPersonaRef); pRef != "" {
+		return pRef
+	}
+	return authcred.DefaultSwarmWorkerAccount
 }
 
 func configureOrchestrationExecutorProcess(cmd *exec.Cmd) {
@@ -562,7 +568,13 @@ func autoCommitWorktreeChanges(ctx context.Context, worktreePath, taskID string,
 	// Unstage the worktree local-config wedge so seated-kernel settings are not committed
 	resetCmd := execwrap.CommandContext(ctx, "git", "reset", "--", paths.WorktreeLocalConfigRel())
 	resetCmd.Dir = worktreePath
-	_ = resetCmd.Run()
+	if resetErr := resetCmd.Run(); resetErr != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Debug("worktree local config unstage skipped").
+			WithError(resetErr).
+			String("worktree", worktreePath).
+			Log()
+	}
 	commitMsg := fmt.Sprintf("Agent implementation for %s", taskID)
 	if len(itemID) > 0 && strings.TrimSpace(itemID[0]) != "" {
 		commitMsg = fmt.Sprintf("Agent implementation for %s (%s)", taskID, strings.TrimSpace(itemID[0]))

@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/strutil"
@@ -93,6 +95,30 @@ func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
 		Passed:     true,
 	}
 
+	checkForbiddenStudioPaths(cleanRoot, report)
+
+	// Script budget check (G11): same extras rule as scripts/open-core/police-community-tree.sh.
+	// TRACK: keep AuditPayload extras in lockstep with police.
+	if opts.CheckScriptBudget {
+		checkScriptBudget(cleanRoot, opts.MaxProductScripts, report)
+	}
+
+	// Recursive file scan
+	err = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return auditPayloadEntry(cleanRoot, path, d, opts, report)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk payload %q: %w", cleanRoot, err)
+	}
+
+	report.Passed = len(report.Violations) == 0
+	return report, nil
+}
+
+func checkForbiddenStudioPaths(cleanRoot string, report *AuditReport) {
 	forbiddenPaths := []string{
 		"cmd/zqk-admin",
 		"cmd/codegen_runner",
@@ -111,125 +137,123 @@ func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
 			})
 		}
 	}
+}
 
-	// Script budget check (G11): same extras rule as scripts/open-core/police-community-tree.sh.
-	// TRACK: keep AuditPayload extras in lockstep with police.
-	if opts.CheckScriptBudget {
-		scriptsDir := filepath.Join(cleanRoot, "scripts")
-		if sInfo, err := fileutil.Stat(scriptsDir); err == nil && sInfo.IsDir() {
-			count := 0
-			_ = filepath.WalkDir(scriptsDir, func(p string, d fs.DirEntry, walkErr error) error {
-				if walkErr != nil || d.IsDir() {
-					return nil
-				}
-				ext := filepath.Ext(p)
-				if ext != ".sh" && ext != ".py" {
-					return nil
-				}
-				rel, relErr := filepath.Rel(scriptsDir, p)
-				if relErr != nil {
-					rel = d.Name()
-				}
-				if g11AllowlistedScript(rel) {
-					return nil
-				}
-				count++
-				return nil
-			})
-			if count > opts.MaxProductScripts {
-				report.Violations = append(report.Violations, Violation{
-					Rule:     "SCRIPT_BUDGET_EXCEEDED",
-					Path:     "scripts",
-					Evidence: fmt.Sprintf("scripts/ contains %d extra product scripts (budget cap is %d)", count, opts.MaxProductScripts),
-				})
-			}
-		}
+func checkScriptBudget(cleanRoot string, maxProductScripts int, report *AuditReport) {
+	scriptsDir := filepath.Join(cleanRoot, "scripts")
+	sInfo, err := fileutil.Stat(scriptsDir)
+	if err != nil || !sInfo.IsDir() {
+		return
 	}
-
-	// Recursive file scan
-	err = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		rel, err := filepath.Rel(cleanRoot, path)
-		if err != nil {
-			rel = path
-		}
-
-		// Check ignored prefixes
-		for _, prefix := range opts.IgnorePrefixes {
-			if rel == prefix || strings.HasPrefix(rel, prefix+string(filepath.Separator)) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-
-		if d.IsDir() {
+	count := 0
+	logging.LogSwallowedError(filepath.WalkDir(scriptsDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			logging.LogSwallowedError(walkErr)
 			return nil
 		}
-
-		report.ScannedFiles++
-
-		// Disallow compiled test binaries
-		if strings.HasSuffix(d.Name(), ".test") {
-			report.Violations = append(report.Violations, Violation{
-				Rule:     "TRACKED_TEST_BINARY",
-				Path:     rel,
-				Evidence: "compiled test binary detected",
-			})
+		ext := filepath.Ext(p)
+		if ext != ".sh" && ext != ".py" {
 			return nil
 		}
-
-		// Skip binary files and vendor
-		data, err := fileutil.ReadFile(path)
-		if err != nil {
+		rel, relErr := filepath.Rel(scriptsDir, p)
+		if relErr != nil {
+			rel = d.Name()
+		}
+		if g11AllowlistedScript(rel) {
 			return nil
 		}
-		if isBinary(data) {
-			return nil
-		}
-
-		lines := strings.Split(string(data), "\n")
-		for idx, line := range lines {
-			lineNum := idx + 1
-
-			// Secret detections
-			if opts.CheckSecrets {
-				for _, def := range secretpatterns.Definitions {
-					if def.Regex.MatchString(line) {
-						report.Violations = append(report.Violations, Violation{
-							Rule:     def.Rule,
-							Path:     rel,
-							Line:     lineNum,
-							Evidence: def.Description,
-						})
-					}
-				}
-			}
-
-			// Studio ID leaks (long-form kernel ids)
-			if opts.CheckStudioIDs && studioIDRegex.MatchString(line) {
-				report.Violations = append(report.Violations, Violation{
-					Rule:     "LONG_STUDIO_ID_LEAK",
-					Path:     rel,
-					Line:     lineNum,
-					Evidence: "long studio kernel-ID in product source",
-				})
-			}
-		}
-
+		count++
 		return nil
-	})
+	}))
+	if count > maxProductScripts {
+		report.Violations = append(report.Violations, Violation{
+			Rule:     "SCRIPT_BUDGET_EXCEEDED",
+			Path:     "scripts",
+			Evidence: fmt.Sprintf("scripts/ contains %d extra product scripts (budget cap is %d)", count, maxProductScripts),
+		})
+	}
+}
 
+func shouldIgnorePayloadPath(rel string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if rel == prefix || strings.HasPrefix(rel, prefix+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func auditPayloadEntry(cleanRoot, path string, d fs.DirEntry, opts AuditOptions, report *AuditReport) error {
+	rel, err := filepath.Rel(cleanRoot, path)
 	if err != nil {
-		return nil, fmt.Errorf("walk payload %q: %w", cleanRoot, err)
+		rel = path
 	}
 
-	report.Passed = len(report.Violations) == 0
-	return report, nil
+	if shouldIgnorePayloadPath(rel, opts.IgnorePrefixes) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if d.IsDir() {
+		return nil
+	}
+
+	report.ScannedFiles++
+
+	// Disallow compiled test binaries
+	if strings.HasSuffix(d.Name(), ".test") {
+		report.Violations = append(report.Violations, Violation{
+			Rule:     "TRACKED_TEST_BINARY",
+			Path:     rel,
+			Evidence: "compiled test binary detected",
+		})
+		return nil
+	}
+
+	// Skip binary files and vendor
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil
+	}
+	if isBinary(data) {
+		return nil
+	}
+
+	scanPayloadContent(rel, data, opts, report)
+	return nil
+}
+
+func scanPayloadContent(rel string, data []byte, opts AuditOptions, report *AuditReport) {
+	lines := strings.Split(string(data), "\n")
+	for idx, line := range lines {
+		lineNum := idx + 1
+
+		// Secret detections
+		if opts.CheckSecrets {
+			for _, def := range secretpatterns.Definitions {
+				if def.Regex.MatchString(line) {
+					report.Violations = append(report.Violations, Violation{
+						Rule:     def.Rule,
+						Path:     rel,
+						Line:     lineNum,
+						Evidence: def.Description,
+					})
+				}
+			}
+		}
+
+		// Studio ID leaks (long-form kernel ids)
+		if opts.CheckStudioIDs && studioIDRegex.MatchString(line) {
+			report.Violations = append(report.Violations, Violation{
+				Rule:     "LONG_STUDIO_ID_LEAK",
+				Path:     rel,
+				Line:     lineNum,
+				Evidence: "long studio kernel-ID in product source",
+			})
+		}
+	}
 }
 
 // VerifyLicenseIntegrity asserts that LICENSE exists, is non-empty, and matches recognized open-source requirements.
@@ -343,8 +367,10 @@ func parseAffectedVulnerabilities(output string) int {
 	if len(m) < 2 {
 		return 0
 	}
-	var count int
-	_, _ = fmt.Sscanf(m[1], "%d", &count)
+	count, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
 	return count
 }
 

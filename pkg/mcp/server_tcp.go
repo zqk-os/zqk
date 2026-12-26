@@ -94,14 +94,42 @@ func (s *Server) serveListener(listener net.Listener, scheme, addr string) error
 	}
 }
 
+type tlsConnectionStateProvider interface {
+	ConnectionState() tls.ConnectionState
+}
+
+func (s *Server) handshakeAndExtractTLSState(conn net.Conn) (*tls.ConnectionState, error) {
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		if err := tlsConn.HandshakeContext(s.shutdownCtx); err != nil {
+			return nil, err
+		}
+		state := tlsConn.ConnectionState()
+		return &state, nil
+	}
+	if provider, ok := conn.(tlsConnectionStateProvider); ok {
+		state := provider.ConnectionState()
+		return &state, nil
+	}
+	return nil, nil
+}
+
 func (s *Server) handleTCPConnection(conn net.Conn) {
 	defer conn.Close()
 
 	s.ensureServerInitialized()
 
+	tlsState, tlsErr := s.handshakeAndExtractTLSState(conn)
+	if tlsErr != nil {
+		if s.getTraceWriter() != nil {
+			s.traceLogf("[MCP_DEBUG] TLS handshake failed: %v", tlsErr)
+		}
+		return
+	}
+
 	// Build connection-scoped lifecycle specifically for this connection
 	lifecycle := NewServerLifecycleBuilder(s).
 		WithReaderAndWriter(conn, conn).
+		WithTLSConnectionState(tlsState).
 		SetupTransport().
 		SetupHandlers().
 		Build()

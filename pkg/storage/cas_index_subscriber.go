@@ -7,16 +7,38 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
+// CASIndexInvalidationTarget captures the minimal in-memory CAS index operations
+// needed by CASIndexInvalidationSubscriber.
+type CASIndexInvalidationTarget interface {
+	GetKind() string
+	GetKindDir() string
+	RemoveIndexMappingInMemory(objectID string)
+	SetIndexMappingInMemory(objectID, hash string, bucketDir ...string)
+}
+
 // CASIndexInvalidationSubscriber listens for mutation events on the InvalidationShockwaveBus
 // and immediately updates the in-memory CAS index for the corresponding kind.
 // TRACK: follow-up in kernel backlog
 type CASIndexInvalidationSubscriber struct {
-	cas *filecas.ContentAddressableStorage
+	cas CASIndexInvalidationTarget
 }
 
 // NewCASIndexInvalidationSubscriber creates a new subscriber for the given CAS instance.
-func NewCASIndexInvalidationSubscriber(cas *filecas.ContentAddressableStorage) *CASIndexInvalidationSubscriber {
+func NewCASIndexInvalidationSubscriber(cas CASIndexInvalidationTarget) *CASIndexInvalidationSubscriber {
+	if isNilCASIndexTarget(cas) {
+		return &CASIndexInvalidationSubscriber{}
+	}
 	return &CASIndexInvalidationSubscriber{cas: cas}
+}
+
+func isNilCASIndexTarget(target CASIndexInvalidationTarget) bool {
+	if target == nil {
+		return true
+	}
+	if typed, ok := target.(*filecas.ContentAddressableStorage); ok {
+		return typed == nil
+	}
+	return false
 }
 
 // HandleMutation updates the in-memory CAS index upon receiving an object mutation event.

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -46,7 +47,7 @@ func (c *ParseCache) Get(hash string) (*objects.ParsedObject, bool) {
 	}
 	var parsed *objects.ParsedObject
 	ok := false
-	_ = concurrency.RunInRLock(&c.mu, func() error {
+	if err := concurrency.RunInRLock(&c.mu, func() error {
 		el, hit := c.entries[hash]
 		if hit {
 			e := el.Value.(*parseCacheEntry)
@@ -54,7 +55,9 @@ func (c *ParseCache) Get(hash string) (*objects.ParsedObject, bool) {
 			ok = true
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 	if ok {
 		c.hits.Add(1)
 	} else {
@@ -68,7 +71,7 @@ func (c *ParseCache) Put(hash string, parsed *objects.ParsedObject) {
 		return
 	}
 	c.puts.Add(1)
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	if err := concurrency.RunInLock(&c.mu, func() error {
 		if el, hit := c.entries[hash]; hit {
 			e := el.Value.(*parseCacheEntry)
 			e.parsed = parsed
@@ -81,14 +84,16 @@ func (c *ParseCache) Put(hash string, parsed *objects.ParsedObject) {
 		el := c.ll.PushFront(&parseCacheEntry{hash: hash, parsed: parsed})
 		c.entries[hash] = el
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (c *ParseCache) Evict(hash string) {
 	if c == nil || hash == "" {
 		return
 	}
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	if err := concurrency.RunInLock(&c.mu, func() error {
 		el, hit := c.entries[hash]
 		if hit {
 			c.ll.Remove(el)
@@ -96,18 +101,22 @@ func (c *ParseCache) Evict(hash string) {
 			c.evictions.Add(1)
 		}
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (c *ParseCache) Clear() {
 	if c == nil {
 		return
 	}
-	_ = concurrency.RunInLock(&c.mu, func() error {
+	if err := concurrency.RunInLock(&c.mu, func() error {
 		c.ll.Init()
 		c.entries = make(map[string]*list.Element)
 		return nil
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 func (c *ParseCache) Hits() uint64 {

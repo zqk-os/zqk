@@ -16,7 +16,7 @@ func TestActualProjectScenario(t *testing.T) {
 	// Find the actual project root
 	projectRoot := findProjectRoot()
 	if projectRoot == emptyValue {
-		t.Skip("Could not find project root - skipping actual project test")
+		t.Fatal("Could not find project root for actual project test")
 	}
 
 	// Change to project root
@@ -24,7 +24,11 @@ func TestActualProjectScenario(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to get current working directory: %v", err)
 	}
-	defer fileutil.Chdir(oldWd)
+	defer func() {
+		if err := fileutil.Chdir(oldWd); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}()
 
 	if err := fileutil.Chdir(projectRoot); err != nil {
 		t.Fatalf("Failed to change working directory: %v", err)

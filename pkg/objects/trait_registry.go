@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -97,7 +98,20 @@ func (tr *TraitRegistry) ensureInitialized() {
 
 // registerStandardTraits registers all standard traits used in the system
 func (tr *TraitRegistry) registerStandardTraits() {
-	standardTraits := []*TraitDefinition{
+	for _, trait := range defaultStandardTraits() {
+		tr.RegisterTrait(trait)
+		tr.standardTraits = append(tr.standardTraits, trait.Name)
+	}
+	for _, trait := range defaultDomainTraits() {
+		tr.RegisterTrait(trait)
+	}
+	for _, trait := range defaultBehaviorTraits() {
+		tr.RegisterTrait(trait)
+	}
+}
+
+func defaultStandardTraits() []*TraitDefinition {
+	return []*TraitDefinition{
 		{
 			Name:        "listable",
 			Description: "Object can be listed/queried in collections",
@@ -172,9 +186,11 @@ func (tr *TraitRegistry) registerStandardTraits() {
 			FieldLevel:  true,
 		},
 	}
+}
 
+func defaultDomainTraits() []*TraitDefinition {
 	// Register domain-specific traits
-	domainTraits := []*TraitDefinition{
+	return []*TraitDefinition{
 		{
 			Name:        "constrainable",
 			Description: "Object can have layout/constraint rules applied (domain-specific)",
@@ -183,10 +199,12 @@ func (tr *TraitRegistry) registerStandardTraits() {
 			FieldLevel:  false,
 		},
 	}
+}
 
+func defaultBehaviorTraits() []*TraitDefinition {
 	// Register behavior traits required for CLI features to remain functional even
 	// if the traits directory fails to load (e.g., load timeout / filesystem issues).
-	behaviorTraits := []*TraitDefinition{
+	return []*TraitDefinition{
 		{
 			Name:        "auto_status_transitionable",
 			Description: "Object can be advanced using --auto-status (lifecycle-driven status advancement).",
@@ -264,20 +282,6 @@ func (tr *TraitRegistry) registerStandardTraits() {
 			ObjectLevel: true,
 			Config:      map[string]any{"count_field": FieldKeyRemainingOpenCount},
 		},
-	}
-
-	// Register all traits
-	for _, trait := range standardTraits {
-		tr.RegisterTrait(trait)
-		tr.standardTraits = append(tr.standardTraits, trait.Name)
-	}
-
-	for _, trait := range domainTraits {
-		tr.RegisterTrait(trait)
-	}
-
-	for _, trait := range behaviorTraits {
-		tr.RegisterTrait(trait)
 	}
 }
 
@@ -595,30 +599,36 @@ func (tr *TraitRegistry) LoadTraitsFromDirectory(traitsDir string) error {
 
 func yamlTreeStamp(dir string) stampmemo.Stamp {
 	cands := []string{dir}
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	if walkErr := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d == nil || d.IsDir() {
+			logging.LogSwallowedError(err)
 			return nil
 		}
 		if strings.HasSuffix(d.Name(), ".yaml") {
 			cands = append(cands, path)
 		}
 		return nil
-	})
+	}); walkErr != nil {
+		logging.LogSwallowedError(walkErr)
+	}
 	return stampmemo.OfAll(cands...)
 }
 
 func readTraitDir(traitsDir string) ([]*TraitDefinition, error) {
 	var defs []*TraitDefinition
 	walkErr := filepath.WalkDir(traitsDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d == nil {
-			return nil
+		if err != nil {
+			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
+		if d == nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
 			return nil
 		}
 		trait, parseErr := parseTraitFile(path)
 		if parseErr != nil {
-			return nil
+			if strings.Contains(parseErr.Error(), ", skipping") {
+				return nil
+			}
+			return parseErr
 		}
 		defs = append(defs, trait)
 		return nil

@@ -226,12 +226,9 @@ func parsePartitionStates(data []byte) ([]*consensus.PartitionState, error) {
 }
 
 func rawPartitionToState(raw quorumPartitionInput) (*consensus.PartitionState, error) {
-	if raw.Clock == nil {
-		return nil, errors.New("vector clock is required")
-	}
-	vc, err := consensus.NewVectorClockFromMap(raw.Clock)
+	vc, err := consensus.VectorClockFromRequiredMap(raw.Clock)
 	if err != nil {
-		return nil, fmt.Errorf("invalid vector clock: %w", err)
+		return nil, err
 	}
 	state := &consensus.PartitionState{
 		ClusterID:   raw.ClusterID,

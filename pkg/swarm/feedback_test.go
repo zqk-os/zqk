@@ -37,10 +37,17 @@ func TestFeedbackProcessor_Retry(t *testing.T) {
 		Error:  errors.New("simulated error"),
 	}
 
-	// Should have re-enqueued the task
-	time.Sleep(100 * time.Millisecond) // Give goroutine time to process
-	if q.Size() != 1 {
-		t.Fatalf("expected queue size 1, got %d", q.Size())
+	// Wait deterministically for the feedback processor goroutine to re-enqueue the task.
+	enqTick := time.NewTicker(time.Millisecond)
+	defer enqTick.Stop()
+	enqDeadline := time.NewTimer(2 * time.Second)
+	defer enqDeadline.Stop()
+	for q.Size() != 1 {
+		select {
+		case <-enqTick.C:
+		case <-enqDeadline.C:
+			t.Fatalf("expected queue size 1, got %d", q.Size())
+		}
 	}
 
 	retriedTask, err := q.Dequeue(ctx)

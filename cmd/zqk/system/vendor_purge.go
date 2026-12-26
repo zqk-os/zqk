@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/cleanup"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -47,7 +48,7 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 			dryRun = false
 		}
 
-		vendors, err := cmd.Flags().GetStringArray("vendor")
+		vendors, err := clipkg.GetStringList(cmd, "vendor")
 		if err != nil {
 			return err
 		}

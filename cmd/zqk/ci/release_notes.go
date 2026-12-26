@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -45,8 +46,11 @@ func newReleaseNotesCmd() *cobra.Command {
 }
 
 func resolveRepoRootFlag(cmd *cobra.Command) (string, error) {
-	repoRoot, _ := cmd.Flags().GetString(flagRepoRoot)
-	repoRoot = strings.TrimSpace(repoRoot)
+	var f clipkg.FlagBag
+	repoRoot := f.StringTrimmed(cmd, flagRepoRoot)
+	if err := f.Err(); err != nil {
+		return "", err
+	}
 	if repoRoot != "" {
 		return repoRoot, nil
 	}
@@ -63,21 +67,25 @@ func runReleaseNotes(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("release notes synthesis failed: %w", err)
 	}
 
-	version, _ := cmd.Flags().GetString(flagVersion)
-	fromRef, _ := cmd.Flags().GetString(flagFrom)
-	toRef, _ := cmd.Flags().GetString(flagTo)
-	dateOverride, _ := cmd.Flags().GetString(flagDate)
-	outputFlag, _ := cmd.Flags().GetString(flagOutput)
-	dryRun, _ := cmd.Flags().GetBool(flagDryRun)
-	force, _ := cmd.Flags().GetBool(flagForce)
-	stripInternalIDs, _ := cmd.Flags().GetBool(flagStripInternalIDs)
+	var f clipkg.FlagBag
+	version := f.StringTrimmed(cmd, flagVersion)
+	fromRef := f.StringTrimmed(cmd, flagFrom)
+	toRef := f.StringTrimmed(cmd, flagTo)
+	dateOverride := f.StringTrimmed(cmd, flagDate)
+	outputFlag := f.String(cmd, flagOutput)
+	dryRun := f.Bool(cmd, flagDryRun)
+	force := f.Bool(cmd, flagForce)
+	stripInternalIDs := f.Bool(cmd, flagStripInternalIDs)
+	if err := f.Err(); err != nil {
+		return errfmt.Errorf("release notes synthesis failed: %w", err)
+	}
 
 	draft, err := releasegate.SynthesizeReleaseNotes(releasegate.ReleaseNotesSynthOptions{
 		RepoRoot:         repoRoot,
-		Version:          strings.TrimSpace(version),
-		FromRef:          strings.TrimSpace(fromRef),
-		ToRef:            strings.TrimSpace(toRef),
-		Date:             strings.TrimSpace(dateOverride),
+		Version:          version,
+		FromRef:          fromRef,
+		ToRef:            toRef,
+		Date:             dateOverride,
 		StripInternalIDs: stripInternalIDs,
 	})
 	if err != nil {

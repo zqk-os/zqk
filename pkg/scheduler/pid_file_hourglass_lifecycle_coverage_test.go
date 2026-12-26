@@ -13,7 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	riskstatus "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/shared_risk_blockers"
+	domain_infra "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/domain_infra"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -23,7 +23,7 @@ func TestExtended_PIDFile_DeepLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
 
 	// 1. Initially no PID file
 	pid, err := readPIDFile(tmpDir)
@@ -130,12 +130,12 @@ func TestExtended_Hourglass_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -170,7 +170,7 @@ func TestExtended_Hourglass_DeepCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildMissedDeadlineRiskBlocker failed: %v", err)
 	}
-	if blocker[objects.FieldKeyStatus] != string(riskstatus.StatusOpen) {
+	if blocker[objects.FieldKeyStatus] != string(domain_infra.RiskBlockerStatusOpen) {
 		t.Errorf("expected open status, got %v", blocker[objects.FieldKeyStatus])
 	}
 

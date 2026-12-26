@@ -30,10 +30,8 @@ func ValidateProjectRootNesting(candidateRoot string) error {
 
 	// 1. Ancestor check: verify no parent directory is a project root.
 	curr := filepath.Dir(abs)
-	for {
-		if curr == abs || curr == "." || curr == "/" || curr == filepath.Dir(curr) {
-			break
-		}
+	for curr != abs && curr != "." && curr != "/" && curr != filepath.Dir(curr) {
+
 		if !isIgnoredNestedProjectRoot(curr) && IsValidProjectRoot(curr) {
 			return fmt.Errorf("%w: %q is nested inside ancestor project root %q", ErrNestedProjectRoot, abs, curr)
 		}
@@ -75,6 +73,7 @@ func FindNestedProjectRoots(projectRoot string) ([]string, error) {
 	walkErr := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// Skip directories that cannot be read
+			observeSwallowedError(err)
 			return nil
 		}
 		if !d.IsDir() {

@@ -1,9 +1,13 @@
 package object
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -23,85 +27,37 @@ func runActivate(cmd *cobra.Command, args []string) error {
 		if len(args) != 1 {
 			return errfmt.Errorf("object activate requires exactly one object id")
 		}
-		switchFlag, _ := cmd.Flags().GetBool("switch")
-		ctx := proc.OperationContext()
-		secCtx := proc.SecurityContext()
-
-		id, obj, err := loadStrategicObject(proc, args[0])
+		var flags clipkg.FlagBag
+		switchFlag := flags.Bool(cmd, "switch")
+		if err := flags.Err(); err != nil {
+			return err
+		}
+		ctx, secCtx, id, _, kind, from, err := loadStrategicMutationTarget(proc, args[0])
 		if err != nil {
 			return err
 		}
-		kind := koi.Kind(obj)
-		from := koi.Status(obj)
-		to := strategicalign.ActivateStatus()
 
 		var mutations []strategicMutation
-
 		if kind == objects.KindVision {
-			visions, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindVision)
-			if lerr != nil {
-				return errfmt.Errorf("list visions: %w", lerr)
+			preMutations, verr := prepareVisionActivation(ctx, secCtx, proc, id, switchFlag)
+			if verr != nil {
+				return verr
 			}
-			missions, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindMission)
-			if lerr != nil {
-				return errfmt.Errorf("list missions: %w", lerr)
-			}
-			goals, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindGoal)
-			if lerr != nil {
-				return errfmt.Errorf("list goals: %w", lerr)
-			}
-
-			others := otherActiveVisions(visions, id)
-			if !switchFlag {
-				if err := refuseVisionActivationWithoutSwitch(id, others); err != nil {
-					return err
-				}
-			}
-			if switchFlag {
-				for _, prev := range others {
-					prevID, _ := prev[objects.FieldKeyID].(string)
-					prevFrom := koi.Status(prev)
-					mut, aerr := applyStrategicStatus(ctx, secCtx, proc, prevID, objects.KindVision, prevFrom, strategicalign.DeactivateStatus(objects.KindVision), "vision_switch")
-					if aerr != nil {
-						return aerr
-					}
-					mutations = append(mutations, mut)
-					children := linkedStrategicChildren(prev, missions, goals)
-					cascaded, cerr := cascadeStrategicStatus(ctx, secCtx, proc, children, false, "vision_switch_cascade")
-					if cerr != nil {
-						return cerr
-					}
-					mutations = append(mutations, cascaded...)
-				}
-			}
+			mutations = append(mutations, preMutations...)
 		}
 
-		mut, err := applyStrategicStatus(ctx, secCtx, proc, id, kind, from, to, "activate")
+		mut, err := applyStrategicStatus(ctx, secCtx, proc, id, kind, from, strategicalign.ActivateStatus(), "activate")
 		if err != nil {
 			return err
 		}
 		mutations = append(mutations, mut)
 
 		if kind == objects.KindVision {
-			// Re-read after possible prior mutations for accurate cascade source.
-			fresh, rerr := proc.Storage().Read(ctx, secCtx, id)
-			if rerr != nil {
-				return errfmt.Errorf("re-read %s: %w", id, rerr)
-			}
-			missions, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindMission)
-			if lerr != nil {
-				return errfmt.Errorf("list missions: %w", lerr)
-			}
-			goals, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindGoal)
-			if lerr != nil {
-				return errfmt.Errorf("list goals: %w", lerr)
-			}
-			children := linkedStrategicChildren(fresh, missions, goals)
-			cascaded, cerr := cascadeStrategicStatus(ctx, secCtx, proc, children, true, "vision_inherit")
+			postMutations, cerr := cascadeActivatedVision(ctx, secCtx, proc, id)
 			if cerr != nil {
 				return cerr
 			}
-			mutations = append(mutations, cascaded...)
+			mutations = append(mutations, postMutations...)
 		}
 
 		flushTracker := newFlushKindTracker(len(mutations))
@@ -120,4 +76,75 @@ func runActivate(cmd *cobra.Command, args []string) error {
 			"switch":    switchFlag,
 		})
 	})(cmd, args)
+}
+
+func loadVisionCascadeTargets(ctx context.Context, secCtx *pkgctx.SecurityContext, proc *cli.Processor) (missions, goals []map[string]any, err error) {
+	missions, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindMission)
+	if lerr != nil {
+		return nil, nil, errfmt.Errorf("list missions: %w", lerr)
+	}
+	goals, lerr = listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindGoal)
+	if lerr != nil {
+		return nil, nil, errfmt.Errorf("list goals: %w", lerr)
+	}
+	return missions, goals, nil
+}
+
+func prepareVisionActivation(ctx context.Context, secCtx *pkgctx.SecurityContext, proc *cli.Processor, id string, switchFlag bool) ([]strategicMutation, error) {
+	visions, lerr := listStrategicByKind(ctx, secCtx, proc.Storage(), objects.KindVision)
+	if lerr != nil {
+		return nil, errfmt.Errorf("list visions: %w", lerr)
+	}
+	missions, goals, lerr := loadVisionCascadeTargets(ctx, secCtx, proc)
+	if lerr != nil {
+		return nil, lerr
+	}
+
+	others := otherActiveVisions(visions, id)
+	if !switchFlag {
+		return nil, refuseVisionActivationWithoutSwitch(id, others)
+	}
+
+	var mutations []strategicMutation
+	for _, prev := range others {
+		prevID, _ := prev[objects.FieldKeyID].(string)
+		prevFrom := koi.Status(prev)
+		mut, aerr := applyStrategicStatus(ctx, secCtx, proc, prevID, objects.KindVision, prevFrom, strategicalign.DeactivateStatus(objects.KindVision), "vision_switch")
+		if aerr != nil {
+			return nil, aerr
+		}
+		mutations = append(mutations, mut)
+		children := linkedStrategicChildren(prev, missions, goals)
+		cascaded, cerr := cascadeStrategicStatus(ctx, secCtx, proc, children, false, "vision_switch_cascade")
+		if cerr != nil {
+			return nil, cerr
+		}
+		mutations = append(mutations, cascaded...)
+	}
+	return mutations, nil
+}
+
+func cascadeActivatedVision(ctx context.Context, secCtx *pkgctx.SecurityContext, proc *cli.Processor, id string) ([]strategicMutation, error) {
+	// Re-read after possible prior mutations for accurate cascade source.
+	fresh, rerr := proc.Storage().Read(ctx, secCtx, id)
+	if rerr != nil {
+		return nil, errfmt.Errorf("re-read %s: %w", id, rerr)
+	}
+	missions, goals, lerr := loadVisionCascadeTargets(ctx, secCtx, proc)
+	if lerr != nil {
+		return nil, lerr
+	}
+	children := linkedStrategicChildren(fresh, missions, goals)
+	return cascadeStrategicStatus(ctx, secCtx, proc, children, true, "vision_inherit")
+}
+
+// loadStrategicMutationTarget loads a strategic object and the context needed to mutate it.
+func loadStrategicMutationTarget(proc *cli.Processor, objectID string) (context.Context, *pkgctx.SecurityContext, string, map[string]any, string, string, error) {
+	ctx := proc.OperationContext()
+	secCtx := proc.SecurityContext()
+	id, obj, err := loadStrategicObject(proc, objectID)
+	if err != nil {
+		return ctx, secCtx, "", nil, "", "", err
+	}
+	return ctx, secCtx, id, obj, koi.Kind(obj), koi.Status(obj), nil
 }

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -87,10 +88,14 @@ func stageIngestTestFailures(stageCtx *pipeline.Context, p any) (any, error) {
 	}
 	payload.projectRoot = projectRoot
 
-	sinceStr, _ := payload.cmd.Flags().GetString("since")
-	payload.minFailures, _ = payload.cmd.Flags().GetInt("min-failures")
-	payload.failureRateThreshold, _ = payload.cmd.Flags().GetFloat64("failure-rate")
-	payload.createItems, _ = payload.cmd.Flags().GetBool("create-backlog-items")
+	var flags optionalFlagReader
+	sinceStr := flags.String(payload.cmd, "since")
+	payload.minFailures = flags.Int(payload.cmd, "min-failures")
+	payload.failureRateThreshold = flags.Float64(payload.cmd, "failure-rate")
+	payload.createItems = flags.Bool(payload.cmd, "create-backlog-items")
+	if err := flags.Err(); err != nil {
+		return nil, err
+	}
 
 	sinceStr = strings.TrimSpace(sinceStr)
 	var since time.Duration
@@ -118,17 +123,95 @@ func stageCollectLogs(stageCtx *pipeline.Context, p any) (any, error) {
 
 	// We collect raw file content into logLines for parsing
 	callbackLogsDir := filepath.Join(payload.projectRoot, paths.ProjectDataDir, "callbacks")
-	_ = walkLogFileLines(callbackLogsDir, payload.cutoffTime, []string{".log", ".jsonl"}, func(line string) {
+	if err := walkLogFileLines(callbackLogsDir, payload.cutoffTime, []string{".log", ".jsonl"}, func(line string) {
 		payload.logLines = append(payload.logLines, line)
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	schedulerLogsDir := filepath.Join(payload.projectRoot, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerJobLogsSubdir)
-	_ = walkLogFileLines(schedulerLogsDir, payload.cutoffTime, []string{".log"}, func(line string) {
+	if err := walkLogFileLines(schedulerLogsDir, payload.cutoffTime, []string{".log"}, func(line string) {
 		payload.logLines = append(payload.logLines, line)
-	})
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
 
 	stageCtx.Outcome["lines_collected"] = len(payload.logLines)
 	return payload, nil
+}
+
+func recordTestFailureStat(statsMap map[string]*TestFailureStats, pkg, testName string, timestamp time.Time, errMsg string) {
+	pkg = strings.TrimPrefix(pkg, "github.com/zqk-os/zqk/")
+	if !strings.HasPrefix(pkg, "./") {
+		pkg = "./" + pkg
+	}
+	key := fmt.Sprintf("%s.%s", pkg, testName)
+	if stats, exists := statsMap[key]; exists {
+		stats.FailureCount++
+		if timestamp.Before(stats.FirstSeen) {
+			stats.FirstSeen = timestamp
+		}
+		if timestamp.After(stats.LastSeen) {
+			stats.LastSeen = timestamp
+		}
+		if errMsg != emptyValue {
+			stats.ErrorMessages = append(stats.ErrorMessages, errMsg)
+		}
+		return
+	}
+	var errorMsgs []string
+	if errMsg != emptyValue {
+		errorMsgs = []string{errMsg}
+	}
+	statsMap[key] = &TestFailureStats{
+		TestName:      testName,
+		PackagePath:   pkg,
+		FailureCount:  1,
+		FirstSeen:     timestamp,
+		LastSeen:      timestamp,
+		ErrorMessages: errorMsgs,
+	}
+}
+
+func ingestCallbackTestFailures(entry map[string]any, timestamp time.Time, statsMap map[string]*TestFailureStats) {
+	testFailures, ok := entry["test_failures"].([]any)
+	if !ok {
+		return
+	}
+	for _, failure := range testFailures {
+		failureStr, ok := failure.(string)
+		if !ok {
+			continue
+		}
+		parts := strings.Split(failureStr, ".")
+		if len(parts) < 2 {
+			continue
+		}
+		pkg := strings.Join(parts[:len(parts)-1], ".")
+		testName := parts[len(parts)-1]
+		recordTestFailureStat(statsMap, pkg, testName, timestamp, emptyValue)
+	}
+}
+
+func parseGoTestFailuresFromExecLogEntry(entry map[string]any) []gotestparse.TestResult {
+	if !strings.Contains(objects.GetString(entry, objects.FieldKeyCommand), "go test") {
+		return nil
+	}
+	stderr := objects.GetString(entry, "stderr")
+	if stderr == emptyValue {
+		return nil
+	}
+	summary, err := gotestparse.ParseGoTestOutput(stderr)
+	if err != nil || summary.FailedCount <= 0 {
+		return nil
+	}
+	return summary.FailedTestList
+}
+
+func ingestSchedulerExecTestFailures(entry map[string]any, timestamp time.Time, statsMap map[string]*TestFailureStats) {
+	for _, test := range parseGoTestFailuresFromExecLogEntry(entry) {
+		recordTestFailureStat(statsMap, test.PackagePath, test.TestName, timestamp, test.Error)
+	}
 }
 
 func stageAnalyzeFailures(stageCtx *pipeline.Context, p any) (any, error) {
@@ -156,85 +239,8 @@ func stageAnalyzeFailures(stageCtx *pipeline.Context, p any) (any, error) {
 			timestamp = time.Now() // Fallback
 		}
 
-		// Handle callback logs
-		if testFailures, ok := entry["test_failures"].([]any); ok {
-			for _, failure := range testFailures {
-				failureStr, ok := failure.(string)
-				if !ok {
-					continue
-				}
-				parts := strings.Split(failureStr, ".")
-				if len(parts) < 2 {
-					continue
-				}
-				pkg := strings.Join(parts[:len(parts)-1], ".")
-				testName := parts[len(parts)-1]
-				pkg = strings.TrimPrefix(pkg, "github.com/zqk-os/zqk/")
-				if !strings.HasPrefix(pkg, "./") {
-					pkg = "./" + pkg
-				}
-				key := fmt.Sprintf("%s.%s", pkg, testName)
-				if stats, exists := payload.failureStats[key]; exists {
-					stats.FailureCount++
-					if timestamp.Before(stats.FirstSeen) {
-						stats.FirstSeen = timestamp
-					}
-					if timestamp.After(stats.LastSeen) {
-						stats.LastSeen = timestamp
-					}
-				} else {
-					payload.failureStats[key] = &TestFailureStats{
-						TestName:     testName,
-						PackagePath:  pkg,
-						FailureCount: 1,
-						FirstSeen:    timestamp,
-						LastSeen:     timestamp,
-					}
-				}
-			}
-		}
-
-		// Handle scheduler execution logs
-		if command, ok := entry[objects.FieldKeyCommand].(string); ok && strings.Contains(command, "go test") {
-			if stderr, ok := entry["stderr"].(string); ok && stderr != emptyValue {
-				if summary, err := gotestparse.ParseGoTestOutput(stderr); err == nil && summary.FailedCount > 0 {
-					for _, test := range summary.FailedTestList {
-						pkg := test.PackagePath
-						testName := test.TestName
-						pkg = strings.TrimPrefix(pkg, "github.com/zqk-os/zqk/")
-						if !strings.HasPrefix(pkg, "./") {
-							pkg = "./" + pkg
-						}
-						key := fmt.Sprintf("%s.%s", pkg, testName)
-						if stats, exists := payload.failureStats[key]; exists {
-							stats.FailureCount++
-							if timestamp.Before(stats.FirstSeen) {
-								stats.FirstSeen = timestamp
-							}
-							if timestamp.After(stats.LastSeen) {
-								stats.LastSeen = timestamp
-							}
-							if test.Error != emptyValue {
-								stats.ErrorMessages = append(stats.ErrorMessages, test.Error)
-							}
-						} else {
-							errorMsgs := []string{}
-							if test.Error != emptyValue {
-								errorMsgs = append(errorMsgs, test.Error)
-							}
-							payload.failureStats[key] = &TestFailureStats{
-								TestName:      testName,
-								PackagePath:   pkg,
-								FailureCount:  1,
-								FirstSeen:     timestamp,
-								LastSeen:      timestamp,
-								ErrorMessages: errorMsgs,
-							}
-						}
-					}
-				}
-			}
-		}
+		ingestCallbackTestFailures(entry, timestamp, payload.failureStats)
+		ingestSchedulerExecTestFailures(entry, timestamp, payload.failureStats)
 	}
 
 	for _, stats := range payload.failureStats {
@@ -265,6 +271,94 @@ func stageAnalyzeFailures(stageCtx *pipeline.Context, p any) (any, error) {
 	return payload, nil
 }
 
+func existingBacklogItemIDForTestFailure(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	storageProvider storagepkg.ObjectStorageProvider,
+	stats *TestFailureStats,
+) (any, bool) {
+	filter := storagepkg.ListFilter{
+		Kind: objects.KindBacklogItem,
+		Filters: map[string]any{
+			objects.FieldKeyTitle: map[string]any{
+				"$contains": stats.TestName,
+			},
+		},
+		Limit: 10,
+	}
+	existing, err := storageProvider.List(ctx, secCtx, pkgctx.GetStorageContext(), filter)
+	if err != nil || len(existing.Objects) == 0 {
+		return nil, false
+	}
+	for _, obj := range existing.Objects {
+		title, _ := obj[objects.FieldKeyTitle].(string)
+		if strings.Contains(title, stats.TestName) && strings.Contains(title, stats.PackagePath) {
+			return obj[objects.FieldKeyID], true
+		}
+	}
+	return nil, false
+}
+
+func buildPersistentTestFailureBacklogItem(backlogID string, stats *TestFailureStats) map[string]any {
+	description := fmt.Sprintf(`Test %s.%s is failing persistently.
+
+**Failure Statistics:**
+- Failure Count: %d
+- Estimated Failure Rate: %.1f%%
+- First Seen: %s
+- Last Seen: %s
+- Time Span: %s
+
+**Package:** %s
+**Test:** %s
+
+This test has been failing consistently and requires investigation and fixes.`,
+		stats.PackagePath, stats.TestName,
+		stats.FailureCount,
+		stats.FailureRate*100,
+		stats.FirstSeen.Format(time.RFC3339),
+		stats.LastSeen.Format(time.RFC3339),
+		stats.LastSeen.Sub(stats.FirstSeen).String(),
+		stats.PackagePath,
+		stats.TestName)
+
+	if len(stats.ErrorMessages) > 0 {
+		description += "\n\n**Recent Error Messages:**\n"
+		uniqueErrors := make(map[string]bool)
+		for _, errMsg := range stats.ErrorMessages {
+			errorPreview := errMsg
+			if runes := []rune(errorPreview); len(runes) > 200 {
+				errorPreview = string(runes[:200]) + "..."
+			}
+			if !uniqueErrors[errorPreview] {
+				description += fmt.Sprintf("- %s\n", errorPreview)
+				uniqueErrors[errorPreview] = true
+				if len(uniqueErrors) >= 3 {
+					break
+				}
+			}
+		}
+	}
+
+	return map[string]any{
+		objects.FieldKeyID:            backlogID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyCategory:      "Quality Assurance",
+		objects.FieldKeyTitle:         fmt.Sprintf("Fix Persistent Test Failure: %s.%s", stats.PackagePath, stats.TestName),
+		objects.FieldKeyDescription:   description,
+		objects.FieldKeyTags:          []string{"test-failure", "quality", "automated"},
+		objects.FieldKeyCreatedAt:     zqktime.NowRFC3339UTC(),
+		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyUpdatedAt:     zqktime.NowRFC3339UTC(),
+		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyOriginProject: "zqk",
+		objects.FieldKeyOriginSystem:  "zqk",
+		objects.FieldKeySourceType:    "internal",
+	}
+}
+
 func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 	payload := p.(*testFailureAnalysisPayload)
 
@@ -278,7 +372,7 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 	fmt.Fprintf(&payload.outputBuf, "   Criteria: ≥%d failures, ≥%.0f%% failure rate\n\n", payload.minFailures, payload.failureRateThreshold*100)
 
 	ctx := pkgctx.NewSystemContext()
-	storageProvider, err := cli.NewStorageProviderFromFactory(ctx, payload.projectRoot)
+	storageProvider, err := storagepkg.GetGlobalStorageProviderCache().GetOrCreate(ctx, payload.projectRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -293,30 +387,10 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 
 	createdCount := 0
 	for _, stats := range payload.persistentFailures {
-		filter := storagepkg.ListFilter{
-			Kind: objects.KindBacklogItem,
-			Filters: map[string]any{
-				objects.FieldKeyTitle: map[string]any{
-					"$contains": stats.TestName,
-				},
-			},
-			Limit: 10,
-		}
-		existing, err := storageProvider.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
-		if err == nil && len(existing.Objects) > 0 {
-			found := false
-			for _, obj := range existing.Objects {
-				title, _ := obj[objects.FieldKeyTitle].(string)
-				if strings.Contains(title, stats.TestName) && strings.Contains(title, stats.PackagePath) {
-					fmt.Fprintf(&payload.outputBuf, "⏭️  Skipping %s.%s (backlog item already exists: %s)\n",
-						stats.PackagePath, stats.TestName, obj[objects.FieldKeyID])
-					found = true
-					break
-				}
-			}
-			if found {
-				continue
-			}
+		if existingID, exists := existingBacklogItemIDForTestFailure(ctx, secCtx, storageProvider, stats); exists {
+			fmt.Fprintf(&payload.outputBuf, "⏭️  Skipping %s.%s (backlog item already exists: %s)\n",
+				stats.PackagePath, stats.TestName, existingID)
+			continue
 		}
 
 		strategyConfig := id_generation.StrategyConfig{Strategy: "sequential"}
@@ -326,64 +400,7 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 			continue
 		}
 
-		description := fmt.Sprintf(`Test %s.%s is failing persistently.
-
-**Failure Statistics:**
-- Failure Count: %d
-- Estimated Failure Rate: %.1f%%
-- First Seen: %s
-- Last Seen: %s
-- Time Span: %s
-
-**Package:** %s
-**Test:** %s
-
-This test has been failing consistently and requires investigation and fixes.`,
-			stats.PackagePath, stats.TestName,
-			stats.FailureCount,
-			stats.FailureRate*100,
-			stats.FirstSeen.Format(time.RFC3339),
-			stats.LastSeen.Format(time.RFC3339),
-			stats.LastSeen.Sub(stats.FirstSeen).String(),
-			stats.PackagePath,
-			stats.TestName)
-
-		if len(stats.ErrorMessages) > 0 {
-			description += "\n\n**Recent Error Messages:**\n"
-			uniqueErrors := make(map[string]bool)
-			for _, errMsg := range stats.ErrorMessages {
-				errorPreview := errMsg
-				if runes := []rune(errorPreview); len(runes) > 200 {
-					errorPreview = string(runes[:200]) + "..."
-				}
-				if !uniqueErrors[errorPreview] {
-					description += fmt.Sprintf("- %s\n", errorPreview)
-					uniqueErrors[errorPreview] = true
-					if len(uniqueErrors) >= 3 {
-						break
-					}
-				}
-			}
-		}
-
-		backlogItem := map[string]any{
-			objects.FieldKeyID:            backlogID,
-			objects.FieldKeyKind:          objects.KindBacklogItem,
-			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring,
-			objects.FieldKeyCategory:      "Quality Assurance",
-			objects.FieldKeyTitle:         fmt.Sprintf("Fix Persistent Test Failure: %s.%s", stats.PackagePath, stats.TestName),
-			objects.FieldKeyDescription:   description,
-			objects.FieldKeyTags:          []string{"test-failure", "quality", "automated"},
-			objects.FieldKeyCreatedAt:     zqktime.NowRFC3339UTC(),
-			objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
-			objects.FieldKeyUpdatedAt:     zqktime.NowRFC3339UTC(),
-			objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
-			objects.FieldKeyOriginProject: "zqk",
-			objects.FieldKeyOriginSystem:  "zqk",
-			objects.FieldKeySourceType:    "internal",
-		}
-
+		backlogItem := buildPersistentTestFailureBacklogItem(backlogID, stats)
 		if payload.createItems {
 			if err := storageProvider.Create(ctx, secCtx, backlogItem); err != nil {
 				schedpkg.SLog(logger).Warn("Failed to create backlog item").TestName(stats.TestName).ObjectID(backlogID).WithError(err).Log()

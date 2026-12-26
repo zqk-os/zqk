@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"testing"
 	"time"
@@ -16,12 +17,12 @@ func TestExtended_JobTriggerQueue_DeepCoverage(t *testing.T) {
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(t.Context())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	qIface := NewJobTriggerQueue(tmpDir)
@@ -43,8 +44,10 @@ func TestExtended_JobTriggerQueue_DeepCoverage(t *testing.T) {
 	if q.shouldReconcileCASForBatch(false, true) {
 		t.Errorf("expected false immediately after markCASReconciled")
 	}
-	// After waiting > debounce interval
-	time.Sleep(120 * time.Millisecond)
+	// Backdate lastCASReconcileAt past debounce interval deterministically
+	q.mu.Lock()
+	q.lastCASReconcileAt = time.Now().Add(-time.Second)
+	q.mu.Unlock()
 	if !q.shouldReconcileCASForBatch(false, true) {
 		t.Errorf("expected true after debounce interval passed")
 	}

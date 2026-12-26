@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -20,8 +21,11 @@ import (
 	objectSpecEnum "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/object_spec"
 	"github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage"
+	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const bundledSpecIndexFlushTimeout = 30 * time.Second
 
 // BundledObjectSpecMigrationStats summarizes EnsureBundledObjectSpecsMigrated (REQ-035 / CRIT-9035).
 type BundledObjectSpecMigrationStats struct {
@@ -29,6 +33,18 @@ type BundledObjectSpecMigrationStats struct {
 	Updated int
 	Skipped int
 	Errors  int
+}
+
+type bundledSpecMigrator struct {
+	store        storage.ObjectStorageProvider
+	secCtx       *pkgctx.SecurityContext
+	projectRoot  string
+	logger       logging.Logger
+	existingByID map[string]map[string]any
+	orderedIDs   []string
+	wantedByID   map[string]map[string]any
+	stats        BundledObjectSpecMigrationStats
+	firstErr     error
 }
 
 // EnsureBundledObjectSpecsMigrated loads YAML files under .zqk/specs/objects and
@@ -56,150 +72,203 @@ func EnsureBundledObjectSpecsMigrated(ctx context.Context, projectRoot string, l
 		return stats, errfmt.Errorf(storage.ConstMiscStorageProviderIsNil)
 	}
 
-	secCtx := pkgctx.NewSystemSecurityContext()
-	migrateCtx := pkgctx.WithPromoteOnCreate(storage.WithSyncCreateForKind(ctx, objects.KindObjectSpec))
+	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
 
-	var firstErr error
+	secCtx := pkgctx.NewSystemSecurityContext()
+	migrateCtx := pkgctx.WithPromoteOnCreate(
+		storage.WithDeferAuditEvents(
+			storage.WithBulkCreateDeferFlushAll(
+				storage.WithSyncCreateForKind(ctx, objects.KindObjectSpec),
+			),
+		),
+	)
+	existingByID := preloadExistingObjectSpecs(ctx, store, secCtx)
+	m := &bundledSpecMigrator{
+		store:        store,
+		secCtx:       secCtx,
+		projectRoot:  projectRoot,
+		logger:       logger,
+		existingByID: existingByID,
+		wantedByID:   make(map[string]map[string]any, 128),
+	}
 
 	walkErr := filepath.WalkDir(specsDir, func(path string, d fileutil.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if appledouble.SkipDirOrSidecar(d.IsDir(), path) {
-			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
-			return nil
-		}
-		if strings.HasPrefix(name, "_") {
-			return nil
-		}
-
-		data, err := fileutil.ReadFile(path)
-		if err != nil {
-			stats.Errors++
-			if firstErr == nil {
-				firstErr = errfmt.Errorf("read %s: %w", path, err)
-			}
-			if logger != nil {
-				storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecReadFailed).Path(path).WithError(err).Log()
-			}
-			return nil
-		}
-
-		want, err := buildObjectSpecObjectFromBundledFile(projectRoot, path, data)
-
-		if err != nil {
-			stats.Errors++
-			if firstErr == nil {
-				firstErr = errfmt.Errorf("%s: %w", path, err)
-			}
-			if logger != nil {
-				storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecBuildFailed).Path(path).WithError(err).Log()
-			}
-			return nil
-		}
-		if want == nil {
-			return nil
-		}
-		id, _ := want[objects.FieldKeyID].(string)
-
-		existing, rerr := store.Read(ctx, secCtx, id)
-		if rerr != nil {
-			if !errors.Is(rerr, storage.ErrObjectNotFound) && !isNotFoundErr(rerr) {
-				stats.Errors++
-				if firstErr == nil {
-					firstErr = errfmt.Errorf("read %s: %w", id, rerr)
-				}
-				if logger != nil {
-					storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecReadStorageFailed).ObjectID(id).WithError(rerr).Log()
-				}
-
-				return nil
-			}
-			// Create mutates want's status to preliminary origin unless WithPromoteOnCreate is set.
-			leaveStatus := objects.GetString(want, objects.FieldKeyStatus)
-			if cerr := store.Create(migrateCtx, secCtx, want); cerr != nil {
-				stats.Errors++
-				if firstErr == nil {
-					firstErr = errfmt.Errorf("create %s: %w", id, cerr)
-				}
-				if logger != nil {
-					storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecCreateFailed).ObjectID(id).WithError(cerr).Log()
-				}
-
-				return nil
-			}
-			createdStatus := objects.GetString(want, objects.FieldKeyStatus)
-			if leaveStatus != "" && createdStatus != leaveStatus {
-				// Create landed on preliminary origin; walk legal base_object hops
-				// to the seeded leave status.
-				if uerr := promoteBundledObjectSpecLeaveStatus(migrateCtx, store, secCtx, id, leaveStatus); uerr != nil {
-					stats.Errors++
-					if firstErr == nil {
-						firstErr = errfmt.Errorf("promote %s → %s: %w", id, leaveStatus, uerr)
-					}
-					if logger != nil {
-						storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecUpdateFailed).ObjectID(id).WithError(uerr).Log()
-					}
-					return nil
-				}
-				want[objects.FieldKeyStatus] = leaveStatus
-			}
-			stats.Created++
-
-			return nil
-		}
-
-		if bundledObjectSpecMatches(existing, want) {
-			stats.Skipped++
-
-			return nil
-		}
-
-		updates := map[string]any{
-			objects.FieldKeyTitle:         want[objects.FieldKeyTitle],
-			objects.FieldKeyOntology:      want[objects.FieldKeyOntology],
-			objects.FieldKeyFilePath:      want[objects.FieldKeyFilePath],
-			objects.FieldKeySchemaVersion: want[objects.FieldKeySchemaVersion],
-			objects.FieldKeyStatus:        want[objects.FieldKeyStatus],
-			objects.FieldKeySourceType:    want[objects.FieldKeySourceType],
-		}
-		if v := objects.GetString(want, objects.FieldKeyVisibility); v != "" {
-			updates[objects.FieldKeyVisibility] = v
-		}
-		if uerr := store.Update(migrateCtx, secCtx, id, updates); uerr != nil {
-			stats.Errors++
-			if firstErr == nil {
-				firstErr = errfmt.Errorf("update %s: %w", id, uerr)
-			}
-			if logger != nil {
-				storage.StorageLog(logger).Warn(storage.LogEventStorageBundledSpecUpdateFailed).ObjectID(id).WithError(uerr).Log()
-			}
-
-			return nil
-		}
-		stats.Updated++
-
-		return nil
+		return m.collectWalkEntry(path, d, walkErr)
 	})
-
+	for _, id := range m.orderedIDs {
+		m.upsertBundledSpec(ctx, migrateCtx, m.wantedByID[id])
+	}
+	if m.stats.Created > 0 || m.stats.Updated > 0 {
+		if flushErr := caspkg.GetListingIndexWriteQueueForProjectRoot(projectRoot).FlushKindContext(ctx, objects.KindObjectSpec, bundledSpecIndexFlushTimeout); flushErr != nil {
+			return m.stats, errfmt.Newf("flush object_spec listing index after bundled spec migration").Wrap(flushErr)
+		}
+		if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
+			logging.LogSwallowedError(pendingErr)
+		}
+		storage.FlushPendingAuditEvents(ctx, projectRoot, store, secCtx)
+	}
 	if walkErr != nil {
-		return stats, walkErr
+		return m.stats, walkErr
 	}
-	if firstErr != nil && stats.Created == 0 && stats.Updated == 0 && stats.Skipped == 0 {
-		return stats, firstErr
+	if m.firstErr != nil && m.stats.Created == 0 && m.stats.Updated == 0 && m.stats.Skipped == 0 {
+		return m.stats, m.firstErr
 	}
-	if logger != nil && (stats.Created > 0 || stats.Updated > 0) {
+	if logger != nil && (m.stats.Created > 0 || m.stats.Updated > 0) {
 		storage.StorageLog(logger).Info(storage.LogEventStorageBundledSpecFinishedInfo).
-			Int("created", stats.Created).
-			Int("updated", stats.Updated).
-			Int("skipped", stats.Skipped).
-			Int("errors", stats.Errors).
+			Int("created", m.stats.Created).
+			Int("updated", m.stats.Updated).
+			Int("skipped", m.stats.Skipped).
+			Int("errors", m.stats.Errors).
 			Log()
 	}
-	return stats, nil
+	return m.stats, nil
+}
+
+func shouldSkipBundledSpecEntry(path string, d fileutil.DirEntry) bool {
+	if appledouble.SkipDirOrSidecar(d.IsDir(), path) {
+		return true
+	}
+	name := d.Name()
+	if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
+		return true
+	}
+	return strings.HasPrefix(name, "_")
+}
+
+func (m *bundledSpecMigrator) recordFailure(logEvent string, isPath bool, key string, wrappedErr, cause error) {
+	m.stats.Errors++
+	if m.firstErr == nil {
+		m.firstErr = wrappedErr
+	}
+	if m.logger == nil {
+		return
+	}
+	entry := storage.StorageLog(m.logger).Warn(logEvent)
+	if isPath {
+		entry.Path(key).WithError(cause).Log()
+		return
+	}
+	entry.ObjectID(key).WithError(cause).Log()
+}
+
+func (m *bundledSpecMigrator) collectWalkEntry(path string, d fileutil.DirEntry, walkErr error) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if shouldSkipBundledSpecEntry(path, d) {
+		return nil
+	}
+
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		m.recordFailure(storage.LogEventStorageBundledSpecReadFailed, true, path, errfmt.Errorf("read %s: %w", path, err), err)
+		return nil
+	}
+
+	want, err := buildObjectSpecObjectFromBundledFile(m.projectRoot, path, data)
+	if err != nil {
+		m.recordFailure(storage.LogEventStorageBundledSpecBuildFailed, true, path, errfmt.Errorf("%s: %w", path, err), err)
+		return nil
+	}
+	if want == nil {
+		return nil
+	}
+
+	// Deduplicate by deterministic spec ID in lexical walk order (later entry wins,
+	// matching the final state of sequential Create+Update without redundant CAS churn).
+	id := objects.GetString(want, objects.FieldKeyID)
+	if _, seen := m.wantedByID[id]; !seen {
+		m.orderedIDs = append(m.orderedIDs, id)
+	}
+	m.wantedByID[id] = want
+	return nil
+}
+
+func preloadExistingObjectSpecs(ctx context.Context, store storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) map[string]map[string]any {
+	qr, err := store.List(ctx, secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindObjectSpec})
+	if err != nil || qr == nil {
+		return nil
+	}
+	existing := make(map[string]map[string]any, len(qr.Objects))
+	for _, obj := range qr.Objects {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
+			existing[id] = obj
+		}
+	}
+	return existing
+}
+
+func (m *bundledSpecMigrator) upsertBundledSpec(ctx, migrateCtx context.Context, want map[string]any) {
+	id := objects.GetString(want, objects.FieldKeyID)
+	if m.existingByID != nil {
+		existing, ok := m.existingByID[id]
+		if !ok {
+			m.createBundledSpec(migrateCtx, id, want)
+			return
+		}
+		if bundledObjectSpecMatches(existing, want) {
+			m.stats.Skipped++
+			return
+		}
+		m.updateBundledSpec(migrateCtx, id, existing, want)
+		return
+	}
+	existing, rerr := m.store.Read(ctx, m.secCtx, id)
+	if rerr != nil {
+		if !errors.Is(rerr, storage.ErrObjectNotFound) && !isNotFoundErr(rerr) {
+			m.recordFailure(storage.LogEventStorageBundledSpecReadStorageFailed, false, id, errfmt.Errorf("read %s: %w", id, rerr), rerr)
+			return
+		}
+		m.createBundledSpec(migrateCtx, id, want)
+		return
+	}
+	if bundledObjectSpecMatches(existing, want) {
+		m.stats.Skipped++
+		return
+	}
+	m.updateBundledSpec(migrateCtx, id, existing, want)
+}
+
+func (m *bundledSpecMigrator) createBundledSpec(migrateCtx context.Context, id string, want map[string]any) {
+	// Create mutates want's status to preliminary origin unless WithPromoteOnCreate is set.
+	leaveStatus := objects.GetString(want, objects.FieldKeyStatus)
+	if cerr := m.store.Create(migrateCtx, m.secCtx, want); cerr != nil {
+		m.recordFailure(storage.LogEventStorageBundledSpecCreateFailed, false, id, errfmt.Errorf("create %s: %w", id, cerr), cerr)
+		return
+	}
+	createdStatus := objects.GetString(want, objects.FieldKeyStatus)
+	if leaveStatus != "" && createdStatus != leaveStatus {
+		// Create landed on preliminary origin; walk legal base_object hops
+		// to the seeded leave status.
+		if uerr := promoteBundledObjectSpecLeaveStatus(migrateCtx, m.store, m.secCtx, id, leaveStatus); uerr != nil {
+			m.recordFailure(storage.LogEventStorageBundledSpecUpdateFailed, false, id, errfmt.Errorf("promote %s → %s: %w", id, leaveStatus, uerr), uerr)
+			return
+		}
+		want[objects.FieldKeyStatus] = leaveStatus
+	}
+	if m.existingByID != nil {
+		m.existingByID[id] = want
+	}
+	m.stats.Created++
+}
+
+func (m *bundledSpecMigrator) updateBundledSpec(migrateCtx context.Context, id string, existing, want map[string]any) {
+	updates := map[string]any{
+		objects.FieldKeyTitle:         want[objects.FieldKeyTitle],
+		objects.FieldKeyOntology:      want[objects.FieldKeyOntology],
+		objects.FieldKeyFilePath:      want[objects.FieldKeyFilePath],
+		objects.FieldKeySchemaVersion: want[objects.FieldKeySchemaVersion],
+		objects.FieldKeySourceType:    want[objects.FieldKeySourceType],
+	}
+	if objects.GetString(existing, objects.FieldKeyStatus) != objects.GetString(want, objects.FieldKeyStatus) {
+		updates[objects.FieldKeyStatus] = want[objects.FieldKeyStatus]
+	}
+	if uerr := m.store.Update(migrateCtx, m.secCtx, id, updates); uerr != nil {
+		m.recordFailure(storage.LogEventStorageBundledSpecUpdateFailed, false, id, errfmt.Errorf("update %s: %w", id, uerr), uerr)
+		return
+	}
+	m.stats.Updated++
 }
 
 // promoteBundledObjectSpecLeaveStatus walks proposed → approved → in_progress → implemented
@@ -252,7 +321,9 @@ var baseObjectIDRegex = regexp.MustCompile(`^[A-Z]+-\d{3,}$`)
 // ObjectSpecIDForStem computes a deterministic, spec-compliant ID (^[A-Z]+-\d{3,}$) for a bundled spec file stem.
 func ObjectSpecIDForStem(stem string) string {
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(stem))
+	if _, err := h.Write([]byte(stem)); err != nil {
+		return fmt.Sprintf("OBJ-%06d", 100000)
+	}
 	num := (h.Sum32() % 900000) + 100000
 	return fmt.Sprintf("OBJ-%06d", num)
 }

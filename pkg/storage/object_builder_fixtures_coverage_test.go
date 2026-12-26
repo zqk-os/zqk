@@ -59,7 +59,7 @@ func TestStorageExtended_TestObjectBuilder(t *testing.T) {
 		assert.Equal(t, "valA", val)
 
 		// 3. Special field names
-		assert.Equal(t, ConstMiscAccountTestuser, generateTestValueForField("owner_ref", "string", nil, nil, nil, 0))
+		assert.Equal(t, "ACC-SYSTEM", generateTestValueForField("owner_ref", "string", nil, nil, nil, 0))
 		assert.Equal(t, "5m", generateTestValueForField(ConstMiscFlushInterval, "string", nil, nil, nil, 0))
 		assert.NotEmpty(t, generateTestValueForField("collected_at", "string", nil, nil, nil, 0))
 		assert.NotEmpty(t, generateTestValueForField(ConstMiscTargetResolutionDate, "string", nil, nil, nil, 0))
@@ -173,7 +173,7 @@ func TestStorageExtended_TestObjectBuilder(t *testing.T) {
 	})
 
 	t.Run("getSpecialFieldValue", func(t *testing.T) {
-		assert.Equal(t, ConstMiscAccountTestuser, getSpecialFieldValue("owner_ref"))
+		assert.Equal(t, "ACC-SYSTEM", getSpecialFieldValue("owner_ref"))
 		assert.Equal(t, "5m", getSpecialFieldValue(ConstMiscFlushInterval))
 		assert.NotEmpty(t, getSpecialFieldValue("collected_at"))
 		assert.NotEmpty(t, getSpecialFieldValue(ConstMiscTargetResolutionDate))
@@ -262,7 +262,7 @@ func TestStorageExtended_TestObjectBuilderValues(t *testing.T) {
 
 		// Account kind
 		refAcc := generateReferenceID(objects.KindAccount)
-		assert.Equal(t, ConstMiscAccountTestuser, refAcc)
+		assert.Equal(t, "ACC-SYSTEM", refAcc)
 
 		// Empty kind
 		refEmpty := generateReferenceID("")
@@ -319,7 +319,8 @@ func TestStorageExtended_TestObjectBuilderValues(t *testing.T) {
 		// Suffix _refs with account kind
 		listAcc := generateReferenceList("owner_refs", map[string]any{ConstMiscReferenceKind: objects.KindAccount}, 2)
 		assert.Len(t, listAcc, 2)
-		assert.Equal(t, ConstMiscAccountTestuser, listAcc[0])
+		assert.Equal(t, "ACC-SYSTEM", listAcc[0])
+		assert.Equal(t, "ACC-SYSTEM", listAcc[1])
 
 		// Reference list with inferred kind from _refs suffix
 		listInferred := generateReferenceList("untyped_refs", nil, 2)

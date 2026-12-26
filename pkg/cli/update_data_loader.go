@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"io"
 	"maps"
 	"os"
@@ -59,18 +58,7 @@ func ParseFieldFlag(fieldStr string, logger UpdateDataLoaderLogger) (fieldName s
 // ParseFieldValue parses a field value: try JSON first, otherwise treat the whole value as a plain string.
 // Matches internal/cli.FieldParser.ParseFieldValue so object update and internal update behave the same.
 func ParseFieldValue(fieldValue string) any {
-	if fieldValue == emptyValue {
-		return ""
-	}
-	trimmed := strings.TrimSpace(fieldValue)
-	if trimmed == emptyValue {
-		return ""
-	}
-	var parsedValue any
-	if err := json.Unmarshal([]byte(trimmed), &parsedValue); err != nil {
-		return fieldValue
-	}
-	return parsedValue
+	return strutil.ParseJSONOrString(fieldValue)
 }
 
 // BuildUpdatesFromFieldFlags builds updates map from --field flags
@@ -97,7 +85,8 @@ func BuildUpdatesFromFieldFlags(cmd *cobra.Command, logger UpdateDataLoaderLogge
 func LoadUpdatesFromFile(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map[string]any, error) {
 	var flags FlagBag
 	filePath := flags.String(cmd, updateFileFlagName)
-	if flags.Err() != nil || filePath == emptyValue {
+	if flagErr := flags.Err(); flagErr != nil || filePath == emptyValue {
+		logging.LogSwallowedError(flagErr)
 		return nil, nil
 	}
 
@@ -131,7 +120,8 @@ func LoadUpdatesFromFile(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map
 func LoadUpdatesFromData(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map[string]any, error) {
 	var flags FlagBag
 	dataStr := flags.String(cmd, updateDataFlagName)
-	if flags.Err() != nil || dataStr == emptyValue {
+	if flagErr := flags.Err(); flagErr != nil || dataStr == emptyValue {
+		logging.LogSwallowedError(flagErr)
 		return nil, nil
 	}
 

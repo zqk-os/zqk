@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -42,6 +43,45 @@ func (s *Server) fileSandboxRoot() string {
 	return fileSandboxRoot(s.GetProjectRoot())
 }
 
+func resolvePathUnderAbsRoot(absRoot, path, rootLabel string) (string, error) {
+	if filepath.IsAbs(path) {
+		if !paths.UnderProjectRoot(absRoot, path) {
+			return "", fmt.Errorf("access denied: path %q escapes %s", path, rootLabel)
+		}
+		return filepath.Clean(path), nil
+	}
+	resolvedPath, err := paths.ProjectPath(absRoot, path)
+	if err != nil {
+		return "", fmt.Errorf("access denied: path %q escapes %s: %w", path, rootLabel, err)
+	}
+	return resolvedPath, nil
+}
+
+func resolveAndVerifySymlinkedTarget(absRoot, resolvedPath string) (evalRoot, finalTarget string, err error) {
+	evalRoot = absRoot
+	if ev, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
+		evalRoot = ev
+	}
+
+	evalDir, err := resolveTargetPathWithSymlinks(filepath.Dir(resolvedPath))
+	if err != nil {
+		return "", "", err
+	}
+	if !paths.UnderProjectRoot(evalRoot, evalDir) {
+		return "", "", fmt.Errorf("access denied: directory symlink traversal outside project root")
+	}
+
+	finalTarget, err = resolveTargetPathWithSymlinks(resolvedPath)
+	if err != nil {
+		return "", "", err
+	}
+	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
+		return "", "", fmt.Errorf("access denied: file symlink traversal outside project root")
+	}
+
+	return evalRoot, finalTarget, nil
+}
+
 func resolveSandboxPath(root, path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("path is required")
@@ -55,39 +95,13 @@ func resolveSandboxPath(root, path string) (string, error) {
 	}
 	absRoot = filepath.Clean(absRoot)
 
-	var resolvedPath string
-	if filepath.IsAbs(path) {
-		if !paths.UnderProjectRoot(absRoot, path) {
-			return "", fmt.Errorf("access denied: path %q escapes sandbox root", path)
-		}
-		resolvedPath = filepath.Clean(path)
-	} else {
-		var err error
-		resolvedPath, err = paths.ProjectPath(absRoot, path)
-		if err != nil {
-			return "", fmt.Errorf("access denied: path %q escapes sandbox root: %w", path, err)
-		}
-	}
-
-	evalRoot := absRoot
-	if ev, err := filepath.EvalSymlinks(absRoot); err == nil {
-		evalRoot = ev
-	}
-
-	evalDir, err := resolveTargetPathWithSymlinks(filepath.Dir(resolvedPath))
+	resolvedPath, err := resolvePathUnderAbsRoot(absRoot, path, "sandbox root")
 	if err != nil {
 		return "", err
 	}
-	if !paths.UnderProjectRoot(evalRoot, evalDir) {
-		return "", fmt.Errorf("access denied: directory symlink traversal outside project root")
-	}
 
-	finalTarget, err := resolveTargetPathWithSymlinks(resolvedPath)
-	if err != nil {
+	if _, _, err := resolveAndVerifySymlinkedTarget(absRoot, resolvedPath); err != nil {
 		return "", err
-	}
-	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
-		return "", fmt.Errorf("access denied: file symlink traversal outside project root")
 	}
 
 	return resolvedPath, nil
@@ -476,18 +490,9 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 	}
 	absRoot = filepath.Clean(absRoot)
 	// Resolve and ensure path stays within project root (no path traversal outside root)
-	var resolvedPath string
-	if filepath.IsAbs(path) {
-		if !paths.UnderProjectRoot(absRoot, path) {
-			return fmt.Errorf("access denied: path %q escapes project root", path)
-		}
-		resolvedPath = filepath.Clean(path)
-	} else {
-		var err error
-		resolvedPath, err = paths.ProjectPath(absRoot, path)
-		if err != nil {
-			return fmt.Errorf("access denied: path %q escapes project root: %w", path, err)
-		}
+	resolvedPath, err := resolvePathUnderAbsRoot(absRoot, path, "project root")
+	if err != nil {
+		return err
 	}
 
 	if resolvedPath == absRoot {
@@ -512,33 +517,15 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		return err
 	}
 
-	// Evaluate absRoot to resolve symlinks (e.g. macOS /var -> /private/var)
-	// so we can compare evaluated paths correctly.
-	evalRoot := absRoot
-	if ev, err := filepath.EvalSymlinks(absRoot); err == nil {
-		evalRoot = ev
-	}
-
 	// CRIT-CEF-R2-SEC-PATH-TRAVERSAL (issues #1842, #1843): Resolve parent directory
 	// and final target BEFORE EnsureDir so dangling directory/file symlinks cannot create
 	// directories or files outside evalRoot, and re-verify guarded/denied paths on the real target.
-	evalDir, err := resolveTargetPathWithSymlinks(filepath.Dir(resolvedPath))
-	if err != nil {
-		return err
-	}
-	if !paths.UnderProjectRoot(evalRoot, evalDir) {
-		return fmt.Errorf("access denied: directory symlink traversal outside project root")
-	}
-
-	finalTarget, err := resolveTargetPathWithSymlinks(resolvedPath)
+	evalRoot, finalTarget, err := resolveAndVerifySymlinkedTarget(absRoot, resolvedPath)
 	if err != nil {
 		return err
 	}
 	if finalTarget == evalRoot {
 		return fmt.Errorf("access denied: cannot overwrite project root %q as a file", path)
-	}
-	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
-		return fmt.Errorf("access denied: file symlink traversal outside project root")
 	}
 
 	if evalRel, relErr := filepath.Rel(evalRoot, finalTarget); relErr == nil {
@@ -571,46 +558,59 @@ func requireSandboxPathAndContent(args map[string]any) (path string, content str
 	return path, content, nil
 }
 
-func (s *Server) handleAgentReadFileTool(ctx context.Context, args map[string]any) (any, error) {
+func (s *Server) readSandboxFileFromArgs(args map[string]any) (string, string, error) {
 	path, ok := args[objects.FieldKeyPath].(string)
 	if !ok || path == "" {
-		return nil, fmt.Errorf("path is required")
+		return "", "", fmt.Errorf("path is required")
 	}
 	content, err := s.readGuardedWorkspaceFile(path)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	return string(content), nil
+	return path, string(content), nil
 }
 
-func (s *Server) handleAgentWriteFileTool(ctx context.Context, args map[string]any) (any, error) {
+func (s *Server) writeSandboxFileFromArgs(args map[string]any) (string, error) {
 	path, content, err := requireSandboxPathAndContent(args)
+	if err != nil {
+		return "", err
+	}
+	if err := s.writeGuardedWorkspaceFile(path, content); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (s *Server) handleAgentReadFileTool(_ context.Context, args map[string]any) (any, error) {
+	_, content, err := s.readSandboxFileFromArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.writeGuardedWorkspaceFile(path, content); err != nil {
+	return content, nil
+}
+
+func (s *Server) handleAgentWriteFileTool(_ context.Context, args map[string]any) (any, error) {
+	path, err := s.writeSandboxFileFromArgs(args)
+	if err != nil {
 		return nil, err
 	}
 	return fmt.Sprintf("Successfully wrote to %s", path), nil
 }
 
-func (s *Server) handleAgentReadCodeTool(ctx context.Context, args map[string]any) (any, error) {
-	path, ok := args[objects.FieldKeyPath].(string)
-	if !ok || path == "" {
-		return nil, fmt.Errorf("path is required")
-	}
-	content, err := s.readGuardedWorkspaceFile(path)
+func (s *Server) handleAgentReadCodeTool(_ context.Context, args map[string]any) (any, error) {
+	path, result, err := s.readSandboxFileFromArgs(args)
 	if err != nil {
 		return nil, err
 	}
 
-	result := string(content)
-
 	if strings.HasSuffix(path, ".go") {
-		targetPath, err := resolveSandboxPath(s.fileSandboxRoot(), path)
-		if err == nil {
+		targetPath, resolveErr := resolveSandboxPath(s.fileSandboxRoot(), path)
+		if resolveErr == nil {
 			auditor := qa.NewASTAuditor()
-			violations, _ := auditor.AuditFile(targetPath)
+			violations, auditErr := auditor.AuditFile(targetPath)
+			if auditErr != nil {
+				logging.LogSwallowedError(auditErr)
+			}
 			if len(violations) > 0 {
 				result += "\n\n--- AST AUDIT VIOLATIONS ---\n"
 				for _, v := range violations {
@@ -624,37 +624,101 @@ func (s *Server) handleAgentReadCodeTool(ctx context.Context, args map[string]an
 	return result, nil
 }
 
-func (s *Server) handleAgentWriteCodeTool(ctx context.Context, args map[string]any) (any, error) {
-	path, content, err := requireSandboxPathAndContent(args)
+func formatWriteCodeASTAudit(targetFile string) string {
+	auditor := qa.NewASTAuditor()
+	violations, err := auditor.AuditFile(targetFile)
 	if err != nil {
-		return nil, err
+		return fmt.Sprintf("Warning: Failed to parse Go code for AST audit: %v\n", err)
 	}
-	if err := s.writeGuardedWorkspaceFile(path, content); err != nil {
+	if len(violations) == 0 {
+		return "AST Audit Passed: Code is structurally compliant with ZQK standards.\n"
+	}
+	var b strings.Builder
+	b.WriteString("\n--- CRITICAL AST AUDIT VIOLATIONS DETECTED ---\n")
+	for _, v := range violations {
+		fmt.Fprintf(&b, "- [%s] %s (Line %d)\n", v.Severity, v.Message, v.Pos.Line)
+	}
+	b.WriteString("You MUST fix these architectural violations immediately.\n")
+	return b.String()
+}
+
+func (s *Server) handleAgentWriteCodeTool(_ context.Context, args map[string]any) (any, error) {
+	path, err := s.writeSandboxFileFromArgs(args)
+	if err != nil {
 		return nil, err
 	}
 
 	result := fmt.Sprintf("Successfully wrote to %s\n", path)
-
 	if strings.HasSuffix(path, ".go") {
-		targetFile, err := resolveSandboxPath(s.fileSandboxRoot(), path)
-		if err == nil {
-			auditor := qa.NewASTAuditor()
-			violations, err := auditor.AuditFile(targetFile)
-			if err != nil {
-				result += fmt.Sprintf("Warning: Failed to parse Go code for AST audit: %v\n", err)
-			} else if len(violations) > 0 {
-				result += "\n--- CRITICAL AST AUDIT VIOLATIONS DETECTED ---\n"
-				for _, v := range violations {
-					result += fmt.Sprintf("- [%s] %s (Line %d)\n", v.Severity, v.Message, v.Pos.Line)
-				}
-				result += "You MUST fix these architectural violations immediately.\n"
-			} else {
-				result += "AST Audit Passed: Code is structurally compliant with ZQK standards.\n"
-			}
+		if targetFile, resolveErr := resolveSandboxPath(s.fileSandboxRoot(), path); resolveErr == nil {
+			result += formatWriteCodeASTAudit(targetFile)
 		}
 	}
-
 	return result, nil
+}
+
+func resolveSandboxBashWorkDir(sandboxRoot string, args map[string]any) (dir, fallbackMsg string, err error) {
+	rawDir := objects.GetString(args, "dir")
+	if rawDir == "" {
+		return "", "", nil
+	}
+	if err := checkMCPSensitiveCredentialReadDenylist(rawDir); err != nil {
+		return "", "", err
+	}
+	resolvedDir, err := resolveSandboxPath(sandboxRoot, rawDir)
+	if err != nil {
+		return "", "", fmt.Errorf("access denied: path %q escapes project root", rawDir)
+	}
+	absRoot, evalRoot, rootErr := resolveSandboxRoots(sandboxRoot)
+	if rootErr != nil {
+		return "", "", rootErr
+	}
+	if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolvedDir); err != nil {
+		return "", "", err
+	}
+	if _, statErr := fileutil.Stat(resolvedDir); statErr == nil {
+		return resolvedDir, "", nil
+	}
+	return "", fmt.Sprintf("Warning: specified working directory %q does not exist; falling back to current directory.\n", rawDir), nil
+}
+
+func stageHighRiskBashCommand(projectRoot, command string) (string, error) {
+	wal, err := tde.NewStagingWAL(projectRoot)
+	if err != nil {
+		return "", fmt.Errorf("failed to open TDE WAL: %w", err)
+	}
+	defer wal.Close()
+
+	env := tde.Envelope{
+		ID:         fmt.Sprintf("TDE-BASH-%d", time.Now().UnixNano()),
+		Kind:       "os_command",
+		TargetID:   "local_os",
+		Operation:  "bash_command",
+		PayloadB64: base64.StdEncoding.EncodeToString([]byte(command)),
+		ExecuteAt:  time.Now().UTC(),
+	}
+	if err := wal.Stage(env); err != nil {
+		return "", fmt.Errorf("failed to stage TDE envelope: %w", err)
+	}
+	return fmt.Sprintf("HIGH-RISK COMMAND BLOCKED. Staged to Autonomy Inbox for Time-Delayed Execution.\nEnvelope ID: %s\nCommand: %s", env.ID, command), nil
+}
+
+func formatBashExecutionResult(execCtx context.Context, stdout, stderr string, runErr error) string {
+	out := []string{"Bash Execution Result:"}
+	if runErr != nil {
+		if execCtx.Err() == context.DeadlineExceeded {
+			out = append(out, "Error: Command timed out after 1 minute (kernel safety policy limit reached)")
+		} else {
+			out = append(out, fmt.Sprintf("Error: %v", runErr))
+		}
+	}
+	if stdout != "" {
+		out = append(out, "Stdout:", stdout)
+	}
+	if stderr != "" {
+		out = append(out, "Stderr:", stderr)
+	}
+	return strings.Join(out, "\n")
 }
 
 func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string]any) (any, error) {
@@ -673,28 +737,9 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	}
 
 	sandboxRoot := s.fileSandboxRoot()
-	dir := ""
-	var fallbackMsg string
-	if rawDir, ok := args["dir"].(string); ok && rawDir != "" {
-		if err := checkMCPSensitiveCredentialReadDenylist(rawDir); err != nil {
-			return nil, err
-		}
-		resolvedDir, err := resolveSandboxPath(sandboxRoot, rawDir)
-		if err != nil {
-			return nil, fmt.Errorf("access denied: path %q escapes project root", rawDir)
-		}
-		absRoot, evalRoot, rootErr := resolveSandboxRoots(sandboxRoot)
-		if rootErr != nil {
-			return nil, rootErr
-		}
-		if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolvedDir); err != nil {
-			return nil, err
-		}
-		if _, err := fileutil.Stat(resolvedDir); err == nil {
-			dir = resolvedDir
-		} else {
-			fallbackMsg = fmt.Sprintf("Warning: specified working directory %q does not exist; falling back to current directory.\n", rawDir)
-		}
+	dir, fallbackMsg, err := resolveSandboxBashWorkDir(sandboxRoot, args)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := checkSandboxCommandPaths(command, sandboxRoot, dir); err != nil {
@@ -702,37 +747,15 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	}
 
 	if s.isHighRiskBashCommand(ctx, command) {
-		projectRoot := s.GetProjectRoot()
-		wal, err := tde.NewStagingWAL(projectRoot)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open TDE WAL: %w", err)
-		}
-		defer wal.Close()
-
-		env := tde.Envelope{
-			ID:         fmt.Sprintf("TDE-BASH-%d", time.Now().UnixNano()),
-			Kind:       "os_command",
-			TargetID:   "local_os",
-			Operation:  "bash_command",
-			PayloadB64: base64.StdEncoding.EncodeToString([]byte(command)),
-			ExecuteAt:  time.Now().UTC(),
-		}
-
-		if err := wal.Stage(env); err != nil {
-			return nil, fmt.Errorf("failed to stage TDE envelope: %w", err)
-		}
-
-		return fmt.Sprintf("HIGH-RISK COMMAND BLOCKED. Staged to Autonomy Inbox for Time-Delayed Execution.\nEnvelope ID: %s\nCommand: %s", env.ID, command), nil
+		return stageHighRiskBashCommand(s.GetProjectRoot(), command)
 	}
 
 	// Enforce kernel policy: wrap execution in a 1-minute timeout to prevent hangs
 	execCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	defer cancel()
 
-	workDir := ""
-	if dir != "" {
-		workDir = dir
-	} else if sandboxRoot != "" && sandboxRoot != "." {
+	workDir := dir
+	if workDir == "" && sandboxRoot != "" && sandboxRoot != "." {
 		workDir = sandboxRoot
 	}
 
@@ -741,33 +764,8 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 		stderr.WriteString(fallbackMsg)
 	}
 
-	err = executeSandboxSegments(execCtx, segments, sandboxedBashEnv(os.Environ()), workDir, &stdout, &stderr)
-
-	result := map[string]any{
-		"stdout": stdout.String(),
-		"stderr": stderr.String(),
-	}
-	if err != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
-			result["error"] = "Command timed out after 1 minute (kernel safety policy limit reached)"
-		} else {
-			result["error"] = err.Error()
-		}
-	}
-
-	// Format result
-	out := []string{"Bash Execution Result:"}
-	if result["error"] != nil {
-		out = append(out, fmt.Sprintf("Error: %v", result["error"]))
-	}
-	if result["stdout"] != "" {
-		out = append(out, "Stdout:", stdout.String())
-	}
-	if result["stderr"] != "" {
-		out = append(out, "Stderr:", stderr.String())
-	}
-
-	return strings.Join(out, "\n"), nil
+	runErr := executeSandboxSegments(execCtx, segments, sandboxedBashEnv(os.Environ()), workDir, &stdout, &stderr)
+	return formatBashExecutionResult(execCtx, stdout.String(), stderr.String(), runErr), nil
 }
 
 // executeSandboxSegments runs validated command segments directly via execwrap.CommandContext
@@ -809,6 +807,90 @@ func executeSandboxSegments(
 	return lastErr
 }
 
+func closeSandboxPipeFile(f **os.File) {
+	if *f == nil {
+		return
+	}
+	if err := (*f).Close(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	*f = nil
+}
+
+func closeAllSandboxPipes(readEnds, writeEnds []*os.File) {
+	for idx := range readEnds {
+		closeSandboxPipeFile(&readEnds[idx])
+		closeSandboxPipeFile(&writeEnds[idx])
+	}
+}
+
+func buildSandboxSegmentCmd(
+	ctx context.Context,
+	seg sandboxCommandSegment,
+	baseEnv []string,
+	workDir string,
+) *exec.Cmd {
+	cmd := execwrap.CommandContext(ctx, seg.tokens[0], seg.tokens[1:]...)
+	cmd.Env = append(slices.Clone(baseEnv), seg.envVars...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	return cmd
+}
+
+func terminateStartedSandboxCmds(started []*exec.Cmd) {
+	for _, startedCmd := range started {
+		if startedCmd.Process != nil {
+			if err := startedCmd.Process.Kill(); err != nil {
+				logging.LogSwallowedError(err)
+			}
+		}
+		if err := startedCmd.Wait(); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+}
+
+func prepareSandboxPipelineCmds(
+	ctx context.Context,
+	pipeline []sandboxCommandSegment,
+	baseEnv []string,
+	workDir string,
+	stdout io.Writer,
+) (cmds []*exec.Cmd, stageErrs []bytes.Buffer, readEnds, writeEnds []*os.File, err error) {
+	cmds = make([]*exec.Cmd, 0, len(pipeline))
+	stageErrs = make([]bytes.Buffer, len(pipeline))
+	readEnds = make([]*os.File, len(pipeline))
+	writeEnds = make([]*os.File, len(pipeline))
+
+	for idx, seg := range pipeline {
+		if len(seg.tokens) == 0 {
+			closeAllSandboxPipes(readEnds, writeEnds)
+			return nil, nil, nil, nil, fmt.Errorf("%s: empty command in pipeline", sandboxDenyPrefix)
+		}
+		cmd := buildSandboxSegmentCmd(ctx, seg, baseEnv, workDir)
+		cmd.Stderr = &stageErrs[idx]
+
+		if idx > 0 {
+			cmd.Stdin = readEnds[idx]
+		}
+		if idx < len(pipeline)-1 {
+			r, w, pipeErr := os.Pipe()
+			if pipeErr != nil {
+				closeAllSandboxPipes(readEnds, writeEnds)
+				return nil, nil, nil, nil, fmt.Errorf("failed to create pipeline pipe: %w", pipeErr)
+			}
+			writeEnds[idx] = w
+			readEnds[idx+1] = r
+			cmd.Stdout = w
+		} else {
+			cmd.Stdout = stdout
+		}
+		cmds = append(cmds, cmd)
+	}
+	return cmds, stageErrs, readEnds, writeEnds, nil
+}
+
 func runSandboxPipeline(
 	ctx context.Context,
 	pipeline []sandboxCommandSegment,
@@ -825,85 +907,27 @@ func runSandboxPipeline(
 		if len(seg.tokens) == 0 {
 			return nil
 		}
-		cmd := execwrap.CommandContext(ctx, seg.tokens[0], seg.tokens[1:]...)
-		cmd.Env = append(slices.Clone(baseEnv), seg.envVars...)
-		if workDir != "" {
-			cmd.Dir = workDir
-		}
+		cmd := buildSandboxSegmentCmd(ctx, seg, baseEnv, workDir)
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		return cmd.Run()
 	}
 
-	cmds := make([]*exec.Cmd, 0, len(pipeline))
-	stageErrs := make([]bytes.Buffer, len(pipeline))
-	readEnds := make([]*os.File, len(pipeline))
-	writeEnds := make([]*os.File, len(pipeline))
-
-	closeAllPipes := func() {
-		for idx := range pipeline {
-			if readEnds[idx] != nil {
-				_ = readEnds[idx].Close()
-				readEnds[idx] = nil
-			}
-			if writeEnds[idx] != nil {
-				_ = writeEnds[idx].Close()
-				writeEnds[idx] = nil
-			}
-		}
-	}
-
-	for idx, seg := range pipeline {
-		if len(seg.tokens) == 0 {
-			closeAllPipes()
-			return fmt.Errorf("%s: empty command in pipeline", sandboxDenyPrefix)
-		}
-		cmd := execwrap.CommandContext(ctx, seg.tokens[0], seg.tokens[1:]...)
-		cmd.Env = append(slices.Clone(baseEnv), seg.envVars...)
-		if workDir != "" {
-			cmd.Dir = workDir
-		}
-		cmd.Stderr = &stageErrs[idx]
-
-		if idx > 0 {
-			cmd.Stdin = readEnds[idx]
-		}
-		if idx < len(pipeline)-1 {
-			r, w, err := os.Pipe()
-			if err != nil {
-				closeAllPipes()
-				return fmt.Errorf("failed to create pipeline pipe: %w", err)
-			}
-			writeEnds[idx] = w
-			readEnds[idx+1] = r
-			cmd.Stdout = w
-		} else {
-			cmd.Stdout = stdout
-		}
-		cmds = append(cmds, cmd)
+	cmds, stageErrs, readEnds, writeEnds, err := prepareSandboxPipelineCmds(ctx, pipeline, baseEnv, workDir, stdout)
+	if err != nil {
+		return err
 	}
 
 	started := make([]*exec.Cmd, 0, len(cmds))
 	for idx, cmd := range cmds {
 		if err := cmd.Start(); err != nil {
-			closeAllPipes()
-			for _, startedCmd := range started {
-				if startedCmd.Process != nil {
-					_ = startedCmd.Process.Kill()
-				}
-				_ = startedCmd.Wait()
-			}
+			closeAllSandboxPipes(readEnds, writeEnds)
+			terminateStartedSandboxCmds(started)
 			return err
 		}
 		started = append(started, cmd)
-		if writeEnds[idx] != nil {
-			_ = writeEnds[idx].Close()
-			writeEnds[idx] = nil
-		}
-		if readEnds[idx] != nil {
-			_ = readEnds[idx].Close()
-			readEnds[idx] = nil
-		}
+		closeSandboxPipeFile(&writeEnds[idx])
+		closeSandboxPipeFile(&readEnds[idx])
 	}
 
 	var lastErr error
@@ -914,7 +938,9 @@ func runSandboxPipeline(
 	}
 	for idx := range started {
 		if stageErrs[idx].Len() > 0 && stderr != nil {
-			_, _ = stderr.Write(stageErrs[idx].Bytes())
+			if _, writeErr := stderr.Write(stageErrs[idx].Bytes()); writeErr != nil {
+				logging.LogSwallowedError(writeErr)
+			}
 		}
 	}
 	return lastErr
