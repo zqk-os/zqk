@@ -202,8 +202,18 @@ func formatHeaderName(ret ProjectionItem) string {
 
 func buildHeaders(returns []ProjectionItem) []string {
 	headers := make([]string, 0, len(returns))
+	seen := make(map[string]int, len(returns))
 	for _, ret := range returns {
-		headers = append(headers, formatHeaderName(ret))
+		header := formatHeaderName(ret)
+		headers = append(headers, header)
+		seen[header]++
+	}
+	// An unaliased aggregate that shares its header with another column, as in
+	// RETURN p.status, count(p.status), is renamed so neither value is lost.
+	for i, ret := range returns {
+		if ret.Aggregate != "" && ret.Alias == "" && seen[headers[i]] > 1 {
+			headers[i] = strings.ToLower(ret.Aggregate) + "(" + ret.Expression + ")"
+		}
 	}
 	return headers
 }
@@ -258,7 +268,7 @@ func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []Proj
 		}
 	}
 	if hasAggregates {
-		return e.projectAggregates(filtered, returns, headers)
+		return e.projectGroupedAggregates(filtered, returns, headers, with)
 	}
 	outputRows := make([]map[string]any, 0, len(filtered))
 	for _, b := range filtered {
@@ -1349,7 +1359,65 @@ func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret Projecti
 	return node
 }
 
+// projectGroupedAggregates emits one row per distinct tuple of non-aggregate,
+// non-literal projections, in first-seen order. With no grouping keys the whole
+// input is one group, so an empty input still yields a single row.
+func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
+	keyIdx := groupingKeyIndexes(returns)
+	if len(keyIdx) == 0 {
+		return e.projectAggregates(bindings, returns, headers)
+	}
+	var order []string
+	groups := make(map[string][]map[string]string)
+	keyValues := make(map[string][]any)
+	for _, b := range bindings {
+		values := make([]any, len(keyIdx))
+		for j, i := range keyIdx {
+			values[j] = e.resolveReturnValue(b, returns[i], with)
+		}
+		key := groupingKey(values)
+		if _, seen := groups[key]; !seen {
+			order = append(order, key)
+			keyValues[key] = values
+		}
+		groups[key] = append(groups[key], b)
+	}
+	rows := make([]map[string]any, 0, len(order))
+	for _, key := range order {
+		row := e.aggregateRow(groups[key], returns, headers)
+		for j, i := range keyIdx {
+			row[headers[i]] = keyValues[key][j]
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func groupingKeyIndexes(returns []ProjectionItem) []int {
+	var keyIdx []int
+	for i, ret := range returns {
+		if ret.Aggregate == "" && !ret.IsLiteral {
+			keyIdx = append(keyIdx, i)
+		}
+	}
+	return keyIdx
+}
+
+// groupingKey encodes the dynamic type with each value so 1 and "1" form
+// separate groups.
+func groupingKey(values []any) string {
+	var sb strings.Builder
+	for _, v := range values {
+		fmt.Fprintf(&sb, "%T\x00%v\x1f", v, v)
+	}
+	return sb.String()
+}
+
 func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string) []map[string]any {
+	return []map[string]any{e.aggregateRow(bindings, returns, headers)}
+}
+
+func (e *QueryExecutor) aggregateRow(bindings []map[string]string, returns []ProjectionItem, headers []string) map[string]any {
 	row := make(map[string]any, len(returns))
 	for i, ret := range returns {
 		hdr := headers[i]
@@ -1376,11 +1444,28 @@ func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns 
 				}
 			}
 			row[hdr] = collected
+		case "MIN":
+			row[hdr] = e.extremeValue(bindings, ret, -1)
+		case "MAX":
+			row[hdr] = e.extremeValue(bindings, ret, 1)
 		default:
 			row[hdr] = e.resolveDefaultAggregateValue(bindings, ret)
 		}
 	}
-	return []map[string]any{row}
+	return row
+}
+
+// extremeValue returns the smallest (sign -1) or largest (sign 1) non-null
+// value under the ORDER BY total order, or nil when every value is null.
+func (e *QueryExecutor) extremeValue(bindings []map[string]string, ret ProjectionItem, sign int) any {
+	var best any
+	for _, b := range bindings {
+		val := e.resolveProjectionValue(b, ret)
+		if val != nil && (best == nil || sortCompare(val, best)*sign > 0) {
+			best = val
+		}
+	}
+	return best
 }
 
 func (e *QueryExecutor) resolveDefaultAggregateValue(bindings []map[string]string, ret ProjectionItem) any {
@@ -1428,15 +1513,43 @@ func (e *QueryExecutor) sortRows(rows []map[string]any, orderBy []OrderByItem, h
 				return ob.Direction != "ASC"
 			}
 
-			strI := fmt.Sprintf("%v", valI)
-			strJ := fmt.Sprintf("%v", valJ)
-			if strI != strJ {
+			if order := sortCompare(valI, valJ); order != 0 {
 				if ob.Direction == "DESC" {
-					return strI > strJ
+					return order > 0
 				}
-				return strI < strJ
+				return order < 0
 			}
 		}
 		return false
 	})
+}
+
+// sortRank groups non-null values into ordered domains so mixed-type columns
+// still sort under a total order.
+func sortRank(v any) int {
+	if _, ok := v.(bool); ok {
+		return 0
+	}
+	if _, ok := orderingNumber(v); ok {
+		return 1
+	}
+	if _, ok := orderingInstant(v); ok {
+		return 2
+	}
+	if _, ok := v.(string); ok {
+		return 3
+	}
+	return 4
+}
+
+// sortCompare orders non-null values by domain rank, then within the domain by
+// the same rules as WHERE ordering comparisons, falling back to their text.
+func sortCompare(a, b any) int {
+	if rankA, rankB := sortRank(a), sortRank(b); rankA != rankB {
+		return cmp.Compare(rankA, rankB)
+	}
+	if order, ok := orderValues(a, b); ok {
+		return order
+	}
+	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
 }

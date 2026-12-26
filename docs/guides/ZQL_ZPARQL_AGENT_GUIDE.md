@@ -76,7 +76,7 @@ Supports binary comparisons and boolean logic:
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
 - First non-null projection: `coalesce(g.note, "none")`
 - Literal projection: `RETURN "literal", 42, true, null` projects string, number, boolean, and null literals; malformed literal projections fail closed
-- Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
+- Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`, `MIN`, `MAX` (grouping: [§3.3](#33-implicit-aggregate-grouping))
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
 ### 2.5 Practical Examples
@@ -128,6 +128,19 @@ MATCH (p:priority_plan) WHERE p.created_at > '2026-12-26T00:00:00.5Z' RETURN p.i
 ```
 
 An instant never orders against a number. A plain string that is not a timestamp still compares lexicographically. Equality (`=`) is unchanged and compares text.
+
+### 3.3 Implicit Aggregate Grouping
+
+When `RETURN` mixes aggregates (`COUNT`, `COLLECT`, `MIN`, `MAX`) with other projections, every non-aggregate, non-literal projection is a grouping key. The result has one row per distinct key tuple, in first-seen order unless `ORDER BY` is given. `null` is its own key, and `1` and `'1'` are different keys. With no keys, the whole match is one group, so `RETURN count(*)` over no rows still returns `0`.
+
+```zparql
+// One row per status; the counts sum to the total plan count.
+MATCH (p:priority_plan) RETURN p.status AS status, count(*) AS n ORDER BY n DESC;
+// Several keys, plus per-group COLLECT/MIN/MAX (MIN/MAX skip nulls).
+MATCH (b:backlog_item) RETURN b.status AS status, b.priority_tier AS tier, count(b) AS n, collect(b.id) AS ids, min(b.created_at) AS first;
+```
+
+`DISTINCT`, `ORDER BY`, `LIMIT`, and `SKIP`/`OFFSET` apply to the grouped rows. `ORDER BY` and `MIN`/`MAX` use the comparison rules above, so counts sort numerically and timestamps chronologically. Alias aggregates with `AS` for stable column names. An unaliased aggregate that would share a column with a key is renamed, so `RETURN p.status, count(p.status)` returns `p.status` and `count(p.status)` columns.
 
 ---
 
