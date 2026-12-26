@@ -169,6 +169,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Require Cross-Repository Docs Deploy Token
+        if: ${{ steps.resolve.outputs.dry_run != 'true' }}
+        env:
+          DOCS_PAT: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DOCS_PAT:-}" ]; then
+            echo "::error::Missing cross-repository docs deploy token: configure repository secret RELEASE_PUBLISH_TOKEN (or legacy DOCS_DEPLOY_TOKEN) with contents: write on zqk-os/zqk-docs and zqk-os/homebrew-tap before publishing a release. See docs/guides/RELEASE_OPERATIONS.md." >&2
+            exit 1
+          fi
+
       - name: Cut Annotated Release Tag on Main
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' }}
         env:
@@ -191,7 +202,7 @@ jobs:
 
   goreleaser:
     name: Build, Sign & Publish Release
-    needs: prepare
+    needs: [prepare, docs-portal]
     if: ${{ needs.prepare.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -291,7 +302,7 @@ jobs:
 
   docs-portal:
     name: Build & Verify Docs Portal
-    needs: [prepare, goreleaser]
+    needs: prepare
     if: ${{ needs.prepare.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
