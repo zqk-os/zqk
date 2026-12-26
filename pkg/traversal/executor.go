@@ -895,98 +895,11 @@ func truthFromBool(value bool) truthValue {
 func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr) (truthValue, error) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
-		nodeID, ok := bindings[x.Property.Variable]
-		if !ok || (x.RightRef != nil && nodeID == "") {
-			if x.RightRef != nil {
-				return truthUnknown, nil
-			}
-			return truthFalse, nil
-		}
-		node, ok := e.index.GetNode(nodeID)
-		if !ok {
-			if x.RightRef != nil {
-				return truthUnknown, nil
-			}
-			return truthFalse, nil
-		}
-		actualVal := node[x.Property.Field]
-		if x.RightRef != nil {
-			expected, bound := e.resolveRightHandReference(bindings, *x.RightRef)
-			if !bound {
-				return truthUnknown, nil
-			}
-			matched, err := compareValues(actualVal, x.Op, expected)
-			return truthFromBool(matched), err
-		}
-		matched, err := compareValues(actualVal, x.Op, x.Value)
-		return truthFromBool(matched), err
-
+		return e.evaluateComparisonTruth(bindings, x)
 	case LogicalExpr:
-		if strings.EqualFold(x.Op, "AND") {
-			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
-			if err != nil || leftMatch == truthFalse {
-				return truthFalse, err
-			}
-			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
-			if err != nil {
-				return truthFalse, err
-			}
-			if rightMatch == truthFalse {
-				return truthFalse, nil
-			}
-			if leftMatch == truthUnknown || rightMatch == truthUnknown {
-				return truthUnknown, nil
-			}
-			return truthTrue, nil
-		} else if strings.EqualFold(x.Op, "OR") {
-			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
-			if err != nil {
-				return truthFalse, err
-			}
-			if leftMatch == truthTrue {
-				return truthTrue, nil
-			}
-			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
-			if err != nil {
-				return truthFalse, err
-			}
-			if rightMatch == truthTrue {
-				return truthTrue, nil
-			}
-			if leftMatch == truthUnknown || rightMatch == truthUnknown {
-				return truthUnknown, nil
-			}
-			return truthFalse, nil
-		} else if strings.EqualFold(x.Op, "XOR") {
-			leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
-			if err != nil {
-				return truthFalse, err
-			}
-			rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
-			if err != nil {
-				return truthFalse, err
-			}
-			if leftMatch == truthUnknown || rightMatch == truthUnknown {
-				return truthUnknown, nil
-			}
-			return truthFromBool(leftMatch != rightMatch), nil
-		}
-		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
-
+		return e.evaluateLogicalTruth(bindings, x)
 	case NotExpr:
-		innerMatch, err := e.evaluateExprTruth(bindings, x.Inner)
-		if err != nil {
-			return truthFalse, err
-		}
-		switch innerMatch {
-		case truthUnknown:
-			return truthUnknown, nil
-		case truthTrue:
-			return truthFalse, nil
-		default:
-			return truthTrue, nil
-		}
-
+		return e.evaluateNotTruth(bindings, x)
 	case ExistsExpr:
 		subBindings, err := e.matchPathPattern(context.Background(), x.Pattern)
 		if err != nil {
@@ -997,6 +910,114 @@ func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr)
 	}
 
 	return truthFalse, fmt.Errorf("unsupported expression type %T", expr)
+}
+
+func (e *QueryExecutor) evaluateComparisonTruth(bindings map[string]string, x ComparisonExpr) (truthValue, error) {
+	unresolved := truthFalse
+	if x.RightRef != nil {
+		unresolved = truthUnknown
+	}
+	nodeID, ok := bindings[x.Property.Variable]
+	if !ok || (x.RightRef != nil && nodeID == "") {
+		return unresolved, nil
+	}
+	node, ok := e.index.GetNode(nodeID)
+	if !ok {
+		return unresolved, nil
+	}
+	actualVal := node[x.Property.Field]
+	expected := x.Value
+	if x.RightRef != nil {
+		resolved, bound := e.resolveRightHandReference(bindings, *x.RightRef)
+		if !bound {
+			return truthUnknown, nil
+		}
+		expected = resolved
+	}
+	matched, err := compareValues(actualVal, x.Op, expected)
+	return truthFromBool(matched), err
+}
+
+func (e *QueryExecutor) evaluateLogicalTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
+	switch strings.ToUpper(x.Op) {
+	case "AND":
+		return e.evaluateAndTruth(bindings, x)
+	case "OR":
+		return e.evaluateOrTruth(bindings, x)
+	case "XOR":
+		return e.evaluateXorTruth(bindings, x)
+	default:
+		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
+	}
+}
+
+func (e *QueryExecutor) evaluateAndTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+	if err != nil || leftMatch == truthFalse {
+		return truthFalse, err
+	}
+	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	if err != nil {
+		return truthFalse, err
+	}
+	if rightMatch == truthFalse {
+		return truthFalse, nil
+	}
+	if leftMatch == truthUnknown || rightMatch == truthUnknown {
+		return truthUnknown, nil
+	}
+	return truthTrue, nil
+}
+
+func (e *QueryExecutor) evaluateOrTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+	if err != nil {
+		return truthFalse, err
+	}
+	if leftMatch == truthTrue {
+		return truthTrue, nil
+	}
+	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	if err != nil {
+		return truthFalse, err
+	}
+	if rightMatch == truthTrue {
+		return truthTrue, nil
+	}
+	if leftMatch == truthUnknown || rightMatch == truthUnknown {
+		return truthUnknown, nil
+	}
+	return truthFalse, nil
+}
+
+func (e *QueryExecutor) evaluateXorTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+	if err != nil {
+		return truthFalse, err
+	}
+	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	if err != nil {
+		return truthFalse, err
+	}
+	if leftMatch == truthUnknown || rightMatch == truthUnknown {
+		return truthUnknown, nil
+	}
+	return truthFromBool(leftMatch != rightMatch), nil
+}
+
+func (e *QueryExecutor) evaluateNotTruth(bindings map[string]string, x NotExpr) (truthValue, error) {
+	innerMatch, err := e.evaluateExprTruth(bindings, x.Inner)
+	if err != nil {
+		return truthFalse, err
+	}
+	switch innerMatch {
+	case truthUnknown:
+		return truthUnknown, nil
+	case truthTrue:
+		return truthFalse, nil
+	default:
+		return truthTrue, nil
+	}
 }
 
 func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {

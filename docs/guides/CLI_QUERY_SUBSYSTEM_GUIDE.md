@@ -363,6 +363,28 @@ MATCH (g:goal)
 RETURN x, g.id;
 ```
 
+### 5. Aggregations & Ordering
+Aggregate counts and sort output deterministically:
+```sql
+MATCH (b:backlog_item)
+WHERE b.status == 'planned'
+RETURN count(*);
+```
+
+### 6. LIMIT, OFFSET, and SKIP
+`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias. `OFFSET n LIMIT m` and `SKIP n LIMIT m` **MUST** parse, skip `n` rows, then keep `m` rows. `LIMIT` then `OFFSET`/`SKIP` still works. Negative `OFFSET` or `SKIP` fails closed.
+```sql
+MATCH (b:backlog_item)
+RETURN b.id
+ORDER BY b.id
+OFFSET 1
+LIMIT 2;
+```
+
+## ZPARQL String, Null & Logical Predicates
+
+String, null, empty, regex, and `XOR` predicates compose with `AND`, `OR`, and `NOT` in any `WHERE` clause. They stay in residual `WHERE` evaluation and are never pushed into `KindScan`/`IndexSeek` seeds.
+
 `STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed.
 ```sql
 MATCH (g:goal)
@@ -426,6 +448,10 @@ WHERE g.note IS NOT EMPTY
 RETURN g.id;
 ```
 
+## ZPARQL Projection Functions
+
+`RETURN` items may use `coalesce`, `CASE WHEN`, or scalar literals in addition to properties, variables, and aggregates.
+
 `coalesce` in `RETURN` **MUST** project the first non-null argument. Missing properties are null. Empty strings are kept. Malformed `coalesce` fails closed. Nested functions are out of scope.
 ```sql
 MATCH (g:goal)
@@ -443,24 +469,6 @@ RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
 MATCH (b:backlog_item)
 RETURN "literal", 42, true, null
 LIMIT 1;
-```
-
-### 5. Aggregations & Ordering
-Aggregate counts and sort output deterministically:
-```sql
-MATCH (b:backlog_item)
-WHERE b.status == 'planned'
-RETURN count(*);
-```
-
-### 6. LIMIT, OFFSET, and SKIP
-`LIMIT` is optional. `OFFSET` **MUST** parse with or without `LIMIT` and skip that many leading rows after `ORDER BY`. `SKIP` **MUST** parse as an `OFFSET` alias. `OFFSET n LIMIT m` and `SKIP n LIMIT m` **MUST** parse, skip `n` rows, then keep `m` rows. `LIMIT` then `OFFSET`/`SKIP` still works. Negative `OFFSET` or `SKIP` fails closed.
-```sql
-MATCH (b:backlog_item)
-RETURN b.id
-ORDER BY b.id
-OFFSET 1
-LIMIT 2;
 ```
 
 ---

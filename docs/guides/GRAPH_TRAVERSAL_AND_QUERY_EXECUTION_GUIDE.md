@@ -58,14 +58,27 @@ graph TD
 
 ### Component Roles
 
-- **Lexer (`parser.go`):** Tokenizes ZPARQL syntax, handling single-line (`//`, `--`) and multi-line (`/* */`) comments, arrow tokens (`<-`, `->`, `-`), comparison operators (`=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN`, `STARTS WITH`, `ENDS WITH`, `IS NULL`, `IS NOT NULL`, `IS EMPTY`, `IS NOT EMPTY`, `=~`), numeric literals, and escape sequences in string literals.
+- **Lexer (`lexer.go`):** Tokenizes ZPARQL syntax, handling single-line (`//`, `--`) and multi-line (`/* */`) comments, arrow tokens (`<-`, `->`, `-`), the comparison and logical operators listed under ZPARQL Operator Coverage, numeric literals, and escape sequences in string literals.
 - **Parser (`parser.go`):** Compiles the token stream into a structured `QueryAST`. Validates clause ordering (`MATCH`, optional `WHERE`, optional `OPTIONAL MATCH`, optional `WHERE` if unused, optional `WITH`, then `RETURN ... ORDER BY`, then `LIMIT`/`OFFSET`/`SKIP` in either order, then optional `UNION` arms). A query may also start with `UNWIND` of a non-empty list literal `AS` a variable, then `RETURN` or `MATCH`. After `UNWIND`, `MATCH` **MUST** bind each list element onto the MATCH rows. After `MATCH` (and optional `WHERE` / `OPTIONAL MATCH` / `WITH`), `UNWIND` of a non-empty list literal **MUST** bind each element onto the MATCH rows. Verifies that projected variables are bound, and enforces valid depth bounds.
-- **AST Nodes (`ast.go`):** Defines immutable expression trees including `ComparisonExpr`, `LogicalExpr` (AND/OR), `NotExpr`, and `ExistsExpr` for existential sub-queries.
+- **AST Nodes (`ast.go`):** Defines immutable expression trees including `ComparisonExpr`, `LogicalExpr` (AND/OR/XOR), `NotExpr`, and `ExistsExpr` for existential sub-queries.
 - **Graph Index (`planner.go`):** Read-write locked thread-safe adjacency index maintaining forward and backward edge maps by relationship name, as well as an index of entity kinds.
 - **Query Planner (`planner.go`):** Generates physical execution operators (`PhysicalOperator`, `PhysicalPlan`) calculating estimated costs, selecting index seeks when start IDs are present, and pushing down predicate filters.
 - **Traversal Engine (`planner.go`):** Executes depth-bounded, cycle-safe DFS traversal across the graph index with strict recursion caps.
-- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies `OPTIONAL MATCH` left-preserving hops, evaluates WHERE predicate filters after optional expansion, concatenates distinct `UNION` arm rows, expands `UNWIND` list literals into one row per element, binds `MATCH` then `UNWIND` list elements onto MATCH rows, binds `UNWIND` then `MATCH` list elements onto MATCH rows, keeps `STARTS WITH` string-prefix matches, keeps `ENDS WITH` string-suffix matches, keeps `IS NULL` missing-or-null properties, keeps `IS NOT NULL` present non-null properties, keeps `=~` full-string regex matches, keeps `IS EMPTY` missing-null-or-empty properties, keeps `IS NOT EMPTY` present non-empty properties, evaluates `XOR` exclusive-or predicates, evaluates `CASE WHEN` projections, evaluates `coalesce` first-non-null projections, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
+- **Query Executor (`executor.go`):** Coordinates multi-pattern path solving, applies `OPTIONAL MATCH` left-preserving hops, evaluates WHERE predicate filters after optional expansion, concatenates distinct `UNION` arm rows, expands `UNWIND` list literals into one row per element, evaluates the predicates and projection functions listed under ZPARQL Operator Coverage, performs in-memory hash joins, runs aggregate projections (`COUNT`, `COLLECT`), handles sorting (`ORDER BY`), and enforces `LIMIT`/`OFFSET` slicing.
 - **Streaming Pipeline (`streaming.go`):** Encapsulates result sets into sequenced chunks (`ChunkFrame`), prefaces them with projection headers (`HeaderFrame`), and terminates with an integrity-checked trailer (`TrailerFrame`).
+
+---
+
+## ZPARQL Operator Coverage
+
+- **Comparison operators:** `=`, `!=`, `<`, `<=`, `>`, `>=`, `CONTAINS`, `IN`, `STARTS WITH`, `ENDS WITH`, `IS NULL`, `IS NOT NULL`, `IS EMPTY`, `IS NOT EMPTY`, and `=~`.
+- **String predicates:** `STARTS WITH` keeps string-prefix matches, `ENDS WITH` keeps string-suffix matches, `CONTAINS` keeps substring matches, and `=~` keeps full-string regex matches. Non-string operands fail closed.
+- **Null and empty predicates:** `IS NULL` keeps missing-or-null properties, `IS NOT NULL` keeps present non-null properties, `IS EMPTY` keeps missing, null, or empty properties, and `IS NOT EMPTY` keeps present non-empty properties.
+- **Logical operators:** `AND`, `OR`, `XOR`, and `NOT` use three-valued logic. `XOR` keeps rows where exactly one side is true; an unknown side, such as an unmatched `OPTIONAL MATCH` right-hand variable, makes the result unknown and excludes the row.
+- **UNWIND composition:** `MATCH` then `UNWIND`, and `UNWIND` then `MATCH`, bind each list element onto the MATCH rows.
+- **Projection functions:** `CASE WHEN` projects the matching `THEN` or `ELSE` value, and `coalesce` projects the first non-null argument.
+
+These predicates are evaluated as residual `WHERE` filters; only `=` equalities under `AND` reach `KindScan`/`IndexSeek` seeds.
 
 ---
 
