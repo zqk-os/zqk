@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
+// legacyBulkOutputFn delegates fallback bulk formatting and allows deterministic error-path testing.
+var legacyBulkOutputFn = clipkg.OutputBulkResult
+
 // OutputBulkResult outputs bulk operation results using consistent CLI formatting.
 func OutputBulkResult(cmd *cobra.Command, result *storage.BulkResult, format, operation string) {
 	if result == nil {
@@ -36,7 +39,7 @@ func OutputBulkResult(cmd *cobra.Command, result *storage.BulkResult, format, op
 	// Use FormatOutput for consistent formatting (respects --format flag)
 	if err := FormatOutput(cmd, outputData); err != nil {
 		// Fallback to legacy output if FormatOutput fails
-		output, outputErr := clipkg.OutputBulkResult(
+		output, outputErr := legacyBulkOutputFn(
 			result.TotalCount,
 			result.SuccessCount,
 			result.FailureCount,

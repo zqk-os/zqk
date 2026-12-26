@@ -109,12 +109,13 @@ func RunTUIWithPorts(ctx context.Context, projectRoot string, initialTab string,
 
 func runTUIEventLoop(ctx context.Context, m *UIModel, stdoutFd int, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) error {
 	keyCh := make(chan []byte, 16)
+	stdin := os.Stdin
 	goroutinelabels.NewGoroutine("tui_stdin_reader", "reading keyboard input for live dashboard TUI").
 		AsControlPlane().
 		StartSimple(func() {
 			buf := make([]byte, 16)
 			for {
-				n, rErr := os.Stdin.Read(buf)
+				n, rErr := stdin.Read(buf)
 				if rErr != nil {
 					return
 				}

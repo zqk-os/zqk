@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -20,7 +19,6 @@ import (
 )
 
 const (
-	osWindows                    = "windows"
 	goroutineSignalHandler       = "diagnostics_signal_handler"
 	goroutineCapture             = "diagnostics_capture"
 	signalCapturePurposeFmt      = "handling SIGUSR1 for diagnostics capture (prefix: %s)"
@@ -33,6 +31,9 @@ const (
 	logFieldOutputDir            = "output_dir"
 	systemProfileName            = string(pkgctx.ProfileSystem)
 )
+
+// captureDiagnosticsFn delegates diagnostics capture and allows deterministic panic-recovery testing.
+var captureDiagnosticsFn = CaptureDiagnostics
 
 // SetupSignalHandler sets up SIGUSR1 signal handling to capture diagnostics.
 // When SIGUSR1 is received, diagnostics are captured to outputDir with the given prefix.
@@ -47,13 +48,6 @@ func setupSignalHandlerWithHooks(
 	onCaptureDone func(error),
 	onExit func(),
 ) {
-	if runtime.GOOS == osWindows {
-		if onExit != nil {
-			onExit()
-		}
-		return // SIGUSR1 not available on Windows
-	}
-
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGUSR1)
 
@@ -96,7 +90,7 @@ func setupSignalHandlerWithHooks(
 							}()
 
 							outputDir := filepath.Join(projectRoot, paths.ProjectDataDir, diagnosticsSubdir, prefix)
-							captureErr = CaptureDiagnostics(outputDir, prefix)
+							captureErr = captureDiagnosticsFn(outputDir, prefix)
 							if captureErr != nil {
 								logging.Fluent(logger).Error(logMsgCaptureFailed, captureErr).
 									String(logFieldOutputDir, outputDir).

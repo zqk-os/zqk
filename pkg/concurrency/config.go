@@ -39,6 +39,7 @@ var (
 	globalConfig     *ConcurrencyConfig
 	globalConfigOnce sync.Once
 	globalConfigMu   sync.RWMutex
+	numCPUFunc       = runtime.NumCPU
 )
 
 // initDefaultConfig computes smart defaults based on the current runtime.
@@ -49,7 +50,7 @@ func initDefaultConfig() *ConcurrencyConfig {
 	// Hostload refuses extra slots under foreign CPU pressure, not self-heat.
 	// TRACK: follow-up in kernel backlog
 	const maxValidatorWorkers = 16
-	validatorWorkers := runtime.NumCPU() * 2
+	validatorWorkers := numCPUFunc() * 2
 	if validatorWorkers < 4 {
 		validatorWorkers = 4
 	}
@@ -58,7 +59,7 @@ func initDefaultConfig() *ConcurrencyConfig {
 	}
 
 	// Default async router workers: NumCPU, clamped to [2, 16]
-	routerWorkers := runtime.NumCPU()
+	routerWorkers := numCPUFunc()
 	if routerWorkers < 2 {
 		routerWorkers = 2
 	}
@@ -94,7 +95,7 @@ func defaultSchedulerMaxConcurrentTestJobs() int {
 		minJobs = 1
 		maxJobs = 8
 	)
-	n := runtime.NumCPU()/2 - 1
+	n := numCPUFunc()/2 - 1
 	if n < minJobs {
 		return minJobs
 	}
