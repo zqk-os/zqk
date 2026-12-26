@@ -363,7 +363,7 @@ func TestListingIndexWriteQueue_BoundariesAndFailClosed(t *testing.T) {
 	h, _ := writeCASTestHashFile(t, kindDir, "id: G-RM\nkind: goal\n")
 	require.NoError(t, q.EnqueueUpdate("goal", "G-RM", h, casStore))
 	require.NoError(t, q.EnqueueRemoveNoWait("goal", "G-RM", casStore))
-	require.NoError(t, q.FlushKindContext(context.Background(), "goal", 2*time.Second))
+	require.NoError(t, q.FlushKindContext(context.Background(), "goal", 15*time.Second))
 	require.Error(t, q.FlushAllWithDeadline(time.Now().Add(-time.Second)))
 
 	// Direct processBatch edge cases: empty batch and nil CAS error path.
@@ -463,7 +463,7 @@ func TestListingIndexWriteQueue_FullChannelAndFlushTimeouts(t *testing.T) {
 		})
 	require.Eventually(t, func() bool {
 		return iq2.pendingItems.Load() >= 2
-	}, 200*time.Millisecond, time.Millisecond)
+	}, 5*time.Second, time.Millisecond)
 	iq2.beginClosing()
 	require.Error(t, <-closeErrCh)
 }

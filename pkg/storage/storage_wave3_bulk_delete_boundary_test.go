@@ -263,7 +263,7 @@ func TestStorageWave3_BulkDeleteOptimized_WorkerPoolAndEnqueueBranches(t *testin
 	defer cancel()
 	poolReturned := make(chan struct{})
 	jobs := make(chan bulkDeleteJob, 1)
-	results := make(chan bulkDeleteWorkerOutcome, 4)
+	results := make(chan bulkDeleteWorkerOutcome)
 	manyIDs := make([]string, 0, 20)
 	for i := 0; i < 20; i++ {
 		manyIDs = append(manyIDs, fmt.Sprintf("OBJ-C-%d", i))
@@ -275,7 +275,46 @@ func TestStorageWave3_BulkDeleteOptimized_WorkerPoolAndEnqueueBranches(t *testin
 		},
 	}, false, 1, manyIDs, jobs, results)
 	close(poolReturned)
-	for range results {
+	<-cancelCtx.Done()
+	drainWave3Results(t, results, 15*time.Second)
+}
+
+func drainWave3Results(t *testing.T, results <-chan bulkDeleteWorkerOutcome, timeout time.Duration) {
+	t.Helper()
+	drainTimer := time.NewTimer(timeout)
+	defer drainTimer.Stop()
+	for {
+		select {
+		case _, ok := <-results:
+			if !ok {
+				return
+			}
+		case <-drainTimer.C:
+			t.Fatal("timed out waiting for bulk delete worker pool results channel to close")
+		}
+	}
+}
+
+func TestStorageWave3_BulkDeleteWorkerPool_PreCancelledContextClosesResults(t *testing.T) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	cancelCtx, cancel := context.WithCancel(pkgctx.NewSystemContext())
+	cancel()
+
+	jobs := make(chan bulkDeleteJob, 1)
+	results := make(chan bulkDeleteWorkerOutcome, 1)
+	runBulkDeleteWorkerPool(cancelCtx, secCtx, &wave3DeleteTxStub{}, false, 1, []string{"OBJ-PRE-CANCEL"}, jobs, results)
+	drainWave3Results(t, results, 5*time.Second)
+
+	// Exercise worker top-of-loop ctx.Done() cancellation with buffered results.
+	for i := 0; i < 8; i++ {
+		loopCtx, loopCancel := context.WithCancel(pkgctx.NewSystemContext())
+		loopJobs := make(chan bulkDeleteJob, 1)
+		loopResults := make(chan bulkDeleteWorkerOutcome, 4)
+		runBulkDeleteWorkerPool(loopCtx, secCtx, &wave3DeleteTxStub{
+			onDelete: loopCancel,
+		}, false, 1, []string{"OBJ-L1", "OBJ-L2", "OBJ-L3"}, loopJobs, loopResults)
+		drainWave3Results(t, loopResults, 5*time.Second)
+		loopCancel()
 	}
 }
 
