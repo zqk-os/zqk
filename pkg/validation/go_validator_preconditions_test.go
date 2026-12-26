@@ -329,14 +329,14 @@ func TestFormatUnmetPreconditionDetail_GitMutationEvidence(t *testing.T) {
 		objects.FieldKeyID: "BLI-1234",
 	}
 	detail := FormatUnmetPreconditionDetail(PrecondCommitHashesGitMutationEvidence, objWithID)
-	expected := "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-1234 in its commit message (recommended subject tag: \"[BLI-1234] <summary>\"))"
+	expected := "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-1234 in its commit message (recommended subject tag: \"[BLI-1234] <summary>\"), or is a pull request merge or squash on the default branch's first-parent history whose merged side changes such a file and that names the item, merged the item or plan branch_name, closes a GitHub issue recorded on the item, or is a pull request recorded on the item (\"PR #N\"))"
 	if detail != expected {
 		t.Fatalf("got %q, want %q", detail, expected)
 	}
 
 	// 2. Without BLI ID (empty map)
 	detail = FormatUnmetPreconditionDetail(PrecondCommitHashesGitMutationEvidence, map[string]any{})
-	expected = "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-xxx in its commit message (recommended subject tag: \"[BLI-xxx] <summary>\"))"
+	expected = "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-xxx in its commit message (recommended subject tag: \"[BLI-xxx] <summary>\"), or is a pull request merge or squash on the default branch's first-parent history whose merged side changes such a file and that names the item, merged the item or plan branch_name, closes a GitHub issue recorded on the item, or is a pull request recorded on the item (\"PR #N\"))"
 	if detail != expected {
 		t.Fatalf("got %q, want %q", detail, expected)
 	}
@@ -430,7 +430,7 @@ func TestValidateLifecycleState_DetailedPreconditionErrors(t *testing.T) {
 		}
 		errs, _ := gv.validateLifecycleState(t.Context(), objects.KindBacklogItem, objects.ObjectStatusComplete, objects.ObjectStatusInProgress, obj, opts)
 		var found bool
-		wantSub := "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-TEST-999 in its commit message (recommended subject tag: \"[BLI-TEST-999] <summary>\"); rejected: "
+		wantSub := "commit_hashes have git mutation evidence for this backlog_item (ensure at least one cited commit is a non-merge commit reachable from branch_name, changes at least one file outside .zqk/process/, and mentions BLI-TEST-999 in its commit message (recommended subject tag: \"[BLI-TEST-999] <summary>\"), or is a pull request merge or squash on the default branch's first-parent history whose merged side changes such a file and that names the item, merged the item or plan branch_name, closes a GitHub issue recorded on the item, or is a pull request recorded on the item (\"PR #N\"); rejected: "
 		for _, e := range errs {
 			if strings.Contains(e.Message, wantSub) {
 				found = true

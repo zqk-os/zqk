@@ -37,6 +37,7 @@ In emergency break-glass scenarios where manual state repair or lifecycle precon
   - **Non-TTY Block**: Non-interactive shells, background scripts, and autonomous agents are strictly blocked from using `--override`. It must be executed by a human in an authenticated interactive TTY.
   - **Interactive Confirmation**: The operator must type the exact confirmation phrase: `"I acknowledge this bypass introduces process debt"`.
   - **CI Block**: Completely blocked in CI environments (`CI=true`).
+- **Dry-run parity**: `zqk object update --dry-run` (single ID, multiple IDs, and `--all`) runs the same manual status, reference-field, and provenance guards as the real update, and fails with the same error and fix hint. With `--override`, dry-run checks the tray, CI, reason-code, and non-TTY gates but never prompts and never mints process debt.
 
 ### B. Core Object Deletions (`zqk object delete`)
 - Hard deletion of core kernel objects is guarded fail-closed and requires `--reason-code "<justification>"` (minimum 30 characters, 5 words).

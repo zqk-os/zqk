@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/gitevidence"
 	"github.com/zqk-os/zqk/pkg/kernelcas/compose"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -62,6 +63,8 @@ type ObjectRequirementsReport struct {
 	Target        string               `json:"target" yaml:"target"`
 	Ready         bool                 `json:"ready" yaml:"ready"`
 	Missing       []MissingRequirement `json:"missing" yaml:"missing"`
+	// GitEvidence names the rule each cited commit matched when the target carries the git mutation evidence gate.
+	GitEvidence []gitevidence.Match `json:"git_evidence,omitempty" yaml:"git_evidence,omitempty"`
 }
 
 // NewRequirementsCmd creates the `object requirements` diagnostic command.
@@ -162,6 +165,8 @@ func evaluateObjectRequirements(
 		Target:        to,
 		Ready:         len(missing) == 0,
 		Missing:       missing,
+		GitEvidence: describeGitEvidenceForCandidate(target.lifecycle, target.current, to,
+			buildValidationOptionsForRequirements(ctx, secCtx, proc, target.currentStatus)),
 	}, nil
 }
 
@@ -1099,10 +1104,13 @@ func outputRequirementsTable(cmd *cobra.Command, report *ObjectRequirementsRepor
 	fmt.Fprintf(&b, "Requirements for %s (%s): %s -> %s\n", report.ID, report.Kind, report.CurrentStatus, report.Target)
 	if report.Ready {
 		b.WriteString("Ready: YES (all guards satisfied)\n")
+		writeRequirementsGitEvidence(&b, report.GitEvidence)
 		return cli.WriteOutput(cmd, []byte(b.String()))
 	}
 
-	fmt.Fprintf(&b, "Ready: NO (%d missing)\n\n", len(report.Missing))
+	fmt.Fprintf(&b, "Ready: NO (%d missing)\n", len(report.Missing))
+	writeRequirementsGitEvidence(&b, report.GitEvidence)
+	b.WriteString("\n")
 	fmt.Fprintf(&b, "%-28s %-13s %-14s %s\n", "FIELD", "KIND", "ACCEPTS", "REASON")
 	b.WriteString(strings.Repeat("-", 96) + "\n")
 	for _, m := range report.Missing {

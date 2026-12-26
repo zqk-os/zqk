@@ -32,7 +32,8 @@ const OverrideConfirmationPhrase = "I acknowledge this bypass introduces process
 // EnforceOverrideFriction validates reason-code length, prompts for interactive confirmation,
 // blocks in CI unless configured, blocks non-TTY (agent/pipe) callers, and records process debt.
 //
-// Order: CI → reason length → non-TTY deny → TTY phrase → record TDE.
+// Order: CheckOverrideFrictionPreconditions (tray → CI → reason length → non-TTY deny)
+// → TTY phrase → record TDE.
 // Product surface stays brand-agnostic: no studio policy/object IDs in errors or help.
 func EnforceOverrideFriction(
 	cmd *cobra.Command,
@@ -43,28 +44,8 @@ func EnforceOverrideFriction(
 	targetKind string,
 	reasonCode string,
 ) error {
-	// 0. Indirect execution guard (tray)
-	if zqkenv.ExecSource().Get() == "tray" {
-		return fmt.Errorf("manual break-glass --override is completely blocked when invoked via indirect runners (Tray). Execute directly in an authenticated shell")
-	}
-
-	// 1. CI Block check
-	if zqkenv.EnvCI().Get() != emptyValue {
-		return fmt.Errorf("manual overrides are completely blocked in CI environments")
-	}
-
-	// 2. Justification length & word count check
-	trimmed := strings.TrimSpace(reasonCode)
-	words := strings.Fields(trimmed)
-	if len(trimmed) < 30 || len(words) < 5 {
-		return fmt.Errorf("--reason-code must be a descriptive justification of at least 30 characters (minimum 5 words) explaining why this bypass is necessary. Provided: %q (len=%d, words=%d)", reasonCode, len(trimmed), len(words))
-	}
-
-	// 3. Non-TTY hard deny (agents / pipes).
-	stdinFd := int(os.Stdin.Fd()) //nolint:gosec // G115: standard input file descriptor fits int for term.IsTerminal
-	if !term.IsTerminal(stdinFd) {
-		exe := brand.ExecutableName()
-		return fmt.Errorf("lifecycle --override is blocked without an interactive TTY; use %s object promote/demote. Automated callers must not bypass the state machine", exe)
+	if err := CheckOverrideFrictionPreconditions(reasonCode); err != nil {
+		return err
 	}
 
 	// 4. Interactive TTY confirmation
@@ -72,7 +53,7 @@ func EnforceOverrideFriction(
 	if cmd != nil {
 		errOut = cmd.ErrOrStderr()
 	}
-	if term.IsTerminal(stdinFd) {
+	if stdinIsTerminal() {
 		fmt.Fprintln(errOut, color.YellowString("⚠️  WARNING: Bypassing lifecycle validation will introduce technical debt and requires manual remediation."))
 		fmt.Fprintln(errOut, color.YellowString("To proceed, you must type the following confirmation phrase exactly:"))
 		fmt.Fprintf(errOut, "  %q\n\n", OverrideConfirmationPhrase)
@@ -134,6 +115,40 @@ func EnforceOverrideFriction(
 	}
 
 	return nil
+}
+
+// CheckOverrideFrictionPreconditions returns the refusal EnforceOverrideFriction would
+// raise before its confirmation prompt (tray, CI, reason quality, non-TTY). It never
+// prompts and never records process debt, so --dry-run can preview an override.
+func CheckOverrideFrictionPreconditions(reasonCode string) error {
+	// 0. Indirect execution guard (tray)
+	if zqkenv.ExecSource().Get() == "tray" {
+		return fmt.Errorf("manual break-glass --override is completely blocked when invoked via indirect runners (Tray). Execute directly in an authenticated shell")
+	}
+
+	// 1. CI Block check
+	if zqkenv.EnvCI().Get() != emptyValue {
+		return fmt.Errorf("manual overrides are completely blocked in CI environments")
+	}
+
+	// 2. Justification length & word count check
+	trimmed := strings.TrimSpace(reasonCode)
+	words := strings.Fields(trimmed)
+	if len(trimmed) < 30 || len(words) < 5 {
+		return fmt.Errorf("--reason-code must be a descriptive justification of at least 30 characters (minimum 5 words) explaining why this bypass is necessary. Provided: %q (len=%d, words=%d)", reasonCode, len(trimmed), len(words))
+	}
+
+	// 3. Non-TTY hard deny (agents / pipes).
+	if !stdinIsTerminal() {
+		exe := brand.ExecutableName()
+		return fmt.Errorf("lifecycle --override is blocked without an interactive TTY; use %s object promote/demote. Automated callers must not bypass the state machine", exe)
+	}
+	return nil
+}
+
+func stdinIsTerminal() bool {
+	stdinFd := int(os.Stdin.Fd()) //nolint:gosec // G115: standard input file descriptor fits int for term.IsTerminal
+	return term.IsTerminal(stdinFd)
 }
 
 // pulseMeaningfulActivityWhileWaiting keeps the CLI idle watchdog from canceling while
