@@ -28,7 +28,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [agentrules](./agentrules/) | `github.com/zqk-os/zqk/pkg/agentrules` | 2+9 | 9 | - | ❌ - | Parsing, validation, and enforcement of agent behavioral rules, directives, and constraints. |
 | [aliases](./aliases/) | `github.com/zqk-os/zqk/pkg/aliases` | 2+2 | 2 | - | ❌ - | Command and object alias resolution, shorthand mapping, and synonym expansion. |
 | [ambience](./ambience/) | `github.com/zqk-os/zqk/pkg/ambience` | 4+7 | 7 | - | ❌ - | Background ambient intelligence, contextual awareness, and environment state tracking. |
-| [ambient](./ambient/) | `github.com/zqk-os/zqk/pkg/ambient` | 39+44 | 44 | - | ❌ - | Filesystem watcher daemon, ambient change detection, and reactive event triggering. |
+| [ambient](./ambient/) | `github.com/zqk-os/zqk/pkg/ambient` | 39+45 | 45 | - | ❌ - | Filesystem watcher daemon, ambient change detection, and reactive event triggering. |
 | [antigaming](./antigaming/) | `github.com/zqk-os/zqk/pkg/antigaming` | 1+3 | 3 | - | ❌ - | Antigaming component and domain abstractions for ZQK Core. |
 | [appledouble](./appledouble/) | `github.com/zqk-os/zqk/pkg/appledouble` | 1+2 | 2 | - | ❌ - | Sanitization and handling of AppleDouble and macOS resource fork metadata files. |
 | [architecture](./architecture/) | `github.com/zqk-os/zqk/pkg/architecture` | 1+2 | 2 | - | ❌ - | Codebase architectural boundaries, layering rules, and static AST governance checks. |
@@ -61,7 +61,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [convergerollup](./convergerollup/) | `github.com/zqk-os/zqk/pkg/convergerollup` | 8+10 | 10 | - | ❌ - | Rollup reporting and outcome aggregation for convergence evaluation ticks. |
 | [coordination](./coordination/) | `github.com/zqk-os/zqk/pkg/coordination` | 15+13 | 13 | - | ✅ [README](./coordination/README.md) | The coordination package provides the central event coordination system for the entire codebase. It serves as the "spinal cord"... |
 | [coverage](./coverage/) | `github.com/zqk-os/zqk/pkg/coverage` | 1+2 | 2 | - | ❌ - | High-performance multi-shard Go coverprofile parsing, atomic statement deduplication, and verified package rollup aggregation f... |
-| [crypto](./crypto/) | `github.com/zqk-os/zqk/pkg/crypto` | 1+4 | 4 | - | ❌ - | Ed25519 cryptographic signing, token validation, and artifact provenance verification. |
+| [crypto](./crypto/) | `github.com/zqk-os/zqk/pkg/crypto` | 1+5 | 5 | - | ❌ - | Ed25519 cryptographic signing, token validation, and artifact provenance verification. |
 | [daemon](./daemon/) | `github.com/zqk-os/zqk/pkg/daemon` | 0+0 | 0 | overseer, singleton | ❌ - | Background daemon supervisor, process lifecycle management, and health monitoring. |
 | [datacell](./datacell/) | `github.com/zqk-os/zqk/pkg/datacell` | 22+24 | 24 | - | ❌ - | Data cell coordinator membrane around stream storage and content-addressable storage nuclei. |
 | [datacellregistry](./datacellregistry/) | `github.com/zqk-os/zqk/pkg/datacellregistry` | 2+4 | 4 | - | ❌ - | Registry and discovery catalog for active project data cells. |
