@@ -766,13 +766,26 @@ func releaseWorkflowNeeds(raw any) []string {
 	}
 }
 
-func loadDocsPortalDeployStep(t *testing.T, root string) releaseWorkflowStepDoc {
+func loadReleaseWorkflowJob(t *testing.T, root, jobName string) releaseWorkflowJobDoc {
 	t.Helper()
 	var wf releaseWorkflowJobsDoc
 	_ = loadReleaseWorkflowYAML(t, root, &wf)
+	job, ok := wf.Jobs[jobName]
+	require.True(t, ok, "release.yml must declare %s job", jobName)
+	return job
+}
 
-	job, ok := wf.Jobs["docs-portal"]
-	require.True(t, ok, "release.yml must declare docs-portal job")
+func requireExitCode(t *testing.T, err error, code int) {
+	t.Helper()
+	require.Error(t, err)
+	var exitErr *exec.ExitError
+	require.True(t, errors.As(err, &exitErr), "expected exec.ExitError, got %T: %v", err, err)
+	assert.Equal(t, code, exitErr.ExitCode())
+}
+
+func loadDocsPortalDeployStep(t *testing.T, root string) releaseWorkflowStepDoc {
+	t.Helper()
+	job := loadReleaseWorkflowJob(t, root, "docs-portal")
 
 	for _, step := range job.Steps {
 		if step.Name == "Deploy Canonical Documentation Portal to docs.zqk.dev" {
@@ -836,10 +849,7 @@ func TestReleaseWorkflow_DocsPortalDeployTokenFailClosedContract(t *testing.T) {
 		workDir, markerPath := setupDocsDeployStepFixture(t, "#!/usr/bin/env bash\nset -euo pipefail\ntouch \""+filepath.Join(".", "deploy-invoked.marker")+"\"\n")
 
 		out, err := runDocsDeployStepScript(t, workDir, step.Run, []string{"DOCS_PAT="})
-		require.Error(t, err, "missing DOCS_PAT must fail closed (exit 1)")
-		var exitErr *exec.ExitError
-		require.True(t, errors.As(err, &exitErr), "expected exec.ExitError, got %T: %v", err, err)
-		assert.Equal(t, 1, exitErr.ExitCode(), "missing DOCS_PAT must exit 1")
+		requireExitCode(t, err, 1)
 
 		output := string(out)
 		for _, want := range []string{
@@ -886,11 +896,7 @@ func TestReleaseWorkflow_DocsPortalDeployTokenFailClosedContract(t *testing.T) {
 
 func loadPrepareJob(t *testing.T, root string) releaseWorkflowJobDoc {
 	t.Helper()
-	var wf releaseWorkflowJobsDoc
-	_ = loadReleaseWorkflowYAML(t, root, &wf)
-	job, ok := wf.Jobs["prepare"]
-	require.True(t, ok, "release.yml must declare prepare job")
-	return job
+	return loadReleaseWorkflowJob(t, root, "prepare")
 }
 
 func loadPrepareDocsTokenStep(t *testing.T, root string) releaseWorkflowStepDoc {
@@ -949,10 +955,7 @@ func TestReleaseWorkflow_PrepareRequiresDocsTokenBeforeTag(t *testing.T) {
 	t.Run("missing_token_fails_closed", func(t *testing.T) {
 		t.Parallel()
 		out, err := runDocsDeployStepScript(t, t.TempDir(), step.Run, []string{"DOCS_PAT="})
-		require.Error(t, err, "prepare must fail closed when the docs deploy token is missing")
-		var exitErr *exec.ExitError
-		require.True(t, errors.As(err, &exitErr))
-		assert.Equal(t, 1, exitErr.ExitCode())
+		requireExitCode(t, err, 1)
 		output := string(out)
 		for _, want := range []string{
 			"::error::",
@@ -994,10 +997,7 @@ func TestDocsPortalDeployScript_RejectsGitHubTokenCrossRepoFallback(t *testing.T
 		"GITHUB_TOKEN=github-actions-token-must-not-deploy-docs",
 	)
 	out, err := cmd.CombinedOutput()
-	require.Error(t, err, "GitHub Actions deploy without DOCS_PAT must fail closed")
-	var exitErr *exec.ExitError
-	require.True(t, errors.As(err, &exitErr))
-	assert.Equal(t, 1, exitErr.ExitCode())
+	requireExitCode(t, err, 1)
 	output := string(out)
 	assert.Contains(t, output, "DOCS_PAT")
 	assert.Contains(t, output, "GITHUB_TOKEN")
