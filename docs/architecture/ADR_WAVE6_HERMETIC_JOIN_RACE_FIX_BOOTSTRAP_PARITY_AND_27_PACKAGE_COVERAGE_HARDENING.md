@@ -11,9 +11,9 @@
 
 Following Wave 5 (`ADR_WAVE5_CAS_ORPHAN_QUEUE_DRAIN_AND_CLI_SAFETY_HARDENING.md`), the sixth wave of `v0.15.5` hardening elevated **27 additional `cmd/zqk/`, `cmd/zqk-vet`, and Tier-1 `pkg/` packages** to `94.2%–100.0%` `-race` statement coverage while eliminating four recurring production, cross-OS testability, and release-parity hazards:
 
-1. **Linux CI `TempDir RemoveAll: directory not empty` Race in `cmd/zqk/app` Join Tests (`cmd/zqk/app/join_test.go`, PR `#3461`, `TDE-1798242057912128000-6e5ab6d4`):** Join command tests ran without hermetic storage attached to `cmd.Context()`, allowing the global `ioQueueManager` to issue asynchronous writes into `t.TempDir()` concurrently with Go's `TempDir` cleanup on Linux CI (`Unit Tests (cli-commands)`).
+1. **Linux CI `TempDir RemoveAll: directory not empty` Race in `cmd/zqk/app` Join Tests (`cmd/zqk/app/join_test.go`, PR `#3461`):** Join command tests ran without hermetic storage attached to `cmd.Context()`, allowing the global `ioQueueManager` to issue asynchronous writes into `t.TempDir()` concurrently with Go's `TempDir` cleanup on Linux CI (`Unit Tests (cli-commands)`).
 2. **Nil Embedded Context Panic Hazard in `cmd/zqk/utility` (PR `#3463`):** Utility subcommands assumed a non-nil embedded `cli.Context` on command execution paths, risking nil-pointer dereference under minimal or programmatic test/embedded invocations.
-3. **Bootstrap CLI Spec Archive Parity Drift (`pkg/bootstrap/archive/bootstrap.tar.gz`, PR `#3375`, `TDE-1798250937744482000-cf4d77f1`):** Modifying `.zqk/cli/specs/agent/hook/continuation_command.yaml` without regenerating `bootstrap.tar.gz` via `make bootstrap-archive` broke `TestBootstrapCLISpecParity_StaticFloor_ArchiveMatchesDisk` (`Unit Tests (core-kernel)`).
+3. **Bootstrap CLI Spec Archive Parity Drift (`pkg/bootstrap/archive/bootstrap.tar.gz`, PR `#3375`):** Modifying `.zqk/cli/specs/agent/hook/continuation_command.yaml` without regenerating `bootstrap.tar.gz` via `make bootstrap-archive` broke `TestBootstrapCLISpecParity_StaticFloor_ArchiveMatchesDisk` (`Unit Tests (core-kernel)`).
 4. **OS-Coupled Unreachable Branches in Core Metrics, Hostload & Vet Entrypoints (`cmd/zqk-vet/main.go`, `pkg/metricsrecording/policy.go`, `pkg/hostload/*.go`, PRs `#3460`, `#3466`, `#3469`):** Live OS syscalls (`unix.SysctlRaw`, `/proc` reads, `cpu.Times`) and hard-coded `zqkenv.IsInTest()` guards prevented deterministic, `t.Parallel()`-safe verification of production parsing and async dispatch branches across macOS, Linux, and Windows.
 
 ---
@@ -32,7 +32,7 @@ Following Wave 5 (`ADR_WAVE5_CAS_ORPHAN_QUEUE_DRAIN_AND_CLI_SAFETY_HARDENING.md`
 | PR | Packages Hardened | Elevated `-race` Coverage | Production Fix / Seam |
 |---|---|---:|---|
 | `#3460` (`3387cc726`) | `cmd/zqk-vet`, `cmd/zqk/query`, `pkg/search/interceptor` | `97.8%–100.0%` | Minimal entrypoint test seams in `cmd/zqk-vet/main.go` |
-| `#3461` (`a826d129d`) | `cmd/zqk/capability`, `cmd/zqk/ci`, `cmd/zqk/contextcmd` (+ `cmd/zqk/app`) | `97.3%–100.0%` | Hermetic `SkipGlobalWiring` join test fix (`TDE-6e5ab6d4`) + `capability.go` cleanup |
+| `#3461` (`a826d129d`) | `cmd/zqk/capability`, `cmd/zqk/ci`, `cmd/zqk/contextcmd` (+ `cmd/zqk/app`) | `97.3%–100.0%` | Hermetic `SkipGlobalWiring` join test fix + `capability.go` cleanup |
 | `#3462` (`774a79fbd`) | `pkg/metrics/tsdb`, `pkg/execwrap`, `pkg/io` | `96.2%–99.2%` | None (pure boundary tests) |
 | `#3463` (`fb50ff321`) | `cmd/zqk/utility`, `cmd/zqk/new`, `cmd/zqk/test` | `94.2%–95.2%` | Nil embedded context guard in `cmd/zqk/utility` |
 | `#3465` (`0ee665cef`) | `pkg/system`, `pkg/hive/media`, `pkg/operational` | `95.0%–97.0%` | None (pure boundary tests) |
