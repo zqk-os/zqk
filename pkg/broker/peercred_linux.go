@@ -16,6 +16,13 @@ func peerUIDFromConn(conn net.Conn) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	return peerUIDFromRawConn(rawConn, unix.GetsockoptUcred)
+}
+
+func peerUIDFromRawConn(
+	rawConn syscallConn,
+	getUcred func(fd, level, opt int) (*unix.Ucred, error),
+) (int, error) {
 	var (
 		cred   *unix.Ucred
 		getErr error
@@ -25,7 +32,7 @@ func peerUIDFromConn(conn net.Conn) (int, error) {
 			getErr = errfmt.Errorf("broker socket: file descriptor %d exceeds the int range", fd)
 			return
 		}
-		cred, getErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		cred, getErr = getUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); ctrlErr != nil {
 		return -1, errfmt.Newf("broker socket: control raw unix socket conn").Wrap(ctrlErr)
 	}
