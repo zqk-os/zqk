@@ -17,11 +17,13 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+var isTestingProcess = testing.Testing
+
 // isHostServiceLiveDisabled returns true if live host launchctl operations
 // should be suppressed (e.g. during automated test execution or explicit env disable)
 // to prevent tearing down the operator's active desktop/GUI session.
 func isHostServiceLiveDisabled() bool {
-	if testing.Testing() {
+	if isTestingProcess() {
 		return true
 	}
 	if os.Getenv("ZQK_DISABLE_HOSTSERVICE_MUTATION") != "" {
