@@ -43,7 +43,8 @@ type NotificationContext struct {
 	// Callbacks
 	onNotification func(*JobNotification) // Custom handler
 
-	logger logging.Logger
+	logger      logging.Logger
+	projectRoot string
 }
 
 // NotificationContextOptions configures a notification context
@@ -55,6 +56,7 @@ type NotificationContextOptions struct {
 	Categories     []string // Empty = all categories allowed
 	MaxHistorySize int
 	OnNotification func(*JobNotification)
+	ProjectRoot    string
 }
 
 // NewNotificationContext creates a new notification context with options
@@ -90,6 +92,7 @@ func NewNotificationContext(logger logging.Logger, opts *NotificationContextOpti
 		eventChannel:    make(chan *JobNotification, 10),
 		onNotification:  opts.OnNotification,
 		logger:          logger,
+		projectRoot:     opts.ProjectRoot,
 	}
 	nc.ctx, nc.cancel = context.WithCancel(context.Background()) // Background: request-or-shutdown derived
 
@@ -353,7 +356,7 @@ const notificationSuppressionCleanupInterval = 30 * time.Second
 
 // deliveryLoop handles notification delivery
 func (nc *NotificationContext) deliveryLoop() {
-	display := NewNotificationDisplay(nc.logger)
+	display := NewNotificationDisplayForRoot(nc.logger, nc.projectRoot)
 	ticker := time.NewTicker(notificationSuppressionCleanupInterval)
 	defer ticker.Stop()
 
