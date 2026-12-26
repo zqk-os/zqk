@@ -19,6 +19,11 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+var (
+	currentExecutable = fileutil.Executable
+	hostGOOS          = func() string { return runtime.GOOS }
+)
+
 func resolveUserHomeDir() string {
 	home, err := fileutil.UserHomeDir()
 	if err != nil {
@@ -195,7 +200,7 @@ func ResolveDaemonBinary(projectRoot string, role string) string {
 		}
 	}
 
-	if exe, err := fileutil.Executable(); err == nil && exe != "" {
+	if exe, err := currentExecutable(); err == nil && exe != "" {
 		if role != "" {
 			exeDir := filepath.Dir(exe)
 			for _, name := range brand.RoleDifferentiatorNames(role) {
@@ -279,7 +284,7 @@ func EnsureAllServiceRoleSymlinks(projectRoot string, targetBin ...string) error
 			target = candidate
 		} else {
 			// 2. Check running executable
-			if exe, err := fileutil.Executable(); err == nil && exe != "" {
+			if exe, err := currentExecutable(); err == nil && exe != "" {
 				target = exe
 			} else {
 				// 3. Check PATH
@@ -408,7 +413,8 @@ type PlatformAdapter interface {
 
 // NewAdapter returns the OS adapter for the current GOOS.
 func NewAdapter() PlatformAdapter {
-	switch runtime.GOOS {
+	goos := hostGOOS()
+	switch goos {
 	case "darwin":
 		return DarwinAdapter{}
 	case "linux":
@@ -416,7 +422,7 @@ func NewAdapter() PlatformAdapter {
 	case "windows":
 		return WindowsStubAdapter{}
 	default:
-		return UnsupportedAdapter{GOOS: runtime.GOOS}
+		return UnsupportedAdapter{GOOS: goos}
 	}
 }
 
