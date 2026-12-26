@@ -61,7 +61,7 @@ RETURN [DISTINCT] projection [, projection ...];
 
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
-- Numeric comparisons: `<`, `<=`, `>`, `>=`
+- Ordering comparisons: `<`, `<=`, `>`, `>=` (null-safe; see [§3](#3-zparql-comparison-and-grouping-semantics))
 - String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH` (string operands only; non-string operands fail closed)
 - Regex matching: `=~` (full-string match; string operands only; invalid patterns and non-string operands fail closed)
 - Null checks: `IS NULL`, `IS NOT NULL`
@@ -99,11 +99,28 @@ RETURN dep.id AS dependency, dep.status AS status, dep.priority_tier AS tier;
 
 ---
 
-## 3. ZQL: Declarative Atomic Mutations
+## 3. ZPARQL Comparison and Grouping Semantics
+
+### 3.1 Null-safe Ordering Comparisons
+
+`<`, `<=`, `>`, and `>=` never match a row where either operand is unset or `null`. The comparison is *unknown*, not false, so `NOT` does not turn it into a match either. Select unset rows explicitly with `IS NULL`.
+
+```zparql
+// Only plans that actually have an active_order of at least 100000.
+MATCH (p:priority_plan) WHERE p.active_order >= 100000 RETURN p.id;
+// NOT keeps unset rows out; add them explicitly when you want them.
+MATCH (p:priority_plan) WHERE NOT (p.active_order < 100000) OR p.active_order IS NULL RETURN p.id;
+```
+
+Operands must share an ordered domain. Numbers compare numerically, and strings that parse completely as finite numbers count as numbers (`'120000' > 100000`). Booleans compare `false < true`. Other strings compare lexicographically. A pair with no shared domain, such as a number against `'first'` or a boolean against a number, is unknown and never matches. The same rules apply to literal and property right-hand operands (`a.active_order < b.active_order`), and on every seed path (kind scan, untyped scan, ID seek, and equality pushdown).
+
+---
+
+## 4. ZQL: Declarative Atomic Mutations
 
 Conforming to `SPEC-ZQL-DECLARATIVE-MUTATION-GRAMMAR`.
 
-### 3.1 Core Syntax
+### 4.1 Core Syntax
 
 ```zql
 BEGIN TRANSACTION [ISOLATION LEVEL STAGED_SNAPSHOT | SERIALIZABLE | READ_COMMITTED];
@@ -121,14 +138,14 @@ DELETE kind id [CASCADE | RESTRICT];
 COMMIT TRANSACTION;
 ```
 
-### 3.2 Topological Variable Resolution (Kahn's Algorithm)
+### 4.2 Topological Variable Resolution (Kahn's Algorithm)
 
 Statements in a ZQL transaction block can reference variables defined anywhere in the block. The compiler constructs a dependency DAG ($s_j \to s_i$) and schedules execution order via Kahn's algorithm:
 - Forward references and backward references resolve automatically.
 - Unbound variables trigger `ERR_ZQL_UNBOUND_VARIABLE` before write initiation.
 - Circular references trigger `ERR_ZQL_CIRCULAR_DEPENDENCY` before write initiation.
 
-### 3.3 Atomic Workstream Initiation Example
+### 4.3 Atomic Workstream Initiation Example
 
 ```zql
 BEGIN TRANSACTION ISOLATION LEVEL STAGED_SNAPSHOT;
@@ -163,9 +180,9 @@ COMMIT TRANSACTION;
 
 ---
 
-## 4. Usage Interfaces
+## 5. Usage Interfaces
 
-### 4.1 CLI Frontends
+### 5.1 CLI Frontends
 
 #### `zqk query`
 ```bash
@@ -196,7 +213,7 @@ zqk mutate -f scripts/init_stream.zql
 zqk mutate "BEGIN; UPSERT priority_plan { title: 'P1 Plan', priority_tier: 'P1', status: 'in_progress' }; COMMIT;"
 ```
 
-### 4.2 MCP Server Tools (For AI Agents)
+### 5.2 MCP Server Tools (For AI Agents)
 
 Agents connected over Model Context Protocol (MCP) can invoke declarative tools directly without invoking subshell commands:
 
@@ -214,7 +231,7 @@ Agents connected over Model Context Protocol (MCP) can invoke declarative tools 
 
 ---
 
-## 5. Performance Benchmarks
+## 6. Performance Benchmarks
 
 Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
@@ -235,7 +252,7 @@ Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
 ---
 
-## 6. Large Result Sets & Streaming Envelopes
+## 7. Large Result Sets & Streaming Envelopes
 
 For high-cardinality queries, prefer portable result envelopes via `zqk query --format stream` (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. `--explain --format stream` plans without executing and emits a plan header with no result chunks. See:
 
