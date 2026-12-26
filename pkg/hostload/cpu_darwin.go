@@ -10,7 +10,14 @@ import (
 
 func readLoadAvg() (float64, bool) {
 	raw, err := unix.SysctlRaw("vm.loadavg")
-	if err != nil || len(raw) < 16 {
+	if err != nil {
+		return 0, false
+	}
+	return parseLoadAvgRaw(raw)
+}
+
+func parseLoadAvgRaw(raw []byte) (float64, bool) {
+	if len(raw) < 16 {
 		return 0, false
 	}
 	ld0 := binary.LittleEndian.Uint32(raw[0:4])

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -23,7 +25,8 @@ import (
 // isAggressiveRetentionTolerance returns true when the command is retention-tolerance with
 // --batch-size >= 5000 and --max-batches >= 20 (one-off aggressive cleanup).
 func isAggressiveRetentionTolerance(normalizedCmd string, args []string) bool {
-	if !strings.Contains(normalizedCmd, "retention-tolerance") {
+	if !matchesCommandPrefix(normalizedCmd, "system retention-tolerance") &&
+		!matchesCommandPrefix(normalizedCmd, "retention-tolerance") {
 		return false
 	}
 	var batchSize, maxBatches int
@@ -190,7 +193,7 @@ func (h *TimeoutHook) applyUserTimeoutOverrideWithResolution(base timeoutResolut
 		// CRITICAL: For system check with --auto-fix, enforce minimum 2-minute timeout
 		// Metrics show 100% error rate for --auto-fix with short timeouts (30s, 60s)
 		// Auto-fix operations require time to apply fixes, so short timeouts always fail
-		if strings.Contains(normalizedCmd, "system check") && strings.Contains(normalizedCmd, "--auto-fix") {
+		if matchesCommandPrefix(normalizedCmd, "system check") && hasCommandFlag(normalizedCmd, "--auto-fix") {
 			minAutoFixTimeout := 2 * time.Minute
 			if userTimeout < minAutoFixTimeout {
 				h.logDebug("User timeout too short for --auto-fix, enforcing minimum",
@@ -246,10 +249,106 @@ var otherDaemonCommands = []string{
 	"system truth-sentinel",
 	zqkenv.PrivilegedWriterDaemonCommandFragment(),
 	"feed watch",        // long-lived MCP subscriber; auto-timeout must not kill the seat watcher
+	"agent feed watch",  // declared alias of `feed watch` (cmd/zqk/agent/agent.go)
 	"feed serve",        // long-lived HTTP feed API server; runs indefinitely unless --timeout > 0
+	"agent feed serve",  // declared alias of `feed serve` (cmd/zqk/agent/agent.go)
 	"agent orchestrate", // multi-task priority plan orchestrator; runs until plan completes
 	"state stream",      // long-lived telemetry stream; runs until user interrupts (Ctrl+C)
 	"ui",                // interactive full-screen terminal mission control
+}
+
+// globalValueFlags lists leading root flags whose value may appear as the next separate token.
+var globalValueFlags = map[string]struct{}{
+	"--context":            {},
+	"--format":             {},
+	"-f":                   {},
+	"--timeout":            {},
+	"--profile":            {},
+	"--project":            {},
+	"--project-root":       {},
+	"--test-id":            {},
+	"--cpuprofile":         {},
+	"--cpu-profile":        {},
+	"--goroutine-profile":  {},
+	"--goroutines-profile": {},
+}
+
+// isExecutablePrefixToken reports whether tok looks like the CLI binary name or path rather than
+// a subcommand token, so bare normalized commands like "grep ui" never strip "grep".
+func isExecutablePrefixToken(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	if strings.ContainsAny(tok, `/\`) {
+		return true
+	}
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(tok), ".exe"))
+	if base == "zqk" || strings.HasPrefix(base, "zqk-") || base == "zcom" || base == "bin" {
+		return true
+	}
+	cliName := strings.ToLower(strings.TrimSuffix(paths.CLIName(), ".exe"))
+	return cliName != "" && (base == cliName || strings.HasPrefix(base, cliName+"-"))
+}
+
+// commandPathTokens returns normalizedCmd tokens starting at the command path after stripping an
+// optional executable prefix and any leading global flags (including separate flag values).
+func commandPathTokens(normalizedCmd string) []string {
+	tokens := strings.Fields(normalizedCmd)
+	if len(tokens) == 0 {
+		return nil
+	}
+	start := 0
+	if isExecutablePrefixToken(tokens[0]) {
+		start = 1
+	}
+	for i := start; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == "--" {
+			return nil
+		}
+		if strings.HasPrefix(tok, "-") {
+			if !strings.Contains(tok, "=") {
+				if _, takesValue := globalValueFlags[tok]; takesValue && i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+					i++
+				}
+			}
+			continue
+		}
+		return tokens[i:]
+	}
+	return nil
+}
+
+// matchesCommandPrefix reports whether normalizedCmd starts with fragment on exact command-path
+// token boundaries (after stripping an optional executable prefix and leading global flags).
+func matchesCommandPrefix(normalizedCmd, fragment string) bool {
+	fragTokens := strings.Fields(fragment)
+	if len(fragTokens) == 0 {
+		return false
+	}
+	cmdTokens := commandPathTokens(normalizedCmd)
+	if len(cmdTokens) < len(fragTokens) {
+		return false
+	}
+	for i, ft := range fragTokens {
+		if cmdTokens[i] != ft {
+			return false
+		}
+	}
+	return true
+}
+
+// hasCommandFlag reports whether flag appears as an exact token before any "--" separator.
+func hasCommandFlag(normalizedCmd, flag string) bool {
+	for _, tok := range strings.Fields(normalizedCmd) {
+		if tok == "--" {
+			break
+		}
+		if tok == flag {
+			return true
+		}
+	}
+	return false
 }
 
 // isMCPLongLivedCommand reports whether the command is an MCP process that must not be killed by
@@ -263,10 +362,11 @@ func isDaemonCommand(normalizedCmd string) bool {
 	return isMCPLongLivedCommand(normalizedCmd) || containsAnyCommand(normalizedCmd, otherDaemonCommands)
 }
 
-// containsAnyCommand reports whether normalizedCmd contains any of the given command fragments.
+// containsAnyCommand reports whether normalizedCmd matches any of the given command fragments on
+// command-prefix token boundaries.
 func containsAnyCommand(normalizedCmd string, fragments []string) bool {
 	for _, fragment := range fragments {
-		if strings.Contains(normalizedCmd, fragment) {
+		if matchesCommandPrefix(normalizedCmd, fragment) {
 			return true
 		}
 	}

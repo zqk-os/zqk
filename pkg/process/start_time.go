@@ -6,7 +6,7 @@ package process
 
 import (
 	"context"
-	"fmt"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,7 +19,6 @@ import (
 const (
 	procStartTimeTimeout   = 2 * time.Second
 	linuxStatStartTimeIdx  = 19 // 0-based index after the closing ')' of comm (field 22 overall)
-	linuxProcStatFormat    = "/proc/%d/stat"
 	psLStartFlag           = "lstart="
 	startTimeEmptySentinel = ""
 )
@@ -31,12 +30,16 @@ const (
 //   - Darwin / BSD / Unix: returns the normalized `ps -o lstart= -p <pid>` timestamp.
 //   - Windows or exited/uninspectable PIDs: returns an empty string (callers must fail closed).
 func ProcessStartTime(pid int) string {
+	return processStartTimeForOS(runtime.GOOS, pid, "/proc")
+}
+
+func processStartTimeForOS(goos string, pid int, procRoot string) string {
 	if pid <= 0 {
 		return startTimeEmptySentinel
 	}
-	switch runtime.GOOS {
+	switch goos {
 	case "linux":
-		data, err := fileutil.ReadFile(fmt.Sprintf(linuxProcStatFormat, pid))
+		data, err := fileutil.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
 		if err != nil || len(data) == 0 {
 			return startTimeEmptySentinel
 		}

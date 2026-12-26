@@ -325,7 +325,7 @@ func TestContinuationHook_ClaudeCodeCanonicalAndAlias(t *testing.T) {
 	}
 }
 
-func TestContinuationHook_UnknownVendorRejected(t *testing.T) {
+func TestContinuationHook_VendorAgnosticAcceptance(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "hook_test",
 		SeedSchemaPlane: true,
@@ -333,18 +333,52 @@ func TestContinuationHook_UnknownVendorRejected(t *testing.T) {
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	for _, badVendor := range []string{"bogus", "unknown_ide", ""} {
-		t.Run("vendor_"+badVendor, func(t *testing.T) {
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-HOOK-VENDOR-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Vendor Agnostic Continuation",
+		objects.FieldKeyDescription:   "Accept host vendors without a closed allowlist",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	stateDir := filepath.Join(root, paths.ProjectDataDir, "state")
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	markerPath := filepath.Join(stateDir, "cap_loop_active")
+	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active"), 0644))
+
+	stdinPayload := `{"hook_event_name":"Stop","stop_hook_active":false}`
+	for _, vendor := range []string{"grok_build", "grok", "grok-build"} {
+		t.Run("grok_"+vendor, func(t *testing.T) {
+			_ = fileutil.Remove(continuationBudgetPath(root))
 			var outBuf bytes.Buffer
-			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, badVendor, "", "", "", strings.NewReader("{}"), &outBuf)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "unsupported continuation hook vendor")
-			assert.Empty(t, outBuf.String())
+			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendor, markerPath, "", "", strings.NewReader(stdinPayload), &outBuf)
+			require.NoError(t, err)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
+			assert.Equal(t, "block", raw["decision"], "vendor %s must emit the Stop block contract", vendor)
+			reason, _ := raw["reason"].(string)
+			assert.Contains(t, reason, "PRI-HOOK-VENDOR-001")
+		})
+	}
+
+	for _, vendor := range []string{"bogus", "unknown_ide", "zed", ""} {
+		t.Run("open_"+vendor, func(t *testing.T) {
+			_ = fileutil.Remove(continuationBudgetPath(root))
+			var outBuf bytes.Buffer
+			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendor, markerPath, "", "", strings.NewReader(stdinPayload), &outBuf)
+			require.NoError(t, err)
+
+			var hookOut continuationHookOutput
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
+			assert.Equal(t, "continue", hookOut.Decision)
+			assert.Contains(t, hookOut.Reason, "PRI-HOOK-VENDOR-001")
 
 			var emitBuf bytes.Buffer
-			emitErr := emitContinuationDecision(&emitBuf, badVendor, "continue", "reason")
-			require.Error(t, emitErr)
-			assert.Empty(t, emitBuf.String())
+			require.NoError(t, emitContinuationDecision(&emitBuf, vendor, "continue", "reason"))
+			assert.NotEmpty(t, emitBuf.String())
 		})
 	}
 }
