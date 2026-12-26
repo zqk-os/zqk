@@ -15,6 +15,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+var (
+	vetAbsPath               = filepath.Abs
+	vetEnableStudioPackTools = func() error { return zqkenv.EnableStudioPackTools().Set("1") }
+	vetExit                  = os.Exit
+)
+
 func runMain(args []string, stdout, stderr io.Writer) int {
 	var (
 		rootDir   string
@@ -40,7 +46,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	absRoot, err := filepath.Abs(rootDir)
+	absRoot, err := vetAbsPath(rootDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "zqk-vet: resolve root %s: %v\n", rootDir, err)
 		return 2
@@ -61,7 +67,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	}
 
 	runner := vet.NewRunner(absRoot, cfg)
-	if err := zqkenv.EnableStudioPackTools().Set("1"); err != nil {
+	if err := vetEnableStudioPackTools(); err != nil {
 		fmt.Fprintf(stderr, "zqk-vet: enable studio pack tools: %v\n", err)
 		return 2
 	}
@@ -95,5 +101,5 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
+	vetExit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }
