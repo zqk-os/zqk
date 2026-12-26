@@ -45,7 +45,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [ci](./ci/) | `github.com/zqk-os/zqk/pkg/ci` | 2+5 | 5 | - | ❌ - | Ci component and domain abstractions for ZQK Core. |
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+15 | 15 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
-| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+83 | 83 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
+| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+85 | 85 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
 | [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+46 | 46 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+4 | 4 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
@@ -74,7 +74,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [dna](./dna/) | `github.com/zqk-os/zqk/pkg/dna` | 6+10 | 10 | pm | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+14 | 14 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
 | [domain](./domain/) | `github.com/zqk-os/zqk/pkg/domain` | 0+0 | 0 | organizational | ❌ - | Domain-driven design entity models, value objects, and organizational boundaries. |
-| [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+6 | 6 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
+| [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+7 | 7 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
 | [entitlements](./entitlements/) | `github.com/zqk-os/zqk/pkg/entitlements` | 1+5 | 5 | - | ❌ - | Role-based feature access control, license entitlement gates, and tier verification. |
 | [envelope](./envelope/) | `github.com/zqk-os/zqk/pkg/envelope` | 1+3 | 3 | - | ❌ - | Standardized message envelope format for inter-process and network communication. |
 | [errfmt](./errfmt/) | `github.com/zqk-os/zqk/pkg/errfmt` | 1+5 | 5 | - | ❌ - | Structured error formatting, actionable error reporting, and troubleshooting suggestions. |
@@ -86,7 +86,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [featureflags](./featureflags/) | `github.com/zqk-os/zqk/pkg/featureflags` | 2+6 | 6 | - | ❌ - | Dynamic runtime feature toggles and progressive rollout switches. |
 | [federation](./federation/) | `github.com/zqk-os/zqk/pkg/federation` | 5+5 | 5 | meshbroker | ❌ - | Cross-kernel mesh federation, remote project peering, and distributed sync. |
 | [filter](./filter/) | `github.com/zqk-os/zqk/pkg/filter` | 2+4 | 4 | - | ❌ - | Lexical filter expressions, object predicate evaluation, and search query compilation. |
-| [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+3 | 3 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
+| [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+4 | 4 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
 | [functional](./functional/) | `github.com/zqk-os/zqk/pkg/functional` | 3+3 | 3 | - | ✅ [README](./functional/README.md) | A fluent, functional-style Go API for monadic error handling, safe map operations, and telemetry-integrated execution with auto... |
 | [gantt](./gantt/) | `github.com/zqk-os/zqk/pkg/gantt` | 2+5 | 5 | - | ❌ - | Gantt timeline generation, SVG visual rendering, and roadmap scheduling displays. |
 | [gate](./gate/) | `github.com/zqk-os/zqk/pkg/gate` | 3+6 | 6 | - | ❌ - | Gate component and domain abstractions for ZQK Core. |
@@ -190,12 +190,12 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [scenario](./scenario/) | `github.com/zqk-os/zqk/pkg/scenario` | 6+10 | 10 | - | ❌ - | Convergence lifecycle end-to-end tests (storage-backed CVS updates). Coverage: measure → BuildSuggestedConvergenceSessionFields... |
 | [scheduler](./scheduler/) | `github.com/zqk-os/zqk/pkg/scheduler` | 217+308 | 308 | clusterstatus, hostservice, transceiver | ❌ - | Distributed job scheduler, cron execution, maintenance tasks, and test scans. |
 | [screencap](./screencap/) | `github.com/zqk-os/zqk/pkg/screencap` | 2+5 | 5 | - | ✅ [README](./screencap/README.md) | pkg/screencap provides headless and interactive terminal automation coupled with native screen, window, and rectangular region... |
-| [search](./search/) | `github.com/zqk-os/zqk/pkg/search` | 32+34 | 34 | interceptor | ✅ [README](./search/README.md) | pkg/search provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural quer... |
+| [search](./search/) | `github.com/zqk-os/zqk/pkg/search` | 32+35 | 35 | interceptor | ✅ [README](./search/README.md) | pkg/search provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural quer... |
 | [seatworker](./seatworker/) | `github.com/zqk-os/zqk/pkg/seatworker` | 1+5 | 5 | - | ✅ [README](./seatworker/README.md) | pkg/seatworker provides OS supervisor installation and lifecycle management for persistent autonomous agent worker processes (z... |
 | [security](./security/) | `github.com/zqk-os/zqk/pkg/security` | 4+6 | 6 | secretpatterns | ❌ - | Security policies, credential isolation, and capability verification. |
 | [semantic](./semantic/) | `github.com/zqk-os/zqk/pkg/semantic` | 5+9 | 9 | graph, translator | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [service](./service/) | `github.com/zqk-os/zqk/pkg/service` | 6+5 | 5 | - | ❌ - | Core service lifecycle, daemon startup, and background worker orchestration. |
-| [sessionpaging](./sessionpaging/) | `github.com/zqk-os/zqk/pkg/sessionpaging` | 3+7 | 7 | - | ❌ - | Plane: core Cold episodic pages — durable store for facts evicted from the hot window. TRACK: https://github.com/zqk-os/zqk/pul... |
+| [sessionpaging](./sessionpaging/) | `github.com/zqk-os/zqk/pkg/sessionpaging` | 3+8 | 8 | - | ❌ - | Plane: core Cold episodic pages — durable store for facts evicted from the hot window. TRACK: https://github.com/zqk-os/zqk/pul... |
 | [shellcmd](./shellcmd/) | `github.com/zqk-os/zqk/pkg/shellcmd` | 1+3 | 3 | - | ✅ [README](./shellcmd/README.md) | pkg/shellcmd converts configured command strings into safe, cross-platform argv argument lists for process execution across POS... |
 | [shockwave](./shockwave/) | `github.com/zqk-os/zqk/pkg/shockwave` | 4+9 | 9 | - | ❌ - | Event shockwave propagation, reactive state invalidation, and dependent notifications. |
 | [shovelready](./shovelready/) | `github.com/zqk-os/zqk/pkg/shovelready` | 5+4 | 4 | - | ❌ - | Shovel-ready work discovery, execution scoring, and backlog ranking. |
