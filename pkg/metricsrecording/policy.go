@@ -28,9 +28,11 @@ import (
 // metrics persistence can set it to "1", or call EnterAllowAsyncAuditMetricsEvents.
 const asyncAuditMetricsEventsEnvSuffix = "TEST_ASYNC_AUDIT_METRICS_EVENTS"
 
-var allowAsyncAuditMetricsEventsRef int32
-
-var asyncAuditMetricsEventsWG sync.WaitGroup
+var (
+	allowAsyncAuditMetricsEventsRef int32
+	asyncAuditMetricsEventsWG       sync.WaitGroup
+	isInTest                        = zqkenv.IsInTest
+)
 
 func init() {
 	initAsyncAuditMetricsEventsEnv(testing.Testing(), os.LookupEnv, os.Setenv)
@@ -87,7 +89,7 @@ func AsyncAuditMetricsEventsEnabled() bool {
 			return true
 		}
 	}
-	return !zqkenv.IsInTest()
+	return !isInTest()
 }
 
 // AsyncAuditMetricsEventsRunInline reports whether enabled asynchronous audit
@@ -95,7 +97,7 @@ func AsyncAuditMetricsEventsEnabled() bool {
 // run them inline so writes that a test opted into finish before the test and
 // its temporary-directory cleanup return.
 func AsyncAuditMetricsEventsRunInline() bool {
-	return zqkenv.IsInTest()
+	return isInTest()
 }
 
 // DispatchAsyncAuditMetricsEvent runs work according to the asynchronous audit

@@ -103,22 +103,28 @@ func GetLastMeaningfulActivity() time.Time {
 
 // ParentProcessName returns the executable/command name of the process with the given PID, or empty string on error.
 func ParentProcessName(pid int) string {
+	return parentProcessNameForOS(runtime.GOOS, pid, "/proc", ps.FindProcess)
+}
+
+func parentProcessNameForOS(goos string, pid int, procRoot string, findProc func(int) (ps.Process, error)) string {
 	if pid <= 0 {
 		return emptyValue
 	}
-	if runtime.GOOS == "linux" {
-		b, err := fileutil.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if goos == "linux" {
+		b, err := fileutil.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "comm"))
 		if err == nil {
 			return strings.TrimSpace(string(b))
 		}
 	}
 	// Try go-ps first across platforms
-	if p, err := ps.FindProcess(pid); err == nil && p != nil {
-		if exe := p.Executable(); exe != emptyValue {
-			return exe
+	if findProc != nil {
+		if p, err := findProc(pid); err == nil && p != nil {
+			if exe := p.Executable(); exe != emptyValue {
+				return exe
+			}
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return emptyValue
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

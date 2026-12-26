@@ -21,7 +21,7 @@ func NewAgentHookContinuationCommandBuilder() *cobra.Command {
 	help.AddExample("Cursor stop-hook adapter (emits followup_message)", "%s agent hook continuation --vendor cursor --agent-id cursor-composer")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
-	builder.AddStringFlag("vendor", "", "antigravity", "Target agent host vendor format (claude_code, claude, antigravity, cursor, windsurf, cascade, cline, roo, generic)")
+	builder.AddStringFlag("vendor", "", "antigravity", "Target agent host vendor. Known Stop-hook contracts are preserved; any other vendor is accepted and uses the generic continuation response.")
 	builder.AddStringFlag("marker", "", "", "Path to the autonomous cap loop active marker file")
 	builder.AddStringFlag("agent-id", "", "", "Target seat agent ID to inspect pending steering feed")
 	builder.AddStringFlag("persona-ref", "", "", "Target seat persona ref to inspect pending steering feed")

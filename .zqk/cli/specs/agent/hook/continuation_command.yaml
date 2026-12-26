@@ -11,7 +11,7 @@ flags:
   - name: vendor
     type: string
     default: "antigravity"
-    description: "Target agent host vendor format (claude_code, claude, antigravity, cursor, windsurf, cascade, cline, roo, generic)"
+    description: "Target agent host vendor. Known Stop-hook contracts are preserved; any other vendor is accepted and uses the generic continuation response."
   - name: marker
     type: string
     default: ""

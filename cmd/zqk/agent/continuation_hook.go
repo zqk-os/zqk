@@ -29,6 +29,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
@@ -43,15 +44,13 @@ const (
 	steeringSummaryFmt                = "- [%s from %s]: %s"
 	steeringNudgeFmt                  = " Pending steering inbox (%d unacked message(s)):\n%s."
 
-	vendorClaudeCode  = "claude_code"
-	vendorClaude      = "claude"
-	vendorAntigravity = "antigravity"
-	vendorCursor      = "cursor"
-	vendorWindsurf    = "windsurf"
-	vendorCascade     = "cascade"
-	vendorCline       = "cline"
-	vendorRoo         = "roo"
-	vendorGeneric     = "generic"
+	vendorClaudeCode = "claude_code"
+	vendorCursor     = "cursor"
+	vendorWindsurf   = "windsurf"
+	vendorCascade    = "cascade"
+	vendorCline      = "cline"
+	vendorRoo        = "roo"
+	vendorGeneric    = "generic"
 
 	decisionContinue = "continue"
 	decisionAllow    = "allow"
@@ -206,10 +205,7 @@ func runContinuationHookWithOptions(
 	out io.Writer,
 ) error {
 	start := time.Now()
-	normalizedVendor, err := normalizeContinuationVendor(opts.Vendor)
-	if err != nil {
-		return err
-	}
+	normalizedVendor := normalizeContinuationVendor(opts.Vendor)
 
 	var (
 		sessionID    string
@@ -726,17 +722,15 @@ func sanitizeContinuationReason(
 	return paths.RewriteCanonicalCLIInvocations(out)
 }
 
-func normalizeContinuationVendor(vendor string) (string, error) {
-	v := strings.ToLower(strings.TrimSpace(vendor))
-	switch v {
-	case vendorClaudeCode, vendorClaude:
-		return vendorClaudeCode, nil
-	case vendorAntigravity, vendorCursor, vendorWindsurf, vendorCascade, vendorCline, vendorRoo, vendorGeneric:
-		return v, nil
-	default:
-		return "", fmt.Errorf("unsupported continuation hook vendor %q (supported: %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-			vendor, vendorClaudeCode, vendorClaude, vendorAntigravity, vendorCursor, vendorWindsurf, vendorCascade, vendorCline, vendorRoo, vendorGeneric)
+func normalizeContinuationVendor(vendor string) string {
+	canonical := vendorregistry.Normalize(vendor)
+	if canonical == "" {
+		return vendorGeneric
 	}
+	if canonical == vendorregistry.VendorRooCode {
+		return vendorRoo
+	}
+	return canonical
 }
 
 func hasExecutionFacingPlan(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) bool {
@@ -818,17 +812,14 @@ func resolveContinuationSeatID(projectRoot, agentID string) string {
 	return "coordinator"
 }
 
-// emitContinuationDecision maps the generic continue/allow decision onto vendor
-// host contracts. Cursor stop hooks require followup_message (not decision/message).
-// Claude Code Stop hooks emit {"decision":"block","reason":...} to keep going
-// and empty stdout (exit 0) to allow stopping.
+// emitContinuationDecision maps the generic continue/allow decision onto host
+// Stop-hook contracts. Cursor requires followup_message. Claude Code and Grok
+// Build emit {"decision":"block"} to continue and empty stdout to allow stopping.
+// Any other vendor uses the generic decision/reason response.
 func emitContinuationDecision(out io.Writer, vendor string, decision string, reason string) error {
-	v, err := normalizeContinuationVendor(vendor)
-	if err != nil {
-		return err
-	}
+	v := normalizeContinuationVendor(vendor)
 	switch v {
-	case vendorClaudeCode:
+	case vendorClaudeCode, vendorregistry.VendorGrokBuild:
 		if decision != decisionContinue {
 			return nil
 		}
@@ -860,14 +851,12 @@ func emitContinuationDecision(out io.Writer, vendor string, decision string, rea
 			output["reason"] = reason
 		}
 		return encodeJSON(out, output)
-	case vendorAntigravity, vendorGeneric:
+	default:
 		output := continuationHookOutput{
 			Decision: decision,
 			Reason:   reason,
 		}
 		return encodeJSON(out, output)
-	default:
-		return fmt.Errorf("unsupported continuation hook vendor %q", vendor)
 	}
 }
 
