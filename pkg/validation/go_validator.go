@@ -619,19 +619,69 @@ func (gv *GoValidator) commitHashesGitMutationEvidenceErr(obj map[string]any, op
 			return nil
 		}
 	}
-	id, _ := obj[objects.FieldKeyID].(string)
-	planRef, _ := obj[objects.FieldKeyPriorityPlanRef].(string)
-	hashes := stringSliceField(obj[objects.FieldKeyCommitHashes])
-	branchName, _ := obj[objects.FieldKeyBranchName].(string)
-	if branchName == "" {
-		branchName, _ = obj[objects.FieldKeyBranchRef].(string)
-	}
+	_, err := GitMutationEvidenceMatches(obj, options)
+	return err
+}
+
+// GitMutationEvidenceMatches validates obj's commit_hashes and reports the rule each cited
+// commit matched. Mainline pull request merges and squashes are tied through the item and
+// plan branch_name and the GitHub issue and pull request numbers recorded in the item's text.
+func GitMutationEvidenceMatches(obj map[string]any, options *ValidationOptions) ([]gitevidence.Match, error) {
 	root := resolveValidationProjectRoot(options)
 	if root == "" {
-		return errGitEvidenceNoProjectRoot
+		return nil, errGitEvidenceNoProjectRoot
 	}
-	repoRoot := resolveCommitEvidenceRepoRoot(root, obj)
-	return gitevidence.ValidateBacklogCommitHashesWithPlan(repoRoot, id, planRef, branchName, hashes)
+	id, _ := obj[objects.FieldKeyID].(string)
+	planRef, _ := obj[objects.FieldKeyPriorityPlanRef].(string)
+	return gitevidence.ValidateEvidence(gitevidence.Evidence{
+		RepoRoot:       resolveCommitEvidenceRepoRoot(root, obj),
+		BacklogItemID:  id,
+		PlanID:         planRef,
+		BranchName:     objectBranchName(obj),
+		PlanBranchName: planBranchName(planRef, options),
+		RecordedText:   recordedEvidenceText(obj),
+		CommitHashes:   stringSliceField(obj[objects.FieldKeyCommitHashes]),
+	})
+}
+
+func objectBranchName(obj map[string]any) string {
+	if branchName := objects.GetString(obj, objects.FieldKeyBranchName); strings.TrimSpace(branchName) != "" {
+		return branchName
+	}
+	return objects.GetString(obj, objects.FieldKeyBranchRef)
+}
+
+// planBranchName resolves the priority plan's branch_name; an unreadable plan contributes no branch.
+func planBranchName(planRef string, options *ValidationOptions) string {
+	planRef = strings.TrimSpace(planRef)
+	if planRef == "" || options == nil || options.ObjectLookup == nil {
+		return ""
+	}
+	plan, err := options.ObjectLookup(planRef)
+	if err != nil || plan == nil {
+		return ""
+	}
+	return objectBranchName(plan)
+}
+
+// recordedEvidenceText lists the item fields searched for recorded GitHub issue and pull request numbers.
+func recordedEvidenceText(obj map[string]any) []string {
+	var out []string
+	for _, key := range []string{
+		objects.FieldKeyTitle,
+		objects.FieldKeyDescription,
+		objects.FieldKeyProblemStatement,
+		objects.FieldKeyAcceptanceConsiderations,
+		objects.FieldKeyNotes,
+	} {
+		switch v := obj[key].(type) {
+		case string:
+			out = append(out, v)
+		case []any, []string:
+			out = append(out, stringSliceField(v)...)
+		}
+	}
+	return out
 }
 
 // resolveCommitEvidenceRepoRoot lets a backlog_item point to a separate product git
