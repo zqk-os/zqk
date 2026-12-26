@@ -74,7 +74,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [dna](./dna/) | `github.com/zqk-os/zqk/pkg/dna` | 6+10 | 10 | pm | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+14 | 14 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
 | [domain](./domain/) | `github.com/zqk-os/zqk/pkg/domain` | 0+0 | 0 | organizational | ❌ - | Domain-driven design entity models, value objects, and organizational boundaries. |
-| [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+6 | 6 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
+| [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+7 | 7 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
 | [entitlements](./entitlements/) | `github.com/zqk-os/zqk/pkg/entitlements` | 1+5 | 5 | - | ❌ - | Role-based feature access control, license entitlement gates, and tier verification. |
 | [envelope](./envelope/) | `github.com/zqk-os/zqk/pkg/envelope` | 1+3 | 3 | - | ❌ - | Standardized message envelope format for inter-process and network communication. |
 | [errfmt](./errfmt/) | `github.com/zqk-os/zqk/pkg/errfmt` | 1+5 | 5 | - | ❌ - | Structured error formatting, actionable error reporting, and troubleshooting suggestions. |
@@ -86,7 +86,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [featureflags](./featureflags/) | `github.com/zqk-os/zqk/pkg/featureflags` | 2+6 | 6 | - | ❌ - | Dynamic runtime feature toggles and progressive rollout switches. |
 | [federation](./federation/) | `github.com/zqk-os/zqk/pkg/federation` | 5+5 | 5 | meshbroker | ❌ - | Cross-kernel mesh federation, remote project peering, and distributed sync. |
 | [filter](./filter/) | `github.com/zqk-os/zqk/pkg/filter` | 2+4 | 4 | - | ❌ - | Lexical filter expressions, object predicate evaluation, and search query compilation. |
-| [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+3 | 3 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
+| [fitness](./fitness/) | `github.com/zqk-os/zqk/pkg/fitness` | 4+4 | 4 | - | ❌ - | Architecture fitness functions and automated compliance scoring. |
 | [functional](./functional/) | `github.com/zqk-os/zqk/pkg/functional` | 3+3 | 3 | - | ✅ [README](./functional/README.md) | A fluent, functional-style Go API for monadic error handling, safe map operations, and telemetry-integrated execution with auto... |
 | [gantt](./gantt/) | `github.com/zqk-os/zqk/pkg/gantt` | 2+5 | 5 | - | ❌ - | Gantt timeline generation, SVG visual rendering, and roadmap scheduling displays. |
 | [gate](./gate/) | `github.com/zqk-os/zqk/pkg/gate` | 3+6 | 6 | - | ❌ - | Gate component and domain abstractions for ZQK Core. |
