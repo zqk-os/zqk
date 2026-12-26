@@ -1,6 +1,7 @@
 package packrecord
 
 import (
+	"bytes"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,5 +168,107 @@ func TestInstallAndCopyFile_ErrorBoundaries(t *testing.T) {
 	}
 	if err := copyFile(filepath.Join(src, manifestName), dst); err == nil {
 		t.Fatal("expected copyFile O_EXCL existing dest error")
+	}
+}
+
+func TestCopyFile_SuccessAndDirectoryReadError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("copies_file_contents_verbatim", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "source.yaml")
+		dst := filepath.Join(dir, "copied.yaml")
+		want := []byte("ontology: widget\ndescription: copied spec\n")
+
+		if err := fileutil.WriteFile(src, want, paths.FilePerm644); err != nil {
+			t.Fatalf("write src: %v", err)
+		}
+		if err := copyFile(src, dst); err != nil {
+			t.Fatalf("copyFile unexpected error: %v", err)
+		}
+		got, err := fileutil.ReadFile(dst)
+		if err != nil {
+			t.Fatalf("read copied dest: %v", err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("copied content = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("fails_when_source_is_directory", func(t *testing.T) {
+		dir := t.TempDir()
+		srcDir := filepath.Join(dir, "src-dir")
+		if err := fileutil.MkdirAll(srcDir, paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir srcDir: %v", err)
+		}
+		dst := filepath.Join(dir, "out.yaml")
+
+		if err := copyFile(srcDir, dst); err == nil {
+			t.Fatal("expected copyFile error when source is a directory")
+		}
+	})
+}
+
+func TestWriteVerified_WriteFileErrorBoundaries(t *testing.T) {
+	t.Parallel()
+
+	src := writePack(t, "write-err-pack", "widget")
+	vp, err := verify(src)
+	if err != nil {
+		t.Fatalf("verify pack fixture: %v", err)
+	}
+
+	t.Run("manifest_path_is_directory", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := fileutil.MkdirAll(filepath.Join(dest, manifestName), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir manifest blocker: %v", err)
+		}
+		if err := writeVerified(dest, vp); err == nil {
+			t.Fatal("expected writeVerified error when manifest target is a directory")
+		}
+	})
+
+	t.Run("spec_path_is_directory", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := fileutil.MkdirAll(filepath.Join(dest, specSubdir, "widget.yaml"), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir spec blocker: %v", err)
+		}
+		if err := writeVerified(dest, vp); err == nil {
+			t.Fatal("expected writeVerified error when spec target is a directory")
+		}
+	})
+
+	t.Run("lifecycle_path_is_directory", func(t *testing.T) {
+		dest := t.TempDir()
+		if err := fileutil.MkdirAll(filepath.Join(dest, lifecycleSubdir, "widget_lifecycle.yaml"), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir lifecycle blocker: %v", err)
+		}
+		if err := writeVerified(dest, vp); err == nil {
+			t.Fatal("expected writeVerified error when lifecycle target is a directory")
+		}
+	})
+}
+
+func TestLoad_UnreadableBucketDirectoryFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	bucketDir := filepath.Join(root, paths.ProjectDataDir, storeDirName, "w")
+	if err := fileutil.MkdirAll(bucketDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir bucketDir: %v", err)
+	}
+
+	if err := fileutil.Chmod(bucketDir, 0o000); err != nil {
+		t.Fatalf("chmod bucketDir 0000: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := fileutil.Chmod(bucketDir, paths.DirPerm755); err != nil && !fileutil.IsNotExist(err) {
+			t.Errorf("restore bucketDir permissions: %v", err)
+		}
+	})
+
+	err := Load(root)
+	if err == nil || !strings.Contains(err.Error(), "pack record:") {
+		t.Fatalf("expected pack record error for unreadable bucket directory, got %v", err)
 	}
 }
