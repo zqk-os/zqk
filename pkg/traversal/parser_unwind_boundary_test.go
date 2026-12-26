@@ -37,9 +37,11 @@ func TestParseZPARQL_UnwindBoundaries(t *testing.T) {
 		_, err := traversal.ParseZPARQL(`UNWIND ["alpha"] AS x;`)
 		require.Error(t, err)
 	})
-	t.Run("match then unwind remains out of scope", func(t *testing.T) {
-		_, err := traversal.ParseZPARQL(`MATCH (g:goal) UNWIND ["alpha"] AS x RETURN x;`)
-		require.Error(t, err)
+	t.Run("match then unwind accepted", func(t *testing.T) {
+		ast, err := traversal.ParseZPARQL(`MATCH (g:goal) UNWIND ["alpha"] AS x RETURN x;`)
+		require.NoError(t, err)
+		require.NotNil(t, ast.Unwind)
+		require.Equal(t, "x", ast.Unwind.Variable)
 	})
 }
 

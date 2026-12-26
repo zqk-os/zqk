@@ -34,6 +34,16 @@ UNWIND list_literal AS variable
 RETURN [DISTINCT] projection [, projection ...]
 [ORDER BY property [ASC | DESC]]
 [ ( LIMIT n [ OFFSET m | SKIP m ] ) | ( ( OFFSET m | SKIP m ) [ LIMIT n ] ) ];
+
+MATCH path_pattern [, path_pattern ...]
+[WHERE boolean_expression]
+UNWIND list_literal AS variable
+RETURN [DISTINCT] projection [, projection ...];
+
+UNWIND list_literal AS variable
+MATCH path_pattern [, path_pattern ...]
+[WHERE boolean_expression]
+RETURN [DISTINCT] projection [, projection ...];
 ```
 
 ### 2.2 Path Patterns & Edge Traversals
@@ -52,15 +62,19 @@ RETURN [DISTINCT] projection [, projection ...]
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
 - Numeric comparisons: `<`, `<=`, `>`, `>=`
-- String matching: `CONTAINS`, `STARTS WITH`
+- String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH` (string operands only; non-string operands fail closed)
+- Regex matching: `=~` (full-string match; string operands only; invalid patterns and non-string operands fail closed)
+- Null checks: `IS NULL`, `IS NOT NULL`
+- Empty checks: `IS EMPTY` (missing, null, or empty), `IS NOT EMPTY` (present and non-empty)
 - Set inclusion: `IN ["val1", "val2"]`
-- Logical composition: `AND`, `OR`, `NOT`, `(...)`
+- Logical composition: `AND`, `OR`, `XOR`, `NOT`, `(...)`
 - Right-hand operands: a literal, a bound variable, or a property reference, for example `WHERE b.id = b.priority_plan_ref` or `WHERE b.priority_plan_ref = g`. A bare bound variable compares as the identifier of its node. A right-hand variable that no pattern binds fails with `ERR_ZPARQL_UNDEFINED_PROJECTION`. See [WHERE variable comparison](../architecture/ZPARQL_WHERE_VARIABLE_COMPARISON.md).
 
 ### 2.4 Projections & Aggregates
 
 - Scalar properties: `RETURN b.id AS bli_id, b.title AS title`
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
+- First non-null projection: `coalesce(g.note, "none")`
 - Literal projection: `RETURN "literal", 42, true, null` projects string, number, boolean, and null literals; malformed literal projections fail closed
 - Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
 - Deduplication: `RETURN DISTINCT b.priority_tier`

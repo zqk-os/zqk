@@ -270,7 +270,7 @@ zparql> .explain-analyze json
 1. **Query Ingestion & Validation**:
    Inputs from arguments, files, or stdin are ingested. Input errors (missing argument, missing file, stream read failure) fail closed immediately with descriptive diagnostic messages.
 2. **Lexical Scanning & AST Generation**:
-   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, and `STARTS WITH` prefix predicates.
+   The query string is tokenized by `traversal.ParseZPARQL`. It extracts `NodePattern` elements, `EdgePattern` directions and constraints, optional `OPTIONAL MATCH` hops, `ComparisonExpr` or `LogicalExpr` filter trees in `WHERE` clauses, an optional `WITH` projection, projected return items, optional `LIMIT` / `OFFSET` / `SKIP` clauses, optional `UNION` arms, `UNWIND` of list literals, `MATCH` then `UNWIND`, `UNWIND` then `MATCH`, `coalesce` projections, `CONTAINS` substring predicates, `STARTS WITH` prefix predicates, `ENDS WITH` suffix predicates, `IS NULL` missing-or-null predicates, `IS NOT NULL` present non-null predicates, `=~` regex predicates, `XOR` exclusive-or predicates, `IS EMPTY` missing-null-or-empty predicates, and `IS NOT EMPTY` present non-empty predicates.
 3. **Selective Entity Indexing (`extractTargetKinds`)**:
    `extractTargetKinds` inspects the AST to identify referenced entity kinds (e.g. `goal`, `priority_plan`, `backlog_item`, `criteria`). If explicit kinds are matched, only those directories in `.zqk/process/` are scanned and loaded into `GraphIndex`, conserving I/O bandwidth and token budget. If wildcards are matched, core ontology kinds are indexed.
 4. **Relational Edge Derivation**:
@@ -347,30 +347,20 @@ MATCH (r:requirement)
 RETURN r.id AS id;
 ```
 
-`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` is out of scope.
+`UNWIND` of a list literal **MUST** bind each element to a variable for `RETURN`. Empty or non-list `UNWIND` inputs fail closed. `MATCH` followed by `UNWIND` **MUST** bind each list element onto the MATCH rows. `UNWIND` followed by `MATCH` **MUST** bind each list element onto the MATCH rows. `UNWIND` of collected MATCH lists is out of scope.
 ```sql
 UNWIND ["alpha", "beta"] AS x
 RETURN x;
 ```
-
-`STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed. `ENDS WITH` is out of scope.
 ```sql
 MATCH (g:goal)
-WHERE g.id STARTS WITH "GOAL"
-RETURN g.id;
+UNWIND ["alpha", "beta"] AS x
+RETURN g.id, x;
 ```
-
-`CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
 ```sql
-MATCH (n)
-RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
-```
-
-`RETURN` **MUST** project string, number, boolean, and null literals. An optional `AS` alias names the output column; without an alias, the literal text is the column name, and string literals keep their double quotes. Malformed literal projections fail closed, including unclosed strings, numbers outside the number-literal grammar, and integer overflow. List and map literals as projections are out of scope and fail closed.
-```sql
-MATCH (b:backlog_item)
-RETURN "literal", 42, true, null
-LIMIT 1;
+UNWIND ["alpha", "beta"] AS x
+MATCH (g:goal)
+RETURN x, g.id;
 ```
 
 ### 5. Aggregations & Ordering
@@ -389,6 +379,96 @@ RETURN b.id
 ORDER BY b.id
 OFFSET 1
 LIMIT 2;
+```
+
+## ZPARQL String, Null & Logical Predicates
+
+String, null, empty, regex, and `XOR` predicates compose with `AND`, `OR`, and `NOT` in any `WHERE` clause. They stay in residual `WHERE` evaluation and are never pushed into `KindScan`/`IndexSeek` seeds.
+
+`STARTS WITH` in `WHERE` **MUST** keep rows whose string property prefix matches. Non-string or malformed `STARTS WITH` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.id STARTS WITH "GOAL"
+RETURN g.id;
+```
+
+`ENDS WITH` in `WHERE` **MUST** keep rows whose string property suffix matches. Non-string or malformed `ENDS WITH` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.id ENDS WITH "001"
+RETURN g.id;
+```
+
+`CONTAINS` in `WHERE` **MUST** keep rows whose string property contains the given substring. Non-string or malformed `CONTAINS` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.id CONTAINS "STARTER"
+RETURN g.id;
+```
+
+`IS NULL` in `WHERE` **MUST** keep rows whose property is missing or null. Malformed `IS NULL` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.note IS NULL
+RETURN g.id;
+```
+
+`IS NOT NULL` in `WHERE` **MUST** keep rows whose property is present and non-null. Malformed `IS NOT NULL` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.id IS NOT NULL
+RETURN g.id;
+```
+
+`=~` in `WHERE` **MUST** keep rows whose string property matches the regular expression as a full-string match. Non-string operands, non-string properties, and invalid patterns fail closed.
+```sql
+MATCH (g:goal)
+WHERE g.id =~ "GOAL-STARTER.*"
+RETURN g.id;
+```
+
+`XOR` in `WHERE` **MUST** keep rows where exactly one combined predicate is true. Malformed `XOR` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.status = "complete" XOR g.status = "archived"
+RETURN g.id;
+```
+
+`IS EMPTY` in `WHERE` **MUST** keep rows whose property is missing, null, or empty. Malformed `IS EMPTY` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.note IS EMPTY
+RETURN g.id;
+```
+
+`IS NOT EMPTY` in `WHERE` **MUST** keep rows whose property is present and non-empty. Malformed `IS NOT EMPTY` fails closed.
+```sql
+MATCH (g:goal)
+WHERE g.note IS NOT EMPTY
+RETURN g.id;
+```
+
+## ZPARQL Projection Functions
+
+`RETURN` items may use `coalesce`, `CASE WHEN`, or scalar literals in addition to properties, variables, and aggregates.
+
+`coalesce` in `RETURN` **MUST** project the first non-null argument. Missing properties are null. Empty strings are kept. Malformed `coalesce` fails closed. Nested functions are out of scope.
+```sql
+MATCH (g:goal)
+RETURN coalesce(g.note, "none") AS note;
+```
+
+`CASE WHEN` in `RETURN` **MUST** project the matching `THEN` value, otherwise `ELSE`. Malformed `CASE` fails closed. Nested `CASE` is out of scope.
+```sql
+MATCH (n)
+RETURN CASE WHEN n.id STARTS WITH "GOAL" THEN "goal" ELSE "other" END AS kind;
+```
+
+`RETURN` **MUST** project string, number, boolean, and null literals. An optional `AS` alias names the output column; without an alias, the literal text is the column name, and string literals keep their double quotes. Malformed literal projections fail closed, including unclosed strings, numbers outside the number-literal grammar, and integer overflow. List and map literals as projections are out of scope and fail closed.
+```sql
+MATCH (b:backlog_item)
+RETURN "literal", 42, true, null
+LIMIT 1;
 ```
 
 ---
