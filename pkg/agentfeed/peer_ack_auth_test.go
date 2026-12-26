@@ -136,9 +136,8 @@ func TestCorrespondence_impersonatedAckDoesNotClearOutbox(t *testing.T) {
 }
 
 func TestCompletePeerAckAwaits_requiresAddressedSeat(t *testing.T) {
-	prev := PeerAckAwaitFire
-	PeerAckAwaitFire = func(a PeerAckAwait) error { return nil }
-	t.Cleanup(func() { PeerAckAwaitFire = prev })
+	prev := SetPeerAckAwaitFire(func(a PeerAckAwait) error { return nil })
+	t.Cleanup(func() { SetPeerAckAwaitFire(prev) })
 	root := t.TempDir()
 	_, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
 		EventID:     "AFE-bound",
