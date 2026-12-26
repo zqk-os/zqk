@@ -46,7 +46,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+15 | 15 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
 | [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+83 | 83 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
-| [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+45 | 45 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
+| [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+46 | 46 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+3 | 3 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 4+59 | 59 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
@@ -69,7 +69,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [demo](./demo/) | `github.com/zqk-os/zqk/pkg/demo` | 3+2 | 2 | - | ❌ - | Demo component and domain abstractions for ZQK Core. |
 | [diagnostics](./diagnostics/) | `github.com/zqk-os/zqk/pkg/diagnostics` | 11+10 | 10 | - | ❌ - | Runtime diagnostics, stack dumps, memory profiling, and system health checks. |
 | [diskusage](./diskusage/) | `github.com/zqk-os/zqk/pkg/diskusage` | 2+4 | 4 | - | ❌ - | Storage footprint calculation, quota monitoring, and disk capacity reporting. |
-| [dispatch](./dispatch/) | `github.com/zqk-os/zqk/pkg/dispatch` | 4+4 | 4 | - | ❌ - | Thread-safe execution dispatching, worker routing, and context propagation. |
+| [dispatch](./dispatch/) | `github.com/zqk-os/zqk/pkg/dispatch` | 4+5 | 5 | - | ❌ - | Thread-safe execution dispatching, worker routing, and context propagation. |
 | [displaypack](./displaypack/) | `github.com/zqk-os/zqk/pkg/displaypack` | 1+1 | 1 | - | ❌ - | Display and visual formatting pack for terminal rendering and UI output. |
 | [dna](./dna/) | `github.com/zqk-os/zqk/pkg/dna` | 6+10 | 10 | pm | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+14 | 14 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
@@ -174,7 +174,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [qapack](./qapack/) | `github.com/zqk-os/zqk/pkg/qapack` | 1+1 | 1 | - | ❌ - | Quality assurance, test coverage, and verification pack. |
 | [quality](./quality/) | `github.com/zqk-os/zqk/pkg/quality` | 13+31 | 31 | - | ❌ - | Quality component and domain abstractions for ZQK Core. |
 | [quick](./quick/) | `github.com/zqk-os/zqk/pkg/quick` | 1+2 | 2 | - | ❌ - | Parsing and helpers for one-click creation of system objects from text or files. |
-| [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+2 | 2 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
+| [refactor](./refactor/) | `github.com/zqk-os/zqk/pkg/refactor` | 8+3 | 3 | - | ❌ - | Refactor component and domain abstractions for ZQK Core. |
 | [relay](./relay/) | `github.com/zqk-os/zqk/pkg/relay` | 2+5 | 5 | - | ❌ - | Message relay, inter-process communication, and agent event forwarding. |
 | [releasegate](./releasegate/) | `github.com/zqk-os/zqk/pkg/releasegate` | 8+16 | 16 | - | ❌ - | Verification gates and multi-platform compilation tests for release candidates. |
 | [releasepack](./releasepack/) | `github.com/zqk-os/zqk/pkg/releasepack` | 1+2 | 2 | - | ❌ - | Release gates, artifact generation, and deployment pack. |
