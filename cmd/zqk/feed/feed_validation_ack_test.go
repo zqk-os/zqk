@@ -108,6 +108,12 @@ func TestCycle135_AckEdgeCases(t *testing.T) {
 		require.Contains(t, ackOut, "peer_ack")
 		require.Contains(t, ackOut, "in_reply_to")
 		require.Contains(t, ackOut, "success")
+		var ackMap map[string]any
+		require.NoError(t, json.Unmarshal([]byte(ackOut), &ackMap))
+		completed, ok := ackMap[agentfeed.JSONFieldAwaitsCompleted].([]any)
+		require.True(t, ok, "expected awaits_completed slice in ack output, got %#v", ackMap)
+		require.Len(t, completed, 1)
+		require.NotEmpty(t, completed[0])
 	})
 }
 
@@ -184,20 +190,23 @@ func TestCycle135_BridgeIngestEdgeCases(t *testing.T) {
 	})
 }
 
+func runDoctorJSONForTest(t *testing.T, root string, provider storage.ObjectStorageProvider, extraArgs ...string) map[string]any {
+	t.Helper()
+	args := append([]string{"doctor"}, extraArgs...)
+	args = append(args, "--format", "json")
+	out, err := executeFeedCommand(t, root, provider, args...)
+	require.NoError(t, err)
+	var res map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	return res
+}
+
 func TestCycle135_DoctorSeatRefreshAndDefaultSeating(t *testing.T) {
 	tempDir, provider, cleanup := setupCycle135IsolatedTestEnv(t)
 	defer cleanup()
 
 	t.Run("doctor with refresh-seats and dry-run", func(t *testing.T) {
-		out, err := executeFeedCommand(t, tempDir, provider, "doctor",
-			"--refresh-seats",
-			"--dry-run",
-			"--format", "json")
-		require.NoError(t, err)
-
-		var res map[string]any
-		err = json.Unmarshal([]byte(out), &res)
-		require.NoError(t, err)
+		res := runDoctorJSONForTest(t, tempDir, provider, "--refresh-seats", "--dry-run")
 		require.True(t, res["default_seating_ok"].(bool))
 		require.Contains(t, res, "refresh_seats")
 	})
@@ -211,12 +220,7 @@ func TestCycle135_DoctorSeatRefreshAndDefaultSeating(t *testing.T) {
 		t.Setenv(zqkenv.ProjectRoot().Name(), p.Root)
 		t.Setenv(zqkenv.TestRoot().Name(), p.Root)
 
-		out, err := executeFeedCommand(t, p.Root, p.FileStorage, "doctor", "--format", "json")
-		require.NoError(t, err)
-
-		var res map[string]any
-		err = json.Unmarshal([]byte(out), &res)
-		require.NoError(t, err)
+		res := runDoctorJSONForTest(t, p.Root, p.FileStorage)
 		require.False(t, res["default_seating_ok"].(bool))
 		require.Contains(t, res, "missing_default_seating")
 	})

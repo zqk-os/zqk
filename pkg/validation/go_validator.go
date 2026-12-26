@@ -979,10 +979,18 @@ func (gv *GoValidator) validateCrossPlaneReferences(obj map[string]any, kind str
 			return
 		}
 		if gv.isDraftPlaneOnly(targetID, options) {
+			promoteCLI := paths.CLIUsage("object", "promote")
+			refRemoveCLI := paths.CLIUsage("object", "ref", "remove")
 			errs = append(errs, ValidationError{
-				Field:   fieldName,
-				Message: fmt.Sprintf("CAS object %s (%s) cannot reference draft-plane object %s in %s (cross-plane reference prohibited)", objID, kind, targetID, fieldName),
-				Rule:    "no_draft_plane_refs_from_cas",
+				Field: fieldName,
+				Message: fmt.Sprintf(
+					"CAS object %s (%s) cannot reference draft-plane object %s in %s (cross-plane reference prohibited). Promote %s first (%s %s), promote together (%s %s --cascade), or remove the link (%s %s %s --field %s)",
+					objID, kind, targetID, fieldName,
+					targetID, promoteCLI, targetID,
+					promoteCLI, objID,
+					refRemoveCLI, objID, targetID, fieldName,
+				),
+				Rule: "no_draft_plane_refs_from_cas",
 			})
 		}
 	}

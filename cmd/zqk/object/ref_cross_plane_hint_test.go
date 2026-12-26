@@ -134,17 +134,18 @@ func TestRefCrossPlaneHint_StaticFloor(t *testing.T) {
 	}
 }
 
-func TestRefCrossPlaneHint_OperationalDynamic(t *testing.T) {
+func setupRefCrossPlaneTestStorage(t *testing.T) (string, storage.ObjectStorageProvider, *pkgctx.SecurityContext, context.Context) {
+	t.Helper()
 	env := SetupTestEnvironment(t)
-	projectRoot := env.TestRoot
-
 	proc, err := cli.NewProcessor(NewRefAddCmd())
 	if err != nil {
 		t.Fatalf("init processor: %v", err)
 	}
-	stor := proc.Storage()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	ctx := context.Background()
+	return env.TestRoot, proc.Storage(), pkgctx.NewSystemSecurityContext(), context.Background()
+}
+
+func TestRefCrossPlaneHint_OperationalDynamic(t *testing.T) {
+	projectRoot, stor, secCtx, ctx := setupRefCrossPlaneTestStorage(t)
 
 	bliID := "BLI-GH3379-CAS-001"
 	bli := map[string]any{
@@ -324,12 +325,88 @@ func TestRefCrossPlaneHint_NegativeBoundaries(t *testing.T) {
 }
 
 func execRefAddForTest(sourceID, targetID string) error {
+	_, err := execRefAddForTestWithOutput(sourceID, targetID)
+	return err
+}
+
+func execRefAddForTestWithOutput(sourceID, targetID string) (string, error) {
 	var out bytes.Buffer
 	cmd := NewRefAddCmd()
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{sourceID, targetID})
-	return cmd.Execute()
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func TestRefAddAndPromote_DraftToDraftCrossPlaneRemediation_GH3459(t *testing.T) {
+	projectRoot, stor, secCtx, ctx := setupRefCrossPlaneTestStorage(t)
+
+	misID := "MIS-GH3459-DRAFT-001"
+	visID := "VIS-GH3459-DRAFT-001"
+	for _, obj := range []map[string]any{
+		{
+			objects.FieldKeyID:          misID,
+			objects.FieldKeyKind:        objects.KindMission,
+			objects.FieldKeyTitle:       "Example mission",
+			objects.FieldKeyDescription: "An example used to reproduce a link refusal",
+			"mission_statement":         "An example used to reproduce a link refusal",
+			objects.FieldKeyStatus:      objects.ObjectStatusConceptual,
+		},
+		{
+			objects.FieldKeyID:          visID,
+			objects.FieldKeyKind:        objects.KindVision,
+			objects.FieldKeyTitle:       "Example vision",
+			objects.FieldKeyDescription: "An example used to reproduce a link refusal",
+			"narrative":                 "An example used to reproduce a link refusal",
+			objects.FieldKeyStatus:      objects.ObjectStatusConceptual,
+		},
+	} {
+		if createErr := stor.Create(ctx, secCtx, obj); createErr != nil {
+			t.Fatalf("create draft %v: %v", obj[objects.FieldKeyID], createErr)
+		}
+	}
+
+	out, refErr := execRefAddForTestWithOutput(misID, visID)
+	if refErr != nil {
+		t.Fatalf("draft-to-draft ref add failed: %v\noutput: %s", refErr, out)
+	}
+	if strings.Contains(out, "No reference changes required (idempotent).") {
+		t.Fatalf("inverted ref add must not emit spurious idempotent line:\n%s", out)
+	}
+
+	// Standalone promote must fail closed with actionable recovery commands.
+	var promOut bytes.Buffer
+	promCmd := NewPromoteCmd()
+	promCmd.SetOut(&promOut)
+	promCmd.SetErr(&promOut)
+	promCmd.SetArgs([]string{visID})
+	promErr := promCmd.Execute()
+	if promErr == nil {
+		t.Fatalf("expected standalone promote of %s with draft ref %s to fail", visID, misID)
+	}
+	promoteCLI := paths.CLIUsage(crossPlaneCLIObjSubcmd, crossPlaneCLIPromoteSubcmd)
+	refRemoveCLI := paths.CLIUsage(crossPlaneCLIObjSubcmd, "ref", "remove")
+	assertErrorContainsAll(t, "gh3459 promote refusal", promErr.Error(),
+		"no_draft_plane_refs_from_cas",
+		"cross-plane reference prohibited",
+		promoteCLI+" "+misID,
+		promoteCLI+" "+visID+" --cascade",
+		refRemoveCLI+" "+visID+" "+misID+" --field mission_refs",
+	)
+
+	// Promoting with --cascade promotes mission first and then vision cleanly.
+	var casOut bytes.Buffer
+	casCmd := NewPromoteCmd()
+	casCmd.SetOut(&casOut)
+	casCmd.SetErr(&casOut)
+	casCmd.SetArgs([]string{visID, "--cascade"})
+	if casErr := casCmd.Execute(); casErr != nil {
+		t.Fatalf("expected promote --cascade to succeed, got: %v\noutput: %s", casErr, casOut.String())
+	}
+	if storage.IsDraftPlaneOnly(projectRoot, objects.KindMission, misID) || storage.IsDraftPlaneOnly(projectRoot, objects.KindVision, visID) {
+		t.Fatalf("expected both %s and %s promoted out of draft plane", misID, visID)
+	}
 }
 
 func assertErrorContainsAll(t *testing.T, label, msg string, wants ...string) {

@@ -81,16 +81,24 @@ func TestCompletePeerAckAwaits_firesCallbackOnce(t *testing.T) {
 	if len(done2) != 0 || atomic.LoadInt32(&fires) != 1 {
 		t.Fatalf("second complete done=%+v fires=%d", done2, fires)
 	}
-	open, _ := ListOpenPeerAckAwaits(root, "tpm-seat")
+	open, err := ListOpenPeerAckAwaits(root, "tpm-seat")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(open) != 0 {
 		t.Fatalf("still open: %+v", open)
 	}
 }
 
-func TestAppendPeerAckWithSession_completesOpenAwait(t *testing.T) {
+func stubPeerAckAwaitFireNoop(t *testing.T) {
+	t.Helper()
 	prev := PeerAckAwaitFire
 	PeerAckAwaitFire = func(a PeerAckAwait) error { return nil }
 	t.Cleanup(func() { PeerAckAwaitFire = prev })
+}
+
+func TestAppendPeerAckWithSession_completesOpenAwait(t *testing.T) {
+	stubPeerAckAwaitFireNoop(t)
 
 	root := t.TempDir()
 	if err := datacell.WriteAgentChatChannelConfig(root, datacell.AgentChatChannelConfig{
@@ -113,16 +121,28 @@ func TestAppendPeerAckWithSession_completesOpenAwait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
+	registeredAwait, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
 		EventID:     steer.EventID,
 		FromAgentID: "peer-operator-1",
 		ToAgentID:   "peer-agent-1",
 		Action:      AwaitActionWake,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AppendPeerAckWithSession(root, "peer-agent-1", "PER-ORCH-ALPHA", "ZQK-SESS-1", steer.EventID, "LIFE"); err != nil {
+	ackRes, err := AppendPeerAckWithSession(root, "peer-agent-1", "PER-ORCH-ALPHA", "ZQK-SESS-1", steer.EventID, "LIFE")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(ackRes.AwaitsCompleted) != 1 || ackRes.AwaitsCompleted[0].ID != registeredAwait.ID {
+		t.Fatalf("expected AwaitsCompleted=[%s], got %+v", registeredAwait.ID, ackRes.AwaitsCompleted)
+	}
+	repeatRes, err := AppendPeerAckWithSession(root, "peer-agent-1", "PER-ORCH-ALPHA", "ZQK-SESS-1", steer.EventID, "LIFE again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeatRes.AwaitsCompleted) != 0 {
+		t.Fatalf("expected no awaits completed on repeat ack, got %+v", repeatRes.AwaitsCompleted)
 	}
 	open, err := ListOpenPeerAckAwaits(root, "peer-operator-1")
 	if err != nil {
@@ -181,9 +201,7 @@ func TestPeerAckAwaitRelievesOutbox_missingAwaitRelieves(t *testing.T) {
 }
 
 func TestPeerAckAwaitRelievesOutbox_completedRelieves(t *testing.T) {
-	prev := PeerAckAwaitFire
-	PeerAckAwaitFire = func(a PeerAckAwait) error { return nil }
-	t.Cleanup(func() { PeerAckAwaitFire = prev })
+	stubPeerAckAwaitFireNoop(t)
 	root := t.TempDir()
 	a, err := RegisterPeerAckAwait(root, PeerAckAwaitInput{
 		EventID:     "AFE-done",
