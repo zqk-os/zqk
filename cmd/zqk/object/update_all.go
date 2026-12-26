@@ -1,6 +1,7 @@
 package object
 
 import (
+	stdcontext "context"
 	"fmt"
 	"maps"
 	"strings"
@@ -117,6 +118,9 @@ func applyUpdateAllItems(
 		}
 
 		if dryRun {
+			if _, err := guardUpdateAllMutation(cmd, proc, objID, obj, objUpdates, proc.OperationContext()); err != nil {
+				return successCount, errorCount, errors, err
+			}
 			logging.FluentEvent(proc.Logger()).Info("Would update object").
 				ObjectID(objID).
 				Int("field_count", len(objUpdates)).
@@ -164,32 +168,41 @@ func applySingleUpdateAllMutation(
 	objUpdates map[string]any,
 	useBulkInvalidation bool,
 ) error {
-	objKind, _ := obj[objects.FieldKeyKind].(string)
 	opCtx := proc.OperationContext()
 	if !useBulkInvalidation {
-		opCtx = pkgctx.WithCacheUpdate(opCtx, objID, objKind, "")
+		opCtx = pkgctx.WithCacheUpdate(opCtx, objID, objects.GetString(obj, objects.FieldKeyKind), "")
 	}
-	if err := guardManualStatusUpdate(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
-		return err
+	guardedCtx, guardErr := guardUpdateAllMutation(cmd, proc, objID, obj, objUpdates, opCtx)
+	if guardErr != nil {
+		return guardErr
 	}
-	if err := guardManualRefFieldUpdates(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
-		return err
-	}
-	if err := guardManualSystemProvenanceFields(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
-		return err
-	}
-	var glassErr error
-	opCtx, glassErr = withUpdateBreakGlass(cmd, opCtx, objKind)
-	if glassErr != nil {
-		return cli.Guard(cmd).Require(false, glassErr.Error()).Return()
-	}
-	if err := proc.Storage().Update(opCtx, proc.SecurityContext(), objID, objUpdates); err != nil {
+	if err := proc.Storage().Update(guardedCtx, proc.SecurityContext(), objID, objUpdates); err != nil {
 		logging.FluentEvent(proc.Logger()).Error("Failed to update object", err).
 			ObjectID(objID).
 			Log()
 		return updateAllMutationErr{err: err}
 	}
 	return nil
+}
+
+// guardUpdateAllMutation runs the manual status/ref/provenance guards and arms break-glass
+// for one --all item. Shared by commit and --dry-run; it performs no writes.
+func guardUpdateAllMutation(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	objID string,
+	obj, objUpdates map[string]any,
+	opCtx stdcontext.Context,
+) (stdcontext.Context, error) {
+	objKind := objects.GetString(obj, objects.FieldKeyKind)
+	if err := guardUpdateManualMutations(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
+		return nil, err
+	}
+	guardedCtx, glassErr := withUpdateBreakGlass(cmd, opCtx, objKind)
+	if glassErr != nil {
+		return nil, cli.Guard(cmd).Require(false, glassErr.Error()).Return()
+	}
+	return guardedCtx, nil
 }
 
 func flushUpdateAllVisibility(cmd *cobra.Command, proc *cli.Processor, kind string, useBulkInvalidation bool) {
