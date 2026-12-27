@@ -11,6 +11,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
+)
+
+const (
+	entrySingularSuffix = "y"
+	entryPluralSuffix   = "ies"
 )
 
 // NewListCmd creates a new keystore list command
@@ -113,7 +119,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		default:
 			// Table format (default)
 			var buf strings.Builder
-			fmt.Fprintf(&buf, "Found %d keystore entr%s:\n\n", len(result.Objects), pluralize(len(result.Objects)))
+			fmt.Fprintf(&buf, "Found %d keystore entr%s:\n\n", len(result.Objects), strutil.PluralForm(len(result.Objects), entrySingularSuffix, entryPluralSuffix))
 
 			for i, obj := range result.Objects {
 				id, _ := obj[objects.FieldKeyID].(string)
@@ -150,11 +156,4 @@ func runList(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, outputData)
 		}
 	})(cmd, args)
-}
-
-func pluralize(count int) string {
-	if count == 1 {
-		return "y"
-	}
-	return "ies"
 }

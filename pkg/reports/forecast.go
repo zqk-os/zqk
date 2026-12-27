@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // ForecastPeriod identifies the time bucket size used for historical throughput sampling.
@@ -84,10 +86,7 @@ func PeriodPlural(p ForecastPeriod, count int) string {
 	if base == "" {
 		base = string(ForecastPeriodWeek)
 	}
-	if count == 1 {
-		return base
-	}
-	return base + "s"
+	return strutil.Pluralize(base, count)
 }
 
 // ParseForecastUnit parses and normalizes a forecast unit flag value.
