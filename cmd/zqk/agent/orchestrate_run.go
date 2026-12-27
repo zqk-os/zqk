@@ -37,6 +37,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/primaryorch"
 	audit_event "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/workflow/batchdag"
@@ -162,7 +163,7 @@ func orchestrateStageAcquireGuard(pctx *pipeline.Context, payload any) (any, err
 	if err != nil {
 		var alreadyRunning *singleton.ErrDaemonAlreadyRunning
 		if errors.As(err, &alreadyRunning) {
-			writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf("ℹ️  Orchestrator for %s is already running (PID: %d). Existing instance retained.\n", state.planID, alreadyRunning.PID))
+			writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf(strutil.GlyphInfo+"  Orchestrator for %s is already running (PID: %d). Existing instance retained.\n", state.planID, alreadyRunning.PID))
 			return nil, err
 		}
 		return nil, err
@@ -338,12 +339,12 @@ func orchestrateStageFilterPersona(pctx *pipeline.Context, payload any) (any, er
 			Count(before).
 			Log()
 		writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf(
-			"⚠️  Persona filter %s excluded all %d item(s); each had non-matching persona assignment.\n",
+			strutil.GlyphWarning+"  Persona filter %s excluded all %d item(s); each had non-matching persona assignment.\n",
 			state.opts.PersonaID, before,
 		))
 	} else if dropped := before - len(filtered); dropped > 0 {
 		writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf(
-			"ℹ️  Persona filter %s kept %d/%d (unassigned kept; %d excluded by explicit assignment).\n",
+			strutil.GlyphInfo+"  Persona filter %s kept %d/%d (unassigned kept; %d excluded by explicit assignment).\n",
 			state.opts.PersonaID, len(filtered), before, dropped,
 		))
 	}
@@ -383,7 +384,7 @@ func orchestrateStageFilterShovelReady(pctx *pipeline.Context, payload any) (any
 			detailStr = fmt.Sprintf(": %s", strings.Join(skippedDetails, "; "))
 		}
 		writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf(
-			"ℹ️  Shovel-ready gate (%s) kept %d/%d (skipped %d lacking CRI-SHOVEL-READY fields%s).\n",
+			strutil.GlyphInfo+"  Shovel-ready gate (%s) kept %d/%d (skipped %d lacking CRI-SHOVEL-READY fields%s).\n",
 			validation.CriteriaIDShovelReady, len(kept), before, skipped, detailStr,
 		))
 	}
@@ -414,7 +415,7 @@ func orchestrateStageGateShockwave(pctx *pipeline.Context, payload any) (any, er
 	}
 	if withheldCount > 0 {
 		writeOrchestrateStatusMessage(pctx.Ctx, state, fmt.Sprintf(
-			"ℹ️  Shockwave dependency gate (CRIT-QA-SHOCKWAVE-EVENT-DISPATCH): withheld %d dependent task(s) awaiting verified upstream artifacts.\n",
+			strutil.GlyphInfo+"  Shockwave dependency gate (CRIT-QA-SHOCKWAVE-EVENT-DISPATCH): withheld %d dependent task(s) awaiting verified upstream artifacts.\n",
 			withheldCount,
 		))
 	}
@@ -642,11 +643,11 @@ func dispatchOrchestratedGraphTask(
 		return findErr
 	}
 	if existingDisp == orchDispositionSkipDone {
-		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("ℹ️  Skipping '%s': existing ATK %s is %s.\n", titleStr, existingID, existingStatus))
+		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphInfo+"  Skipping '%s': existing ATK %s is %s.\n", titleStr, existingID, existingStatus))
 		return nil
 	}
 	if existingDisp == orchDispositionReplace && existingID != "" {
-		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
+		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphInfo+"  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
 	}
 
 	reuse := existingID != "" && existingDisp == orchDispositionReuse
@@ -700,7 +701,7 @@ func dispatchPrimaryOrNativeSwarmTask(
 	// vendor queue labeled "Gemini". Default BLI/ATK tier is tier_2_simple.
 	// align model_tier enum (tier_1_complex vs tier_1_routine) in specs.
 	if !nativeSwarmEligible(modelTier) {
-		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("ℹ️  Queued %q for primary claim (skipped native swarm for %s)\n", taskID, modelTier))
+		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphInfo+"  Queued %q for primary claim (skipped native swarm for %s)\n", taskID, modelTier))
 		// Wake host/project primary orchestrator so work is not stranded.
 		msg := fmt.Sprintf("Orchestrate queued ATK %s (%s): consider agent execute or claim. title=%s", taskID, modelTier, titleStr)
 		if _, werr := primaryorch.WakePrimary(workerCtx, state.proc.ProjectRoot(), primaryorch.WakeRequest{
@@ -708,7 +709,7 @@ func dispatchPrimaryOrNativeSwarmTask(
 			Persona: personaID,
 			Message: msg,
 		}); werr != nil {
-			writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("⚠️ primaryorch wake failed for %s: %v\n", taskID, werr))
+			writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphWarning+" primaryorch wake failed for %s: %v\n", taskID, werr))
 		}
 		appendOrchestrateFeedEvent(workerCtx, agentfeed.AppendEventInput{
 			ProjectRoot:      state.proc.ProjectRoot(),
@@ -896,7 +897,7 @@ func finalizeNativeSwarmRun(
 		); persistErr != nil {
 			return persistErr
 		}
-		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("✅ Native executor completed docs_eval task: %s (tier=%s)\n", taskID, modelTier))
+		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphSuccessEmoji+" Native executor completed docs_eval task: %s (tier=%s)\n", taskID, modelTier))
 		return nil
 	}
 
@@ -914,7 +915,7 @@ func finalizeNativeSwarmRun(
 	if persistErr := persistOrchestratedTaskOutcome(workerCtx, state, taskID, objects.ObjectStatusPendingVerification, manifest); persistErr != nil {
 		return persistErr
 	}
-	writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("✅ Native executor produced commit evidence for task: %s (tier=%s)\n", taskID, modelTier))
+	writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf(strutil.GlyphSuccessEmoji+" Native executor produced commit evidence for task: %s (tier=%s)\n", taskID, modelTier))
 	return nil
 }
 
@@ -1044,7 +1045,7 @@ func orchestrateStageEmitPlan(_ *pipeline.Context, payload any) (any, error) {
 		}
 	}
 	return nil, cli.WriteOutput(state.cmd, []byte(fmt.Sprintf(
-		"\n🚀 Initiating Orchestration for Priority Plan: %s\n   ID: %s\n   Delegating tasks: %v\n   ✓ Delivery status: %s\n\n",
+		"\n🚀 Initiating Orchestration for Priority Plan: %s\n   ID: %s\n   Delegating tasks: %v\n   "+strutil.GlyphSuccess+" Delivery status: %s\n\n",
 		state.title, state.planID, state.routingPlan["items"], state.routingPlan["delivery_result"],
 	)))
 }

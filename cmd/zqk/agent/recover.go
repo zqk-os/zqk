@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const recoverStaleThreshold = 1 * time.Hour
@@ -195,7 +196,7 @@ func recoverCandidateTask(
 		if err := sp.Update(updateCtx, secCtx, id, obj); err != nil {
 			return false, false, errfmt.Newf("failed to archive agent task %s", id).Wrap(err)
 		}
-		writeRecoverOutput(cmd, proc, fmt.Sprintf("✓ Archived orphaned task (parent plan terminal): %s (%s)\n", title, id))
+		writeRecoverOutput(cmd, proc, fmt.Sprintf(strutil.GlyphSuccess+" Archived orphaned task (parent plan terminal): %s (%s)\n", title, id))
 		return false, true, nil
 	}
 
@@ -219,7 +220,7 @@ func recoverCandidateTask(
 		return false, false, errfmt.Newf("failed to update agent task %s", id).Wrap(err)
 	}
 
-	writeRecoverOutput(cmd, proc, fmt.Sprintf("✓ Recovered task: %s (%s)\n", title, id))
+	writeRecoverOutput(cmd, proc, fmt.Sprintf(strutil.GlyphSuccess+" Recovered task: %s (%s)\n", title, id))
 	return true, false, nil
 }
 

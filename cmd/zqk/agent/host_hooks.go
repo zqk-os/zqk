@@ -1,11 +1,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +15,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vendorregistry"
 	"github.com/zqk-os/zqk/pkg/zqksession"
@@ -92,14 +92,21 @@ func emitHostHookOutput(cmd *cobra.Command, data any, text func() ([]byte, error
 	return cli.WriteOutput(cmd, body)
 }
 
-// tabulate renders aligned columns.
-func tabulate(render func(w *tabwriter.Writer)) func() ([]byte, error) {
+// tabulate renders the tab-separated lines written by render as aligned columns.
+// A line without tabs ends the column block, as it did under text/tabwriter.
+func tabulate(render func(w io.Writer)) func() ([]byte, error) {
 	return func() ([]byte, error) {
-		var buf bytes.Buffer
-		w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-		render(w)
-		err := w.Flush()
-		return buf.Bytes(), err
+		var buf strings.Builder
+		render(&buf)
+		if buf.Len() == 0 {
+			return nil, nil
+		}
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		rows := make([][]string, len(lines))
+		for i, line := range lines {
+			rows[i] = strings.Split(line, "\t")
+		}
+		return []byte(strutil.Table{Rows: rows}.String()), nil
 	}
 }
 
@@ -152,7 +159,7 @@ func runAgentHookList(cmd *cobra.Command, _ []string) error {
 		out.Hooks = append(out.Hooks, agentonboard.HostHookCatalog(v)...)
 		out.Events[v] = agentonboard.HostHookKnownEvents(v)
 	}
-	return emitHostHookOutput(cmd, out, tabulate(func(w *tabwriter.Writer) {
+	return emitHostHookOutput(cmd, out, tabulate(func(w io.Writer) {
 		fmt.Fprintln(w, "VENDOR\tNAME\tEVENT\tMATCHER\tRUNS\tDESCRIPTION")
 		for _, e := range out.Hooks {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\tagent hook %s\t%s\n", e.Vendor, e.Name, e.Event, dashIfEmpty(e.Matcher), e.Subcommand, e.Description)
@@ -192,14 +199,14 @@ func runAgentHookShow(cmd *cobra.Command, _ []string) error {
 			out.Sources = append(out.Sources, s)
 		}
 	}
-	return emitHostHookOutput(cmd, out, tabulate(func(w *tabwriter.Writer) {
+	return emitHostHookOutput(cmd, out, tabulate(func(w io.Writer) {
 		for _, s := range out.Sources {
 			renderHostHookSource(w, s, in.verbose)
 		}
 	}))
 }
 
-func renderHostHookSource(w *tabwriter.Writer, s agentonboard.HostHookSource, verbose bool) {
+func renderHostHookSource(w io.Writer, s agentonboard.HostHookSource, verbose bool) {
 	label := s.Vendor + " " + s.Scope + " " + s.File
 	if s.CompatOf != "" {
 		label += " (" + s.CompatOf + " file, loaded for compatibility)"
@@ -255,11 +262,10 @@ func hostHookCommandLabel(h agentonboard.HostHookHandler, verbose bool) string {
 	if h.Summary != "" {
 		return h.Summary
 	}
-	if len(h.Command) > hostHookCommandPreview {
-		return h.Command[:hostHookCommandPreview] + "..."
-	}
-	return h.Command
+	return hostHookCommandTruncation.Apply(h.Command, hostHookCommandPreview)
 }
+
+var hostHookCommandTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, Bytes: true}
 
 // HostHookEditOutput is the add/remove/enable/disable payload.
 type HostHookEditOutput struct {
@@ -395,7 +401,7 @@ func runAgentHookDoctor(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if err := emitHostHookOutput(cmd, report, tabulate(func(w *tabwriter.Writer) { renderHostHookDoctor(w, report) })); err != nil {
+	if err := emitHostHookOutput(cmd, report, tabulate(func(w io.Writer) { renderHostHookDoctor(w, report) })); err != nil {
 		return err
 	}
 	if n := len(report.Findings); n > 0 {
@@ -404,7 +410,7 @@ func runAgentHookDoctor(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func renderHostHookDoctor(w *tabwriter.Writer, r *agentonboard.HostHookDoctorReport) {
+func renderHostHookDoctor(w io.Writer, r *agentonboard.HostHookDoctorReport) {
 	if len(r.Findings) == 0 {
 		fmt.Fprintf(w, "no problems found in %d source(s), %d handler(s)\n", r.Sources, r.Handlers)
 		return

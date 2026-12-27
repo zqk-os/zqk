@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -202,7 +203,7 @@ func renderStatusText(hiveState map[string]any, activeAgents, stalledPlans []str
 		fmt.Fprintf(&out, "  - %s\n", agent)
 	}
 	if len(stalledPlans) > 0 {
-		out.WriteString("\n⚠️  Stalled In-Progress Plans (0 active workers):\n")
+		out.WriteString("\n" + strutil.GlyphWarning + "  Stalled In-Progress Plans (0 active workers):\n")
 		for _, sp := range stalledPlans {
 			fmt.Fprintf(&out, "  - %s\n", sp)
 		}

@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	audit_event "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func localSkillIDByTitle(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, title string) string {
@@ -424,11 +425,11 @@ func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState,
 		return "", findErr
 	}
 	if existingDisp == orchDispositionSkipDone {
-		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf("ℹ️  Skipping '%s': existing ATK %s is %s.\n", titleStr, existingID, existingStatus))
+		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf(strutil.GlyphInfo+"  Skipping '%s': existing ATK %s is %s.\n", titleStr, existingID, existingStatus))
 		return existingID, nil
 	}
 	if existingDisp == orchDispositionReplace && existingID != "" {
-		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
+		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf(strutil.GlyphInfo+"  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
 	}
 
 	reuse := existingID != "" && existingDisp == orchDispositionReuse

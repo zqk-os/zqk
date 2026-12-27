@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/pipeline"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 type SynthesizeSkillOptions struct {
@@ -179,7 +180,7 @@ func runSynthesizeNormalizeStage(cmd *cobra.Command, projectRoot string, in *syn
 		return nil, err
 	}
 	in.skillPath = skillPath
-	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprintf("   ✓ Skill file generated with cryptographic seal: %s\n", skillPath))
+	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprintf("   "+strutil.GlyphSuccess+" Skill file generated with cryptographic seal: %s\n", skillPath))
 	return in, nil
 }
 
@@ -193,8 +194,8 @@ func runSynthesizeDecideStage(cmd *cobra.Command, in *synthesizeSkillPayload) (a
 		objects.FieldKeyDescription: fmt.Sprintf("Auto-generated test case to validate capability: %s", in.opts.Capability),
 	}
 
-	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprint("   ✓ Validation Matrix: PASS (Zero policy drift detected)\n"))
-	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprint("   ✓ Policy Enforced: test_case generated for capability\n"))
+	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprint("   "+strutil.GlyphSuccess+" Validation Matrix: PASS (Zero policy drift detected)\n"))
+	writeSynthesizeOutput(cmd, color.New(color.FgGreen).Sprint("   "+strutil.GlyphSuccess+" Policy Enforced: test_case generated for capability\n"))
 	return in, nil
 }
 

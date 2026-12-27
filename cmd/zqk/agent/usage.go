@@ -6,7 +6,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -14,9 +13,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
@@ -327,13 +324,22 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 	return b.String()
 }
 
-func flushUsageTabWriter(tw *tabwriter.Writer) {
-	if err := tw.Flush(); err != nil {
-		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
-			Warn("usage summary tabwriter flush failed").
-			WithError(err).
-			Log()
+// writeUsageTable writes heading and an aligned table. Cells are re-split on
+// embedded tabs, which text/tabwriter treated as column breaks.
+func writeUsageTable(b *strings.Builder, heading string, headers []string, rows [][]string) {
+	b.WriteString(heading)
+	for i, row := range rows {
+		rows[i] = strings.Split(strings.Join(row, "\t"), "\t")
 	}
+	b.WriteString(strutil.Table{Headers: headers, Rows: rows}.String())
+}
+
+func usageCostCell(usd float64) string {
+	return fmt.Sprintf("$%.6f", usd)
+}
+
+func usagePercentCell(pct float64) string {
+	return fmt.Sprintf("%.2f%%", pct)
 }
 
 func writeUsageSummaryHeader(b *strings.Builder, summary swarm.UsageSummary) {
@@ -397,20 +403,18 @@ func writeUsageByPlanTable(b *strings.Builder, plans []swarm.PlanUsageRollup) {
 	if len(plans) == 0 {
 		return
 	}
-	b.WriteString("\nBy Plan:\n")
-	tw := tabwriter.NewWriter(b, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "PLAN_ID\tCALLS\tERR\tTOTAL_TOKENS\tCOST_USD\tSHARE")
-	for _, plan := range plans {
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t$%.6f\t%.2f%%\n",
+	rows := make([][]string, len(plans))
+	for i, plan := range plans {
+		rows[i] = []string{
 			usageCellOrDash(plan.PlanID),
-			plan.Calls,
-			plan.ErrorCalls,
-			plan.TotalTokens,
-			plan.CostUSD,
-			plan.SharePct,
-		)
+			strconv.Itoa(plan.Calls),
+			strconv.Itoa(plan.ErrorCalls),
+			strconv.FormatInt(plan.TotalTokens, 10),
+			usageCostCell(plan.CostUSD),
+			usagePercentCell(plan.SharePct),
+		}
 	}
-	flushUsageTabWriter(tw)
+	writeUsageTable(b, "\nBy Plan:\n", usagePlanHeaders, rows)
 }
 
 type usageTokenBreakdownRow struct {
@@ -428,14 +432,20 @@ func writeUsageTokenBreakdownTable(b *strings.Builder, heading, colName string, 
 	if len(rows) == 0 {
 		return
 	}
-	b.WriteString(heading)
-	tw := tabwriter.NewWriter(b, 0, 2, 2, ' ', 0)
-	fmt.Fprintf(tw, "%s\tRUNS\tINPUT\tOUTPUT\tCACHE_CREATE\tCACHE_READ\tTOTAL_TOKENS\tCOST_USD\n", colName)
-	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
-			r.label, r.runs, r.promptTokens, r.completionTokens, r.cacheCreationTokens, r.cacheReadTokens, r.totalTokens, r.costUSD)
+	cells := make([][]string, len(rows))
+	for i, r := range rows {
+		cells[i] = []string{
+			r.label,
+			strconv.Itoa(r.runs),
+			strconv.FormatInt(r.promptTokens, 10),
+			strconv.FormatInt(r.completionTokens, 10),
+			strconv.FormatInt(r.cacheCreationTokens, 10),
+			strconv.FormatInt(r.cacheReadTokens, 10),
+			strconv.FormatInt(r.totalTokens, 10),
+			usageCostCell(r.costUSD),
+		}
 	}
-	flushUsageTabWriter(tw)
+	writeUsageTable(b, heading, append([]string{colName}, usageTokenBreakdownHeaders...), cells)
 }
 
 func writeUsagePeriodTable(b *strings.Builder, heading, colName string, rows []swarm.PeriodUsageRollup) {
@@ -476,75 +486,77 @@ func writeUsageModelTierTable(b *strings.Builder, rows []swarm.ModelTierUsageRol
 	if len(rows) == 0 {
 		return
 	}
-	b.WriteString("\nBy Model Tier:\n")
-	tw := tabwriter.NewWriter(b, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "MODEL_TIER\tRUNS\tROUTED\tHIT_RATE\tP50_MS\tP95_MS\tINPUT\tOUTPUT\tTOTAL_TOKENS\tCOST_USD\tSHARE")
-	for _, mt := range rows {
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%.2f%%\t%s\t%s\t%d\t%d\t%d\t$%.6f\t%.2f%%\n",
+	cells := make([][]string, len(rows))
+	for i, mt := range rows {
+		cells[i] = []string{
 			usageCellOrDash(mt.ModelTier),
-			mt.Runs,
-			mt.ResolvedRoutingCount,
-			mt.RoutingHitRatePct,
+			strconv.Itoa(mt.Runs),
+			strconv.Itoa(mt.ResolvedRoutingCount),
+			usagePercentCell(mt.RoutingHitRatePct),
 			formatLatencyMSValue(mt.P50LatencyMS, mt.LatencySamples),
 			formatLatencyMSValue(mt.P95LatencyMS, mt.LatencySamples),
-			mt.PromptTokens,
-			mt.CompletionTokens,
-			mt.TotalTokens,
-			mt.CostUSD,
-			mt.SharePct,
-		)
+			strconv.FormatInt(mt.PromptTokens, 10),
+			strconv.FormatInt(mt.CompletionTokens, 10),
+			strconv.FormatInt(mt.TotalTokens, 10),
+			usageCostCell(mt.CostUSD),
+			usagePercentCell(mt.SharePct),
+		}
 	}
-	flushUsageTabWriter(tw)
+	writeUsageTable(b, "\nBy Model Tier:\n", usageModelTierHeaders, cells)
 }
 
 func writeUsageProviderModelTable(b *strings.Builder, rows []swarm.ProviderModelUsage) {
 	if len(rows) == 0 {
 		return
 	}
-	b.WriteString("\nBy Provider / Model:\n")
-	tw := tabwriter.NewWriter(b, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "PROVIDER\tMODEL\tRUNS\tOK\tERR\tPROMPT\tCOMPLETION\tTOTAL_TOKENS\tCOST_USD")
-	for _, pm := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+	cells := make([][]string, len(rows))
+	for i, pm := range rows {
+		cells[i] = []string{
 			usageCellOrDash(pm.Provider),
 			usageCellOrDash(pm.Model),
-			pm.TotalRuns,
-			pm.SuccessRuns,
-			pm.ErrorRuns,
-			pm.PromptTokens,
-			pm.CompletionTokens,
-			pm.TotalTokens,
-			pm.TotalCostUSD,
-		)
+			strconv.Itoa(pm.TotalRuns),
+			strconv.Itoa(pm.SuccessRuns),
+			strconv.Itoa(pm.ErrorRuns),
+			strconv.Itoa(pm.PromptTokens),
+			strconv.Itoa(pm.CompletionTokens),
+			strconv.Itoa(pm.TotalTokens),
+			usageCostCell(pm.TotalCostUSD),
+		}
 	}
-	flushUsageTabWriter(tw)
+	writeUsageTable(b, "\nBy Provider / Model:\n", usageProviderModelHeaders, cells)
 }
 
 func writeUsageRecentTable(b *strings.Builder, rows []swarm.UsageRecord) {
 	if len(rows) == 0 {
 		return
 	}
-	b.WriteString("\nRecent Executions:\n")
-	tw := tabwriter.NewWriter(b, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "TIMESTAMP\tTASK_ID\tPROVIDER\tMODEL\tTOKENS\tCOST_USD\tSTATUS\tERROR")
-	for _, rec := range rows {
+	cells := make([][]string, len(rows))
+	for i, rec := range rows {
 		tokens := rec.TotalTokens
 		if tokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
 			tokens = rec.PromptTokens + rec.CompletionTokens
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t$%.6f\t%s\t%s\n",
+		cells[i] = []string{
 			usageCellOrDash(rec.Timestamp),
 			usageCellOrDash(rec.TaskID),
 			usageCellOrDash(rec.Provider),
 			usageCellOrDash(rec.Model),
-			tokens,
-			rec.CostUSD,
+			strconv.Itoa(tokens),
+			usageCostCell(rec.CostUSD),
 			usageCellOrDash(rec.Status),
 			truncateUsagePreview(rec.Error, usageMaxErrorPreviewLen),
-		)
+		}
 	}
-	flushUsageTabWriter(tw)
+	writeUsageTable(b, "\nRecent Executions:\n", usageRecentHeaders, cells)
 }
+
+var (
+	usagePlanHeaders           = []string{"PLAN_ID", "CALLS", "ERR", "TOTAL_TOKENS", "COST_USD", "SHARE"}
+	usageTokenBreakdownHeaders = []string{"RUNS", "INPUT", "OUTPUT", "CACHE_CREATE", "CACHE_READ", "TOTAL_TOKENS", "COST_USD"}
+	usageModelTierHeaders      = []string{"MODEL_TIER", "RUNS", "ROUTED", "HIT_RATE", "P50_MS", "P95_MS", "INPUT", "OUTPUT", "TOTAL_TOKENS", "COST_USD", "SHARE"}
+	usageProviderModelHeaders  = []string{"PROVIDER", "MODEL", "RUNS", "OK", "ERR", "PROMPT", "COMPLETION", "TOTAL_TOKENS", "COST_USD"}
+	usageRecentHeaders         = []string{"TIMESTAMP", "TASK_ID", "PROVIDER", "MODEL", "TOKENS", "COST_USD", "STATUS", "ERROR"}
+)
 
 func usageCellOrDash(s string) string {
 	trimmed := strings.TrimSpace(s)
