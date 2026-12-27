@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -552,7 +553,7 @@ func handleExecuteMCPInitFailure(
 		writeExecuteTimeoutStderr(cmd, timeoutErr)
 		return timeoutErr
 	}
-	writeExecuteOutput(cmd, proc, fmt.Sprintf("⚠️  MCP executor initialization failed (mcp_path=%s): %v\n", mcpPath, initErr))
+	writeExecuteOutput(cmd, proc, fmt.Sprintf(strutil.GlyphWarning+"  MCP executor initialization failed (mcp_path=%s): %v\n", mcpPath, initErr))
 	return errfmt.Newf("failed to initialize MCP executor").Wrap(initErr)
 }
 
@@ -577,7 +578,7 @@ func handleExecuteEngineFailure(
 		writeExecuteTimeoutStderr(cmd, timeoutErr)
 		return timeoutErr
 	}
-	writeExecuteOutput(cmd, proc, fmt.Sprintf("⚠️  Swarm engine execution failed (execution_id=%s): %v\n", eID, runErr))
+	writeExecuteOutput(cmd, proc, fmt.Sprintf(strutil.GlyphWarning+"  Swarm engine execution failed (execution_id=%s): %v\n", eID, runErr))
 	return errfmt.Newf("swarm engine execution failed").Wrap(runErr)
 }
 
