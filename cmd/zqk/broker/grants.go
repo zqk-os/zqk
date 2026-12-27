@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
@@ -229,7 +230,7 @@ func emitBrokerReport(cmd *cobra.Command, report any, human func()) error {
 		return err
 	}
 	if jsonOut {
-		return printJSON(cmd, report)
+		return cli.PrintJSON(cmd, report)
 	}
 	human()
 	return nil
