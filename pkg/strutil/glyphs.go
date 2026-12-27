@@ -24,6 +24,9 @@ const (
 	// GlyphInfo is the information source sign in emoji presentation
 	// (U+2139 U+FE0F) for informational notices.
 	GlyphInfo = "ℹ️"
+	// GlyphInfoText is the information source sign in text presentation
+	// (U+2139), without the emoji variation selector.
+	GlyphInfoText = "ℹ"
 	// GlyphPending is the hourglass with flowing sand (U+23F3) for work that
 	// is waiting or still running.
 	GlyphPending = "⏳"

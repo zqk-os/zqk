@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -135,7 +136,7 @@ func renderDashboardVariancePillar(buf *strings.Builder, ctx context.Context, pr
 
 	bestPlan := selectActiveDashboardPlan(ctx, proc)
 	if bestPlan == nil {
-		fmt.Fprintf(buf, "  %s No active priority plan found. Kernel is operating in autonomous mode.\n\n", colors.Yellow("ℹ"))
+		fmt.Fprintf(buf, "  %s No active priority plan found. Kernel is operating in autonomous mode.\n\n", colors.Yellow(strutil.GlyphInfoText))
 		return
 	}
 

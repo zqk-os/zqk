@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -63,10 +64,10 @@ func writeObjectDraftPlaneSummary(buf *strings.Builder, projectRoot string) {
 	fmt.Fprintf(buf, "Stored under %s/ — outside CAS, so Layers 0-3 below do not cover these objects.\n", draftRoot)
 	buf.WriteString("Get-by-ID works; normal list/count omit them. Promote once the crossing obligations are met (materializes into CAS), or delete when abandoned.\n")
 	if inv.Total >= objectDraftPlaneWarnTotal {
-		fmt.Fprintf(buf, "⚠️  %d object(s) awaiting crossing: backlog is growing.\n", inv.Total)
+		fmt.Fprintf(buf, strutil.GlyphWarning+"  %d object(s) awaiting crossing: backlog is growing.\n", inv.Total)
 	}
 	if len(inv.DualPlaneIDs) > 0 {
-		fmt.Fprintf(buf, "❌ Dual-plane split-brain: %d id(s) exist on BOTH draft plane and CAS (Get reads draft; check validates CAS).\n", len(inv.DualPlaneIDs))
+		fmt.Fprintf(buf, strutil.GlyphFailureEmoji+" Dual-plane split-brain: %d id(s) exist on BOTH draft plane and CAS (Get reads draft; check validates CAS).\n", len(inv.DualPlaneIDs))
 		fmt.Fprintf(buf, "   Fix: promote (materialize) or delete the draft shadow — never rm drafts blindly if CAS lacks the id.\n")
 		maxShow := 8
 		if len(inv.DualPlaneIDs) < maxShow {

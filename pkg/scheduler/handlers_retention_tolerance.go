@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
@@ -516,7 +517,7 @@ func (h *RetentionToleranceHandler) applyDefaultToleranceForKind(
 		return
 	}
 	effective[kind] = tol
-	msg := fmt.Sprintf("⚠️ Safe default retention tolerance automatically applied to unconfigured kind %q (%d objects found). Configure this kind explicitly in retention_tolerance.yaml to override.", kind, count)
+	msg := fmt.Sprintf(strutil.GlyphWarning+" Safe default retention tolerance automatically applied to unconfigured kind %q (%d objects found). Configure this kind explicitly in retention_tolerance.yaml to override.", kind, count)
 	h.emitProgress(msg)
 	RetentionToleranceLog(h.logger).Warn(msg).Log()
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const pipelineKindAggregateChangeJournal = "system_aggregate_change_journal"
@@ -124,7 +125,7 @@ func normalizeAggregateChangeJournalStage(pctx *pipeline.Context, payload any) (
 	in.result = result
 
 	var buf strings.Builder
-	buf.WriteString("\n✅ Aggregation complete!\n")
+	buf.WriteString("\n" + strutil.GlyphSuccessEmoji + " Aggregation complete!\n")
 	fmt.Fprintf(&buf, "  - Entries processed: %d\n", result.EntryCount)
 	fmt.Fprintf(&buf, "  - Metrics created: %d\n", result.MetricsCreated)
 	if result.MetricID != emptyValue {
@@ -163,7 +164,7 @@ func commitAggregateChangeJournalStage(pctx *pipeline.Context, payload any) (any
 
 	if in.deleteRequested && in.result != nil && len(in.result.EntriesProcessed) > 0 {
 		var buf strings.Builder
-		buf.WriteString("\n⚠️  Deleting processed entries...\n")
+		buf.WriteString("\n" + strutil.GlyphWarning + "  Deleting processed entries...\n")
 		fmt.Fprintf(&buf, "  - Processing %d entry ID(s)\n", len(in.result.EntriesProcessed))
 		if err := cli.WriteOutput(in.cmd, []byte(buf.String())); err != nil {
 			return nil, err
@@ -177,7 +178,7 @@ func commitAggregateChangeJournalStage(pctx *pipeline.Context, payload any) (any
 		}
 
 		var doneBuf strings.Builder
-		fmt.Fprintf(&doneBuf, "  ✅ Entries deleted: %d\n", deleteResult)
+		fmt.Fprintf(&doneBuf, "  "+strutil.GlyphSuccessEmoji+" Entries deleted: %d\n", deleteResult)
 		if err := cli.WriteOutput(in.cmd, []byte(doneBuf.String())); err != nil {
 			return nil, err
 		}

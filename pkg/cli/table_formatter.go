@@ -186,7 +186,7 @@ func adjustEmojiPadding(rendered string) string {
 		if strings.HasPrefix(line, "│") && strings.HasSuffix(line, "│") {
 			cells := strings.Split(line, "│")
 			for i := 1; i < len(cells)-1; i++ {
-				count := strings.Count(cells[i], "\u26a0")
+				count := strings.Count(cells[i], strutil.GlyphWarningText)
 				for c := 0; c < count; c++ {
 					cells[i] = strings.TrimSuffix(cells[i], " ")
 				}

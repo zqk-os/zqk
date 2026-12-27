@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // stateCommitShrinkRejectRatio refuses replacing a prior csnap when the new
@@ -139,7 +140,7 @@ func runStateCommit(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to write compressed snapshot to %s", outputPath).Wrap(err)
 		}
 
-		cmd.Printf("✅ State committed to %s (Checksum: %s, objects: %d)\n", outputPath, cs.Header.Checksum, newCount)
+		cmd.Printf(strutil.GlyphSuccessEmoji+" State committed to %s (Checksum: %s, objects: %d)\n", outputPath, cs.Header.Checksum, newCount)
 		cmd.Printf("   External priors: %s (keep %d)\n", backupDir, backupKeep)
 		return nil
 	})(cmd, args)

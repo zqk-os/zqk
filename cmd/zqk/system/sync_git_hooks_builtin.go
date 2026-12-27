@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -102,7 +103,7 @@ func reconcileBuiltinPreCommitTemplate(
 				return false, false, nil
 			}
 			if dryRun {
-				cmd.Printf("⚠️  %s template is missing — would install built-in zqk template at %s\n", preCommitHookName, displayPath)
+				cmd.Printf(strutil.GlyphWarning+"  %s template is missing — would install built-in zqk template at %s\n", preCommitHookName, displayPath)
 				return false, true, nil
 			}
 			if err := fileutil.MkdirAll(templatesDir, paths.DirPerm755); err != nil {
@@ -111,7 +112,7 @@ func reconcileBuiltinPreCommitTemplate(
 			if err := writeHookTemplateSafely(templatePath, []byte(defaultPreCommitHookScript)); err != nil {
 				return false, false, fmt.Errorf("failed to write built-in %s template %s: %w", preCommitHookName, templatePath, err)
 			}
-			cmd.Printf("✅ Installed built-in %s template at %s\n", preCommitHookName, displayPath)
+			cmd.Printf(strutil.GlyphSuccessEmoji+" Installed built-in %s template at %s\n", preCommitHookName, displayPath)
 			return true, false, nil
 		}
 		return false, false, fmt.Errorf("failed to read hook template %s: %w", templatePath, readErr)
@@ -125,7 +126,7 @@ func reconcileBuiltinPreCommitTemplate(
 	managed := isZQKManagedPreCommitTemplate(content)
 	if !managed && !force {
 		if !hasKeystoreLeakGuard(content) {
-			cmd.Printf("⚠️  Custom %s hook detected at %s; preserving hand-edited hook.\n", preCommitHookName, displayPath)
+			cmd.Printf(strutil.GlyphWarning+"  Custom %s hook detected at %s; preserving hand-edited hook.\n", preCommitHookName, displayPath)
 			cmd.Printf("   WARNING: Custom hook is missing the %s/ private key leak guard.\n", keystorePath)
 			cmd.Printf("   Pass --force to replace it with the built-in zqk template, or add a guard blocking staged '%s/' and '%s' files.\n",
 				keystorePath, keystoreGuardAuditorMarker)
@@ -139,10 +140,10 @@ func reconcileBuiltinPreCommitTemplate(
 			if cliName == emptyValue {
 				cliName = paths.CLICommandNameDefault
 			}
-			cmd.Printf("⚠️  %s template is older than this %s version (missing current built-in guards such as %s protection) — would refresh %s\n",
+			cmd.Printf(strutil.GlyphWarning+"  %s template is older than this %s version (missing current built-in guards such as %s protection) — would refresh %s\n",
 				preCommitHookName, cliName, keystorePath, displayPath)
 		} else {
-			cmd.Printf("⚠️  Custom %s template differs from built-in template (--force set) — would overwrite %s\n",
+			cmd.Printf(strutil.GlyphWarning+"  Custom %s template differs from built-in template (--force set) — would overwrite %s\n",
 				preCommitHookName, displayPath)
 		}
 		return false, true, nil
@@ -152,9 +153,9 @@ func reconcileBuiltinPreCommitTemplate(
 		return false, false, fmt.Errorf("failed to refresh %s template %s: %w", preCommitHookName, templatePath, err)
 	}
 	if managed {
-		cmd.Printf("✅ Refreshed %s template at %s from built-in template\n", preCommitHookName, displayPath)
+		cmd.Printf(strutil.GlyphSuccessEmoji+" Refreshed %s template at %s from built-in template\n", preCommitHookName, displayPath)
 	} else {
-		cmd.Printf("✅ Overwrote custom %s template at %s with built-in template (--force)\n", preCommitHookName, displayPath)
+		cmd.Printf(strutil.GlyphSuccessEmoji+" Overwrote custom %s template at %s with built-in template (--force)\n", preCommitHookName, displayPath)
 	}
 	return true, false, nil
 }
