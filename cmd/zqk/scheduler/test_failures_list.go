@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -126,7 +127,7 @@ func collectSchedulerExecutionLogFailures(schedulerLogsDir string, cfg *testFail
 func writeTestFailuresSummary(cmd *cobra.Command, failuresByPackage map[string][]string, totalFailures, limit int) error {
 	var buf strings.Builder
 	if totalFailures == 0 {
-		buf.WriteString("✅ No test failures found in recent runs.\n")
+		buf.WriteString(strutil.GlyphSuccessEmoji + " No test failures found in recent runs.\n")
 		return cli.WriteOutput(cmd, []byte(buf.String()))
 	}
 
@@ -148,7 +149,7 @@ func writeTestFailuresSummary(cmd *cobra.Command, failuresByPackage map[string][
 				fmt.Fprintf(&buf, "\n... and %d more (use --limit to see more)\n", totalFailures-displayed)
 				return cli.WriteOutput(cmd, []byte(buf.String()))
 			}
-			fmt.Fprintf(&buf, "  ❌ %s\n", failure)
+			fmt.Fprintf(&buf, "  "+strutil.GlyphFailureEmoji+" %s\n", failure)
 			displayed++
 		}
 		buf.WriteString("\n")
