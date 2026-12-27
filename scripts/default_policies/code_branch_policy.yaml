@@ -16,7 +16,8 @@ body: |
     `feat/<scope>`, `fix/<scope>`).
   - Isolate concurrent coding agents in dedicated git worktrees so parallel craftsmen do not
     clobber each other's working trees or staging indexes.
-  - Keep commits atomic, verified (`go test -race`, `zqk-vet`), and cleanly rebased before merge.
+  - Keep commits atomic, verified (`go test -race`, `zqk-vet`), and synced with `origin/main` before merge
+    by merging it in (`git fetch origin && git merge --no-edit origin/main`); never rebase or force-push.
 effective_date: "2026-12-03"
 enforcement:
   automated: true
