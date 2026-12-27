@@ -26,7 +26,6 @@ func NewTestFailuresCmd() *cobra.Command {
 		AddExample("List failures for a specific package", "%s scheduler test-failures list --package ./pkg/storage").
 		AddExample("Re-run only failing tests (creates scheduler jobs)", "%s scheduler test-failures rerun").
 		AddExample("Summarize test-bundle health from health.jsonl", "%s scheduler test-failures health").
-		AddExample("Read criteria verification evidence + optional apply", "%s scheduler test-failures criteria-evidence").
 		AddExample("Convergence measure for automation (JSON)", "%s scheduler convergence measure --format json").
 		AddExample("Coordinator overseer: rollup + nested CVS tree + arbitrated prompt line", "%s scheduler convergence overseer --coordinator-session-id CVS-001 --format json").
 		AddExample("Analyze failure patterns (optional backlog items)", "%s scheduler test-failures analyze").
@@ -45,31 +44,8 @@ func NewTestFailuresCmd() *cobra.Command {
 	testFailuresCmd.AddCommand(NewTestFailuresRerunCmd())
 	testFailuresCmd.AddCommand(NewTestFailuresAnalyzeCmd())
 	testFailuresCmd.AddCommand(NewTestFailuresHealthCmd())
-	testFailuresCmd.AddCommand(NewTestFailuresCriteriaEvidenceCmd())
 
 	return testFailuresCmd
-}
-
-// NewTestFailuresCriteriaEvidenceCmd reads criteria_verification_evidence from test-bundles/events.jsonl.
-func NewTestFailuresCriteriaEvidenceCmd() *cobra.Command {
-	helpBuilder := clipkg.DynamicHelpBuilder(
-		"Criteria verification evidence from bundle runs",
-		"Parses criteria_verification_evidence lines emitted when SCH-run-* bundles complete with bundle JSON criteria_refs.",
-		"",
-		"Shows the latest event per CRIT-* id in the scanned window. With --apply --dry-run=false, sets criteria status to validated (force lifecycle override).",
-	).
-		ExcludeCommonFlags()
-
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerTestFailuresCriteriaEvidenceCommandBuilder(), &cobra.Command{
-		Use: "criteria-evidence",
-	})
-	helpBuilder.ApplyToCommand(cmd)
-	cmd.Flags().Int("limit", 800, "Max JSONL rows to scan from the end of events.jsonl")
-	cmd.Flags().Bool("apply", false, "Update criteria to validated when evidence shows criteria_verification_satisfied=true")
-	cmd.Flags().Bool("dry-run", true, "With --apply, print only unless --dry-run=false")
-	cli.BindAsyncProgress(cmd, runCriteriaEvidenceFromCmd)
-	cli.AddCommonFlags(cmd)
-	return cmd
 }
 
 // NewTestFailuresListCmd creates the list command for test failures

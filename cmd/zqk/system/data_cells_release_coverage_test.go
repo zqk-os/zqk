@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,7 +11,6 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func runDataCellsCommand(t *testing.T, args ...string) (string, error) {
@@ -30,18 +28,11 @@ func runDataCellsCommand(t *testing.T, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-func TestDataCells_TextOutputListsKindsAndHealthSummary(t *testing.T) {
-	project := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+func TestDataCells_TextOutputListsKinds(t *testing.T) {
+	testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "cmd.system.data-cells.text",
 		SeedSchemaPlane: true,
 	})
-	summaryDir := filepath.Join(project.Root, ".zqk", "stream_summary")
-	if err := fileutil.MkdirAll(summaryDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteStandardFile(filepath.Join(summaryDir, "test_bundle_health.json"), []byte(`{"line_count": 7, "updated_at_rfc3339": "2026-12-20T00:00:00Z"}`)); err != nil {
-		t.Fatal(err)
-	}
 
 	out, err := runDataCellsCommand(t)
 	if err != nil {
@@ -138,30 +129,6 @@ func TestDataCells_RejectsInvalidFlagCombinations(t *testing.T) {
 
 func TestDataCellsHelpers_FormatSummariesAndPrimaryPaths(t *testing.T) {
 	root := t.TempDir()
-	if _, ok := loadTestBundleHealthSummary(root); ok {
-		t.Error("missing health summary should not load")
-	}
-	summaryDir := filepath.Join(root, ".zqk", "stream_summary")
-	if err := fileutil.MkdirAll(summaryDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(summaryDir, "test_bundle_health.json")
-	if err := fileutil.WriteStandardFile(path, []byte("{invalid")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := loadTestBundleHealthSummary(root); ok {
-		t.Error("invalid health summary should not load")
-	}
-	if err := fileutil.WriteStandardFile(path, []byte(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := loadTestBundleHealthSummary(root); ok {
-		t.Error("empty health summary should not load")
-	}
-
-	if formatTestBundleHealthSummaryFooter(testBundleHealthSummary{}, false) != "" {
-		t.Error("footer for missing summary should be empty")
-	}
 	if formatAgentFeedBindingsFooter(nil) != "" {
 		t.Error("footer for nil feed bindings should be empty")
 	}

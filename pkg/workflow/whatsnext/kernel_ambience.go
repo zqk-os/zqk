@@ -132,7 +132,6 @@ type MetricsRollupSnapshot struct {
 	SlowCommands               int                                  `json:"slow_commands,omitempty"`
 	FrequentTimeouts           int                                  `json:"frequent_timeouts,omitempty"`
 	ChurnIndicators            int                                  `json:"churn_indicators,omitempty"`
-	TestBundleEvidence         string                               `json:"test_bundle_evidence,omitempty"`
 	TopErrorClusters           []IssueCluster                       `json:"top_error_clusters,omitempty"`
 	TopWarnClusters            []IssueCluster                       `json:"top_warn_clusters,omitempty"`
 	IOResourceTelemetry        *resourcehygiene.IOResourceTelemetry `json:"io_resource_telemetry,omitempty"`

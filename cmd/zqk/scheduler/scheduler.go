@@ -8,7 +8,6 @@ package scheduler
 //
 // - Command creation -> scheduler_commands.go
 //   - NewSchedulerCmd, NewStartCmd, NewStopCmd, NewStatusCmd, NewTriggerCmd, NewListCmd
-//   - issues-bundle-health -> issues_bundle_health_cmd.go (builder from .zqk/cli/specs/scheduler/issues_bundle_health_command.yaml)
 //
 // - Configuration -> scheduler_config.go
 //   - schedulerConfig type, loadSchedulerConfig

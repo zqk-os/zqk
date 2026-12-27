@@ -467,7 +467,6 @@
 ./cli_specs/run_command.yaml
 ./cli_specs/scheduler/
 ./cli_specs/scheduler/activity_command.yaml
-./cli_specs/scheduler/bundle_progress_command.yaml
 ./cli_specs/scheduler/clear_issues_command.yaml
 ./cli_specs/scheduler/config_command.yaml
 ./cli_specs/scheduler/convergence/
@@ -486,7 +485,6 @@
 ./cli_specs/scheduler/events_command.yaml
 ./cli_specs/scheduler/health_check_command.yaml
 ./cli_specs/scheduler/history_command.yaml
-./cli_specs/scheduler/issues_bundle_health_command.yaml
 ./cli_specs/scheduler/issues_command.yaml
 ./cli_specs/scheduler/list_command.yaml
 ./cli_specs/scheduler/restart_command.yaml
@@ -513,7 +511,6 @@
 ./cli_specs/scheduler/submit_command.yaml
 ./cli_specs/scheduler/test_failures/
 ./cli_specs/scheduler/test_failures/analyze_command.yaml
-./cli_specs/scheduler/test_failures/criteria_evidence_command.yaml
 ./cli_specs/scheduler/test_failures/health_command.yaml
 ./cli_specs/scheduler/test_failures/list_command.yaml
 ./cli_specs/scheduler/test_failures/rerun_command.yaml

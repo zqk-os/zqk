@@ -58,7 +58,6 @@ func runWave(cmd *cobra.Command, args []string) error {
 			SlowCommands:            slow,
 			FrequentTimeouts:        timeouts,
 			ChurnIndicators:         churn,
-			TestBundleEvidence:      "non-metric",
 			TopErrorClusters:        logClusters.Errors,
 			TopWarnClusters:         logClusters.Warns,
 			IOResourceTelemetry:     ioTel,

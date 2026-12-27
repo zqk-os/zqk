@@ -672,95 +672,6 @@ func TestTestFailures_HealthAndMerge(t *testing.T) {
 	assert.Equal(t, 2, len(walkedLines))
 }
 
-func TestCriteriaEvidence_Helpers(t *testing.T) {
-	// gatherLatestCriteriaEvidence
-	now := time.Now().Format(time.RFC3339)
-	later := time.Now().Add(time.Minute).Format(time.RFC3339)
-
-	rows := []map[string]any{
-		{
-			schedpkg.KeyEventType:                     schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-			objects.FieldKeyCriteriaRefs:              []any{"CRIT-101", "CRIT-102"},
-			schedpkg.KeyTimestamp:                     now,
-			schedpkg.KeyCriteriaVerificationSatisfied: false,
-			schedpkg.KeyJobID:                         "JOB-OLD",
-		},
-		{
-			schedpkg.KeyEventType:                     schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-			objects.FieldKeyCriteriaRefs:              []any{"CRIT-101"},
-			schedpkg.KeyTimestamp:                     later,
-			schedpkg.KeyCriteriaVerificationSatisfied: true,
-			schedpkg.KeyJobID:                         "JOB-NEW",
-		},
-		{
-			schedpkg.KeyEventType:        "other_event",
-			objects.FieldKeyCriteriaRefs: []any{"CRIT-999"},
-		},
-	}
-
-	evidence := gatherLatestCriteriaEvidence(rows)
-	require.NotNil(t, evidence)
-	assert.Len(t, evidence, 2)
-
-	crit101 := evidence["CRIT-101"]
-	require.NotNil(t, crit101)
-	assert.True(t, crit101[schedpkg.KeyCriteriaVerificationSatisfied].(bool))
-	assert.Equal(t, "JOB-NEW", crit101[schedpkg.KeyJobID])
-
-	crit102 := evidence["CRIT-102"]
-	require.NotNil(t, crit102)
-	assert.False(t, crit102[schedpkg.KeyCriteriaVerificationSatisfied].(bool))
-	assert.Equal(t, "JOB-OLD", crit102[schedpkg.KeyJobID])
-}
-
-func TestSchedulerBundleProgress_Helpers(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// Missing progress file returns default pending rows (empty in fresh temp project)
-	rows, err := readBundleProgress(proj.Root)
-	require.NoError(t, err)
-	assert.Empty(t, rows)
-
-	// Write mock progress events
-	progressFile := schedpkg.TestBundlesProgressFilePath(proj.Root)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(progressFile), paths.DirPerm750))
-
-	startTime := time.Now().Add(-10 * time.Second).Format(time.RFC3339)
-	endTime := time.Now().Format(time.RFC3339)
-
-	mockEvents := []map[string]any{
-		{"job_id": "JOB-1", objects.FieldKeyEventType: "started", "timestamp": startTime},
-		{"job_id": "JOB-1", objects.FieldKeyEventType: "pass", "timestamp": endTime},
-		{"job_id": "JOB-2", objects.FieldKeyEventType: "started", "timestamp": startTime},
-		{"job_id": "JOB-2", objects.FieldKeyEventType: "fail", "timestamp": endTime},
-		{"job_id": "JOB-3", objects.FieldKeyEventType: "started", "timestamp": startTime},
-	}
-	var buf strings.Builder
-	for _, ev := range mockEvents {
-		b, _ := json.Marshal(ev)
-		buf.Write(b)
-		buf.WriteString("\n")
-	}
-	require.NoError(t, fileutil.WriteFile(progressFile, []byte(buf.String()), paths.FilePerm600))
-
-	rows, err = readBundleProgress(proj.Root)
-	require.NoError(t, err)
-	assert.Len(t, rows, 3)
-
-	// Run command
-	cmd := NewSchedulerBundleProgressCmd()
-	out, err := executeSchedulerCmd(t, cmd, []string{}, proj.Root)
-	require.NoError(t, err)
-	assert.Contains(t, out, "Bundle Progress Matrix")
-	assert.Contains(t, out, "JOB-1")
-	assert.Contains(t, out, "pass")
-	assert.Contains(t, out, "JOB-2")
-	assert.Contains(t, out, "fail")
-	assert.Contains(t, out, "JOB-3")
-	assert.Contains(t, out, "running")
-}
-
 func TestSchedulerHealth_DaemonUnhealthyHelpers(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -1012,16 +923,6 @@ func TestSchedulerStop_InProcessAndStorageHelpers(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestCriteriaEvidence_GatherAndFormat(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// When events.jsonl does not exist, runCriteriaEvidence returns friendly message
-	out, err := executeSchedulerCmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{}, proj.Root)
-	require.NoError(t, err)
-	assert.Contains(t, out, "No test-bundle events file yet")
-}
-
 func TestTestFailuresListAndRerun_EmptyLogs(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -1132,76 +1033,6 @@ func TestConvergenceAgentPrompt_DeliveryPipeline(t *testing.T) {
 	require.NoError(t, errFin)
 	assert.NotNil(t, resFin)
 	assert.True(t, pctx.Outcome[outcomeAgentPromptComplete].(bool))
-}
-
-func TestCriteriaEvidence_ApplyValidatedAndFormatting(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// cloneMapShallow
-	orig := map[string]any{"key1": "val1", "key2": 42}
-	cloned := cloneMapShallow(orig)
-	assert.Equal(t, orig, cloned)
-
-	// Processor for storage
-	cmd := &cobra.Command{Use: "crit"}
-	cmdCtx := pkgctx.WithSecurityContext(pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext())
-	cmd.SetContext(cmdCtx)
-	cli.SetContext(cmd, cli.ContextForProjectRoot(proj.Root))
-	proc, err := cli.NewProcessor(cmd)
-	require.NoError(t, err)
-
-	// 1. applyCriteriaValidated on non-existent criteria returns error
-	err = applyCriteriaValidated(proc, "CRIT-NONEXISTENT")
-	assert.Error(t, err)
-
-	// 2. applyCriteriaValidated on non-criteria object returns error
-	sp := proc.Storage()
-	sec := proc.SecurityContext()
-	opCtx := proc.OperationContext()
-	nonCrit := map[string]any{
-		objects.FieldKeyID:            "GOAL-001",
-		objects.FieldKeyKind:          objects.KindGoal,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        "in_progress",
-		objects.FieldKeyTitle:         "Sample Goal",
-	}
-	require.NoError(t, proj.FileStorage.Create(opCtx, sec, nonCrit))
-	err = applyCriteriaValidated(proc, "GOAL-001")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "expected kind criteria")
-
-	// 3. applyCriteriaValidated on already validated criteria returns nil without update
-	critVal := map[string]any{
-		objects.FieldKeyID:            "CRIT-VAL-001",
-		objects.FieldKeyKind:          objects.KindCriteria,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        "validated",
-		objects.FieldKeyTitle:         "Validated Criteria",
-	}
-	require.NoError(t, proj.FileStorage.Create(opCtx, sec, critVal))
-	err = applyCriteriaValidated(proc, "CRIT-VAL-001")
-	assert.NoError(t, err)
-
-	// 4. applyCriteriaValidated on planned criteria updates status to validated
-	critPlan := map[string]any{
-		objects.FieldKeyID:            "CRIT-PLAN-001",
-		objects.FieldKeyKind:          objects.KindCriteria,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        "awaiting_verification",
-		objects.FieldKeyTitle:         "Planned Criteria",
-		objects.FieldKeyDescription:   "Comprehensive criteria description for verification tests",
-		objects.FieldKeyCategory:      "functional",
-	}
-	require.NoError(t, proj.FileStorage.Create(opCtx, sec, critPlan))
-	err = applyCriteriaValidated(proc, "CRIT-PLAN-001")
-	assert.NoError(t, err)
-	updated, rerr := sp.Read(opCtx, sec, "CRIT-PLAN-001")
-	require.NoError(t, rerr)
-	assert.NotEmpty(t, updated[objects.FieldKeyStatus])
 }
 
 func TestShowActivity_BufferFormatters(t *testing.T) {
@@ -2141,83 +1972,6 @@ func TestEventsHealth_Detailed(t *testing.T) {
 	assert.Contains(t, bufSum.String(), "has_failures,slow")
 }
 
-func TestCriteriaEvidence_ApplyAndValidation(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	cliCtx := cli.ContextForProjectRoot(proj.Root)
-
-	// 1. When test-bundle events file does not exist
-	cmdNoEvents := NewTestFailuresCriteriaEvidenceCmd()
-	var bufNoEvents bytes.Buffer
-	cmdNoEvents.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &bufNoEvents))
-	cli.SetContext(cmdNoEvents, cliCtx)
-	err := runCriteriaEvidence(cliCtx, cmdNoEvents)
-	require.NoError(t, err)
-	assert.Contains(t, bufNoEvents.String(), "No test-bundle events file yet")
-
-	// 2. Create test-bundle events file with evidence rows
-	eventsFile := schedpkg.TestBundlesEventsFilePath(proj.Root)
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(eventsFile)))
-
-	row := map[string]any{
-		objects.FieldKeyEventType:                 schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-		objects.FieldKeyCriteriaRefs:              []any{"CRIT-EXP-001"},
-		schedpkg.KeyCriteriaVerificationSatisfied: true,
-		schedpkg.KeyJobID:                         "SCH-TEST-BUNDLE",
-		schedpkg.KeyBundleCommandFingerprint:      "fp-test-123",
-		schedpkg.KeyTimestamp:                     time.Now().Format(time.RFC3339),
-	}
-	rowData, err := json.Marshal(row)
-	require.NoError(t, err)
-	require.NoError(t, fileutil.WriteSecureFile(eventsFile, append(rowData, '\n')))
-
-	// Create criteria object in storage
-	cmdApply := NewTestFailuresCriteriaEvidenceCmd()
-	cmdApply.SetContext(context.Background())
-	cli.SetContext(cmdApply, cliCtx)
-	proc, err := cli.NewProcessor(cmdApply)
-	require.NoError(t, err)
-
-	critObj := map[string]any{
-		objects.FieldKeyID:            "CRIT-EXP-001",
-		objects.FieldKeyKind:          objects.KindCriteria,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        "originated",
-		objects.FieldKeyCategory:      "acceptance",
-		objects.FieldKeyTitle:         "Criteria Evidence Test",
-		objects.FieldKeyDescription:   "Description for criteria evidence testing",
-	}
-	require.NoError(t, proc.Storage().Create(proc.OperationContext(), proc.SecurityContext(), critObj))
-
-	// 3. Dry-run apply
-	var bufDry bytes.Buffer
-	cmdDry := NewTestFailuresCriteriaEvidenceCmd()
-	cmdDry.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &bufDry))
-	cli.SetContext(cmdDry, cliCtx)
-	_ = cmdDry.Flags().Set("apply", "true")
-	_ = cmdDry.Flags().Set("dry-run", "true")
-	err = runCriteriaEvidence(cliCtx, cmdDry)
-	require.NoError(t, err)
-	assert.Contains(t, bufDry.String(), "Dry-run")
-
-	// 4. Real apply
-	var bufReal bytes.Buffer
-	cmdReal := NewTestFailuresCriteriaEvidenceCmd()
-	cmdReal.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &bufReal))
-	cli.SetContext(cmdReal, cliCtx)
-	_ = cmdReal.Flags().Set("apply", "true")
-	_ = cmdReal.Flags().Set("dry-run", "false")
-	err = runCriteriaEvidence(cliCtx, cmdReal)
-	require.NoError(t, err)
-	assert.Contains(t, bufReal.String(), "Applied validated status to: CRIT-EXP-001")
-
-	// Verify criteria status in storage is now validated
-	updatedCrit, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), "CRIT-EXP-001")
-	require.NoError(t, err)
-	assert.Equal(t, objects.ObjectStatusValidated, updatedCrit[objects.FieldKeyStatus])
-}
-
 func TestSchedulerHealthUtilities(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -2379,81 +2133,6 @@ func TestTestFailuresHealth_DetailedOutcomeAndFingerprints(t *testing.T) {
 	assert.Contains(t, buf.String(), "failed: 1")
 }
 
-func TestCriteriaEvidence_ApplyAndDryRun(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	eventsPath := schedpkg.TestBundlesEventsFilePath(proj.Root)
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(eventsPath)))
-
-	cmd := NewTestFailuresCriteriaEvidenceCmd()
-	cmdCtx := pkgctx.WithSecurityContext(pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext())
-	cmd.SetContext(cmdCtx)
-	cliCtx := cli.ContextForProjectRoot(proj.Root)
-	cli.SetContext(cmd, cliCtx)
-	proc, err := cli.NewProcessor(cmd)
-	require.NoError(t, err)
-
-	critObj := map[string]any{
-		objects.FieldKeyID:            "CRIT-1792035477264387000-089a9069",
-		objects.FieldKeyKind:          objects.KindCriteria,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        objects.ObjectStatusAwaitingVerification,
-		objects.FieldKeyTitle:         "Sample Criteria",
-		objects.FieldKeyDescription:   "Validating evidence apply logic description",
-		"category":                    "functional",
-	}
-	require.NoError(t, proc.Storage().Create(proc.OperationContext(), proc.SecurityContext(), critObj))
-
-	events := []map[string]any{
-		{
-			objects.FieldKeyEventType:                 schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-			objects.FieldKeyCriteriaRefs:              []any{"CRIT-1792035477264387000-089a9069"},
-			schedpkg.KeyCriteriaVerificationSatisfied: true,
-			schedpkg.KeyJobID:                         "SCH-TEST-001",
-			schedpkg.KeyBundleCommandFingerprint:      "fp-sample",
-			schedpkg.KeyTimestamp:                     time.Now().UTC().Format(time.RFC3339),
-		},
-		{
-			objects.FieldKeyEventType:                 schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-			objects.FieldKeyCriteriaRefs:              []any{"CRIT-NONEXISTENT"},
-			schedpkg.KeyCriteriaVerificationSatisfied: false,
-			schedpkg.KeyJobID:                         "SCH-TEST-002",
-			schedpkg.KeyBundleCommandFingerprint:      "fp-sample-fail",
-			schedpkg.KeyTimestamp:                     time.Now().UTC().Format(time.RFC3339),
-		},
-	}
-	var bufEvents bytes.Buffer
-	for _, ev := range events {
-		d, _ := json.Marshal(ev)
-		bufEvents.Write(d)
-		bufEvents.WriteByte('\n')
-	}
-	require.NoError(t, fileutil.WriteSecureFile(eventsPath, bufEvents.Bytes()))
-
-	// 1. Gather without apply
-	var bufOut bytes.Buffer
-	cmd.SetContext(pkgctx.WithCommandOutputWriter(cmdCtx, &bufOut))
-	err = runCriteriaEvidence(cliCtx, cmd)
-	require.NoError(t, err)
-	assert.Contains(t, bufOut.String(), "Criteria verification evidence")
-
-	// 2. Apply with dry-run=true
-	_ = cmd.Flags().Set("apply", "true")
-	_ = cmd.Flags().Set("dry-run", "true")
-	bufOut.Reset()
-	err = runCriteriaEvidence(cliCtx, cmd)
-	require.NoError(t, err)
-	assert.Contains(t, bufOut.String(), "Dry-run")
-
-	// 3. Apply with dry-run=false
-	_ = cmd.Flags().Set("dry-run", "false")
-	bufOut.Reset()
-	err = runCriteriaEvidence(cliCtx, cmd)
-	require.NoError(t, err)
-	assert.Contains(t, bufOut.String(), "Applied validated status to")
-}
-
 func TestServiceCmd_SubcommandTransitions(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -2580,44 +2259,6 @@ func TestTestFailuresConvergenceRouting_SessionContext(t *testing.T) {
 	assert.Nil(t, b)
 	assert.Nil(t, pr)
 	assert.Nil(t, th)
-}
-
-func TestIssuesBundleHealthCmd_DirectRunner(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	cmd := NewIssuesBundleHealthCmd()
-	cliCtx := cli.ContextForProjectRoot(proj.Root)
-	cli.SetContext(cmd, cliCtx)
-
-	var buf bytes.Buffer
-	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
-
-	// 1. When files are missing
-	err := runIssuesBundleHealth(cliCtx, cmd)
-	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "issues.json: no open issues")
-
-	// 2. With issues.json populated
-	schedDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.SchedulerDir)
-	require.NoError(t, fileutil.MkdirAll(schedDir, paths.DirPerm750))
-	issuesPayload := map[string]any{
-		"status": "issues",
-		"issues": []map[string]any{
-			{
-				"job_id":      "JOB-TEST-1",
-				"job_type":    "build",
-				"recorded_at": time.Now().Format(time.RFC3339),
-			},
-		},
-	}
-	issuesData, _ := json.Marshal(issuesPayload)
-	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(schedDir, "issues.json"), issuesData))
-
-	buf.Reset()
-	err = runIssuesBundleHealth(cliCtx, cmd)
-	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "JOB-TEST-1")
 }
 
 func TestSkipWindowCmd_AllActions(t *testing.T) {
@@ -4877,33 +4518,6 @@ func TestNormalizeIDEPasteToken_AllCases(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestReadKnownBundleJobIDs_AndPendingRows(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
-
-	// No test bundles directory yet
-	ids := readKnownBundleJobIDs(proj.Root)
-	assert.Empty(t, ids)
-
-	// Create test bundles directory and add a bundle json
-	bundleDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.TestBundlesDir)
-	require.NoError(t, fileutil.MkdirAll(bundleDir, 0755))
-	bundleFile := filepath.Join(bundleDir, "my-bundle.json")
-	require.NoError(t, fileutil.WriteFile(bundleFile, []byte(`{"id":"my-bundle"}`), 0644))
-
-	// Also add a non-json file to test branch
-	require.NoError(t, fileutil.WriteFile(filepath.Join(bundleDir, "ignore.txt"), []byte("txt"), 0644))
-
-	ids = readKnownBundleJobIDs(proj.Root)
-	assert.Contains(t, ids, "SCH-run-bundle-my-bundle")
-
-	rows := buildDefaultPendingRows(proj.Root)
-	assert.NotEmpty(t, rows)
-	assert.Equal(t, "SCH-run-bundle-my-bundle", rows[0].JobID)
-	assert.Equal(t, "pending", rows[0].RunState)
-}
-
 func TestResolveSchedulerRootAndLimit_Cases(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -5209,45 +4823,6 @@ func TestAgentPromptStages_CommitAndFinalize(t *testing.T) {
 		assert.Error(t, errPasteNonDarwin)
 		assert.Contains(t, errPasteNonDarwin.Error(), "requires darwin")
 	}
-}
-
-func TestBundleProgress_TableAndEvents(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
-	cliCtx := cli.ContextForProjectRoot(proj.Root)
-
-	// Case 1: no diagnostics file yet (returns default pending rows)
-	cmd := NewSchedulerBundleProgressCmd()
-	cli.SetContext(cmd, cliCtx)
-	var buf bytes.Buffer
-	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
-	err := runBundleProgress(cmd, nil)
-	assert.NoError(t, err)
-
-	// Case 2: progress file with events
-	progPath := schedpkg.TestBundlesProgressFilePath(proj.Root)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(progPath), 0755))
-
-	lines := []string{
-		`{"job_id":"SCH-1","event_type":"started","timestamp":"2026-01-01T12:00:00Z"}`,
-		`{"job_id":"SCH-1","event_type":"passed","timestamp":"2026-01-01T12:05:00Z"}`,
-		`{"job_id":"SCH-2","event_type":"started","timestamp":"2026-01-01T12:00:00Z"}`,
-		`{"job_id":"SCH-2","event_type":"failed","timestamp":"2026-01-01T12:03:00Z"}`,
-		`{"job_id":"SCH-3","event_type":"started","timestamp":"2026-01-01T12:00:00Z"}`,
-		`{"job_id":"SCH-4","event_type":"started","timestamp":"invalid-ts"}`,
-		`{"job_id":""}`,
-		`invalid json`,
-		``,
-	}
-	require.NoError(t, fileutil.WriteFile(progPath, []byte(strings.Join(lines, "\n")), 0644))
-
-	buf.Reset()
-	err = runBundleProgress(cmd, nil)
-	assert.NoError(t, err)
-	assert.Contains(t, buf.String(), "Bundle Progress Matrix")
-	assert.Contains(t, buf.String(), "SCH-1")
-	assert.Contains(t, buf.String(), "SCH-2")
 }
 
 func TestConvergenceAgentPrompt_KeystrokeLogAndBucketing(t *testing.T) {

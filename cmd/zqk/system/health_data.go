@@ -26,8 +26,6 @@ const (
 	healthMonitorIDObjectVolume = "object_volume"
 	healthMonitorIDStreamVolume = "stream_volume"
 	systemHealthLatestFile      = "tier1-latest.json"
-	streamSummaryDir            = "stream_summary"
-	testBundleHealthSummaryFile = "test_bundle_health.json"
 )
 
 // HealthDataOutput is the aggregated system-health data for dashboard consumption.
@@ -37,9 +35,6 @@ type HealthDataOutput struct {
 	CheckSummary     *CheckSummaryData     `json:"check_summary,omitempty" yaml:"check_summary,omitempty"`
 	SchedulerMetrics *SchedulerMetricsData `json:"scheduler_metrics,omitempty" yaml:"scheduler_metrics,omitempty"`
 	VolumeRates      *VolumeRatesData      `json:"volume_rates,omitempty" yaml:"volume_rates,omitempty"`
-	// TestBundleHealth is populated when .zqk/stream_summary/test_bundle_health.json exists
-	// (see scheduler.WriteTestBundleHealthStreamSummary, REQ-DATASTREAM-001 pilot).
-	TestBundleHealth *scheduler.TestBundleHealthStreamSummary `json:"test_bundle_health,omitempty" yaml:"test_bundle_health,omitempty"`
 	// RetentionAdvisory compares internal object counts to retention_tolerance.yaml (same logic as
 	// zqk system retention-status / check retention_drift reminder). Populated each run when config loads.
 	RetentionAdvisory *RetentionAdvisoryData `json:"retention_advisory,omitempty" yaml:"retention_advisory,omitempty"`
@@ -112,7 +107,6 @@ func runHealthData(cmd *cobra.Command, _ []string) error {
 	data.CheckSummary = loadCheckSummaryFromSystemHealth(projectRoot)
 	data.SchedulerMetrics = loadSchedulerMetricsForHealthData()
 	data.VolumeRates = loadVolumeRatesForHealthData(cmd.Context(), projectRoot)
-	data.TestBundleHealth = loadTestBundleHealthStreamSummary(projectRoot)
 	vis, msg, action := GetRetentionDriftReminder(cmd.Context(), projectRoot)
 	data.RetentionAdvisory = &RetentionAdvisoryData{
 		OverTarget:      vis,
@@ -158,11 +152,6 @@ func writeHealthDataTable(cmd *cobra.Command, data *HealthDataOutput) error {
 		if data.VolumeRates.StreamVolume != nil {
 			buf = append(buf, fmt.Sprintf("  stream_volume: %s\n", data.VolumeRates.StreamVolume.Summary)...)
 		}
-	}
-	if data.TestBundleHealth != nil {
-		tbh := data.TestBundleHealth
-		buf = append(buf, fmt.Sprintf("Test-bundle health stream: alias=%s lines=%d bytes=%d updated=%s\n",
-			tbh.PathAlias, tbh.LineCount, tbh.ByteSize, tbh.UpdatedAtRFC3339)...)
 	}
 	if data.RetentionAdvisory != nil {
 		if data.RetentionAdvisory.OverTarget {
@@ -244,24 +233,4 @@ func loadCheckSummaryFromSystemHealth(projectRoot string) *CheckSummaryData {
 		Informational:   payload.Summary.Informational,
 		Recommendations: payload.Summary.Recommendations,
 	}
-}
-
-// loadTestBundleHealthStreamSummary reads .zqk/stream_summary/test_bundle_health.json when present.
-func loadTestBundleHealthStreamSummary(projectRoot string) *scheduler.TestBundleHealthStreamSummary {
-	if projectRoot == emptyValue {
-		return nil
-	}
-	path := filepath.Join(projectRoot, paths.ProjectDataDir, streamSummaryDir, testBundleHealthSummaryFile)
-	raw, err := fileutil.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var row scheduler.TestBundleHealthStreamSummary
-	if err := json.Unmarshal(raw, &row); err != nil {
-		return nil
-	}
-	if row.PathAlias == emptyValue && row.LogicalPath == emptyValue {
-		return nil
-	}
-	return &row
 }

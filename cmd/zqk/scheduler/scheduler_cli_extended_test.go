@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -239,22 +239,17 @@ func TestTestFailuresCommands_Execution(t *testing.T) {
 	_ = outHealth
 	_ = errHealth
 
-	// 3. Criteria evidence command
-	outCrit, errCrit := executeSchedulerCmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{}, proj.Root)
-	_ = outCrit
-	_ = errCrit
-
-	// 4. List command
+	// 3. List command
 	outFailuresList, errFailuresList := executeSchedulerCmd(t, NewTestFailuresListCmd(), []string{}, proj.Root)
 	_ = outFailuresList
 	_ = errFailuresList
 
-	// 5. Rerun command
+	// 4. Rerun command
 	outRerun, errRerun := executeSchedulerCmd(t, NewTestFailuresRerunCmd(), []string{"--dry-run"}, proj.Root)
 	_ = outRerun
 	_ = errRerun
 
-	// 6. Analyze command
+	// 5. Analyze command
 	outAnalyze, errAnalyze := executeSchedulerCmd(t, NewTestFailuresAnalyzeCmd(), []string{}, proj.Root)
 	_ = outAnalyze
 	_ = errAnalyze
@@ -377,24 +372,6 @@ func TestSchedulerCmd_Root(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Equal(t, "scheduler", cmd.Name())
 	assert.NotEmpty(t, cmd.Commands())
-}
-
-func TestSchedulerBundleProgressCmd_Execution(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	out, err := executeSchedulerCmd(t, NewSchedulerBundleProgressCmd(), []string{}, proj.Root)
-	require.NoError(t, err)
-	assert.Contains(t, out, "Bundle Progress Matrix")
-}
-
-func TestIssuesBundleHealthCmd_Execution(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	out, err := executeSchedulerCmd(t, NewIssuesBundleHealthCmd(), []string{}, proj.Root)
-	require.NoError(t, err)
-	assert.NotEmpty(t, out)
 }
 
 func TestPrintIDEPasteApplescriptCmd_Execution(t *testing.T) {

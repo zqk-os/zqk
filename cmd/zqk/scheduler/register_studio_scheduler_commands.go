@@ -18,9 +18,7 @@ func registerStudioSchedulerCommands(cmd *cobra.Command) {
 	clipkg.MarkDeclaredAlias(convCmd, "convergence")
 	cmd.AddCommand(convCmd)
 	cmd.AddCommand(NewTestFailuresCmd())
-	cmd.AddCommand(NewIssuesBundleHealthCmd())
 	cmd.AddCommand(NewRecordCvsOrchestrateRunCmd())
 	cmd.AddCommand(NewSkipWindowCmd())
-	cmd.AddCommand(NewSchedulerBundleProgressCmd())
 	cmd.AddCommand(NewEscalateCmd())
 }

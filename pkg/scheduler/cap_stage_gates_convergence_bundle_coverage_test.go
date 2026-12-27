@@ -157,16 +157,12 @@ func TestExtended_ConvergenceTestBundle_DeepCoverage(t *testing.T) {
 	if err == nil {
 		t.Errorf("expected error for non-existent health file")
 	}
-	_, err = ReadTestBundleEventsTailLines(ctx, tmpDir, 10)
-	if err == nil {
-		t.Errorf("expected error for non-existent events file")
-	}
 	_, err = ReadTestBundleProgressTailLines(ctx, tmpDir, 10)
 	if err == nil {
 		t.Errorf("expected error for non-existent progress file")
 	}
 
-	// 4. Create real health.jsonl file and test tail / scan
+	// 4. Create real health.jsonl file and test tail
 	healthPath := TestBundlesHealthFilePath(tmpDir)
 	healthDir := filepath.Dir(healthPath)
 	if err := fileutil.MkdirAll(healthDir, paths.DirPerm755); err != nil {
@@ -183,10 +179,5 @@ func TestExtended_ConvergenceTestBundle_DeepCoverage(t *testing.T) {
 	tail, err := ReadTestBundleHealthTailLines(ctx, tmpDir, 10)
 	if err != nil || len(tail) != 2 {
 		t.Errorf("expected 2 lines in tail, got %d err %v", len(tail), err)
-	}
-
-	fullRows, isMissing, err := readTestBundleHealthJSONLFullScan(tmpDir, 100)
-	if err != nil || isMissing || len(fullRows) != 2 {
-		t.Errorf("expected 2 rows in full scan, got %d isMissing %v err %v", len(fullRows), isMissing, err)
 	}
 }

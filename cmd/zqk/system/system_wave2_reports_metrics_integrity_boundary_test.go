@@ -282,7 +282,7 @@ func TestWave2SystemContextEvent_CacheSyncAndMetricsFeed(t *testing.T) {
 	if NewMetricsFeedCmd() == nil || NewAuditReportCmd() == nil {
 		t.Fatal("expected metrics feed and audit report commands")
 	}
-	if err := persistMetricsRollupSnapshot(root, whatsnext.MetricsRollupSnapshot{TestBundleEvidence: "non-metric"}); err != nil {
+	if err := persistMetricsRollupSnapshot(root, whatsnext.MetricsRollupSnapshot{CommandErrors: 1}); err != nil {
 		t.Fatalf("persistMetricsRollupSnapshot: %v", err)
 	}
 }

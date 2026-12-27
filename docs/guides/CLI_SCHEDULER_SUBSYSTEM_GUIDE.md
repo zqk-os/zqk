@@ -42,13 +42,11 @@ Additional diagnostic and test-bundle commands complement the core scheduler sur
 
 | Command / Invocation | Primary Mode | Description & Operational Behavior |
 |---|---|---|
-| `zqk scheduler bundle-progress` | Live Telemetry | Renders the live test-bundle execution progress matrix from `.zqk/logs/scheduler/cvs/test-bundles/` (`-f table\|json\|yaml`). |
 | `zqk scheduler convergence` | Quality Telemetry | Computes convergence measurements across test bundles, coverage rollups, and agent handoffs. |
 | `zqk scheduler events` | Telemetry / Audit | Summarizes recent scheduler lifecycle events and health metrics. |
 | `zqk scheduler state` | Diagnostics | Summarizes scheduler state-file health across lock, queue, and status files. |
 | `zqk scheduler issues` | Alerting / Audit | Lists persisted scheduler issues from `.zqk/scheduler/issues.json`. |
-| `zqk scheduler clear-issues` | Maintenance | Clears persisted entries from `.zqk/scheduler/issues.json`. |
-| `zqk scheduler issues-bundle-health` | Cross-Check | Cross-checks `.zqk/scheduler/issues.json` against test-bundle `health.jsonl` outcomes. |
+| `zqk scheduler clear-issues` | Maintenance | Clears persisted entries from `.zqk/scheduler/issues.json`. Test health evidence (`health.jsonl`, `progress.jsonl`) is left intact for `zqk convergence measure`. |
 
 ## Command Flags & Common Options
 
@@ -68,7 +66,6 @@ The scheduler subsystem provides precise flags for background execution, structu
 | `history` | `--job-id` | | `""` | Restricts history report to a specific job identifier. |
 | `activity` | `--watch` | `-w` | `0s` | Periodic refresh interval for continuous console monitoring (e.g. `2s`, `5s`). |
 | `activity` | `--stuck-stale-after` | | `30m` | Elapsed duration after which an executing job without progress is classified as stuck. |
-| `bundle-progress` | `--format` | `-f` | `table` | Output format for the live test-bundle progress matrix (`table`, `json`, `yaml`, `jsonl`, `csv`). |
 | `escalate` | `--severity` | `-s` | `warning` | Alert severity level: `info`, `warning`, `critical`. |
 | `escalate` | `--dry-run` | `-n` | `false` | Simulates alert payload dispatch without sending actual network requests. |
 | `escalate` | `--inbox-only` | | `false` | Writes escalation directly to local operator inbox without external webhooks. |

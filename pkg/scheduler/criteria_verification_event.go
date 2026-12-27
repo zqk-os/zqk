@@ -35,7 +35,7 @@ func MaybeAppendTestBundleCriteriaVerificationEvidence(
 		objects.FieldKeyTestCaseRefs:     tcs,
 		"health_outcome":                 healthOutcome,
 		"tests_failed":                   testsFailed,
-		objects.FieldKeyNote:             "Evidence plus optional autovalidate: scheduler may set criteria validated on green bundles unless ZQK_DISABLE_CRITERIA_AUTO_VALIDATE; otherwise use object update / criteria-evidence --apply.",
+		objects.FieldKeyNote:             "Evidence plus optional autovalidate: scheduler may set criteria validated on green bundles unless ZQK_DISABLE_CRITERIA_AUTO_VALIDATE; otherwise use object update.",
 	}
 	AppendTestBundleEvent(projectRoot, job.ID, entry)
 }

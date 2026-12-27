@@ -216,6 +216,5 @@ func TestExtended_ConvergenceTestBundle_OutcomesAndSnapshots(t *testing.T) {
 	// Tail lines reading
 	ctx := context.Background()
 	_, _ = ReadTestBundleHealthTailLines(ctx, tmpDir, 10)
-	_, _ = ReadTestBundleEventsTailLines(ctx, tmpDir, 10)
 	_, _ = ReadTestBundleProgressTailLines(ctx, tmpDir, 10)
 }

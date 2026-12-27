@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -122,16 +121,6 @@ func newBoundaryWebDir(t *testing.T) (testkit.IsolatedTempProject, string) {
 	webDir := filepath.Join(proj.Root, "web")
 	require.NoError(t, fileutil.EnsureDir(webDir))
 	return proj, webDir
-}
-
-func runBoundaryIssuesBundleHealth(t *testing.T, root string) string {
-	t.Helper()
-	ibhCmd := NewIssuesBundleHealthCmd()
-	var ibhBuf bytes.Buffer
-	ibhCmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &ibhBuf))
-	cli.SetContext(ibhCmd, cli.ContextForProjectRoot(root))
-	require.NoError(t, runIssuesBundleHealth(cli.ContextForProjectRoot(root), ibhCmd))
-	return ibhBuf.String()
 }
 
 func TestBoundary_AutonomyInboxMuxAndCORS(t *testing.T) {
@@ -671,61 +660,6 @@ func TestBoundary_LoadRollupChildSessionsBranches(t *testing.T) {
 	assert.Equal(t, objects.ObjectStatusError, out[1].Status)
 	assert.Equal(t, []string{"max_child_sessions_reached"}, out[2].Blockers)
 	assert.Equal(t, convergerollup.ChildSessionInput{ID: "CVS-EXTRA-CAP", Status: objects.ObjectStatusCancelled, Blockers: []string{"max_child_sessions_reached"}}, out[2])
-}
-
-func TestBoundary_CriteriaEvidenceAndIssuesBundleHealth(t *testing.T) {
-	proj := newBoundarySchedProj(t)
-
-	// gatherLatestCriteriaEvidence with []string refs, ignored rows, and out-of-order timestamps.
-	rows := []map[string]any{
-		{schedpkg.KeyEventType: "other_event"},
-		{schedpkg.KeyEventType: schedpkg.KeyEventTypeCriteriaVerificationEvidence},
-		{schedpkg.KeyEventType: schedpkg.KeyEventTypeCriteriaVerificationEvidence, objects.FieldKeyCriteriaRefs: []string{"NOT-CRIT"}},
-		{schedpkg.KeyEventType: schedpkg.KeyEventTypeCriteriaVerificationEvidence, objects.FieldKeyCriteriaRefs: []string{"CRIT-BND-1"}, schedpkg.KeyTimestamp: "2026-12-20T10:00:00Z", schedpkg.KeyCriteriaVerificationSatisfied: true},
-		{schedpkg.KeyEventType: schedpkg.KeyEventTypeCriteriaVerificationEvidence, objects.FieldKeyCriteriaRefs: []string{"CRIT-BND-1"}, schedpkg.KeyTimestamp: "2026-12-20T09:00:00Z", schedpkg.KeyCriteriaVerificationSatisfied: false},
-	}
-	got := gatherLatestCriteriaEvidence(rows)
-	require.Contains(t, got, "CRIT-BND-1")
-	assert.Equal(t, true, got["CRIT-BND-1"][schedpkg.KeyCriteriaVerificationSatisfied])
-
-	// runCriteriaEvidence: missing file -> empty window -> dry-run -> apply with missing criteria.
-	evCmd := NewTestFailuresCriteriaEvidenceCmd()
-	var evBuf bytes.Buffer
-	evCmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &evBuf))
-	cli.SetContext(evCmd, cli.ContextForProjectRoot(proj.Root))
-	require.NoError(t, runCriteriaEvidence(cli.ContextForProjectRoot(proj.Root), evCmd))
-	assert.Contains(t, evBuf.String(), "No test-bundle events file yet")
-
-	evPath := schedpkg.TestBundlesEventsFilePath(proj.Root)
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(evPath)))
-	require.NoError(t, fileutil.WriteSecureFile(evPath, []byte(`{"event_type":"unrelated"}`+"\n")))
-	evBuf.Reset()
-	require.NoError(t, runCriteriaEvidence(cli.ContextForProjectRoot(proj.Root), evCmd))
-	assert.Contains(t, evBuf.String(), "no criteria_verification_evidence lines")
-
-	evLine, err := json.Marshal(map[string]any{
-		schedpkg.KeyEventType:                     schedpkg.KeyEventTypeCriteriaVerificationEvidence,
-		objects.FieldKeyCriteriaRefs:              []string{"CRIT-MISSING-1"},
-		schedpkg.KeyCriteriaVerificationSatisfied: true,
-		schedpkg.KeyJobID:                         "SCH-BND-1",
-		schedpkg.KeyBundleCommandFingerprint:      "fp-bnd",
-		schedpkg.KeyTimestamp:                     "2026-12-20T10:00:00Z",
-	})
-	require.NoError(t, err)
-	require.NoError(t, fileutil.WriteSecureFile(evPath, append(evLine, '\n')))
-	require.NoError(t, evCmd.Flags().Set("apply", "true"))
-	require.NoError(t, evCmd.Flags().Set("dry-run", "true"))
-	evBuf.Reset()
-	require.NoError(t, runCriteriaEvidence(cli.ContextForProjectRoot(proj.Root), evCmd))
-	assert.Contains(t, evBuf.String(), "Dry-run")
-
-	require.NoError(t, evCmd.Flags().Set("dry-run", "false"))
-	evBuf.Reset()
-	require.NoError(t, runCriteriaEvidence(cli.ContextForProjectRoot(proj.Root), evCmd))
-	assert.Contains(t, evBuf.String(), "Failures:")
-
-	// runIssuesBundleHealth: missing health file + populated issues with health.jsonl.
-	assert.Contains(t, runBoundaryIssuesBundleHealth(t, proj.Root), "health.jsonl not found")
 }
 
 func TestBoundary_WaitVerifyJobAndAgentPromptLogWriters(t *testing.T) {
@@ -1283,23 +1217,8 @@ func TestBoundary_Wave2_SubmitAndUSR1DumpWatcher(t *testing.T) {
 	cancel()
 }
 
-func TestBoundary_Wave2_IssuesBundleHealthRowsAndStateMigrate(t *testing.T) {
+func TestBoundary_Wave2_StateMigrateAndDaemonStdio(t *testing.T) {
 	proj := newBoundarySchedProj(t)
-	nowTS := time.Now().UTC().Format(time.RFC3339)
-
-	// Write open issue + matching health.jsonl row to cover full row rendering.
-	issuesPath := filepath.Join(proj.Root, paths.ProjectDataDir, paths.SchedulerDir, "issues.json")
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(issuesPath)))
-	issuesJSON := fmt.Sprintf(`{"status":"issues","issues":[{"job_id":"SCH-run-iss-1","job_type":"run_wrapper","recorded_at":%q,"summary":"failed test"}]}`, nowTS)
-	require.NoError(t, fileutil.WriteSecureFile(issuesPath, []byte(issuesJSON)))
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
-	healthLine := fmt.Sprintf(`{"timestamp":%q,"job_id":"SCH-run-iss-1","test_outcome":"fail","bundle_command_fingerprint":"fp-iss-1"}`+"\n", nowTS)
-	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(healthLine)))
-
-	ibhOut := runBoundaryIssuesBundleHealth(t, proj.Root)
-	assert.Contains(t, ibhOut, "SCH-run-iss-1")
-	assert.Contains(t, ibhOut, "fp-iss-1")
 
 	// runState --migrate + table summary.
 	for _, args := range [][]string{{"--migrate"}, {"--stale-after", "5m"}} {

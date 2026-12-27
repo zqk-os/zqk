@@ -1,15 +1,11 @@
 package system
 
 import (
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
-	"github.com/zqk-os/zqk/pkg/paths"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestValidateDataCellsFlags(t *testing.T) {
@@ -190,59 +186,6 @@ func TestOperationalEnvelopeTableFooter(t *testing.T) {
 	}
 	if !strings.Contains(foot, "Operational envelope") {
 		t.Errorf("footer missing header: %s", foot)
-	}
-}
-
-func TestTestBundleHealthSummary(t *testing.T) {
-	t.Parallel()
-
-	// 1. formatTestBundleHealthSummaryFooter with ok=false
-	if s := formatTestBundleHealthSummaryFooter(testBundleHealthSummary{}, false); s != "" {
-		t.Fatalf("expected empty string for ok=false, got %q", s)
-	}
-
-	// 2. formatTestBundleHealthSummaryFooter with ok=true
-	sample := testBundleHealthSummary{
-		LineCount:        42,
-		UpdatedAtRFC3339: "2026-10-13T12:00:00Z",
-	}
-	formatted := formatTestBundleHealthSummaryFooter(sample, true)
-	if !strings.Contains(formatted, "42 line(s)") || !strings.Contains(formatted, "2026-10-13T12:00:00Z") {
-		t.Fatalf("unexpected formatted footer: %q", formatted)
-	}
-
-	// 3. loadTestBundleHealthSummary non-existent
-	tmpDir := t.TempDir()
-	_, ok := loadTestBundleHealthSummary(tmpDir)
-	if ok {
-		t.Fatal("expected ok=false for non-existent summary")
-	}
-
-	// 4. loadTestBundleHealthSummary valid
-	summaryDir := filepath.Join(tmpDir, paths.ProjectDataDir, "stream_summary")
-	if err := fileutil.MkdirAll(summaryDir, paths.DirPerm755); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(sample)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(summaryDir, "test_bundle_health.json"), data, paths.FilePerm644); err != nil {
-		t.Fatal(err)
-	}
-
-	loaded, ok := loadTestBundleHealthSummary(tmpDir)
-	if !ok {
-		t.Fatal("expected ok=true for written summary")
-	}
-	if loaded.LineCount != 42 || loaded.UpdatedAtRFC3339 != "2026-10-13T12:00:00Z" {
-		t.Fatalf("unexpected loaded summary: %+v", loaded)
-	}
-
-	// 5. testBundleHealthSummaryFooter
-	foot := testBundleHealthSummaryFooter(tmpDir)
-	if !strings.Contains(foot, "42 line(s)") {
-		t.Fatalf("expected footer with 42 lines, got %q", foot)
 	}
 }
 

@@ -36,7 +36,6 @@ func Setup(testRoot string) (string, error) {
 		Dir(filepath.Join(paths.ProcessDir, "remote_kernels"), paths.DirPerm755).
 		Dir(filepath.Join(paths.ProcessDir, "scheduler_jobs"), paths.DirPerm755).
 		Dir(filepath.Join(paths.ProcessDir, "watchdog_registrations"), paths.DirPerm755).
-		Dir(filepath.Join(paths.ProcessDir, "test_bundles"), paths.DirPerm755).
 		Dir(filepath.Join(paths.ProcessDir, "kind_synonyms"), paths.DirPerm755).
 		Dir(paths.ProcessInternalObjectSpecsDir, paths.DirPerm755).
 		Dir(paths.ProcessInternalLifecyclesDir, paths.DirPerm755).

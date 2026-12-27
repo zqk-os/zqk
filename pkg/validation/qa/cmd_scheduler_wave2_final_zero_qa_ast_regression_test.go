@@ -24,7 +24,6 @@ func cmdSchedulerWave2FinalTargetFiles() []string {
 		"cmd/zqk/scheduler/convergence_agent_prompt_recommendation.go",
 		"cmd/zqk/scheduler/escalate.go",
 		"cmd/zqk/scheduler/ide_paste_automation.go",
-		"cmd/zqk/scheduler/issues_bundle_health_cmd.go",
 		"cmd/zqk/scheduler/record_cvs_orchestrate_run.go",
 		"cmd/zqk/scheduler/scheduler_activity.go",
 		"cmd/zqk/scheduler/scheduler_commands.go",
@@ -45,14 +44,14 @@ func cmdSchedulerWave2FinalTargetFiles() []string {
 }
 
 // TestCmdSchedulerWave2FinalZeroQAAST_StaticFloorInvariant enforces zero blocking ASTAuditor
-// findings across all 21 remediated Wave-2 production files in cmd/zqk/scheduler and this regression test.
+// findings across all 20 remediated Wave-2 production files in cmd/zqk/scheduler and this regression test.
 func TestCmdSchedulerWave2FinalZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	t.Parallel()
 
 	repoRoot := filepath.Join("..", "..", "..")
 	targets := append([]string(nil), cmdSchedulerWave2FinalTargetFiles()...)
-	if len(targets) != 21 {
-		t.Fatalf("expected 21 Wave-2 target files in cmd/zqk/scheduler, got %d", len(targets))
+	if len(targets) != 20 {
+		t.Fatalf("expected 20 Wave-2 target files in cmd/zqk/scheduler, got %d", len(targets))
 	}
 	targets = append(targets, cmdSchedulerWave2FinalSelfRelPath)
 	sort.Strings(targets)
@@ -60,7 +59,7 @@ func TestCmdSchedulerWave2FinalZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, targets)
 }
 
-// TestCmdSchedulerWave2FinalZeroQAAST_OperationalDynamicProof audits all 21 Wave-2
+// TestCmdSchedulerWave2FinalZeroQAAST_OperationalDynamicProof audits all 20 Wave-2
 // production files in cmd/zqk/scheduler via resolved absolute paths and verifies a clean audit pass.
 func TestCmdSchedulerWave2FinalZeroQAAST_OperationalDynamicProof(t *testing.T) {
 	t.Parallel()

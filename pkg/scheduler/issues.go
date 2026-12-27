@@ -9,7 +9,6 @@ package scheduler
 import (
 	"encoding/json"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -131,31 +130,13 @@ func ClearIssuesIfOk(projectRoot string) {
 		}
 		cutoff := now.Add(-issuesClearAfter)
 
-		healthReport, healthErr := compareIssuesToBundleHealthUnsafe(projectRoot, 0, payload)
-		if healthErr != nil {
-			wave5LogBestEffortErr("Failed to compare issues to bundle health", healthErr)
-		}
-
 		var remaining []Issue
 		for _, i := range payload.Issues {
 			t, err := time.Parse(time.RFC3339, i.At)
-			isOld := err == nil && t.Before(cutoff)
-
-			isGreen := false
-			if healthReport != nil {
-				for _, row := range healthReport.Rows {
-					if row.JobID == i.JobID && row.IssueRecordedAt == i.At {
-						if strings.Contains(row.Interpretation, "latest bundle outcome for this fingerprint is green") {
-							isGreen = true
-						}
-						break
-					}
-				}
+			if err == nil && t.Before(cutoff) {
+				continue
 			}
-
-			if !isOld && !isGreen {
-				remaining = append(remaining, i)
-			}
+			remaining = append(remaining, i)
 		}
 
 		if len(remaining) == len(payload.Issues) {
@@ -196,6 +177,7 @@ func ReadIssues(projectRoot string) (*IssuesPayload, error) {
 }
 
 // ClearIssues writes status "ok" to issues.json, clearing all recorded issues.
+// Test health evidence (health.jsonl, progress.jsonl) is left intact: convergence measure reads it.
 // projectRoot is normalized to an absolute path so the file is always written under the intended directory.
 // Returns the absolute path that was written so callers can verify (e.g. CLI prints it).
 func ClearIssues(projectRoot string) (writtenPath string, err error) {
@@ -225,18 +207,5 @@ func ClearIssues(projectRoot string) (writtenPath string, err error) {
 	if saveErr != nil {
 		return "", errfmt.Newf("failed to write issues file").Wrap(saveErr)
 	}
-
-	// Also clear/rotate test bundle health and progress log files when manually clearing issues
-	healthPath := TestBundlesHealthFilePath(projectRoot)
-	if errHealth := fileutil.Remove(healthPath); errHealth != nil && !fileutil.IsNotExist(errHealth) {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		SLog(logger).Debug("Failed to remove health.jsonl file").WithError(errHealth).Log()
-	}
-	progressPath := TestBundlesProgressFilePath(projectRoot)
-	if errProgress := fileutil.Remove(progressPath); errProgress != nil && !fileutil.IsNotExist(errProgress) {
-		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		SLog(logger).Debug("Failed to remove progress.jsonl file").WithError(errProgress).Log()
-	}
-
 	return targetPath, nil
 }
