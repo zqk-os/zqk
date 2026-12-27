@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -123,6 +124,8 @@ func newSystemWave2TempRoot(t *testing.T) string {
 	root := t.TempDir()
 	t.Setenv("ZQK_PROJECT_ROOT", root)
 	t.Setenv("ZQK_TEST_ROOT", root)
+	// Deferred object-id-cache persists for root must drain before t.TempDir RemoveAll.
+	t.Cleanup(func() { objectidcache.TeardownObjectIDCacheTestRoot(root) })
 	return root
 }
 

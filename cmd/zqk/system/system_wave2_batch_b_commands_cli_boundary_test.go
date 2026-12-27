@@ -117,6 +117,19 @@ func TestWave2SystemBatchB_CacheAuditPipelineAndOutput(t *testing.T) {
 		t.Fatal("expected nil cmd error")
 	}
 	cache := GetGlobalObjectIDCache()
+	t.Cleanup(func() { cache.Clear() })
+	// Earlier tests in the package can leave the global cache loaded from (bound to) their own root.
+	otherRoot := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(otherRoot, paths.ProcessDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir other process dir: %v", err)
+	}
+	cache.Clear()
+	if err := cache.SaveCache(otherRoot); err != nil {
+		t.Fatalf("SaveCache other root: %v", err)
+	}
+	if loaded, err := cache.LoadCache(otherRoot); err != nil || !loaded {
+		t.Fatalf("LoadCache other root: loaded=%v err=%v", loaded, err)
+	}
 	cache.Clear()
 	if err := fileutil.MkdirAll(filepath.Join(root, paths.ProcessDir), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir process dir: %v", err)
@@ -126,7 +139,6 @@ func TestWave2SystemBatchB_CacheAuditPipelineAndOutput(t *testing.T) {
 	if err := cache.SaveCache(root); err != nil {
 		t.Fatalf("SaveCache: %v", err)
 	}
-	t.Cleanup(func() { cache.Clear() })
 
 	cmdTable := NewCacheAuditCmd()
 	outTable := bindWave2SystemCmd(cmdTable, root, "table")
