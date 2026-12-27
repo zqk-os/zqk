@@ -14,6 +14,11 @@ reference it).
 Use --unlink-references to remove this ID from dependents' reference fields
 (CASCADE_NULLIFY-style), then delete.
 
+For a single ID, --unlink-references finds referrers by reading object data, not
+only the reverse-reference index, and rewrites each one before deleting; if a
+referrer cannot be read or rewritten, nothing is deleted and the command exits
+non-zero naming it.
+
 Use --cascade to delete the object and all its dependents recursively.
 
 Do not combine --unlink-references with --cascade.
