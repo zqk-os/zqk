@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tde"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -58,9 +59,9 @@ func TestCycle133_HelperFunctions(t *testing.T) {
 	assert.Equal(t, "2026-10-23 15:04:05", formatTimeVal("2026-10-23 15:04:05.123456"))
 	assert.Equal(t, "short", formatTimeVal("short"))
 
-	assert.Equal(t, "0.50ms", formatDurationMs(0.5))
-	assert.Equal(t, "42.5ms", formatDurationMs(42.5))
-	assert.Equal(t, "2.50s", formatDurationMs(2500.0))
+	assert.Equal(t, "0.50ms", strutil.FormatDurationMs(0.5))
+	assert.Equal(t, "42.5ms", strutil.FormatDurationMs(42.5))
+	assert.Equal(t, "2.50s", strutil.FormatDurationMs(2500.0))
 
 	assert.Equal(t, "[        ]", generateSparkline(0))
 	assert.NotEmpty(t, generateSparkline(5))

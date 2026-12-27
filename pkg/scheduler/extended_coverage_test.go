@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/clusterstatus"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/telemetry"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
@@ -1714,16 +1715,16 @@ func TestExtended_NotificationsDisplay(t *testing.T) {
 	nd.Display(notif3)
 	nd.Display(notif4)
 
-	if s := formatDuration(500 * time.Millisecond); s != "500ms" {
+	if s := strutil.FormatDurationRoundedSeconds(500 * time.Millisecond); s != "500ms" {
 		t.Fatalf("expected 500ms, got %s", s)
 	}
-	if s := formatDuration(45 * time.Second); s != "45s" {
+	if s := strutil.FormatDurationRoundedSeconds(45 * time.Second); s != "45s" {
 		t.Fatalf("expected 45s, got %s", s)
 	}
-	if s := formatDuration(125 * time.Second); !strings.Contains(s, "m") {
+	if s := strutil.FormatDurationRoundedSeconds(125 * time.Second); !strings.Contains(s, "m") {
 		t.Fatalf("expected minutes, got %s", s)
 	}
-	if s := formatDuration(3700 * time.Second); !strings.Contains(s, "h") {
+	if s := strutil.FormatDurationRoundedSeconds(3700 * time.Second); !strings.Contains(s, "h") {
 		t.Fatalf("expected hours, got %s", s)
 	}
 }

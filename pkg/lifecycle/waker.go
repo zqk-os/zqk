@@ -209,6 +209,36 @@ func (r *JobWakerRegistry) AwaitJobWithWAL(
 	jobID string,
 	pollInterval time.Duration,
 ) (*LifecycleEvent, error) {
+	return r.AwaitJobWithWALOrProbe(ctx, projectRoot, jobID, pollInterval, 0, nil)
+}
+
+// JobCompletionProbe reports a terminal run observed outside the WAL (e.g. scheduler history).
+// It returns (event, true) once the awaited run has finished.
+type JobCompletionProbe func() (*LifecycleEvent, bool)
+
+// AwaitJobWithWALOrProbe awaits the job's scheduler_callback WAL event, and also resolves when
+// probe reports completion. Jobs without callbacks never append that WAL event, so callers that
+// need to observe them pass a probe; probe runs immediately and then every probeInterval.
+func (r *JobWakerRegistry) AwaitJobWithWALOrProbe(
+	ctx context.Context,
+	projectRoot string,
+	jobID string,
+	pollInterval time.Duration,
+	probeInterval time.Duration,
+	probe JobCompletionProbe,
+) (*LifecycleEvent, error) {
+	if probe != nil {
+		if ev, done := probe(); done {
+			return ev, nil
+		}
+	}
+	var probeTick <-chan time.Time
+	if probe != nil && probeInterval > 0 {
+		ticker := time.NewTicker(probeInterval)
+		defer ticker.Stop()
+		probeTick = ticker.C
+	}
+
 	pollCtx, cancelPoll := context.WithCancel(ctx)
 
 	ch, unregister := r.Register(jobID)
@@ -228,15 +258,33 @@ func (r *JobWakerRegistry) AwaitJobWithWAL(
 		<-pollDone
 	}()
 
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case ev, ok := <-ch:
-		if !ok || ev == nil {
-			return nil, errfmt.Errorf("waker channel closed without event")
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case ev, ok := <-ch:
+			if !ok || ev == nil {
+				return nil, errfmt.Errorf("waker channel closed without event")
+			}
+			return ev, nil
+		case <-probeTick:
+			if ev, done := probe(); done {
+				return ev, nil
+			}
 		}
-		return ev, nil
 	}
+}
+
+// AwaitJobWithWALOrProbe awaits a job using the global waker registry, WAL replay, and probe.
+func AwaitJobWithWALOrProbe(
+	ctx context.Context,
+	projectRoot string,
+	jobID string,
+	pollInterval time.Duration,
+	probeInterval time.Duration,
+	probe JobCompletionProbe,
+) (*LifecycleEvent, error) {
+	return GetGlobalJobWakerRegistry().AwaitJobWithWALOrProbe(ctx, projectRoot, jobID, pollInterval, probeInterval, probe)
 }
 
 // AwaitJobWithWAL awaits a job using the global waker registry and WAL replay.

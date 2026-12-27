@@ -11,6 +11,7 @@ import (
 	"github.com/fatih/color"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"golang.org/x/term"
 )
 
@@ -74,10 +75,6 @@ func logSpinnerFallback(msg string) {
 	if msg != "" {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Info(msg).Log()
 	}
-}
-
-func formatElapsed(d time.Duration) string {
-	return d.Round(time.Millisecond).String()
 }
 
 // StartSpinner starts a terminal spinner with the given message.
@@ -209,7 +206,7 @@ func (st *StepTracker) Elapsed() time.Duration {
 func (st *StepTracker) finish(success bool, summary string, err error) {
 	st.runIfActive(func() {
 		st.active = false
-		elapsedStr := formatElapsed(time.Since(st.startTime))
+		elapsedStr := strutil.FormatDurationRoundedMs(time.Since(st.startTime))
 		var msg string
 		if err != nil {
 			msg = fmt.Sprintf("%s: %v [%s]", summary, err, elapsedStr)
