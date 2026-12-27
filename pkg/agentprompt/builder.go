@@ -123,6 +123,8 @@ type TaskPromptOptions struct {
 	IncludeObserver      bool
 	TaskSteps            string // Pre-formatted task steps section (or synthesized mutation steps)
 	UpstreamDeliverables string // Markdown section of verified upstream deliverables from dependency shockwaves
+	// ProjectIntent is a pre-formatted "## Project Intent" section (see LoadProjectIntentSection); empty omits it.
+	ProjectIntent string
 	// Host selects host-aware prompt framing (claude_code, antigravity, generic; empty = auto-detect).
 	Host string
 	// WorkClass scopes policies, observer context, and completion framing (coding, docs_eval, read_only).
@@ -453,6 +455,9 @@ func assemblePromptCandidates(
 	}
 
 	addCandidate("core_header", "kernel:orchestration_header", PrecedenceAdvisory, 1.0, true, "core session, persona, and routing metadata", coreHeaderPayload)
+	if opts.ProjectIntent != "" {
+		addCandidate("project_intent", "kernel:vision_mission", PrecedenceAdvisory, 0.99, false, "active vision and mission", opts.ProjectIntent+"\n")
+	}
 
 	precedenceSection := BuildPrecedenceSection(opts.Constraints) + "\n"
 	precLevel := PrecedenceAdvisory

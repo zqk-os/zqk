@@ -31,6 +31,7 @@ type rejectionCase struct {
 	name       string
 	fixture    mergedPRFixture
 	wantReason gitevidence.RejectReason
+	wantText   string
 }
 
 type evidenceOption func(*gitevidence.Evidence)
@@ -232,7 +233,8 @@ func squashAcceptanceCases() []acceptanceCase {
 }
 
 func TestValidateEvidence_MergedPullRequestAcceptance(t *testing.T) {
-	for _, tc := range append(mergeAcceptanceCases(), squashAcceptanceCases()...) {
+	cases := append(mergeAcceptanceCases(), squashAcceptanceCases()...)
+	for _, tc := range append(cases, coveredPreSquashCases()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			ev, matches, err := validateFixture(t, tc.fixture)
 			if err != nil {
@@ -364,7 +366,8 @@ func squashRejectionCases() []rejectionCase {
 }
 
 func TestValidateEvidence_MergedPullRequestRejections(t *testing.T) {
-	for _, tc := range append(mergeRejectionCases(), squashRejectionCases()...) {
+	cases := append(mergeRejectionCases(), squashRejectionCases()...)
+	for _, tc := range append(cases, duplicateImplementationCases()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, matches, err := validateFixture(t, tc.fixture)
 			if err == nil {
@@ -379,6 +382,9 @@ func TestValidateEvidence_MergedPullRequestRejections(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), mergedBLI) && tc.wantReason != gitevidence.RejectUnresolvable {
 				t.Fatalf("rejection should name %s: %v", mergedBLI, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("rejection should contain %q: %v", tc.wantText, err)
 			}
 		})
 	}

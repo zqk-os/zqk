@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
@@ -21,47 +22,52 @@ func TestPreSubagentHook_Issue2718_PrecedenceConstraintsAndExplain(t *testing.T)
 	})
 	sec := pkgctx.NewSystemSecurityContext()
 	ctx := context.Background()
+	require.NoError(t, proj.FileStorage.Create(ctx, sec, map[string]any{
+		objects.FieldKeyID:            "BLI-2718-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Regroom the draft plan",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
 
-	t.Run("parent brief forbidding kernel writes suppresses TPM mint mandate", func(t *testing.T) {
-		payload := `{
-			"tool_name": "Agent",
-			"tool_input": {
-				"subagent_type": "zqk-tpm",
-				"prompt": "Review the draft plan and propose a regroom. You must not create, update or promote kernel objects; the parent session is the only kernel writer. Return a proposal."
+	taskCases := []struct {
+		name      string
+		toolInput string
+		want      []string
+	}{
+		{
+			name:      "parent brief forbidding kernel writes suppresses TPM mint mandate",
+			toolInput: `{"subagent_type": "zqk-tpm", "prompt": "Review BLI-2718-001 and propose a regroom. You must not create, update or promote kernel objects; the parent session is the only kernel writer. Return a proposal."}`,
+			want:      []string{"no_kernel_writes"},
+		},
+		{
+			name:      "structured seat_constraints suppresses TPM mint mandate independent of wording",
+			toolInput: `{"subagent_type": "zqk-tpm", "seat_constraints": ["no_kernel_writes", "no_external_writes"], "prompt": "Review BLI-2718-001 and return recommendations."}`,
+			want:      []string{"no_kernel_writes", "no_external_writes"},
+		},
+	}
+	for _, tc := range taskCases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := `{"tool_name": "Agent", "tool_input": ` + tc.toolInput + `}`
+			var out bytes.Buffer
+			require.NoError(t, runPreSubagentHookWithDeps(ctx, sec, proj.FileStorage, proj.Root, "claude_code", strings.NewReader(payload), &out))
+
+			taskCtx := claudeCodeTaskContext(t, out.Bytes())
+			assert.Contains(t, taskCtx, "## Context Precedence")
+			for _, constraint := range tc.want {
+				assert.Contains(t, taskCtx, constraint)
 			}
-		}`
-		var out bytes.Buffer
-		err := runPreSubagentHookWithDeps(ctx, sec, proj.FileStorage, proj.Root, "claude_code", strings.NewReader(payload), &out)
-		require.NoError(t, err)
+			assert.NotContains(t, taskCtx, "You ARE authorized and expected to mint")
+		})
+	}
 
-		var resp claudeCodePreToolUseOutput
-		require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
-		addCtx := resp.HookSpecificOutput.AdditionalContext
-		assert.Contains(t, addCtx, "## Context Precedence")
-		assert.Contains(t, addCtx, "no_kernel_writes")
-		assert.NotContains(t, addCtx, "You ARE authorized and expected to mint")
-	})
+	t.Run("ad-hoc TPM brief keeps tool_input and standing context carries no mint mandate", func(t *testing.T) {
+		prompt := "Review the draft plan and propose a regroom. You must not create, update or promote kernel objects; the parent session is the only kernel writer."
+		assert.Empty(t, runClaudeCodeAgentLaunch(t, sec, proj.FileStorage, proj.Root, "zqk-tpm", prompt))
 
-	t.Run("structured seat_constraints suppresses TPM mint mandate independent of wording", func(t *testing.T) {
-		payload := `{
-			"tool_name": "Agent",
-			"tool_input": {
-				"subagent_type": "zqk-tpm",
-				"seat_constraints": ["no_kernel_writes", "no_external_writes"],
-				"prompt": "Review the roadmap and return recommendations."
-			}
-		}`
-		var out bytes.Buffer
-		err := runPreSubagentHookWithDeps(ctx, sec, proj.FileStorage, proj.Root, "claude_code", strings.NewReader(payload), &out)
-		require.NoError(t, err)
-
-		var resp claudeCodePreToolUseOutput
-		require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
-		addCtx := resp.HookSpecificOutput.AdditionalContext
-		assert.Contains(t, addCtx, "## Context Precedence")
-		assert.Contains(t, addCtx, "no_kernel_writes")
-		assert.Contains(t, addCtx, "no_external_writes")
-		assert.NotContains(t, addCtx, "You ARE authorized and expected to mint")
+		standing := claudeCodeStandingContext(t, sec, proj.FileStorage, proj.Root, "zqk-tpm")
+		assert.Contains(t, standing, "## Context Precedence")
+		assert.NotContains(t, standing, "You ARE authorized and expected to mint")
 	})
 
 	t.Run("explain mode prints contributing blocks, precedence, and context size", func(t *testing.T) {
