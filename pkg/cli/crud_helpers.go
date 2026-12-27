@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -125,7 +126,7 @@ func logCRUDSuccess(id string, logger CRUDLogger, logMsg string, extraFields ...
 
 func logAndFormatSuccess(id string, logger CRUDLogger, logMsg, cliMsg string, extraFields ...logging.Field) string {
 	logCRUDSuccess(id, logger, logMsg, extraFields...)
-	successIcon := color.New(color.FgGreen).Sprint("✓")
+	successIcon := color.New(color.FgGreen).Sprint(strutil.GlyphSuccess)
 	return fmt.Sprintf("%s %s\n", successIcon, cliMsg)
 }
 

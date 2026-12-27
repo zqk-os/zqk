@@ -181,12 +181,12 @@ func processStreamLine(out io.Writer, line string, elapsedSec int, summary *Stre
 		return
 	}
 	if m := rePass.FindStringSubmatch(line); len(m) > 2 {
-		fmt.Fprintf(out, "[%03ds] ✅ PASS: %s (%ss)\n", elapsedSec, m[1], m[2])
+		fmt.Fprintf(out, "[%03ds] "+strutil.GlyphSuccessEmoji+" PASS: %s (%ss)\n", elapsedSec, m[1], m[2])
 		summary.Passed++
 		return
 	}
 	if m := reFail.FindStringSubmatch(line); len(m) > 1 {
-		fmt.Fprintf(out, "[%03ds] ❌ FAIL: %s\n", elapsedSec, m[1])
+		fmt.Fprintf(out, "[%03ds] "+strutil.GlyphFailureEmoji+" FAIL: %s\n", elapsedSec, m[1])
 		summary.Failed++
 		return
 	}

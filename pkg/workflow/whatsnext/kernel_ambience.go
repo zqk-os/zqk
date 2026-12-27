@@ -1058,7 +1058,7 @@ func appendKernelHealthFocusParts(parts []string, amb KernelAmbience, correspond
 	}
 	if amb.BranchBehind > 0 {
 		parts = append(parts, fmt.Sprintf(
-			"❌ STALE BRANCH BASE (POL-WORKFLOW-003): behind origin/main by %d commit(s) — run git fetch origin && git rebase origin/main before executing or pushing",
+			strutil.GlyphFailureEmoji+" STALE BRANCH BASE (POL-WORKFLOW-003): behind origin/main by %d commit(s) — run git fetch origin && git rebase origin/main before executing or pushing",
 			amb.BranchBehind,
 		))
 	}

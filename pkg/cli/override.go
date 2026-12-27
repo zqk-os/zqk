@@ -17,6 +17,7 @@ import (
 	goroutinelabels "github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/process"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"golang.org/x/term"
 )
@@ -66,7 +67,7 @@ func overrideErrOut(cmd *cobra.Command) io.Writer {
 
 // confirmOverridePhrase requires the human at the TTY to type OverrideConfirmationPhrase.
 func confirmOverridePhrase(errOut io.Writer) error {
-	fmt.Fprintln(errOut, color.YellowString("⚠️  WARNING: Bypassing lifecycle validation will introduce technical debt and requires manual remediation."))
+	fmt.Fprintln(errOut, color.YellowString(strutil.GlyphWarning+"  WARNING: Bypassing lifecycle validation will introduce technical debt and requires manual remediation."))
 	fmt.Fprintln(errOut, color.YellowString("To proceed, you must type the following confirmation phrase exactly:"))
 	fmt.Fprintf(errOut, "  %q\n\n", OverrideConfirmationPhrase)
 	fmt.Fprintf(errOut, "Type the phrase: ")
@@ -84,7 +85,7 @@ func confirmOverridePhrase(errOut io.Writer) error {
 	if strings.TrimSpace(input) != OverrideConfirmationPhrase {
 		return fmt.Errorf("override aborted: confirmation phrase did not match exactly")
 	}
-	fmt.Fprintln(errOut, color.GreenString("✓ Confirmation accepted."))
+	fmt.Fprintln(errOut, color.GreenString(strutil.GlyphSuccess+" Confirmation accepted."))
 	return nil
 }
 
@@ -97,10 +98,10 @@ func recordConfirmedOverrideDebt(ctx context.Context, secCtx *pkgctx.SecurityCon
 	title := fmt.Sprintf("Snap-remedy on %s (Reason: %s)", targetID, reasonCode)
 	debtID, err := recordOverrideDebt(ctx, secCtx, store, overrideDebtObject(title, description, targetID, targetKind))
 	if err != nil {
-		fmt.Fprintln(errOut, color.RedString(fmt.Sprintf("⚠️ WARNING: Failed to record technical debt in storage: %v", err)))
+		fmt.Fprintln(errOut, color.RedString(fmt.Sprintf(strutil.GlyphWarning+" WARNING: Failed to record technical debt in storage: %v", err)))
 		return nil
 	}
-	fmt.Fprintln(errOut, color.YellowString(fmt.Sprintf("⚠️ WARNING: Manual status override detected. Process debt recorded: %s", debtID)))
+	fmt.Fprintln(errOut, color.YellowString(fmt.Sprintf(strutil.GlyphWarning+" WARNING: Manual status override detected. Process debt recorded: %s", debtID)))
 	return nil
 }
 
