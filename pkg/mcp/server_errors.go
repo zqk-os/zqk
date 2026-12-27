@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -115,7 +116,7 @@ func (s *Server) persistCriticalErrorTracker(err error) {
 
 func formatCriticalErrorNotification(err error, category, message string, instructions []string) string {
 	var fullMessage strings.Builder
-	fmt.Fprintf(&fullMessage, "⚠️ %s Error: %s\n\n", strings.ToUpper(category), message)
+	fmt.Fprintf(&fullMessage, strutil.GlyphWarning+" %s Error: %s\n\n", strings.ToUpper(category), message)
 	fmt.Fprintf(&fullMessage, "Error details: %s\n\n", err.Error())
 
 	if len(instructions) > 0 {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // handleToolsCall handles the tools/call method
@@ -112,7 +113,7 @@ func (s *Server) logToolsCallOutcome(toolName string, duration time.Duration, cl
 		return
 	}
 	if s.getTraceWriter() != nil {
-		s.traceLogf("[MCP_ERROR] ✗ Tool call failed: tool=%s, duration=%v, error=%v%s", toolName, duration, err, clientTag)
+		s.traceLogf("[MCP_ERROR] "+strutil.GlyphFailure+" Tool call failed: tool=%s, duration=%v, error=%v%s", toolName, duration, err, clientTag)
 	}
 }
 
