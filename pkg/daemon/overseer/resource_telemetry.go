@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -230,8 +231,8 @@ func CollectResourceSnapshot(ctx context.Context, statuses []DaemonStatus, inspe
 		if sample.RSSBytes > ResourceWarningRSSBytesThreshold {
 			daemonWarnings = append(daemonWarnings, fmt.Sprintf(
 				"high RSS memory (%s > %s)",
-				formatResourceBytes(sample.RSSBytes),
-				formatResourceBytes(ResourceWarningRSSBytesThreshold),
+				strutil.FormatBytesIECUpToGiB(sample.RSSBytes),
+				strutil.FormatBytesIECUpToGiB(ResourceWarningRSSBytesThreshold),
 			))
 		}
 		if len(daemonWarnings) > 0 {
@@ -291,7 +292,7 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 			d.Name,
 			pidStr,
 			d.State,
-			formatResourceBytes(d.RSSBytes),
+			strutil.FormatBytesIECUpToGiB(d.RSSBytes),
 			d.CPUPercent,
 			d.OpenFDs,
 			d.ChildProcessCount,
@@ -307,7 +308,7 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 	if _, err := fmt.Fprintf(
 		&buf,
 		"\nSummary: total_rss=%s  total_children=%d  test_procs=%d  collected_at=%s\n",
-		formatResourceBytes(snap.TotalRSSBytes),
+		strutil.FormatBytesIECUpToGiB(snap.TotalRSSBytes),
 		snap.TotalChildProcs,
 		snap.TestProcessCount,
 		snap.CollectedAt.UTC().Format(time.RFC3339),
@@ -327,19 +328,6 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 	}
 
 	return buf.String()
-}
-
-func formatResourceBytes(b uint64) string {
-	switch {
-	case b >= bytesPerGiB:
-		return fmt.Sprintf("%.2f GiB", float64(b)/float64(bytesPerGiB))
-	case b >= bytesPerMiB:
-		return fmt.Sprintf("%.1f MiB", float64(b)/float64(bytesPerMiB))
-	case b >= bytesPerKiB:
-		return fmt.Sprintf("%.1f KiB", float64(b)/float64(bytesPerKiB))
-	default:
-		return fmt.Sprintf("%d B", b)
-	}
 }
 
 func parsePSRSSAndCPU(raw string) (uint64, float64, bool) {

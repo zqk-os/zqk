@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -171,7 +172,7 @@ func inspectLocalCheckpoint(rawPath string, st os.FileInfo, opts InspectOptions)
 	if info.TotalBytes == 0 {
 		info.TotalBytes = info.WeightBytes
 	}
-	info.HumanSize = formatBytes(info.TotalBytes)
+	info.HumanSize = strutil.FormatBytesIEC(info.TotalBytes)
 	info.Memory = estimateMemory(info, cfgMeta)
 
 	// Detect mounted buckets / network filesystems.
@@ -362,7 +363,7 @@ func inspectHubCheckpoint(ctx context.Context, rawTarget, repoID string, opts In
 	if info.TotalBytes == 0 {
 		info.TotalBytes = info.WeightBytes
 	}
-	info.HumanSize = formatBytes(info.TotalBytes)
+	info.HumanSize = strutil.FormatBytesIEC(info.TotalBytes)
 
 	// Check if repo is already cached locally in HF hub cache.
 	if cached := findLocalHFCacheSnapshot(repoID); cached != "" {
@@ -539,24 +540,24 @@ func estimateMemory(info *CheckpointInfo, cfg hfModelConfig) MemoryEstimate {
 	}
 
 	formula := fmt.Sprintf("weights (%s, %s @ %.2f B/param) + KV/activation overhead (%s) + runtime overhead (%s)",
-		formatBytes(weightBytes),
+		strutil.FormatBytesIEC(weightBytes),
 		label,
 		bpp,
-		formatBytes(kvOverhead),
-		formatBytes(runtimeOverhead),
+		strutil.FormatBytesIEC(kvOverhead),
+		strutil.FormatBytesIEC(runtimeOverhead),
 	)
 
 	return MemoryEstimate{
 		WeightBytes:             weightBytes,
-		WeightHuman:             formatBytes(weightBytes),
+		WeightHuman:             strutil.FormatBytesIEC(weightBytes),
 		DType:                   info.DType,
 		Quantization:            info.Quantization,
 		BytesPerParam:           bpp,
 		KVCacheAndOverheadBytes: totalOverhead,
 		EstimatedVRAMBytes:      vramBytes,
-		EstimatedVRAMHuman:      formatBytes(vramBytes),
+		EstimatedVRAMHuman:      strutil.FormatBytesIEC(vramBytes),
 		EstimatedRAMBytes:       ramBytes,
-		EstimatedRAMHuman:       formatBytes(ramBytes),
+		EstimatedRAMHuman:       strutil.FormatBytesIEC(ramBytes),
 		Formula:                 formula,
 	}
 }
@@ -999,30 +1000,6 @@ func readLimitedFile(path string, maxBytes int64) ([]byte, error) {
 	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]byte, error) { //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
 		return io.ReadAll(io.LimitReader(f, maxBytes))
 	})
-}
-
-func formatBytes(b int64) string {
-	if b < 0 {
-		b = 0
-	}
-	const (
-		kib = 1024
-		mib = 1024 * kib
-		gib = 1024 * mib
-		tib = 1024 * gib
-	)
-	switch {
-	case b >= tib:
-		return fmt.Sprintf("%.2f TiB", float64(b)/float64(tib))
-	case b >= gib:
-		return fmt.Sprintf("%.2f GiB", float64(b)/float64(gib))
-	case b >= mib:
-		return fmt.Sprintf("%.1f MiB", float64(b)/float64(mib))
-	case b >= kib:
-		return fmt.Sprintf("%.1f KiB", float64(b)/float64(kib))
-	default:
-		return fmt.Sprintf("%d B", b)
-	}
 }
 
 func formatCommandLine(parts []string) string {

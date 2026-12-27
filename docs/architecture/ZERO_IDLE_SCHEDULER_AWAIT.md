@@ -22,7 +22,7 @@ This CLI command directly hooks into the Knowledge Kernel's reactive lifecycle w
 ┌────────────────────────────────┐
 │       Wait Command Runner      │  (cmd/zqk/scheduler/scheduler_wait.go)
 └───────────────┬────────────────┘
-                │ lifecycle.AwaitJobWithWAL
+                │ lifecycle.AwaitJobWithWALOrProbe
                 ▼
 ┌────────────────────────────────┐
 │      JobWakerRegistry          │  (pkg/lifecycle/waker.go)
@@ -50,9 +50,10 @@ This CLI command directly hooks into the Knowledge Kernel's reactive lifecycle w
 
 ## 3. Core Capabilities & Invariants
 
-### 3.1 Dual-Path Delivery (Memory + WAL Replay)
+### 3.1 Multi-Path Delivery (Memory + WAL Replay + History)
 1. **In-Memory Fast Path**: If the job completion callback occurs within the same runtime supervisor process, `JobWakerRegistry.Dispatch` routes the `LifecycleEvent` directly to the awaiting channel in <1ms without hitting disk.
 2. **Durable WAL Replay Path**: If the callback was processed in an external CLI process (`zqk callback notify`), the event is committed to `.zqk/wal/lifecycle_events.wal`. The background WAL listener detects the new record and dispatches it to the waker registry.
+3. **Scheduler History Path**: `scheduler_callback` WAL events are only written for jobs with callbacks. The wait command therefore also passes a `JobCompletionProbe` that reads the job's entry in the scheduler activity cache (the store behind `zqk scheduler history`) immediately and then every `max(--poll-interval, 250ms)`. The probe accepts the latest finished run that is not superseded by a run in flight and that finished after the job's last dequeued trigger (or after the wait began, when a trigger for the job was still queued). Results from this path carry `source: scheduler_history` and the run's `definition_revision` in their scope.
 
 ### 3.2 Concurrency & Bounded Contexts
 - **Zero Raw Goroutines**: All asynchronous polling and dispatching execute via `goroutinelabels.NewGoroutine`.
@@ -69,3 +70,6 @@ This CLI command directly hooks into the Knowledge Kernel's reactive lifecycle w
   - `TestSchedulerWait_Timeout`: Confirms bounded cancellation upon context expiration.
   - `TestSchedulerWait_ContextCanceled`: Confirms graceful cleanup on SIGINT / context cancel.
   - `TestSchedulerWait_FailedJobStatus`: Confirms non-zero exit code when job status is `failed`.
+- `cmd/zqk/scheduler/scheduler_wait_history_test.go`:
+  - `TestSchedulerWait_AlreadyCompletedRunReturnsFromHistory`: Confirms `wait` returns for an already-finished job with no WAL callback event.
+  - `TestHistoryCompletionEvent` / `TestWaitHistoryProbe_PendingTriggerIgnoresEarlierRun`: Confirm in-flight and pre-trigger runs do not satisfy the wait.

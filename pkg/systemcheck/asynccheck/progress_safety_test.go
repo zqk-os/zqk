@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestProgressSafety_NaNInfAndOverflowGuards(t *testing.T) {
@@ -31,9 +33,9 @@ func TestProgressSafety_NaNInfAndOverflowGuards(t *testing.T) {
 		t.Fatalf("tiny rate overflow = %v, want MaxInt64", d)
 	}
 
-	// FormatDuration clamps negative durations to 0s.
-	if got := FormatDuration(-10 * time.Second); got != "0s" {
-		t.Fatalf("FormatDuration(-10s) = %q, want 0s", got)
+	// strutil.FormatDurationClock clamps negative durations to 0s.
+	if got := strutil.FormatDurationClock(-10 * time.Second); got != "0s" {
+		t.Fatalf("strutil.FormatDurationClock(-10s) = %q, want 0s", got)
 	}
 
 	// calculatePercent clamps negative progress to 0.0.

@@ -812,15 +812,27 @@ func levenshtein(a, b string) int {
 	return strutil.LevenshteinDistance(a, b)
 }
 
+const acronymTableRuleWidth = 100
+
+var (
+	acronymTableHeaders = []string{"CODE", "FULL NAME", "CATEGORY", "DEFINITION"}
+	acronymTableWidths  = []int{8, 32, 16}
+)
+
 // FormatTable formats a slice of acronyms into a clean ASCII table.
 func FormatTable(items []Acronym) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", "CODE", "FULL NAME", "CATEGORY", "DEFINITION")
-	b.WriteString(strings.Repeat("-", 100) + "\n")
-	for _, item := range items {
-		fmt.Fprintf(&b, "%-8s %-32s %-16s %s\n", item.Code, item.FullName, item.Category, item.Definition)
+	rows := make([][]string, len(items))
+	for i, item := range items {
+		rows[i] = []string{item.Code, item.FullName, item.Category, item.Definition}
 	}
-	return b.String()
+	return strutil.Table{
+		Headers:         acronymTableHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: acronymTableRuleWidth,
+		Rows:            rows,
+		Separator:       strutil.NarrowColumnSeparator,
+		Widths:          acronymTableWidths,
+	}.String()
 }
 
 // FormatTableGroupedByScheme renders terms under vocabulary-scheme section headers

@@ -37,7 +37,7 @@ Copies drifted in small ways (byte vs rune slicing, `"…"` vs `"..."`, zero-lim
 Formatting that needs more than the standard library keeps its current owner and builds on `strutil`:
 
 - `pkg/tui/tds`: terminal display width, ANSI-aware padding and truncation.
-- `pkg/cli`: tables (`RenderTable`, `RenderTableWithTitle`) and the colour palette.
+- `pkg/cli`: boxed tables (`RenderTable`, `RenderTableWithTitle`), `--columns` width resolution and the colour palette.
 - `pkg/cliapp`: `-f` output formats (json, yaml, csv, table).
 
 ---
@@ -48,10 +48,31 @@ Formatting that needs more than the standard library keeps its current owner and
 2. `cmd/zqk` truncation helpers and a hash/ID prefix helper.
 3. Byte sizes, durations and plurals moved into `strutil` as named presets.
 4. Status glyph constants and one JSON/YAML writer for the duplicated `printJSON` / `printYAML`.
-5. Local table renderers onto `pkg/cli.RenderTable`.
+5. Local table and key-value renderers onto `strutil.Table` and `strutil.KeyValueBlock`; boxed tables stay on `pkg/cli.RenderTable`.
 6. A `zqk-vet` guard that flags new private `truncate*` / `format*` string helpers.
 
 Output must not change: existing unit tests and help/output goldens pass without regeneration. Byte cuts that can split a multi-byte rune (for example `pkg/vds`, `pkg/cliapp/errorsuggest`, `pkg/datacell`, `pkg/logging`) stay until a deliberate, documented fix, because moving them to the UTF-8-safe cut changes output for multi-byte text.
+
+---
+
+## Tables and key-value blocks
+
+Inventory of non-test code at `44d89ef88`:
+
+- 14 files use `text/tabwriter`, all with padchar `' '` and flags `0`, so `tabwidth` never changes output and `minwidth` (0 or 2) never exceeds a padded cell. Only padding varies: 2 (doctor, router, mesh, skill, refactor, overseer, search index stats, grep, agent usage) or 3 (bundle, system metrics-llm). Headers are upper-case literals; metrics-llm adds a dashed underline row; mesh reconcile uses tabwriter for a key-value block.
+- About 20 files lay out tables with `fmt` widths: fixed `%-Ns` columns joined by one or two spaces or ` │ `, an optional indent, an optional fixed-length `-` or `─` rule under the header, right-aligned numbers (search bench) and sometimes a padded last column (gate list). Long cells overflow; none truncate. Key-value blocks pad `Key:` to the longest key (router) or to a fixed width (llm huggingface, reports).
+- `pkg/cli.RenderTable` and `StreamTable` draw boxed tables with go-pretty; `GetColumnWidth` resolves `--columns field:width`, then spec `display_length`, then a default.
+- No golden pins these layouts; existing tests check substrings.
+
+Decision:
+
+- `strutil.Table{Headers, HeaderUnderline, HeaderRule, HeaderRuleWidth, Rows, Indent, Separator, Widths, Align, Truncation}` with `String()` and `Render(w)`, and `strutil.KeyValueBlock{Pairs, Indent, KeySuffix, Separator, KeyWidth}`.
+- Fit-content columns reproduce `text/tabwriter` byte for byte, including column blocks for rows of different lengths. Fixed `Widths` reproduce `%-Ns`, `AlignRight` reproduces `%Ns`. Widths count runes, like `fmt` and tabwriter.
+- Presets are separators: `DefaultColumnSeparator` (tabwriter padding 2), `WideColumnSeparator` (padding 3) and `NarrowColumnSeparator` (`%-Ns %s`).
+- `pkg/cli` keeps the boxed renderer, because go-pretty is not standard library, and stays the only `--columns` parser. A plain table honours `--columns` by passing `cli.GetColumnWidth` results in `Widths` with a `Truncation` equal to `cli.TruncateString`, so `--columns` behaviour does not change.
+- `pkg/strutil/table_test.go` checks every preset against a captured legacy output and against the legacy `tabwriter` or `fmt` code.
+
+The introducing change migrates `pkg/systemservice/doctor` and `pkg/acronyms`. Other callers migrate package by package after the batch that owns the package merges.
 
 ---
 

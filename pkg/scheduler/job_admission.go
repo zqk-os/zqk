@@ -162,24 +162,25 @@ func (s *Scheduler) readJobForAdmission(ctx context.Context, jobID string) *Sche
 // AdmitJobFromStorage hydrates a job by id via storage.Read and registers it in s.jobs.
 // List/CAS-index lag after cross-process `scheduler submit` leaves JobInCache false while
 // object get / Read already succeed (FailJobAdmission already used this path to disable).
-// Returns true when the job is in cache and eligible to trigger.
+// Returns true when the job is in cache and eligible to trigger; a cached job adopts the stored
+// definition when it changed since the last reload.
 // read-your-writes with pending visibility for scheduler_job (CAS_LIST_GET_CONSISTENCY.md).
 func (s *Scheduler) AdmitJobFromStorage(ctx context.Context, jobID string) bool {
 	if s == nil || jobID == emptyValue {
 		return false
 	}
-	if job, ok := s.lookupJobInCache(jobID); ok && job != nil {
-		return job.Enabled && job.Status != objects.ObjectStatusArchived && job.Status != StatusDisabled
-	}
 	job := s.readJobForAdmission(ctx, jobID)
-	if job == nil || !job.Enabled || job.Status == objects.ObjectStatusArchived || job.Status == StatusDisabled {
+	if cached, ok := s.lookupJobInCache(jobID); ok && cached != nil {
+		if job == nil {
+			return jobDispatchEligible(cached)
+		}
+		s.adoptLiveJobDefinition(job)
+		return jobDispatchEligible(job)
+	}
+	if !jobDispatchEligible(job) {
 		return false
 	}
-	if job.AllowParallelExecution {
-		job.ConcurrentAllowed = true
-	} else {
-		job.ConcurrentAllowed = s.isConcurrentAllowed(job.JobType, job.Category)
-	}
+	job.ConcurrentAllowed = s.concurrentAllowedFor(job)
 	if err := concurrency.RunInLockWithLogger(
 		&s.jobsMu, LockNameSchedulerAdmitJobFromStorage, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {

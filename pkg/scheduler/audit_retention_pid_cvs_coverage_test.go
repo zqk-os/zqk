@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestExtended_AuditAggregationSessionPhases(t *testing.T) {
@@ -369,16 +370,16 @@ func TestExtended_NotificationsAndDurationFormat(t *testing.T) {
 	nd.DisplayTerminalNotification(notif)
 	nd.DisplayDesktopNotification(notif)
 
-	if s := formatDuration(500 * time.Millisecond); s != "500ms" {
+	if s := strutil.FormatDurationRoundedSeconds(500 * time.Millisecond); s != "500ms" {
 		t.Fatalf("unexpected duration: %s", s)
 	}
-	if s := formatDuration(3500 * time.Millisecond); s != "4s" {
+	if s := strutil.FormatDurationRoundedSeconds(3500 * time.Millisecond); s != "4s" {
 		t.Fatalf("unexpected duration: %s", s)
 	}
-	if s := formatDuration(65 * time.Second); s != "1m5s" {
+	if s := strutil.FormatDurationRoundedSeconds(65 * time.Second); s != "1m5s" {
 		t.Fatalf("unexpected duration: %s", s)
 	}
-	if s := formatDuration(3665 * time.Second); s != "1h1m5s" {
+	if s := strutil.FormatDurationRoundedSeconds(3665 * time.Second); s != "1h1m5s" {
 		t.Fatalf("unexpected duration: %s", s)
 	}
 }

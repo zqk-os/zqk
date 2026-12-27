@@ -31,6 +31,27 @@ type ActivityCacheEntry struct {
 	LastFailureReasonClass string    `json:"last_failure_reason_class,omitempty"`
 	LastEventTime          time.Time `json:"last_event_time"`
 	LastEventType          string    `json:"last_event_type"`
+	// LastRequested is when the daemon last dequeued a trigger request for the job.
+	LastRequested time.Time `json:"last_requested,omitempty"`
+	// LastDefinitionRevision is the definition revision (ScheduledJob.DefinitionRevision) of the last started run.
+	LastDefinitionRevision string `json:"last_definition_revision,omitempty"`
+}
+
+// ActivityEventTriggerRequested marks a dequeued trigger request in the activity cache.
+const ActivityEventTriggerRequested = "scheduler_job_trigger_requested"
+
+// LastTerminal returns the time and status ("completed" or "failed") of the job's latest finished run.
+func (e *ActivityCacheEntry) LastTerminal() (time.Time, string) {
+	if e == nil {
+		return time.Time{}, emptyValue
+	}
+	if e.LastFailed.After(e.LastCompleted) {
+		return e.LastFailed, jobExecStateFailed
+	}
+	if e.LastCompleted.IsZero() {
+		return time.Time{}, emptyValue
+	}
+	return e.LastCompleted, jobExecStateCompleted
 }
 
 // ActivityCacheMetadata stores cache metadata
@@ -393,6 +414,8 @@ func (c *ActivityCache) UpdateEvent(jobID, eventType string, duration time.Durat
 				entry.LastFailureReasonClass = reasonClass
 				entry.LastEventTime = now
 				entry.LastEventType = eventType
+			case ActivityEventTriggerRequested:
+				entry.LastRequested = now
 			}
 			return nil
 		},
@@ -400,6 +423,90 @@ func (c *ActivityCache) UpdateEvent(jobID, eventType string, duration time.Durat
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		SLog(logger).Error("ActivityCache: UpdateEvent lock failed", err).Log()
 	}
+}
+
+// RecordDefinitionRevision stores the definition revision of the job's latest started run.
+func (c *ActivityCache) RecordDefinitionRevision(jobID, revision string) {
+	if jobID == emptyValue || revision == emptyValue {
+		return
+	}
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&c.mu, LockNameActivityCacheUpdateEvent, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if entry, ok := c.entries[jobID]; ok && entry != nil {
+				entry.LastDefinitionRevision = revision
+			}
+			return nil
+		},
+	))
+}
+
+type activityDefinitionRevisionRecorder interface {
+	RecordDefinitionRevision(jobID, revision string)
+}
+
+func recordActivityDefinitionRevision(ctx context.Context, cache ActivityCacheInterface, jobID, eventType string) {
+	if eventType != auditEventSchedulerStarted {
+		return
+	}
+	stamp, ok := jobDefinitionFromContext(ctx)
+	if !ok {
+		return
+	}
+	if recorder, isRecorder := cache.(activityDefinitionRevisionRecorder); isRecorder {
+		recorder.RecordDefinitionRevision(jobID, stamp.Revision)
+	}
+}
+
+// RecordTriggerRequestedActivity stamps LastRequested for dequeued job triggers so a
+// cross-process `scheduler wait` can tell an earlier finished run from the one it waits on.
+func RecordTriggerRequestedActivity(projectRoot string, requests []JobTriggerRequest) {
+	if projectRoot == emptyValue || len(requests) == 0 {
+		return
+	}
+	cache := GetGlobalActivityCache()
+	if cache.GetMetadata() == nil {
+		logging.LogSwallowedError(cache.LoadCache(projectRoot))
+	}
+	recorded := false
+	for _, r := range requests {
+		if r.IsLifecycleTrigger || r.JobID == emptyValue {
+			continue
+		}
+		if _, known := cache.GetEntry(r.JobID); !known {
+			// No earlier run to confuse with the requested one; avoid a zero-run history row.
+			continue
+		}
+		cache.UpdateEvent(r.JobID, ActivityEventTriggerRequested, 0, nil)
+		recorded = true
+	}
+	if recorded {
+		logging.LogSwallowedError(cache.SaveCache(projectRoot))
+	}
+}
+
+// ReadActivityCacheEntry reads one job's entry straight from the on-disk activity cache,
+// bypassing the in-process singleton so another process (the daemon) is observed.
+func ReadActivityCacheEntry(projectRoot, jobID string) (*ActivityCacheEntry, bool, error) {
+	if projectRoot == emptyValue || jobID == emptyValue {
+		return nil, false, nil
+	}
+	cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, activityCacheFile)
+	data, err := fileutil.ReadFile(cachePath)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, errfmt.Newf("failed to read activity cache").Wrap(err)
+	}
+	var cacheData struct {
+		Entries map[string]*ActivityCacheEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &cacheData); err != nil {
+		return nil, false, errfmt.Newf("failed to parse activity cache").Wrap(err)
+	}
+	entry, ok := cacheData.Entries[jobID]
+	return entry, ok && entry != nil, nil
 }
 
 // GetEntry retrieves a cache entry for a job

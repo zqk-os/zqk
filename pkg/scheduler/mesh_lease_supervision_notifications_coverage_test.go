@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestExtended_MeshLeaseSupervision_DeepCoverage(t *testing.T) {
@@ -105,15 +106,15 @@ func TestExtended_Notifications_DeepCoverage(t *testing.T) {
 	ndIface := NewNotificationDisplay(logger)
 	nd := ndIface.(*NotificationDisplay)
 
-	// 1. formatDuration helper
-	if formatDuration(10*time.Second) != "10s" {
-		t.Errorf("expected 10s, got %s", formatDuration(10*time.Second))
+	// 1. duration formatting helper
+	if strutil.FormatDurationRoundedSeconds(10*time.Second) != "10s" {
+		t.Errorf("expected 10s, got %s", strutil.FormatDurationRoundedSeconds(10*time.Second))
 	}
-	if formatDuration(90*time.Second) != "1m30s" {
-		t.Errorf("expected 1m30s, got %s", formatDuration(90*time.Second))
+	if strutil.FormatDurationRoundedSeconds(90*time.Second) != "1m30s" {
+		t.Errorf("expected 1m30s, got %s", strutil.FormatDurationRoundedSeconds(90*time.Second))
 	}
-	if formatDuration(3700*time.Second) != "1h1m40s" {
-		t.Errorf("expected 1h1m40s, got %s", formatDuration(3700*time.Second))
+	if strutil.FormatDurationRoundedSeconds(3700*time.Second) != "1h1m40s" {
+		t.Errorf("expected 1h1m40s, got %s", strutil.FormatDurationRoundedSeconds(3700*time.Second))
 	}
 
 	// 2. CreateJobNotification

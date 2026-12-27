@@ -392,7 +392,7 @@ func RenderReleaseNotesMarkdown(draft *ReleaseNotesDraft) string {
 	fmt.Fprintf(&b, "# Release Notes: ZQK Knowledge Kernel %s — Draft Release Notes\n\n", draft.Version)
 	fmt.Fprintf(&b, "**Release Version**: `%s`  \n", draft.Version)
 	fmt.Fprintf(&b, "**Target Date**: %s  \n", draft.TargetDate)
-	fmt.Fprintf(&b, "**Commit Range**: `%s` (%d %s)\n\n", draft.CommitRange, draft.CommitCount, pluralize("commit", draft.CommitCount))
+	fmt.Fprintf(&b, "**Commit Range**: `%s` (%d %s)\n\n", draft.CommitRange, draft.CommitCount, strutil.Pluralize("commit", draft.CommitCount))
 	b.WriteString("---\n\n")
 
 	b.WriteString("## Highlights & Strategic Capabilities\n\n")
@@ -402,9 +402,9 @@ func RenderReleaseNotesMarkdown(draft *ReleaseNotesDraft) string {
 		fmt.Fprintf(&b, "Draft release notes synthesized deterministically from `%s` (%d %s across %d %s).\n\n",
 			draft.CommitRange,
 			draft.CommitCount,
-			pluralize("commit", draft.CommitCount),
+			strutil.Pluralize("commit", draft.CommitCount),
 			nonEmptySectionCount(draft.Sections),
-			pluralize("category", nonEmptySectionCount(draft.Sections)),
+			strutil.Pluralize("category", nonEmptySectionCount(draft.Sections)),
 		)
 	}
 
@@ -520,16 +520,6 @@ func nonEmptySectionCount(sections []ReleaseNotesSection) int {
 		}
 	}
 	return n
-}
-
-func pluralize(word string, count int) string {
-	if count == 1 {
-		return word
-	}
-	if strings.HasSuffix(word, "y") {
-		return strings.TrimSuffix(word, "y") + "ies"
-	}
-	return word + "s"
 }
 
 func formatCommitRange(fromRef, toRef string) string {

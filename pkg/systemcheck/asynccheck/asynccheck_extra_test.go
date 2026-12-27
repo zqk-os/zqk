@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/systemcheck/asynccheck"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -259,9 +260,9 @@ func TestProgress_CoordinationAndFormatting(t *testing.T) {
 	require.NotContains(t, summaryNoPhase, "workers")
 
 	// Duration formatting
-	require.Equal(t, "01:02:03", asynccheck.FormatDuration(3723*time.Second))
-	require.Equal(t, "05:30", asynccheck.FormatDuration(330*time.Second))
-	require.Equal(t, "15s", asynccheck.FormatDuration(15*time.Second))
+	require.Equal(t, "01:02:03", strutil.FormatDurationClock(3723*time.Second))
+	require.Equal(t, "05:30", strutil.FormatDurationClock(330*time.Second))
+	require.Equal(t, "15s", strutil.FormatDurationClock(15*time.Second))
 }
 
 func TestRouterCoordination_Full(t *testing.T) {

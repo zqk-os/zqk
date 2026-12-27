@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -201,13 +202,13 @@ func TestCheckpointHelperBranches(t *testing.T) {
 		t.Fatal("short url")
 	}
 
-	if formatBytes(-1) != "0 B" {
+	if strutil.FormatBytesIEC(-1) != "0 B" {
 		t.Fatal("neg bytes")
 	}
-	if formatBytes(512) != "512 B" {
+	if strutil.FormatBytesIEC(512) != "512 B" {
 		t.Fatal("B")
 	}
-	if formatBytes(2048) == "" || formatBytes(3*1024*1024) == "" || formatBytes(2*1024*1024*1024) == "" || formatBytes(2*1024*1024*1024*1024) == "" {
+	if strutil.FormatBytesIEC(2048) == "" || strutil.FormatBytesIEC(3*1024*1024) == "" || strutil.FormatBytesIEC(2*1024*1024*1024) == "" || strutil.FormatBytesIEC(2*1024*1024*1024*1024) == "" {
 		t.Fatal("format ladder")
 	}
 	if formatCommandLine([]string{"bin", "arg with space", "plain"}) == "" {

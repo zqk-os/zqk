@@ -2,9 +2,11 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -339,6 +341,62 @@ func TestAwaitJobWithWAL_PackageLevel(t *testing.T) {
 	}
 	if ev.ID != jobID || ev.ToStatus != "completed" {
 		t.Errorf("unexpected event received: %+v", ev)
+	}
+}
+
+func TestJobWakerRegistry_AwaitJobWithWALOrProbe_ResolvesWithoutWALEvent(t *testing.T) {
+	tempDir := t.TempDir()
+	if _, err := NewLifecycleEventWAL(tempDir); err != nil {
+		t.Fatalf("failed to create WAL: %v", err)
+	}
+	registry := NewJobWakerRegistry()
+	defer registry.Close()
+
+	jobID := "JOB-PROBE-001"
+	var calls atomic.Int32
+	probe := func() (*LifecycleEvent, bool) {
+		if calls.Add(1) < 3 {
+			return nil, false
+		}
+		return &LifecycleEvent{EventType: EventTypeSchedulerCallback, ID: jobID, ToStatus: "completed"}, true
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ev, err := registry.AwaitJobWithWALOrProbe(ctx, tempDir, jobID, 10*time.Millisecond, 5*time.Millisecond, probe)
+	if err != nil {
+		t.Fatalf("expected probe to resolve the wait, got: %v", err)
+	}
+	if ev.ID != jobID || ev.ToStatus != "completed" {
+		t.Errorf("unexpected event received: %+v", ev)
+	}
+	if registry.HasSubscribers(jobID) {
+		t.Error("waker subscription must be released after the probe resolves")
+	}
+}
+
+func TestJobWakerRegistry_AwaitJobWithWALOrProbe_ImmediateProbeSkipsWAL(t *testing.T) {
+	registry := NewJobWakerRegistry()
+	defer registry.Close()
+
+	want := &LifecycleEvent{EventType: EventTypeSchedulerCallback, ID: "JOB-PROBE-002", ToStatus: "failed"}
+	ev, err := registry.AwaitJobWithWALOrProbe(context.Background(), t.TempDir(), want.ID, time.Hour, time.Hour,
+		func() (*LifecycleEvent, bool) { return want, true })
+	if err != nil || ev != want {
+		t.Fatalf("expected immediate probe event, got ev=%+v err=%v", ev, err)
+	}
+}
+
+func TestJobWakerRegistry_AwaitJobWithWALOrProbe_PendingProbeTimesOut(t *testing.T) {
+	registry := NewJobWakerRegistry()
+	defer registry.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := registry.AwaitJobWithWALOrProbe(ctx, t.TempDir(), "JOB-PROBE-003", 10*time.Millisecond, 5*time.Millisecond,
+		func() (*LifecycleEvent, bool) { return nil, false })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expected DeadlineExceeded, got: %v", err)
 	}
 }
 

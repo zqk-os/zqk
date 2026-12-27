@@ -6,36 +6,13 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // FormatBytes renders a size using binary units (KiB/MiB/GiB…), similar to du -h.
 func FormatBytes(n int64) string {
-	if n < 0 {
-		n = 0
-	}
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%dB", n)
-	}
-	div, exp := int64(unit), 0
-	for v := n / unit; v >= unit; v /= unit {
-		div *= unit
-		exp++
-	}
-	value := float64(n) / float64(div)
-	suffixes := []string{"KiB", "MiB", "GiB", "TiB", "PiB"}
-	if exp >= len(suffixes) {
-		exp = len(suffixes) - 1
-		div = 1
-		for i := 0; i <= exp; i++ {
-			div *= unit
-		}
-		value = float64(n) / float64(div)
-	}
-	if value >= 10 {
-		return fmt.Sprintf("%.0f%s", value, suffixes[exp])
-	}
-	return fmt.Sprintf("%.1f%s", value, suffixes[exp])
+	return strutil.FormatBytesCompact(n)
 }
 
 // ParseSize parses human sizes like "1G", "500M", "1.5GiB", "1024", "0".
