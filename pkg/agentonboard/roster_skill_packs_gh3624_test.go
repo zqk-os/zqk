@@ -137,10 +137,17 @@ func TestExportHostAgents_UnapprovedBoundSkillReportedWithoutPack_GH3624(t *test
 		t.Fatalf("UnexportedSkills = %v, want [%s]", res.UnexportedSkills, gh3624UserSkillID)
 	}
 	warn := strings.Join(res.Warnings, "\n")
-	for _, want := range []string{gh3624UserSkillID, gh3624PersonaID, `"originated"`, "not approved", "object promote " + gh3624UserSkillID + " --to approved"} {
+	for _, want := range []string{
+		gh3624UserSkillID, gh3624PersonaID, `"originated"`, "not approved",
+		"promote it with: " + paths.CLIUsage("object", "promote", gh3624UserSkillID, "--to", "approved"),
+		"then re-run: " + paths.CLIUsage("agent", "roster", "export"),
+	} {
 		if !strings.Contains(warn, want) {
 			t.Fatalf("warning missing %q: %v", want, res.Warnings)
 		}
+	}
+	if strings.Contains(warn, "'") {
+		t.Fatalf("warning must not single-quote interpolated commands: %v", res.Warnings)
 	}
 	if pathExists(filepath.Join(root, filepath.FromSlash(gh3624PackRelPath))) {
 		t.Fatalf("unapproved skill pack must not be written")
@@ -162,7 +169,7 @@ func TestExportHostAgents_PackWriteFailureOmitsLineAndPointsAtOnboard_GH3624(t *
 		t.Fatalf("Pack line must be omitted when the pack cannot be written:\n%s", agentMD)
 	}
 	warn := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(warn, gh3624UserSkillID) || !strings.Contains(warn, "system agent-onboard --apply") {
+	if !strings.Contains(warn, gh3624UserSkillID) || !strings.Contains(warn, "run: "+paths.CLIUsage("system", "agent-onboard", "--apply")) {
 		t.Fatalf("warning must name the skill and the onboarding step: %v", res.Warnings)
 	}
 	if len(res.SkillPacksWritten) != 0 {

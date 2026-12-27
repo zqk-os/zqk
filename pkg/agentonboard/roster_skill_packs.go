@@ -80,7 +80,7 @@ func (w *boundSkillPackWriter) resolve(id string, skillObj map[string]any, perso
 	targetSlug, err := materializeSingleKernelSkill(w.matOpts, w.existingIdx, namedKernelSkill{slug: slug, obj: skillObj}, w.matRes)
 	if err != nil {
 		w.res.Warnings = append(w.res.Warnings, fmt.Sprintf(
-			"could not write the skill pack for %s (%v); its Pack line was omitted — run '%s' to materialize skill packs",
+			"could not write the skill pack for %s (%v); its Pack line was omitted; to materialize skill packs run: %s",
 			id, err, paths.CLIUsage("system", "agent-onboard", "--apply")))
 		return "", false
 	}
@@ -89,7 +89,7 @@ func (w *boundSkillPackWriter) resolve(id string, skillObj map[string]any, perso
 
 func (w *boundSkillPackWriter) reportUnapproved(id string, skillObj map[string]any, personaIDs []string) {
 	w.res.UnexportedSkills = append(w.res.UnexportedSkills, id)
-	w.res.Warnings = append(w.res.Warnings, fmt.Sprintf("skill %s (bound to %s) %s and re-run '%s'",
+	w.res.Warnings = append(w.res.Warnings, fmt.Sprintf("skill %s (bound to %s) %s; then re-run: %s",
 		id, strings.Join(personaIDs, ", "),
 		UnapprovedSkillPackNote(id, objects.GetString(skillObj, objects.FieldKeyStatus)),
 		paths.CLIUsage("agent", "roster", "export")))
@@ -102,7 +102,7 @@ func UnapprovedSkillPackNote(id, status string) string {
 	if isActiveExportableSkill(map[string]any{objects.FieldKeyStatus: status}) {
 		return ""
 	}
-	return fmt.Sprintf("is %q, not approved: no pack exported; promote it with '%s'",
+	return fmt.Sprintf("is %q, not approved: no pack exported; promote it with: %s",
 		status, paths.CLIUsage("object", "promote", id, "--to", objects.ObjectStatusApproved))
 }
 
