@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewCompactJournalCmd creates the change journal compaction CLI command
@@ -76,7 +77,7 @@ func runCompactJournal(cmd *cobra.Command, windowHours int, outputDir string) er
 			Path(res.ArtifactPath).
 			Log()
 
-		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Compaction complete: %d entries compacted into %s\n", res.EntryCount, res.ArtifactPath)))
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphSuccess+" Compaction complete: %d entries compacted into %s\n", res.EntryCount, res.ArtifactPath)))
 	}
 
 	return nil

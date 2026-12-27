@@ -6,6 +6,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	snapshotsvc "github.com/zqk-os/zqk/pkg/systemservice/snapshot"
 )
 
@@ -43,8 +44,8 @@ func runSnapshot(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		cmd.Printf("\n✓ System state snapshotted to %s\n", res.RelativePath)
-		cmd.Printf("✓ Ready for transmission to core.\n")
+		cmd.Printf("\n"+strutil.GlyphSuccess+" System state snapshotted to %s\n", res.RelativePath)
+		cmd.Printf(strutil.GlyphSuccess + " Ready for transmission to core.\n")
 		return nil
 	})(cmd, args)
 }

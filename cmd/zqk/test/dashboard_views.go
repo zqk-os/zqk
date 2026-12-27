@@ -376,7 +376,7 @@ func (s *DashboardState) renderViewSectionsLocked(buf *strings.Builder, p dashbo
 		fmt.Fprintf(buf, "%s\n", p.bold(fmt.Sprintf("🛡️  REGRESSION TESTING SUITE (%d VERIFIED & INTACT CHAINS)", len(regressionTCsList))))
 		fmt.Fprintf(buf, "%s\n", strings.Repeat("─", 78))
 		if len(regressionTCsList) == 0 {
-			fmt.Fprintf(buf, "  %s No completed regression test cases found.\n\n", p.dim("ℹ"))
+			fmt.Fprintf(buf, "  %s No completed regression test cases found.\n\n", p.dim(strutil.GlyphInfoText))
 		} else {
 			for _, tcID := range regressionTCsList {
 				s.renderTestCaseEntryLocked(buf, p, tcID)
