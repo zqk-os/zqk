@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -109,7 +110,7 @@ func (p *initProgress) Summary(projectRoot string) {
 func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []string) {
 	p.withInteractiveLock(func() {
 		if len(configFailures) > 0 {
-			fmt.Fprintf(p.out, "\n⚠️  %s Knowledge Kernel initialized with incomplete host configuration in %s\n\n", brand.ProductName(), projectRoot)
+			fmt.Fprintf(p.out, "\n"+strutil.GlyphWarning+"  %s Knowledge Kernel initialized with incomplete host configuration in %s\n\n", brand.ProductName(), projectRoot)
 			fmt.Fprintln(p.out, "Kernel state: ready. Host integration: incomplete.")
 			fmt.Fprintln(p.out, "NOT configured (action required):")
 			for _, failure := range configFailures {
@@ -125,7 +126,7 @@ func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []st
 			fmt.Fprintf(p.out, "    $ %s\n", paths.CLIUsage("system", "agent-onboard"))
 			fmt.Fprintf(p.out, "    $ %s\n\n", paths.CLIUsage("mcp", "doctor"))
 		} else {
-			fmt.Fprintf(p.out, "\n✅ %s Knowledge Kernel initialized successfully in %s\n\n", brand.ProductName(), projectRoot)
+			fmt.Fprintf(p.out, "\n"+strutil.GlyphSuccessEmoji+" %s Knowledge Kernel initialized successfully in %s\n\n", brand.ProductName(), projectRoot)
 		}
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 		fmt.Fprintln(p.out, "Kernel State & Lineage Evidence:")

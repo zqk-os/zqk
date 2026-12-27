@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -340,7 +341,7 @@ func writeReverseRefOrphanSummary(buf *strings.Builder, inv ReverseRefOrphanInve
 		return
 	}
 	buf.WriteString("=== Reverse-reference index orphan IDs (Tier-1) ===\n")
-	fmt.Fprintf(buf, "❌ %d object id(s) remain in %s with no live CAS object on disk.\n", inv.OrphanCount, reverseRefIndexFilename)
+	fmt.Fprintf(buf, strutil.GlyphFailureEmoji+" %d object id(s) remain in %s with no live CAS object on disk.\n", inv.OrphanCount, reverseRefIndexFilename)
 	fmt.Fprintf(buf, "   Fix: %s\n", paths.CLIUsage("system", "check", "--refresh-cache"))
 	maxShow := 8
 	if len(inv.OrphanIDs) < maxShow {

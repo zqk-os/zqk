@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // UpdateSpecsFlags holds parsed flags for update-specs command
@@ -166,7 +167,7 @@ func writeSpecUpdateMessage(out io.Writer, format string, args ...any) {
 // showUpdatePreview shows a preview of what will be updated
 func showUpdatePreview(updates []specUpdate, out io.Writer) {
 	if len(updates) == 0 {
-		writeSpecUpdateMessage(out, "✅ No updates needed\n")
+		writeSpecUpdateMessage(out, strutil.GlyphSuccessEmoji+" No updates needed\n")
 		return
 	}
 
@@ -179,7 +180,7 @@ func showUpdatePreview(updates []specUpdate, out io.Writer) {
 		}
 		writeSpecUpdateMessage(out, "  📄 %s (%s)\n", filename, specName)
 		for _, change := range update.changes {
-			writeSpecUpdateMessage(out, "    ✓ %s\n", change)
+			writeSpecUpdateMessage(out, "    "+strutil.GlyphSuccess+" %s\n", change)
 		}
 	}
 }
@@ -211,7 +212,7 @@ func applyUpdates(updates []specUpdate, logger logging.Logger, verbose bool, out
 		}
 		updated++
 		if verbose {
-			writeSpecUpdateMessage(out, "  ✅ Updated: %s\n", filepath.Base(update.filepath))
+			writeSpecUpdateMessage(out, "  "+strutil.GlyphSuccessEmoji+" Updated: %s\n", filepath.Base(update.filepath))
 		}
 	}
 	return updated, nil
@@ -227,6 +228,6 @@ func handleValidation(validate bool, updates []specUpdate, projectRoot string, l
 	if err := validateUpdatedSpecs(updates, projectRoot, logger); err != nil {
 		return errfmt.Newf("validation failed").Wrap(err)
 	}
-	writeSpecUpdateMessage(out, "✅ All updated specs passed validation\n")
+	writeSpecUpdateMessage(out, strutil.GlyphSuccessEmoji+" All updated specs passed validation\n")
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 	"gopkg.in/yaml.v3"
 )
@@ -348,7 +349,7 @@ func createCompressedSnapshot(extractedObjects []map[string]any, snapshotTimesta
 
 // outputSnapshotSuccess outputs success message to the command stream.
 func outputSnapshotSuccess(scenarioObj map[string]any, target string, extractedObjects []map[string]any, snapshotTimestamp time.Time, compressedSnapshotPath string, out io.Writer) {
-	writeSnapshotOut(out, "\n✅ Snapshot captured successfully!\n")
+	writeSnapshotOut(out, "\n"+strutil.GlyphSuccessEmoji+" Snapshot captured successfully!\n")
 	writeSnapshotOut(out, "  Scenario ID: %s\n", scenarioObj[objects.FieldKeyID])
 	writeSnapshotOut(out, "  Target: %s\n", target)
 	writeSnapshotOut(out, "  Objects: %d\n", len(extractedObjects))
