@@ -77,13 +77,26 @@ func newGH3502Project(t *testing.T) gh3502Project {
 	return p
 }
 
-func (p gh3502Project) runClaudeHook(t *testing.T, opts preSubagentHookOpts, payload any) (string, error) {
+// runClaudeCodeHook feeds payload to the claude_code pre-subagent hook and returns its stdout.
+func runClaudeCodeHook(t *testing.T, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, root string, opts preSubagentHookOpts, payload any) (string, error) {
 	t.Helper()
 	raw, err := json.Marshal(payload)
 	require.NoError(t, err)
 	var out bytes.Buffer
-	hookErr := runPreSubagentHookWithOpts(context.Background(), p.sec, p.fs, p.root, "claude_code", opts, bytes.NewReader(raw), &out)
+	hookErr := runPreSubagentHookWithOpts(context.Background(), sec, sp, root, "claude_code", opts, bytes.NewReader(raw), &out)
 	return out.String(), hookErr
+}
+
+func mustRunClaudeCodeHook(t *testing.T, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, root string, payload any) string {
+	t.Helper()
+	out, err := runClaudeCodeHook(t, sec, sp, root, preSubagentHookOpts{}, payload)
+	require.NoError(t, err)
+	return out
+}
+
+func (p gh3502Project) runClaudeHook(t *testing.T, opts preSubagentHookOpts, payload any) (string, error) {
+	t.Helper()
+	return runClaudeCodeHook(t, p.sec, p.fs, p.root, opts, payload)
 }
 
 func decodeHookSpecificOutput(t *testing.T, raw string) map[string]any {
@@ -122,21 +135,17 @@ func agentToolPayload(toolInput map[string]any) map[string]any {
 
 func runClaudeCodeAgentLaunch(t *testing.T, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, root, subagentType, prompt string) []byte {
 	t.Helper()
-	payload, err := json.Marshal(claudeCodeHookInput{
+	return []byte(mustRunClaudeCodeHook(t, sec, sp, root, claudeCodeHookInput{
 		SessionID:     "sess-" + subagentType,
 		HookEventName: claudeCodePreToolUseEvent,
 		ToolName:      "Agent",
 		ToolInput:     map[string]any{"prompt": prompt, "subagent_type": subagentType},
 		Cwd:           root,
-	})
-	require.NoError(t, err)
-	var out bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), sec, sp, root, "claude_code", bytes.NewReader(payload), &out))
-	return out.Bytes()
+	}))
 }
 
-// claudeCodeTaskContext returns the kernel context the hook prepended to tool_input.prompt.
-func claudeCodeTaskContext(t *testing.T, raw []byte) string {
+// claudeCodeUpdatedInput asserts a PreToolUse response that carries context only via updatedInput.
+func claudeCodeUpdatedInput(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	hso := decodeHookSpecificOutput(t, string(raw))
 	assert.Equal(t, claudeCodePreToolUseEvent, hso["hookEventName"])
@@ -144,6 +153,13 @@ func claudeCodeTaskContext(t *testing.T, raw []byte) string {
 	assert.False(t, hasParentContext, "PreToolUse additionalContext lands in the parent session, raw: %s", raw)
 	updated, ok := hso["updatedInput"].(map[string]any)
 	require.True(t, ok, "expected updatedInput, raw: %s", raw)
+	return updated
+}
+
+// claudeCodeTaskContext returns the kernel context the hook prepended to tool_input.prompt.
+func claudeCodeTaskContext(t *testing.T, raw []byte) string {
+	t.Helper()
+	updated := claudeCodeUpdatedInput(t, raw)
 	taskContext, _, found := strings.Cut(objects.GetString(updated, "prompt"), "\n\n## Subagent Specific Instructions\n")
 	require.True(t, found, "hydrated prompt must keep the caller prompt after the instructions separator, raw: %s", raw)
 	return taskContext
@@ -152,14 +168,11 @@ func claudeCodeTaskContext(t *testing.T, raw []byte) string {
 // claudeCodeStandingContext returns the SubagentStart additionalContext for agentType, or "".
 func claudeCodeStandingContext(t *testing.T, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, root, agentType string) string {
 	t.Helper()
-	payload, err := json.Marshal(subagentStartPayload(agentType))
-	require.NoError(t, err)
-	var out bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), sec, sp, root, "claude_code", bytes.NewReader(payload), &out))
-	if out.Len() == 0 {
+	out := mustRunClaudeCodeHook(t, sec, sp, root, subagentStartPayload(agentType))
+	if out == "" {
 		return ""
 	}
-	hso := decodeHookSpecificOutput(t, out.String())
+	hso := decodeHookSpecificOutput(t, out)
 	assert.Equal(t, claudeCodeSubagentStartEvent, hso["hookEventName"])
 	return objects.GetString(hso, "additionalContext")
 }
@@ -256,13 +269,7 @@ func TestClaudeCodePreToolUse_TaskContextViaUpdatedInput_GH3502(t *testing.T) {
 				assert.Empty(t, raw, "launch without kernel task context must leave tool_input untouched")
 				return
 			}
-			hso := decodeHookSpecificOutput(t, raw)
-			assert.Equal(t, "PreToolUse", hso["hookEventName"])
-			_, hasParentContext := hso["additionalContext"]
-			assert.False(t, hasParentContext, "PreToolUse additionalContext lands in the parent session, raw: %s", raw)
-
-			updated, ok := hso["updatedInput"].(map[string]any)
-			require.True(t, ok, "expected updatedInput, raw: %s", raw)
+			updated := claudeCodeUpdatedInput(t, []byte(raw))
 			assertUpdatedInputPreservesFields(t, tc.toolInput, updated)
 
 			reissued, err := p.runClaudeHook(t, preSubagentHookOpts{}, agentToolPayload(updated))
