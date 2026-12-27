@@ -197,6 +197,18 @@ rules:
     idle_shutdown_duration: 4h
     child_max_timeout_exempt: true
 
+  # Agent boot / prepare-context: compose whats-next, feed correspondence, and skill seal
+  # verification without emitting output; the default 10s idle watchdog (non-zqk parent)
+  # cancelled boot mid-verification ("skill seal verification failed ... context canceled", #3575).
+  # The top-level `zqk go` alias is covered by the matching built-in rule in pkg/cli.
+  - pattern: "agent boot"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt: true
+  - pattern: "agent prepare-context"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
   # Agent seat-worker: long-lived mesh COMMS daemon supervised by launchd, so the parent is
   # never zqk and the 10s idle watchdog cancels it between 5s polls (worker exited ~every 12s
   # and KeepAlive masked it as a restart loop). Runs until stopped.

@@ -34,6 +34,13 @@ rules:
     timeout: 4h
     idle_shutdown_duration: 4h
     child_max_timeout_exempt: true
+  - pattern: "agent boot"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt: true
+  - pattern: "agent prepare-context"
+    timeout: 2m
+    idle_shutdown_duration: 2m
   - pattern: "ops level-up"
     timeout: 30m
     idle_shutdown_duration: 30m

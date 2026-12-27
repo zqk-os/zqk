@@ -32,7 +32,7 @@ flags:
   - name: "skip-seat"
     type: "bool"
     default: false
-    description: "Skip default seating seed. Per-seat accounts from --seats are still provisioned"
+    description: "Skip default seating seed, peer-seat refresh, and default per-seat accounts. Per-seat accounts from --seats are still provisioned"
   - name: "skip-prime"
     type: "bool"
     default: false

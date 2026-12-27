@@ -32,6 +32,8 @@ func DefaultRequiredTimeoutCommands() []string {
 		"agent cap wait",
 		"agent orchestrate",
 		"agent sync-loop",
+		"agent boot",
+		"agent prepare-context",
 		"ops level-up",
 		"observer populate",
 		"eval llm-scrutiny",
@@ -221,11 +223,31 @@ func isTimeoutCommandCovered(normalizedSample string, rules []parsedTimeoutRule,
 		}
 	}
 	for _, bp := range builtinPatterns {
-		if bp != "" && strings.Contains(normalizedSample, bp) {
+		if bp != "" && builtinPatternCoversSample(normalizedSample, bp) {
 			return true
 		}
 	}
 	return false
+}
+
+// builtinPatternCoversSample matches built-in fragments on command-path token boundaries,
+// mirroring pkg/cli matchesCommandPrefix, so a short fragment such as "go" covers only
+// `zqk go …` rather than every command whose text happens to contain "go".
+func builtinPatternCoversSample(normalizedSample, pattern string) bool {
+	sampleTokens := strings.Fields(normalizedSample)
+	if len(sampleTokens) > 0 && sampleTokens[0] == paths.CLICommandNameDefault {
+		sampleTokens = sampleTokens[1:]
+	}
+	patternTokens := strings.Fields(pattern)
+	if len(patternTokens) == 0 || len(sampleTokens) < len(patternTokens) {
+		return false
+	}
+	for i, tok := range patternTokens {
+		if sampleTokens[i] != tok {
+			return false
+		}
+	}
+	return true
 }
 
 func parseTimeoutRulesWithLines(data []byte) ([]parsedTimeoutRule, error) {
