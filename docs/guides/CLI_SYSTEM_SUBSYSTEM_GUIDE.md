@@ -290,6 +290,22 @@ zqk system starter-remove
 
 ---
 
+## Init Durability, Resume, and Lite Workspaces
+
+`zqk init` seeds about 1,400 files. While it seeds them, init holds back the per-write fsync on ID sequence files (on macOS `fsync` is a slow `F_FULLFSYNC`). Each sequence file is opened once, allocations stay `flock`-serialized, and init issues one durability barrier at the end. Writes outside init keep their per-write durability.
+
+```bash
+zqk init                     # greenfield; writes .zqk/state/init_incomplete.json until the final barrier succeeds
+# interrupted (Ctrl-C, kill, crash, power loss)?
+zqk init                     # resumes and rewrites init-owned files instead of "project already initialized"
+```
+
+- **Fail-closed barrier**: if the final barrier fails, init exits non-zero with `init durability barrier failed; re-run init to resume` and leaves the marker in place.
+- **Watchdog-safe**: the barrier ignores cancellation from the CLI idle watchdog but is bounded by a 2-minute timeout.
+- **Lite workspaces**: `zqk init --lite` seeds no Knowledge Kernel. Kernel commands such as `zqk new goal`, `zqk object list`, and `zqk system check` exit non-zero with `ZQK Lite workspace has no Knowledge Kernel` and point at `zqk init --merge`, which expands the workspace in place. `zqk grep` keeps working.
+
+---
+
 ## Verification & Statement Coverage Invariant
 
 The `cmd/zqk/system` package adheres to strict quality and testing invariants:

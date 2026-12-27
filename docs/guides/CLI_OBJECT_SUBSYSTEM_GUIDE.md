@@ -155,6 +155,10 @@ zqk object requirements REQ-001 --to complete
 # Move object to deferred or roadmap status along valid lateral transitions
 zqk object park BLI-001 --to deferred
 
+# Preview a plan archive: the cluster stops at shared hubs (epic, milestone, goal, ...)
+# and leaves REQ/CRIT/TST still owned by live work outside the parked set
+zqk object park PRI-001 --to archived --dry-run
+
 # Retreat object status backward one valid hop
 zqk object demote BLI-001
 
