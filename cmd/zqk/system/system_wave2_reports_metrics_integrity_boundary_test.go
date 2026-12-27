@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
@@ -114,7 +115,7 @@ func TestWave2SystemReminders_DiscoverGoalsAndRetentionStatusTable(t *testing.T)
 	if cmd := NewRemindersCmd(); cmd == nil {
 		t.Fatal("expected NewRemindersCmd")
 	}
-	if formatReminderDuration(10*time.Second) != "10s" || formatReminderDuration(5*time.Minute) != "5m" || formatReminderDuration(2*time.Hour) != "2.0h" {
+	if strutil.FormatDurationAge(10*time.Second) != "10s" || strutil.FormatDurationAge(5*time.Minute) != "5m" || strutil.FormatDurationAge(2*time.Hour) != "2.0h" {
 		t.Fatal("unexpected formatReminderDuration")
 	}
 
