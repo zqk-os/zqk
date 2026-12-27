@@ -25,9 +25,13 @@ func NewCleanupConfigBuilder() *CleanupConfigBuilder {
 	// Configure the config
 	builder.
 		SetConfig(map[string]any{
-			"created_at":        "2026-07-01 18:00:00 +0000 UTC",
-			"created_by":        objects.DefaultSystemAccountID,
-			"steps":             []any{},
+			"created_at": "2026-07-01 18:00:00 +0000 UTC",
+			"created_by": objects.DefaultSystemAccountID,
+			"steps": []any{
+				map[string]any{
+					"type": "disk_maintenance",
+				},
+			},
 			"updated_at":        "2026-07-01 18:00:00 +0000 UTC",
 			"updated_by":        objects.DefaultSystemAccountID,
 			"working_directory": ".",

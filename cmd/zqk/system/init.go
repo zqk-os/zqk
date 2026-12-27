@@ -459,6 +459,30 @@ validation:
     default_seconds: 5
     kind_overrides: {}
   stuck_timeout_seconds: 30
+
+# Disk maintenance (%[1]s system disk-maintenance). Acts only below the first
+# free_below; lower free space selects a stricter level.
+maintenance:
+  disk:
+    enabled: true
+    log_path: .zqk/logs/disk-maintenance.jsonl
+    levels:
+      - free_below: 20GiB
+        cache_max_age: 5d
+        scratch_max_age: 24h
+      - free_below: 10GiB
+        cache_max_age: 48h
+        scratch_max_age: 6h
+      - free_below: 5GiB
+        cache_max_age: 12h
+        scratch_max_age: 2h
+    go_build_cache: {enabled: true, dir: ""}
+    golangci_lint_cache: {enabled: true, dir: ""}
+    scratch:
+      enabled: true
+      roots: []
+      patterns: ["go-build*", "Test*[0-9]", "zqk-test-*"]
+    worktrees: {enabled: true, base_ref: ""}
 `, cliCmd, cliCmd, projectName, template, paths.ProcessDir)
 }
 

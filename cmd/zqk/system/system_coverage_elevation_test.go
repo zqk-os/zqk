@@ -44,7 +44,7 @@ func TestSystemCmd_HierarchyAndSubcommands(t *testing.T) {
 
 	expectedSubs := []string{
 		"check", "status", "align", "whoami", "validate",
-		"policy-interrupts", "resource-hygiene", "disk-usage", "vendor-purge",
+		"policy-interrupts", "resource-hygiene", "disk-maintenance", "link-worktree", "disk-usage", "vendor-purge",
 		"stream-gc", "clean-branches", "kernel-integrity",
 		"health-data", "data-cells", "dashboard", "init",
 		"quickstart", "start-here", "shutdown", "start", "restart",

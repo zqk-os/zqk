@@ -371,6 +371,14 @@ rules:
     idle_shutdown_duration: 3m
     child_max_timeout_exempt: true
 
+  # Disk maintenance (system disk-maintenance / SCH-cleanup disk_maintenance step): walks every
+  # build-cache entry, sizes scratch trees, probes open files, and checks each linked worktree
+  # with git. Below the 10s clamp it silently ran out of time before the worktree category.
+  - pattern: "system disk-maintenance"
+    timeout: 30m
+    idle_shutdown_duration: 30m
+    child_max_timeout_exempt: true
+
   # MCP diagnostics (mcp doctor): runs 3 stdio server probes + cross-root/sovereignty checks;
   # under host load it can exceed the 10s default CLI timeout.
   - pattern: "mcp doctor"

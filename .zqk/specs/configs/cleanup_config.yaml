@@ -4,7 +4,10 @@
 
 working_directory: "."
 
-steps: []
+steps:
+  # Threshold-gated: acts only when free space is below maintenance.disk in
+  # config/zqk.yaml (see docs/guides/DISK_MAINTENANCE_GUIDE.md).
+  - type: disk_maintenance
 # Example steps (uncomment and adjust):
 # - type: delete_files
 #   path: ".zqk/logs/**/*.log"
