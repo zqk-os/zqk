@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -567,22 +568,10 @@ func formatLatencyMSCell(ms float64, samples int) string {
 	return fmt.Sprintf("%.2fms", ms)
 }
 
+var usagePreviewTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, MarkerWithinLimit: true, KeepWhenUnlimited: true, TrimSpace: true}
+
 func truncateUsagePreview(s string, maxLen int) string {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return "-"
-	}
-	if maxLen <= 0 {
-		return trimmed
-	}
-	runes := []rune(trimmed)
-	if len(runes) <= maxLen {
-		return trimmed
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
+	return strutil.OrDefault(usagePreviewTruncation.Apply(s, maxLen), "-")
 }
 
 // requireUsageProjectRoot resolves the project root used by usage commands.

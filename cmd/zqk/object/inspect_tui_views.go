@@ -10,6 +10,7 @@ import (
 	"github.com/fatih/color"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 )
 
@@ -160,7 +161,7 @@ func (m *InspectTUIModel) renderMasterTable(out *strings.Builder, w, h int) {
 				defaultStr(p.Priority, "-"),
 				statusBadge,
 				defaultStr(p.ClaimedBy, "unassigned"),
-				truncateString(p.Title, 45),
+				strutil.TruncateRunes(p.Title, 45),
 			)
 		}
 	}

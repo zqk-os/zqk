@@ -534,10 +534,10 @@ func TestCycle135_ResultAndMCPHelpers(t *testing.T) {
 
 	t.Run("truncateRunes formatting", func(t *testing.T) {
 		shortText := "Short text"
-		require.Equal(t, shortText, truncateRunes(shortText, 50))
+		require.Equal(t, shortText, feedMessageTruncation.Apply(shortText, 50))
 
 		longText := strings.Repeat("A", 150)
-		truncated := truncateRunes(longText, 100)
+		truncated := feedMessageTruncation.Apply(longText, 100)
 		require.True(t, strings.HasSuffix(truncated, "…"))
 		require.Equal(t, 101, len([]rune(truncated)))
 	})

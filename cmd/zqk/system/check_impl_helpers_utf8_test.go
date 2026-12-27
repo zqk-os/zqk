@@ -15,7 +15,7 @@ func TestTruncatePreviewUTF8_AndNilLogFinalDebugState(t *testing.T) {
 
 	// Multi-byte UTF-8 preview must not split runes.
 	long := strings.Repeat("✨", 120)
-	got := truncatePreviewUTF8(long, 100)
+	got := bodyPreviewTruncation.Apply(long, 100)
 	if !utf8.ValidString(got) {
 		t.Fatalf("truncatePreviewUTF8 produced invalid UTF-8")
 	}

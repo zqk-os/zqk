@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -214,8 +215,8 @@ func TestExpansion_SpecAutoFixerCoercion(t *testing.T) {
 	objVal := coerceToObject(map[string]any{"foo": "bar"}, logger)
 	assert.Equal(t, "bar", objVal["foo"])
 
-	assert.Equal(t, "abcde...", truncateForLog("abcdefghij", 5))
-	assert.Equal(t, "abc", truncateForLog("abc", 5))
+	assert.Equal(t, "abcde...", strutil.TruncateRunesWithSuffix("abcdefghij", 5))
+	assert.Equal(t, "abc", strutil.TruncateRunesWithSuffix("abc", 5))
 
 	// coerceType dispatching
 	res := coerceType("age", "30", map[string]any{"type": "integer"}, logger)
