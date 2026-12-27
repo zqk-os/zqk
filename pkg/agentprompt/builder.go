@@ -318,7 +318,7 @@ func loadPromptSkillSection(ctx context.Context, sp storage.ObjectStorageProvide
 	}
 	skillEnforcement, err := LoadRelevantSkillsOpts(ctx, sp, secCtx, skillLoadOpts(opts, personaID, projectRoot))
 	if err != nil {
-		return "", nil, fmt.Errorf("skill seal verification failed (fail-closed): %w", err)
+		return "", nil, wrapSkillSealError(ctx, err)
 	}
 	if skillEnforcement == nil {
 		return "", nil, nil

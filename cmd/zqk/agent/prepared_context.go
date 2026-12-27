@@ -27,6 +27,53 @@ var (
 	errPreparedContextStorage  = errfmt.Errorf("prepared context required: storage unavailable")
 )
 
+// ErrPersonaNotFound is matched with errors.Is when an explicit persona ref names no persona.
+var ErrPersonaNotFound = errors.New("persona not found")
+
+// PersonaNotFoundError reports an explicit PER-* persona ref that resolves to no persona object.
+type PersonaNotFoundError struct {
+	PersonaRef string
+	Cause      error
+}
+
+func (e *PersonaNotFoundError) Error() string {
+	return fmt.Sprintf("persona %q not found in this project (list personas with '%s object list persona')",
+		e.PersonaRef, brand.ExecutableName())
+}
+
+func (e *PersonaNotFoundError) Unwrap() []error {
+	if e.Cause == nil {
+		return []error{ErrPersonaNotFound}
+	}
+	return []error{ErrPersonaNotFound, e.Cause}
+}
+
+// isKernelPersonaRef reports whether ref is a kernel persona ID rather than a host roster
+// alias (for example "zqk-tpm") or a free-form subagent type.
+func isKernelPersonaRef(ref string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(ref)), "PER-")
+}
+
+// requireExistingPersona fails closed when ref is a kernel persona ID that is missing or
+// resolves to a non-persona object.
+func requireExistingPersona(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, ref string) (map[string]any, error) {
+	ref = strings.TrimSpace(ref)
+	if !isKernelPersonaRef(ref) {
+		return nil, nil
+	}
+	obj, err := sp.Read(ctx, sec, ref)
+	if err != nil {
+		if errors.Is(err, storage.ErrObjectNotFound) || strings.Contains(strings.ToLower(err.Error()), "object not found") {
+			return nil, &PersonaNotFoundError{PersonaRef: ref, Cause: err}
+		}
+		return nil, errfmt.Newf("read persona %s", ref).Wrap(err)
+	}
+	if obj == nil || objects.GetString(obj, objects.FieldKeyKind) != objects.KindPersona {
+		return nil, &PersonaNotFoundError{PersonaRef: ref}
+	}
+	return obj, nil
+}
+
 // Seat-worker attach caps. AssemblePreparedContext still builds the full
 // kernel bundle (CLI prepare-context stays rich); only the 7B user message
 // is clipped so a 33KB dump cannot eat a third of the 32k window.
@@ -106,6 +153,9 @@ type PreparedContextInput struct {
 	// OmitTaskSteps drops role/task step sections for standing context composed without the
 	// delegated brief, which could otherwise contradict constraints only that brief states.
 	OmitTaskSteps bool
+	// RequirePersona fails closed with PersonaNotFoundError when Persona is a PER-* ID that
+	// does not resolve to a persona object (operator-supplied --persona-ref).
+	RequirePersona bool
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -175,6 +225,11 @@ func AssemblePreparedContext(
 	taskID, desc, persona, templateID, scope, err := validatePreparedContextInput(in)
 	if err != nil {
 		return PreparedContext{}, err
+	}
+	if in.RequirePersona {
+		if _, err := requireExistingPersona(ctx, sec, sp, persona); err != nil {
+			return PreparedContext{}, err
+		}
 	}
 
 	out := PreparedContext{TaskID: taskID, Persona: persona, Title: desc, Scope: scope}

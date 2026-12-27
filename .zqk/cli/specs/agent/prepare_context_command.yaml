@@ -19,7 +19,7 @@ flags:
   - name: "persona-ref"
     type: "string"
     default: ""
-    description: "Persona id (PER-*) for skill and prompt binding"
+    description: "Persona id (PER-*) for skill and prompt binding; fails closed with a non-zero exit when no such persona exists"
   - name: "task"
     type: "string"
     default: ""
