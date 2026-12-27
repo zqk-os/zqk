@@ -638,7 +638,11 @@ func TestStorageWave7GraphValOps_FileValidation_SpecBlockingFilters(t *testing.T
 	assert.Equal(t, []string{"spec"}, progressStages)
 
 	strictCtx := pkgctx.WithStrictCASRequiredFields(env.cliCtx)
-	require.Error(t, env.fos.validateObject(strictCtx, goalObj, objects.KindGoal, ""))
+	strictErr := env.fos.validateObject(strictCtx, goalObj, objects.KindGoal, "")
+	var missingErr *RequiredFieldsMissingError
+	require.ErrorAs(t, strictErr, &missingErr)
+	assert.Equal(t, []string{"description"}, missingErr.Fields)
+	assert.Contains(t, strictErr.Error(), "description")
 
 	// Update blocking filter: same-status draft edit downgrades unmodified required field; modified field blocks.
 	require.NoError(t, env.fos.WriteObjectToDraftPlane("GOAL-W7-S1", objects.KindGoal, []byte("id: GOAL-W7-S1\nkind: goal\nstatus: originated\n")))
