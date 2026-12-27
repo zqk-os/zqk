@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestExtended_CachePrewarm_TiersAndInference(t *testing.T) {
@@ -160,14 +161,14 @@ func TestExtended_Notifications_TierFormattingAndDisplay(t *testing.T) {
 	nd := NewNotificationDisplay(logger).(*NotificationDisplay)
 
 	// 1. formatDuration
-	if formatDuration(500*time.Millisecond) != "500ms" {
+	if strutil.FormatDurationRoundedSeconds(500*time.Millisecond) != "500ms" {
 		t.Errorf("unexpected duration for ms")
 	}
-	if formatDuration(5*time.Second) != "5s" {
-		t.Errorf("unexpected duration for s: %s", formatDuration(5*time.Second))
+	if strutil.FormatDurationRoundedSeconds(5*time.Second) != "5s" {
+		t.Errorf("unexpected duration for s: %s", strutil.FormatDurationRoundedSeconds(5*time.Second))
 	}
-	if formatDuration(65*time.Second) != "1m5s" {
-		t.Errorf("unexpected duration for m: %s", formatDuration(65*time.Second))
+	if strutil.FormatDurationRoundedSeconds(65*time.Second) != "1m5s" {
+		t.Errorf("unexpected duration for m: %s", strutil.FormatDurationRoundedSeconds(65*time.Second))
 	}
 
 	// 2. CreateJobNotification & display

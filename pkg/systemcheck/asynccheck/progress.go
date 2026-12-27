@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const defaultCoordinatorDrainTimeout = 45 * time.Second
@@ -69,7 +70,7 @@ func FormatProgressSummary(percent float64, progress, totalTasks, queueSize int,
 	}
 
 	return fmt.Sprintf("Progress: [%s] %.1f%% (%d/%d, queue: %d) %.0f/s%s - %s",
-		string(bar), percent, progress, totalTasks, queueSize, ratePerSec, phaseStr, FormatDuration(elapsed))
+		string(bar), percent, progress, totalTasks, queueSize, ratePerSec, phaseStr, strutil.FormatDurationClock(elapsed))
 }
 
 // CalculateRemainingTime estimates remaining duration based on current rate.
@@ -83,28 +84,6 @@ func CalculateRemainingTime(total, completed int, ratePerSec float64) time.Durat
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(remainingNs)
-}
-
-// FormatDuration formats duration in a compact, human-readable string.
-func FormatDuration(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	d = d.Round(time.Second)
-	h := d / time.Hour
-	d -= h * time.Hour
-	m := d / time.Minute
-	d -= m * time.Minute
-	s := d / time.Second
-
-	switch {
-	case h > 0:
-		return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
-	case m > 0:
-		return fmt.Sprintf("%02d:%02d", m, s)
-	default:
-		return fmt.Sprintf("%ds", s)
-	}
 }
 
 // EmitCheckProgressEventViaCoordinator emits system check progress events via the coordination system.
