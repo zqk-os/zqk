@@ -34,7 +34,7 @@ deprecate, archive, delete)
 
 - Refreshing .zqk/specs/spec_index.json after successful writes (same path as
 
-generate-spec-index)
+system spec-origination)
 
 
 

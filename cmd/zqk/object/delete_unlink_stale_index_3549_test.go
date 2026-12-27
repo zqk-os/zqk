@@ -122,7 +122,7 @@ func TestDelete_UnlinkReferencesRemovesInboundRefsDespiteStaleReverseIndex_GH354
 		t.Run(tc.name, func(t *testing.T) {
 			tempDir, cleanup := setupTestProject(t)
 			defer cleanup()
-			provider, err := storage.NewFileObjectStorageForTest(tempDir)
+			provider, err := storage.GetFileObjectStorageForTest(tempDir)
 			require.NoError(t, err)
 			testkit.RegisterStorageTestCleanup(t, tempDir, provider)
 
