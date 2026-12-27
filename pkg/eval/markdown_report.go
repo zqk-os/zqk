@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // FormatEvalResultMarkdown renders an EvalResult as a deterministic GitHub-Flavored Markdown
@@ -14,10 +16,10 @@ func FormatEvalResultMarkdown(res *EvalResult) string {
 		return ""
 	}
 	verdict := "PASS"
-	badge := "✅"
+	badge := strutil.GlyphSuccessEmoji
 	if !res.Passed {
 		verdict = "FAIL"
-		badge = "❌"
+		badge = strutil.GlyphFailureEmoji
 	}
 
 	var b strings.Builder
