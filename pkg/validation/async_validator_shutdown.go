@@ -71,6 +71,7 @@ func (av *AsyncValidator) Drain(ctx context.Context) error {
 		drainBuilder = drainBuilder.WithBudget(drainBud)
 	}
 	drainBuilder.StartWithContext(ctx, func(waitCtx context.Context) error {
+		av.awaitWorkerSpawnBarrier("Failed to acquire worker barrier during drain")
 		av.wg.Wait()
 		return nil
 	})
