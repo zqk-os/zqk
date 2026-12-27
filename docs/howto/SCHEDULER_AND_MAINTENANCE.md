@@ -66,7 +66,7 @@ Read **title**, not the opaque id. `scheduler list` shows both. The id is a hand
 | `SCH-maintenance-wal` | WAL maintenance | Storage write-ahead maintenance |
 | `SCH-objcount-report` | Object-count report | Hourly count snapshot |
 | `SCH-autofix-batch-cleanup` | Autofix batch cleanup | Drop processed autofix batches |
-| `SCH-passive-test-sweeper` | Passive test sweeper | Idle test-bundle hygiene |
+| `SCH-passive-test-sweeper` | Passive test sweeper | Runs linked test cases for in-progress backlog items while idle |
 | `SCH-cap-orchestrator` | CAP orchestrator | Continuous agent loop tick (when CAP is in use) |
 
 If a custom job's command or script is not present on your system, park it or disable it rather than leaving an erroring timer:

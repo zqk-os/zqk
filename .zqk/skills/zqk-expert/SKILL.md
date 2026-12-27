@@ -2,15 +2,15 @@
 name: zqk-expert
 description: >-
   Expert guidance for ZQK Knowledge Kernel operations: CLI-only process data, VDS done-gates,
-  scheduler test bundles, agent feed/MCP mesh, TPM Gantt matrix (roadmap/workstream/plan),
+  zqk test run health, agent feed/MCP mesh, TPM Gantt matrix (roadmap/workstream/plan),
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 8c3732a63cb8cd0bdc0425b0a09008707011f953a853fd4fec10528be154f67d
-seal_companions_hash: f3e619fc3f78c5397b0232eee081cbd129ee9f80cb66f7c1861dd70aa25bdf57
+seal_hash: 5c55782a20f0182c869d2202719395acb6dc3370b58168dc1c9f37e6aab95cdc
+seal_companions_hash: 744db38ac4dcadf52578048637ebec11a5ffb4b4e3e05fbab608f7a88532f832
 seal_version: 1.2.0
 seal_issuer: system:cli
-seal_date: 2026-12-16T11:29:20-08:00
+seal_date: 2026-12-27T06:37:48-08:00
 ---
 
 # ZQK Expert

@@ -264,6 +264,8 @@ __pycache__/
 .env
 /.sandbox/
 .zqk/inbox/
+# Retired dir: may still hold a legacy package_concurrency_limits.json (read-only fallback;
+# limits now live in .zqk/state/test_package_concurrency_limits.json).
 .zqk/test-bundles/
 .zqk/runs/
 docs/process/**/.next_*_seq

@@ -75,23 +75,23 @@ func TestCycle228_ReadLimitsMap_NilAndMissing(t *testing.T) {
 	}
 }
 
-func setupTestBundlesDir(t *testing.T) (string, string) {
+func setupLimitsStateDir(t *testing.T) (string, string) {
 	t.Helper()
 	tmp := t.TempDir()
-	bundlesDir := filepath.Join(tmp, paths.ProjectDataDir, paths.TestBundlesDir)
-	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
+	stateDir := filepath.Dir(LimitsFilePath(tmp))
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
 		t.Fatalf("MkdirAll failed: %v", err)
 	}
-	return tmp, bundlesDir
+	return tmp, stateDir
 }
 
 func TestCycle228_ReadLimitsMap_ReadErrorAndCorruptedJSON(t *testing.T) {
 	t.Parallel()
 
-	tmp, bundlesDir := setupTestBundlesDir(t)
+	tmp, stateDir := setupLimitsStateDir(t)
 
 	// Case 1: Target limits file path is a directory (causing ReadFile to fail with read error)
-	dirAsFile := filepath.Join(bundlesDir, LimitsFileName)
+	dirAsFile := filepath.Join(stateDir, LimitsFileName)
 	if err := fileutil.MkdirAll(dirAsFile, paths.DirPerm755); err != nil {
 		t.Fatalf("MkdirAll directory as file failed: %v", err)
 	}
@@ -126,8 +126,8 @@ func TestCycle228_ReadLimitsMap_ReadErrorAndCorruptedJSON(t *testing.T) {
 func TestCycle228_ReadLimitsMap_NilPackageMapAndFilterValidation(t *testing.T) {
 	t.Parallel()
 
-	tmp, bundlesDir := setupTestBundlesDir(t)
-	filePath := filepath.Join(bundlesDir, LimitsFileName)
+	tmp, stateDir := setupLimitsStateDir(t)
+	filePath := filepath.Join(stateDir, LimitsFileName)
 
 	// Case 1: MaxConcurrentJobsByPackage is nil in JSON
 	payloadNil := []byte(`{"schema_version": 1, "updated_at": "2026-10-25T00:00:00Z"}`)
@@ -460,7 +460,7 @@ func runStressWorker(ctx context.Context, sem *simulatedPackageSemaphore, readRo
 func TestCycle228_HighContentionStress_GoroutineLabels(t *testing.T) {
 	t.Parallel()
 
-	tmp, bundlesDir := setupTestBundlesDir(t)
+	tmp, stateDir := setupLimitsStateDir(t)
 	seed := limitsFile{
 		SchemaVersion: 1,
 		UpdatedAt:     "2026-10-25T12:00:00Z",
@@ -472,7 +472,7 @@ func TestCycle228_HighContentionStress_GoroutineLabels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal failed: %v", err)
 	}
-	if err := fileutil.WriteFile(filepath.Join(bundlesDir, LimitsFileName), raw, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(stateDir, LimitsFileName), raw, paths.FilePerm600); err != nil {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 

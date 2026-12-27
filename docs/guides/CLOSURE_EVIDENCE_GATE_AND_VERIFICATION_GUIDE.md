@@ -10,8 +10,8 @@ In multi-agent collaborative workflows and automated delivery pipelines, asserti
 
 The `pkg/closureevidence` subsystem enforces this principle at the data and validation planes. Whenever an object (such as a backlog item or execution task) attempts to transition into `status: complete`, the validation engine invokes the closure evidence gate (`machine_checkable_closure_evidence`). Transition is rejected unless the object presents immutable, verifiable proof consisting of:
 1. A valid, non-empty **Scheduler Job Identifier** (`job_id`).
-2. An existing, non-empty **Test Bundle Execution Log** (`log_path`) persisted on disk.
-3. A matching **Bundle Command Fingerprint** recorded in the append-only scheduler health log (`health.jsonl`) whose latest run attests to a green outcome (`test_outcome == "pass"` and `tests_failed == 0`).
+2. An existing, non-empty **Test Run Log** (`log_path`) persisted on disk.
+3. A matching **Command Fingerprint** (`bundle_command_fingerprint`) recorded in the append-only test health file (`health.jsonl`) whose latest run attests to a green outcome (`test_outcome == "pass"` and `tests_failed == 0`).
 
 ### Core Architectural Invariants
 
@@ -42,8 +42,8 @@ flowchart TD
     end
 
     subgraph StorageMembrane["Physical Storage & Audit Plane"]
-        BundleLog["Test Bundle Log File\n(.zqk/logs/scheduler/cvs/test-bundles/*.log)"]
-        HealthLog["Health Log\n(.zqk/logs/scheduler/cvs/test-bundles/health.jsonl)"]
+        BundleLog["Test Run Log File\n(log_path, under the repository root)"]
+        HealthLog["Test Health File\n(.zqk/logs/scheduler/cvs/test-health/health.jsonl)"]
         EnvBypass["Bypass Sentinel\n(TEST_BYPASS_GITEVIDENCE)"]
     end
 
@@ -72,7 +72,7 @@ type Evidence struct {
 ```
 
 #### 2. `HealthRecord`
-Represents an immutable execution record emitted by the scheduler to `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl`:
+Represents an immutable execution record appended to the test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl` (previously `.zqk/logs/scheduler/cvs/test-bundles/`):
 ```go
 type HealthRecord struct {
     BundleCommandFingerprint string `json:"bundle_command_fingerprint"`
@@ -182,7 +182,7 @@ sequenceDiagram
 The subsystem handles all operational failure modes and boundary conditions:
 
 ### 1. Relative vs. Absolute Log Paths
-Bundle log paths may be relative to the workspace root or absolute paths (e.g., when executed in ephemeral runners). The gate normalizes relative paths via `filepath.Join(repoRoot, resolvedLogPath)` while preserving absolute paths as-is.
+Test log paths may be relative to the workspace root or absolute paths (e.g., when executed in ephemeral runners). The gate normalizes relative paths via `filepath.Join(repoRoot, resolvedLogPath)` while preserving absolute paths as-is.
 
 ### 2. Append-Only Log Noise Tolerance
 In active swarms, `health.jsonl` may contain interleaved blank lines or malformed lines from aborted processes. The scanner safely skips blank lines and unmarshaling errors, focusing strictly on valid JSON records matching the candidate job or fingerprint.
@@ -194,7 +194,7 @@ The file scanner operates over line-delimited records. Lines exceeding standard 
 Verification matches on either `BundleCommandFingerprint == fingerprint` or `JobID == jobID`. This allows re-runs with identical command fingerprints or targeted job runs to be reconciled accurately without lock-in.
 
 ### 5. Multi-Run Retries & Flake Recovery
-If an earlier test bundle run failed but was subsequently re-executed and passed, `health.jsonl` will contain multiple entries. The subsystem inspects `matchingRecords[len(matchingRecords)-1]`—the latest record is strictly authoritative. If the latest record is green with zero failures, the gate passes.
+If an earlier test run failed but was subsequently re-executed and passed, `health.jsonl` will contain multiple entries. The subsystem inspects `matchingRecords[len(matchingRecords)-1]`—the latest record is strictly authoritative. If the latest record is green with zero failures, the gate passes.
 
 ---
 
@@ -208,14 +208,11 @@ If an earlier test bundle run failed but was subsequently re-executed and passed
 
 ### Operational CLI Commands
 
-When developing or executing tasks, closure evidence is produced automatically by the test runner and scheduler:
+When developing or executing tasks, closure evidence is produced automatically by the test runner:
 
 ```bash
-# Execute test bundles and record fingerprints in health.jsonl
+# Run a test case and record its fingerprint in health.jsonl
 zqk test run <test-case-id>
-
-# Run scheduler daemon to process and record verification bundles
-zqk scheduler status
 
 # Validate object closure evidence directly via validation engine
 zqk system check
@@ -227,10 +224,10 @@ zqk system check
 
 | Symptom / Error | Root Cause | Remediation Procedure |
 | :--- | :--- | :--- |
-| `object lacks machine-checkable closure evidence` | The object lacks `job_id`, `bundle_log_path`, or `bundle_command_fingerprint` in either nested or top-level form. | Ensure the task was executed through the runner/scheduler. Attach the generated `evidence` block containing `job_id`, `log_path`, and `fingerprint`. |
-| `bundle log "..." not found on disk` | The test bundle log path referenced does not exist in the working directory. | Check path relative to repository root. Ensure test execution output was preserved and not cleaned up prematurely. |
-| `bundle log "..." is empty` | The test bundle log exists but has a file size of 0 bytes. | Re-run the test suite to generate complete test output. Zero-length logs are rejected as non-verifiable. |
-| `cannot read health.jsonl at ...` | The scheduler health log file `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl` is missing. | Run `zqk scheduler health-check` or execute a test bundle to initialize the health log directory and stream. |
-| `fingerprint "..." (job "...") not found in health.jsonl` | Neither the command fingerprint nor the scheduler job ID appears in `health.jsonl`. | Verify that the tests were run under the scheduler/runner harness that emits health telemetry. Check for typos in the fingerprint. |
-| `fingerprint "..." latest outcome is "fail" with N failed tests` | The latest execution recorded in `health.jsonl` resulted in a test failure or non-zero failed test count. | Fix the failing test cases and re-run the bundle. The latest record must have `test_outcome: "pass"` and `tests_failed: 0`. |
+| `object lacks machine-checkable closure evidence` | The object lacks `job_id`, `bundle_log_path`, or `bundle_command_fingerprint` in either nested or top-level form. | Ensure the task was executed through the test runner. Attach the generated `evidence` block containing `job_id`, `log_path`, and `fingerprint`. |
+| `bundle log "..." not found on disk` | The test log path referenced does not exist in the working directory. | Check path relative to repository root. Ensure test execution output was preserved and not cleaned up prematurely. |
+| `bundle log "..." is empty` | The test log exists but has a file size of 0 bytes. | Re-run the test suite to generate complete test output. Zero-length logs are rejected as non-verifiable. |
+| `cannot read health.jsonl at ...` | The test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl` is missing. | Run `zqk test run <test-case-id>` to create the health file and record the run. |
+| `fingerprint "..." (job "...") not found in health.jsonl` | Neither the command fingerprint nor the scheduler job ID appears in `health.jsonl`. | Verify that the tests were run with `zqk test run`, which emits health telemetry. Check for typos in the fingerprint. |
+| `fingerprint "..." latest outcome is "fail" with N failed tests` | The latest execution recorded in `health.jsonl` resulted in a test failure or non-zero failed test count. | Fix the failing test cases and re-run them. The latest record must have `test_outcome: "pass"` and `tests_failed: 0`. |
 | `error reading health.jsonl: bufio.Scanner: token too long` | A single line in `health.jsonl` exceeds the 64KB token buffer limit. | Inspect `health.jsonl` for corrupted runaway lines. Truncate or rotate the log file to restore valid JSON lines. |

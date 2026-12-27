@@ -10,7 +10,7 @@ import (
 
 func TestLimits_DeterministicMinOnAliasKeysAndMerge(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, paths.ProjectDataDir, paths.TestBundlesDir)
+	dir := filepath.Dir(LimitsFilePath(root))
 	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir failed: %v", err)
 	}

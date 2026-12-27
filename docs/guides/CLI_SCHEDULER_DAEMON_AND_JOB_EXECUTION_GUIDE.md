@@ -33,7 +33,7 @@ flowchart TD
 
     subgraph ExecutionPlane["Recurrent Job Execution"]
         ConvergenceJobs["Convergence Agent Prompt Generation"]
-        HealthTailJobs["Test Bundle Health & Telemetry"]
+        HealthTailJobs["Test Health & Telemetry"]
         StorageHygieneJobs["Steward Storage & CAS Scavenge"]
     end
 
@@ -99,7 +99,7 @@ During repository refactors, network instability, or CI gate maintenance, operat
 zqk scheduler skip-window set --for 30m --match-all
 
 # Skip specific jobs until a target RFC3339 timestamp
-zqk scheduler skip-window set --until 2026-10-15T00:00:00Z --job-type test-bundle
+zqk scheduler skip-window set --until 2026-10-15T00:00:00Z --job-type convergence_session_tick
 
 # Inspect active skip window status and filters
 zqk scheduler skip-window status

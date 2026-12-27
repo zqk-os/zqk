@@ -723,14 +723,14 @@ func (b *SchedulerJobBuilder) addSchedulerJobFieldsPart12() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("metadata", "object").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("system.").
-			AutomationHooks("used for bundle metadata and execution parameters.").
+			AutomationHooks("used for job metadata and execution parameters.").
 			Cardinality("zero_or_one").
 			Criticality("composition").
 			Default(nil).
 			Dependencies("none.").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("Structured metadata dictionary for test bundles and execution parameters.").
+			Purpose("Structured metadata dictionary for job execution parameters.").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"scheduler",

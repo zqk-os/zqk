@@ -11,21 +11,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/testpackageconcurrency"
 )
 
-// syncPackageConcurrencyLimits merges scan output (.zqk/test-bundles/package_concurrency_limits.json),
-// SCH-run-* job metadata, and a conservative default for any remaining go-test package paths.
+// syncPackageConcurrencyLimits merges the on-disk policy (testpackageconcurrency.LimitsFilePath,
+// with its legacy fallback) and a conservative default for any remaining go-test package paths.
 func (s *Scheduler) syncPackageConcurrencyLimits(rawJobs []map[string]any) {
 	if s == nil || s.packageConcurrencyLimiter == nil || s.projectRoot == emptyValue {
 		return
 	}
-	fileMap, err := testpackageconcurrency.ReadLimitsMap(s.projectRoot)
-	if err != nil {
-		fileMap = make(map[string]int)
+	merged, err := testpackageconcurrency.ReadLimitsMap(s.projectRoot)
+	if err != nil || merged == nil {
+		merged = make(map[string]int)
 	}
-	if fileMap == nil {
-		fileMap = make(map[string]int)
-	}
-	jobMap := packageConcurrencyLimitsFromSchedulerJobRaw(rawJobs)
-	merged := testpackageconcurrency.MergeLimitMaps(fileMap, jobMap)
 	def := getSchedulerDefaultPackageConcurrency()
 	if def > 0 {
 		for _, raw := range rawJobs {
