@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // FormatResultJSON serializes a ReportResult to a JSON string.
@@ -31,12 +33,20 @@ func FormatResultJSON(res ReportResult, indent bool) (string, error) {
 func FormatResultTable(res ReportResult) (string, error) {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "=== REPORT: %s ===\n", strings.ToUpper(string(res.ReportType)))
-	fmt.Fprintf(&sb, "Status:    %s\n", res.Status)
-	fmt.Fprintf(&sb, "Message:   %s\n", res.Message)
-	fmt.Fprintf(&sb, "Timestamp: %s\n", res.Timestamp.Format(time.RFC3339))
-	if res.Metadata.Environment != "" {
-		fmt.Fprintf(&sb, "Env:       %s\n", res.Metadata.Environment)
+	header := []strutil.KeyValue{
+		{Key: "Status", Value: res.Status},
+		{Key: "Message", Value: res.Message},
+		{Key: "Timestamp", Value: res.Timestamp.Format(time.RFC3339)},
 	}
+	if res.Metadata.Environment != "" {
+		header = append(header, strutil.KeyValue{Key: "Env", Value: res.Metadata.Environment})
+	}
+	sb.WriteString(strutil.KeyValueBlock{
+		Pairs:     header,
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  resultHeaderKeyWidth,
+	}.String())
 	sb.WriteString("--- METRICS ---\n")
 
 	keys := make([]string, 0, len(res.Data))
@@ -45,12 +55,23 @@ func FormatResultTable(res ReportResult) (string, error) {
 	}
 	sort.Strings(keys)
 
+	metrics := make([]strutil.KeyValue, 0, len(keys))
 	for _, k := range keys {
-		fmt.Fprintf(&sb, "%-22s: %v\n", k, res.Data[k])
+		metrics = append(metrics, strutil.KeyValue{Key: k, Value: fmt.Sprint(res.Data[k])})
 	}
+	sb.WriteString(strutil.KeyValueBlock{
+		Pairs:     metrics,
+		Separator: ": ",
+		KeyWidth:  resultMetricKeyWidth,
+	}.String())
 
 	return sb.String(), nil
 }
+
+const (
+	resultHeaderKeyWidth = 10
+	resultMetricKeyWidth = 22
+)
 
 // FormatResultMap returns a map projection of the ReportResult envelope.
 func FormatResultMap(res ReportResult) map[string]any {

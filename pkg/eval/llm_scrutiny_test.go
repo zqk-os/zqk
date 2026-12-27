@@ -156,3 +156,46 @@ func TestDiscoverLogs_FilterSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, logs)
 }
+
+func TestFormatTable_PinsLayout(t *testing.T) {
+	rep := eval.ScrutinyReport{
+		GeneratedAt:       time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC),
+		LogsParsed:        4,
+		TotalInteractions: 120,
+		ModelsScrutinized: 2,
+		ScannedLocations: []eval.ScannedLocation{
+			{Scope: "project", Path: ".zqk/logs", LogsFound: 3},
+		},
+		Rankings: []eval.ModelRankingMetrics{
+			{Rank: 1, Model: "claude-sonnet", Provider: "anthropic", TotalInteractions: 100, SuccessRate: 0.95, SyntacticValidRate: 1, CompositeScore: 97.25, TuningFeedback: []string{"keep prompts short"}},
+			{Rank: 12345, Model: "a-very-long-model-identifier-that-overflows", Provider: "self-hosted-cluster", TotalInteractions: 123456789, SuccessRate: 0.5, SyntacticValidRate: 0.123, CompositeScore: 1234567.5, TopFailureModes: []string{"syntax", "timeout"}},
+		},
+	}
+
+	banner := strings.Repeat("=", 88) + "\n"
+	rule := strings.Repeat("-", 88) + "\n"
+	want := strings.Join([]string{
+		banner,
+		"                 LLM INTERACTION SCRUTINY & MODEL CORRECTNESS RANKING\n",
+		banner,
+		"Generated At       : 2026-12-27T10:00:00Z\n",
+		"Logs Parsed        : 4\n",
+		"Total Interactions : 120\n",
+		"Models Evaluated   : 2\n",
+		"Scanned Locations  :\n",
+		"  • [project] .zqk/logs (3 log(s))\n",
+		"\n",
+		"RANK  MODEL                     PROVIDER     TOTAL    SUCCESS    SYNTAX-OK    SCORE   \n",
+		rule,
+		"#1    claude-sonnet             anthropic    100      95.0     % 100.0      % 97.2   \n",
+		"#12345 a-very-long-model-ide...  self-hosted-cluster 123456789 50.0     % 12.3       % 1234567.5\n",
+		rule,
+		"\n",
+		"--- Model Prompt Honing & Tuning Recommendations ---\n",
+		"• [claude-sonnet] (Rank #1, Score: 97.2):\n",
+		"    → keep prompts short\n",
+		"• [a-very-long-model-identifier-that-overflows] (Rank #12345, Score: 1234567.5):\n",
+		"    Frequent failure modes: syntax, timeout\n",
+	}, "")
+	assert.Equal(t, want, eval.FormatTable(rep))
+}
