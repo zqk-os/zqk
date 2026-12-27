@@ -305,3 +305,32 @@ func TestPolyglotIndexStatsBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestFormatPolyglotIndexStats_PinsLayout(t *testing.T) {
+	stats := &PolyglotIndexStats{
+		Root:              "/repo",
+		TotalFiles:        12,
+		TotalIndexedFiles: 9,
+		TotalSymbols:      140,
+		TotalBytes:        3 << 20,
+		LanguagesDetected: 2,
+		DurationMs:        87,
+		Truncated:         true,
+		ByLanguage: []LanguageSymbolStats{
+			{Language: "go", FilesScanned: 10, FilesWithSymbols: 8, SymbolCount: 120, Kinds: map[string]int{"func": 80, "struct": 40}, TotalBytes: 2 << 20, CoveragePct: 80},
+			{Language: "typescript", FilesScanned: 2, FilesWithSymbols: 1, SymbolCount: 20, TotalBytes: 1 << 20, CoveragePct: 50},
+		},
+	}
+
+	want := strings.Join([]string{
+		"Polyglot Symbol Index Stats (/repo) [truncated]\n",
+		"Files: 12 | Indexed: 9 (75.00%) | Symbols: 140 | Languages: 2 | Size: 3.00 MiB | Duration: 87ms\n",
+		"\n",
+		"LANGUAGE    FILES  INDEXED  SYMBOLS  COVERAGE  SIZE      KINDS\n",
+		"go          10     8        120      80.00%    2.00 MiB  func:80, struct:40\n",
+		"typescript  2      1        20       50.00%    1.00 MiB  -\n",
+	}, "")
+	if got := FormatPolyglotIndexStats(stats); got != want {
+		t.Errorf("FormatPolyglotIndexStats layout changed:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
