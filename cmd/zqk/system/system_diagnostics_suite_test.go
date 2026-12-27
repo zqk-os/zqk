@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/migration/scanner"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -970,9 +971,9 @@ func TestSystemDiagnostic_Reminders(t *testing.T) {
 	t.Parallel()
 
 	// formatReminderDuration
-	assert.Equal(t, "45s", formatReminderDuration(45*time.Second))
-	assert.Equal(t, "20m", formatReminderDuration(20*time.Minute))
-	assert.Equal(t, "2.5h", formatReminderDuration(150*time.Minute))
+	assert.Equal(t, "45s", strutil.FormatDurationAge(45*time.Second))
+	assert.Equal(t, "20m", strutil.FormatDurationAge(20*time.Minute))
+	assert.Equal(t, "2.5h", strutil.FormatDurationAge(150*time.Minute))
 
 	// checkCLIReminder with missing flag file
 	tmpDir := t.TempDir()
