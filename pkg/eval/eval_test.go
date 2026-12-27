@@ -35,6 +35,7 @@ func TestEvalTemplate_StaticInvariants(t *testing.T) {
 		SchemaVersion: 1,
 		TemplateID:    "EVAL-TEST-001",
 		Title:         "Test Evaluation Template",
+		FastPath:      eval.FastPathSpec{Rules: []string{eval.RuleNoRawOSCalls}},
 		Dimensions: map[string]eval.DimensionSpec{
 			"HCODE":   {Weight: 0.5, Threshold: 4.0},
 			"EFFPERF": {Weight: 0.5, Threshold: 3.5},
@@ -111,10 +112,12 @@ func Run() {
 `
 	require.NoError(t, fileutil.WriteFile(dirtyFile, []byte(dirtySrc), paths.FilePerm644))
 
-	engine := eval.NewEngine(tmpDir)
+	minter := &recordingMinter{id: "TDE-EVAL-RECORDED-1"}
+	engine := eval.NewEngine(tmpDir).WithRemediationSink(minter)
 	tmpl := &eval.EvalTemplate{
 		TemplateID: "EVAL-GO-HYGIENE-V1",
 		Title:      "Go Code Hygiene",
+		FastPath:   eval.FastPathSpec{Rules: []string{eval.RuleNoRawOSCalls}},
 		Dimensions: map[string]eval.DimensionSpec{
 			"HCODE": {Weight: 1.0, Threshold: 4.5},
 		},
@@ -138,7 +141,8 @@ func Run() {
 	assert.Less(t, dirtyResult.CompositeScore, 5.0)
 	assert.NotEmpty(t, dirtyResult.Violations)
 	assert.Equal(t, "POL-CODE-006", dirtyResult.Violations[0].Rule)
-	assert.NotEmpty(t, dirtyResult.Remediations)
+	assert.Equal(t, []string{"TDE-EVAL-RECORDED-1"}, dirtyResult.Remediations)
+	assert.Empty(t, dirtyResult.RemediationError)
 
 	// 3. Negative boundary: non-existent target fails gracefully
 	_, err = engine.Execute(context.Background(), tmpl, filepath.Join("pkg", "nonexistent"))
@@ -154,6 +158,9 @@ func TestLoadTemplate(t *testing.T) {
 kind: eval_template
 template_id: EVAL-CANONICAL-001
 title: Canonical Go Evaluation
+fast_path:
+  rules:
+    - no_raw_os_calls
 dimensions:
   HCODE:
     weight: 1.0

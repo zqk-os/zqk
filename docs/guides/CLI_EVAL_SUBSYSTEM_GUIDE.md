@@ -44,6 +44,8 @@ zqk eval run --template .zqk/eval/templates/go-ast-hygiene.yaml --target pkg/val
 | `-f, --format` | profile default | Output format: `table`, `json`, `yaml`, `markdown` (`md`). |
 | `--json` | `false` | Shorthand flag to force JSON scorecard output. |
 
+The template is validated before any target is scanned, and failed runs persist their remediation records; see [section 3](#3-template-validation--remediation-records).
+
 ### `zqk eval matrix`
 
 Score a convergence session against a declarative template:
@@ -94,9 +96,39 @@ Validate a template specification before committing:
 zqk eval validate --file .zqk/eval/templates/go-ast-hygiene.yaml
 ```
 
+Rejected templates exit non-zero; see [section 3](#3-template-validation--remediation-records) for the rules.
+
 ---
 
-## 3. Import Parity & Skill Reduction Commands
+## 3. Template Validation & Remediation Records
+
+### Rule-set validation
+
+Validation is fail-closed: `zqk eval validate` exits non-zero, and `zqk eval run` / `zqk eval matrix` refuse to load the template, when:
+
+| Condition | Typed error (`pkg/eval`) |
+| :--- | :--- |
+| A `fast_path.rules` entry names a rule the engine does not implement | `ErrUnknownFastPathRule` |
+| A `fast_path.rules` entry is blank, or a known rule has a missing or malformed argument (for example `line_limit: many`) | `ErrInvalidFastPathRule` |
+| The template declares no `fast_path.rules` and no `rubric_items` (an empty rule set would score every target 5.0) | `ErrEmptyRuleSet` |
+
+Supported `fast_path.rules` forms:
+
+| Rule | Checks |
+| :--- | :--- |
+| `no_raw_os_calls` | `POL-CODE-006` direct `os.*` filesystem calls in Go targets. |
+| `text_present:<pattern>` / `text_absent:<pattern>` | The pattern appears in at least one target file, or appears in none. |
+| `line_limit:<n>` / `word_limit:<n>` | Each target file stays within `n` lines or words (`n` must be a positive integer). |
+| `new_file_matching:<glob>` | At least one target file matches the glob. |
+| `file_unchanged:<path>[:<sha256>]` | The file matches `target.baseline_dir` or the given hash. |
+
+### Remediation records
+
+With `--auto-mint` (the default), a failed `zqk eval run` writes one `technical_debt` object (`status: originated`, `debt_type: maintainability`, `impact_assessment` from `remediation.priority`, defaulting to `high`) through kernel storage. Its id appears under **Minted Remediations** (`remediations` in JSON/YAML) only after it has been read back, so `zqk object count technical_debt` always includes every listed id. If nothing could be written, the run lists no id and prints **Remediation Not Recorded** (`remediation_error`) with the reason. The run still exits non-zero.
+
+---
+
+## 4. Import Parity & Skill Reduction Commands
 
 ### `zqk eval parity`
 
@@ -148,13 +180,13 @@ zqk eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --candidate-fi
 
 ---
 
-## 4. `POL-CODE-006` Filesystem Abstraction Scope
+## 5. `POL-CODE-006` Filesystem Abstraction Scope
 
 The Go AST hygiene template (`EVAL-GO-AST-HYGIENE-V1`) enforces `POL-CODE-006`, requiring direct filesystem I/O operations (`os.ReadFile`, `os.WriteFile`, `os.Stat`, `os.ReadDir`, `os.MkdirAll`, `os.Remove`, `os.Rename`, `os.OpenFile`, etc.) to route through `pkg/utils/fileutil` so test-isolation guards and atomic-write invariants remain universally enforced. Non-filesystem process and environment calls (`os.Getpid`, `os.Getuid`, `os.Environ`, `os.Getenv`) are intentionally excluded to eliminate false positives.
 
 ---
 
-## 5. Related Documentation
+## 6. Related Documentation
 
 - [Generic Scenario Evaluation Framework](../architecture/GENERIC_SCENARIO_EVALUATION_FRAMEWORK.md)
 - [Scenario Convergence Matrix Engine](../architecture/SCENARIO_CONVERGENCE_MATRIX_ENGINE.md)
