@@ -497,6 +497,11 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
 	defer releaseSkipWait()
 
+	durabilityBarrier := storage.AcquireInitDurabilityBarrier()
+	defer func() {
+		logging.LogSwallowedError(durabilityBarrier(context.Background()))
+	}()
+
 	if err := executeInitByMode(mode, projectRoot, projectName, template, snapshotPath, importOntology, force, merge, wipe, discover, simple, advanced, noStarter, logger, progress); err != nil {
 		return err
 	}
@@ -519,6 +524,9 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	FlushPendingObjectIDCachePersist()
 	if pendingErr := storage.FlushObjectIDCachePending(projectRoot); pendingErr != nil {
 		logging.LogSwallowedError(pendingErr)
+	}
+	if err := commitInitDurability(cmdCtx, projectRoot, durabilityBarrier); err != nil {
+		return err
 	}
 
 	progress.Done()
@@ -572,7 +580,11 @@ func runGreenfieldInit(projectRoot, projectName, template string, force, noStart
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 
+	force = resumeInterruptedGreenfieldInit(projectRoot, force, logger)
 	if err := checkGreenfieldAlreadyInitialized(projectRoot, force, logger); err != nil {
+		return err
+	}
+	if err := markInitIncomplete(projectRoot); err != nil {
 		return err
 	}
 

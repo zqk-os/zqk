@@ -22,7 +22,8 @@ func TestNewCAS_EnforcesSchemaRequiredFields_Issue2890(t *testing.T) {
 	testRoot := setupTestProjectRoot(t)
 	require.NotEmpty(t, testRoot)
 
-	// 1. `zqk new technical_debt --cas` missing debt_type, impact_assessment, target_resolution_date must fail early.
+	// 1. `zqk new technical_debt --cas` missing debt_type and target_resolution_date (no template default) must
+	// fail early; impact_assessment is filled from its template default `low` (GH #3559) and is not reported.
 	var outBuf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &outBuf)
 	cmd := NewNewCmd()
@@ -37,9 +38,10 @@ func TestNewCAS_EnforcesSchemaRequiredFields_Issue2890(t *testing.T) {
 	require.Error(t, err, "expected zqk new technical_debt --cas without schema-required fields to fail")
 
 	errMsg := err.Error()
-	for _, field := range []string{"debt_type", "impact_assessment", "target_resolution_date"} {
+	for _, field := range []string{"debt_type", "target_resolution_date"} {
 		require.True(t, strings.Contains(errMsg, field), "expected error to mention missing required field %q, got: %s", field, errMsg)
 	}
+	require.False(t, strings.Contains(errMsg, "impact_assessment"), "impact_assessment has a template default and must not be reported missing, got: %s", errMsg)
 
 	// Verify nothing was written to technical_debt CAS storage.
 	tdeDir := filepath.Join(testRoot, paths.ProcessDir, objects.GetDirectoryFromKind(objects.KindTechnicalDebt))
