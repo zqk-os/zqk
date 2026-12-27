@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/systemcheck/asynccheck"
 )
 
@@ -42,9 +43,9 @@ func TestCalculateRemainingTime(t *testing.T) {
 }
 
 func TestFormatDuration(t *testing.T) {
-	require.Equal(t, "45s", asynccheck.FormatDuration(45*time.Second))
-	require.Equal(t, "02:30", asynccheck.FormatDuration(150*time.Second))
-	require.Equal(t, "01:15:00", asynccheck.FormatDuration(75*time.Minute))
+	require.Equal(t, "45s", strutil.FormatDurationClock(45*time.Second))
+	require.Equal(t, "02:30", strutil.FormatDurationClock(150*time.Second))
+	require.Equal(t, "01:15:00", strutil.FormatDurationClock(75*time.Minute))
 }
 
 func TestEmitCheckProgressEventViaCoordinator_EmptyRoot(t *testing.T) {

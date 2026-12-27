@@ -173,7 +173,7 @@ func TestRenderPlanTable_AppliedDiffDiagnosticsAndFlushError(t *testing.T) {
 		}
 	}
 
-	// Failing underlying writer causes tabwriter Flush to return an error.
+	// A failing underlying writer makes the table render return its error.
 	err := renderPlanTable(failingWriter{err: errors.New("flush failed")}, plan)
 	if err == nil || !strings.Contains(err.Error(), "flush failed") {
 		t.Fatalf("expected flush error, got %v", err)

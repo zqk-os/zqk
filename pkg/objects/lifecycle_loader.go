@@ -302,10 +302,11 @@ func (ll *LifecycleLoader) LoadLifecycle(kind string) (*Lifecycle, error) {
 		stamp = stampmemo.Of(lifecyclePath)
 	}
 	return ll.cache.Load(kind, stamp, func() (*Lifecycle, error) {
-		lifecycle, err := parseLifecycleFile(lifecyclePath)
+		lifecycle, err := parseLifecycleOrBuiltin(lifecyclePath)
 		if err != nil {
 			return nil, err
 		}
+		location := lifecycle.Location
 		if lifecycle.Extends != emptyValue {
 			parentLifecycle, err := ll.loadLifecycleWithExtends(lifecycle.Extends, make(map[string]bool))
 			if err != nil {
@@ -314,7 +315,10 @@ func (ll *LifecycleLoader) LoadLifecycle(kind string) (*Lifecycle, error) {
 			merged := ll.mergeLifecycles(parentLifecycle, lifecycle)
 			lifecycle = &merged
 		}
-		lifecycle.Location = pathRefForFile(lifecyclePath)
+		if location == emptyValue {
+			location = pathRefForFile(lifecyclePath)
+		}
+		lifecycle.Location = location
 		return lifecycle, nil
 	})
 }
@@ -814,7 +818,7 @@ func (ll *LifecycleLoader) loadLifecycleWithExtends(lifecycleName string, visite
 	kind := resolveLifecycleKindName(lifecycleName)
 
 	lifecyclePath := ll.findLifecyclePath(ll.getLifecyclesDir(), kind)
-	lifecycle, err := parseLifecycleFile(lifecyclePath)
+	lifecycle, err := parseLifecycleOrBuiltin(lifecyclePath)
 	if err != nil {
 		return nil, err
 	}

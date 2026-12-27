@@ -204,11 +204,5 @@ func defaultPlaceholder(val string) string {
 }
 
 func truncateDigest(digest string) string {
-	if digest == "" {
-		return "-"
-	}
-	if len(digest) <= digestShortLen {
-		return digest
-	}
-	return digest[:digestShortLen]
+	return strutil.OrDefault(strutil.ShortHash(digest, digestShortLen), "-")
 }

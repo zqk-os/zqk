@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+var reportTableHeaders = []string{"CHECK", "STATUS", "DETAIL", "REMEDIATION"}
 
 // Run executes check parsing, optional auditor key migration, evaluation, and optional --fix remediations.
 func Run(ctx context.Context, opts RunOptions, deps Deps) (RunResult, error) {
@@ -198,25 +200,15 @@ func FormatReportTable(report *Report) string {
 	writeFmt(&buf, "System Doctor Diagnostics (%s)\n", strings.ToUpper(report.OverallStatus))
 	buf.WriteString("=================================\n")
 
-	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL\tREMEDIATION"); err != nil {
-		logging.LogSwallowedError(err)
-		return buf.String()
-	}
-	for _, chk := range report.Checks {
+	rows := make([][]string, len(report.Checks))
+	for i, chk := range report.Checks {
 		remediation := chk.Remediation
 		if remediation == "" {
 			remediation = "-"
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation); err != nil {
-			logging.LogSwallowedError(err)
-			return buf.String()
-		}
+		rows[i] = []string{chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation}
 	}
-	if err := tw.Flush(); err != nil {
-		logging.LogSwallowedError(err)
-		return buf.String()
-	}
+	buf.WriteString(strutil.Table{Headers: reportTableHeaders, Rows: rows}.String())
 
 	if len(report.Remediations) > 0 {
 		buf.WriteString("\nRemediations Applied:\n")

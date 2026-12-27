@@ -35,7 +35,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [audit](./audit/) | `github.com/zqk-os/zqk/pkg/audit` | 2+6 | 6 | - | ❌ - | High-volume audit log streaming, event persistence, and validation policies. |
 | [authcred](./authcred/) | `github.com/zqk-os/zqk/pkg/authcred` | 20+26 | 26 | - | ❌ - | Secure credential storage, token management, and authentication provider integration. |
 | [batchaf](./batchaf/) | `github.com/zqk-os/zqk/pkg/batchaf` | 2+4 | 4 | - | ❌ - | Batch aggregation and resolution for orphaned requirements, goals, and backlog items. |
-| [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 6+13 | 13 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
+| [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 7+14 | 14 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
 | [brand](./brand/) | `github.com/zqk-os/zqk/pkg/brand` | 2+6 | 6 | substitution | ❌ - | Product branding, executable names, channel flags, and environment variable namespace configuration. |
 | [bridge](./bridge/) | `github.com/zqk-os/zqk/pkg/bridge` | 3+5 | 5 | engine, impl | ❌ - | Bidirectional communication bridge connecting IDEs and external tools with the kernel. |
 | [broker](./broker/) | `github.com/zqk-os/zqk/pkg/broker` | 11+7 | 7 | approval, container | ❌ - | Broker component and domain abstractions for ZQK Core. |
@@ -45,14 +45,14 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [ci](./ci/) | `github.com/zqk-os/zqk/pkg/ci` | 2+5 | 5 | - | ❌ - | Ci component and domain abstractions for ZQK Core. |
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+15 | 15 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
-| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 57+93 | 93 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
+| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 57+94 | 94 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
 | [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+47 | 47 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+4 | 4 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
 | [community](./community/) | `github.com/zqk-os/zqk/pkg/community` | 4+59 | 59 | - | ❌ - | Open-source community distribution, telemetry anonymization, docs portal, and packaging. |
 | [concurrency](./concurrency/) | `github.com/zqk-os/zqk/pkg/concurrency` | 13+15 | 15 | - | ✅ [README](./concurrency/README.md) | This package provides standardized concurrency primitives and patterns to ensure consistent, safe, and observable concurrent op... |
 | [config](./config/) | `github.com/zqk-os/zqk/pkg/config` | 12+17 | 17 | - | ❌ - | Kernel configuration loading, YAML parsing, environment overrides, and schema validation. |
-| [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+3 | 3 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
+| [configsync](./configsync/) | `github.com/zqk-os/zqk/pkg/configsync` | 10+4 | 4 | - | ❌ - | Configsync component and domain abstractions for ZQK Core. |
 | [consensus](./consensus/) | `github.com/zqk-os/zqk/pkg/consensus` | 6+6 | 6 | - | ❌ - | Consensus component and domain abstractions for ZQK Core. |
 | [context](./context/) | `github.com/zqk-os/zqk/pkg/context` | 16+14 | 14 | - | ❌ - | Context management, security principal propagation, and request-scoped state. |
 | [contextevents](./contextevents/) | `github.com/zqk-os/zqk/pkg/contextevents` | 3+3 | 3 | - | ❌ - | Event dispatching and subscription scoped to execution contexts. |
@@ -142,7 +142,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [objectget](./objectget/) | `github.com/zqk-os/zqk/pkg/objectget` | 9+7 | 7 | - | ❌ - | Object retrieval, lazy loading, dereferencing, and relationship expansion. |
 | [objectidcache](./objectidcache/) | `github.com/zqk-os/zqk/pkg/objectidcache` | 11+13 | 13 | - | ❌ - | The ObjectIDCache implementation extracted from cmd/zqk/system. CLI audit, coordinator events, cache-item strategy, and project... |
 | [objectrecord](./objectrecord/) | `github.com/zqk-os/zqk/pkg/objectrecord` | 1+2 | 2 | - | ❌ - | Objectrecord component and domain abstractions for ZQK Core. |
-| [objects](./objects/) | `github.com/zqk-os/zqk/pkg/objects` | 89+118 | 118 | koi | ❌ - | Kernel object graph repository, schema registration, and persistence adapters. |
+| [objects](./objects/) | `github.com/zqk-os/zqk/pkg/objects` | 90+119 | 119 | koi | ❌ - | Kernel object graph repository, schema registration, and persistence adapters. |
 | [observability](./observability/) | `github.com/zqk-os/zqk/pkg/observability` | 2+4 | 4 | - | ❌ - | Telemetry, distributed tracing spans, and operational visibility. |
 | [observer](./observer/) | `github.com/zqk-os/zqk/pkg/observer` | 13+16 | 16 | - | ❌ - | Event observation, AST entity extraction, and state tracking across system components. |
 | [ontology](./ontology/) | `github.com/zqk-os/zqk/pkg/ontology` | 5+5 | 5 | - | ❌ - | Ontological relationship validation, semantic modeling, and hierarchy graphs. |
@@ -151,6 +151,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [orchestration](./orchestration/) | `github.com/zqk-os/zqk/pkg/orchestration` | 14+11 | 11 | adversarial, intent, +4 more | ❌ - | Orchestration component and domain abstractions for ZQK Core. |
 | [orgpack](./orgpack/) | `github.com/zqk-os/zqk/pkg/orgpack` | 1+1 | 1 | - | ❌ - | Organizational hierarchy and team structure pack. |
 | [osmosis](./osmosis/) | `github.com/zqk-os/zqk/pkg/osmosis` | 0+0 | 0 | github | ❌ - | Bi-directional state osmosis between local workspace and Knowledge Kernel graph. |
+| [ossharness](./ossharness/) | `github.com/zqk-os/zqk/pkg/ossharness` | 5+6 | 6 | ossharnesstest | ❌ - | Discovers, health-checks and profiles already-installed open-source models (Ollama or any OpenAI-compatible endpoint) so `zqk a... |
 | [osslaunch](./osslaunch/) | `github.com/zqk-os/zqk/pkg/osslaunch` | 0+1 | 1 | - | ❌ - | Open-source launch automation, release readiness gates, and pre-flight checks. |
 | [outboundguard](./outboundguard/) | `github.com/zqk-os/zqk/pkg/outboundguard` | 5+6 | 6 | - | ❌ - | Outboundguard component and domain abstractions for ZQK Core. |
 | [outputtypes](./outputtypes/) | `github.com/zqk-os/zqk/pkg/outputtypes` | 1+1 | 1 | - | ❌ - | Standardized CLI output format types, table formatters, and serialization. |
@@ -188,7 +189,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [safepath](./safepath/) | `github.com/zqk-os/zqk/pkg/safepath` | 2+6 | 6 | - | ❌ - | Builds filesystem paths confined under a root directory to mitigate directory traversal when joining untrusted or external segm... |
 | [scaffold](./scaffold/) | `github.com/zqk-os/zqk/pkg/scaffold` | 0+1 | 1 | - | ❌ - | Scaffold component and domain abstractions for ZQK Core. |
 | [scenario](./scenario/) | `github.com/zqk-os/zqk/pkg/scenario` | 6+11 | 11 | - | ❌ - | Convergence lifecycle end-to-end tests (storage-backed CVS updates). Coverage: measure → BuildSuggestedConvergenceSessionFields... |
-| [scheduler](./scheduler/) | `github.com/zqk-os/zqk/pkg/scheduler` | 217+312 | 312 | clusterstatus, hostservice, transceiver | ❌ - | Distributed job scheduler, cron execution, maintenance tasks, and test scans. |
+| [scheduler](./scheduler/) | `github.com/zqk-os/zqk/pkg/scheduler` | 218+313 | 313 | clusterstatus, hostservice, transceiver | ❌ - | Distributed job scheduler, cron execution, maintenance tasks, and test scans. |
 | [screencap](./screencap/) | `github.com/zqk-os/zqk/pkg/screencap` | 2+5 | 5 | - | ✅ [README](./screencap/README.md) | pkg/screencap provides headless and interactive terminal automation coupled with native screen, window, and rectangular region... |
 | [search](./search/) | `github.com/zqk-os/zqk/pkg/search` | 32+35 | 35 | interceptor | ✅ [README](./search/README.md) | pkg/search provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural quer... |
 | [seatworker](./seatworker/) | `github.com/zqk-os/zqk/pkg/seatworker` | 1+5 | 5 | - | ✅ [README](./seatworker/README.md) | pkg/seatworker provides OS supervisor installation and lifecycle management for persistent autonomous agent worker processes (z... |
@@ -211,7 +212,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [storagetesting](./storagetesting/) | `github.com/zqk-os/zqk/pkg/storagetesting` | 4+3 | 3 | - | ❌ - | Holds the minimal interfaces and option structs shared by [github.com/zqk-os/zqk/pkg/testing.SetupCompleteTestEnvironment] and... |
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
-| [strutil](./strutil/) | `github.com/zqk-os/zqk/pkg/strutil` | 9+12 | 12 | - | ❌ - | String manipulation, token extraction, and text formatting utilities. |
+| [strutil](./strutil/) | `github.com/zqk-os/zqk/pkg/strutil` | 15+18 | 18 | - | ❌ - | String manipulation, token extraction, and text formatting utilities. |
 | [studio](./studio/) | `github.com/zqk-os/zqk/pkg/studio` | 5+9 | 9 | components | ❌ - | Visual Studio Web UI backend, asset serving, and interactive dashboard APIs. |
 | [supervision](./supervision/) | `github.com/zqk-os/zqk/pkg/supervision` | 4+4 | 4 | - | ❌ - | Process supervision trees, worker restarts, and crash resilience. |
 | [supply](./supply/) | `github.com/zqk-os/zqk/pkg/supply` | 1+7 | 7 | - | ❌ - | Dependency supply chain validation, vendor verification, and bill of materials. |
@@ -480,6 +481,8 @@ pkg/
 ├── orgpack/          # Organizational hierarchy and team structure pack.
 ├── osmosis/          # Bi-directional state osmosis between local workspace and Kno
 │   └── github/
+├── ossharness/          # Discovers, health-checks and profiles already-installed open
+│   └── ossharnesstest/
 ├── osslaunch/          # Open-source launch automation, release readiness gates, and 
 ├── outboundguard/          # Outboundguard component and domain abstractions for ZQK Core
 ├── outputtypes/          # Standardized CLI output format types, table formatters, and 

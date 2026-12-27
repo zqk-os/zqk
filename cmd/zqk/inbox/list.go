@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -107,32 +108,38 @@ func renderInboxListOutput(cmd *cobra.Command, items []map[string]any, logger lo
 		return cli.WriteOutput(cmd, []byte("Inbox is empty. No agent instructions pending.\n"))
 	}
 
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "%-40s %-12s %-12s %-40s %s\n",
-		"ID", "STATUS", "PERSONA", "SESSION", "INSTRUCTION")
-	sb.WriteString(strings.Repeat("─", 120) + "\n")
-
-	for _, item := range items {
-		id, _ := item[objects.FieldKeyID].(string)
-		status, _ := item[objects.FieldKeyStatus].(string)
-		persona, _ := item[objects.FieldKeyTargetPersona].(string)
-		sessionID, _ := item[objects.FieldKeySourceSession].(string)
-		instruction, _ := item[objects.FieldKeyInstruction].(string)
-
-		// Truncate long instructions for table display on UTF-8 rune boundaries
-		if runes := []rune(instruction); len(runes) > 40 {
-			instruction = string(runes[:37]) + "..."
-		}
-
-		fmt.Fprintf(&sb, "%-40s %-12s %-12s %-40s %s\n",
-			id, status, persona, sessionID, instruction)
-	}
-
-	fmt.Fprintf(&sb, "\n%d item(s)\n", len(items))
-
 	logging.Fluent(logger).Info(fmt.Sprintf("Listed %d inbox items", len(items))).Log()
 
-	return cli.WriteOutput(cmd, []byte(sb.String()))
+	return cli.WriteOutput(cmd, []byte(formatInboxTable(items)))
+}
+
+const (
+	inboxInstructionWidth = 40
+	inboxListRuleWidth    = 120
+)
+
+var inboxListHeaders = []string{"ID", "STATUS", "PERSONA", "SESSION", "INSTRUCTION"}
+
+func formatInboxTable(items []map[string]any) string {
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, []string{
+			objects.GetString(item, objects.FieldKeyID),
+			objects.GetString(item, objects.FieldKeyStatus),
+			objects.GetString(item, objects.FieldKeyTargetPersona),
+			objects.GetString(item, objects.FieldKeySourceSession),
+			strutil.TruncateRunes(objects.GetString(item, objects.FieldKeyInstruction), inboxInstructionWidth),
+		})
+	}
+	table := strutil.Table{
+		Headers:         inboxListHeaders,
+		HeaderRule:      "─",
+		HeaderRuleWidth: inboxListRuleWidth,
+		Rows:            rows,
+		Separator:       strutil.NarrowColumnSeparator,
+		Widths:          []int{40, 12, 12, 40},
+	}
+	return table.String() + fmt.Sprintf("\n%d item(s)\n", len(items))
 }
 
 func isValidInboxStatus(status string) bool {

@@ -94,7 +94,8 @@ func runWait(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	start := time.Now()
-	ev, err := lifecycle.AwaitJobWithWAL(waitCtx, projectRoot, jobID, pollInterval)
+	history := newWaitHistoryProbe(projectRoot, jobID, start)
+	ev, err := lifecycle.AwaitJobWithWALOrProbe(waitCtx, projectRoot, jobID, pollInterval, waitHistoryProbeInterval(pollInterval), history.probe)
 	if err != nil {
 		if waitCtx.Err() == context.DeadlineExceeded {
 			return errfmt.Errorf("%w: %s (after %s)", ErrWaitTimeout, jobID, timeout)

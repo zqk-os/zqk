@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestExtended_RetentionTolerance_ArchiveAndConfig(t *testing.T) {
@@ -155,12 +156,12 @@ func TestExtended_Notifications_FormattingAndDisplay(t *testing.T) {
 
 	// 1. formatDuration
 	d1 := 500 * time.Millisecond
-	if formatDuration(d1) != "500ms" {
-		t.Errorf("expected 500ms, got %s", formatDuration(d1))
+	if strutil.FormatDurationRoundedSeconds(d1) != "500ms" {
+		t.Errorf("expected 500ms, got %s", strutil.FormatDurationRoundedSeconds(d1))
 	}
 	d2 := 5 * time.Second
-	if formatDuration(d2) != "5s" {
-		t.Errorf("expected 5s, got %s", formatDuration(d2))
+	if strutil.FormatDurationRoundedSeconds(d2) != "5s" {
+		t.Errorf("expected 5s, got %s", strutil.FormatDurationRoundedSeconds(d2))
 	}
 
 	// 2. Create completed notification with long description

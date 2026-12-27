@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vector"
 )
@@ -222,7 +223,7 @@ func runSteerReset(cmd *cobra.Command, _ []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	fmt.Fprintln(out, "✓ Successfully reset all steering offsets and vector weights to kernel defaults.")
-	fmt.Fprintf(out, "✓ Dispatched event '%s' (reset)\n", steerpkg.EventSteeringApplied)
+	fmt.Fprintln(out, strutil.GlyphSuccess+" Successfully reset all steering offsets and vector weights to kernel defaults.")
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Dispatched event '%s' (reset)\n", steerpkg.EventSteeringApplied)
 	return nil
 }

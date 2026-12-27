@@ -51,6 +51,7 @@ func emitJobExecutionEventViaCoordinator(
 			logging.LogSwallowedError(cache.LoadCache(projectRoot))
 		}
 		cache.UpdateEvent(jobID, eventType, duration, jobErr)
+		recordActivityDefinitionRevision(ctx, cache, jobID, eventType)
 		logging.LogSwallowedError(cache.SaveCache(projectRoot))
 	}
 
@@ -96,6 +97,7 @@ func buildJobExecutionEventContext(
 		auditMetadata[KeyError] = jobErr.Error()
 		auditMetadata[KeyFailureReasonClass] = ClassifyFailureReason(jobErr.Error())
 	}
+	addJobDefinitionMetadata(ctx, auditMetadata)
 
 	loggingFields := []coordination.LoggingField{
 		{Key: KeyJobID, Value: jobID},

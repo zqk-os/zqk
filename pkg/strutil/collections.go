@@ -109,27 +109,6 @@ func ContainsTraversalSegment(raw string) bool {
 	return false
 }
 
-const (
-	durationMillisecondThreshold = 1.0
-	durationSecondThreshold      = 1000.0
-	millisecondsPerSecond        = 1000.0
-)
-
-// FormatDurationMs formats a millisecond duration using the shared display precision.
-func FormatDurationMs(ms float64) string {
-	if ms < durationMillisecondThreshold {
-		return formatMilliseconds(ms, "%.2fms")
-	}
-	if ms < durationSecondThreshold {
-		return formatMilliseconds(ms, "%.1fms")
-	}
-	return formatMilliseconds(ms/millisecondsPerSecond, "%.2fs")
-}
-
-func formatMilliseconds(value float64, layout string) string {
-	return fmt.Sprintf(layout, value)
-}
-
 // UniqueTrimmedCollector accumulates trimmed, non-empty, unique strings in first-seen order.
 type UniqueTrimmedCollector struct {
 	seen map[string]struct{}

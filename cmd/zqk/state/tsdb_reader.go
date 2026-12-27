@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -339,7 +340,7 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 		}
 	}
 
-	telem.DiskSizeStr = formatByteSize(telem.DiskSizeBytes)
+	telem.DiskSizeStr = strutil.FormatBytesJEDEC(telem.DiskSizeBytes)
 	for m := range measurementSet {
 		telem.Measurements = append(telem.Measurements, m)
 	}
@@ -391,7 +392,7 @@ func readChunkMetrics(projectRoot string, telem *TSDBTelemetry) {
 	telem.ChunkStats = TSDBChunkStats{
 		TotalChunks: totalChunks,
 		DiskBytes:   totalBytes,
-		DiskSizeStr: formatByteSize(totalBytes),
+		DiskSizeStr: strutil.FormatBytesJEDEC(totalBytes),
 		SeriesNames: series,
 	}
 }
@@ -425,19 +426,6 @@ func generateDurationSparkline(vals []float64) string {
 		return fmt.Sprintf("▼ %.0f%%", diffPct) // Latency decreased (faster)
 	}
 	return "→ STABLE"
-}
-
-func formatByteSize(b int64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := int64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.2f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
 var (
@@ -492,7 +480,7 @@ func readHygieneStats(projectRoot string, telem *TSDBTelemetry) {
 		FDUsagePercent:      fdPct,
 		TotalStorageFiles:   int(ioTel.TotalZqkFiles),
 		TotalStorageBytes:   ioTel.TotalZqkBytes,
-		StorageSizeStr:      formatByteSize(ioTel.TotalZqkBytes),
+		StorageSizeStr:      strutil.FormatBytesJEDEC(ioTel.TotalZqkBytes),
 		StaleLocksCount:     ioTel.StaleLocksCount,
 		OrphanedTempCount:   ioTel.OrphanedTempCount,
 		DraftObjectsCount:   draftsCount,

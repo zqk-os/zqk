@@ -428,3 +428,23 @@ func TestHermeticRemediations(t *testing.T) {
 	assert.NotEmpty(t, canonicalProjectRoot(root))
 	assert.Equal(t, filepath.Join(root, "absent"), canonicalProjectRoot(filepath.Join(root, "absent")))
 }
+
+func TestFormatReportTable_PinsAlignedLayout(t *testing.T) {
+	t.Parallel()
+	report := &Report{
+		OverallStatus: StatusWarn,
+		Passed:        1,
+		Warned:        1,
+		Checks: []Check{
+			{Name: CheckDaemons, Status: StatusPass, Detail: "3 running"},
+			{Name: "broker", Status: StatusWarn, Detail: "socket stale", Remediation: "zqk daemon restart"},
+		},
+	}
+	want := "System Doctor Diagnostics (WARN)\n" +
+		"=================================\n" +
+		"CHECK    STATUS  DETAIL        REMEDIATION\n" +
+		"daemons  PASS    3 running     -\n" +
+		"broker   WARN    socket stale  zqk daemon restart\n" +
+		"\nSummary: 1 passed, 1 warned, 0 failed\n"
+	assert.Equal(t, want, FormatReportTable(report))
+}

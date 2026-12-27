@@ -127,3 +127,17 @@ func TestGlossaryTermProjection_RoundTrip(t *testing.T) {
 		t.Errorf("roundtrip mismatch: got %+v, want %+v", restored, bli)
 	}
 }
+
+func TestFormatTable_PinsFixedWidthLayout(t *testing.T) {
+	t.Parallel()
+	items := []Acronym{
+		{Code: "CAS", FullName: "Content-Addressable Storage", Category: "storage", Definition: "Immutable blobs."},
+		{Code: "LONGCODE1", FullName: "Overflowing", Category: "x", Definition: ""},
+	}
+	want := "CODE     FULL NAME                        CATEGORY         DEFINITION\n" +
+		strings.Repeat("-", 100) + "\n" +
+		"CAS      Content-Addressable Storage      storage          Immutable blobs.\n" +
+		"LONGCODE1 Overflowing                      x                \n"
+	assert.Equal(t, want, FormatTable(items))
+	assert.Equal(t, "CODE     FULL NAME                        CATEGORY         DEFINITION\n"+strings.Repeat("-", 100)+"\n", FormatTable(nil))
+}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // MountInfo describes the filesystem mount backing a local checkpoint path,
@@ -82,7 +84,7 @@ func DetectMount(path string, checkpointBytes int64, opts MountOptions) *MountIn
 	cacheBytes := resolveLocalCacheBytes(opts.CacheSizeBytesOverride, cachePath, statFn)
 	if cacheBytes > 0 {
 		info.LocalCacheBytes = cacheBytes
-		info.LocalCacheHuman = formatBytes(cacheBytes)
+		info.LocalCacheHuman = strutil.FormatBytesIEC(cacheBytes)
 	}
 
 	mountLabel := info.FSType
@@ -98,8 +100,8 @@ func DetectMount(path string, checkpointBytes int64, opts MountOptions) *MountIn
 		info.Warnings = append(info.Warnings, fmt.Sprintf(
 			"checkpoint resides on a network/FUSE mount (%s) and local cache (%s) is smaller than the model checkpoint (%s); load time will reflect network I/O rather than local disk",
 			mountLabel,
-			formatBytes(cacheBytes),
-			formatBytes(checkpointBytes),
+			strutil.FormatBytesIEC(cacheBytes),
+			strutil.FormatBytesIEC(checkpointBytes),
 		))
 	} else {
 		info.Warnings = append(info.Warnings, fmt.Sprintf(

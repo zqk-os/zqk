@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // CandidateMatch represents a scored candidate requirement or goal for lineage binding.
@@ -98,7 +99,7 @@ func executeExplicitBinding(
 					return fmt.Errorf("failed to update test case %s: %w", tcID, err)
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Bound %s ➔ %s\n", bold(tcID), cyan(reqID))
+			fmt.Fprintf(cmd.OutOrStdout(), "  "+strutil.GlyphSuccess+" Bound %s ➔ %s\n", bold(tcID), cyan(reqID))
 		}
 	}
 
@@ -112,7 +113,7 @@ func executeExplicitBinding(
 					return fmt.Errorf("failed to update test case %s with backlog item: %w", tcID, err)
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Bound %s ➔ %s\n", bold(tcID), cyan(bliID))
+			fmt.Fprintf(cmd.OutOrStdout(), "  "+strutil.GlyphSuccess+" Bound %s ➔ %s\n", bold(tcID), cyan(bliID))
 		}
 	}
 
@@ -129,7 +130,7 @@ func executeExplicitBinding(
 						return fmt.Errorf("failed to update requirement %s with goal: %w", reqID, err)
 					}
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Bound %s ➔ %s\n", cyan(reqID), green(goalID))
+				fmt.Fprintf(cmd.OutOrStdout(), "  "+strutil.GlyphSuccess+" Bound %s ➔ %s\n", cyan(reqID), green(goalID))
 			}
 		}
 	}
@@ -142,7 +143,7 @@ func executeExplicitBinding(
 	// Refresh dashboard state and save lite-file
 	refreshDashboardLiteCache(ctx, proc)
 
-	fmt.Fprintf(cmd.OutOrStdout(), "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n%s Lineage updated successfully! Run 'zqk test dashboard' to inspect.\n", green("✓"))))
+	fmt.Fprintf(cmd.OutOrStdout(), "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n%s Lineage updated successfully! Run 'zqk test dashboard' to inspect.\n", green(strutil.GlyphSuccess))))
 	return nil
 }
 
@@ -178,7 +179,7 @@ func displayBindingAssistant(
 	}
 
 	if len(brokenTCs) == 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "\n%s %s\n\n", green("✓"), bold("TPM Definition of Done SATISFIED: All active test case lineages are intact up to root!"))
+		fmt.Fprintf(cmd.OutOrStdout(), "\n%s %s\n\n", green(strutil.GlyphSuccess), bold("TPM Definition of Done SATISFIED: All active test case lineages are intact up to root!"))
 		return nil
 	}
 
@@ -280,7 +281,7 @@ func executeAutoBinding(
 				tcObj[objects.FieldKeyRequirementRefs] = resolvedReqs
 				if !dryRun {
 					if err := updateAndVerifyBoundObject(ctx, sp, secCtx, tcID, tcObj); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️ Failed to update test case %s: %v\n", tcID, err)
+						fmt.Fprintf(cmd.ErrOrStderr(), "  "+strutil.GlyphWarning+" Failed to update test case %s: %v\n", tcID, err)
 						continue
 					}
 				}
@@ -288,7 +289,7 @@ func executeAutoBinding(
 				if viaCriteria {
 					suffix = " (via criteria_refs)"
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Bound %s ➔ %s%s\n", bold(tcID), cyan(strings.Join(resolvedReqs, ", ")), suffix)
+				fmt.Fprintf(cmd.OutOrStdout(), "  "+strutil.GlyphSuccess+" Bound %s ➔ %s%s\n", bold(tcID), cyan(strings.Join(resolvedReqs, ", ")), suffix)
 				boundCount++
 				reqRefs = resolvedReqs
 			}
@@ -307,11 +308,11 @@ func executeAutoBinding(
 						reqObj[objects.FieldKeyGoalRefs] = []string{topGoal}
 						if !dryRun {
 							if err := updateAndVerifyBoundObject(ctx, sp, secCtx, reqID, reqObj); err != nil {
-								fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️ Failed to update requirement %s: %v\n", reqID, err)
+								fmt.Fprintf(cmd.ErrOrStderr(), "  "+strutil.GlyphWarning+" Failed to update requirement %s: %v\n", reqID, err)
 								continue
 							}
 						}
-						fmt.Fprintf(cmd.OutOrStdout(), "  ✓ Bound %s ➔ %s\n", cyan(reqID), green(topGoal))
+						fmt.Fprintf(cmd.OutOrStdout(), "  "+strutil.GlyphSuccess+" Bound %s ➔ %s\n", cyan(reqID), green(topGoal))
 						boundCount++
 					}
 				}
@@ -327,7 +328,7 @@ func executeAutoBinding(
 	// Refresh dashboard lite-file
 	refreshDashboardLiteCache(ctx, proc)
 
-	fmt.Fprintf(cmd.OutOrStdout(), "\n%s Successfully applied %d lineage binding(s)! Working set is now closed.\n", green("✓"), boundCount)
+	fmt.Fprintf(cmd.OutOrStdout(), "\n%s Successfully applied %d lineage binding(s)! Working set is now closed.\n", green(strutil.GlyphSuccess), boundCount)
 	return nil
 }
 

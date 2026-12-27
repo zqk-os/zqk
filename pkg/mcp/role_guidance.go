@@ -8,6 +8,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // RoleLoader is an interface for loading role objects from storage
@@ -415,7 +416,7 @@ func (g *RoleGuidanceGenerator) FormatRoleGuidance(ctx context.Context, secCtx *
 
 			// Add acknowledgment requirement
 			if resp.RequiresAck {
-				parts = append(parts, "  - *⚠️ Requires acknowledgment*")
+				parts = append(parts, "  - *"+strutil.GlyphWarning+" Requires acknowledgment*")
 			}
 
 			// Add review frequency
@@ -432,7 +433,7 @@ func (g *RoleGuidanceGenerator) FormatRoleGuidance(ctx context.Context, secCtx *
 	if len(guidance.Privileges) > 0 {
 		parts = append(parts, "### What You Can Do\n\n")
 		for _, priv := range guidance.Privileges {
-			parts = append(parts, fmt.Sprintf("- ✅ %s\n", priv))
+			parts = append(parts, fmt.Sprintf("- "+strutil.GlyphSuccessEmoji+" %s\n", priv))
 		}
 		parts = append(parts, "\n")
 	}
@@ -441,7 +442,7 @@ func (g *RoleGuidanceGenerator) FormatRoleGuidance(ctx context.Context, secCtx *
 	if len(guidance.Restrictions) > 0 {
 		parts = append(parts, "### Restrictions\n\n")
 		for _, restr := range guidance.Restrictions {
-			parts = append(parts, fmt.Sprintf("- ❌ %s\n", restr))
+			parts = append(parts, fmt.Sprintf("- "+strutil.GlyphFailureEmoji+" %s\n", restr))
 		}
 		parts = append(parts, "\n")
 	}

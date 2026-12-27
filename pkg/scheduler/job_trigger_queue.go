@@ -738,6 +738,7 @@ func (q *JobTriggerQueue) prepareTriggerBatch(ctx context.Context, scheduler *Sc
 		triggerQueueKeyJobIDs:     jobIDs,
 	})
 	scheduler.RecordTriggerQueueDequeued(len(requests))
+	RecordTriggerRequestedActivity(q.projectRoot, requests)
 
 	hasMissingJob := false
 	for _, r := range requests {

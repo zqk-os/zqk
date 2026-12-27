@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestBoundedTailBuffer_WriteAndTailSummary(t *testing.T) {
@@ -71,8 +73,8 @@ func TestFormatResourceBytes_AllUnits(t *testing.T) {
 		{2 * bytesPerGiB, "2.00 GiB"},
 	}
 	for _, tc := range cases {
-		if got := formatResourceBytes(tc.input); got != tc.want {
-			t.Errorf("formatResourceBytes(%d) = %q, want %q", tc.input, got, tc.want)
+		if got := strutil.FormatBytesIECUpToGiB(tc.input); got != tc.want {
+			t.Errorf("FormatBytesIECUpToGiB(%d) = %q, want %q", tc.input, got, tc.want)
 		}
 	}
 }

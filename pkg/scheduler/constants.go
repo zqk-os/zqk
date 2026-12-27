@@ -412,10 +412,13 @@ const (
 	KeyTimestamp      = "timestamp"
 	KeyDuration       = "duration"
 	KeyTimeoutSeconds = "timeout_seconds"
-	KeyJobTitle       = "job_title"
-	KeyJobDescription = "job_description"
-	KeyTestFailures   = "test_failures"
-	KeyTestSummary    = "test_summary"
+	// KeyDefinitionRevision and KeyDefinitionUpdatedAt identify the scheduler_job definition a run executed.
+	KeyDefinitionRevision  = "definition_revision"
+	KeyDefinitionUpdatedAt = "definition_updated_at"
+	KeyJobTitle            = "job_title"
+	KeyJobDescription      = "job_description"
+	KeyTestFailures        = "test_failures"
+	KeyTestSummary         = "test_summary"
 	// KeySuggestedRerunCommands is a []string of shell-ready go test lines to re-run only failed tests.
 	KeySuggestedRerunCommands = "suggested_rerun_commands"
 	// KeyBundleCommandFingerprint is a short stable id for the bundle command (normalized hash).
@@ -520,6 +523,7 @@ const (
 	LockNameSchedulerJobClearContext               = "scheduler_job_clear_context"
 	LockNameSchedulerJobInCache                    = "scheduler_job_in_cache"
 	LockNameSchedulerAdmitJobFromStorage           = "scheduler_admit_job_from_storage"
+	LockNameSchedulerAdoptJobDefinition            = "scheduler_adopt_job_definition"
 	LockNameSchedulerJobMarkRunning                = "scheduler_job_mark_running"
 	LockNameSchedulerJobStoreContext               = "scheduler_job_store_context"
 	LockNameSchedulerLoadAndScheduleJobs           = "scheduler_load_and_schedule_jobs"

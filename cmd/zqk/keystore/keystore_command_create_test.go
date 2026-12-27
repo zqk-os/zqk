@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -565,10 +566,10 @@ func TestCycle104_HelperUnitsAndEdgeCases(t *testing.T) {
 	assert.Error(t, validateKeyType("invalid_key_type"))
 
 	// 2. pluralize
-	assert.Equal(t, "ies", pluralize(0))
-	assert.Equal(t, "y", pluralize(1))
-	assert.Equal(t, "ies", pluralize(2))
-	assert.Equal(t, "ies", pluralize(10))
+	assert.Equal(t, "ies", strutil.PluralForm(0, entrySingularSuffix, entryPluralSuffix))
+	assert.Equal(t, "y", strutil.PluralForm(1, entrySingularSuffix, entryPluralSuffix))
+	assert.Equal(t, "ies", strutil.PluralForm(2, entrySingularSuffix, entryPluralSuffix))
+	assert.Equal(t, "ies", strutil.PluralForm(10, entrySingularSuffix, entryPluralSuffix))
 
 	// 3. determineAccountID edge cases
 	sysCtx := pkgctx.NewSystemSecurityContext()

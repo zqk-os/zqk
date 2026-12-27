@@ -7,6 +7,11 @@ description: |
   reactive Knowledge Kernel WAL replay and in-memory job wakers.
   Avoids idle polling stalls and exits 0 on completion with result metadata.
 
+  Jobs without callbacks write no WAL callback event, so wait also resolves
+  from the scheduler history store (the source of `scheduler history`): the
+  latest finished run after the job's last trigger, or after the wait began
+  when a trigger is still queued. An already-completed run returns at once.
+
 args:
   type: "exact"
   count: 1
