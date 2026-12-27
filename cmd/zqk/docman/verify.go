@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -140,7 +141,7 @@ func formatVerifySummary(opts docman.VerifyOptions, res *docman.VerificationResu
 			fmt.Fprintf(&sb, "  [%s] %s (%s): %s\n", v.Severity, v.ObjectID, v.Path, v.Message)
 		}
 	} else {
-		sb.WriteString("\n✓ All checked doc_entry objects cryptographically verified with 0 drift violations.\n")
+		sb.WriteString("\n" + strutil.GlyphSuccess + " All checked doc_entry objects cryptographically verified with 0 drift violations.\n")
 	}
 	return sb.String()
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -858,12 +859,12 @@ func (h *CapOrchestratorHandler) hasOpenTaskForPlan(ctx context.Context, planID,
 	return h.buildOpenAgentTaskIndex(ctx).has(planID, taskID)
 }
 
-// truncateOutput returns at most maxLen bytes of the output string.
+// truncateOutput returns at most maxLen bytes of the output string, never splitting a rune.
 func truncateOutput(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "... (truncated)"
+	return strutil.CutUTF8Bytes(s, maxLen) + "... (truncated)"
 }
 
 // jsonOrRaw attempts to parse bytes as JSON; returns raw string on failure.

@@ -7,6 +7,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -29,7 +30,7 @@ func truncateStewardMetricDetail(s string) string {
 	if len(s) <= stewardMetricDetailMax {
 		return s
 	}
-	return s[:stewardMetricDetailMax]
+	return strutil.CutUTF8Bytes(s, stewardMetricDetailMax)
 }
 
 // JSONL row shapes (struct tags hold wire names; avoid map[string]any + field-key literal sites

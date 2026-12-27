@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -70,7 +71,7 @@ func truncateMetricLabel(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	return s[:max]
+	return strutil.CutUTF8Bytes(s, max)
 }
 
 // DefaultMetricsConfig returns logger-backed per-stage metrics with [StandardPipelineBucketing].

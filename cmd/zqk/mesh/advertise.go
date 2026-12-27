@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewAdvertiseCmd creates the mesh advertise command
@@ -71,6 +72,6 @@ func runAdvertise(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to create advertisement").Wrap(err)
 		}
 
-		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Broadcasting %s capacity: %.1f %s\n", resourceType, amount, units)))
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphSuccessEmoji+" Broadcasting %s capacity: %.1f %s\n", resourceType, amount, units)))
 	})(cmd, args)
 }
