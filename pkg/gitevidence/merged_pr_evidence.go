@@ -42,6 +42,9 @@ const (
 	RejectMergeNotTied             RejectReason = "merge_not_tied"
 	RejectSquashNotOnDefaultBranch RejectReason = "squash_not_on_default_branch"
 	RejectSquashNotTied            RejectReason = "squash_not_tied"
+	// RejectDuplicateImplementation: another commit naming the item is neither on branch_name nor
+	// covered by a mainline squash or merge for the item (see rejectDuplicateImplementations).
+	RejectDuplicateImplementation RejectReason = "duplicate_implementation"
 )
 
 // RejectionError is the typed rejection returned for a cited commit.
