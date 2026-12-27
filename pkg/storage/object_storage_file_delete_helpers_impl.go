@@ -40,8 +40,9 @@ func (f *FileObjectStorage) findDependents(ctx context.Context, id, _ string) ([
 	}
 
 	// Index not ready: try disk cache once. Align with ensureReverseReferenceIndexLoaded:
-	// missing cache → ready-empty (incremental CUD populates); LoadCache I/O error → fail closed.
-	// Never processDir scan.
+	// a missing or foreign-root cache leaves the index not ready, so the next mutation does
+	// not persist an empty index as authoritative; LoadCache I/O error → fail closed.
+	// Never processDir scan; --unlink-references reads object data separately.
 	if f.projectRoot != emptyValue {
 		loaded, err := index.LoadCache(f.projectRoot)
 		if err != nil {
@@ -54,7 +55,6 @@ func (f *FileObjectStorage) findDependents(ctx context.Context, id, _ string) ([
 			return nil, err
 		}
 		if !loaded {
-			index.isReady.Store(true)
 			return nil, nil
 		}
 		dependents, err = index.GetDependentsWithError(id)
