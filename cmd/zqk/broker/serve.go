@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	pkgbroker "github.com/zqk-os/zqk/pkg/broker"
 	"github.com/zqk-os/zqk/pkg/broker/container"
@@ -362,22 +361,13 @@ func emitStructuredBrokerReport(cmd *cobra.Command, report any, human func()) er
 	}
 	switch format {
 	case outputFormatJSON:
-		return printJSON(cmd, report)
+		return cli.PrintJSON(cmd, report)
 	case outputFormatYAML:
-		return printYAML(cmd, report)
+		return cli.PrintYAML(cmd, report)
 	case emptyValue, outputFormatTable, outputFormatText:
 		human()
 		return nil
 	default:
 		return errfmt.Errorf("unsupported output format %q (expected table, json, or yaml)", format)
 	}
-}
-
-func printYAML(cmd *cobra.Command, v any) error {
-	out, err := yaml.Marshal(v)
-	if err != nil {
-		return errfmt.Newf("marshal yaml").Wrap(err)
-	}
-	cmd.Print(string(out))
-	return nil
 }

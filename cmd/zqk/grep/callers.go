@@ -2,7 +2,6 @@ package grep
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -11,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/search"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
-	"gopkg.in/yaml.v3"
 )
 
 type callGraphMode string
@@ -284,16 +283,6 @@ func writeCallGraph(out io.Writer, rootSymbol string, edges []search.CallGraphEd
 	return err
 }
 
-func writeJSON(out io.Writer, payload any) error {
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(payload)
-}
-
-func writeYAML(out io.Writer, payload any) error {
-	return yaml.NewEncoder(out).Encode(payload)
-}
-
 func writeTable(out io.Writer, header string, rows [][]string) error {
 	if len(rows) == 0 {
 		return nil
@@ -390,9 +379,9 @@ func renderCallerResult(out io.Writer, format string, maxTokens int, result *sea
 		}
 		return writeTable(out, "CALLER\tKIND\tFILE\tCALLER_LINE\tCALL_LINE\tLANG\tCALL_TEXT", rows)
 	case formatJSON:
-		return writeJSON(out, result)
+		return cli.WriteJSON(out, result)
 	case formatYAML:
-		return writeYAML(out, result)
+		return cli.WriteYAML(out, result)
 	default:
 		if result == nil || len(result.Callers) == 0 {
 			return nil
@@ -434,9 +423,9 @@ func renderCalleeResult(out io.Writer, format string, maxTokens int, result *sea
 		}
 		return writeTable(out, "CALLEE\tFILE\tLINE\tCOL\tCALLER_LINE\tLANG\tSNIPPET", rows)
 	case formatJSON:
-		return writeJSON(out, result)
+		return cli.WriteJSON(out, result)
 	case formatYAML:
-		return writeYAML(out, result)
+		return cli.WriteYAML(out, result)
 	default:
 		if result == nil || len(result.Callees) == 0 {
 			return nil
@@ -477,9 +466,9 @@ func renderImpactResult(out io.Writer, format string, maxTokens int, result *sea
 		}
 		return writeTable(out, "DEPTH\tSYMBOL\tVIA\tFILE\tLINE\tLANG\tSNIPPET", rows)
 	case formatJSON:
-		return writeJSON(out, result)
+		return cli.WriteJSON(out, result)
 	case formatYAML:
-		return writeYAML(out, result)
+		return cli.WriteYAML(out, result)
 	default:
 		if result == nil || len(result.Nodes) == 0 {
 			return nil

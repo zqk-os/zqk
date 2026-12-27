@@ -405,5 +405,5 @@ func TestBrokerServe_TrustedKeysAndOutputFormatBoundaries(t *testing.T) {
 
 	// printYAML marshal error
 	cmdYAML := newBoundaryBrokerCmd(projectRoot)
-	require.Error(t, printYAML(cmdYAML, failingYAMLMarshaler{}))
+	require.Error(t, cli.PrintYAML(cmdYAML, failingYAMLMarshaler{}))
 }

@@ -396,7 +396,7 @@ const defaultPreCommitHookScript = `#!/bin/sh
 # 2. Knowledge Kernel CAS & Referential Integrity Gate (zqk system check)
 # 3. Test-Driven Development & Lineage Gate (zqk test dashboard --check-dod)
 # 4. Secret & Credential Leak Scanning Gate (scripts/scan-secrets.sh)
-# 5. Codebase Verification Gate (zqk-vet hygiene & tree police)
+# 5. Codebase Verification Gate (zqk-vet hygiene & tree police; docs suite when pkg/ is staged)
 
 set -e
 
@@ -478,10 +478,12 @@ if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 				echo "Branch '$CURRENT_BRANCH' is behind 'origin/main' by $BEHIND_COUNT commit(s)." >&2
 				echo "Committing on a stale base causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 				echo "" >&2
-				echo "Remediation:" >&2
-				echo "  1. git fetch origin" >&2
-				echo "  2. git checkout main && git merge --ff-only origin/main" >&2
-				echo "  3. git checkout $CURRENT_BRANCH && git rebase main" >&2
+				echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
+				echo "  1. git stash push   (merge refuses to run over staged changes)" >&2
+				echo "  2. git fetch origin" >&2
+				echo "  3. git merge --no-edit origin/main" >&2
+				echo "  4. git stash pop, re-run your tests, then commit again." >&2
+				echo "Never rebase or force-push to sync; merge origin/main instead." >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				exit 1
 			fi
@@ -739,6 +741,27 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 		exit 1
 	fi
 
+	# 5b. Package README Catalog Drift Gate
+	# Adding, removing or renaming pkg/ files without regenerating pkg/README.md fails CI
+	# (doc/package_readme_catalog_drift), so the docs suite runs whenever pkg/ is staged.
+	STAGED_PKG_CATALOG_FILES=$(git diff --cached --name-only --diff-filter=ACMRD | grep -E '^pkg/(.*\.go|README\.md)$' || true)
+	if [ -n "$STAGED_PKG_CATALOG_FILES" ]; then
+		echo "🛡️  [ZQK PRE-COMMIT] Running zqk-vet docs suite (pkg/README.md catalog drift)..."
+		if ! "$ZQK_VET_BIN" --suite docs; then
+			PRIVATE_ZQK="${TMPDIR:-/tmp}/zqk-readme-index-$(basename "$REPO_ROOT")"
+			echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+			echo "❌ [ZQK PRE-COMMIT] PACKAGE README CATALOG DRIFT GATE FAILED" >&2
+			echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+			echo "zqk-vet docs findings block this commit; CI fails Lint & Format and Unit Tests on them." >&2
+			echo "For a stale pkg/README.md catalog (doc/package_readme_catalog_drift):" >&2
+			echo "  1. go build -trimpath -o \"$PRIVATE_ZQK\" ./cmd/zqk   (private build; leave shared bin/zqk alone)" >&2
+			echo "  2. \"$PRIVATE_ZQK\" system sync-package-readme-index --target pkg" >&2
+			echo "  3. git add pkg/README.md" >&2
+			echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+			exit 1
+		fi
+	fi
+
 	# 6. Staged Go Source Hygiene Ratchet Gate
 	# Enforces that all newly added or modified Go files strictly use:
 	# - goroutinelabels instead of raw 'go func('
@@ -866,8 +889,15 @@ done
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
 # Any integration/feature branch MUST be rooted on the latest tip of origin/main.
+# origin/main is fetched first: a stale local ref would let a behind branch through.
+# A failed fetch (offline, auth) only warns; the push itself needs the network anyway.
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
 if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
+	if git config --get remote.origin.url >/dev/null 2>&1; then
+		if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; then
+			echo "⚠️  [ZQK PRE-PUSH] Warning: could not fetch origin main; upstream sync check is using the last-fetched origin/main." >&2
+		fi
+	fi
 	if git rev-parse --verify origin/main >/dev/null 2>&1; then
 		BEHIND_COUNT="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "0")"
 		if [ "$BEHIND_COUNT" -gt 0 ]; then
@@ -878,10 +908,11 @@ if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 				echo "Branch '$CURRENT_BRANCH' is behind 'origin/main' by $BEHIND_COUNT commit(s)." >&2
 				echo "Pushing a stale branch causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 				echo "" >&2
-				echo "Remediation:" >&2
+				echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
 				echo "  1. git fetch origin" >&2
-				echo "  2. git checkout main && git merge --ff-only origin/main" >&2
-				echo "  3. git checkout $CURRENT_BRANCH && git rebase main" >&2
+				echo "  2. git merge --no-edit origin/main" >&2
+				echo "  3. Re-run your tests, then push again." >&2
+				echo "Never rebase or force-push to sync; merge origin/main instead." >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				exit 1
 			fi

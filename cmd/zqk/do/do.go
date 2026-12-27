@@ -11,6 +11,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -121,18 +122,18 @@ func renderDoSummary(cmd *cobra.Command, res *clipkg.AutoExecResult) {
 
 	buf.WriteString("Execution Steps:\n")
 	for _, s := range res.Steps {
-		icon := "✓"
+		icon := strutil.GlyphSuccess
 		if s.StepStatus != "ok" && s.StepStatus != "dry_run" {
-			icon = "❌"
+			icon = strutil.GlyphFailureEmoji
 		}
 		fmt.Fprintf(&buf, "  %s [%-12s] %s\n", icon, s.Step, s.Detail)
 	}
 
 	if len(res.VerifiedTestIDs) > 0 {
-		fmt.Fprintf(&buf, "\n✓ Verified Tests: %s\n", strings.Join(res.VerifiedTestIDs, ", "))
+		fmt.Fprintf(&buf, "\n"+strutil.GlyphSuccess+" Verified Tests: %s\n", strings.Join(res.VerifiedTestIDs, ", "))
 	}
 	if len(res.LatchedCritIDs) > 0 {
-		fmt.Fprintf(&buf, "✓ Latched Criteria: %s\n", strings.Join(res.LatchedCritIDs, ", "))
+		fmt.Fprintf(&buf, strutil.GlyphSuccess+" Latched Criteria: %s\n", strings.Join(res.LatchedCritIDs, ", "))
 	}
 
 	exe := brand.ExecutableName()

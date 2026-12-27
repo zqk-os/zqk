@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/paths"
 	primepkg "github.com/zqk-os/zqk/pkg/prime"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -150,7 +151,7 @@ func renderPrimeBanner(cmd *cobra.Command, result *primepkg.PrimeResult) {
 	)
 	fmt.Fprintf(out, "  Trigram Cache:      %s\n", relativeCachePath(result.ProjectRoot, result.TrigramIndexPath))
 	fmt.Fprintf(out, "  AST Cache:          %s\n", relativeCachePath(result.ProjectRoot, result.ASTIndexPath))
-	slaStatus := "[PASS]"
+	slaStatus := strutil.GlyphPassASCII
 	if !result.TargetDurationMet {
 		slaStatus = "[WARN: exceeded 5s]"
 	}

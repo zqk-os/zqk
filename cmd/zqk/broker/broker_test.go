@@ -319,7 +319,7 @@ func TestBrokerDoctor_CLIRootResolutionAndHelperBoundaries(t *testing.T) {
 
 	t.Run("printJSON returns error on unmarshalable value", func(t *testing.T) {
 		cmd := NewBrokerCmd()
-		err := printJSON(cmd, make(chan int))
+		err := cli.PrintJSON(cmd, make(chan int))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "marshal json")
 	})

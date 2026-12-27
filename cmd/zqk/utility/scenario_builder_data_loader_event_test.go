@@ -18,6 +18,7 @@ import (
 
 // TestHandleLoadDataFile_EmitsEvents tests that handleLoadDataFile emits proper events
 func TestHandleLoadDataFile_EmitsEvents(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	dataFile := filepath.Join(tmpDir, "test-data.yaml")
@@ -104,6 +105,7 @@ func TestHandleLoadDataFile_EmitsEvents(t *testing.T) {
 
 // TestHandleLoadDataFile_EmitsErrorOnFileNotFound tests error event emission
 func TestHandleLoadDataFile_EmitsErrorOnFileNotFound(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -154,6 +156,7 @@ func TestHandleLoadDataFile_EmitsErrorOnFileNotFound(t *testing.T) {
 
 // TestBuildFromDataFile_EmitsEvents tests that BuildFromDataFile emits proper events
 func TestBuildFromDataFile_EmitsEvents(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)

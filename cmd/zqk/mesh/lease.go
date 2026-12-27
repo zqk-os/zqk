@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"time"
 )
 
@@ -68,7 +69,7 @@ func runLease(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to create lease").Wrap(err)
 		}
 
-		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Lease established for %s.\nAuthorization Token: %s\n", resourceID, token)))
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphSuccessEmoji+" Lease established for %s.\nAuthorization Token: %s\n", resourceID, token)))
 	})(cmd, args)
 }
 

@@ -373,6 +373,7 @@ func TestCycle141_ValidateYAML_EdgeCases(t *testing.T) {
 }
 
 func TestCycle141_ValidateYAML_RegisterHashEdgeCases(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -414,6 +415,7 @@ func TestCycle141_ValidateYAML_RegisterHashEdgeCases(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_CreateScenarioBuilderHelper(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	targetDir := filepath.Join(proj.Root, "test-target-sb")
 	t.Cleanup(func() {
@@ -440,6 +442,7 @@ func TestCycle141_ScenarioBuilder_CreateScenarioBuilderHelper(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_FindScenarioByName(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -461,6 +464,7 @@ func TestCycle141_ScenarioBuilder_FindScenarioByName(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_GenerateSpecs(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -622,6 +626,7 @@ func TestCycle141_ScenarioBuilder_EventSubscriber_Profiles(t *testing.T) {
 }
 
 func TestCycle141_FixHashes_CollectFilesByKind(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -657,6 +662,7 @@ func TestCycle141_FixHashes_CollectFilesByKind(t *testing.T) {
 }
 
 func TestCycle141_FixRegistration_ApplyFixFullCycle(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -699,6 +705,7 @@ func TestCycle141_FixRegistration_ApplyFixFullCycle(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_CopyBootstrapConfigFiles_Execution(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -810,6 +817,7 @@ func TestCycle141_ScenarioBuilder_Build_EdgeCases(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_Handlers_DryRunAndConfigure(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1211,6 +1219,7 @@ func TestCycle141_ScenarioBuilder_LoadHelpers_ConfigApplication(t *testing.T) {
 }
 
 func TestCycle141_FixRegistration_Helpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1251,6 +1260,7 @@ func TestCycle141_FixRegistration_Helpers(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_ProcessObjectsSequentially_AllBranches(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1308,6 +1318,7 @@ func TestCycle141_ScenarioBuilder_ProcessObjectsSequentially_AllBranches(t *test
 }
 
 func TestCycle141_ScenarioBuilder_PipelineStages_Direct(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1382,6 +1393,7 @@ func TestCycle141_ScenarioBuilder_CopyBootstrapConfigFiles_FallbackSearch(t *tes
 }
 
 func TestCycle141_ScenarioBuilder_CreateObjectInLayer_Direct(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1434,6 +1446,7 @@ func TestCycle141_ScenarioBuilder_CreateObjectInLayer_Direct(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_LifecycleObjects_Branches(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1463,6 +1476,7 @@ func TestCycle141_ScenarioBuilder_LifecycleObjects_Branches(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_CreateScenarioBuilder_CacheHandlerAndDirErrors(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)
@@ -1512,6 +1526,7 @@ func TestCycle141_ScenarioBuilder_CreateScenarioBuilder_CacheHandlerAndDirErrors
 }
 
 func TestCycle141_FixHashes_CommandExecution_ErrorBranches(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		storage.SetCacheOperationHandler(nil)

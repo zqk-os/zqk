@@ -328,7 +328,7 @@ func TestPrintJSON(t *testing.T) {
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
 
-		err := printJSON(cmd, map[string]string{"status": "ok"})
+		err := cli.PrintJSON(cmd, map[string]string{"status": "ok"})
 		require.NoError(t, err)
 		assert.Contains(t, buf.String(), "{\n  \"status\": \"ok\"\n}")
 	})
@@ -338,7 +338,7 @@ func TestPrintJSON(t *testing.T) {
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
 
-		err := printJSON(cmd, make(chan int))
+		err := cli.PrintJSON(cmd, make(chan int))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "marshal json")
 	})
