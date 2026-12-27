@@ -128,7 +128,10 @@ func PlanPerSeatAgentAccounts(
 	sp storage.ObjectStorageProvider,
 	seatNames []string,
 ) PerSeatAccountsReport {
-	resolved := resolveOnboardSeatNames(ctx, projectRoot, sp, seatNames)
+	return perSeatAccountsReportForSeats(resolveOnboardSeatNames(ctx, projectRoot, sp, seatNames))
+}
+
+func perSeatAccountsReportForSeats(resolved []string) PerSeatAccountsReport {
 	bindings := make([]AgentSeatBinding, 0, len(resolved))
 	for _, slug := range resolved {
 		bindings = append(bindings, AgentSeatBinding{
@@ -148,20 +151,51 @@ func PlanPerSeatAgentAccounts(
 	}
 }
 
-// provisionOnboardPerSeatAccounts creates per-seat accounts on apply.
-// --skip-seat skips only the default seating seed. Per-seat accounts requested
-// by --seats, and the default per-seat accounts, are provisioned independently
-// so apply matches the dry-run plan (issue #3118).
+// onboardSeatPlan is the per-seat account plan agent-onboard resolves once, before any apply
+// mutation, so dry-run and apply provision and report the same seat names (#3575).
+type onboardSeatPlan struct {
+	Seats   []string
+	Skipped bool
+}
+
+// planOnboardSeats resolves per-seat account names. Explicit --seats are always honoured
+// (#3118); without them, --skip-seat provisions no per-seat accounts (#3575).
+func planOnboardSeats(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider, explicit []string, skipSeat bool) onboardSeatPlan {
+	if skipSeat && len(explicit) == 0 {
+		return onboardSeatPlan{Skipped: true}
+	}
+	return onboardSeatPlan{Seats: resolveOnboardSeatNames(ctx, projectRoot, sp, explicit)}
+}
+
+// attachOnboardSeatPlanStage reports the per_seat_accounts stage identically for dry-run and apply.
+func attachOnboardSeatPlanStage(res *agentonboard.Result, plan onboardSeatPlan, dryRun bool) {
+	report := perSeatAccountsReportForSeats(plan.Seats)
+	report.DryRun = dryRun
+	attachPerSeatAccountsStage(res, report)
+	if plan.Skipped {
+		stage := res.Stages[stagePerSeatAccounts]
+		stage.Status = agentonboard.StageSkipped
+		stage.Detail["reason"] = "--skip-seat without --seats"
+		res.Stages[stagePerSeatAccounts] = stage
+	}
+	markPerSeatAccountsFailure(res)
+}
+
+// provisionOnboardPerSeatAccounts creates the planned per-seat accounts on apply.
+// --skip-seat skips the default seating seed; explicit --seats are still provisioned
+// (issue #3118), and without --seats no per-seat accounts are created (issue #3575).
 func provisionOnboardPerSeatAccounts(
 	cmd *cobra.Command,
 	root string,
 	proc *cli.Processor,
-	seatsRaw string,
+	plan onboardSeatPlan,
 	logger logging.Logger,
 	res *agentonboard.Result,
 ) {
-	seatNames := parseOnboardSeatsFlag(seatsRaw)
-	if _, _, err := EnsurePerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames, logger); err != nil {
+	if plan.Skipped || len(plan.Seats) == 0 {
+		return
+	}
+	if _, _, err := EnsurePerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), plan.Seats, logger); err != nil {
 		logging.Fluent(logger).Warn("Failed to provision per-seat non-admin agent accounts during agent-onboard").WithError(err).Log()
 		res.Warnings = append(res.Warnings, perSeatAccountsFailurePrefix+err.Error())
 	}

@@ -76,6 +76,21 @@ const (
 	agentFeedServeCommandFragment = "agent feed serve"
 	feedServeDefaultTimeout       = 4 * time.Hour
 	feedServeDefaultIdleShutdown  = 4 * time.Hour
+
+	// agentBootCommandFragment and goCommandFragment identify `zqk agent boot` and its
+	// top-level alias `zqk go`. Boot composes whats-next, feed correspondence, and skill
+	// seal verification without emitting output, so under host load the 10s idle watchdog
+	// cancelled it mid-verification ("skill seal verification failed ... context canceled", #3575).
+	agentBootCommandFragment     = "agent boot"
+	goCommandFragment            = "go"
+	agentBootDefaultTimeout      = 5 * time.Minute
+	agentBootDefaultIdleShutdown = 5 * time.Minute
+
+	// agentPrepareContextCommandFragment identifies `zqk agent prepare-context`, which runs the
+	// same skill seal verification as boot and needs the same idle window (#3575).
+	agentPrepareContextCommandFragment     = "agent prepare-context"
+	agentPrepareContextDefaultTimeout      = 2 * time.Minute
+	agentPrepareContextDefaultIdleShutdown = 2 * time.Minute
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -186,6 +201,23 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		idleShutdown:                    feedServeDefaultIdleShutdown,
 		childMaxTimeoutExempt:           true,
 		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:              agentBootCommandFragment,
+		timeout:               agentBootDefaultTimeout,
+		idleShutdown:          agentBootDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              goCommandFragment,
+		timeout:               agentBootDefaultTimeout,
+		idleShutdown:          agentBootDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:     agentPrepareContextCommandFragment,
+		timeout:      agentPrepareContextDefaultTimeout,
+		idleShutdown: agentPrepareContextDefaultIdleShutdown,
 	},
 }
 

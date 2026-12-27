@@ -249,6 +249,7 @@ Regenerable host directives (`.cursorrules`, `CLAUDE.md`, `.roorules`, `.agents/
 
 - **Kernel-Governed Push & PR Delegation:** Feature/plan-branch git pushes, pull request creation, and CI-gated merge-queue workflows defer to the workspace's active kernel workflow policies. Explicit operator confirmation remains required for destructive operations (force-pushes, branch or data deletion, direct pushes to `main`), unreviewed scope changes, or workspaces without an authorizing kernel workflow policy.
 - **Idempotent Least-Privilege Per-Seat Accounts:** `zqk system agent-onboard` provisions and idempotently converges the scoped non-admin role (`ROL-AGENT-SEAT`, excluding `write:*`, `delete:*`, and `admin`) and per-seat accounts (`ACC-AGENT-<SEAT>`) into `.zqk/state/agent_seats.json`, discovering active peer seats and reconciling active agent worker sessions off the workspace system account so `zqk system check` clears seat privilege warnings cleanly.
+- **Dry-Run and Apply Seat Parity (#3575):** Onboarding resolves the seat plan once, before any stage runs, so `--dry-run` and apply report the same seat names. Without `--seats`, the default seats are `seat-1` and `seat-2`. With `--skip-seat` and no `--seats`, the per-seat accounts stage reports `skipped`, no `ACC-AGENT-*` seat accounts are created, and `.zqk/state/mesh/peer_seats.json` is not seeded. Seats named with `--seats` are still provisioned under `--skip-seat`.
 
 ---
 

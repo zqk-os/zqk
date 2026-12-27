@@ -24,7 +24,7 @@ func NewAgentPrepareContextCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.MaximumNArgs(1))
 	builder.AddIntFlag("depth", "", 1, "Related-object subgraph depth for task_id mode")
 	builder.AddStringFlag("description", "", "", "Ad-hoc task description when no task_id is given")
-	builder.AddStringFlag("persona-ref", "", "", "Persona id (PER-*) for skill and prompt binding")
+	builder.AddStringFlag("persona-ref", "", "", "Persona id (PER-*) for skill and prompt binding; fails closed with a non-zero exit when no such persona exists")
 	builder.AddStringFlag("task", "", "", "Task ID alias (alternative to positional task_id or --task-id)")
 	builder.AddStringFlag("task-id", "", "", "Task ID alias (alternative to positional task_id or --task)")
 	builder.AddBoolFlag("tdd", "", true, "Include TDD guidance in the prompt")

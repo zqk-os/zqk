@@ -26,7 +26,7 @@ func NewSystemAgentOnboardCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("apply", "", false, "Write onboarding changes. Without --apply, the command only previews the plan")
 	builder.AddBoolFlag("dry-run", "", false, "Plan stages without seating or writing files")
 	builder.AddBoolFlag("detect-only", "", false, "Only scan workspace markers; skip seat/prime/smoke writes")
-	builder.AddBoolFlag("skip-seat", "", false, "Skip default seating seed. Per-seat accounts from --seats are still provisioned")
+	builder.AddBoolFlag("skip-seat", "", false, "Skip default seating seed, peer-seat refresh, and default per-seat accounts. Per-seat accounts from --seats are still provisioned")
 	builder.AddBoolFlag("skip-prime", "", false, "Skip writing vendor directive files")
 	builder.AddBoolFlag("skip-specs-sync", "", false, "Skip built-in spec synchronization and built-in policy, prompt template, and scheduler job backfill, so apply leaves tracked built-in files unchanged")
 	builder.AddBoolFlag("all-vendors", "", false, "Write directive files for every known vendor (not only detected)")

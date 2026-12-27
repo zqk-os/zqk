@@ -8,6 +8,7 @@ description: |
   open backlog items, and feed pending inbox correspondence, composes prepared
   context with model-tier routing, and emits a structured subagent fan-out
   manifest honoring the PreToolUse pre-subagent hook boundary.
+  Fan-out lanes name only personas that exist in this project.
 
 flags:
   - name: "template"
@@ -17,7 +18,7 @@ flags:
   - name: "persona-ref"
     type: "string"
     default: "PER-COMMUNITY-TPM"
-    description: "Persona ID (PER-*) for TPM boot directive and prepare-context binding"
+    description: "Persona ID (PER-*) for TPM boot directive and prepare-context binding (fails closed if explicitly set and missing)"
   - name: "agent-id"
     type: "string"
     default: ""

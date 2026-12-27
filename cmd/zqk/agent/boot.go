@@ -30,10 +30,7 @@ import (
 const (
 	bootSchemaVersion = "zqk_agent_boot_v1"
 
-	defaultBootPersonaRef      = "PER-COMMUNITY-TPM"
-	defaultCraftsmanPersonaRef = "PER-COMMUNITY-SOFTWARE-ENGINEER"
-	defaultArchitectPersonaRef = "PER-COMMUNITY-ARCHITECT"
-	defaultScoutPersonaRef     = "PER-COMMUNITY-QA-ENGINEER"
+	defaultBootPersonaRef = "PER-COMMUNITY-TPM"
 
 	defaultFeedPendingLimit = 20
 	maxFanOutBLIWorkers     = 10
@@ -44,14 +41,16 @@ type BootInput struct {
 	TemplateID       string
 	TemplateExplicit bool
 	PersonaRef       string
-	AgentID          string
-	PlanID           string
-	ProjectRoot      string
-	Host             string
-	Scope            agentprompt.ContextScope
-	Tier             string
-	Model            string
-	FeedLimit        int
+	// PersonaExplicit fails closed when the operator-supplied --persona-ref names no persona.
+	PersonaExplicit bool
+	AgentID         string
+	PlanID          string
+	ProjectRoot     string
+	Host            string
+	Scope           agentprompt.ContextScope
+	Tier            string
+	Model           string
+	FeedLimit       int
 }
 
 // BootOpenBLI summarizes an open backlog item under the active priority plan.
@@ -231,6 +230,7 @@ func runBoot(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 			TemplateID:       strings.TrimSpace(templateFlag),
 			TemplateExplicit: templateExplicit,
 			PersonaRef:       strings.TrimSpace(personaRef),
+			PersonaExplicit:  cmd.Flags().Changed("persona-ref"),
 			AgentID:          resolvedAgentID,
 			PlanID:           strings.TrimSpace(planID),
 			ProjectRoot:      proc.ProjectRoot(),
@@ -266,6 +266,11 @@ func AssembleBootDirective(
 	if personaRef == "" {
 		personaRef = defaultBootPersonaRef
 	}
+	if in.PersonaExplicit {
+		if _, err := requireExistingPersona(ctx, sec, sp, personaRef); err != nil {
+			return nil, err
+		}
+	}
 
 	// 1. Resolve TPM boot and worker fan-out prompt_templates.
 	bootTmpl, fanoutTmpl, warnings, err := resolveBootTemplates(ctx, sec, sp, in)
@@ -292,7 +297,8 @@ func AssembleBootDirective(
 
 	// 4. Build model routing policy and structured subagent fan-out manifest.
 	routingPolicy := buildBootModelRoutingPolicy(resolvedHost)
-	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, liveState.OpenBLIs, routingPolicy)
+	roster := loadBootPersonaRoster(ctx, sp, &warnings)
+	fanOutManifest := buildSubagentFanOutManifest(resolvedHost, fanoutTmpl, liveState.OpenBLIs, routingPolicy, roster, &warnings)
 
 	// 5. Render composite agent-prompt directive.
 	bootPrompt := renderBootPrompt(bootTmpl, personaRef, resolvedHost, recommendedTier, recommendedModel, liveState, fanOutManifest, warnings, prepared.Prompt)
@@ -563,6 +569,8 @@ func buildSubagentFanOutManifest(
 	fanoutTmpl agentprompt.PromptTemplateResolution,
 	openBLIs []BootOpenBLI,
 	routingPolicy map[string]ModelTierRoute,
+	roster bootPersonaRoster,
+	warnings *[]string,
 ) SubagentFanOutManifest {
 	hookCmd := paths.CLIInvocation(agentprompt.PreSubagentHookSubcommand)
 	workers := make([]FanOutWorkerSpec, 0)
@@ -573,7 +581,7 @@ func buildSubagentFanOutManifest(
 			limit = maxFanOutBLIWorkers
 		}
 		for _, bli := range openBLIs[:limit] {
-			role, persona, tier := classifyWorkerForBLI(bli)
+			role, persona, tier := classifyWorkerForBLI(bli, roster, warnings)
 			workers = append(workers, FanOutWorkerSpec{
 				BLIID:             bli.ID,
 				Title:             bli.Title,
@@ -582,42 +590,23 @@ func buildSubagentFanOutManifest(
 				PromptTemplateRef: agentprompt.FanoutSubagentWorkerTemplateID,
 				ModelTier:         string(tier),
 				RecommendedModel:  agentdelivery.ResolveHostModelAlias(host, tier),
-				PrepareContextCmd: paths.CLIInvocation(fmt.Sprintf("agent prepare-context %s --persona-ref %s --tier %s", bli.ID, persona, tier)),
+				PrepareContextCmd: bootPrepareContextCmd(bli.ID, persona, tier),
 				PreSubagentHook:   hookCmd,
 			})
 		}
 	} else {
-		workers = []FanOutWorkerSpec{
-			{
-				Title:             "Architecture & Design Review Lane",
-				Role:              "architect",
-				PersonaRef:        defaultArchitectPersonaRef,
+		for _, lane := range bootFanOutLanes {
+			persona := roster.lanePersona(lane.role)
+			workers = append(workers, FanOutWorkerSpec{
+				Title:             lane.title,
+				Role:              lane.role,
+				PersonaRef:        persona,
 				PromptTemplateRef: agentprompt.FanoutSubagentWorkerTemplateID,
-				ModelTier:         string(router.TierHeavy),
-				RecommendedModel:  agentdelivery.ResolveHostModelAlias(host, router.TierHeavy),
-				PrepareContextCmd: paths.CLIInvocation(fmt.Sprintf("agent prepare-context --persona-ref %s --tier %s --description \"<scope>\"", defaultArchitectPersonaRef, router.TierHeavy)),
+				ModelTier:         string(lane.tier),
+				RecommendedModel:  agentdelivery.ResolveHostModelAlias(host, lane.tier),
+				PrepareContextCmd: bootPrepareContextCmd("", persona, lane.tier),
 				PreSubagentHook:   hookCmd,
-			},
-			{
-				Title:             "Implementation Craftsman Lane",
-				Role:              "craftsman",
-				PersonaRef:        defaultCraftsmanPersonaRef,
-				PromptTemplateRef: agentprompt.FanoutSubagentWorkerTemplateID,
-				ModelTier:         string(router.TierStandard),
-				RecommendedModel:  agentdelivery.ResolveHostModelAlias(host, router.TierStandard),
-				PrepareContextCmd: paths.CLIInvocation(fmt.Sprintf("agent prepare-context --persona-ref %s --tier %s --description \"<scope>\"", defaultCraftsmanPersonaRef, router.TierStandard)),
-				PreSubagentHook:   hookCmd,
-			},
-			{
-				Title:             "Search & Triage Scout Lane",
-				Role:              "scout",
-				PersonaRef:        defaultScoutPersonaRef,
-				PromptTemplateRef: agentprompt.FanoutSubagentWorkerTemplateID,
-				ModelTier:         string(router.TierFast),
-				RecommendedModel:  agentdelivery.ResolveHostModelAlias(host, router.TierFast),
-				PrepareContextCmd: paths.CLIInvocation(fmt.Sprintf("agent prepare-context --persona-ref %s --tier %s --description \"<scope>\"", defaultScoutPersonaRef, router.TierFast)),
-				PreSubagentHook:   hookCmd,
-			},
+			})
 		}
 	}
 
@@ -632,19 +621,32 @@ func buildSubagentFanOutManifest(
 	}
 }
 
-func classifyWorkerForBLI(bli BootOpenBLI) (role string, personaRef string, tier router.ModelTier) {
-	personaRef = strings.TrimSpace(bli.PersonaRef)
+// heuristicLaneForBLI picks a default fan-out lane from BLI text when the BLI names no persona.
+func heuristicLaneForBLI(bli BootOpenBLI) string {
 	lowerText := strings.ToLower(bli.Title + " " + bli.Description)
+	switch {
+	case strings.Contains(lowerText, "architect") || strings.Contains(lowerText, "security") || strings.Contains(lowerText, "adr") || strings.Contains(lowerText, "redesign"):
+		return bootLaneArchitect
+	case strings.Contains(lowerText, "triage") || strings.Contains(lowerText, "scout") || strings.Contains(lowerText, "search") || strings.Contains(lowerText, "audit"):
+		return bootLaneScout
+	default:
+		return bootLaneCraftsman
+	}
+}
 
-	if personaRef == "" {
-		switch {
-		case strings.Contains(lowerText, "architect") || strings.Contains(lowerText, "security") || strings.Contains(lowerText, "adr") || strings.Contains(lowerText, "redesign"):
-			personaRef = defaultArchitectPersonaRef
-		case strings.Contains(lowerText, "triage") || strings.Contains(lowerText, "scout") || strings.Contains(lowerText, "search") || strings.Contains(lowerText, "audit"):
-			personaRef = defaultScoutPersonaRef
-		default:
-			personaRef = defaultCraftsmanPersonaRef
+func classifyWorkerForBLI(bli BootOpenBLI, roster bootPersonaRoster, warnings *[]string) (role string, personaRef string, tier router.ModelTier) {
+	personaRef = strings.TrimSpace(bli.PersonaRef)
+	if personaRef != "" && roster.loaded && isKernelPersonaRef(personaRef) && !roster.has(personaRef) {
+		if warnings != nil {
+			*warnings = append(*warnings, fmt.Sprintf("%s names persona %s, which this project lacks; routed to a project persona instead", bli.ID, personaRef))
 		}
+		personaRef = ""
+	}
+	tierHint := personaRef
+	if personaRef == "" {
+		lane := bootLaneByRole(heuristicLaneForBLI(bli))
+		personaRef = roster.lanePersona(lane.role)
+		tierHint = lane.tierHint
 	}
 
 	// Determine tier: explicit BLI model_tier > explicit complexity > persona/text heuristic.
@@ -659,7 +661,7 @@ func classifyWorkerForBLI(bli BootOpenBLI) (role string, personaRef string, tier
 		}
 	}
 	if tier == "" {
-		tier = router.ResolveTier(personaRef, router.ClassifyTaskComplexity(bli.Title, bli.Description))
+		tier = router.ResolveTier(tierHint, router.ClassifyTaskComplexity(bli.Title, bli.Description))
 	}
 	if tier == "" || tier == router.TierInherit {
 		tier = router.TierStandard
