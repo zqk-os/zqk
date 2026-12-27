@@ -5,6 +5,12 @@ If any hop is blocked, the whole tree stays on the prior membrane.
 Use this instead of promote/demote/--override for acknowledged-but-not-now or
 permanent history exits. Parents (goal/milestone/mission/vision) stay as lineage.
 
+The walk never traverses through shared lineage hubs (goal, milestone, epic,
+workstream, roadmap, persona, policy) and leaves behind any REQ/CRIT/TST or
+BLI that a live owner outside the parked set still references; both are listed
+under boundaries. Output reports cluster_size; a cluster above --max-cluster
+(default 100) is refused unless --confirm-cluster is passed.
+
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
 Examples:
@@ -20,16 +26,20 @@ Examples:
   zqk object park CRIT-… --to archived --reason "Superseded by newer decision"
   # Park many (comma-separated seeds; one unioned tree)
   zqk object park BLI-001,BLI-002 --to deferred
+  # Preview a cluster above the size limit before confirming it
+  zqk object park PRI-… --to archived --dry-run --confirm-cluster
 
 Usage:
   zqk object park <id>[,id...] [id...] [flags]
 
 Flags:
       --columns string                       Override column widths for table output (format: field:width)
+      --confirm-cluster[=true|false]         Acknowledge a cluster larger than --max-cluster and proceed
       --dry-run[=true|false]                 Preview the shockwaved cluster park plan without mutating storage
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ids string                           Comma-separated list of object IDs (same as positional multi-ID / comma lists)
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+      --max-cluster int                      Refuse (dry-run and apply alike) when more than this many objects would change status (default 100)
   -o, --output string                        Write output to file
   -q, --quiet[=true|false]                   Suppress non-essential output
       --reason string                        Optional audited reason recorded when parking objects
