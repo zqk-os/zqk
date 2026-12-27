@@ -323,9 +323,35 @@ func filterCreateBlockingErrors(
 		}
 	}
 	if len(hard) > 0 {
-		return nonBlockingErrors, errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(formatValidationErrorMessages(blockingConfig, hard), "; "))
+		detail := strings.Join(formatValidationErrorMessages(blockingConfig, hard), "; ")
+		if missing := missingRequiredFieldNames(hard); len(missing) > 0 {
+			return nonBlockingErrors, &RequiredFieldsMissingError{Fields: missing, Detail: detail}
+		}
+		return nonBlockingErrors, errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, detail)
 	}
 	return append(nonBlockingErrors, soft...), nil
+}
+
+// RequiredFieldsMissingError is returned when a strict create (`--cas` / `--promote`) omits
+// schema-required fields that have no machine default, so the object would land a Tier 1
+// system-check blocker inside the CAS membrane.
+type RequiredFieldsMissingError struct {
+	Fields []string
+	Detail string
+}
+
+func (e *RequiredFieldsMissingError) Error() string {
+	return fmt.Sprintf(ConstStreamValidationErrorsBlockSaveStr, e.Detail)
+}
+
+func missingRequiredFieldNames(errs []validation.ValidationError) []string {
+	var fields []string
+	for _, err := range errs {
+		if err.Rule == "required" || err.Rule == "minCount" {
+			fields = append(fields, err.Field)
+		}
+	}
+	return fields
 }
 
 func (f *FileObjectStorage) filterUpdateBlockingErrors(

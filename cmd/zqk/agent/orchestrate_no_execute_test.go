@@ -97,6 +97,12 @@ func TestOrchestrateCmd_NoExecute_MintsTaskEnvelopesWithoutExecution(t *testing.
 	assert.Equal(t, "envelopes_minted", routingResult["delivery_result"])
 	assert.Equal(t, "routed", routingResult["status"])
 	assert.Equal(t, "PRI-NOEXEC-001", routingResult["priority_plan"])
+	notices, ok := routingResult[validationNoticesKey].([]any)
+	require.True(t, ok, "a non-Go project with no validation reports it in the JSON result (GH #3509)")
+	require.Len(t, notices, 1)
+	notice, ok := notices[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "BLI-NOEXEC-001", objects.GetString(notice, objects.FieldKeyID))
 
 	rawItems, ok := routingResult["items"].([]any)
 	require.True(t, ok, "items should be an array")

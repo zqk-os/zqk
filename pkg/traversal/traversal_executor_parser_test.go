@@ -256,7 +256,7 @@ func TestCycle152_ExecutorHeaderAndSlicing(t *testing.T) {
 	assert.Equal(t, 4, sliced3[0]["id"])
 }
 
-// TestCycle152_ExecutorComparisonsAndValues exercises compareValues, compareNumeric, toFloat, valuesEqual.
+// TestCycle152_ExecutorComparisonsAndValues exercises compareValues and valuesEqual.
 func TestCycle152_ExecutorComparisonsAndValues(t *testing.T) {
 	eq, err := compareValues(10, OpEq, 10)
 	require.NoError(t, err)
@@ -297,7 +297,7 @@ func TestCycle152_ExecutorComparisonsAndValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, gteNum)
 
-	strComp, err := compareNumeric("beta", OpGt, "alpha")
+	strComp, err := compareValues("beta", OpGt, "alpha")
 	require.NoError(t, err)
 	assert.True(t, strComp)
 
@@ -647,19 +647,19 @@ func TestCycle152_ExecutorDeepExpressionsAndEdgeCases(t *testing.T) {
 	assert.False(t, missingNodeMatch)
 
 	// Lexicographic comparisons
-	ltStr, err := compareNumeric("apple", OpLt, "banana")
+	ltStr, err := compareValues("apple", OpLt, "banana")
 	require.NoError(t, err)
 	assert.True(t, ltStr)
 
-	lteStr, err := compareNumeric("apple", OpLte, "apple")
+	lteStr, err := compareValues("apple", OpLte, "apple")
 	require.NoError(t, err)
 	assert.True(t, lteStr)
 
-	gtStr, err := compareNumeric("banana", OpGt, "apple")
+	gtStr, err := compareValues("banana", OpGt, "apple")
 	require.NoError(t, err)
 	assert.True(t, gtStr)
 
-	gteStr, err := compareNumeric("banana", OpGte, "banana")
+	gteStr, err := compareValues("banana", OpGte, "banana")
 	require.NoError(t, err)
 	assert.True(t, gteStr)
 

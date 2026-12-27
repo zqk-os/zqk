@@ -745,6 +745,42 @@ func TestGoValidator_applySpecDefaults_IgnoresChecklistProse(t *testing.T) {
 	}
 }
 
+// TestGoValidator_applySpecDefaults_ChecklistEnumMemberDefault covers GH #3559: a required enum whose
+// only default lives in checklist.default (convergence_session outcome_character) is filled, while a
+// checklist default that is not an enum member stays documentation and explicit values are preserved.
+func TestGoValidator_applySpecDefaults_ChecklistEnumMemberDefault(t *testing.T) {
+	t.Parallel()
+	gv := NewGoValidator()
+	requiredEnum := func(checklistDefault string) map[string]any {
+		return map[string]any{
+			objects.FieldKeyType: "enum",
+			"validation":         map[string]any{"required": true, "enum": []any{"pending", "expected", "surprising"}},
+			"checklist":          map[string]any{"default": checklistDefault},
+		}
+	}
+	spec := &objects.Spec{
+		ResolvedFields: map[string]any{
+			objects.FieldKeyOutcomeCharacter: requiredEnum("pending"),
+			"risk_band":                      requiredEnum("required at creation"),
+		},
+	}
+
+	obj := map[string]any{objects.FieldKeyID: "CVS-x"}
+	gv.applySpecDefaults(obj, spec)
+	if got := objects.GetString(obj, objects.FieldKeyOutcomeCharacter); got != "pending" {
+		t.Fatalf("checklist enum-member default should fill outcome_character; got %q", got)
+	}
+	if _, ok := obj["risk_band"]; ok {
+		t.Fatalf("checklist default outside the enum must not be applied; got %v", obj["risk_band"])
+	}
+
+	explicit := map[string]any{objects.FieldKeyOutcomeCharacter: "surprising"}
+	gv.applySpecDefaults(explicit, spec)
+	if got := objects.GetString(explicit, objects.FieldKeyOutcomeCharacter); got != "surprising" {
+		t.Fatalf("explicit outcome_character must be preserved; got %q", got)
+	}
+}
+
 func TestGoValidator_validateUnknownFields_AllowsCompositionFields(t *testing.T) {
 	t.Parallel()
 	gv := NewGoValidator()

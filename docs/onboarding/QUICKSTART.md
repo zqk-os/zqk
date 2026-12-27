@@ -54,6 +54,7 @@ zqk init --lite --with-mcp --with-hooks          # minimal .zqk/{cache,logs,stat
 zqk grep --roi                                   # Day-1 token-savings scorecard
 zqk init --merge                                 # expand in place to full Knowledge Kernel anytime
 ```
+Kernel commands (`zqk new goal`, `zqk object list`, `zqk system check`) are rejected in a lite workspace with `ZQK Lite workspace has no Knowledge Kernel` and a pointer to `zqk init --merge`.
 See [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md).
 
 For greenfield initialization in a fresh directory:
@@ -61,6 +62,7 @@ For greenfield initialization in a fresh directory:
 mkdir my-project && cd my-project
 zqk init
 ```
+If `zqk init` is interrupted, rerun `zqk init`: it resumes from `.zqk/state/init_incomplete.json` instead of reporting `project already initialized`.
 
 ## 2. Connect Your AI Agent
 

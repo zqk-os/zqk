@@ -11,8 +11,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -144,10 +146,17 @@ func ensureKernelInitializedForAuth(projectRoot string) error {
 		return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel", exe)
 	}
 	if specErr := authcred.RequireRBACSpecs(projectRoot); specErr != nil {
+		if config.IsLiteProfileForRoot(projectRoot) {
+			return errfmt.Errorf("%w: this command needs the full kernel, which 'init --lite' does not seed; run '%s' to expand this workspace (lite search commands such as '%s' keep working)",
+				ErrLiteWorkspaceWithoutKernel, paths.CLIUsage("init --merge"), paths.CLIUsage("grep"))
+		}
 		return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel (failed to load account schema: %v)", exe, specErr)
 	}
 	return nil
 }
+
+// ErrLiteWorkspaceWithoutKernel marks kernel commands rejected in a workspace created by 'init --lite'.
+var ErrLiteWorkspaceWithoutKernel = errors.New("ZQK Lite workspace has no Knowledge Kernel")
 
 func loadFileCredentialToken(rawAuthInput, credPath, projectRoot string) (string, error) {
 	if rawAuthInput != "" {
@@ -213,10 +222,8 @@ func resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountI
 	// Self-heal: persist a signed local credentials envelope so future invocations hit authenticated project credentials directly.
 	localCred := paths.CredentialsPath(projectRoot)
 	if !fileutil.Exists(localCred) {
-		if writeErr := authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0); writeErr != nil {
-			// Auth still succeeds via ACC-SYSTEM; local envelope can be retried on the next invocation.
-			_ = writeErr
-		}
+		// Auth still succeeds via ACC-SYSTEM; local envelope can be retried on the next invocation.
+		logging.LogSwallowedError(authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0))
 	}
 	return sysCtx, nil
 }

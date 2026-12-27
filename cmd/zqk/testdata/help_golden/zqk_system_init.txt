@@ -12,6 +12,15 @@ for a new ZQK project. It sets up:
   - docs/quality/ default VDS profiles for `zqk workflow vds evaluate`
   - Initial configuration files
 
+Init defers per-write fsync barriers while seeding and issues one durability
+barrier at the end. If init is interrupted before that barrier, rerun it:
+.zqk/state/init_incomplete.json makes the next greenfield init resume
+instead of failing with "project already initialized".
+
+--lite seeds no Knowledge Kernel; kernel commands such as new, object list, and
+system check fail with a pointer to 'zqk init --merge', which expands
+the workspace in place.
+
 Flags:
     --advanced
       Initialize with an advanced, ontology-aware interface (Semantic Bridge
