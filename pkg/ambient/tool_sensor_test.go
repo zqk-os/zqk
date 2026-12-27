@@ -422,3 +422,52 @@ func TestToolUtilizationAggregatorJob_Execution(t *testing.T) {
 		t.Errorf("expected output file %s to be created", outPath)
 	}
 }
+
+func TestToolUtilizationMetricsSummaryTable_PinsLayout(t *testing.T) {
+	metrics := &ToolUtilizationMetrics{
+		TotalInvocations:                     12,
+		SuccessCount:                         10,
+		FailureCount:                         2,
+		SuccessRate:                          10.0 / 12,
+		SpecializedInvocations:               9,
+		FallbackInvocations:                  3,
+		SpecializedAdoptionRate:              0.75,
+		FallbackRate:                         0.25,
+		AverageDuration:                      1234567 * time.Nanosecond,
+		TotalTokensUsed:                      4000,
+		TotalTokensSaved:                     1500,
+		AverageTokensSavedPerSpecializedCall: 166.66,
+		GeneratedAt:                          time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC),
+		Window:                               time.Hour,
+		ByTool: map[string]ToolAggregatedStats{
+			"zqk_grep":                   {ToolName: "zqk_grep", TotalInvocations: 9, SuccessCount: 9, AverageDuration: 2 * time.Millisecond, TotalTokensUsed: 3000, TotalTokensSaved: 1500},
+			"a_tool_name_that_overflows": {ToolName: "a_tool_name_that_overflows", TotalInvocations: 1234567890, SuccessCount: 1, AverageDuration: 90 * time.Second, TotalTokensUsed: 1000},
+		},
+	}
+
+	banner := strings.Repeat("=", 80) + "\n"
+	want := strings.Join([]string{
+		banner,
+		"            AMBIENT TOOL UTILIZATION & EFFECTIVENESS REPORT                     \n",
+		banner,
+		"Generated At:                  2026-12-27T10:00:00Z\n",
+		"Window:                        1h0m0s\n",
+		"Total Invocations:             12\n",
+		"Success Rate:                  83.3% (10 passed, 2 failed)\n",
+		"Specialized Adoption Rate:     75.0% (9 specialized, 3 fallback)\n",
+		"Fallback Rate:                 25.0%\n",
+		"Average Latency:               1.235ms\n",
+		"Total Tokens Used:             4000\n",
+		"Total Tokens Saved:            1500\n",
+		"Avg Tokens Saved / Spec Call:  166.7\n",
+		strings.Repeat("-", 80) + "\n",
+		"PER-TOOL BREAKDOWN\n",
+		"  TOOL                 CALLS    SUCCESS    AVG LATENCY  TOKENS USED  TOKENS SAVED\n",
+		"  a_tool_name_that_overflows 1234567890 1/1234567890 1m30s        1000         0           \n",
+		"  zqk_grep             9        9/9        2ms          3000         1500        \n",
+		banner,
+	}, "")
+	if got := metrics.SummaryTable(); got != want {
+		t.Errorf("SummaryTable layout changed:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/consensus"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -323,30 +323,20 @@ func rawProposalToConsensus(raw reconcileProposalInput) (*consensus.ForkProposal
 }
 
 func renderReconcileTable(report ReconcileReport) (string, error) {
-	var buf bytes.Buffer
-	tw := tabwriter.NewWriter(&buf, meshTabMinWidth, meshTabWidth, meshTabPadding, meshTabPadChar, 0)
-	rows := [][2]string{
-		{"Winner Cluster:", report.WinnerClusterID},
-		{"Winner State Hash:", report.WinnerStateHash},
-		{"Winner Epoch:", fmt.Sprintf("%d", report.WinnerEpoch)},
-		{"Votes:", fmt.Sprintf("%d / %d (quorum=%d)", report.Votes, report.TotalNodes, report.QuorumRequired)},
-		{"Tie-Break:", report.TieBreak},
-		{"Healed Clock:", formatVectorClockSummary(report.HealedClock)},
-		{"Winning Voters:", strings.Join(report.WinningVoters, ", ")},
-		{"Discarded Proposals:", fmt.Sprintf("%d", report.DiscardedCount)},
-		{"Dry Run:", fmt.Sprintf("%t", report.DryRun)},
-		{"Applied:", fmt.Sprintf("%t", report.Applied)},
+	pairs := []strutil.KeyValue{
+		{Key: "Winner Cluster:", Value: report.WinnerClusterID},
+		{Key: "Winner State Hash:", Value: report.WinnerStateHash},
+		{Key: "Winner Epoch:", Value: fmt.Sprintf("%d", report.WinnerEpoch)},
+		{Key: "Votes:", Value: fmt.Sprintf("%d / %d (quorum=%d)", report.Votes, report.TotalNodes, report.QuorumRequired)},
+		{Key: "Tie-Break:", Value: report.TieBreak},
+		{Key: "Healed Clock:", Value: formatVectorClockSummary(report.HealedClock)},
+		{Key: "Winning Voters:", Value: strings.Join(report.WinningVoters, ", ")},
+		{Key: "Discarded Proposals:", Value: fmt.Sprintf("%d", report.DiscardedCount)},
+		{Key: "Dry Run:", Value: fmt.Sprintf("%t", report.DryRun)},
+		{Key: "Applied:", Value: fmt.Sprintf("%t", report.Applied)},
 	}
 	if report.ApplyStateFile != "" {
-		rows = append(rows, [2]string{"Apply State File:", report.ApplyStateFile})
+		pairs = append(pairs, strutil.KeyValue{Key: "Apply State File:", Value: report.ApplyStateFile})
 	}
-	for _, row := range rows {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\n", row[0], row[1]); err != nil {
-			return "", err
-		}
-	}
-	if err := tw.Flush(); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	return strutil.KeyValueBlock{Pairs: pairs}.String(), nil
 }
