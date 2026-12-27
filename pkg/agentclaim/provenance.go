@@ -2,9 +2,12 @@ package agentclaim
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"regexp"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -13,12 +16,24 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-// gitOutput runs git in root. Tests replace this to avoid a real worktree.
+// gitOutput runs git in root and returns trimmed stdout only so stderr warnings
+// (e.g. ambiguous refname hints) never corrupt SHA or ref comparisons (GH #3560).
+// Tests replace this to avoid a real worktree.
 var gitOutput = func(root string, args ...string) (string, error) {
 	cmd := execwrap.Command("git", args...)
 	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			stderr := strings.TrimSpace(string(exitErr.Stderr))
+			if stderr != "" {
+				return strings.TrimSpace(string(out)), errfmt.Newf("%s", stderr).Wrap(err)
+			}
+		}
+		return strings.TrimSpace(string(out)), err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 var claimTargetIDPattern = regexp.MustCompile(`\b(?:BLI|PRI)-[A-Za-z0-9-]+`)
