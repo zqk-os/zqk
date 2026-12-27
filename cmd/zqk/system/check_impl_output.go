@@ -1004,7 +1004,7 @@ func tallyPristineResults(results []CheckResult) pristineTally {
 				tally.layer0Count++
 			case issue.Tier == 1:
 				tally.tier1Count++
-			case issue.Tier > 1:
+			case issue.Tier == 2:
 				tally.warningsCount++
 			}
 		}
