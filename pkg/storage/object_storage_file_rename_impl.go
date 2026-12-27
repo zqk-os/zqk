@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -64,6 +65,7 @@ func (f *FileObjectStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityC
 		if err := f.updateReferencesForRenamedObject(ctx, secCtx, oldID, newID, kind); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn(LogEventStorageObjectMoveUpdateRefsAfterRenameFail).WithError(err).Log()
+			return errfmt.Newf("renamed %s to %s but failed to update all references", oldID, newID).Wrap(err)
 		}
 	}
 
@@ -87,6 +89,7 @@ func (f *FileObjectStorage) updateReferencesForRenamedObject(ctx context.Context
 		depSet[id] = struct{}{}
 	}
 
+	var failed []string
 	for dependentID := range depSet {
 		if dependentID == newID || dependentID == oldID {
 			continue
@@ -137,15 +140,24 @@ func (f *FileObjectStorage) updateReferencesForRenamedObject(ctx context.Context
 			continue
 		}
 		// created_by is immutable unless force override — required for ACC-* attribution cutover.
-		// TRACK: follow-up in kernel backlog
-		updateCtx := pkgctx.WithLifecycleBreakGlass(ctx, "ACC account id cutover rewrite identity fields")
+		// Plain *_ref/_refs rewrites must NOT use break-glass: it is rejected for core kernel kinds
+		// (GH #3526), which silently left references dangling.
+		updateCtx := ctx
+		if updatesTouchImmutableIdentity(updates) {
+			updateCtx = pkgctx.WithLifecycleBreakGlass(ctx, "ACC account id cutover rewrite identity fields")
+		}
 		if err := f.Update(updateCtx, secCtx, dependentID, updates); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn(LogEventStorageObjectMoveUpdateDependentsAfterRenameFailed).
 				String("dependent_id", dependentID).
 				WithError(err).
 				Log()
+			failed = append(failed, fmt.Sprintf("%s (%v)", dependentID, err))
 		}
+	}
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return errfmt.Errorf("could not update references in %d object(s): %s", len(failed), strings.Join(failed, "; "))
 	}
 
 	return nil
@@ -266,4 +278,15 @@ func createMoveAuditEvent(ctx context.Context, projectRoot, id, oldKind, newKind
 
 	// Use the provided context for proper cancellation/timeout propagation
 	return CreateAuditEventWithBuilder(ctx, projectRoot, secCtx, storageProvider, options)
+}
+
+// updatesTouchImmutableIdentity reports whether a rewrite touches attribution fields that are
+// immutable without a break-glass override.
+func updatesTouchImmutableIdentity(updates map[string]any) bool {
+	for _, field := range []string{objects.FieldKeyCreatedBy, objects.FieldKeyUpdatedBy, objects.FieldKeyAccountID} {
+		if _, ok := updates[field]; ok {
+			return true
+		}
+	}
+	return false
 }

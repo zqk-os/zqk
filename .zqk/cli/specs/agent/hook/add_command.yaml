@@ -1,0 +1,51 @@
+$schema: ../../../schemas/command_spec.schema.json
+name: add
+short: Add one agent-host hook handler idempotently
+description: |
+  Add one hook handler to an agent host's settings file in an explicit scope. Name a handler
+  from `agent hook list`, or pass --event and --command (plus --matcher) for a custom one.
+  Adding a handler that is already present changes nothing. Unrelated entries, key order and
+  indentation are kept. --dry-run prints the diff and writes nothing.
+flags:
+  - name: vendor
+    type: string
+    default: ""
+    description: "Agent host to edit (claude_code, cursor, grok_build)"
+  - name: scope
+    type: string
+    default: ""
+    description: "Settings scope to edit (user, project, local)"
+  - name: event
+    type: string
+    default: ""
+    description: "Lifecycle event for a custom handler (for example PreToolUse or preToolUse)"
+  - name: matcher
+    type: string
+    default: ""
+    description: "Tool matcher for a custom handler"
+  - name: command
+    type: string
+    default: ""
+    description: "Shell command for a custom handler"
+  - name: hook-timeout
+    type: int
+    default: 0
+    description: "Handler timeout in seconds (0 keeps the catalogue value, or 30 for a custom handler)"
+  - name: dry-run
+    type: bool
+    default: false
+    description: "Print the diff without writing any file"
+args:
+  type: range
+  min: 0
+  max: 1
+help:
+  examples:
+    - comment: Preview adding the Claude Code pre-edit guard to the project settings
+      command: '%s agent hook add pre-edit --vendor claude_code --scope project --dry-run'
+    - comment: Give Grok Build subagents standing kernel context
+      command: '%s agent hook add subagent-start --vendor grok_build --scope project'
+    - comment: Add a custom Cursor handler
+      command: '%s agent hook add --vendor cursor --scope project --event beforeShellExecution --command ./scripts/guard.sh'
+run_e: runAgentHookAdd
+common_flags: true

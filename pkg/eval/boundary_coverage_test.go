@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -51,8 +52,8 @@ func TestLLMScrutiny_HelpersDiscoverLogsAndSaveMetrics(t *testing.T) {
 	if stringVal("  hello  ") != "hello" || stringVal(123) != "" {
 		t.Fatal("unexpected stringVal results")
 	}
-	if truncateStr("short", 10) != "short" || truncateStr("abcdefghijkl", 8) != "abcde..." {
-		t.Fatal("unexpected truncateStr results")
+	if strutil.TruncateRunes("short", 10) != "short" || strutil.TruncateRunes("abcdefghijkl", 8) != "abcde..." {
+		t.Fatal("unexpected TruncateRunes results")
 	}
 
 	providers := map[string]string{

@@ -135,7 +135,10 @@ func TestWave1_FileRename_IdentityDependentsAndMoveAuditEvent(t *testing.T) {
 			return &validation.ValidationResult{IsValid: true}, nil
 		},
 	})
-	require.NoError(t, env.fos.updateReferencesForRenamedObject(env.cliCtx, env.secCtx, "ACC-REN-OLD", "ACC-REN-NEW", objects.KindAccount))
+	// GH #3526: a dependent that cannot be updated must fail closed and be named, not be swallowed.
+	refErr := env.fos.updateReferencesForRenamedObject(env.cliCtx, env.secCtx, "ACC-REN-OLD", "ACC-REN-NEW", objects.KindAccount)
+	require.Error(t, refErr)
+	assert.Contains(t, refErr.Error(), "KEY-REN-001")
 	require.Error(t, env.fos.Rename(env.cliCtx, env.secCtx, "KEY-REN-001", "KEY-REN-002", false))
 
 	sysDeps := env.fos.findIdentityFieldDependents(env.cliCtx, env.secCtx, "account:system", objects.KindAccount)

@@ -197,31 +197,96 @@ func refuseClaimIfParentBacklogTerminal(ctx context.Context, sp storage.ObjectSt
 	return nil
 }
 
+const shortGitSHALen = 12
+
+func shortGitSHA(sha string) string {
+	s := strings.TrimSpace(sha)
+	if len(s) > shortGitSHALen {
+		return s[:shortGitSHALen]
+	}
+	return s
+}
+
 func enforceTrunkTipFreshness(ctx context.Context, projectRoot string) error {
 	if zqkenv.TestBypassGitevidence().Get() == "1" {
 		return nil
 	}
-	mergeBaseOut, err := gitOutput(projectRoot, "merge-base", "HEAD", "main")
+	trunk, err := resolveTrunkRef(projectRoot)
 	if err != nil {
-		return errfmt.Newf("git merge-base failed: branch unlinked or no main branch? fail-closed gate").Wrap(err)
+		return err
 	}
-	mainRevOut, err := gitOutput(projectRoot, "rev-parse", "main")
+	headBranch := "HEAD"
+	if out, brErr := gitOutput(projectRoot, "rev-parse", "--abbrev-ref", "HEAD"); brErr == nil {
+		if trimmed := strings.TrimSpace(out); trimmed != "" {
+			headBranch = trimmed
+		}
+	}
+
+	trunkRevOut, err := gitOutput(projectRoot, "rev-parse", trunk)
 	if err != nil {
-		return errfmt.Newf("git rev-parse main failed: no local main? fail-closed gate").Wrap(err)
+		return errfmt.Newf("git rev-parse %s failed in %s: fail-closed gate", trunk, projectRoot).Wrap(err)
 	}
 	headRevOut, err := gitOutput(projectRoot, "rev-parse", "HEAD")
 	if err != nil {
-		return errfmt.Newf("git rev-parse HEAD failed: fail-closed gate").Wrap(err)
+		return errfmt.Newf("git rev-parse HEAD failed in %s: fail-closed gate", projectRoot).Wrap(err)
+	}
+	mergeBaseOut, err := gitOutput(projectRoot, "merge-base", "HEAD", trunk)
+	if err != nil {
+		return errfmt.Newf(
+			"git merge-base HEAD (%s @ %s) %s (%s) failed in %s: branch has no shared history with trunk; branch from %s or run 'git merge %s' (fail-closed gate)",
+			headBranch, shortGitSHA(headRevOut), trunk, shortGitSHA(trunkRevOut), projectRoot, trunk, trunk,
+		).Wrap(err)
 	}
 
 	mergeBase := strings.TrimSpace(mergeBaseOut)
-	mainRev := strings.TrimSpace(mainRevOut)
+	trunkRev := strings.TrimSpace(trunkRevOut)
 	headRev := strings.TrimSpace(headRevOut)
 
-	if mergeBase != mainRev && mergeBase != headRev {
-		return errfmt.Errorf("claim requires branching from current trunk tip (main); please rebase")
+	if mergeBase != trunkRev && mergeBase != headRev {
+		return errfmt.Errorf(
+			"claim requires branching from current trunk tip (%s); HEAD (%s @ %s) and %s (%s) diverged at merge-base %s in %s; run 'git merge %s'",
+			trunk, headBranch, shortGitSHA(headRev), trunk, shortGitSHA(trunkRev), shortGitSHA(mergeBase), projectRoot, trunk,
+		)
 	}
 	return nil
+}
+
+// resolveTrunkRef finds the repository trunk ref (GH #3503, #3560). Local main is preferred so
+// repos that already work keep their behavior; master, origin/HEAD, origin/main, origin/master and
+// init.defaultBranch are then tried. Unborn repos (no commits yet) and missing trunk refs produce
+// explicit, actionable fail-closed diagnostics naming the inspected refs.
+func resolveTrunkRef(projectRoot string) (string, error) {
+	candidates := []string{"main", "master"}
+	if out, err := gitOutput(projectRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		if ref := strings.TrimSpace(out); ref != "" {
+			candidates = append(candidates, ref)
+		}
+	}
+	candidates = append(candidates, "origin/main", "origin/master")
+	if out, err := gitOutput(projectRoot, "config", "--get", "init.defaultBranch"); err == nil {
+		if name := strings.TrimSpace(out); name != "" {
+			candidates = append(candidates, name, "origin/"+name)
+		}
+	}
+	for _, ref := range candidates {
+		if _, err := gitOutput(projectRoot, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			return ref, nil
+		}
+	}
+	// Distinguish a freshly initialized repository with zero commits (unborn HEAD) from a
+	// repository whose trunk uses an unrecognized branch name (GH #3560).
+	if _, headErr := gitOutput(projectRoot, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); headErr != nil {
+		if unborn, symErr := gitOutput(projectRoot, "symbolic-ref", "--quiet", "--short", "HEAD"); symErr == nil && strings.TrimSpace(unborn) != "" {
+			return "", errfmt.Errorf(
+				"repository at %s has no commits yet (unborn branch %q; checked trunk refs: %s); create an initial commit before claiming (fail-closed gate)",
+				projectRoot, strings.TrimSpace(unborn), strings.Join(candidates, ", "),
+			)
+		}
+	}
+	return "", errfmt.Errorf(
+		"could not find a trunk branch in %s (looked for %s); create or check out a trunk branch or set init.defaultBranch (fail-closed gate)",
+		projectRoot, strings.Join(candidates, ", "),
+	)
 }
 
 // armCheckin opens the cadence window for a successful claim.

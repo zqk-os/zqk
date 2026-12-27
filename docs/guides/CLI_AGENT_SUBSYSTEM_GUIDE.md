@@ -30,7 +30,7 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | `validate` | `zqk agent validate` | Validates codebase changes and optionally verifies cryptographic provenance stamps before completion. |
 | `release` | `zqk agent release <task_id>` | Relinquishes an active `agent_task` execution claim gracefully so another worker can resume. |
 | `status` | `zqk agent status` | Inspects agent seating topology, active leases, heartbeat liveness, and swarm throughput metrics. |
-| `hook` | `zqk agent hook pre-subagent` | Intercepts subagent invocations to enforce context bounds, safety policies, and lease invariants. |
+| `hook` | `zqk agent hook pre-subagent` | Intercepts subagent invocations to enforce context bounds, safety policies, and lease invariants. `list`, `show`, `add`, `remove`, `enable`, `disable` and `doctor` inspect and edit Claude Code, Cursor and Grok Build hook settings ([guide section 7](./ONE_SIGNAL_BOOT_AND_HOOK_PARITY.md)). |
 | `recover` | `zqk agent recover <plan-id>` | Scans for orphaned leases, stale locks, or dead workers, reclaiming abandoned tasks for the swarm. |
 | `seat-worker` | `zqk agent seat-worker --agent-id <seat_id>` | Launches a long-running seat worker loop that listens for claimed tasks, binds worktrees, and executes steps. |
 | `evaluate-run` | `zqk agent evaluate-run` | Evaluates a completed prompt run for token efficiency, latency, and step compliance. |

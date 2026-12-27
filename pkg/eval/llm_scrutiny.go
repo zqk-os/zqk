@@ -14,7 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
-	strutil "github.com/zqk-os/zqk/pkg/stringutil"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -620,7 +620,7 @@ func FormatTable(rep ScrutinyReport) string {
 
 	for _, r := range rep.Rankings {
 		fmt.Fprintf(&b, "#%-4d %-25s %-12s %-8d %-9.1f%% %-11.1f%% %-7.1f\n",
-			r.Rank, truncateStr(r.Model, 24), r.Provider, r.TotalInteractions,
+			r.Rank, strutil.TruncateRunes(r.Model, 24), r.Provider, r.TotalInteractions,
 			r.SuccessRate*100, r.SyntacticValidRate*100, r.CompositeScore)
 	}
 	b.WriteString(strings.Repeat("-", 88) + "\n\n")
@@ -674,10 +674,6 @@ func FormatMarkdown(rep ScrutinyReport) string {
 		b.WriteString("\n")
 	}
 	return b.String()
-}
-
-func truncateStr(s string, maxLen int) string {
-	return strutil.TruncateRunes(s, maxLen)
 }
 
 // SaveMetrics writes the scrutiny report summary into .zqk/metrics/llm_scrutiny_metrics.json.
