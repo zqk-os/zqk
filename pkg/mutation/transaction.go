@@ -62,6 +62,9 @@ const (
 	ReceiptStatusQuarantined     ReceiptStatus = "quarantined"
 	ReceiptStatusRolledBack      ReceiptStatus = "rolled_back"
 	ReceiptStatusDryRunValidated ReceiptStatus = "dry_run_validated"
+	// ReceiptStatusStagedDraft marks a committed mutation whose object was persisted on the
+	// draft plane: it is gettable by ID but invisible to list, count and query until promoted.
+	ReceiptStatusStagedDraft ReceiptStatus = "staged_draft"
 )
 
 // DiagnosticReceipt records the execution outcome and diagnostic details of an individual mutation.

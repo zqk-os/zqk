@@ -1,0 +1,167 @@
+package mutate_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zqk-os/zqk/cmd/zqk/mutate"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	gh3533GoalID = "GOAL-1798323766000000000-a3533a01"
+	gh3533BLIID  = "BLI-1798323766000000000-a3533b01"
+	gh3533PlanID = "PRI-1798323766000000000-a3533d01"
+	gh3533Desc   = "An example object used to reproduce GH 3533."
+)
+
+type gh3533Case struct {
+	name    string
+	script  string
+	dryRun  bool
+	wantErr string
+	// header is the bracketed transaction disposition in table output.
+	header string
+	// casIDs must be listed and counted by storage; draftIDs must be on the draft plane only.
+	casIDs   map[string]string
+	draftIDs map[string]string
+	absent   map[string]string
+}
+
+func gh3533Cases() []gh3533Case {
+	goalUpsert := "UPSERT goal { id: '" + gh3533GoalID + "', title: 'Visible mutate goal', description: '" + gh3533Desc + "' }"
+	return []gh3533Case{
+		{
+			name:     "goal_without_status_is_cas_visible",
+			script:   "BEGIN; " + goalUpsert + "; COMMIT;",
+			header:   "[COMMITTED]",
+			casIDs:   map[string]string{gh3533GoalID: objects.KindGoal},
+			draftIDs: map[string]string{},
+		},
+		{
+			name: "backlog_item_without_status_is_cas_visible",
+			script: "BEGIN; " + goalUpsert + "; UPSERT backlog_item { id: '" + gh3533BLIID +
+				"', title: 'Visible mutate backlog item', description: '" + gh3533Desc + "', goal_refs: ['" + gh3533GoalID + "'] }; COMMIT;",
+			header:   "[COMMITTED]",
+			casIDs:   map[string]string{gh3533GoalID: objects.KindGoal, gh3533BLIID: objects.KindBacklogItem},
+			draftIDs: map[string]string{},
+		},
+		{
+			name:    "goal_too_short_title_rejected",
+			script:  "BEGIN; UPSERT goal { id: '" + gh3533GoalID + "', title: 'x', description: '" + gh3533Desc + "' }; COMMIT;",
+			wantErr: "too short",
+			absent:  map[string]string{gh3533GoalID: objects.KindGoal},
+		},
+		{
+			name:    "backlog_item_too_short_title_rejected",
+			script:  "BEGIN; UPSERT backlog_item { id: '" + gh3533BLIID + "', title: 'x' }; COMMIT;",
+			wantErr: "too short",
+			absent:  map[string]string{gh3533BLIID: objects.KindBacklogItem},
+		},
+		{
+			name: "backlog_item_without_parent_rejected",
+			script: "BEGIN; UPSERT backlog_item { id: '" + gh3533BLIID + "', title: 'Orphan mutate backlog item', description: '" +
+				gh3533Desc + "' }; COMMIT;",
+			wantErr: "hierarchical parent",
+			absent:  map[string]string{gh3533BLIID: objects.KindBacklogItem},
+		},
+		{
+			name: "partial_persistence_names_written_objects",
+			script: "BEGIN; " + goalUpsert + "; UPSERT priority_plan { id: '" + gh3533PlanID +
+				"', title: 'Plan without description', priority_tier: 'P1' }; COMMIT;",
+			wantErr: "not rolled back: " + gh3533GoalID,
+			casIDs:  map[string]string{gh3533GoalID: objects.KindGoal},
+			absent:  map[string]string{gh3533PlanID: objects.KindPriorityPlan},
+		},
+		{
+			name:    "dry_run_rejects_too_short_title",
+			script:  "BEGIN; UPSERT goal { id: '" + gh3533GoalID + "', title: 'x' }; COMMIT;",
+			dryRun:  true,
+			wantErr: "too short",
+			absent:  map[string]string{gh3533GoalID: objects.KindGoal},
+		},
+		{
+			name: "explicit_preliminary_status_reports_staged_drafts",
+			script: "BEGIN; UPSERT goal { id: '" + gh3533GoalID + "', title: 'Draft mutate goal', description: '" +
+				gh3533Desc + "', status: 'conceptual' }; COMMIT;",
+			header:   "[STAGED AS DRAFTS]",
+			casIDs:   map[string]string{},
+			draftIDs: map[string]string{gh3533GoalID: objects.KindGoal},
+		},
+	}
+}
+
+func TestMutateCmd_CommitVisibilityAndMintValidation_GH3533(t *testing.T) {
+	for _, tc := range gh3533Cases() {
+		t.Run(tc.name, func(t *testing.T) {
+			root := setupMutateTestProject(t)
+			args := []string{tc.script, "--format", "table"}
+			if tc.dryRun {
+				args = append(args, "--dry-run")
+			}
+			out, err := executeMutateScript(t, "", args...)
+			if tc.wantErr != "" {
+				require.Error(t, err, "output: %s", out)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				assert.NotContains(t, out, "COMMITTED")
+			} else {
+				require.NoError(t, err, "output: %s", out)
+				assert.Contains(t, out, tc.header)
+			}
+			assertGH3533Planes(t, root, tc)
+		})
+	}
+}
+
+func TestMutateCmd_StagedDraftsNeverClaimCommitted_GH3533(t *testing.T) {
+	setupMutateTestProject(t)
+	script := "BEGIN; UPSERT goal { id: '" + gh3533GoalID + "', title: 'Draft mutate goal', description: '" +
+		gh3533Desc + "', status: 'conceptual' }; COMMIT;"
+	out, err := executeMutateScript(t, "", script, "--format", "table")
+	require.NoError(t, err, "output: %s", out)
+	assert.NotContains(t, out, "COMMITTED")
+	assert.Contains(t, out, "staged_draft")
+	assert.Contains(t, out, "object promote "+gh3533GoalID)
+}
+
+func assertGH3533Planes(t *testing.T, root string, tc gh3533Case) {
+	t.Helper()
+	cmd := mutate.NewMutateCmd()
+	proc, err := cli.NewProcessor(cmd)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = proc.Close() })
+	ctx := context.Background()
+	for id, kind := range tc.casIDs {
+		assert.Falsef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "%s must not be on the draft plane", id)
+		assert.Containsf(t, listedIDs(t, ctx, proc, kind), id, "%s must be visible to object list", id)
+		count, countErr := proc.Storage().Count(ctx, proc.SecurityContext(), storage.ListFilter{Kind: kind})
+		require.NoError(t, countErr)
+		assert.GreaterOrEqualf(t, count, 1, "%s must be counted", kind)
+	}
+	for id, kind := range tc.draftIDs {
+		assert.Truef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "%s must be on the draft plane", id)
+		assert.NotContainsf(t, listedIDs(t, ctx, proc, kind), id, "draft %s is not listed until promoted", id)
+	}
+	for id, kind := range tc.absent {
+		assert.Falsef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "rejected %s must not be written as a draft", id)
+		assert.NotContainsf(t, listedIDs(t, ctx, proc, kind), id, "rejected %s must not be listed", id)
+	}
+}
+
+func listedIDs(t *testing.T, ctx context.Context, proc *cli.Processor, kind string) string {
+	t.Helper()
+	res, err := proc.Storage().List(ctx, proc.SecurityContext(), nil, storage.ListFilter{Kind: kind})
+	require.NoError(t, err)
+	ids := make([]string, 0, len(res.Objects))
+	for _, obj := range res.Objects {
+		ids = append(ids, objects.GetString(obj, objects.FieldKeyID))
+	}
+	return strings.Join(ids, ",")
+}

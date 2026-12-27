@@ -5,6 +5,13 @@ description: |
   Execute declarative ACID mutations across the knowledge kernel using the ZQL
   mutation engine with Kahn topological variable resolution, in-memory preflight
   validation, and atomic transaction rollback.
+  Creates run the same mint validation as 'zqk new' (title and description quality,
+  backlog_item parent) during preflight, including --dry-run. A create without a status
+  crosses the CAS membrane like 'zqk new --cas' and is visible to object list, count and query.
+  A create with a preliminary status (e.g. conceptual) stays on the draft plane: the receipt
+  reads STAGED AS DRAFTS with the 'zqk object promote <id>' command instead of COMMITTED.
+  If storage rejects a write after earlier writes succeeded, the error lists the objects
+  already persisted.
 aliases:
   - zql
 args:
@@ -26,8 +33,10 @@ flags:
     description: Output format (table, json, yaml)
 help:
   examples:
-    - comment: "Create plan and backlog item atomically"
-      command: "%s mutate \"BEGIN; LET $p = UPSERT priority_plan { title: 'New Plan', priority_tier: 'P1', status: 'in_progress' }; UPSERT backlog_item { title: 'First Task', priority_plan_ref: $p.id, priority_tier: 'P1', status: 'planned' }; COMMIT;\""
+    - comment: "Create goal, plan and backlog item atomically on CAS"
+      command: "%s mutate \"BEGIN; LET $g = UPSERT goal { title: 'Ship the first release', description: 'Deliver a usable first release to early adopters.' }; LET $p = UPSERT priority_plan { title: 'First release plan', description: 'Deliver the first increment of the release goal.', goal_refs: [$g.id], priority_tier: 'P1' }; UPSERT backlog_item { title: 'First release task', description: 'Implement the first task of the release plan.', priority_plan_ref: $p.id, goal_refs: [$g.id], priority_tier: 'P1' }; COMMIT;\""
+    - comment: "Stage a draft explicitly (reported as STAGED AS DRAFTS)"
+      command: "%s mutate \"BEGIN; UPSERT goal { title: 'Draft goal idea', description: 'A goal kept on the draft plane until promoted.', status: 'conceptual' }; COMMIT;\""
     - comment: "Validate mutations with dry-run preflight"
       command: "%s mutate --file script.zql --dry-run"
     - comment: "Output diagnostic receipt as JSON"

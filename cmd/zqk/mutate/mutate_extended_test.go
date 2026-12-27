@@ -15,7 +15,7 @@ import (
 const (
 	testValidScript = "BEGIN; LET $p = UPSERT priority_plan { title: 'Stdin Plan', priority_tier: 'P1', status: 'in_progress' }; COMMIT;"
 	testDeletePlan  = "BEGIN; DELETE priority_plan 'PRI-DELETE-001'; COMMIT;"
-	testCreatePlan  = "BEGIN; UPSERT priority_plan { id: 'PRI-DELETE-001', title: 'To Delete', priority_tier: 'P1', status: 'originated' }; COMMIT;"
+	testCreatePlan  = "BEGIN; UPSERT priority_plan { id: 'PRI-DELETE-001', title: 'To Delete', description: 'Plan created on CAS so ZQL DELETE can remove it.', priority_tier: 'P1', status: 'originated' }; COMMIT;"
 )
 
 func initMutateTestEnv(t *testing.T) string {
