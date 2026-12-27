@@ -45,7 +45,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [ci](./ci/) | `github.com/zqk-os/zqk/pkg/ci` | 2+5 | 5 | - | ❌ - | Ci component and domain abstractions for ZQK Core. |
 | [circuitbreaker](./circuitbreaker/) | `github.com/zqk-os/zqk/pkg/circuitbreaker` | 5+8 | 8 | - | ❌ - | Fault tolerance circuit breaker pattern preventing cascade failures in distributed calls. |
 | [cleanup](./cleanup/) | `github.com/zqk-os/zqk/pkg/cleanup` | 12+15 | 15 | - | ❌ - | Workspace cleanup, orphaned temp file purging, and transient artifact garbage collection. |
-| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 56+91 | 91 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
+| [cli](./cli/) | `github.com/zqk-os/zqk/pkg/cli` | 57+92 | 92 | bldr_cli_cmd_v1, commands, +4 more | ✅ [README](./cli/README.md) | This package provides the command-line interface infrastructure for zqk, following the spec-driven builder pattern established... |
 | [cliapp](./cliapp/) | `github.com/zqk-os/zqk/pkg/cliapp` | 34+47 | 47 | context, errorsuggest, flagutil | ✅ [README](./cliapp/README.md) | Import path: github.com/zqk-os/zqk/pkg/cliapp. |
 | [clihooks](./clihooks/) | `github.com/zqk-os/zqk/pkg/clihooks` | 2+4 | 4 | - | ❌ - | CLI execution hooks, pre/post-command intercepts, and telemetry emission. |
 | [closureevidence](./closureevidence/) | `github.com/zqk-os/zqk/pkg/closureevidence` | 1+3 | 3 | - | ❌ - | Evidence collection and cryptographic verification for backlog item closure. |
@@ -211,7 +211,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [storagetesting](./storagetesting/) | `github.com/zqk-os/zqk/pkg/storagetesting` | 4+3 | 3 | - | ❌ - | Holds the minimal interfaces and option structs shared by [github.com/zqk-os/zqk/pkg/testing.SetupCompleteTestEnvironment] and... |
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
-| [strutil](./strutil/) | `github.com/zqk-os/zqk/pkg/strutil` | 8+10 | 10 | - | ❌ - | String manipulation, token extraction, and text formatting utilities. |
+| [strutil](./strutil/) | `github.com/zqk-os/zqk/pkg/strutil` | 9+12 | 12 | - | ❌ - | String manipulation, token extraction, and text formatting utilities. |
 | [studio](./studio/) | `github.com/zqk-os/zqk/pkg/studio` | 5+9 | 9 | components | ❌ - | Visual Studio Web UI backend, asset serving, and interactive dashboard APIs. |
 | [supervision](./supervision/) | `github.com/zqk-os/zqk/pkg/supervision` | 4+4 | 4 | - | ❌ - | Process supervision trees, worker restarts, and crash resilience. |
 | [supply](./supply/) | `github.com/zqk-os/zqk/pkg/supply` | 1+7 | 7 | - | ❌ - | Dependency supply chain validation, vendor verification, and bill of materials. |

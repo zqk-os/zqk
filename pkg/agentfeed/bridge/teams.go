@@ -13,9 +13,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Microsoft Teams webhook authentication, Adaptive Card schema, and transport constants.
@@ -277,7 +277,7 @@ func (a *TeamsEgressAdapter) Send(ctx context.Context, msg EgressMessage) (retEr
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		snippet := sanitizeTeamsText(strings.TrimSpace(string(respBody)), a.webhookURL)
-		snippet = truncateRunes(snippet, maxTeamsErrorSnippetLen, teamsTruncatedSuffix)
+		snippet = teamsTruncation.Apply(snippet, maxTeamsErrorSnippetLen)
 		if snippet == "" {
 			return errfmt.Errorf(errFmtTeamsHTTPStatus, resp.StatusCode)
 		}
@@ -310,7 +310,7 @@ func buildTeamsAdaptiveCard(msg EgressMessage, defaultTitle string, maxBodyRunes
 	}
 
 	headerText := firstNonEmpty(summary, defaultTitle, defaultTeamsCardTitle)
-	headerText = truncateRunes(headerText, teamsMaxTitleRunes, teamsTruncatedSuffix)
+	headerText = teamsTruncation.Apply(headerText, teamsMaxTitleRunes)
 
 	components := []teamsCardComponent{
 		{
@@ -325,7 +325,7 @@ func buildTeamsAdaptiveCard(msg EgressMessage, defaultTitle string, maxBodyRunes
 	if body != "" {
 		components = append(components, teamsCardComponent{
 			Type: teamsElementTextBlock,
-			Text: truncateRunes(body, maxBodyRunes, teamsTruncatedSuffix),
+			Text: teamsTruncation.Apply(body, maxBodyRunes),
 			Wrap: true,
 		})
 	}
@@ -360,7 +360,7 @@ func buildTeamsCardFacts(msg EgressMessage) []teamsCardFact {
 		if v := strings.TrimSpace(value); v != "" {
 			facts = append(facts, teamsCardFact{
 				Title: title,
-				Value: truncateRunes(v, teamsMaxFactValueRunes, teamsTruncatedSuffix),
+				Value: teamsTruncation.Apply(v, teamsMaxFactValueRunes),
 			})
 		}
 	}
@@ -385,17 +385,7 @@ func buildTeamsCardFacts(msg EgressMessage) []teamsCardFact {
 	return facts
 }
 
-func truncateRunes(s string, maxRunes int, suffix string) string {
-	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	suffixRunes := utf8.RuneCountInString(suffix)
-	runes := []rune(s)
-	if maxRunes <= suffixRunes {
-		return string(runes[:maxRunes])
-	}
-	return string(runes[:maxRunes-suffixRunes]) + suffix
-}
+var teamsTruncation = strutil.Truncation{Marker: teamsTruncatedSuffix, MarkerWithinLimit: true, KeepWhenUnlimited: true}
 
 func sanitizeTeamsText(text, webhookURL string) string {
 	if text == "" || webhookURL == "" {

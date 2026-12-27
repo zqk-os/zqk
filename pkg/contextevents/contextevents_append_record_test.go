@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -399,11 +400,11 @@ func TestAppend_ConcurrentSafety(t *testing.T) {
 
 func TestTruncateNote_Branches(t *testing.T) {
 	// Empty string
-	if got := truncateNote(""); got != "" {
+	if got := strutil.CutRunes("", noteMaxRunes); got != "" {
 		t.Fatalf("expected empty, got %q", got)
 	}
 	// Under limit
-	if got := truncateNote("short"); got != "short" {
+	if got := strutil.CutRunes("short", noteMaxRunes); got != "short" {
 		t.Fatalf("expected short, got %q", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -116,7 +117,7 @@ func (p *Parser) extractSummary(content string, lines []string) string {
 		summary := matches[1]
 		summary = p.cleanMarkdown(summary)
 		summary = p.takeFirstSentence(summary)
-		summary = p.truncateToMax(summary, 200)
+		summary = strutil.TruncateRunes(summary, 200)
 		if summary != emptyValue {
 			return summary
 		}
@@ -145,13 +146,13 @@ func (p *Parser) extractSummary(content string, lines []string) string {
 	summary := strings.Join(summaryLines, " ")
 	summary = p.cleanMarkdown(summary)
 	summary = p.takeFirstSentence(summary)
-	summary = p.truncateToMax(summary, 200)
+	summary = strutil.TruncateRunes(summary, 200)
 
 	// Fallback if empty
 	if summary == emptyValue || len(strings.TrimSpace(summary)) < 10 {
 		base := filepath.Base(strings.Split(content, "\n")[0])
 		summary = fmt.Sprintf("Documentation: %s", base)
-		summary = p.truncateToMax(summary, 200)
+		summary = strutil.TruncateRunes(summary, 200)
 	}
 
 	return summary
@@ -247,19 +248,4 @@ func (p *Parser) takeFirstSentence(text string) string {
 		return sentences[0]
 	}
 	return text
-}
-
-// truncateToMax truncates text to max length using UTF-8 rune boundaries.
-func (p *Parser) truncateToMax(text string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) <= maxLen {
-		return text
-	}
-	if maxLen <= 3 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-3]) + "..."
 }

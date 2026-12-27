@@ -236,20 +236,30 @@ func NewObjectWAL(projectRoot string) (*ObjectWAL, error) {
 		ckPath:      ckPath,
 		projectRoot: projectRoot,
 	}
-	lastSeq, _err_83635973 := w.readLastSeqFromFile()
-	if _err_83635973 != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// readLastSeqFromFile scans the WAL file and returns the highest seq (0 if empty or error).
-			// Supports v1, v2 single, and v2 batch lines. Call with w.mu held or during init before any Append.
-			Error(ConstStreamSwallowedErrorValN,
-
-				_err_83635973).Log()
-	}
-	atomic.StoreInt64(&w.nextSeq, lastSeq+1)
+	w.seedNextSeq()
 	return w, nil
 }
 
+// seedNextSeq sets nextSeq above both the highest seq in the WAL file and the applied
+// checkpoint. Compaction can leave the file empty while applied_seq stays high; reusing
+// seqs at or below it makes replay and compaction treat unapplied records as applied.
+// Call with w.mu held or during init before any Append.
+func (w *ObjectWAL) seedNextSeq() {
+	lastSeq, seqErr := w.readLastSeqFromFile()
+	if seqErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ConstStreamSwallowedErrorValN, seqErr).Log()
+	}
+	appliedSeq, ckErr := ReadAppliedSeq(w.projectRoot)
+	if ckErr != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ConstStreamSwallowedErrorValN, ckErr).Log()
+	}
+	atomic.StoreInt64(&w.nextSeq, max(lastSeq, appliedSeq)+1)
+}
+
+// readLastSeqFromFile scans the WAL file and returns the highest seq (0 if empty or error).
+// Supports v1, v2 single, and v2 batch lines. Call with w.mu held or during init before any Append.
 func (w *ObjectWAL) readLastSeqFromFile() (int64, error) {
 	var last int64
 	err := walutil.ScanFileLines(w.path, maxWALLineSize, func(line []byte) {
@@ -412,12 +422,7 @@ func (w *ObjectWAL) reopenLocked() error {
 	}
 	w.file = f
 	w.bw = bufio.NewWriter(f)
-	lastSeq, seqErr := w.readLastSeqFromFile()
-	if seqErr != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-			Error(ConstStreamSwallowedErrorValN, seqErr).Log()
-	}
-	atomic.StoreInt64(&w.nextSeq, lastSeq+1)
+	w.seedNextSeq()
 	return nil
 }
 

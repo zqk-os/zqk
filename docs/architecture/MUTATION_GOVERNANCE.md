@@ -34,10 +34,10 @@ In emergency break-glass scenarios where manual state repair or lifecycle precon
 - `--override`: Activates emergency bypass mode, allowing transitions across lifecycle stages even when automated gates (e.g. test verification or criteria validation) are unfulfilled.
 - `--reason-code "<justification>"`: Mandatory audited justification explaining why the bypass is necessary.
   - **Friction Gate**: Must be at least 30 characters and at least 5 words.
-  - **Non-TTY Block**: Non-interactive shells, background scripts, and autonomous agents are strictly blocked from using `--override`. It must be executed by a human in an authenticated interactive TTY.
+  - **Non-TTY Block with a debt record**: Non-interactive shells, background scripts, and autonomous agents cannot bypass guards; applying an override requires a human in an authenticated interactive TTY. A non-TTY `--override` with a valid `--reason-code` on `object update` is refused and the change is not applied, but a `technical_debt` object naming the object, field(s), guard (manual status update, reference field, or system provenance field guard), and reason is recorded for review. Its ID is printed and the command exits non-zero. The refusal mentions the lifecycle state machine only when the guarded field is `status`. The debt starts at status `identified` on the draft plane, which `zqk object list` omits; read it with `zqk object get <id>` or list it with `zqk object draft promote --kind technical_debt --dry-run`.
   - **Interactive Confirmation**: The operator must type the exact confirmation phrase: `"I acknowledge this bypass introduces process debt"`.
   - **CI Block**: Completely blocked in CI environments (`CI=true`).
-- **Dry-run parity**: `zqk object update --dry-run` (single ID, multiple IDs, and `--all`) runs the same manual status, reference-field, and provenance guards as the real update, and fails with the same error and fix hint. With `--override`, dry-run checks the tray, CI, reason-code, and non-TTY gates but never prompts and never mints process debt.
+- **Dry-run parity**: `zqk object update --dry-run` (single ID, multiple IDs, and `--all`) runs the same manual status, reference-field, and provenance guards as the real update, and fails with the same error and fix hint. With `--override`, dry-run checks the tray, CI, reason-code, and non-TTY gates but never prompts and never records technical debt; a non-TTY dry-run reports the refusal and states that nothing was recorded.
 
 ### B. Core Object Deletions (`zqk object delete`)
 - Hard deletion of core kernel objects is guarded fail-closed and requires `--reason-code "<justification>"` (minimum 30 characters, 5 words).
@@ -45,7 +45,7 @@ In emergency break-glass scenarios where manual state repair or lifecycle precon
 
 ### C. Process Debt Minting & Audit Trails
 Whenever an `--override` is executed:
-1. A durable `process_debt` kernel object is automatically minted recording the bypass reason, target ID, and actor.
+1. A durable `technical_debt` object (`debt_type: process`, status `identified`) is recorded with the bypass reason and target ID; `created_by` carries the actor. This happens both for a confirmed TTY override and for a refused non-TTY override on `object update`.
 2. A structured `audit_event` is appended to `.zqk/streams/` with the security context and timestamp.
 3. System check (`zqk system check`) flags active process debt until resolved or validated.
 

@@ -179,7 +179,7 @@ func TestReleaseCoverageExtraAmbienceHelpersAndProjection(t *testing.T) {
 	if firstNonEmptyLine("\n  \n first line \nsecond") != "first line" || firstNonEmptyLine(" \n") != "" {
 		t.Fatal("first non-empty line is wrong")
 	}
-	if truncateRunes("abcdef", 4) != "abc…" || truncateRunes("abc", 1) != "a" || truncateRunes("abc", 0) != "abc" || truncateRunes("abc", 5) != "abc" {
+	if workflowSummaryTruncation.Apply("abcdef", 4) != "abc…" || workflowSummaryTruncation.Apply("abc", 1) != "a" || workflowSummaryTruncation.Apply("abc", 0) != "abc" || workflowSummaryTruncation.Apply("abc", 5) != "abc" {
 		t.Fatal("rune truncation is wrong")
 	}
 

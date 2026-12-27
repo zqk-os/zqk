@@ -25,17 +25,9 @@ func processDryRunResult(cmd *cobra.Command, handled bool, result any, err error
 // enforceOverrideFrictionFromFlags checks the reason-code flag and enforces friction when --override is active.
 // Under --dry-run only the side-effect-free preconditions run: no TTY prompt and no process-debt record.
 func enforceOverrideFrictionFromFlags(cmd *cobra.Command, proc *cli.Processor, id, objKind, missingReasonMsg string) error {
-	reasonCode := emptyValue
-	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("reason-code") != nil {
-		if val, err := cmd.Flags().GetString("reason-code"); err == nil {
-			reasonCode = val
-		}
-	}
-	if reasonCode == emptyValue {
-		if missingReasonMsg == "" {
-			missingReasonMsg = "--reason-code is required when using --override"
-		}
-		return cli.Guard(cmd).Require(false, missingReasonMsg).Return()
+	reasonCode, err := requireOverrideReasonCode(cmd, missingReasonMsg)
+	if err != nil {
+		return err
 	}
 	if isDryRunRequested(cmd) {
 		return clipkg.CheckOverrideFrictionPreconditions(reasonCode)
@@ -44,6 +36,35 @@ func enforceOverrideFrictionFromFlags(cmd *cobra.Command, proc *cli.Processor, i
 		return nil
 	}
 	return clipkg.EnforceOverrideFriction(cmd, proc.OperationContext(), proc.SecurityContext(), proc.Storage(), id, objKind, reasonCode)
+}
+
+// enforceGuardOverrideFromFlags applies --override friction for the guard named in req.
+// A non-TTY caller with a valid reason records technical debt and is still refused; under
+// --dry-run nothing is prompted or recorded.
+func enforceGuardOverrideFromFlags(cmd *cobra.Command, proc *cli.Processor, req clipkg.OverrideRequest, missingReasonMsg string) error {
+	reasonCode, err := requireOverrideReasonCode(cmd, missingReasonMsg)
+	if err != nil {
+		return err
+	}
+	req.ReasonCode = reasonCode
+	if isDryRunRequested(cmd) {
+		return clipkg.PreviewGuardOverride(req)
+	}
+	if proc == nil {
+		return clipkg.EnforceGuardOverride(cmd, nil, nil, nil, req)
+	}
+	return clipkg.EnforceGuardOverride(cmd, proc.OperationContext(), proc.SecurityContext(), proc.Storage(), req)
+}
+
+func requireOverrideReasonCode(cmd *cobra.Command, missingReasonMsg string) (string, error) {
+	reasonCode := readOptionalFlag(cmd, "reason-code", (*pflag.FlagSet).GetString)
+	if reasonCode != emptyValue {
+		return reasonCode, nil
+	}
+	if missingReasonMsg == "" {
+		missingReasonMsg = "--reason-code is required when using --override"
+	}
+	return emptyValue, cli.Guard(cmd).Require(false, missingReasonMsg).Return()
 }
 
 func isDryRunRequested(cmd *cobra.Command) bool {
