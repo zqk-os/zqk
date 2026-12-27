@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	pkgcli "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // QuarantinedCommand represents a command that exists but is not yet ready
@@ -22,7 +23,7 @@ func CreateQuarantinedCommand(qc QuarantinedCommand) *cobra.Command {
 		WithShort(qc.Description).
 		WithLong(fmt.Sprintf(`%s
 
-⚠️  This command is not yet implemented.
+`+strutil.GlyphWarning+`  This command is not yet implemented.
 
 Reason: %s
 Planned for: %s

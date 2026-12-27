@@ -2,12 +2,11 @@ package grep
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -18,8 +17,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"gopkg.in/yaml.v3"
+)
+
+var (
+	filesTableHeaders    = []string{"FILE"}
+	countTableHeaders    = []string{"FILE", "COUNT"}
+	matchTableHeaders    = []string{"FILE", "LINE", "COL", "SYMBOL", "LINE_CONTENT"}
+	refMatchTableHeaders = []string{"ROLE", "FILE", "LINE", "CONTEXT", "LINE_CONTENT"}
 )
 
 const (
@@ -366,17 +372,15 @@ func runGrepReindex(out io.Writer, engine *search.Engine, opts search.SearchOpti
 	if opts.Query == "" && opts.Mode != search.ModeAST && opts.ASTKind == "" && opts.ASTReceiver == "" {
 		switch strings.ToLower(strings.TrimSpace(format)) {
 		case "json":
-			enc := json.NewEncoder(out)
-			enc.SetIndent("", "  ")
-			return true, enc.Encode(stats)
+			return true, cli.WriteJSON(out, stats)
 		case "yaml":
-			return true, yaml.NewEncoder(out).Encode(stats)
+			return true, cli.WriteYAML(out, stats)
 		default:
-			fmt.Fprintln(out, "✓ Trigram index successfully rebuilt and cached.")
+			fmt.Fprintln(out, strutil.GlyphSuccess+" Trigram index successfully rebuilt and cached.")
 			return true, nil
 		}
 	}
-	fmt.Fprintln(out, "✓ Trigram index successfully rebuilt and cached.")
+	fmt.Fprintln(out, strutil.GlyphSuccess+" Trigram index successfully rebuilt and cached.")
 	return false, nil
 }
 
@@ -519,23 +523,20 @@ func recordGrepCompliance(ctx context.Context, engineRoot string, opts search.Se
 func renderFilesWithMatchesResult(out io.Writer, format string, result *search.SearchResult) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(search.ToFilesWithMatchesResult(result))
+		return cli.WriteJSON(out, search.ToFilesWithMatchesResult(result))
 
 	case "yaml":
-		return yaml.NewEncoder(out).Encode(search.ToFilesWithMatchesResult(result))
+		return cli.WriteYAML(out, search.ToFilesWithMatchesResult(result))
 
 	case "table":
 		if result == nil || len(result.Files) == 0 {
 			return nil
 		}
-		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "FILE")
-		for _, f := range result.Files {
-			fmt.Fprintln(tw, f)
+		rows := make([][]string, len(result.Files))
+		for i, f := range result.Files {
+			rows[i] = tableCells(f)
 		}
-		return tw.Flush()
+		return strutil.Table{Headers: filesTableHeaders, Rows: rows}.Render(out)
 
 	default:
 		_, err := io.WriteString(out, search.FormatFilesWithMatches(result))
@@ -546,23 +547,20 @@ func renderFilesWithMatchesResult(out io.Writer, format string, result *search.S
 func renderCountResult(out io.Writer, format string, result *search.SearchResult) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(search.ToCountResult(result))
+		return cli.WriteJSON(out, search.ToCountResult(result))
 
 	case "yaml":
-		return yaml.NewEncoder(out).Encode(search.ToCountResult(result))
+		return cli.WriteYAML(out, search.ToCountResult(result))
 
 	case "table":
 		if result == nil || len(result.FileCounts) == 0 {
 			return nil
 		}
-		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "FILE\tCOUNT")
-		for _, fc := range result.FileCounts {
-			fmt.Fprintf(tw, "%s\t%d\n", fc.File, fc.Count)
+		rows := make([][]string, len(result.FileCounts))
+		for i, fc := range result.FileCounts {
+			rows[i] = tableCells(fc.File, strconv.Itoa(fc.Count))
 		}
-		return tw.Flush()
+		return strutil.Table{Headers: countTableHeaders, Rows: rows}.Render(out)
 
 	default:
 		_, err := io.WriteString(out, search.FormatFileCounts(result))
@@ -580,13 +578,10 @@ func renderGrepResult(out io.Writer, format string, result *search.SearchResult)
 		return renderTableMatches(out, result)
 
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(result)
+		return cli.WriteJSON(out, result)
 
 	case "yaml":
-		enc := yaml.NewEncoder(out)
-		return enc.Encode(result)
+		return cli.WriteYAML(out, result)
 
 	default:
 		return renderTextMatches(out, result)
@@ -596,11 +591,9 @@ func renderGrepResult(out io.Writer, format string, result *search.SearchResult)
 func renderBenchReport(out io.Writer, format string, report search.BenchReport) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+		return cli.WriteJSON(out, report)
 	case "yaml":
-		return yaml.NewEncoder(out).Encode(report)
+		return cli.WriteYAML(out, report)
 	case "markdown", "md":
 		hint := paths.CLIUsage("init --lite --with-mcp --with-hooks")
 		_, err := fmt.Fprint(out, search.FormatBenchMarkdown(report, hint))
@@ -670,44 +663,46 @@ func renderTableMatches(out io.Writer, result *search.SearchResult) error {
 		return nil
 	}
 
-	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	hasRefs := result.Matches[0].RefRole != ""
-	if hasRefs {
-		fmt.Fprintln(tw, "ROLE\tFILE\tLINE\tCONTEXT\tLINE_CONTENT")
-		for _, m := range result.Matches {
-			ctxCol := "-"
-			if m.RefRole == search.RefRoleDefinition {
-				kindPart := m.SymbolKind
-				if kindPart == "" {
-					kindPart = "symbol"
-				}
-				if m.Receiver != "" {
-					ctxCol = fmt.Sprintf("%s (%s)", kindPart, m.Receiver)
-				} else {
-					ctxCol = kindPart
-				}
-			} else if m.EnclosingSymbol != "" {
-				ctxCol = "in " + m.EnclosingSymbol
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
-				m.RefRole, m.File, m.Line, ctxCol, strings.TrimSpace(m.LineContent))
+	if result.Matches[0].RefRole != "" {
+		rows := make([][]string, len(result.Matches))
+		for i, m := range result.Matches {
+			rows[i] = tableCells(m.RefRole, m.File, strconv.Itoa(m.Line), refContextCell(m), strings.TrimSpace(m.LineContent))
 		}
-	} else {
-		fmt.Fprintln(tw, "FILE\tLINE\tCOL\tSYMBOL\tLINE_CONTENT")
-		for _, m := range result.Matches {
-			symCol := "-"
-			if m.SymbolKind != "" {
-				if m.Receiver != "" {
-					symCol = fmt.Sprintf("[%s] (%s) %s", m.SymbolKind, m.Receiver, m.SymbolName)
-				} else {
-					symCol = fmt.Sprintf("[%s] %s", m.SymbolKind, m.SymbolName)
-				}
-			}
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\n",
-				m.File, m.Line, m.Column, symCol, strings.TrimSpace(m.LineContent))
-		}
+		return strutil.Table{Headers: refMatchTableHeaders, Rows: rows}.Render(out)
 	}
-	return tw.Flush()
+	rows := make([][]string, len(result.Matches))
+	for i, m := range result.Matches {
+		rows[i] = tableCells(m.File, strconv.Itoa(m.Line), strconv.Itoa(m.Column), symbolCell(m), strings.TrimSpace(m.LineContent))
+	}
+	return strutil.Table{Headers: matchTableHeaders, Rows: rows}.Render(out)
+}
+
+func refContextCell(m search.Match) string {
+	if m.RefRole == search.RefRoleDefinition {
+		kindPart := m.SymbolKind
+		if kindPart == "" {
+			kindPart = "symbol"
+		}
+		if m.Receiver != "" {
+			return fmt.Sprintf("%s (%s)", kindPart, m.Receiver)
+		}
+		return kindPart
+	}
+	if m.EnclosingSymbol != "" {
+		return "in " + m.EnclosingSymbol
+	}
+	return "-"
+}
+
+func symbolCell(m search.Match) string {
+	switch {
+	case m.SymbolKind == "":
+		return "-"
+	case m.Receiver != "":
+		return fmt.Sprintf("[%s] (%s) %s", m.SymbolKind, m.Receiver, m.SymbolName)
+	default:
+		return fmt.Sprintf("[%s] %s", m.SymbolKind, m.SymbolName)
+	}
 }
 
 func resolveROIProjectRoot(pathFlag string, args []string) string {
@@ -771,12 +766,9 @@ func renderComplianceROIText(out io.Writer, projectRoot, telemetrySource string,
 func renderComplianceROI(out io.Writer, format, projectRoot, telemetrySource string, summary interceptor.ComplianceSummary) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(summary)
+		return cli.WriteJSON(out, summary)
 	case "yaml":
-		enc := yaml.NewEncoder(out)
-		return enc.Encode(summary)
+		return cli.WriteYAML(out, summary)
 	case "markdown", "md":
 		return renderComplianceROIMarkdown(out, projectRoot, telemetrySource, summary)
 	default:
