@@ -242,22 +242,24 @@ func buildOrchestrationTaskEnvelope(
 }
 
 type orchestratorState struct {
-	cmd             *cobra.Command
-	proc            *cli.Processor
-	secCtx          *pkgctx.SecurityContext
-	sp              storage.ObjectStorageProvider
-	opts            OrchestrateOptions
-	planArg         string
-	planID          string
-	title           string
-	items           []map[string]any
-	personaRole     string
-	ambientSection  string
-	processedItems  []string
-	routingPlan     map[string]any
-	isPipeline      bool
-	isStrategicPlan bool
-	releaseGuard    func()
+	cmd               *cobra.Command
+	proc              *cli.Processor
+	secCtx            *pkgctx.SecurityContext
+	sp                storage.ObjectStorageProvider
+	opts              OrchestrateOptions
+	planArg           string
+	planID            string
+	title             string
+	items             []map[string]any
+	personaRole       string
+	ambientSection    string
+	processedItems    []string
+	routingPlan       map[string]any
+	isPipeline        bool
+	isStrategicPlan   bool
+	releaseGuard      func()
+	testCases         *orchestrationTestCaseIndex
+	validationNotices orchestrationValidationNotices
 }
 
 func hasAnyPersonaAssignment(obj map[string]any) bool {

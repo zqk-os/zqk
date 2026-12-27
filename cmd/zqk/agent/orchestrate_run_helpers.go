@@ -253,17 +253,16 @@ func resolveMeshSkillSection(ctx context.Context, state *orchestratorState, titl
 		"Go AST Expert", remoteSkill.Provider, remoteSkill.Token, "Authenticated")
 }
 
-func buildOrchestratedTaskSteps(personaID string) []map[string]any {
+func buildOrchestratedTaskSteps(personaID string, validation orchestrationValidation) []map[string]any {
 	taskSteps := []map[string]any{{
 		objects.FieldKeyTitle:       "Implementation Phase",
 		objects.FieldKeyStatus:      objects.ObjectStatusPendingImplementation,
 		objects.FieldKeyDescription: paths.RewriteCanonicalCLIInvocations("Resolve the task envelope refs (`zqk object get`, `zqk agent prepare-context <task-id>`) and execute the dynamic task. Do not copy policy or skill bodies onto the task object."),
 	}}
 
-	lowerPersona := strings.ToLower(personaID)
-	isTechnical := !strings.Contains(lowerPersona, "tpm") && !strings.Contains(lowerPersona, "design")
+	isTechnical := orchestratedPersonaRunsValidation(personaID)
 
-	if !isTechnical || strings.Contains(lowerPersona, "architect") {
+	if !isTechnical || strings.Contains(strings.ToLower(personaID), "architect") {
 		taskSteps = append(taskSteps, map[string]any{
 			objects.FieldKeyTitle:       "Kernel Graph Composition Context",
 			objects.FieldKeyStatus:      objects.ObjectStatusPending,
@@ -271,19 +270,19 @@ func buildOrchestratedTaskSteps(personaID string) []map[string]any {
 		})
 	}
 
-	if isTechnical {
+	if isTechnical && validation.configured() {
 		taskSteps = append(taskSteps, map[string]any{
 			objects.FieldKeyTitle:       "Validation Phase",
 			"verification_strategy":     "command_exit_code",
 			objects.FieldKeyStatus:      objects.ObjectStatusPending,
-			objects.FieldKeyDescription: "Must pass targeted validation script.",
-			objects.FieldKeyCommand:     paths.RewriteCanonicalCLIInvocations("./bin/zqk agent validate"),
+			objects.FieldKeyDescription: validation.description(),
+			objects.FieldKeyCommand:     validation.command,
 		})
 	}
 	return taskSteps
 }
 
-func buildOrchestratedAgentTaskObject(state *orchestratorState, kItem koi.Inspector, itemID, personaID, titleStr string, envelope *agentprompt.TaskEnvelope) map[string]any {
+func buildOrchestratedAgentTaskObject(state *orchestratorState, kItem koi.Inspector, itemID, personaID, titleStr string, envelope *agentprompt.TaskEnvelope, validation orchestrationValidation) map[string]any {
 	modelTier := "standard"
 	if tVal := kItem.GetString(objects.FieldKeyModelTier); tVal != "" {
 		modelTier = tVal
@@ -297,7 +296,7 @@ func buildOrchestratedAgentTaskObject(state *orchestratorState, kItem koi.Inspec
 		objects.FieldKeyAssigneePersonaRef: personaID,
 		objects.FieldKeyStatus:             orchestratedTaskStatus,
 		objects.FieldKeyModelTier:          modelTier,
-		objects.FieldKeyTaskSteps:          buildOrchestratedTaskSteps(personaID),
+		objects.FieldKeyTaskSteps:          buildOrchestratedTaskSteps(personaID, validation),
 	}
 	if len(envelope.PolicyRefs) > 0 {
 		agentTask[objects.FieldKeyPolicyRefs] = envelope.PolicyRefs
@@ -409,10 +408,14 @@ func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState,
 		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
 	}
 
-	agentTask := buildOrchestratedAgentTaskObject(state, kItem, itemID, personaID, titleStr, envelope)
+	reuse := existingID != "" && existingDisp == orchDispositionReuse
+	agentTask, err := buildValidatedOrchestratedAgentTask(ctx, state, kItem, itemID, personaID, title, envelope, reuse)
+	if err != nil {
+		return "", err
+	}
 
 	var taskID string
-	if existingID != "" && existingDisp == orchDispositionReuse {
+	if reuse {
 		taskID = existingID
 		writeOrchestrateStatusMessage(ctx, state, fmt.Sprintf("♻️  Reusing ATK %s (status=%s) for '%s'\n", taskID, existingStatus, titleStr))
 	} else {
