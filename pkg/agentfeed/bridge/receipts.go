@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/strutil"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -131,7 +132,7 @@ func sanitizeErrorSummary(raw string) string {
 	}
 	redacted := RedactString(trimmed)
 	if len(redacted) > maxErrorSummaryLen {
-		return redacted[:maxErrorSummaryLen]
+		return strutil.CutUTF8Bytes(redacted, maxErrorSummaryLen)
 	}
 	return redacted
 }

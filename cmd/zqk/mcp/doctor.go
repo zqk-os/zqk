@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/when"
 	"gopkg.in/yaml.v3"
 )
@@ -211,15 +212,15 @@ func formatDoctorProbeLine(p mcppkg.DoctorProbeResult) string {
 	return when.Result[string]().
 		When(func() bool { return p.OK }).
 		Then(func() string {
-			return fmt.Sprintf("  [PASS] probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
+			return fmt.Sprintf("  "+strutil.GlyphPassASCII+" probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
 				p.ProbeIndex, p.DurationMS, p.ToolCount, p.SchemaBytes, p.EstimatedTokens, p.ServerName, p.ServerVersion)
 		}).
 		OrElseWhen(func() bool { return p.Skipped }).
 		Then(func() string {
-			return fmt.Sprintf("  [SKIP] probe #%d: %s\n", p.ProbeIndex, p.Error)
+			return fmt.Sprintf("  "+strutil.GlyphSkipASCII+" probe #%d: %s\n", p.ProbeIndex, p.Error)
 		}).
 		OrElse(func() string {
-			return fmt.Sprintf("  [FAIL] probe #%d: %dms, error=%s\n",
+			return fmt.Sprintf("  "+strutil.GlyphFailASCII+" probe #%d: %dms, error=%s\n",
 				p.ProbeIndex, p.DurationMS, p.Error)
 		}).
 		Run()
@@ -244,13 +245,13 @@ func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) error {
 		w.printf("\nSide-Effects Guard: cmd=%q exit=%d watched=%d changes=%d\n",
 			strings.Join(se.Command, " "), se.ExitCode, se.WatchedConfigs, len(se.Changes))
 		if se.CommandError != "" {
-			w.printf("  [FAIL] command error: %s\n", se.CommandError)
+			w.printf("  "+strutil.GlyphFailASCII+" command error: %s\n", se.CommandError)
 		}
 		for _, ch := range se.Changes {
-			w.printf("  [FAIL] %s %s (%s)\n", ch.ChangeType, ch.Path, ch.Label)
+			w.printf("  "+strutil.GlyphFailASCII+" %s %s (%s)\n", ch.ChangeType, ch.Path, ch.Label)
 		}
 		if len(se.Changes) == 0 && se.CommandError == "" {
-			w.printf("  [PASS] zero host-global config mutations detected\n")
+			w.printf("  " + strutil.GlyphPassASCII + " zero host-global config mutations detected\n")
 		}
 		return w.err
 	}
@@ -272,7 +273,7 @@ func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) error {
 	if len(r.CrossRootAudit.ForeignProjectPins) > 0 {
 		w.println("\nForeign Project Pins:")
 		for _, pin := range r.CrossRootAudit.ForeignProjectPins {
-			w.printf("  [FAIL] %s (%s) -> %s\n", pin.Label, pin.Path, pin.PinnedRoot)
+			w.printf("  "+strutil.GlyphFailASCII+" %s (%s) -> %s\n", pin.Label, pin.Path, pin.PinnedRoot)
 		}
 	}
 

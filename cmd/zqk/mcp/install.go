@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func NewInstallCmd() *cobra.Command {
@@ -94,7 +95,7 @@ func runInstall(cmd *cobra.Command, _ []string) error {
 			return nil
 		}
 
-		msg := fmt.Sprintf("✓ ZQK MCP server configuration applied (%d file(s) updated); restart IDE(s) for changes to take effect", len(written))
+		msg := fmt.Sprintf(strutil.GlyphSuccess+" ZQK MCP server configuration applied (%d file(s) updated); restart IDE(s) for changes to take effect", len(written))
 		logging.Fluent(logger).Info(msg).Log()
 		cmd.Println(msg)
 		return nil

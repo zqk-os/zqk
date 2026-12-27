@@ -1,5 +1,7 @@
 package logging
 
+import "github.com/zqk-os/zqk/pkg/strutil"
+
 // Common structured-log wire keys (aligned with ontology FieldKey* where names match).
 // Kept as package-local literals to avoid importing pkg/objects (import cycle).
 // Grouped by intent; alphabetical within each group.
@@ -146,7 +148,7 @@ func truncateLoggedText(msg string) string {
 	if len(msg) <= maxLoggedErrorTextBytes {
 		return msg
 	}
-	return msg[:maxLoggedErrorTextBytes] + "…[truncated]"
+	return strutil.CutUTF8Bytes(msg, maxLoggedErrorTextBytes) + "…[truncated]"
 }
 
 func ArgumentsField(args string) Field {
