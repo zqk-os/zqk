@@ -790,3 +790,68 @@ func TestTelemetry_ResilientDegradation_SaveAndReload(t *testing.T) {
 		t.Errorf("reloaded holon count mismatch: got %d, want %d", reloaded.GetActiveHolonsCount(), sampleReport.GetActiveHolonsCount())
 	}
 }
+
+func TestAmbientTelemetryReportSummaryTable_PinsLayout(t *testing.T) {
+	ts := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	report := &AmbientTelemetryReport{
+		Timestamp:            ts,
+		Status:               TelemetryStatusHealthy,
+		Uptime:               90*time.Minute + 1500*time.Microsecond,
+		ActiveHolonsCount:    3,
+		CircuitBreakerStatus: "closed",
+		RunwayWatermark:      42,
+		MeshMetrics: HolonMeshMetrics{
+			IngestRate:         12.5,
+			ConvergenceScore:   99.125,
+			DivergenceCount:    2,
+			EventThroughput:    7,
+			StreamLatencyMs:    1.234,
+			ReflexRealignCount: 1,
+		},
+		ConsensusLeasesActive: 4,
+		ConsensusCommitted:    9,
+		Components: map[string]ComponentHealth{
+			"watchdog":                             {Name: "watchdog", Status: TelemetryStatusHealthy, LastHeartbeat: ts.Add(1500 * time.Millisecond)},
+			"a-component-with-an-overflowing-name": {Name: "a-component-with-an-overflowing-name", Status: "degraded-overflow", Message: "lagging"},
+		},
+		Warnings: []string{"runway low"},
+	}
+
+	banner := strings.Repeat("=", 80) + "\n"
+	rule := strings.Repeat("-", 80) + "\n"
+	want := strings.Join([]string{
+		banner,
+		"                         AMBIENT RUNTIME TELEMETRY REPORT                       \n",
+		banner,
+		"Status:                 healthy\n",
+		"Timestamp:              2026-12-27T10:00:00Z\n",
+		"Uptime:                 1h30m0.002s\n",
+		"Active Holons:          3\n",
+		"Circuit Breaker:        closed\n",
+		"Runway Watermark:       42\n",
+		rule,
+		"MESH METRICS\n",
+		"  Ingest Rate:          12.50 ops/sec\n",
+		"  Convergence Score:    99.12%\n",
+		"  Divergence Count:     2\n",
+		"  Event Throughput:     7.00 events/sec\n",
+		"  Stream Latency:       1.23 ms\n",
+		"  Consensus Leases:     4 active\n",
+		"  Consensus Committed:  9\n",
+		"  Consensus Revoked:    0\n",
+		"  Reflex Actions:       0 total\n",
+		"  Reflex Realignments:  1\n",
+		rule,
+		"COMPONENTS\n",
+		"  NAME                      STATUS       LAST HEARTBEAT            MESSAGE\n",
+		"  a-component-with-an-overflowing-name degraded-overflow -                         lagging\n",
+		"  watchdog                  healthy      10:00:01.500              -\n",
+		rule,
+		"WARNINGS\n",
+		"  ! runway low\n",
+		banner,
+	}, "")
+	if got := report.SummaryTable(); got != want {
+		t.Errorf("SummaryTable layout changed:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
