@@ -12,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
-	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -121,26 +120,12 @@ func (f *FileObjectStorage) resolveDeleteDependents(ctx context.Context, secCtx 
 	if depErr != nil {
 		return nil, errfmt.Newf(ErrMsgCheckDeps).Wrap(depErr)
 	}
-	if len(dependents) > 0 {
-		dependents = filterBlockingDependents(dependents)
-	}
-	if len(dependents) == 0 {
-		return dependents, nil
-	}
-
-	if UnlinkReferencesBeforeDelete(ctx) && !cascade {
-		if err := UnlinkReferencesFromDependents(ctx, secCtx, f, id, dependents); err != nil {
-			return nil, errfmt.Newf(ErrMsgUnlinkRefsFail).Wrap(err)
-		}
-		if f.projectRoot != emptyValue {
-			if err := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(f.projectRoot, IndexFlushAfterCreateTimeout); err != nil {
-				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
-			}
-		}
-		dependents, depErr = f.findDependents(ctx, id, kind)
+	if UnlinkReferencesBeforeDelete(ctx) && !cascade && !leafNodeKinds[kind] {
+		dependents, depErr = f.unlinkInboundReferencesBeforeDelete(ctx, secCtx, id, kind, dependents)
 		if depErr != nil {
-			return nil, errfmt.Newf(ErrMsgCheckDepsAfterUnlink).Wrap(depErr)
+			return nil, depErr
 		}
+	} else if len(dependents) > 0 {
 		dependents = filterBlockingDependents(dependents)
 	}
 	if len(dependents) > 0 {

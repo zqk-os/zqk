@@ -22,9 +22,27 @@ func (f *FileObjectStorage) ApplyKeystoreAccessControl(obj map[string]any, secCt
 
 func (f *FileObjectStorage) GetParseCacheEntry(hash string) (map[string]any, bool) {
 	if cached, ok := GetGlobalParseCache().Get(hash); ok && cached != nil {
-		return cached.ToMap(), true
+		return decodedYAMLShape(cached.ToMap()), true
 	}
 	return nil, false
+}
+
+// decodedYAMLShape converts the typed []string lists ParsedObject.ToMap restores back to the
+// []any that yaml.Unmarshal yields, so a parse-cache hit and a miss return the same Read shape.
+// The copies also keep callers from mutating slices shared with the cache.
+func decodedYAMLShape(obj map[string]any) map[string]any {
+	for key, value := range obj {
+		list, ok := value.([]string)
+		if !ok {
+			continue
+		}
+		out := make([]any, len(list))
+		for i, item := range list {
+			out[i] = item
+		}
+		obj[key] = out
+	}
+	return obj
 }
 
 func (f *FileObjectStorage) PutParseCacheEntry(hash string, raw map[string]any) {
