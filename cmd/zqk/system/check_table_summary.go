@@ -44,9 +44,30 @@ func (m *kindStatusMemo) isTerminal(kind, status string) bool {
 	v, err := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(kind, status)
 	if err != nil {
 		logging.LogSwallowedError(err)
+		v = isFallbackTerminalStatus(status)
 	}
 	m.terminal[key] = v
 	return v
+}
+
+// isFallbackTerminalStatus mirrors IsPreliminaryStatusForKind's fallback for
+// unseeded environments (e.g., staged release-gate checkouts without .zqk/process/internal/lifecycles).
+func isFallbackTerminalStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case objects.ObjectStatusComplete,
+		objects.ObjectStatusCompleted,
+		objects.ObjectStatusResolved,
+		objects.ObjectStatusArchived,
+		objects.ObjectStatusCancelled,
+		objects.ObjectStatusDeprecated,
+		objects.ObjectStatusRejected,
+		objects.ObjectStatusImplemented,
+		objects.ObjectStatusSuperseded,
+		objects.ObjectStatusFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *kindStatusMemo) isPreliminary(kind, status string) bool {
