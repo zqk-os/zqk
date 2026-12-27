@@ -123,39 +123,26 @@ func TestAsyncValidator_CascadeDependencies(t *testing.T) {
 	_ = validator.Enqueue("MIL-001", "milestone", filepath.Join(milestoneDir, "MIL-001.yaml"), 1)
 	_ = validator.Enqueue("STRAT-PLAN-001", "strategic_plan", filepath.Join(strategicPlanDir, "STRAT-PLAN-001.yaml"), 1)
 
-	// Wait for validation to complete
-	timeout := time.After(10 * time.Second)
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-timeout:
-			t.Fatal("timeout waiting for validation to complete")
-		case <-ticker.C:
-			_, _, _, queueSize := validator.GetValidationStats()
-			if queueSize == 0 {
-				// Check that all objects are cached
-				objects := []struct {
-					id   string
-					kind string
-				}{
-					{"STRAT-PLAN-001", "strategic_plan"},
-					{"MIL-001", "milestone"},
-					{"GOAL-001", "goal"},
-					{"BLI-001", "backlog_item"},
-				}
-
-				for _, obj := range objects {
-					state, exists := validator.GetCachedState(obj.id)
-					if !exists {
-						t.Errorf("expected %s (%s) to be cached after validation", obj.id, obj.kind)
-					} else {
-						t.Logf("Validated %s (%s): %d issues", obj.id, obj.kind, len(state.Issues))
-					}
-				}
-				return
-			}
+	// The queue empties when the last task is dequeued, before it finishes; wait for in-flight
+	// validation too before asserting on the cache.
+	if !validator.WaitForValidationCompletion(10 * time.Second) {
+		t.Fatal("timeout waiting for validation to complete")
+	}
+	cascadeObjects := []struct {
+		id   string
+		kind string
+	}{
+		{"STRAT-PLAN-001", "strategic_plan"},
+		{"MIL-001", "milestone"},
+		{"GOAL-001", "goal"},
+		{"BLI-001", "backlog_item"},
+	}
+	for _, obj := range cascadeObjects {
+		state, exists := validator.GetCachedState(obj.id)
+		if !exists {
+			t.Errorf("expected %s (%s) to be cached after validation", obj.id, obj.kind)
+		} else {
+			t.Logf("Validated %s (%s): %d issues", obj.id, obj.kind, len(state.Issues))
 		}
 	}
 }
