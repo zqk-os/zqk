@@ -10,6 +10,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -171,7 +172,7 @@ func buildRotateResult(keyID string, flags *RotateFlags) map[string]any {
 // formatRotateOutputText returns human-readable rotate success output (default format).
 func formatRotateOutputText(keyID string, flags *RotateFlags, result map[string]any) []byte {
 	var buf strings.Builder
-	buf.WriteString("✅ Keystore entry updated successfully\n\n")
+	buf.WriteString(strutil.GlyphSuccessEmoji + " Keystore entry updated successfully\n\n")
 	fmt.Fprintf(&buf, "ID: %s\n", keyID)
 
 	actions := result["actions"].([]string)
@@ -180,10 +181,10 @@ func formatRotateOutputText(keyID string, flags *RotateFlags, result map[string]
 	}
 
 	if flags.NewKeyData != emptyValue {
-		buf.WriteString("⚠️  Key has been rotated - old credential is no longer valid\n")
+		buf.WriteString(strutil.GlyphWarning + "  Key has been rotated - old credential is no longer valid\n")
 	}
 	if flags.Revoke || flags.RevokeOld {
-		buf.WriteString("⚠️  Key has been revoked - it cannot be used for authentication\n")
+		buf.WriteString(strutil.GlyphWarning + "  Key has been revoked - it cannot be used for authentication\n")
 	}
 
 	return []byte(buf.String())
