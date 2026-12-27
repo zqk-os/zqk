@@ -64,7 +64,8 @@ func TestFindDependents_LoadsDiskCacheAndDropsMissingDependents(t *testing.T) {
 }
 
 func TestFindDependents_CacheWithoutEdgesThenReadyIndexReturnsNone(t *testing.T) {
-	root, fos, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	root, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	createCov85BufferedBLI(t, fos, secCtx, cov85DeleteDepID)
 	seedCov85ReverseRefCacheOnly(t, root)
 
 	for _, phase := range []string{"cache load", "ready index"} {

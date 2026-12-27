@@ -45,7 +45,7 @@ func TestStripReferenceFieldsRemovingID_StringSlicesAndLeftoverFields(t *testing
 
 	updates := StripReferenceFieldsRemovingID(obj, cov85UnlinkTarget)
 
-	if got, _ := updates[objects.FieldKeyGoalRefs].([]string); !slices.Equal(got, []string{"GOAL-keep"}) {
+	if got, ok := updates[objects.FieldKeyGoalRefs].([]string); !ok || !slices.Equal(got, []string{"GOAL-keep"}) {
 		t.Fatalf("goal_refs update = %#v, want [GOAL-keep]", updates[objects.FieldKeyGoalRefs])
 	}
 	if _, ok := updates["commit_refs"]; ok {
