@@ -279,7 +279,7 @@ The project keystore stores only the SHA-256 fingerprint of each issued key. A p
 
    The key is shown only once. Record the `id` of the keystore entry (`KEY-...`) so the key can be revoked or rotated later. Use shell redirection for this file. The `--output` flag refuses paths outside the project root, and a failed `--output` can still leave the issued keystore entry behind.
 
-   `zqk system agent-onboard --skip-seat` skips only the default seating seed. Per-seat accounts from `--seats` are still provisioned (#3118).
+   `zqk system agent-onboard --skip-seat` skips the default seating seed, the peer-seat refresh, and the default per-seat accounts. Per-seat accounts from `--seats` are still provisioned (#3118, #3575).
 
 3. Transfer only that seat's key to the second host, into a private location on that host. Do not copy the signing key, `.zqk/credentials`, or another seat's key.
 

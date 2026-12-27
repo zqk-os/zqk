@@ -16,196 +16,170 @@ import (
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
-func TestModelTierRouting_Issue2836_BacklogItemAndAgentTaskPrecedence(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+const (
+	tier2836ArchitectPersona = "PER-COMMUNITY-SYSTEM-ARCHITECT"
+	tier2836SchemaVersion    = "2.0.0"
+	tier2836RedesignSummary  = "Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection."
+	tier2836StandardLine     = "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)"
+)
 
-	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Seed architect persona for assignee_persona_ref reference integrity.
-	archPersona := map[string]any{
-		objects.FieldKeyID:            "PER-COMMUNITY-SYSTEM-ARCHITECT",
+// architectPersona2836 seeds the architect persona for assignee_persona_ref reference integrity.
+func architectPersona2836() map[string]any {
+	return map[string]any{
+		objects.FieldKeyID:            tier2836ArchitectPersona,
 		objects.FieldKeyKind:          objects.KindPersona,
 		objects.FieldKeyTitle:         "System Architect",
 		objects.FieldKeyRole:          "System Architect",
 		objects.FieldKeyDescription:   "Architecture design and review persona.",
 		objects.FieldKeyStatus:        objects.ObjectStatusApproved,
-		objects.FieldKeySchemaVersion: "2.0.0",
+		objects.FieldKeySchemaVersion: tier2836SchemaVersion,
 	}
-	require.NoError(t, provider.Create(ctx, secCtx, archPersona))
+}
 
-	// Create a backlog_item with model_tier: standard whose description contains
-	// high-complexity architectural keywords that would otherwise trigger the heavy heuristic.
-	bli := map[string]any{
-		objects.FieldKeyID:            "BLI-TIER-2836-001",
+func standardBacklogItem2836(id, title, description string) map[string]any {
+	return map[string]any{
+		objects.FieldKeyID:            id,
 		objects.FieldKeyKind:          objects.KindBacklogItem,
-		objects.FieldKeyTitle:         "Redesign distributed storage consensus architecture",
-		objects.FieldKeyDescription:   "Redesign the storage layer to support multi-writer concurrency, crash injection, and formal proof of durability across multiple packages.",
+		objects.FieldKeyTitle:         title,
+		objects.FieldKeyDescription:   description,
 		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
 		objects.FieldKeyModelTier:     "standard",
-		objects.FieldKeySchemaVersion: "2.0.0",
+		objects.FieldKeySchemaVersion: tier2836SchemaVersion,
 	}
-	require.NoError(t, provider.Create(ctx, secCtx, bli))
+}
 
-	// Create an agent_task with explicit model_tier: standard.
-	atk := map[string]any{
-		objects.FieldKeyID:                 "ATK-TIER-2836-001",
+func architectAgentTask2836(id, title string, extra map[string]any) map[string]any {
+	task := map[string]any{
+		objects.FieldKeyID:                 id,
 		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Audit distributed consensus state machine",
-		objects.FieldKeyDescription:        "Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection.",
+		objects.FieldKeyTitle:              title,
+		objects.FieldKeyDescription:        tier2836RedesignSummary,
 		objects.FieldKeyStatus:             objects.ObjectStatusOriginated,
-		objects.FieldKeyAssigneePersonaRef: "PER-COMMUNITY-SYSTEM-ARCHITECT",
-		objects.FieldKeyModelTier:          "standard",
-		objects.FieldKeySchemaVersion:      "2.0.0",
+		objects.FieldKeyAssigneePersonaRef: tier2836ArchitectPersona,
+		objects.FieldKeySchemaVersion:      tier2836SchemaVersion,
 	}
-	require.NoError(t, provider.Create(ctx, secCtx, atk))
-
-	// Create an agent_task WITHOUT its own model_tier, linked to BLI-TIER-2836-001 (model_tier: standard).
-	atkLinked := map[string]any{
-		objects.FieldKeyID:                 "ATK-TIER-2836-LINKED",
-		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Execute linked backlog item",
-		objects.FieldKeyDescription:        "Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection.",
-		objects.FieldKeyStatus:             objects.ObjectStatusOriginated,
-		objects.FieldKeyAssigneePersonaRef: "PER-COMMUNITY-SYSTEM-ARCHITECT",
-		objects.FieldKeyRelatedObjectRefs:  []any{"BLI-TIER-2836-001"},
-		objects.FieldKeySchemaVersion:      "2.0.0",
+	for k, v := range extra {
+		task[k] = v
 	}
-	require.NoError(t, provider.Create(ctx, secCtx, atkLinked))
+	return task
+}
 
-	personas := []struct {
-		name string
-		ref  string
-	}{
-		{"architect", "PER-COMMUNITY-SYSTEM-ARCHITECT"},
+func createObjects2836(ctx context.Context, t *testing.T, sp storage.ObjectStorageProvider, objs ...map[string]any) {
+	t.Helper()
+	for _, obj := range objs {
+		require.NoError(t, sp.Create(ctx, pkgctx.NewSystemSecurityContext(), obj), "create %v", obj[objects.FieldKeyID])
+	}
+}
+
+func assertResolvedRouting2836(ctx context.Context, t *testing.T, sp storage.ObjectStorageProvider, taskID, wantLine string) {
+	t.Helper()
+	updatedTask, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), taskID)
+	require.NoError(t, err)
+	assert.Equal(t, wantLine, updatedTask[objects.FieldKeyResolvedModelRouting])
+}
+
+type routing2836Case struct {
+	name      string
+	args      []string
+	tier      string
+	model     string
+	source    string
+	auditTask string
+}
+
+func (c routing2836Case) routingLine() string {
+	return "Model Routing: tier=" + c.tier + ", model=" + c.model + ", source=" + c.source + " (host: claude_code)"
+}
+
+func routing2836Cases() []routing2836Case {
+	narrow := []string{"--host", "claude_code", "--scope", "narrow", "--format", "json"}
+	var cases []routing2836Case
+	personas := []struct{ name, ref string }{
+		{"architect", tier2836ArchitectPersona},
 		{"implementor", "PER-COMMUNITY-SOFTWARE-ENGINEER"},
 		{"writer", "PER-TECHNICAL-WRITER"},
 		{"qa", "PER-COMMUNITY-QA-AUDITOR"},
 	}
-
 	// 1. backlog_item with model_tier: standard routes to standard (sonnet) with source=task_field across all personas.
 	for _, p := range personas {
-		t.Run("backlog_item_standard_"+p.name, func(t *testing.T) {
-			out, err := executeAgentCommand(t, tempDir, provider,
-				"prepare-context", "BLI-TIER-2836-001",
-				"--persona-ref", p.ref,
-				"--host", "claude_code",
-				"--scope", "narrow",
-				"--format", "json",
-			)
-			require.NoError(t, err, "out: %s", out)
-
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal([]byte(out), &payload))
-			assert.Equal(t, "standard", payload["recommended_tier"])
-			assert.Equal(t, "sonnet", payload["recommended_model"])
-			assert.Equal(t, "task_field", payload["routing_source"])
-
-			prompt, _ := payload["prompt"].(string)
-			assert.Contains(t, prompt, "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)")
-		})
+		cases = append(cases, routing2836Case{name: "backlog_item_standard_" + p.name, tier: "standard", model: "sonnet", source: "task_field",
+			args: append([]string{"prepare-context", "BLI-TIER-2836-001", "--persona-ref", p.ref}, narrow...)})
 	}
-
 	// 2. agent_task with model_tier: standard routes to standard (sonnet) with source=task_field and persists audit record.
 	for _, p := range personas {
-		t.Run("agent_task_standard_"+p.name, func(t *testing.T) {
-			out, err := executeAgentCommand(t, tempDir, provider,
-				"prepare-context", "ATK-TIER-2836-001",
-				"--persona-ref", p.ref,
-				"--host", "claude_code",
-				"--scope", "narrow",
-				"--format", "json",
-			)
+		cases = append(cases, routing2836Case{name: "agent_task_standard_" + p.name, tier: "standard", model: "sonnet", source: "task_field",
+			auditTask: "ATK-TIER-2836-001",
+			args:      append([]string{"prepare-context", "ATK-TIER-2836-001", "--persona-ref", p.ref}, narrow...)})
+	}
+	return append(cases,
+		// 3. agent_task without its own model_tier inherits linked backlog_item's model_tier (source=task_field).
+		routing2836Case{name: "agent_task_inherits_linked_backlog_item_model_tier", tier: "standard", model: "sonnet", source: "task_field",
+			auditTask: "ATK-TIER-2836-LINKED",
+			args:      append([]string{"prepare-context", "ATK-TIER-2836-LINKED"}, narrow...)},
+		// 4. --tier overrides task model_tier (source=cli_tier).
+		routing2836Case{name: "cli_tier_overrides_task_model_tier", tier: "fast", model: "haiku", source: "cli_tier",
+			args: []string{"prepare-context", "BLI-TIER-2836-001", "--persona-ref", tier2836ArchitectPersona,
+				"--host", "claude_code", "--tier", "fast", "--format", "json"}},
+		// 5. --model overrides both --tier and task model_tier (source=cli_model); the audit record follows the latest line.
+		routing2836Case{name: "cli_model_overrides_cli_tier_and_task_model_tier", tier: "heavy", model: "opus", source: "cli_model",
+			auditTask: "ATK-TIER-2836-001",
+			args: []string{"prepare-context", "ATK-TIER-2836-001", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
+				"--host", "claude_code", "--tier", "fast", "--model", "opus", "--format", "json"}},
+	)
+}
+
+func TestModelTierRouting_Issue2836_BacklogItemAndAgentTaskPrecedence(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
+	createObjects2836(ctx, t, provider, architectPersona2836())
+	seedAgentTestPersonas(t, provider, "PER-COMMUNITY-SOFTWARE-ENGINEER", "PER-TECHNICAL-WRITER", "PER-COMMUNITY-QA-AUDITOR")
+	// The backlog_item description carries high-complexity keywords that would otherwise trigger the heavy heuristic.
+	createObjects2836(ctx, t, provider,
+		standardBacklogItem2836("BLI-TIER-2836-001", "Redesign distributed storage consensus architecture",
+			"Redesign the storage layer to support multi-writer concurrency, crash injection, and formal proof of durability across multiple packages."),
+		architectAgentTask2836("ATK-TIER-2836-001", "Audit distributed consensus state machine",
+			map[string]any{objects.FieldKeyModelTier: "standard"}),
+		architectAgentTask2836("ATK-TIER-2836-LINKED", "Execute linked backlog item",
+			map[string]any{objects.FieldKeyRelatedObjectRefs: []any{"BLI-TIER-2836-001"}}),
+	)
+
+	for _, tc := range routing2836Cases() {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := executeAgentCommand(t, tempDir, provider, tc.args...)
 			require.NoError(t, err, "out: %s", out)
 
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal([]byte(out), &payload))
-			assert.Equal(t, "standard", payload["recommended_tier"])
-			assert.Equal(t, "sonnet", payload["recommended_model"])
-			assert.Equal(t, "task_field", payload["routing_source"])
-
-			expectedLine := "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)"
-			prompt, _ := payload["prompt"].(string)
-			assert.Contains(t, prompt, expectedLine)
-
-			// Audit record persisted on agent_task.
-			updatedTask, err := provider.Read(ctx, secCtx, "ATK-TIER-2836-001")
-			require.NoError(t, err)
-			assert.Equal(t, expectedLine, updatedTask[objects.FieldKeyResolvedModelRouting])
+			assert.Equal(t, tc.tier, payload["recommended_tier"])
+			assert.Equal(t, tc.model, payload["recommended_model"])
+			assert.Equal(t, tc.source, payload["routing_source"])
+			prompt, ok := payload["prompt"].(string)
+			require.True(t, ok, "prompt missing: %s", out)
+			assert.Contains(t, prompt, tc.routingLine())
+			if tc.auditTask != "" {
+				assertResolvedRouting2836(ctx, t, provider, tc.auditTask, tc.routingLine())
+			}
 		})
 	}
+}
 
-	// 3. agent_task without its own model_tier inherits linked backlog_item's model_tier (source=task_field).
-	t.Run("agent_task_inherits_linked_backlog_item_model_tier", func(t *testing.T) {
-		out, err := executeAgentCommand(t, tempDir, provider,
-			"prepare-context", "ATK-TIER-2836-LINKED",
-			"--host", "claude_code",
-			"--scope", "narrow",
-			"--format", "json",
-		)
-		require.NoError(t, err, "out: %s", out)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload))
-		assert.Equal(t, "standard", payload["recommended_tier"])
-		assert.Equal(t, "sonnet", payload["recommended_model"])
-		assert.Equal(t, "task_field", payload["routing_source"])
-
-		expectedLine := "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)"
-		updatedTask, err := provider.Read(ctx, secCtx, "ATK-TIER-2836-LINKED")
-		require.NoError(t, err)
-		assert.Equal(t, expectedLine, updatedTask[objects.FieldKeyResolvedModelRouting])
+func preSubagentHookPayload2836(t *testing.T, root, sessionID, description, prompt, model string) []byte {
+	t.Helper()
+	input := map[string]any{"description": description, "prompt": prompt, "subagent_type": "general-purpose"}
+	if model != "" {
+		input["model"] = model
+	}
+	raw, err := json.Marshal(map[string]any{
+		"session_id":      sessionID,
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Agent",
+		"tool_input":      input,
+		"cwd":             root,
 	})
-
-	// 4. --tier overrides task model_tier (source=cli_tier).
-	t.Run("cli_tier_overrides_task_model_tier", func(t *testing.T) {
-		out, err := executeAgentCommand(t, tempDir, provider,
-			"prepare-context", "BLI-TIER-2836-001",
-			"--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT",
-			"--host", "claude_code",
-			"--tier", "fast",
-			"--format", "json",
-		)
-		require.NoError(t, err, "out: %s", out)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload))
-		assert.Equal(t, "fast", payload["recommended_tier"])
-		assert.Equal(t, "haiku", payload["recommended_model"])
-		assert.Equal(t, "cli_tier", payload["routing_source"])
-
-		prompt, _ := payload["prompt"].(string)
-		assert.Contains(t, prompt, "Model Routing: tier=fast, model=haiku, source=cli_tier (host: claude_code)")
-	})
-
-	// 5. --model overrides both --tier and task model_tier (source=cli_model).
-	t.Run("cli_model_overrides_cli_tier_and_task_model_tier", func(t *testing.T) {
-		out, err := executeAgentCommand(t, tempDir, provider,
-			"prepare-context", "ATK-TIER-2836-001",
-			"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
-			"--host", "claude_code",
-			"--tier", "fast",
-			"--model", "opus",
-			"--format", "json",
-		)
-		require.NoError(t, err, "out: %s", out)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload))
-		assert.Equal(t, "heavy", payload["recommended_tier"])
-		assert.Equal(t, "opus", payload["recommended_model"])
-		assert.Equal(t, "cli_model", payload["routing_source"])
-
-		expectedLine := "Model Routing: tier=heavy, model=opus, source=cli_model (host: claude_code)"
-		prompt, _ := payload["prompt"].(string)
-		assert.Contains(t, prompt, expectedLine)
-
-		// Audit record on agent_task updates to reflect the latest resolved routing line.
-		updatedTask, err := provider.Read(ctx, secCtx, "ATK-TIER-2836-001")
-		require.NoError(t, err)
-		assert.Equal(t, expectedLine, updatedTask[objects.FieldKeyResolvedModelRouting])
-	})
+	require.NoError(t, err)
+	return raw
 }
 
 func TestPreSubagentHook_Issue2836_RespectsModelTierAndHostModelAdvisory(t *testing.T) {
@@ -216,101 +190,38 @@ func TestPreSubagentHook_Issue2836_RespectsModelTierAndHostModelAdvisory(t *test
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
 	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
-
-	archPersona := map[string]any{
-		objects.FieldKeyID:            "PER-COMMUNITY-SYSTEM-ARCHITECT",
-		objects.FieldKeyKind:          objects.KindPersona,
-		objects.FieldKeyTitle:         "System Architect",
-		objects.FieldKeyRole:          "System Architect",
-		objects.FieldKeyDescription:   "Architecture design and review persona.",
-		objects.FieldKeyStatus:        objects.ObjectStatusApproved,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}
-	require.NoError(t, fs.Create(ctx, secCtx, archPersona))
-
-	bli := map[string]any{
-		objects.FieldKeyID:            "BLI-HOOK-2836-001",
-		objects.FieldKeyKind:          objects.KindBacklogItem,
-		objects.FieldKeyTitle:         "Redesign distributed consensus storage layer",
-		objects.FieldKeyDescription:   "Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection across multiple packages.",
-		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
-		objects.FieldKeyModelTier:     "standard",
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}
-	require.NoError(t, fs.Create(ctx, secCtx, bli))
-
-	atk := map[string]any{
-		objects.FieldKeyID:                 "ATK-HOOK-2836-001",
-		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Implement storage layer consensus refactor",
-		objects.FieldKeyDescription:        "Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection.",
-		objects.FieldKeyStatus:             objects.ObjectStatusOriginated,
-		objects.FieldKeyAssigneePersonaRef: "PER-COMMUNITY-SYSTEM-ARCHITECT",
-		objects.FieldKeyModelTier:          "standard",
-		objects.FieldKeySchemaVersion:      "2.0.0",
-	}
-	require.NoError(t, fs.Create(ctx, secCtx, atk))
+	createObjects2836(ctx, t, fs,
+		architectPersona2836(),
+		standardBacklogItem2836("BLI-HOOK-2836-001", "Redesign distributed consensus storage layer",
+			"Redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection across multiple packages."),
+		architectAgentTask2836("ATK-HOOK-2836-001", "Implement storage layer consensus refactor",
+			map[string]any{objects.FieldKeyModelTier: "standard"}),
+	)
 
 	t.Run("claude_code_without_host_model_uses_bli_model_tier", func(t *testing.T) {
-		payload := `{
-			"session_id": "sess-2836-01",
-			"hook_event_name": "PreToolUse",
-			"tool_name": "Agent",
-			"tool_input": {
-				"description": "Implement BLI",
-				"prompt": "Implement BLI-HOOK-2836-001",
-				"subagent_type": "general-purpose"
-			},
-			"cwd": "` + strings.ReplaceAll(root, `\`, `\\`) + `"
-		}`
+		payload := preSubagentHookPayload2836(t, root, "sess-2836-01", "Implement BLI", "Implement BLI-HOOK-2836-001", "")
 		var outBuf bytes.Buffer
-		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader([]byte(payload)), &outBuf))
+		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
 
 		taskCtx := claudeCodeTaskContext(t, outBuf.Bytes())
-		assert.Contains(t, taskCtx, "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)")
+		assert.Contains(t, taskCtx, tier2836StandardLine)
 		assert.NotContains(t, taskCtx, "tier=heavy")
 	})
 
 	t.Run("claude_code_with_explicit_host_model_labels_advisory_and_audits_agent_task", func(t *testing.T) {
-		payload := `{
-			"session_id": "sess-2836-02",
-			"hook_event_name": "PreToolUse",
-			"tool_name": "Agent",
-			"tool_input": {
-				"description": "Execute ATK",
-				"prompt": "Execute ATK-HOOK-2836-001",
-				"subagent_type": "general-purpose",
-				"model": "haiku"
-			},
-			"cwd": "` + strings.ReplaceAll(root, `\`, `\\`) + `"
-		}`
+		payload := preSubagentHookPayload2836(t, root, "sess-2836-02", "Execute ATK", "Execute ATK-HOOK-2836-001", "haiku")
 		var outBuf bytes.Buffer
-		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader([]byte(payload)), &outBuf))
+		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
 
-		expectedLine := "Model Routing (advisory; host dispatch model=haiku): tier=standard, model=sonnet, source=task_field (host: claude_code)"
+		expectedLine := "Model Routing (advisory; host dispatch model=haiku): " + strings.TrimPrefix(tier2836StandardLine, "Model Routing: ")
 		assert.Contains(t, claudeCodeTaskContext(t, outBuf.Bytes()), expectedLine)
-
-		// Verify audit record persisted on ATK-HOOK-2836-001.
-		updatedTask, err := fs.Read(ctx, secCtx, "ATK-HOOK-2836-001")
-		require.NoError(t, err)
-		assert.Equal(t, expectedLine, updatedTask[objects.FieldKeyResolvedModelRouting])
+		assertResolvedRouting2836(ctx, t, fs, "ATK-HOOK-2836-001", expectedLine)
 	})
 
 	t.Run("explain_reports_routing_metadata_and_host_model", func(t *testing.T) {
-		payload := `{
-			"session_id": "sess-2836-03",
-			"hook_event_name": "PreToolUse",
-			"tool_name": "Agent",
-			"tool_input": {
-				"description": "Explain BLI",
-				"prompt": "Implement BLI-HOOK-2836-001",
-				"subagent_type": "general-purpose",
-				"model": "sonnet"
-			},
-			"cwd": "` + strings.ReplaceAll(root, `\`, `\\`) + `"
-		}`
+		payload := preSubagentHookPayload2836(t, root, "sess-2836-03", "Explain BLI", "Implement BLI-HOOK-2836-001", "sonnet")
 		var outBuf bytes.Buffer
-		require.NoError(t, runPreSubagentHookExplain(ctx, secCtx, fs, root, "claude_code", bytes.NewReader([]byte(payload)), &outBuf))
+		require.NoError(t, runPreSubagentHookExplain(ctx, secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
 
 		var explainOut preSubagentExplainOutput
 		require.NoError(t, json.Unmarshal(outBuf.Bytes(), &explainOut))

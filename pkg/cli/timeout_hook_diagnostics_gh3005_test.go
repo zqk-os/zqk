@@ -295,6 +295,7 @@ func TestTimeoutHookDiagnostics_ASTAuditorZeroHighMediumViolations(t *testing.T)
 		filepath.Join(repoRoot, "pkg", "cli", "timeout_hook_execution.go"),
 		filepath.Join(repoRoot, "pkg", "cli", "timeout_hook_timeout_calculation.go"),
 		filepath.Join(repoRoot, "pkg", "cli", "timeout_hook_diagnostics_gh3005_test.go"),
+		filepath.Join(repoRoot, "pkg", "cli", "timeout_hook_agent_boot_3575_test.go"),
 	}
 
 	auditor := qa.NewASTAuditor()

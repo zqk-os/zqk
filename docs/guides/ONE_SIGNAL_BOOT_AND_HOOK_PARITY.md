@@ -136,9 +136,9 @@ Claude Code adds `PreToolUse` `additionalContext` to the session that called the
 
 | Policy Lane | Tier | Role Scope | Default Persona | Recommended Tooling |
 | :--- | :--- | :--- | :--- | :--- |
-| `tpm_arch` | `heavy` | TPM orchestration, architecture, security, and cross-cutting design | `PER-COMMUNITY-TPM` / `PER-COMMUNITY-ARCHITECT` | `zqk go`, `zqk agent prepare-context` |
-| `implementation` | `standard` | Implementation craftsmen, TDD coding, and CLI/package feature delivery | `PER-COMMUNITY-SOFTWARE-ENGINEER` | `zqk agent prepare-context <BLI-ID> --tier standard` |
-| `search_triage` | `fast` | Codebase search, read-only scouts, QA verification, and issue triage | `PER-COMMUNITY-QA-ENGINEER` | `zqk grep --ast -f compact --max-tokens 2000` |
+| `tpm_arch` | `heavy` | TPM orchestration, architecture, security, and cross-cutting design | Project architect persona (`PER-COMMUNITY-SYSTEM-ARCHITECT` in a fresh `zqk init`) | `zqk go`, `zqk agent prepare-context` |
+| `implementation` | `standard` | Implementation craftsmen, TDD coding, and CLI/package feature delivery | Project engineer persona (`PER-COMMUNITY-SOFTWARE-ENGINEER`) | `zqk agent prepare-context <BLI-ID> --tier standard` |
+| `search_triage` | `fast` | Codebase search, read-only scouts, QA verification, and issue triage | Project QA persona (`PER-COMMUNITY-QA-AUDITOR`) | `zqk grep --ast -f compact --max-tokens 2000` |
 
 **BLI Worker Classification Precedence:** explicit BLI `model_tier` → explicit BLI `complexity` → persona/text heuristic (`router.ResolveTier`). Each worker entry in `fan_out_manifest.workers` includes its resolved `recommended_model` (mapped per host), ready-to-run `prepare_context_cmd`, `prompt_template_ref` (`PROMPT-FANOUT-SUBAGENT-WORKER`), and `pre_subagent_hook`.
 
@@ -170,7 +170,17 @@ zqk eval run --template .zqk/eval/templates/prompt-boot-hygiene.yaml
 
 ---
 
-## 6. Inspect & Edit Agent-Host Hook Settings (#3571)
+## 6. Fan-Out Personas, Persona Refs, and the Boot Idle Window (#3575)
+
+**Project-derived personas:** boot reads the project's non-archived personas and picks one per lane, so every `--persona-ref` in the manifest exists in the project. A lane uses its standard community persona when present, else the first persona (by ID) whose role or ID matches the lane (`architect`; `software_engineer`, `craftsman`, `developer`; `qa`, `audit`, `scout`, `triage`). A lane with no match borrows the implementation persona. If a BLI names a persona the project lacks, boot routes the worker to the lane persona and adds a warning. If no persona fits at all, boot warns and the worker's `prepare_context_cmd` omits `--persona-ref`.
+
+**Persona refs fail closed:** `zqk agent prepare-context --persona-ref` and an explicit `zqk agent boot --persona-ref` exit non-zero with a persona-not-found error when the `PER-*` ID does not exist or is not a persona.
+
+**Boot idle window:** `zqk agent boot`, its alias `zqk go`, and `zqk agent prepare-context` have built-in command-timeout rules with a longer idle window (5 minutes for boot, 2 minutes for prepare-context) than the 10-second default. The child idle watchdog therefore no longer cancels skill-seal verification during a quiet boot. If verification is still cancelled, the error names the cancellation cause (`skill seal verification interrupted`) instead of reporting a seal mismatch. A rule in `config/command_timeouts.yaml` overrides the built-in rule.
+
+---
+
+## 7. Inspect & Edit Agent-Host Hook Settings (#3571)
 
 `zqk agent hook` (alias `hooks`) also manages the hook settings of Claude Code, Cursor and Grok Build. Git hooks stay under `zqk sync hooks`.
 

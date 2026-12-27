@@ -55,6 +55,11 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		sec := proc.SecurityContext()
 		sessionOK := sec != nil && sec.AccountID != ""
 
+		var seatPlan onboardSeatPlan
+		if !detectOnly {
+			seatPlan = planOnboardSeats(cmd.Context(), root, proc.Storage(), parseOnboardSeatsFlag(seatsRaw), skipSeat)
+		}
+
 		res, err := agentonboard.Run(agentonboard.Options{
 			ProjectRoot:   root,
 			Logger:        logger,
@@ -85,8 +90,10 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 					}
 				}
 			}
-			if _, err := agentfeed.RefreshPeerSeatsFromLivePIDs(root, false); err != nil {
-				logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
+			if !skipSeat {
+				if _, err := agentfeed.RefreshPeerSeatsFromLivePIDs(root, false); err != nil {
+					logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
+				}
 			}
 			if err := EnsureGitHooks(root, logger); err != nil {
 				logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook during agent-onboard").WithError(err).Log()
@@ -97,21 +104,17 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			if _, err := vds.EnsureDefaultProfilePack(root); err != nil {
 				logging.Fluent(logger).Warn("Failed to seed default VDS profile pack during agent-onboard").WithError(err).Log()
 			}
-			provisionOnboardPerSeatAccounts(cmd, root, proc, seatsRaw, logger, res)
+			provisionOnboardPerSeatAccounts(cmd, root, proc, seatPlan, logger, res)
 			if sp := proc.Storage(); sp != nil {
 				if warmErr := WarmTestDashboard(context.Background(), root, sp); warmErr != nil {
 					logging.Fluent(logger).Debug("Failed to warm test dashboard during agent-onboard (non-critical)").WithError(warmErr).Log()
 				}
 			}
 		}
-		// Dry-run and apply both report scoped ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT
-		// with no write:*. Apply mutates above; dry-run only plans.
+		// Dry-run and apply both report the seat plan resolved before any mutation: scoped
+		// ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT with no write:*.
 		if !detectOnly {
-			seatNames := parseOnboardSeatsFlag(seatsRaw)
-			report := PlanPerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames)
-			report.DryRun = dryRun
-			attachPerSeatAccountsStage(res, report)
-			markPerSeatAccountsFailure(res)
+			attachOnboardSeatPlanStage(res, seatPlan, dryRun)
 		}
 		format := cli.GetFormat(cmd)
 		if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
@@ -334,6 +337,10 @@ func writeOnboardSeatingSection(buf *strings.Builder, res *agentonboard.Result) 
 func writeOnboardPerSeatAccountsSection(buf *strings.Builder, res *agentonboard.Result) {
 	seatAccStage, ok := res.Stages[stagePerSeatAccounts]
 	if !ok {
+		return
+	}
+	if seatAccStage.Status == agentonboard.StageSkipped {
+		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts: skipped (--skip-seat without --seats)\n")
 		return
 	}
 	seatAccDryRun := false
