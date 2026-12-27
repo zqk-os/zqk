@@ -7,6 +7,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/concurrency"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/scheduler/transceiver"
@@ -86,4 +88,18 @@ func (s *Scheduler) CreateJobAuditEventForTest(ctx context.Context, eventType, j
 // DisableJobInStorageForTest exposes disableJobInStorage for facade package tests.
 func (s *Scheduler) DisableJobInStorageForTest(ctx context.Context, job *ScheduledJob) {
 	s.disableJobInStorage(ctx, job)
+}
+
+// SetRunningForTest sets the running flag without starting cron, pools, or the PID file, so
+// CLI tests can exercise the in-process status / trigger paths deterministically.
+func (s *Scheduler) SetRunningForTest(running bool) {
+	logging.LogSwallowedError(concurrency.RunInLockWithLogger(
+		&s.runningMu,
+		LockNameSchedulerSetRunningForTest,
+		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			s.running = running
+			return nil
+		},
+	))
 }
