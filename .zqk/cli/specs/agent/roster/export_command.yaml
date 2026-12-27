@@ -1,7 +1,7 @@
 $schema: ../../schemas/command_spec.schema.json
 name: export
 short: Export approved kernel personas as host-native subagent definitions
-description: Renders approved kernel persona objects into host-native subagent files (for Claude Code, .claude/agents/<slug>.md) with YAML frontmatter, role-derived tool permissions, linked skill summaries, and generated freshness markers.
+description: Renders approved kernel persona objects into host-native subagent files (for Claude Code, .claude/agents/<slug>.md) with YAML frontmatter, role-derived tool permissions, linked skill summaries, and generated freshness markers. Each approved skill bound to an exported persona gets a Pack line, and a missing .zqk/skills/<slug>/SKILL.md pack is written with the same sealed materializer agent-onboard uses (existing packs are left untouched; see skill_packs_written). Bound skills that are not approved get no pack and are listed under unexported_skills with the promote command to run. If a pack cannot be written, its Pack line is omitted and a warning points at 'system agent-onboard --apply'.
 args:
     type: no_args
 flags:
@@ -12,11 +12,11 @@ flags:
     - name: force
       type: bool
       default: false
-      description: Overwrite hand-edited agent definition files
+      description: Overwrite hand-edited agent definition files (existing skill packs are never overwritten)
     - name: dry-run
       type: bool
       default: false
-      description: Preview files that would be written without modifying disk
+      description: Preview agent files and skill packs that would be written without modifying disk
 help:
     examples:
         - comment: Export approved personas for Claude Code

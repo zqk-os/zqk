@@ -807,11 +807,12 @@ func (s *Scheduler) scheduleTimerJob(job *ScheduledJob) error {
 		return errfmt.Newf("failed to add cron job").Wrap(err)
 	}
 
-	job.CronEntryID = entryID
-
-	// Calculate next run time
 	nextRun := schedule.Next(time.Now())
-	job.NextRunAt = &nextRun
+	runInSchedulerLock(&job.RunningMu, LockNameSchedulerJobClearContext, func() error {
+		job.CronEntryID = entryID
+		job.NextRunAt = &nextRun
+		return nil
+	})
 
 	return nil
 }

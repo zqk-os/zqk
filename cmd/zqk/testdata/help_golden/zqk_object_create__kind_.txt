@@ -50,7 +50,7 @@ Flags:
       --keep-file[=true|false]               Keep temporary scratch file after creation (files matching tmp-*.yaml are removed by default)
   -o, --output string                        Write output to file
       --override[=true|false]                Break-glass override to allow manual status assignment on create
-      --promote[=true|false]                 Promote object immediately to first shovel-ready lifecycle status (bypasses draft plane)
+      --promote[=true|false]                 Advance one lifecycle hop past the draft-plane origin on create and write CAS directly (e.g. conceptual -> originated); it does not approve the object, so run 'object promote <id> --to approved' for later statuses
   -q, --quiet[=true|false]                   Suppress non-essential output
       --reason-code string                   Reason code required when using --override
       --relaxed[=true|false]                 Relax integrity constraints during creation (allow references to objects that will be created later in batch operations) [Default: false]

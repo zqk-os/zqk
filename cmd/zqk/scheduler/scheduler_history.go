@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +12,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+var schedulerHistoryHeaders = []string{
+	"Job ID", "Total Runs", "Success", "Failed", "Streak",
+	"Last Run At", "Last Failure At", "Last Outcome", "Reason Class",
+}
 
 const (
 	historyOutcomeSuccess = "Success"
@@ -159,22 +166,9 @@ func outputHistoryTable(statsList []*jobStats, cmd *cobra.Command) error {
 	colOutcome := clipkg.GetColumnWidth("last_outcome", cmd, nil, 12)
 	colReason := clipkg.GetColumnWidth("failure_reason_class", cmd, nil, 16)
 
-	// Write header
-	fmt.Fprintf(&buf, "%-*s %-*s %-*s %-*s %-*s %-*s %-*s %-*s %-*s\n",
-		colID, "Job ID",
-		colTotal, "Total Runs",
-		colSuccess, "Success",
-		colFail, "Failed",
-		colStreak, "Streak",
-		colLastRun, "Last Run At",
-		colLastFail, "Last Failure At",
-		colOutcome, "Last Outcome",
-		colReason, "Reason Class")
-
 	totalWidth := colID + colTotal + colSuccess + colFail + colStreak + colLastRun + colLastFail + colOutcome + colReason + 8
-	buf.WriteString(strings.Repeat("-", totalWidth) + "\n")
 
-	// Write each job's stats
+	rows := make([][]string, 0, len(statsList))
 	for _, stats := range statsList {
 		lastRun := formatHistoryTimestamp(stats.LastRunAt)
 		lastFail := formatHistoryTimestamp(stats.LastFailureAt)
@@ -189,19 +183,27 @@ func outputHistoryTable(statsList []*jobStats, cmd *cobra.Command) error {
 			reasonClass = schedulerpkg.FailureReasonNone
 		}
 
-		// Use TruncateString for consistent truncation
-		fmt.Fprintf(&buf, "%-*s %-*d %-*d %-*d %-*d %-*s %-*s %-*s %-*s\n",
-			colID, clipkg.TruncateString(stats.JobID, colID),
-			colTotal, stats.TotalRuns,
-			colSuccess, stats.SuccessCount,
-			colFail, stats.FailCount,
-			colStreak, stats.FailureStreak,
-			colLastRun, clipkg.TruncateString(lastRun, colLastRun),
-			colLastFail, clipkg.TruncateString(lastFail, colLastFail),
-			colOutcome, clipkg.TruncateString(outcome, colOutcome),
-			colReason, clipkg.TruncateString(reasonClass, colReason))
+		rows = append(rows, []string{
+			clipkg.TruncateString(stats.JobID, colID),
+			strconv.Itoa(stats.TotalRuns),
+			strconv.Itoa(stats.SuccessCount),
+			strconv.Itoa(stats.FailCount),
+			strconv.Itoa(stats.FailureStreak),
+			clipkg.TruncateString(lastRun, colLastRun),
+			clipkg.TruncateString(lastFail, colLastFail),
+			clipkg.TruncateString(outcome, colOutcome),
+			clipkg.TruncateString(reasonClass, colReason),
+		})
 	}
 
+	buf.WriteString(strutil.Table{
+		Headers:         schedulerHistoryHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: totalWidth,
+		Rows:            rows,
+		Widths:          []int{colID, colTotal, colSuccess, colFail, colStreak, colLastRun, colLastFail, colOutcome, colReason},
+		Separator:       strutil.NarrowColumnSeparator,
+	}.String())
 	fmt.Fprintf(&buf, "\nTotal: %d job(s) with execution history\n", len(statsList))
 	return cli.WriteOutput(cmd, []byte(buf.String()))
 }
