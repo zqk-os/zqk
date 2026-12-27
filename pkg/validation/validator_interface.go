@@ -91,6 +91,10 @@ type ValidationOptions struct {
 
 	// SkipStatusHoldPreconditions bypasses forward preconditions for stable status (e.g. during --unset-field) (GH-1019).
 	SkipStatusHoldPreconditions bool
+
+	// QASuccessVerifier verifies a signed QA success for a backlog item. The criteria_and_qa
+	// completion evidence form fails closed when it is nil (#3513).
+	QASuccessVerifier func(itemID string) error
 }
 
 // DefaultValidationOptions returns default validation options

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	vectorpkg "github.com/zqk-os/zqk/pkg/vector"
 )
 
@@ -107,9 +108,9 @@ func renderEvaluationText(
 	fmt.Fprintln(outWriter, "📊 Vector Evaluation Results:")
 	fmt.Fprintln(outWriter, strings.Repeat("─", 88))
 	for _, entry := range entries {
-		statusIndicator := "✓ PASS"
+		statusIndicator := strutil.GlyphSuccess + " PASS"
 		if entry.Breached {
-			statusIndicator = "✗ BREACH"
+			statusIndicator = strutil.GlyphFailure + " BREACH"
 		}
 		fmt.Fprintf(outWriter, "  • %-16s (%-12s): %.2f / %.2f  delta=%+.2f  offset=%+.2f  [%s]\n",
 			entry.VectorID, entry.Dimension, entry.Score, entry.Threshold,
@@ -121,8 +122,8 @@ func renderEvaluationText(
 	if len(breachedIDs) > 0 {
 		fmt.Fprintf(outWriter, "Breached Vectors: %s\n", strings.Join(breachedIDs, ", "))
 	}
-	fmt.Fprintf(outWriter, "✓ Dispatched event '%s' (%d evaluations)\n", vectorpkg.EventVectorEvaluated, len(entries))
+	fmt.Fprintf(outWriter, strutil.GlyphSuccess+" Dispatched event '%s' (%d evaluations)\n", vectorpkg.EventVectorEvaluated, len(entries))
 	if len(breachedIDs) > 0 {
-		fmt.Fprintf(outWriter, "⚠️  Dispatched event '%s' (%d breaches)\n", vectorpkg.EventVectorThresholdBreach, len(breachedIDs))
+		fmt.Fprintf(outWriter, strutil.GlyphWarning+"  Dispatched event '%s' (%d breaches)\n", vectorpkg.EventVectorThresholdBreach, len(breachedIDs))
 	}
 }

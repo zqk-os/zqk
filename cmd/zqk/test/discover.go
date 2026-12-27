@@ -16,6 +16,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testdiscovery"
 	"gopkg.in/yaml.v3"
 )
@@ -195,5 +196,5 @@ func syncDiscoveredTargetsToKernel(ctx context.Context, out io.Writer, proc *cli
 			}
 		}
 	}
-	fmt.Fprintf(out, "✓ Successfully synchronized %d new test_case object(s) to CAS.\n", createdCount)
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Successfully synchronized %d new test_case object(s) to CAS.\n", createdCount)
 }

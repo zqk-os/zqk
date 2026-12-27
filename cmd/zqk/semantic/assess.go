@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/semantic"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const emptyValue = ""
@@ -71,9 +72,9 @@ func outputTable(cmd *cobra.Command, assessment *semantic.MaturityAssessment) er
 
 	out.println("Indicators:")
 	for _, indicator := range assessment.Indicators {
-		status := "❌ Not found"
+		status := strutil.GlyphFailureEmoji + " Not found"
 		if indicator.Found {
-			status = "✅ Found"
+			status = strutil.GlyphSuccessEmoji + " Found"
 		}
 		out.printf("  - %s: %s\n", indicator.Type, status)
 		if len(indicator.Examples) > 0 {

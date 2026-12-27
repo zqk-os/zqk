@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/studio"
 	"github.com/zqk-os/zqk/pkg/tui"
 )
@@ -64,7 +65,7 @@ func NewUICmd() *cobra.Command {
 						return fmt.Errorf("ports %d-%d are already in use. Specify an open port with: %s ui -w --port <port> (or -p <port>): %w", port, port+15, brand.ExecutableName(), err)
 					}
 					if selectedPort != port {
-						if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("ℹ️  Port %d was in use; automatically selected port %d (use --port / -p to override)\n", port, selectedPort))); err != nil {
+						if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphInfo+"  Port %d was in use; automatically selected port %d (use --port / -p to override)\n", port, selectedPort))); err != nil {
 							return err
 						}
 					}

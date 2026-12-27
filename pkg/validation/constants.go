@@ -160,6 +160,21 @@ const (
 	ExplanationGitMutationEvidenceRejectedFormat = "%s; rejected: %v"
 	// ExplanationGitMutationEvidencePlaceholderID is used when the object has no id yet.
 	ExplanationGitMutationEvidencePlaceholderID = "BLI-xxx"
+	// ExplanationCompletionEvidenceFormMarker leads the explanation for a non-default completion
+	// evidence form (validation.backlog_completion_evidence) and marks it as already enriched.
+	ExplanationCompletionEvidenceFormMarker = "completion evidence form"
+	// ExplanationCompletionEvidenceFormFormat args: form name, form-specific requirement.
+	ExplanationCompletionEvidenceFormFormat = ExplanationCompletionEvidenceFormMarker + " %s: %s"
+	// ExplanationCommitMessageFormFormat args: accepted-ids clause, bracketed tag example.
+	ExplanationCommitMessageFormFormat = "cite a non-merge commit reachable from branch_name, or a merge on the default branch's first-parent history," +
+		" that changes at least one file outside .zqk/process/ and whose message mentions %s (recommended subject tag: \"%s <summary>\")"
+	// ExplanationPullRequestFormRequirement is the pull_request form requirement.
+	ExplanationPullRequestFormRequirement = "cite a pull request merge or squash on the default branch's first-parent history whose merged side changes" +
+		" at least one file outside .zqk/process/ and that merged the item or plan branch_name, closes a GitHub issue recorded on the item," +
+		" or is a pull request recorded on the item (\"PR #N\"); id mentions in messages are not evidence"
+	// ExplanationCriteriaAndQAFormFormat args: truth-sentinel command for the item.
+	ExplanationCriteriaAndQAFormFormat = "link at least one criteria_ref, have every non-rejected criteria_ref validated or complete," +
+		" and obtain a signed QA success (%s); commit_hashes are not consulted"
 	// PrecondBranchRefIsAncestorOfTrunk enforces that a plan cannot complete until its branch_name
 	// is an ancestor of trunk.
 	PrecondBranchRefIsAncestorOfTrunk  = "branch_ref is an ancestor of trunk"

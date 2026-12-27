@@ -9,6 +9,7 @@ import (
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testrunner"
 )
 
@@ -69,13 +70,13 @@ func runIdentifyParallel(cmd *cobra.Command, args []string, proc *cli.Processor)
 			fmt.Fprintf(out, "  ⚡ [PARALLEL]   %s:%s\n", r.File, r.FuncName)
 		case testrunner.SafetyLevelSafe:
 			safeCount++
-			fmt.Fprintf(out, "  ✅ [SAFE]       %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
+			fmt.Fprintf(out, "  "+strutil.GlyphSuccessEmoji+" [SAFE]       %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
 		case testrunner.SafetyLevelUnsafeSetenv:
 			unsafeCount++
-			fmt.Fprintf(out, "  ❌ [UNSAFE]     %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
+			fmt.Fprintf(out, "  "+strutil.GlyphFailureEmoji+" [UNSAFE]     %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
 		default:
 			needsReview++
-			fmt.Fprintf(out, "  ⚠️  [REVIEW]     %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
+			fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  [REVIEW]     %s:%s (%s)\n", r.File, r.FuncName, strings.Join(r.Reasons, "; "))
 		}
 	}
 

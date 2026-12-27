@@ -14,6 +14,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
@@ -55,7 +56,7 @@ func (s *replSession) populateIndex(ctx context.Context, startMsg, doneFormat st
 	indexStart := time.Now()
 	if s.proc != nil && s.proc.Storage() != nil {
 		if err := PopulateIndexFromStorage(ctx, s.proc, s.idx); err != nil {
-			fmt.Fprintf(s.errOut, "⚠️ Indexing warning: %v\n", err)
+			fmt.Fprintf(s.errOut, strutil.GlyphWarning+" Indexing warning: %v\n", err)
 		}
 	}
 	fmt.Fprintf(s.out, doneFormat, len(s.idx.GetAllNodeIDs()), time.Since(indexStart).Round(time.Millisecond))
@@ -123,12 +124,12 @@ func (s *replSession) handleExplainMeta(cmdParts []string, analyze bool) {
 	}
 	if analyze {
 		if err := writeExplainAnalyze(s.out, s.lastPlan, s.lastRows, s.lastElapsedMs, explainFmt); err != nil {
-			fmt.Fprintf(s.errOut, "❌ Explain Analyze Error: %v\n\n", err)
+			fmt.Fprintf(s.errOut, strutil.GlyphFailureEmoji+" Explain Analyze Error: %v\n\n", err)
 		}
 		return
 	}
 	if err := writeExplainPlan(s.out, s.lastPlan, explainFmt); err != nil {
-		fmt.Fprintf(s.errOut, "❌ Explain Error: %v\n\n", err)
+		fmt.Fprintf(s.errOut, strutil.GlyphFailureEmoji+" Explain Error: %v\n\n", err)
 	}
 }
 
@@ -162,7 +163,7 @@ func (s *replSession) handleMetaCommand(line string) (bool, bool) {
 	case ".format":
 		s.handleFormatMeta(cmdParts)
 	case ".refresh", ".reload":
-		s.populateIndex(s.cmd.Context(), "⚡ Refreshing knowledge kernel graph from storage...", "✓ Re-indexed %d node(s) (%v).\n")
+		s.populateIndex(s.cmd.Context(), "⚡ Refreshing knowledge kernel graph from storage...", strutil.GlyphSuccess+" Re-indexed %d node(s) (%v).\n")
 	case ".explain":
 		s.handleExplainMeta(cmdParts, false)
 	case ".explain-analyze":
@@ -188,12 +189,12 @@ func (s *replSession) executeBufferedQuery(rawQuery string) {
 	ast, err := traversal.ParseZPARQL(rawQuery)
 	if err != nil {
 		s.resetLastPlan()
-		fmt.Fprintf(s.errOut, "❌ ZPARQL Syntax Error: %v\n\n", err)
+		fmt.Fprintf(s.errOut, strutil.GlyphFailureEmoji+" ZPARQL Syntax Error: %v\n\n", err)
 		return
 	}
 	if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
 		s.resetLastPlan()
-		fmt.Fprintf(s.errOut, "❌ Execution Error: %v\n\n", err)
+		fmt.Fprintf(s.errOut, strutil.GlyphFailureEmoji+" Execution Error: %v\n\n", err)
 		return
 	}
 
@@ -201,7 +202,7 @@ func (s *replSession) executeBufferedQuery(rawQuery string) {
 	execDuration := time.Since(execStart)
 	if err != nil {
 		s.resetLastPlan()
-		fmt.Fprintf(s.errOut, "❌ Execution Error: %v\n\n", err)
+		fmt.Fprintf(s.errOut, strutil.GlyphFailureEmoji+" Execution Error: %v\n\n", err)
 		return
 	}
 
@@ -220,7 +221,7 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 	printREPLBanner(session.out)
 
 	ctx := concurrency.ContextOrBackground(cmd.Context())
-	session.populateIndex(ctx, "⚡ Indexing knowledge kernel graph from storage...", "✓ Indexed %d node(s) across kernel entities (%v).\n\n")
+	session.populateIndex(ctx, "⚡ Indexing knowledge kernel graph from storage...", strutil.GlyphSuccess+" Indexed %d node(s) across kernel entities (%v).\n\n")
 
 	scanner := bufio.NewScanner(cmd.InOrStdin())
 	scanner.Buffer(make([]byte, 0, initQueryScannerBufBytes), maxQueryInputBytes)
@@ -387,7 +388,7 @@ func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversa
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(result); err != nil {
-			fmt.Fprintf(w, "❌ JSON Encode Error: %v\n", err)
+			fmt.Fprintf(w, strutil.GlyphFailureEmoji+" JSON Encode Error: %v\n", err)
 		}
 		return
 	}
@@ -400,7 +401,7 @@ func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversa
 
 	if strings.EqualFold(format, "stream") || strings.EqualFold(format, "envelope") {
 		if err := StreamQueryResult(context.Background(), w, queryText, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity); err != nil {
-			fmt.Fprintf(w, "❌ Stream Error: %v\n", err)
+			fmt.Fprintf(w, strutil.GlyphFailureEmoji+" Stream Error: %v\n", err)
 		}
 		return
 	}
