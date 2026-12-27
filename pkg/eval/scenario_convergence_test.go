@@ -64,6 +64,7 @@ func Alpha() string {
 				SchemaVersion: 1,
 				TemplateID:    "EVAL-OPERATIONAL-001",
 				Title:         "Operational Proof Matrix",
+				FastPath:      FastPathSpec{Rules: []string{RuleNoRawOSCalls}},
 				Target: TargetSpec{
 					Kind:     "file_glob",
 					Patterns: []string{"*.go"},

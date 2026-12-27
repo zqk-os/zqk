@@ -4,6 +4,12 @@ short: Validate an eval template specification against schema rules
 description: |
   Performs strict schema and semantic validation of an eval template, verifying
   dimension weights, threshold ranges (1.0-5.0), target patterns, and fast-path rules.
+
+  Fails closed (non-zero exit) when a fast_path.rules entry is blank, names an unknown
+  rule, or has a missing/malformed argument, and when the template declares no
+  fast_path rules and no rubric_items (an empty rule set would score every target 5.0).
+  Supported fast_path rules: no_raw_os_calls, text_present:<pattern>, text_absent:<pattern>,
+  line_limit:<n>, word_limit:<n>, new_file_matching:<glob>, file_unchanged:<path>[:<sha256>].
 flags:
   - name: file
     shorthand: ""

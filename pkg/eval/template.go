@@ -91,5 +91,5 @@ func ValidateTemplate(tmpl *EvalTemplate) error {
 		}
 	}
 
-	return nil
+	return ValidateRuleSet(tmpl)
 }

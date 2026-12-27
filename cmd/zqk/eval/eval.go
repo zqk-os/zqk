@@ -15,7 +15,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -87,8 +86,8 @@ func newRunCmd() *cobra.Command {
 
 			tmpl.Remediation.AutoMint = autoMint
 
-			engine := eval.NewEngine(root)
-			result, err := engine.Execute(context.Background(), tmpl, targetFlag)
+			engine := eval.NewEngine(root).WithRemediationSink(newKernelRemediationMinter(cmd, root))
+			result, err := engine.Execute(concurrency.ContextOrBackground(cmd.Context()), tmpl, targetFlag)
 			if err != nil {
 				return err
 			}
@@ -98,6 +97,9 @@ func newRunCmd() *cobra.Command {
 			}
 
 			if !result.Passed {
+				if result.RemediationError != "" {
+					return errfmt.Errorf("evaluation failed against template %s (%s)", tmpl.TemplateID, result.RemediationError)
+				}
 				return errfmt.Errorf("evaluation failed against template %s", tmpl.TemplateID)
 			}
 			return nil
@@ -169,6 +171,10 @@ func renderEvalRunOutput(out io.Writer, formatNorm string, tmpl *eval.EvalTempla
 				fmt.Fprintf(out, "  • %s\n", rem)
 			}
 		}
+		if result.RemediationError != "" {
+			fmt.Fprintln(out, "\n--- Remediation Not Recorded ---")
+			fmt.Fprintf(out, "  %s\n", result.RemediationError)
+		}
 		return nil
 	}
 }
@@ -186,7 +192,8 @@ func newValidateCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Eval template %s (%s) is valid.\n", tmpl.TemplateID, tmpl.Title)
+			fmt.Fprintf(cmd.OutOrStdout(), "✓ Eval template %s (%s) is valid (%d fast_path rule(s), %d rubric item(s)).\n",
+				tmpl.TemplateID, tmpl.Title, len(tmpl.FastPath.Rules), len(tmpl.RubricItems))
 			return nil
 		},
 	})
@@ -238,11 +245,7 @@ func newMatrixCmd() *cobra.Command {
 func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) error {
 	if st := existingStorageProvider(cmd, root); st != nil {
 		ctx := concurrency.ContextOrBackground(cmd.Context())
-		secCtx := pkgctx.GetSecurityContext(ctx)
-		if secCtx == nil {
-			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
-		}
-		obj, readErr := st.Read(ctx, secCtx, sessionID)
+		obj, readErr := st.Read(ctx, evalSecurityContext(ctx), sessionID)
 		if readErr == nil && obj != nil {
 			return nil
 		}
