@@ -3,14 +3,16 @@ package pipeline
 import (
 	"context"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestPipelineHelpersEdgeCoverage(t *testing.T) {
 	// truncateMetricRunes truncation and non-positive max guard.
-	if got := truncateMetricRunes("abcdef", 3); got != "abc" {
+	if got := strutil.CutRunes("abcdef", 3); got != "abc" {
 		t.Fatalf("truncateMetricRunes = %q, want abc", got)
 	}
-	if got := truncateMetricRunes("ab", 0); got != "" {
+	if got := strutil.CutRunes("ab", 0); got != "" {
 		t.Fatalf("truncateMetricRunes max=0 = %q, want empty", got)
 	}
 

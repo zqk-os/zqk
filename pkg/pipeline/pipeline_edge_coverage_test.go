@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestAddRetryStage_GuardsAndContextCanceledDuringBackoff(t *testing.T) {
@@ -258,10 +259,10 @@ func TestHyperScaleAndMetricsHelpers_EdgePaths(t *testing.T) {
 	if got := truncateMetricLabel("abc", 0); got != "abc" {
 		t.Fatalf("expected abc for max<=0, got %q", got)
 	}
-	if got := truncateMetricRunes("abcdef", 0); got != "" {
+	if got := strutil.CutRunes("abcdef", 0); got != "" {
 		t.Fatalf("expected empty for max<=0, got %q", got)
 	}
-	if got := truncateMetricRunes("abcdef", 3); got != "abc" {
+	if got := strutil.CutRunes("abcdef", 3); got != "abc" {
 		t.Fatalf("expected abc, got %q", got)
 	}
 

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // SMSCommandKind classifies compact operator command shortcuts parsed from SMS text.
@@ -435,18 +435,10 @@ func validateSMSOutbound(to, body string) (string, string, error) {
 	if trimmedBody == "" {
 		return "", "", errfmt.Errorf("sms outbound missing body")
 	}
-	return toNorm, truncateSMSBody(trimmedBody), nil
+	return toNorm, smsBodyTruncation.Apply(trimmedBody, MaxSMSBodyLength), nil
 }
 
-// truncateSMSBody enforces MaxSMSBodyLength on rune boundaries to avoid splitting UTF-8 characters.
-func truncateSMSBody(body string) string {
-	if utf8.RuneCountInString(body) <= MaxSMSBodyLength {
-		return body
-	}
-	runes := []rune(body)
-	limit := MaxSMSBodyLength - utf8.RuneCountInString(smsTruncatedSuffix)
-	return string(runes[:limit]) + smsTruncatedSuffix
-}
+var smsBodyTruncation = strutil.Truncation{Marker: smsTruncatedSuffix, MarkerWithinLimit: true}
 
 // executeSMSRequest dispatches an outbound HTTP request, drains/closes the response body,
 // and wraps non-2xx responses with bounded error context.

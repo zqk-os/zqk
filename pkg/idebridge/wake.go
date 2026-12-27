@@ -3,9 +3,9 @@ package idebridge
 import (
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // CmdWakeAttn is the core (always-on) extension command for mesh peer wake.
@@ -38,15 +38,9 @@ func QueueWakeAttn(projectRoot, message string) bool {
 	if msg == "" {
 		msg = "ZQK mesh: check agent feed (whats-next / feed pending)"
 	}
-	msg = truncateRunes(msg, maxWakeAttnRunes)
+	msg = wakeAttnTruncation.Apply(msg, maxWakeAttnRunes)
 	_, err := AppendRequest(projectRoot, CmdWakeAttn, "", []any{msg})
 	return err == nil
 }
 
-func truncateRunes(s string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	runes := []rune(s)
-	return string(runes[:max]) + "…"
-}
+var wakeAttnTruncation = strutil.Truncation{Marker: strutil.Ellipsis, KeepWhenUnlimited: true}

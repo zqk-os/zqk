@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/strutil"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -491,12 +492,11 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 	return notif
 }
 
+const notificationDescriptionMaxRunes = 100
+
 func truncateNotificationDescription(desc string) string {
 	if idx := strings.Index(desc, "\n"); idx > 0 {
 		desc = desc[:idx]
 	}
-	if runes := []rune(desc); len(runes) > 100 {
-		return string(runes[:100]) + "..."
-	}
-	return desc
+	return strutil.TruncateRunesWithSuffix(desc, notificationDescriptionMaxRunes)
 }

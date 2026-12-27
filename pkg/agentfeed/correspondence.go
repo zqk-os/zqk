@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -132,7 +133,7 @@ func partitionCorrespondenceItems(
 		item := CorrespondenceItem{
 			EventID:             eid,
 			Timestamp:           ts,
-			Summary:             truncateSummary(msg, 160),
+			Summary:             feedSummaryTruncation.Apply(msg, 160),
 			Message:             msg,
 			EventType:           et,
 			FromAgentID:         from,
@@ -378,14 +379,7 @@ func inferRoleHints(agentID string) []string {
 	return []string{id}
 }
 
-func truncateSummary(s string, max int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
-	runes := []rune(s)
-	if len(runes) > max {
-		s = string(runes[:max]) + "…"
-	}
-	return s
-}
+var feedSummaryTruncation = strutil.Truncation{Marker: strutil.Ellipsis, SingleLine: true, TrimSpace: true}
 
 func lastN(items []CorrespondenceItem, n int) []CorrespondenceItem {
 	if n <= 0 || len(items) <= n {

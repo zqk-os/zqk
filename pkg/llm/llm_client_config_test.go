@@ -13,6 +13,7 @@ import (
 	"time"
 
 	zqkctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -52,10 +53,10 @@ func TestCycle308_ProviderIDFor(t *testing.T) {
 
 func TestCycle308_ClientHelpers(t *testing.T) {
 	// truncate
-	if got := truncate("short", 10); got != "short" {
+	if got := strutil.TruncateRunesWithSuffix("short", 10); got != "short" {
 		t.Fatalf("expected short, got %q", got)
 	}
-	if got := truncate("hello world", 5); got != "hello..." {
+	if got := strutil.TruncateRunesWithSuffix("hello world", 5); got != "hello..." {
 		t.Fatalf("expected hello..., got %q", got)
 	}
 
