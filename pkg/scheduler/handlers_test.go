@@ -329,7 +329,6 @@ func TestLogEventRunWrapper_constantsDerivedFromJobType(t *testing.T) {
 		LogEventRunWrapperCommandTimedOut,
 		LogEventRunWrapperCommandFailed,
 		LogEventRunWrapperCommandStderr,
-		LogEventRunWrapperTestFailureFlagSet,
 		LogEventRunWrapperRetryingCommand,
 		LogEventRunWrapperBootstrapTestRootFailed,
 		LogEventRunWrapperCommandStillRunning,

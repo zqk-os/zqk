@@ -180,7 +180,6 @@ func TestExtended_RunWrapperRetry_DeepCoverage(t *testing.T) {
 		"failed with exit code 1",
 		1,
 		10,
-		true,
 		nil,
 		nil,
 	)

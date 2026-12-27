@@ -480,7 +480,6 @@ func (h *RunWrapperHandler) runWrapperNotifyExhaustedFailure(
 	lastErr error,
 	failureKind, failureReason string,
 	exitCode, cmdTimeoutSeconds int,
-	isTestCommand bool,
 	testFailures []string,
 	testSummary map[string]any,
 ) {
@@ -495,24 +494,6 @@ func (h *RunWrapperHandler) runWrapperNotifyExhaustedFailure(
 		KeyJobDescription: job.Description,
 	}
 
-	var notificationErr error
-	when.When(func() bool { return isTestCommand && exitCode == 1 }).Then(func() {
-		if len(testFailures) > 0 {
-			notificationMetadata[KeyTestFailures] = testFailures
-			notificationMetadata[KeyTestSummary] = testSummary
-		}
-		notificationMetadata["is_test_failure"] = true
-		notificationErr = nil
-		RunWrapperLog(h.logger).Info(LogEventRunWrapperTestFailureFlagSet).
-			JobID(job.ID).
-			Bool("is_test_command", isTestCommand).
-			Int("exit_code", exitCode).
-			Int("test_failures_count", len(testFailures)).
-			Log()
-	}).OrElse(func() {
-		notificationErr = lastErr
-	}).Run()
-
 	notif := CreateJobNotification(
 		job.ID,
 		job.JobType,
@@ -520,7 +501,7 @@ func (h *RunWrapperHandler) runWrapperNotifyExhaustedFailure(
 		runWrapperEventFailed,
 		PriorityHigh,
 		duration,
-		notificationErr,
+		lastErr,
 		notificationMetadata,
 	)
 	h.notificationContext.Notify(notif)
@@ -961,7 +942,6 @@ func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
 	if ts != nil {
 		testSummary = ts
 	}
-	isTestCommand := h.isTestCommand(job.Command, job.CommandArgs)
 
 	failureEntry := map[string]any{
 		KeyTimestamp:     zqktime.NowRFC3339UTC(),
@@ -1006,7 +986,7 @@ func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
 		writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
 	}
 
-	h.runWrapperNotifyExhaustedFailure(ctx, job, a.cmdStr, attempt, a.retryCount, duration, errorStderr, lastErr, failureKind, failureReason, exitCode, cmdTimeoutSeconds, isTestCommand, testFailures, testSummary)
+	h.runWrapperNotifyExhaustedFailure(ctx, job, a.cmdStr, attempt, a.retryCount, duration, errorStderr, lastErr, failureKind, failureReason, exitCode, cmdTimeoutSeconds, testFailures, testSummary)
 	return testFailures, testSummary
 }
 
