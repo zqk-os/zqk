@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // ImpactedRunResult captures execution outcomes after planning.
@@ -66,7 +67,7 @@ func DefaultGoTestRunner(ctx context.Context, projectRoot string, packages []str
 		cmd.Stderr = output
 		if err := cmd.Run(); err != nil {
 			failed++
-			fmt.Fprintf(output, "❌ %s: %v\n", pattern, err)
+			fmt.Fprintf(output, strutil.GlyphFailureEmoji+" %s: %v\n", pattern, err)
 		}
 	}
 	if failed > 0 {

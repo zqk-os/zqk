@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/storage/audit"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Global Constants
@@ -193,7 +194,7 @@ const (
 	ErrMsgMetricIDNotSet               = "metric ID not set after creation"
 	ErrMsgLocateAggMetric              = "object already exists but could not locate existing metric for time window %s to %s: %w"
 	ErrMsgQueryAggEvents               = "failed to query old aggregated events"
-	ErrMsgCacheBuildFailed             = "⚠️ [STORAGE-AUDIT] High-volume event cache build failed: %v\n"
+	ErrMsgCacheBuildFailed             = strutil.GlyphWarning + " [STORAGE-AUDIT] High-volume event cache build failed: %v\n"
 	ErrMsgQueryAuditAge                = "failed to query old audit events by age"
 	ErrMsgDeleteEventsFmt              = "failed to delete events: %d failed, %d succeeded. First error: %v"
 	ErrMsgDeleteEventsNoDet            = "failed to delete events: %d failed, %d succeeded (no error details available)"
@@ -444,9 +445,9 @@ const (
 
 // Log Messages and Formats
 const (
-	LogMsgAuditAggregation    = "⚠️ [STORAGE-AUDIT] Failed to list CAS IDs during pre-aggregate check: %v\n"
-	LogMsgCasIndexPopulated   = "⚠️ [STORAGE-AUDIT] Failed to ensure CAS index populated: %v\n"
-	LogMsgCacheBuildFailed    = "⚠️ [STORAGE-AUDIT] High-volume event cache build failed: %v\n"
+	LogMsgAuditAggregation    = strutil.GlyphWarning + " [STORAGE-AUDIT] Failed to list CAS IDs during pre-aggregate check: %v\n"
+	LogMsgCasIndexPopulated   = strutil.GlyphWarning + " [STORAGE-AUDIT] Failed to ensure CAS index populated: %v\n"
+	LogMsgCacheBuildFailed    = strutil.GlyphWarning + " [STORAGE-AUDIT] High-volume event cache build failed: %v\n"
 	LogMsgLintSkipped         = "Lint checks bypassed with --no-verify flag"
 	LogFmtLintSkipped         = "Lint checks bypassed: %s"
 	LogFmtCreatedObject       = "Created object %s"
