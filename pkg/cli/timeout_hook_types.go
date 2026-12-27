@@ -94,6 +94,28 @@ type MetricsStore interface {
 	GetAllMetrics() (map[string]*CommandMetrics, error)
 }
 
+// Command outcome classification constants for command metrics telemetry.
+const (
+	// AdvisoryWarningExitCode is the CLI exit code for non-blocking advisory warning outcomes
+	// (e.g. `zqk system check` exiting 3 when only warnings are present).
+	AdvisoryWarningExitCode = 3
+
+	ErrorClassAdvisoryWarning = "advisory_warning"
+	ErrorClassTimeout         = "timeout"
+	ErrorClassInterrupted     = "interrupted"
+	ErrorClassIntegrityError  = "integrity_error"
+	ErrorClassRunError        = "run_error"
+	ErrorClassNotFound        = "not_found"
+	ErrorClassCommandError    = "command_error"
+)
+
+// AdvisoryExitError may be implemented by non-zero exit errors that represent
+// non-blocking advisory warning outcomes rather than command failures.
+type AdvisoryExitError interface {
+	error
+	IsAdvisoryExit() bool
+}
+
 // CommandMetric represents a single command execution with complete traceability
 type CommandMetric struct {
 	Command       string         `json:"command"`
@@ -102,7 +124,9 @@ type CommandMetric struct {
 	StartTime     time.Time      `json:"start_time"`
 	EndTime       time.Time      `json:"end_time"`
 	Success       bool           `json:"success"`
+	Advisory      bool           `json:"advisory,omitempty"`
 	ExitCode      int            `json:"exit_code"`
+	ErrorClass    string         `json:"error_class,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	TimedOut      bool           `json:"timed_out"`
 	Timestamp     time.Time      `json:"timestamp"`
@@ -129,22 +153,25 @@ type CommandMetric struct {
 
 // CommandMetrics aggregates metrics for a command
 type CommandMetrics struct {
-	Command          string        `json:"command"`
-	NormalizedCmd    string        `json:"normalized_cmd"`
-	InvocationCount  int           `json:"invocation_count"`
-	SuccessCount     int           `json:"success_count"`
-	FailureCount     int           `json:"failure_count"`
-	TimeoutCount     int           `json:"timeout_count"`
-	BaselineDuration time.Duration `json:"baseline_duration"`
-	FastestDuration  time.Duration `json:"fastest_duration"`
-	SlowestDuration  time.Duration `json:"slowest_duration"`
-	AvgDuration      time.Duration `json:"avg_duration"`
-	FirstSeen        time.Time     `json:"first_seen"`
-	LastSeen         time.Time     `json:"last_seen"`
-	ErrorRate        float64       `json:"error_rate"`   // Percentage
-	TimeoutRate      float64       `json:"timeout_rate"` // Percentage
-	AvgMemoryBytes   uint64        `json:"avg_memory_bytes,omitempty"`
-	MaxMemoryBytes   uint64        `json:"max_memory_bytes,omitempty"`
+	Command          string         `json:"command"`
+	NormalizedCmd    string         `json:"normalized_cmd"`
+	InvocationCount  int            `json:"invocation_count"`
+	SuccessCount     int            `json:"success_count"`
+	AdvisoryCount    int            `json:"advisory_count,omitempty"`
+	FailureCount     int            `json:"failure_count"`
+	TimeoutCount     int            `json:"timeout_count"`
+	ExitCodes        map[string]int `json:"exit_codes,omitempty"`
+	ErrorClasses     map[string]int `json:"error_classes,omitempty"`
+	BaselineDuration time.Duration  `json:"baseline_duration"`
+	FastestDuration  time.Duration  `json:"fastest_duration"`
+	SlowestDuration  time.Duration  `json:"slowest_duration"`
+	AvgDuration      time.Duration  `json:"avg_duration"`
+	FirstSeen        time.Time      `json:"first_seen"`
+	LastSeen         time.Time      `json:"last_seen"`
+	ErrorRate        float64        `json:"error_rate"`   // Percentage
+	TimeoutRate      float64        `json:"timeout_rate"` // Percentage
+	AvgMemoryBytes   uint64         `json:"avg_memory_bytes,omitempty"`
+	MaxMemoryBytes   uint64         `json:"max_memory_bytes,omitempty"`
 }
 
 // CommandContext provides execution context for command tracking

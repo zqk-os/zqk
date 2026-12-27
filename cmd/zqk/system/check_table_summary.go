@@ -44,9 +44,30 @@ func (m *kindStatusMemo) isTerminal(kind, status string) bool {
 	v, err := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind(kind, status)
 	if err != nil {
 		logging.LogSwallowedError(err)
+		v = isFallbackTerminalStatus(status)
 	}
 	m.terminal[key] = v
 	return v
+}
+
+// isFallbackTerminalStatus mirrors IsPreliminaryStatusForKind's fallback for
+// unseeded environments (e.g., staged release-gate checkouts without .zqk/process/internal/lifecycles).
+func isFallbackTerminalStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case objects.ObjectStatusComplete,
+		objects.ObjectStatusCompleted,
+		objects.ObjectStatusResolved,
+		objects.ObjectStatusArchived,
+		objects.ObjectStatusCancelled,
+		objects.ObjectStatusDeprecated,
+		objects.ObjectStatusRejected,
+		objects.ObjectStatusImplemented,
+		objects.ObjectStatusSuperseded,
+		objects.ObjectStatusFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *kindStatusMemo) isPreliminary(kind, status string) bool {
@@ -92,20 +113,38 @@ type wave5LayeredPartition struct {
 
 // Objects that have not crossed the membrane are not layered — see writeObjectDraftPlaneSummary.
 func writeLayeredSummary(buf *strings.Builder, results []CheckResult, cmd *cobra.Command) {
+	writeLayeredSummaryWithUnfiltered(buf, results, nil, cmd)
+}
+
+func writeLayeredSummaryWithUnfiltered(buf *strings.Builder, results, unfilteredResults []CheckResult, cmd *cobra.Command) {
 	if checkFastModeEnabled(cmd) {
 		buf.WriteString(checkFastPartialVerdict)
 		buf.WriteString("\n\n")
 	}
 	details := wave5ReadLayeredSummaryDetails(cmd)
-	layers := wave5PartitionLayeredResults(results, newKindStatusMemo())
+	statusMemo := newKindStatusMemo()
+	layers := wave5PartitionLayeredResults(results, statusMemo)
+	tierFilter := checkIntFlag(cmd, "tier")
+	if tierFilter > 0 && len(unfilteredResults) > 0 {
+		// --tier filters Layer 0/1 issue findings without discarding clean objects from
+		// Layer 2 (ready), Layer 3 (completed), or static configuration tables.
+		unfilteredLayers := wave5PartitionLayeredResults(unfilteredResults, statusMemo)
+		layers.readyObjects = unfilteredLayers.readyObjects
+		layers.completeObjects = unfilteredLayers.completeObjects
+		layers.staticObjects = unfilteredLayers.staticObjects
+	}
 
 	colors := newConsoleColors()
 	fmt.Fprintf(buf, "\n%s\n\n",
 		colors.Bold(colors.Cyan("=== System Check: High-Level Layered Summary ===")))
 
+	layer1EmptyMsg := "✓ No CAS object issues found."
+	if tierFilter > 0 {
+		layer1EmptyMsg = fmt.Sprintf("✓ No Tier %d CAS object issues found.", tierFilter)
+	}
 	wave5RenderIssueLayerTable(buf, "Layer 0: CAS & Integrity Blockers", "✓ No CAS or integrity blockers found.",
 		layers.layer0Issues, getGroupedLayer0Rows, details, colors.Green)
-	wave5RenderIssueLayerTable(buf, "Layer 1: Objects Needing Fixes (Inside CAS Membrane)", "✓ No CAS object issues found.",
+	wave5RenderIssueLayerTable(buf, "Layer 1: Objects Needing Fixes (Inside CAS Membrane)", layer1EmptyMsg,
 		layers.activeIssues, getGroupedIssueRows, details, colors.Green)
 
 	wave5RenderStatusBreakdownLayer(buf, "Layer 2: Objects Ready for Execution/Promotion", "Ready Count",

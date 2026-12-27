@@ -99,7 +99,7 @@ Flags:
       --snapshot string                      Save check results as snapshot to test-scenario folder (e.g., 'test-scenarios/check-violations')
       --staged[=true|false]                  Validate only git-staged objects under .zqk/process/ (staged incremental mode)
       --surface string                       Filter issues by fitness surface (auth, agent_dispatch, system_check_l0, system_check_l1, admin_form, whats_next, list_default); annotates issue_class
-      --tier int                             Filter results to only show objects with issues of the specified tier (1=blocking, 2=warning, 3=informational, 4=recommendation, 0=all)
+      --tier int                             Filter issue findings to the specified tier while keeping Layer 2/3 clean object tables (1=blocking, 2=warning, 3=informational, 4=recommendation, 0=all)
       --timeout duration                     Timeout for command execution (0 = auto-calculate)
       --unresolvable-only[=true|false]       Filter output to only show unresolvable violations
       --validate-specs[=true|false]          Validate object specifications: check that all fields have complete checklists with criteria traceability
