@@ -55,6 +55,16 @@ func (f *FileObjectStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityC
 		return errfmt.Errorf(ConstStreamPermissionDeniedForKindStrErr, kind, err)
 	}
 
+	// Dependents are resolved before the ID changes so that an unknown dependent set
+	// refuses the rename instead of leaving references dangling.
+	var dependents []string
+	if updateReferences {
+		dependents, err = f.dependentsForRename(ctx, secCtx, oldID, kind)
+		if err != nil {
+			return errfmt.Newf("refusing to rename %s: could not determine the objects that reference it, so references cannot be updated", oldID).Wrap(err)
+		}
+	}
+
 	// Perform ID change via Update (handles file move, hash registry, reverse index, audit, cache)
 	opCtx := pkgctx.WithCacheIDChange(ctx, oldID, newID, kind, "")
 	if err := f.Update(opCtx, secCtx, oldID, map[string]any{objects.FieldKeyID: newID}); err != nil {
@@ -62,7 +72,7 @@ func (f *FileObjectStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityC
 	}
 
 	if updateReferences {
-		if err := f.updateReferencesForRenamedObject(ctx, secCtx, oldID, newID, kind); err != nil {
+		if err := f.rewriteRenamedReferences(ctx, secCtx, dependents, oldID, newID, kind); err != nil {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			StorageLog(logger).Warn(LogEventStorageObjectMoveUpdateRefsAfterRenameFail).WithError(err).Log()
 			return errfmt.Newf("renamed %s to %s but failed to update all references", oldID, newID).Wrap(err)
@@ -75,27 +85,41 @@ func (f *FileObjectStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityC
 // updateReferencesForRenamedObject updates all references pointing to oldID to use newID (same kind).
 // Rewrites *_ref / *_refs and identity fields (created_by, updated_by, account_id).
 func (f *FileObjectStorage) updateReferencesForRenamedObject(ctx context.Context, secCtx *pkgctx.SecurityContext, oldID, newID, kind string) error {
-	depSet := make(map[string]struct{})
-	dependents, err := f.findDependents(ctx, oldID, kind)
+	dependents, err := f.dependentsForRename(ctx, secCtx, oldID, kind)
 	if err != nil {
-		return errfmt.Newf(ConstStreamFailedToFindDependents).Wrap(err)
+		return err
 	}
-	for _, id := range dependents {
-		depSet[id] = struct{}{}
+	return f.rewriteRenamedReferences(ctx, secCtx, dependents, oldID, newID, kind)
+}
+
+// dependentsForRename lists every object that references oldID. The reverse-reference index
+// alone is not authoritative: a process with no index cache on disk reports no dependents
+// without an error, so stored object data is scanned as well (GH #3526).
+func (f *FileObjectStorage) dependentsForRename(ctx context.Context, secCtx *pkgctx.SecurityContext, oldID, kind string) ([]string, error) {
+	indexed, err := f.findDependents(ctx, oldID, kind)
+	if err != nil {
+		return nil, errfmt.Newf(ConstStreamFailedToFindDependents).Wrap(err)
+	}
+	scanned, err := f.inboundReferrersFromObjectData(ctx, secCtx, oldID)
+	if err != nil {
+		return nil, errfmt.Newf(ConstStreamFailedToFindDependents).Wrap(err)
 	}
 	// created_by / updated_by / account_id are often missing from the reverse-ref index;
 	// scan inventory so account renames rewrite attribution and keystore links.
-	for _, id := range f.findIdentityFieldDependents(ctx, secCtx, oldID, kind) {
-		depSet[id] = struct{}{}
-	}
+	identity := f.findIdentityFieldDependents(ctx, secCtx, oldID, kind)
+	return mergeDependentIDs(mergeDependentIDs(indexed, scanned), identity), nil
+}
 
+// rewriteRenamedReferences replaces oldID with newID in the reference fields of dependents.
+func (f *FileObjectStorage) rewriteRenamedReferences(ctx context.Context, secCtx *pkgctx.SecurityContext, dependents []string, oldID, newID, kind string) error {
 	var failed []string
-	for dependentID := range depSet {
+	for _, dependentID := range dependents {
 		if dependentID == newID || dependentID == oldID {
 			continue
 		}
 		dependent, err := f.Read(ctx, secCtx, dependentID)
 		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", dependentID, err))
 			continue
 		}
 

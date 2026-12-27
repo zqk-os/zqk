@@ -11,7 +11,7 @@ flags:
   - name: "update-references"
     type: "bool"
     default: false
-    description: "Update all objects that reference the old ID to use the new ID"
+    description: "Rewrite every object that references the old ID; refuse the rename if they cannot be determined"
   - name: "dry-run"
     type: "bool"
     default: false
@@ -22,6 +22,8 @@ help:
     - "Rename an object by changing its ID. Same kind; preserves history and updates hash registry."
     - ""
     - "Optionally updates all objects that reference the old ID to use the new ID (--update-references)."
+    - ""
+    - "With --update-references, referencing objects are found before the ID changes, from the reverse-reference index and a scan of stored objects, so a missing index cache does not hide them. If they cannot be determined, the rename is refused and nothing is changed. If any of them cannot be rewritten, the command exits non-zero and names each one."
   examples:
     - comment: "Rename an object"
       command: "%s object rename BLI-001 BLI-XYZ"
