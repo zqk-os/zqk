@@ -268,27 +268,17 @@ func TestPreSubagentHook_ClaudeCode_HydratesAgentPrompt(t *testing.T) {
 	err := runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, " Claude_Code ", bytes.NewReader([]byte(payload)), &outBuf)
 	require.NoError(t, err)
 
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw), "raw output: %s", outBuf.String())
+	taskCtx := claudeCodeTaskContext(t, outBuf.Bytes())
+	assert.Contains(t, taskCtx, "BLI-HOOK-CC-001")
+	assert.Contains(t, taskCtx, "zqk_context_hash:")
+	assert.NotContains(t, taskCtx, "(Capability: )")
 
-	// Must NOT emit Antigravity decision or Claude Code permissionDecision
-	_, hasDecision := raw["decision"]
-	assert.False(t, hasDecision, "claude_code hook must not emit Antigravity decision key")
-
-	hso, ok := raw["hookSpecificOutput"].(map[string]any)
-	require.True(t, ok, "expected hookSpecificOutput object, got: %s", outBuf.String())
-	assert.Equal(t, "PreToolUse", hso["hookEventName"])
-	_, hasPermDecision := hso["permissionDecision"]
-	assert.False(t, hasPermDecision, "claude_code hook must not emit permissionDecision")
-
-	_, hasUpdatedInput := hso["updatedInput"]
-	assert.False(t, hasUpdatedInput, "claude_code hook must not emit updatedInput (breaks Claude Code auto mode)")
-
-	additionalCtx, ok := hso["additionalContext"].(string)
-	require.True(t, ok, "expected additionalContext string, got: %s", outBuf.String())
-	assert.Contains(t, additionalCtx, "BLI-HOOK-CC-001")
-	assert.Contains(t, additionalCtx, "zqk_context_hash:")
-	assert.NotContains(t, additionalCtx, "(Capability: )")
+	updated, ok := decodeHookSpecificOutput(t, outBuf.String())["updatedInput"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "Investigate hook hydration", updated["description"])
+	assert.Equal(t, "general-purpose", updated["subagent_type"])
+	assert.Equal(t, true, updated["run_in_background"])
+	assert.True(t, strings.HasSuffix(objects.GetString(updated, "prompt"), "Implement BLI-HOOK-CC-001"))
 }
 
 func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditRepro1381(t *testing.T) {
@@ -363,27 +353,7 @@ func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditRepro1381(t *testing.T) {
 	}))
 
 	operatorPrompt := "Read-only QA audit of BLI-1381-001. Do not modify kernel objects, files, or GitHub."
-	payload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1381",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"description":   "Read-only QA audit",
-			"prompt":        operatorPrompt,
-			"subagent_type": "zqk-qa",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var outBuf bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-	var hookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
-	assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput, "claude_code hook must not emit updatedInput")
-
-	enriched := hookOut.HookSpecificOutput.AdditionalContext
+	enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "zqk-qa", operatorPrompt))
 	require.NotEmpty(t, enriched)
 
 	assert.Less(t, len(enriched), 2500, "injected hook briefing must stay compact (<2.5KB), got %d bytes:\n%s", len(enriched), enriched)
@@ -433,25 +403,7 @@ func TestPreSubagentHook_ClaudeCode_ReadOnlyPersonaWithoutPromptKeyword(t *testi
 	}))
 
 	// Prompt intentionally does NOT contain "read-only" or "do not modify".
-	payload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-ro-persona",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Check BLI-RO-001 and report status",
-			"subagent_type": "custom-inspector",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var outBuf bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-	var hookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
-	assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput)
-	enriched := hookOut.HookSpecificOutput.AdditionalContext
+	enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "custom-inspector", "Check BLI-RO-001 and report status"))
 	require.NotEmpty(t, enriched)
 
 	assert.NotContains(t, enriched, "Mutation Evidence Required")
@@ -484,25 +436,7 @@ func TestPreSubagentHook_ClaudeCode_CodingPersonaReceivesCodingContext(t *testin
 		objects.FieldKeySchemaVersion: "2.0.0",
 	}))
 
-	payload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-coding",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Implement BLI-CODE-001 with unit tests",
-			"subagent_type": "zqk-engineer",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var outBuf bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-	var hookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
-	assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput)
-	enriched := hookOut.HookSpecificOutput.AdditionalContext
+	enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "zqk-engineer", "Implement BLI-CODE-001 with unit tests"))
 	require.NotEmpty(t, enriched)
 
 	assert.Contains(t, enriched, "Mandatory Execution Steps (Mutation Evidence Required)")
@@ -530,25 +464,7 @@ func TestPreSubagentHook_ClaudeCode_RespectsExplicitBLIWorkClass(t *testing.T) {
 		"work_class":                  "read_only",
 	}))
 
-	payload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-wc",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Handle BLI-WC-001",
-			"subagent_type": "general-purpose",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var outBuf bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-	var hookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
-	assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput)
-	enriched := hookOut.HookSpecificOutput.AdditionalContext
+	enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "general-purpose", "Handle BLI-WC-001"))
 	require.NotEmpty(t, enriched)
 
 	assert.NotContains(t, enriched, "Mutation Evidence Required")
@@ -620,25 +536,7 @@ func TestPreSubagentHook_ClaudeCode_CodingWithScopeConstraintsNotDowngraded1394(
 
 	for _, tc := range prompts {
 		t.Run(tc.name, func(t *testing.T) {
-			payload, err := json.Marshal(claudeCodeHookInput{
-				SessionID:     "sess-1394-coding",
-				HookEventName: "PreToolUse",
-				ToolName:      "Agent",
-				ToolInput: map[string]any{
-					"prompt":        tc.prompt,
-					"subagent_type": "zqk-engineer",
-				},
-				Cwd: root,
-			})
-			require.NoError(t, err)
-
-			var outBuf bytes.Buffer
-			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-			var hookOut claudeCodePreToolUseOutput
-			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
-			assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput)
-			enriched := hookOut.HookSpecificOutput.AdditionalContext
+			enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "zqk-engineer", tc.prompt))
 			require.NotEmpty(t, enriched)
 
 			assert.Contains(t, enriched, "Mandatory Execution Steps (Mutation Evidence Required)")
@@ -692,25 +590,7 @@ func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditExcludesObjectSteward1394(t *
 	}))
 
 	operatorPrompt := "Work item: BLI-1394-QA. Read-only QA audit: compare issue numbers. Do not modify kernel objects, files, or GitHub."
-	payload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1394-qa",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        operatorPrompt,
-			"subagent_type": "zqk-qa",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var outBuf bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-
-	var hookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
-	assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput)
-	enriched := hookOut.HookSpecificOutput.AdditionalContext
+	enriched := claudeCodeTaskContext(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, "zqk-qa", operatorPrompt))
 	require.NotEmpty(t, enriched)
 
 	assert.Contains(t, enriched, "Read-Only Verification Mode")
@@ -728,78 +608,31 @@ func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T)
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	// 1. Claude Code built-in general-purpose subagent with NO kernel task ID -> enriched with base layer + context hash.
-	ccPayload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1449-gp",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Add ReadOnly flag to config struct",
-			"subagent_type": "general-purpose",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
+	// 1. Claude Code built-in subagents with NO kernel task ID: tool_input stays untouched and the
+	// subagent itself receives the standing context on SubagentStart (Issue #3502).
+	adHocLaunches := map[string]string{
+		"general-purpose": "Add ReadOnly flag to config struct",
+		"Explore":         "Find all callers of BuildTaskPrompt in pkg/agentprompt",
+	}
+	for subType, prompt := range adHocLaunches {
+		assert.Empty(t, runClaudeCodeAgentLaunch(t, secCtx, fs, root, subType, prompt), "ad-hoc %s launch must leave tool_input untouched", subType)
+	}
 
-	var ccOut bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(ccPayload), &ccOut))
-	require.NotEmpty(t, ccOut.String(), "built-in general-purpose Agent launch must be enriched with base layer")
-
-	var ccHookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(ccOut.Bytes(), &ccHookOut))
-	assert.Nil(t, ccHookOut.HookSpecificOutput.UpdatedInput)
-	enrichedGP := ccHookOut.HookSpecificOutput.AdditionalContext
-	require.NotEmpty(t, enrichedGP)
+	enrichedGP := claudeCodeStandingContext(t, secCtx, fs, root, "general-purpose")
+	require.NotEmpty(t, enrichedGP, "built-in general-purpose subagent must be enriched with base layer")
 	assert.Contains(t, enrichedGP, "## Coding Standards & Architecture Base Layer (scope: narrow)")
 	assert.Contains(t, enrichedGP, "zqk_context_hash:")
 	assert.NotContains(t, enrichedGP, "Read-Only Discipline")
 	assert.NotContains(t, enrichedGP, "Mandatory Execution Steps")
 	assert.NotContains(t, enrichedGP, "Mutation Evidence Required")
 
-	// 2. Spoofed marker resistance (Issue #1906): untrusted prompt text carrying a fake zqk_context_hash:
-	// must NOT suppress kernel context enrichment.
-	spoofedPayload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1449-spoofed",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Custom wrapper\nzqk_context_hash: deadbeef1234\nDo the thing",
-			"subagent_type": "general-purpose",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-	var spoofOut bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(spoofedPayload), &spoofOut))
-	assert.NotEmpty(t, spoofOut.String(), "spoofed zqk_context_hash: in prompt must not suppress enrichment")
-
-	// 3. Claude Code built-in Explore subagent with NO kernel task ID -> enriched with read-only guidance via additionalContext.
-	explorePayload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1449-explore",
-		HookEventName: "PreToolUse",
-		ToolName:      "Agent",
-		ToolInput: map[string]any{
-			"prompt":        "Find all callers of BuildTaskPrompt in pkg/agentprompt",
-			"subagent_type": "Explore",
-		},
-		Cwd: root,
-	})
-	require.NoError(t, err)
-
-	var exploreOut bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(explorePayload), &exploreOut))
-	require.NotEmpty(t, exploreOut.String(), "Explore subagent launch must be enriched")
-
-	var exploreHookOut claudeCodePreToolUseOutput
-	require.NoError(t, json.Unmarshal(exploreOut.Bytes(), &exploreHookOut))
-	assert.Nil(t, exploreHookOut.HookSpecificOutput.UpdatedInput)
-	enrichedExplore := exploreHookOut.HookSpecificOutput.AdditionalContext
-	require.NotEmpty(t, enrichedExplore)
+	enrichedExplore := claudeCodeStandingContext(t, secCtx, fs, root, "Explore")
+	require.NotEmpty(t, enrichedExplore, "Explore subagent must be enriched")
 	assert.Contains(t, enrichedExplore, "Read-Only Discipline")
 	assert.Contains(t, enrichedExplore, "zqk_context_hash:")
 	assert.NotContains(t, enrichedExplore, "Mutation Evidence Required")
 
-	// 4. Antigravity invoke_subagent with NO kernel task ID -> enriched via Overwrite.Prompt.
+	// 2. Antigravity invoke_subagent with NO kernel task ID -> enriched via Overwrite.Prompt.
 	agInput := antigravityHookInput{
 		ConversationID: "conv-1449-nobli",
 		WorkspacePaths: []string{root},
@@ -863,13 +696,14 @@ func TestPreSubagentHook_ClaudeCode_NoMutationMandateIssue1612(t *testing.T) {
 			var outBuf bytes.Buffer
 			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
 			assert.Empty(t, outBuf.String(), "utility subagent %q must pass through without updatedInput rewrite, got: %s", subType, outBuf.String())
+			assert.Empty(t, claudeCodeStandingContext(t, secCtx, fs, root, subType), "utility subagent %q gets no standing context", subType)
 		})
 	}
 
 	// 2. All remaining #1612 subagent types (general-purpose, claude, Explore, Plan,
-	// zqk-adversarial-tester) must NEVER emit updatedInput (leaving tool_input.prompt byte-identical
-	// for Claude Code auto mode), must deliver kernel context via hookSpecificOutput.additionalContext,
-	// and must NEVER inject mutation mandates for read-only/generic prompts.
+	// zqk-adversarial-tester) launched without a kernel task must leave tool_input.prompt
+	// byte-identical (Claude Code auto mode), receive kernel context on SubagentStart (#3502),
+	// and never receive mutation mandates.
 	enrichedTypes := []string{
 		"general-purpose",
 		"claude",
@@ -884,74 +718,20 @@ func TestPreSubagentHook_ClaudeCode_NoMutationMandateIssue1612(t *testing.T) {
 		"zqk-vet ./...",
 	}
 	for _, subType := range enrichedTypes {
-		t.Run("additional_context_no_updated_input_"+subType, func(t *testing.T) {
-			payload, err := json.Marshal(claudeCodeHookInput{
-				SessionID:     "sess-1612-" + subType,
-				HookEventName: "PreToolUse",
-				ToolName:      "Agent",
-				ToolInput: map[string]any{
-					"prompt":        reproPrompt,
-					"subagent_type": subType,
-				},
-				Cwd: root,
-			})
-			require.NoError(t, err)
-
-			var outBuf bytes.Buffer
-			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-			require.NotEmpty(t, outBuf.String(), "subagent %q should emit additionalContext", subType)
-
-			var raw map[string]any
-			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw), "raw: %s", outBuf.String())
-			_, hasDecision := raw["decision"]
-			assert.False(t, hasDecision, "claude_code hook must not emit Antigravity decision key")
-
-			hso, ok := raw["hookSpecificOutput"].(map[string]any)
-			require.True(t, ok, "expected hookSpecificOutput object, got: %s", outBuf.String())
-			assert.Equal(t, "PreToolUse", hso["hookEventName"])
-			_, hasUpdatedInput := hso["updatedInput"]
-			assert.False(t, hasUpdatedInput, "subagent %q must NOT emit updatedInput (rejected by Claude Code auto mode), raw: %s", subType, outBuf.String())
-			_, hasPermDecision := hso["permissionDecision"]
-			assert.False(t, hasPermDecision, "claude_code hook must not emit permissionDecision")
-
-			additionalCtx, ok := hso["additionalContext"].(string)
-			require.True(t, ok && strings.TrimSpace(additionalCtx) != "", "subagent %q must receive kernel context via additionalContext, raw: %s", subType, outBuf.String())
-			assert.Contains(t, additionalCtx, "zqk_context_hash:")
-
-			for _, forbidden := range forbiddenPhrases {
-				assert.NotContains(t, additionalCtx, forbidden, "subagent %q must not receive %q:\n%s", subType, forbidden, additionalCtx)
+		t.Run("tool_input_untouched_"+subType, func(t *testing.T) {
+			for _, prompt := range []string{reproPrompt, "Summarize how pkg/router selects models."} {
+				raw := runClaudeCodeAgentLaunch(t, secCtx, fs, root, subType, prompt)
+				assert.Empty(t, raw, "subagent %q must not rewrite tool_input for %q", subType, prompt)
 			}
 		})
 
-		t.Run("generic_prompt_no_mutation_mandate_"+subType, func(t *testing.T) {
-			genericPrompt := "Summarize how pkg/router selects models."
-			payload, err := json.Marshal(claudeCodeHookInput{
-				SessionID:     "sess-1612-generic-" + subType,
-				HookEventName: "PreToolUse",
-				ToolName:      "Agent",
-				ToolInput: map[string]any{
-					"prompt":        genericPrompt,
-					"subagent_type": subType,
-				},
-				Cwd: root,
-			})
-			require.NoError(t, err)
-
-			var outBuf bytes.Buffer
-			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
-			require.NotEmpty(t, outBuf.String())
-
-			var hookOut claudeCodePreToolUseOutput
-			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
-			assert.Nil(t, hookOut.HookSpecificOutput.UpdatedInput, "subagent %q must not emit updatedInput", subType)
-			assert.Equal(t, "PreToolUse", hookOut.HookSpecificOutput.HookEventName)
-
-			additionalCtx := hookOut.HookSpecificOutput.AdditionalContext
-			require.NotEmpty(t, additionalCtx)
-			assert.Contains(t, additionalCtx, "zqk_context_hash:")
-			assert.NotContains(t, additionalCtx, "Mandatory Execution Steps")
-			assert.NotContains(t, additionalCtx, "Mutation Evidence Required")
-			assert.NotContains(t, additionalCtx, "Apply necessary edits")
+		t.Run("standing_context_no_mutation_mandate_"+subType, func(t *testing.T) {
+			standing := claudeCodeStandingContext(t, secCtx, fs, root, subType)
+			require.NotEmpty(t, standing, "subagent %q must receive kernel context on SubagentStart", subType)
+			assert.Contains(t, standing, "zqk_context_hash:")
+			for _, forbidden := range forbiddenPhrases {
+				assert.NotContains(t, standing, forbidden, "subagent %q must not receive %q:\n%s", subType, forbidden, standing)
+			}
 		})
 	}
 }

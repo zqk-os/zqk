@@ -265,6 +265,7 @@ Governed by `POL-AGENT-SUBAGENT-CTX-001`. Intercepts host agent `invoke_subagent
 - Scans child subagent prompts for task identifiers (`ATK-*`, `BLI-*`, `PRI-*`).
 - Automatically hydrates and prepends complete kernel context (`AssemblePreparedContext`) into the prompt.
 - Emits an `allow` decision with modified subagent prompts, preventing cold-start failures where subagents run without necessary relational data.
+- On Claude Code it also answers `SubagentStart` with standing context (`additionalContext` goes into the subagent's own conversation) and rewrites kernel-task prompts through `updatedInput` without a `permissionDecision` (#3502).
 
 #### Continuation Hook (`zqk agent hook continuation`)
 Governed by `POL-DEFAULT-ec4baffc4448367c`. Intercepts host agent `Stop` events:
