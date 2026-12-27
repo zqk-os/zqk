@@ -5,7 +5,9 @@ short: "Write a draft object kind spec YAML (object_specs shape, with inherited 
 description: |
   Materializes a starter file for .zqk/specs/objects/<ontology>.yaml.
   Includes effective inherited top-level keys (e.g. storage_profile, traits) from the extends chain,
-  with comments explaining when to omit vs override. Next: edit fields, then generate-spec-index / validate.
+  with comments explaining when to omit vs override, plus a suggested id_prefixes value.
+  Next: save it as .zqk/specs/objects/<ontology>.yaml, edit fields, then register the kind with
+  zqk system spec-origination --ontology <ontology> --dry-run=false.
 
 args:
   type: "exact"

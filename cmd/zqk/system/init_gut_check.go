@@ -49,6 +49,10 @@ rules:
     timeout: 120s
     idle_shutdown_duration: 5m
     child_max_timeout_exempt: true
+  - pattern: "system spec-origination"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt_if_explicit: true
   - pattern: "system align"
     timeout: 2m
     idle_shutdown_duration: 2m
