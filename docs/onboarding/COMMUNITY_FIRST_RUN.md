@@ -35,6 +35,8 @@ zqk init --lite --with-mcp --with-hooks    # Also wire project-scoped MCP config
 zqk grep --roi                             # View Day-1 Pilot ROI compliance scorecard
 zqk init --merge                           # Expand in place to full Knowledge Kernel anytime (preserves lite artifacts)
 ```
+A lite workspace has no Knowledge Kernel, so kernel commands such as `zqk new goal`, `zqk object list`, and `zqk system check` exit non-zero with `ZQK Lite workspace has no Knowledge Kernel` and point you to `zqk init --merge`. Search commands such as `zqk grep` keep working.
+
 See [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](../guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md) and [Buyer ROI Telemetry & PR Done-Gate Guide](../guides/BUYER_ROI_AND_PR_DONE_GATE.md) (including `zqk reports roi --benchmark --repos` for multi-repo fleet benchmarking).
 
 **New Project (Greenfield):**
@@ -47,6 +49,7 @@ zqk test-drive                             # Optional: interactive 60-second tou
 zqk ui -w                                  # Launch Visual Web Studio
 zqk do                                     # Autonomously claim and execute work
 ```
+Greenfield `zqk init` defers per-file fsync barriers while it seeds the kernel and issues one durability barrier at the end. If init is interrupted before that barrier (Ctrl-C, crash, power loss), `.zqk/state/init_incomplete.json` stays behind and a plain `zqk init` rerun resumes and rewrites the init-owned files instead of failing with `project already initialized`. Writes outside init keep their per-write durability.
 
 **Air-Gapped / Sovereign Offline Execution (Ollama):**
 Run completely offline with zero WAN connectivity on Apple Silicon (M1–M4) or local GPU:
