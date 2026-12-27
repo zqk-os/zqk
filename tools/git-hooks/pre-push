@@ -55,8 +55,15 @@ done
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
 # Any integration/feature branch MUST be rooted on the latest tip of origin/main.
+# origin/main is fetched first: a stale local ref would let a behind branch through.
+# A failed fetch (offline, auth) only warns; the push itself needs the network anyway.
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
 if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
+	if git config --get remote.origin.url >/dev/null 2>&1; then
+		if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; then
+			echo "⚠️  [ZQK PRE-PUSH] Warning: could not fetch origin main; upstream sync check is using the last-fetched origin/main." >&2
+		fi
+	fi
 	if git rev-parse --verify origin/main >/dev/null 2>&1; then
 		BEHIND_COUNT="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "0")"
 		if [ "$BEHIND_COUNT" -gt 0 ]; then
@@ -67,10 +74,11 @@ if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 				echo "Branch '$CURRENT_BRANCH' is behind 'origin/main' by $BEHIND_COUNT commit(s)." >&2
 				echo "Pushing a stale branch causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 				echo "" >&2
-				echo "Remediation:" >&2
+				echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
 				echo "  1. git fetch origin" >&2
-				echo "  2. git checkout main && git merge --ff-only origin/main" >&2
-				echo "  3. git checkout $CURRENT_BRANCH && git rebase main" >&2
+				echo "  2. git merge --no-edit origin/main" >&2
+				echo "  3. Re-run your tests, then push again." >&2
+				echo "Never rebase or force-push to sync; merge origin/main instead." >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				exit 1
 			fi
