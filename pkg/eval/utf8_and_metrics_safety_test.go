@@ -10,18 +10,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestTruncateStr_UTF8AndSmallMaxLenNoPanic(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "", truncateStr("abcdef", 0))
-	assert.Equal(t, "", truncateStr("abcdef", -5))
-	assert.Equal(t, "ab", truncateStr("abcdef", 2))
-	assert.Equal(t, "abc", truncateStr("abcdef", 3))
+	assert.Equal(t, "", strutil.TruncateRunes("abcdef", 0))
+	assert.Equal(t, "", strutil.TruncateRunes("abcdef", -5))
+	assert.Equal(t, "ab", strutil.TruncateRunes("abcdef", 2))
+	assert.Equal(t, "abc", strutil.TruncateRunes("abcdef", 3))
 
-	got := truncateStr(strings.Repeat("語", 20), 10)
+	got := strutil.TruncateRunes(strings.Repeat("語", 20), 10)
 	assert.True(t, utf8.ValidString(got))
 	assert.Equal(t, 10, utf8.RuneCountInString(got))
 	assert.True(t, strings.HasSuffix(got, "..."))
