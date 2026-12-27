@@ -310,6 +310,12 @@ func (s *Scheduler) submitTriggeredJob(work triggeredJobWork) error {
 		}
 		return nil
 	}
+	// The worker owns work.job once submitted (executeJob refreshes its definition), so read
+	// the pending-marker fields before Submit.
+	var pendingMarker *ScheduledJob
+	if work.job != nil {
+		pendingMarker = &ScheduledJob{ID: work.job.ID, ExecutionMode: work.job.ExecutionMode, TriggerType: work.job.TriggerType}
+	}
 	var err error
 	if work.nonBlocking {
 		err = pool.SubmitNonBlocking(work.ctx, fn)
@@ -317,7 +323,7 @@ func (s *Scheduler) submitTriggeredJob(work triggeredJobWork) error {
 		err = pool.Submit(work.ctx, fn)
 	}
 	if err == nil {
-		s.markOneTimeImmediatePending(work.job)
+		s.markOneTimeImmediatePending(pendingMarker)
 	}
 	return err
 }
@@ -359,6 +365,7 @@ type ScheduledJob struct {
 	AuthType               string            // Authentication type (none, jwt, x509, api_key, oauth2)
 	AuthConfig             map[string]any    // Auth configuration
 	CreatedAt              time.Time         // Object created_at; admission hourglass ages from this
+	UpdatedAt              time.Time         // Object updated_at of the definition this struct was hydrated from
 	LastRunAt              *time.Time
 	NextRunAt              *time.Time
 	CronEntryID            cron.EntryID
@@ -480,6 +487,7 @@ func (j *ScheduledJob) cloneSnapshot() *ScheduledJob {
 		AuthType:               j.AuthType,
 		AuthConfig:             j.AuthConfig,
 		CreatedAt:              j.CreatedAt,
+		UpdatedAt:              j.UpdatedAt,
 		LastRunAt:              j.LastRunAt,
 		NextRunAt:              j.NextRunAt,
 		CronEntryID:            j.CronEntryID,
