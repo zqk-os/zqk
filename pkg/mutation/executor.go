@@ -20,16 +20,46 @@ type ZQLExecutionReceipt struct {
 	Receipts       []DiagnosticReceipt `json:"receipts"`
 	Bindings       map[string]any      `json:"bindings"`
 	Error          string              `json:"error,omitempty"`
+	// StagedDrafts lists objects persisted on the draft plane instead of CAS.
+	StagedDrafts []StagedDraft `json:"staged_drafts,omitempty"`
+}
+
+// StagedDraft is an object a committed transaction left on the draft plane, with the
+// command that moves it across the CAS membrane.
+type StagedDraft struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Status         string `json:"status,omitempty"`
+	PromoteCommand string `json:"promote_command"`
+}
+
+// UnknownFieldError rejects a create whose fields are not defined on the kind's resolved spec.
+type UnknownFieldError struct {
+	Kind   string
+	Fields []string
+}
+
+func (e *UnknownFieldError) Error() string {
+	msgs := make([]string, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		msgs = append(msgs, fmt.Sprintf("field %q is not defined on resolved spec for kind %s", f, e.Kind))
+	}
+	return "unknown_field: " + strings.Join(msgs, "; ")
 }
 
 // ExistingObjectResolver resolves existing object data from underlying storage or cache.
 type ExistingObjectResolver func(ctx context.Context, id string) (map[string]any, bool, error)
+
+// CreateGate validates a staged create_node payload during preflight. A non-nil error
+// rejects the whole transaction before anything is written, in commit and dry-run modes.
+type CreateGate func(ctx context.Context, kind string, fields map[string]any) error
 
 // ZQLExecutor compiles and executes a parsed ZQLProgram against a TransactionEngine or store.
 type ZQLExecutor struct {
 	engine         *TransactionEngine
 	validator      PreflightValidator
 	objectResolver ExistingObjectResolver
+	createGate     CreateGate
 }
 
 // NewZQLExecutor creates a new ZQL executor.
@@ -81,6 +111,42 @@ func (e *ZQLExecutor) WithObjectResolver(resolver ExistingObjectResolver) *ZQLEx
 	return e
 }
 
+// WithCreateGate attaches a create_node payload gate evaluated during preflight.
+func (e *ZQLExecutor) WithCreateGate(gate CreateGate) *ZQLExecutor {
+	if e == nil {
+		return nil
+	}
+	e.createGate = gate
+	return e
+}
+
+func (e *ZQLExecutor) preflightValidator() PreflightValidator {
+	if e.createGate == nil || e.validator == nil {
+		return e.validator
+	}
+	return createGatedValidator{inner: e.validator, gate: e.createGate}
+}
+
+type createGatedValidator struct {
+	inner PreflightValidator
+	gate  CreateGate
+}
+
+func (v createGatedValidator) Validate(ctx context.Context, mut *Mutation) (*PreflightDiagnosticReceipt, error) {
+	rec, err := v.inner.Validate(ctx, mut)
+	if err != nil || rec == nil || !rec.Valid || mut == nil || mut.Action != ActionCreateNode {
+		return rec, err
+	}
+	if gateErr := v.gate(ctx, mut.TargetKind, mut.Fields); gateErr != nil {
+		return nil, fmt.Errorf("%s %s: %w", mut.TargetKind, mut.TargetID, gateErr)
+	}
+	return rec, nil
+}
+
+func (v createGatedValidator) ValidateBatch(ctx context.Context, muts []Mutation) (*PreflightBatchReceipt, error) {
+	return v.inner.ValidateBatch(ctx, muts)
+}
+
 // Engine returns the underlying transaction engine.
 func (e *ZQLExecutor) Engine() *TransactionEngine {
 	if e == nil {
@@ -126,7 +192,7 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 	}
 
 	// Execute transaction through TransactionEngine with preflight validator
-	if err := e.engine.ExecuteTransactionWithValidator(ctx, tx, e.validator); err != nil {
+	if err := e.engine.ExecuteTransactionWithValidator(ctx, tx, e.preflightValidator()); err != nil {
 		receipt.Error = err.Error()
 		receipt.Receipts = tx.Receipts()
 		receipt.Committed = false

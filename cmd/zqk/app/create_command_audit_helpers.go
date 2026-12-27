@@ -24,6 +24,8 @@ const (
 	auditMetaProjectRoot    = "project_root"
 	auditMetaCommand        = "command"
 	auditMetaError          = "error"
+	auditMetaErrorClass     = "error_class"
+	auditMetaAdvisory       = "advisory"
 	auditMetaNormalizedCmd  = "normalized_cmd"
 	auditMetaArgs           = "args"
 	auditMetaFlags          = "flags"
@@ -53,7 +55,7 @@ func buildOperationDescription(metric *clitool.CommandMetric) string {
 
 // determineSeverity determines severity based on outcome and state changes
 func determineSeverity(metric *clitool.CommandMetric) string {
-	if !metric.Success {
+	if !metric.Success && !metric.Advisory {
 		return auditSeverityHigh
 	}
 	if len(metric.ObjectsDeleted) > 0 {
@@ -116,6 +118,12 @@ func addActorMetadata(metadata map[string]any, metric *clitool.CommandMetric) {
 func addErrorMetadata(metadata map[string]any, metric *clitool.CommandMetric) {
 	if metric.Error != EmptyValue {
 		metadata[auditMetaError] = metric.Error
+	}
+	if metric.ErrorClass != EmptyValue {
+		metadata[auditMetaErrorClass] = metric.ErrorClass
+	}
+	if metric.Advisory {
+		metadata[auditMetaAdvisory] = true
 	}
 }
 

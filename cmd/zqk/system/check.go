@@ -89,7 +89,7 @@ func registerCheckCommandFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("fast", false, "Partial check: skip reference integrity only. Not an authoritative health verdict. Combined with --auto-fix/--force, --fast is dropped")
 	cmd.Flags().Bool("incremental", false, "Validate only dirty/staged objects under .zqk/process/ and immediate invariants (sub-second fast path)")
 	cmd.Flags().Bool("staged", false, "Validate only git-staged objects under .zqk/process/ (staged incremental mode)")
-	cmd.Flags().Int("tier", 0, "Filter results to only show objects with issues of the specified tier (1=blocking, 2=warning, 3=informational, 4=recommendation, 0=all)")
+	cmd.Flags().Int("tier", 0, "Filter issue findings to the specified tier while keeping Layer 2/3 clean object tables (1=blocking, 2=warning, 3=informational, 4=recommendation, 0=all)")
 	cmd.Flags().Int("layer", -1, "Filter results to only show objects in the specified compliance layer (0=integrity, 1=needs_fixes, 2=ready, 3=complete, -1=all)")
 	cmd.Flags().String("surface", "", "Filter issues by fitness surface (auth, agent_dispatch, system_check_l0, system_check_l1, admin_form, whats_next, list_default); annotates issue_class")
 	cmd.Flags().String("delimiter", "\\n", "Delimiter to use between object IDs when using the 'ids' format (default: newline)")

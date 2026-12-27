@@ -37,8 +37,9 @@ func handleValidationTimeout(vpc *ValidationProgressContext, ctxTimeout context.
 
 	results := collectResultsForTimeout(vpc, completedCopy, failedCopy)
 	if len(results) > 0 {
+		rawResults := results
 		results = filterResultsByTierIfNeeded(vpc.Cmd, results)
-		if err := outputResults(vpc.Cmd, vpc.Ctx, results, nil, nil, nil); err != nil {
+		if err := outputResultsWithUnfiltered(vpc.Cmd, vpc.Ctx, results, rawResults, nil, nil, nil); err != nil {
 			logging.Fluent(vpc.Logger).Warn("Failed to output results on timeout").WithError(err).Log()
 		}
 	}
@@ -196,8 +197,9 @@ func finalizeFallbackTimeoutCompletion(
 	completedCopy := vpc.copyCompletedObjectIDs()
 	failedCopy := vpc.copyFailedObjectIDs()
 	results := collectResultsForFallbackTimeout(vpc, completedCopy, failedCopy)
+	rawResults := results
 	results = filterResultsByTierIfNeeded(vpc.Cmd, results)
-	return outputResults(vpc.Cmd, vpc.Ctx, results, nil, nil, nil)
+	return outputResultsWithUnfiltered(vpc.Cmd, vpc.Ctx, results, rawResults, nil, nil, nil)
 }
 
 // calculateFallbackTimeout calculates fallback timeout based on cached count
