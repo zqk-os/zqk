@@ -187,14 +187,16 @@ Use `--explain` (batch) or REPL `.explain` (interactive) when agents need to ver
 #### `zqk mutate`
 ```bash
 # Validate mutations in preflight dry-run (no storage writes)
-zqk mutate -f scripts/init_stream.zql --dry-run
+zqk mutate --file scripts/init_stream.zql --dry-run
 
 # Commit atomic transaction
-zqk mutate -f scripts/init_stream.zql
+zqk mutate --file scripts/init_stream.zql
 
 # Inline mutation
-zqk mutate "BEGIN; UPSERT priority_plan { title: 'P1 Plan', priority_tier: 'P1', status: 'in_progress' }; COMMIT;"
+zqk mutate "BEGIN; UPSERT priority_plan { title: 'P1 Plan', description: 'Deliver the P1 increment.', priority_tier: 'P1', status: 'in_progress' }; COMMIT;"
 ```
+
+Every `create_node` runs the same mint validation as `zqk new` during preflight (also under `--dry-run`): titles need at least 5 characters, descriptions at least 10, and a backlog item crossing CAS needs `requirement_refs` or `goal_refs`. Backlog items and workflows also refuse fields their resolved spec does not define (for example `technical_debt_refs` on a backlog item), with the same `unknown_field` error `zqk object promote` reports. A create without `status` crosses the CAS membrane like `zqk new --cas` (for example a goal lands at `originated`), so `zqk object list`, `zqk object count` and `zqk query` see it. A create with a preliminary status such as `status: 'conceptual'` stays on the draft plane. The receipt header then reads `[STAGED AS DRAFTS]` (or `[PARTIALLY STAGED AS DRAFTS]`), each such row reads `staged_draft`, and the output lists the `zqk object promote <id>` command. JSON receipts carry the same list under `staged_drafts`. Writes are persisted one object at a time; if storage rejects a later write, the error names the objects already persisted (they are not rolled back).
 
 ### 4.2 MCP Server Tools (For AI Agents)
 
