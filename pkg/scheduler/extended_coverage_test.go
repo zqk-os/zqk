@@ -1680,17 +1680,14 @@ func TestExtended_NotificationsDisplay(t *testing.T) {
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	nd := NewNotificationDisplay(logger)
 
-	notif1 := CreateJobNotification("j1", "test", "cat", "completed", PriorityHigh, 10*time.Second, nil, map[string]any{
-		"is_test_failure": false,
-	})
+	notif1 := CreateJobNotification("j1", "test", "cat", "completed", PriorityHigh, 10*time.Second, nil, nil)
 	if notif1 == nil || notif1.Title == "" {
 		t.Fatal("expected valid notification")
 	}
 
 	notif2 := CreateJobNotification("j2", "test", "cat", "failed", PriorityHigh, 5*time.Second, errors.New("some error"), map[string]any{
-		"is_test_failure": true,
-		KeyTestFailures:   []string{"TestA", "TestB"},
-		KeyTestSummary:    map[string]any{"total_tests": 10, "passed_tests": 8, "failed_tests": 2, "skipped_tests": 0},
+		KeyTestFailures: []string{"TestA", "TestB"},
+		KeyTestSummary:  map[string]any{"total_tests": 10, "passed_tests": 8, "failed_tests": 2, "skipped_tests": 0},
 	})
 	if notif2 == nil {
 		t.Fatal("expected valid notification")

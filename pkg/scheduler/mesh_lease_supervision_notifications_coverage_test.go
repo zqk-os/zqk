@@ -148,9 +148,7 @@ func TestExtended_Notifications_DeepCoverage(t *testing.T) {
 		PriorityCritical,
 		5*time.Second,
 		errors.New("fatal command failure"),
-		map[string]any{
-			"is_test_failure": true,
-		},
+		nil,
 	)
 	nd.Display(critNotif)
 
