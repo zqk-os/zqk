@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -789,9 +790,12 @@ func refuseManualStatusUnlessOverride(cmd *cobra.Command, proc *cli.Processor, i
 	}
 	if !readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool) {
 		exe := brand.ExecutableName()
-		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park|activate|deactivate <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
+		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park|activate|deactivate <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells; there --override --reason-code records technical debt and the change is not applied", exe)).Return()
 	}
-	return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "")
+	return enforceGuardOverrideFromFlags(cmd, proc, clipkg.OverrideRequest{
+		TargetID: id, TargetKind: objKind, Guard: "manual status update guard",
+		Fields: []string{objects.FieldKeyStatus}, Lifecycle: true,
+	}, "")
 }
 
 // guardManualRefFieldUpdates refuses direct mutation of *_ref and *_refs fields via --field,
@@ -841,7 +845,9 @@ func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, obj
 		exe := brand.ExecutableName()
 		return cli.Guard(cmd).Require(false, fmt.Sprintf("⚡️ AGENT POISON PILL: Direct mutation of reference field(s) %v is prohibited to preserve graph integrity. --file accepts partial patches or unchanged fields, while mutating reference fields must use '%s object ref add <id> <target_id>' or '%s object ref remove <id> <target_id>' instead. Human override requires --override --reason-code=<reason>.", violatingFields, exe, exe)).Return()
 	}
-	return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "--reason-code is required when using --override on reference fields")
+	return enforceGuardOverrideFromFlags(cmd, proc, clipkg.OverrideRequest{
+		TargetID: id, TargetKind: objKind, Guard: "reference field guard", Fields: violatingFields,
+	}, "--reason-code is required when using --override on reference fields")
 }
 
 // guardManualSystemProvenanceFields refuses direct manual modification of system-managed provenance
@@ -863,7 +869,9 @@ func guardManualSystemProvenanceFields(cmd *cobra.Command, proc *cli.Processor, 
 		return nil
 	}
 	if readOptionalFlag(cmd, "override", (*pflag.FlagSet).GetBool) {
-		return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "--reason-code is required when using --override to mutate system provenance fields")
+		return enforceGuardOverrideFromFlags(cmd, proc, clipkg.OverrideRequest{
+			TargetID: id, TargetKind: objKind, Guard: "system provenance field guard", Fields: violating,
+		}, "--reason-code is required when using --override to mutate system provenance fields")
 	}
 	if proc != nil && pkgctx.IsLifecycleBreakGlass(proc.OperationContext()) {
 		return nil
