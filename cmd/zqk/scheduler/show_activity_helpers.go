@@ -1173,7 +1173,7 @@ func formatOutcomeWithEmoji(eventType, outcome string) string {
 		return strutil.GlyphFailureEmoji + " Failed"
 	}
 	if isSchedulerJobStartedEventType(eventType) {
-		return "▶️  Started"
+		return strutil.GlyphStarted + "  Started"
 	}
 	return outcome
 }

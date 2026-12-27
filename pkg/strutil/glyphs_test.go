@@ -24,6 +24,7 @@ func TestStatusGlyphs_ValuesArePinned(t *testing.T) {
 		{"GlyphFailureEmoji", strutil.GlyphFailureEmoji, "\u274c", []byte{0xe2, 0x9d, 0x8c}},
 		{"GlyphInfo", strutil.GlyphInfo, "\u2139\ufe0f", []byte{0xe2, 0x84, 0xb9, 0xef, 0xb8, 0x8f}},
 		{"GlyphPending", strutil.GlyphPending, "\u23f3", []byte{0xe2, 0x8f, 0xb3}},
+		{"GlyphStarted", strutil.GlyphStarted, "\u25b6\ufe0f", []byte{0xe2, 0x96, 0xb6, 0xef, 0xb8, 0x8f}},
 		{"GlyphArrow", strutil.GlyphArrow, "\u2192", []byte{0xe2, 0x86, 0x92}},
 		{"GlyphPassASCII", strutil.GlyphPassASCII, "[PASS]", []byte("[PASS]")},
 		{"GlyphFailASCII", strutil.GlyphFailASCII, "[FAIL]", []byte("[FAIL]")},
@@ -44,7 +45,7 @@ func TestStatusGlyphs_AreDistinct(t *testing.T) {
 	all := []string{
 		strutil.GlyphSuccess, strutil.GlyphFailure, strutil.GlyphWarning, strutil.GlyphWarningText,
 		strutil.GlyphSuccessEmoji, strutil.GlyphFailureEmoji, strutil.GlyphInfo, strutil.GlyphPending,
-		strutil.GlyphArrow, strutil.GlyphPassASCII, strutil.GlyphFailASCII, strutil.GlyphSkipASCII,
+		strutil.GlyphStarted, strutil.GlyphArrow, strutil.GlyphPassASCII, strutil.GlyphFailASCII, strutil.GlyphSkipASCII,
 	}
 	seen := make(map[string]struct{}, len(all))
 	for _, g := range all {

@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -35,7 +36,7 @@ func rerunTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 	}
 
 	if len(failuresByPackage) == 0 {
-		msg := "✅ No failing tests found to re-run.\n"
+		msg := strutil.GlyphSuccessEmoji + " No failing tests found to re-run.\n"
 		if err := cli.WriteOutput(cmd, []byte(msg)); err != nil {
 			return errfmt.Newf("failed to write output").Wrap(err)
 		}
@@ -190,7 +191,7 @@ func writeRerunSummary(cmd *cobra.Command, failuresByPackage map[string][]string
 
 	for i, pkg := range pkgList {
 		if failures, ok := failuresByPackage[pkg]; ok && i < len(jobIDs) {
-			fmt.Fprintf(&outputBuf, "✅ Scheduled re-run for %d test(s) in %s (job: %s)\n", len(failures), pkg, jobIDs[i])
+			fmt.Fprintf(&outputBuf, strutil.GlyphSuccessEmoji+" Scheduled re-run for %d test(s) in %s (job: %s)\n", len(failures), pkg, jobIDs[i])
 		}
 	}
 	fmt.Fprintf(&outputBuf, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n📋 Scheduled %d test job(s). Use 'zqk scheduler activity' to monitor progress.\n", len(jobIDs))))

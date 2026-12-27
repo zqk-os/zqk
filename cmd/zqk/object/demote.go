@@ -210,7 +210,7 @@ func demoteFromTerminalStatus(
 	if err := applyDemoteUpdate(tc, proc, target, target.currentStatus, resolvedTarget, auditReason); err != nil {
 		return err
 	}
-	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Demoted %s from terminal '%s' to '%s' (reason: %s)\n",
+	fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Demoted %s from terminal '%s' to '%s' (reason: %s)\n",
 		color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(resolvedTarget), reason)
 	tc.flushTracker.addWithBacklogCascade(target.kind)
 	return nil
@@ -223,7 +223,7 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 
 	if toStatus != "" {
 		if strings.EqualFold(target.currentStatus, toStatus) {
-			fmt.Fprintf(promoteProgressWriter(cmd), "✓ %s is already at '%s'\n", color.CyanString(target.id), color.GreenString(target.currentStatus))
+			fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" %s is already at '%s'\n", color.CyanString(target.id), color.GreenString(target.currentStatus))
 			return nil
 		}
 		path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
@@ -255,7 +255,7 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 			workingStatus = hopStatus
 		}
 
-		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Demoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(workingStatus))
+		fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Demoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(workingStatus))
 		tc.flushTracker.addWithBacklogCascade(target.kind)
 		return nil
 	}
@@ -283,7 +283,7 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 		return err
 	}
 
-	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Demoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(probe.bestStatus))
+	fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Demoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(probe.bestStatus))
 	tc.flushTracker.addWithBacklogCascade(target.kind)
 	return nil
 }

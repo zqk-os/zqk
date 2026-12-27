@@ -27,6 +27,10 @@ const (
 	// GlyphPending is the hourglass with flowing sand (U+23F3) for work that
 	// is waiting or still running.
 	GlyphPending = "⏳"
+	// GlyphStarted is the play button in emoji presentation (U+25B6 U+FE0F)
+	// for work that has just started. Output that follows it usually adds two
+	// spaces because terminals render it two columns wide.
+	GlyphStarted = "▶️"
 	// GlyphArrow is the rightwards arrow (U+2192) for transitions and
 	// "from → to" mappings.
 	GlyphArrow = "→"

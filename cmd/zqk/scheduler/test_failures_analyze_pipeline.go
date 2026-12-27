@@ -23,6 +23,7 @@ import (
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/id_generation"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -363,7 +364,7 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 	payload := p.(*testFailureAnalysisPayload)
 
 	if len(payload.persistentFailures) == 0 {
-		payload.outputBuf.WriteString("✅ No persistent test failures found that meet criteria.\n")
+		payload.outputBuf.WriteString(strutil.GlyphSuccessEmoji + " No persistent test failures found that meet criteria.\n")
 		fmt.Fprintf(&payload.outputBuf, "   Criteria: ≥%d failures, ≥%.0f%% failure rate\n", payload.minFailures, payload.failureRateThreshold*100)
 		return payload, nil
 	}
@@ -404,10 +405,10 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 		if payload.createItems {
 			if err := storageProvider.Create(ctx, secCtx, backlogItem); err != nil {
 				schedpkg.SLog(logger).Warn("Failed to create backlog item").TestName(stats.TestName).ObjectID(backlogID).WithError(err).Log()
-				fmt.Fprintf(&payload.outputBuf, "❌ Failed to create backlog item for %s.%s: %v\n", stats.PackagePath, stats.TestName, err)
+				fmt.Fprintf(&payload.outputBuf, strutil.GlyphFailureEmoji+" Failed to create backlog item for %s.%s: %v\n", stats.PackagePath, stats.TestName, err)
 				continue
 			}
-			fmt.Fprintf(&payload.outputBuf, "✅ Created backlog item %s for %s.%s (%d failures, %.1f%% rate)\n", backlogID, stats.PackagePath, stats.TestName, stats.FailureCount, stats.FailureRate*100)
+			fmt.Fprintf(&payload.outputBuf, strutil.GlyphSuccessEmoji+" Created backlog item %s for %s.%s (%d failures, %.1f%% rate)\n", backlogID, stats.PackagePath, stats.TestName, stats.FailureCount, stats.FailureRate*100)
 			createdCount++
 		} else {
 			fmt.Fprintf(&payload.outputBuf, "📝 Would create backlog item for %s.%s (%d failures, %.1f%% rate)\n", stats.PackagePath, stats.TestName, stats.FailureCount, stats.FailureRate*100)
@@ -417,7 +418,7 @@ func stageCreateBacklogItems(stageCtx *pipeline.Context, p any) (any, error) {
 	if !payload.createItems {
 		payload.outputBuf.WriteString("\n💡 This was a dry-run. Use --create-backlog-items to actually create backlog items.\n")
 	} else {
-		fmt.Fprintf(&payload.outputBuf, "\n✅ Created %d backlog item(s) for persistent test failures.\n", createdCount)
+		fmt.Fprintf(&payload.outputBuf, "\n"+strutil.GlyphSuccessEmoji+" Created %d backlog item(s) for persistent test failures.\n", createdCount)
 	}
 
 	return payload, nil
