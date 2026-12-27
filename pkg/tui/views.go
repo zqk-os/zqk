@@ -803,10 +803,6 @@ func generateSparkline(count int) string {
 	return strutil.GenerateSparkline(count)
 }
 
-func formatDurationMs(ms float64) string {
-	return strutil.FormatDurationMs(ms)
-}
-
 // computeVisibleWindow calculates [start, end) indices for scrolling lists.
 func computeVisibleWindow(selectedIndex, availRows, total int) (int, int) {
 	start := 0
