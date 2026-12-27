@@ -11,40 +11,64 @@ import (
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// setupPrepareContextFixture builds an in-process agent project and creates objs promoted.
+func setupPrepareContextFixture(t *testing.T, objs ...map[string]any) (string, storage.ObjectStorageProvider) {
+	t.Helper()
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	t.Cleanup(cleanup)
+	createCtx := pkgctx.WithPromoteOnCreate(context.Background())
+	for _, obj := range objs {
+		require.NoError(t, provider.Create(createCtx, pkgctx.NewSystemSecurityContext(), obj), "create %v", obj[objects.FieldKeyID])
+	}
+	return tempDir, provider
+}
+
+func inProgressAgentTask(id, title, description string, extra map[string]any) map[string]any {
+	task := map[string]any{
+		objects.FieldKeyID:            id,
+		objects.FieldKeyKind:          objects.KindAgentTask,
+		objects.FieldKeyTitle:         title,
+		objects.FieldKeyDescription:   description,
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	for k, v := range extra {
+		task[k] = v
+	}
+	return task
+}
+
+// prepareContextJSON runs prepare-context with args and returns the decoded payload and prompt.
+func prepareContextJSON(t *testing.T, tempDir string, provider storage.ObjectStorageProvider, args ...string) (map[string]any, string) {
+	t.Helper()
+	out, err := executeAgentCommand(t, tempDir, provider, args...)
+	require.NoError(t, err, "args=%v out=%s", args, out)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &payload), "args=%v", args)
+	prompt, ok := payload["prompt"].(string)
+	require.True(t, ok, "prompt missing: %s", out)
+	return payload, prompt
+}
 
 func TestNewPrepareContextCmd(t *testing.T) {
 	cmd := NewPrepareContextCmd()
 	if cmd == nil {
 		t.Fatalf("expected non-nil prepare context command")
 	}
-	if cmd.Flags().Lookup("persona-ref") == nil {
-		t.Errorf("expected --persona-ref flag")
-	}
-	if cmd.Flags().Lookup("description") == nil {
-		t.Errorf("expected --description flag")
-	}
-	if cmd.Flags().Lookup("task") == nil {
-		t.Errorf("expected --task flag")
-	}
-	if cmd.Flags().Lookup("task-id") == nil {
-		t.Errorf("expected --task-id flag")
-	}
-	if cmd.Flags().Lookup("host") == nil {
-		t.Errorf("expected --host flag")
-	}
-	if cmd.Flags().Lookup("tier") == nil {
-		t.Errorf("expected --tier flag")
-	}
-	if cmd.Flags().Lookup("model") == nil {
-		t.Errorf("expected --model flag")
+	for _, flagName := range []string{"persona-ref", "description", "task", "task-id", "host", "tier", "model"} {
+		if cmd.Flags().Lookup(flagName) == nil {
+			t.Errorf("expected --%s flag", flagName)
+		}
 	}
 }
 
 func TestPrepareContextCmd_Execution(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+	tempDir, provider := setupPrepareContextFixture(t)
+	seedAgentTestPersonas(t, provider, "PER-TESTER")
 
 	out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
 		"--persona-ref", "PER-TESTER",
@@ -60,156 +84,79 @@ func TestPrepareContextCmd_Execution(t *testing.T) {
 	}
 }
 
-func TestPrepareContextCmd_PositionalAndFlagAliases(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+const (
+	prepareTaskPrimary   = "ATK-TEST-PREPARE-100"
+	prepareTaskSecondary = "ATK-TEST-PREPARE-200"
+)
 
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	taskObj := map[string]any{
-		objects.FieldKeyID:                 "ATK-TEST-PREPARE-100",
-		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Test Prepare Context Task",
-		objects.FieldKeyDescription:        "TASK_ENVELOPE\nDetailed task description for testing context hydration",
-		objects.FieldKeyStatus:             objects.ObjectStatusInProgress,
-		objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
-		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+func prepareAliasTasks() []map[string]any {
+	assignee := map[string]any{objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator}
+	return []map[string]any{
+		inProgressAgentTask(prepareTaskPrimary, "Test Prepare Context Task",
+			"TASK_ENVELOPE\nDetailed task description for testing context hydration", assignee),
+		inProgressAgentTask(prepareTaskSecondary, "Second Task for Precedence Check",
+			"TASK_ENVELOPE\nSecond task description", assignee),
 	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, taskObj))
+}
+
+func TestPrepareContextCmd_PositionalAndFlagAliases(t *testing.T) {
+	tempDir, provider := setupPrepareContextFixture(t, prepareAliasTasks()...)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := executeAgentCommand(t, tempDir, provider, append([]string{"prepare-context"}, args...)...)
+		require.NoError(t, err, "args=%v", args)
+		return out
+	}
 
 	// 1. Positional invocation: zqk agent prepare-context <ATK>
-	outPos, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"ATK-TEST-PREPARE-100",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Contains(t, outPos, "ATK-TEST-PREPARE-100")
+	outPos := run(prepareTaskPrimary, "--format", "json")
+	assert.Contains(t, outPos, prepareTaskPrimary)
 	assert.Contains(t, outPos, "prompt")
 
-	// 2. Flag invocation with --task-id: zqk agent prepare-context --task-id <ATK>
-	outTaskID, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task-id", "ATK-TEST-PREPARE-100",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Contains(t, outTaskID, "ATK-TEST-PREPARE-100")
-	assert.Equal(t, outPos, outTaskID)
-
-	// 3. Flag invocation with --task: zqk agent prepare-context --task <ATK>
-	outTask, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task", "ATK-TEST-PREPARE-100",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Contains(t, outTask, "ATK-TEST-PREPARE-100")
-	assert.Equal(t, outPos, outTask)
-
-	// 4. Positional and matching flag: zqk agent prepare-context <ATK> --task <ATK>
-	outMatch, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"ATK-TEST-PREPARE-100",
-		"--task", "ATK-TEST-PREPARE-100",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, outPos, outMatch)
+	// 2-4, 6. --task-id, --task, positional with matching --task, and matching --task/--task-id are identical.
+	for _, args := range [][]string{
+		{"--task-id", prepareTaskPrimary},
+		{"--task", prepareTaskPrimary},
+		{prepareTaskPrimary, "--task", prepareTaskPrimary},
+		{"--task", prepareTaskPrimary, "--task-id", prepareTaskPrimary},
+	} {
+		assert.Equal(t, outPos, run(append(args, "--format", "json")...), "args=%v", args)
+	}
 
 	// 5. Positional takes precedence when flag differs
-	taskObj2 := map[string]any{
-		objects.FieldKeyID:                 "ATK-TEST-PREPARE-200",
-		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Second Task for Precedence Check",
-		objects.FieldKeyDescription:        "TASK_ENVELOPE\nSecond task description",
-		objects.FieldKeyStatus:             objects.ObjectStatusInProgress,
-		objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
-		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
-	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, taskObj2))
-
-	outPrecedence, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"ATK-TEST-PREPARE-100",
-		"--task", "ATK-TEST-PREPARE-200",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Contains(t, outPrecedence, "ATK-TEST-PREPARE-100")
-	assert.NotContains(t, outPrecedence, "ATK-TEST-PREPARE-200")
-
-	// 6. Matching --task and --task-id flags work identically
-	outBothMatching, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task", "ATK-TEST-PREPARE-100",
-		"--task-id", "ATK-TEST-PREPARE-100",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, outPos, outBothMatching)
+	outPrecedence := run(prepareTaskPrimary, "--task", prepareTaskSecondary, "--format", "json")
+	assert.Contains(t, outPrecedence, prepareTaskPrimary)
+	assert.NotContains(t, outPrecedence, prepareTaskSecondary)
 
 	// 7. Format agent-prompt works identically with flags
-	outPromptPos, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"ATK-TEST-PREPARE-100",
-		"--format", "agent-prompt",
-	)
-	require.NoError(t, err)
+	assert.Equal(t, run(prepareTaskPrimary, "--format", "agent-prompt"), run("--task-id", prepareTaskPrimary, "--format", "agent-prompt"))
+}
 
-	outPromptFlag, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task-id", "ATK-TEST-PREPARE-100",
-		"--format", "agent-prompt",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, outPromptPos, outPromptFlag)
+func TestPrepareContextCmd_RejectsConflictingAndMalformedTaskIDs(t *testing.T) {
+	tempDir, provider := setupPrepareContextFixture(t, prepareAliasTasks()...)
 
-	// 8. Negative Adversarial Boundary: Conflicting flags --task and --task-id
-	_, errConflict := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task", "ATK-TEST-PREPARE-100",
-		"--task-id", "ATK-TEST-PREPARE-200",
-		"--format", "json",
-	)
-	require.Error(t, errConflict)
-	assert.Contains(t, errConflict.Error(), "conflicting flags")
-	assert.Contains(t, errConflict.Error(), "--task")
-	assert.Contains(t, errConflict.Error(), "--task-id")
-
-	// 9. Negative Adversarial Boundary: Malformed task identifiers with whitespace
-	_, errWhitespacePos := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"ATK TEST BAD",
-		"--format", "json",
-	)
-	require.Error(t, errWhitespacePos)
-	assert.Contains(t, errWhitespacePos.Error(), "malformed task identifier")
-	assert.Contains(t, errWhitespacePos.Error(), "whitespace")
-
-	_, errWhitespaceTask := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task", "ATK BAD TASK",
-		"--format", "json",
-	)
-	require.Error(t, errWhitespaceTask)
-	assert.Contains(t, errWhitespaceTask.Error(), "malformed task identifier")
-	assert.Contains(t, errWhitespaceTask.Error(), "whitespace")
-
-	_, errWhitespaceTaskID := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task-id", "ATK BAD TASKID",
-		"--format", "json",
-	)
-	require.Error(t, errWhitespaceTaskID)
-	assert.Contains(t, errWhitespaceTaskID.Error(), "malformed task identifier")
-	assert.Contains(t, errWhitespaceTaskID.Error(), "whitespace")
-
-	// 10. Negative Adversarial Boundary: Malformed task identifiers with invalid characters
-	_, errInvalidCharPos := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"../ATK-TRAVERSAL",
-		"--format", "json",
-	)
-	require.Error(t, errInvalidCharPos)
-	assert.Contains(t, errInvalidCharPos.Error(), "malformed task identifier")
-	assert.Contains(t, errInvalidCharPos.Error(), "invalid characters")
-
-	_, errInvalidCharFlag := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--task", "ATK/INVALID",
-		"--format", "json",
-	)
-	require.Error(t, errInvalidCharFlag)
-	assert.Contains(t, errInvalidCharFlag.Error(), "malformed task identifier")
-	assert.Contains(t, errInvalidCharFlag.Error(), "invalid characters")
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"conflicting_task_flags", []string{"--task", prepareTaskPrimary, "--task-id", prepareTaskSecondary}, []string{"conflicting flags", "--task", "--task-id"}},
+		{"whitespace_positional", []string{"ATK TEST BAD"}, []string{"malformed task identifier", "whitespace"}},
+		{"whitespace_task", []string{"--task", "ATK BAD TASK"}, []string{"malformed task identifier", "whitespace"}},
+		{"whitespace_task_id", []string{"--task-id", "ATK BAD TASKID"}, []string{"malformed task identifier", "whitespace"}},
+		{"invalid_char_positional", []string{"../ATK-TRAVERSAL"}, []string{"malformed task identifier", "invalid characters"}},
+		{"invalid_char_task", []string{"--task", "ATK/INVALID"}, []string{"malformed task identifier", "invalid characters"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append(append([]string{"prepare-context"}, tc.args...), "--format", "json")
+			_, err := executeAgentCommand(t, tempDir, provider, args...)
+			require.Error(t, err)
+			for _, want := range tc.want {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
 }
 
 func TestPreparedContext_HasSemanticPayload(t *testing.T) {
@@ -239,50 +186,22 @@ func TestPreparedContext_HasSemanticPayload(t *testing.T) {
 }
 
 func TestAssemblePreparedContext_WithUpstreamArtifacts(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+	tempDir, provider := setupPrepareContextFixture(t,
+		// Upstream task 1: string slice of artifacts
+		inProgressAgentTask("ATK-UP-001", "Upstream Task 1", "Description for up 1",
+			map[string]any{objects.FieldKeyArtifacts: []any{"path/to/art1.go", "path/to/art2.go"}}),
+		// Upstream task 2: artifact slice
+		inProgressAgentTask("ATK-UP-002", "Upstream Task 2", "Description for up 2",
+			map[string]any{objects.FieldKeyArtifacts: []any{"path/to/single_art.go"}}),
+		// Downstream task referencing both
+		inProgressAgentTask("ATK-DOWN-001", "Downstream Integration Task",
+			"TASK_ENVELOPE\nDownstream description that is longer to pass check", map[string]any{
+				objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
+				"context_refs":                     []any{"ATK-UP-001", "ATK-UP-002"},
+			}),
+	)
 
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Upstream task 1: string slice of artifacts
-	up1 := map[string]any{
-		objects.FieldKeyID:            "ATK-UP-001",
-		objects.FieldKeyKind:          objects.KindAgentTask,
-		objects.FieldKeyTitle:         "Upstream Task 1",
-		objects.FieldKeyDescription:   "Description for up 1",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeyArtifacts:     []any{"path/to/art1.go", "path/to/art2.go"},
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, up1))
-
-	// Upstream task 2: artifact slice
-	up2 := map[string]any{
-		objects.FieldKeyID:            "ATK-UP-002",
-		objects.FieldKeyKind:          objects.KindAgentTask,
-		objects.FieldKeyTitle:         "Upstream Task 2",
-		objects.FieldKeyDescription:   "Description for up 2",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeyArtifacts:     []any{"path/to/single_art.go"},
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, up2))
-
-	// Downstream task referencing both
-	down := map[string]any{
-		objects.FieldKeyID:                 "ATK-DOWN-001",
-		objects.FieldKeyKind:               objects.KindAgentTask,
-		objects.FieldKeyTitle:              "Downstream Integration Task",
-		objects.FieldKeyDescription:        "TASK_ENVELOPE\nDownstream description that is longer to pass check",
-		objects.FieldKeyStatus:             objects.ObjectStatusInProgress,
-		objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
-		"context_refs":                     []any{"ATK-UP-001", "ATK-UP-002"},
-		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
-	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, down))
-
-	prep, err := AssemblePreparedContext(ctx, secCtx, provider, PreparedContextInput{
+	prep, err := AssemblePreparedContext(context.Background(), pkgctx.NewSystemSecurityContext(), provider, PreparedContextInput{
 		ProjectRoot: tempDir,
 		TaskID:      "ATK-DOWN-001",
 		IncludeTDD:  true,
@@ -295,59 +214,33 @@ func TestAssemblePreparedContext_WithUpstreamArtifacts(t *testing.T) {
 }
 
 func TestPrepareContextCmd_ClaudeCodeHostBriefing(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+	tempDir, provider := setupPrepareContextFixture(t)
+	seedAgentTestPersonas(t, provider, "PER-COMMUNITY-SOFTWARE-ENGINEER")
+	engineer := []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--format", "json"}
 
 	// 1. Explicit --host claude_code on a non-Go project
-	out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
-		"--description", "Implement TypeScript parser with unit tests",
-		"--host", "claude_code",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload, prompt := prepareContextJSON(t, tempDir, provider,
+		append(engineer, "--description", "Implement TypeScript parser with unit tests", "--host", "claude_code")...)
 	assert.Equal(t, "claude_code", payload["host"])
-	prompt, _ := payload["prompt"].(string)
 	assert.NotEmpty(t, prompt)
-	assert.NotContains(t, prompt, "Flywheel (Anti-Idleness Protocol)")
-	assert.NotContains(t, prompt, "never a stopping condition")
-	assert.NotContains(t, prompt, "write_code")
-	assert.NotContains(t, prompt, "write_file")
-	assert.NotContains(t, prompt, "go test")
-	assert.NotContains(t, prompt, "golangci-lint")
+	for _, absent := range []string{"Flywheel (Anti-Idleness Protocol)", "never a stopping condition", "write_code", "write_file", "go test", "golangci-lint"} {
+		assert.NotContains(t, prompt, absent)
+	}
 	assert.Contains(t, prompt, "native file-edit tools")
 	assert.Contains(t, prompt, "project's test and lint suite")
 
 	// 2. Explicit --host antigravity preserves default behavior
-	outAG, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
-		"--description", "Implement Go handler with unit tests",
-		"--host", "antigravity",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	var payloadAG map[string]any
-	require.NoError(t, json.Unmarshal([]byte(outAG), &payloadAG))
+	payloadAG, promptAG := prepareContextJSON(t, tempDir, provider,
+		append(engineer, "--description", "Implement Go handler with unit tests", "--host", "antigravity")...)
 	assert.Equal(t, "antigravity", payloadAG["host"])
-	promptAG, _ := payloadAG["prompt"].(string)
 	assert.Contains(t, promptAG, "Flywheel (Anti-Idleness Protocol)")
 	assert.Contains(t, promptAG, "write_code or write_file")
 
 	// 3. Auto-detection via .mcp.json without Antigravity/Cursor markers
 	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(tempDir, ".mcp.json"), []byte(`{"mcpServers":{}}`)))
-	outAuto, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
-		"--description", "Implement feature with tests",
-		"--format", "json",
-	)
-	require.NoError(t, err)
-	var payloadAuto map[string]any
-	require.NoError(t, json.Unmarshal([]byte(outAuto), &payloadAuto))
+	payloadAuto, promptAuto := prepareContextJSON(t, tempDir, provider,
+		append(engineer, "--description", "Implement feature with tests")...)
 	assert.Equal(t, "claude_code", payloadAuto["host"])
-	promptAuto, _ := payloadAuto["prompt"].(string)
 	assert.NotContains(t, promptAuto, "Flywheel (Anti-Idleness Protocol)")
 
 	// 4. Invalid --host returns an error
@@ -360,237 +253,134 @@ func TestPrepareContextCmd_ClaudeCodeHostBriefing(t *testing.T) {
 	assert.Contains(t, errInvalid.Error(), "unsupported --host")
 }
 
+const readOnlyCodingBLI = "BLI-TEST-RO-1407"
+
+func readOnlyWorkClassFixtures() []map[string]any {
+	return []map[string]any{
+		// A coding BLI that a QA auditor or reviewer might inspect.
+		{
+			objects.FieldKeyID:            readOnlyCodingBLI,
+			objects.FieldKeyKind:          objects.KindBacklogItem,
+			objects.FieldKeyTitle:         "Implement authentication middleware",
+			objects.FieldKeyDescription:   "Implement JWT verification in pkg/auth and add unit tests.",
+			objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		},
+		// A custom persona with opaque ID but read-only role/tools in storage.
+		{
+			objects.FieldKeyID:            "PER-CUSTOM-VERIFY-1407",
+			objects.FieldKeyKind:          objects.KindPersona,
+			objects.FieldKeyTitle:         "Release Gate Verifier",
+			objects.FieldKeyDescription:   "Read-only release gate verifier persona for audit checks.",
+			objects.FieldKeyRole:          "qa_auditor",
+			objects.FieldKeyStatus:        objects.ObjectStatusApproved,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			"tools":                       []string{"Read", "Grep", "Glob", "Bash"},
+		},
+	}
+}
+
 func TestPrepareContextCmd_ReadOnlyPersonaDerivesReadOnlyWorkClass(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	secCtx := pkgctx.NewSystemSecurityContext()
-
-	// Create a coding BLI that a QA auditor or reviewer might inspect.
-	codingBLI := map[string]any{
-		objects.FieldKeyID:            "BLI-TEST-RO-1407",
-		objects.FieldKeyKind:          objects.KindBacklogItem,
-		objects.FieldKeyTitle:         "Implement authentication middleware",
-		objects.FieldKeyDescription:   "Implement JWT verification in pkg/auth and add unit tests.",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	tempDir, provider := setupPrepareContextFixture(t, readOnlyWorkClassFixtures()...)
+	seedAgentTestPersonas(t, provider, "PER-COMMUNITY-QA-AUDITOR", "PER-SYSTEM-CODE-REVIEWER", "PER-SYSTEM-SECURITY-LINTER",
+		"PER-COMMUNITY-TPM", "PER-COMMUNITY-CODE-CRAFTSMAN", "PER-COMMUNITY-SOFTWARE-ENGINEER")
+	runForPersona := func(personaRef string, extra ...string) (map[string]any, string) {
+		t.Helper()
+		args := append([]string{"prepare-context", readOnlyCodingBLI, "--host", "claude_code", "--format", "json"}, extra...)
+		if personaRef != "" {
+			args = append(args, "--persona-ref", personaRef)
+		}
+		return prepareContextJSON(t, tempDir, provider, args...)
 	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, codingBLI))
-
-	// Create a custom persona with opaque ID but read-only role/tools in storage.
-	customROPersona := map[string]any{
-		objects.FieldKeyID:            "PER-CUSTOM-VERIFY-1407",
-		objects.FieldKeyKind:          objects.KindPersona,
-		objects.FieldKeyTitle:         "Release Gate Verifier",
-		objects.FieldKeyDescription:   "Read-only release gate verifier persona for audit checks.",
-		objects.FieldKeyRole:          "qa_auditor",
-		objects.FieldKeyStatus:        objects.ObjectStatusApproved,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		"tools":                       []string{"Read", "Grep", "Glob", "Bash"},
-	}
-	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, customROPersona))
 
 	// 1. Read-only personas must resolve to WorkClassReadOnly even on a coding BLI.
-	readOnlyPersonas := []string{
-		"PER-COMMUNITY-QA-AUDITOR",
-		"PER-SYSTEM-CODE-REVIEWER",
-		"PER-SYSTEM-SECURITY-LINTER",
-		"PER-CUSTOM-VERIFY-1407",
-	}
-	for _, personaRef := range readOnlyPersonas {
-		out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-			"BLI-TEST-RO-1407",
-			"--host", "claude_code",
-			"--persona-ref", personaRef,
-			"--tdd",
-			"--format", "json",
-		)
-		require.NoError(t, err, "persona=%s", personaRef)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%s", personaRef)
+	for _, personaRef := range []string{"PER-COMMUNITY-QA-AUDITOR", "PER-SYSTEM-CODE-REVIEWER", "PER-SYSTEM-SECURITY-LINTER", "PER-CUSTOM-VERIFY-1407"} {
+		payload, prompt := runForPersona(personaRef, "--tdd")
 		assert.Equal(t, "read_only", payload["work_class"], "persona=%s", personaRef)
-
-		prompt, _ := payload["prompt"].(string)
 		assert.Contains(t, prompt, "## Read-Only Verification Mode", "persona=%s", personaRef)
 		assert.Contains(t, prompt, "Do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "Mutation Evidence Required", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "Code Implementation & Mutation", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "Apply necessary edits", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "- TDD:", "persona=%s", personaRef)
+		for _, absent := range []string{"Mutation Evidence Required", "Code Implementation & Mutation", "Apply necessary edits", "- TDD:"} {
+			assert.NotContains(t, prompt, absent, "persona=%s", personaRef)
+		}
 	}
 
 	// 1b. TPM persona must resolve to WorkClassProcessAdmin with Process-Admin Mandate
 	// rather than contradictory Read-Only Verification Mode (#1445).
 	for _, personaRef := range []string{"PER-COMMUNITY-TPM", "zqk-tpm"} {
-		out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
-			"BLI-TEST-RO-1407",
-			"--host", "claude_code",
-			"--persona-ref", personaRef,
-			"--tdd",
-			"--format", "json",
-		)
-		require.NoError(t, err, "persona=%s", personaRef)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%s", personaRef)
+		payload, prompt := runForPersona(personaRef, "--tdd")
 		assert.Equal(t, "process_admin", payload["work_class"], "persona=%s", personaRef)
-
-		prompt, _ := payload["prompt"].(string)
 		assert.Contains(t, prompt, "## Process-Admin Mandate (TPM Altitude)", "persona=%s", personaRef)
 		assert.Contains(t, prompt, "POL-AGENT-TPM-PROCESS-ADMIN-001", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "## Read-Only Verification Mode", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "Do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "Mutation Evidence Required", "persona=%s", personaRef)
-		assert.NotContains(t, prompt, "- TDD:", "persona=%s", personaRef)
+		for _, absent := range []string{"## Read-Only Verification Mode", "do not modify files, kernel objects, or repository state",
+			"Do not modify files, kernel objects, or repository state", "Mutation Evidence Required", "- TDD:"} {
+			assert.NotContains(t, prompt, absent, "persona=%s", personaRef)
+		}
 	}
 
 	// 2. Coding persona and default worker on the same coding BLI preserve coding steps.
 	for _, personaRef := range []string{"PER-COMMUNITY-CODE-CRAFTSMAN", "PER-COMMUNITY-SOFTWARE-ENGINEER", ""} {
-		cmdArgs := []string{"prepare-context", "BLI-TEST-RO-1407", "--host", "claude_code", "--format", "json"}
-		if personaRef != "" {
-			cmdArgs = append(cmdArgs, "--persona-ref", personaRef)
-		}
-		out, err := executeAgentCommand(t, tempDir, provider, cmdArgs...)
-		require.NoError(t, err, "persona=%q", personaRef)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%q", personaRef)
+		payload, prompt := runForPersona(personaRef)
 		assert.Equal(t, "coding", payload["work_class"], "persona=%q", personaRef)
-
-		prompt, _ := payload["prompt"].(string)
 		assert.Contains(t, prompt, "## Mandatory Execution Steps (Mutation Evidence Required)", "persona=%q", personaRef)
 		assert.Contains(t, prompt, "Code Implementation & Mutation", "persona=%q", personaRef)
 		assert.NotContains(t, prompt, "## Read-Only Verification Mode", "persona=%q", personaRef)
 	}
 }
 
-func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+const highComplexityDescription = "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection"
 
-	cases := []struct {
-		name           string
-		args           []string
-		expectedTier   string
-		expectedModel  string
-		expectedSource string
-		expectedHost   string
-	}{
-		{
-			name:           "claude_code_engineer_standard_sonnet",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Implement API", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "standard",
-			expectedModel:  "sonnet",
-			expectedSource: "persona_default",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "claude_code_qa_fast_haiku",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "Verify criteria", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "fast",
-			expectedModel:  "haiku",
-			expectedSource: "persona_default",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "antigravity_architect_heavy_pro",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "antigravity", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "pro",
-			expectedSource: "persona_default",
-			expectedHost:   "antigravity",
-		},
-		{
-			name:           "generic_architect_heavy_inherit",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "generic", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "inherit",
-			expectedSource: "persona_default",
-			expectedHost:   "generic",
-		},
-		{
-			name:           "explicit_tier_override",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Complex migration", "--host", "claude_code", "--tier", "heavy", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "opus",
-			expectedSource: "cli_tier",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "explicit_model_override",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Quick check", "--host", "claude_code", "--model", "haiku", "--format", "json"},
-			expectedTier:   "fast",
-			expectedModel:  "haiku",
-			expectedSource: "cli_model",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "complexity_trivial_downgrades_tpm_to_fast_haiku",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "fast",
-			expectedModel:  "haiku",
-			expectedSource: "heuristic",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "complexity_trivial_downgrades_engineer_to_fast_haiku",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "fast",
-			expectedModel:  "haiku",
-			expectedSource: "heuristic",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "complexity_high_escalates_engineer_to_heavy_opus",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "opus",
-			expectedSource: "heuristic",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "complexity_high_escalates_qa_to_heavy_opus",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "opus",
-			expectedSource: "heuristic",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "explicit_tier_override_wins_over_high_complexity",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--tier", "fast", "--format", "json"},
-			expectedTier:   "fast",
-			expectedModel:  "haiku",
-			expectedSource: "cli_tier",
-			expectedHost:   "claude_code",
-		},
-		{
-			name:           "explicit_model_override_wins_over_trivial_complexity",
-			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--model", "opus", "--format", "json"},
-			expectedTier:   "heavy",
-			expectedModel:  "opus",
-			expectedSource: "cli_model",
-			expectedHost:   "claude_code",
-		},
+type prepareRoutingCase struct {
+	name   string
+	args   []string
+	tier   string
+	model  string
+	source string
+	host   string
+}
+
+// routingCase builds a prepare-context routing expectation for persona and description on host.
+func routingCase(name, persona, description, host, tier, model, source string, extra ...string) prepareRoutingCase {
+	args := append([]string{"prepare-context", "--persona-ref", persona, "--description", description, "--host", host}, extra...)
+	return prepareRoutingCase{name: name, args: append(args, "--format", "json"), tier: tier, model: model, source: source, host: host}
+}
+
+func prepareRoutingCases() []prepareRoutingCase {
+	const (
+		engineer  = "PER-COMMUNITY-SOFTWARE-ENGINEER"
+		qa        = "PER-COMMUNITY-QA-AUDITOR"
+		architect = "PER-COMMUNITY-SYSTEM-ARCHITECT"
+		tpm       = "PER-COMMUNITY-TPM"
+		trivial   = "fix a typo in a README comment"
+	)
+	return []prepareRoutingCase{
+		routingCase("claude_code_engineer_standard_sonnet", engineer, "Implement API", "claude_code", "standard", "sonnet", "persona_default"),
+		routingCase("claude_code_qa_fast_haiku", qa, "Verify criteria", "claude_code", "fast", "haiku", "persona_default"),
+		routingCase("antigravity_architect_heavy_pro", architect, "Design ADR", "antigravity", "heavy", "pro", "persona_default"),
+		routingCase("generic_architect_heavy_inherit", architect, "Design ADR", "generic", "heavy", "inherit", "persona_default"),
+		routingCase("explicit_tier_override", engineer, "Complex migration", "claude_code", "heavy", "opus", "cli_tier", "--tier", "heavy"),
+		routingCase("explicit_model_override", engineer, "Quick check", "claude_code", "fast", "haiku", "cli_model", "--model", "haiku"),
+		routingCase("complexity_trivial_downgrades_tpm_to_fast_haiku", tpm, trivial, "claude_code", "fast", "haiku", "heuristic"),
+		routingCase("complexity_trivial_downgrades_engineer_to_fast_haiku", engineer, trivial, "claude_code", "fast", "haiku", "heuristic"),
+		routingCase("complexity_high_escalates_engineer_to_heavy_opus", engineer, highComplexityDescription, "claude_code", "heavy", "opus", "heuristic"),
+		routingCase("complexity_high_escalates_qa_to_heavy_opus", qa, highComplexityDescription, "claude_code", "heavy", "opus", "heuristic"),
+		routingCase("explicit_tier_override_wins_over_high_complexity", tpm, highComplexityDescription, "claude_code", "fast", "haiku", "cli_tier", "--tier", "fast"),
+		routingCase("explicit_model_override_wins_over_trivial_complexity", engineer, trivial, "claude_code", "heavy", "opus", "cli_model", "--model", "opus"),
 	}
+}
 
-	for _, tc := range cases {
+func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
+	tempDir, provider := setupPrepareContextFixture(t)
+	seedAgentTestPersonas(t, provider, "PER-COMMUNITY-SOFTWARE-ENGINEER", "PER-COMMUNITY-QA-AUDITOR",
+		"PER-COMMUNITY-SYSTEM-ARCHITECT", "PER-COMMUNITY-TPM")
+
+	for _, tc := range prepareRoutingCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := executeAgentCommand(t, tempDir, provider, tc.args...)
-			require.NoError(t, err, "out: %s", out)
-
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal([]byte(out), &payload))
-			assert.Equal(t, tc.expectedTier, payload["recommended_tier"])
-			assert.Equal(t, tc.expectedModel, payload["recommended_model"])
-			assert.Equal(t, tc.expectedSource, payload["routing_source"])
-			assert.Equal(t, tc.expectedHost, payload["host"])
-
-			prompt, _ := payload["prompt"].(string)
-			assert.Contains(t, prompt, "Model Routing: tier="+tc.expectedTier+", model="+tc.expectedModel+", source="+tc.expectedSource+" (host: "+tc.expectedHost+")")
+			payload, prompt := prepareContextJSON(t, tempDir, provider, tc.args...)
+			assert.Equal(t, tc.tier, payload["recommended_tier"])
+			assert.Equal(t, tc.model, payload["recommended_model"])
+			assert.Equal(t, tc.source, payload["routing_source"])
+			assert.Equal(t, tc.host, payload["host"])
+			assert.Contains(t, prompt, "Model Routing: tier="+tc.tier+", model="+tc.model+", source="+tc.source+" (host: "+tc.host+")")
 		})
 	}
 
@@ -607,18 +397,14 @@ func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
 }
 
 func TestPrepareContextCmd_ScopeBreadthBaseLayerAndContextHash1449(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+	tempDir, provider := setupPrepareContextFixture(t)
 
 	archDir := filepath.Join(tempDir, "docs", "architecture")
 	require.NoError(t, fileutil.MkdirAll(archDir, 0o755))
 	require.NoError(t, fileutil.WriteFile(filepath.Join(archDir, "ADR_0049_CONTEXT.md"), []byte("# ADR 49\n"), 0o600))
 
 	runJSON := func(args ...string) map[string]any {
-		out, err := executeAgentCommand(t, tempDir, provider, args...)
-		require.NoError(t, err, "args=%v out=%s", args, out)
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(out), &payload))
+		payload, _ := prepareContextJSON(t, tempDir, provider, args...)
 		return payload
 	}
 

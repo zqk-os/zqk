@@ -101,42 +101,36 @@ func TestBootCmd_ZeroFlagFallbackAndFormats(t *testing.T) {
 	})
 }
 
-func TestBootCmd_SeededTemplatesAndLivePlanFanOut(t *testing.T) {
-	tempDir, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
+// bootSeededFixtures returns CAS prompt templates, an active plan, and its backlog items for boot tests.
+func bootSeededFixtures() []map[string]any {
+	return append([]map[string]any{
+		{
+			objects.FieldKeyID:         agentprompt.BootTPMOrchestratorTemplateID,
+			objects.FieldKeyKind:       objects.KindPromptTemplate,
+			objects.FieldKeyTitle:      "Seeded One-Signal TPM Boot",
+			objects.FieldKeyStatus:     "active",
+			objects.FieldKeyPromptBody: "SEEDED_TPM_ORCHESTRATOR_BODY",
+		},
+		{
+			objects.FieldKeyID:         agentprompt.FanoutSubagentWorkerTemplateID,
+			objects.FieldKeyKind:       objects.KindPromptTemplate,
+			objects.FieldKeyTitle:      "Seeded Subagent Worker",
+			objects.FieldKeyStatus:     "active",
+			objects.FieldKeyPromptBody: "SEEDED_WORKER_BODY",
+		},
+		{
+			objects.FieldKeyID:          "PRI-BOOT-TEST-001",
+			objects.FieldKeyKind:        objects.KindPriorityPlan,
+			objects.FieldKeyTitle:       "One-Signal Boot Plan",
+			objects.FieldKeyDescription: "Priority plan for one-signal boot test",
+			objects.FieldKeyStatus:      objects.ObjectStatusInProgress,
+			objects.FieldKeyActiveOrder: 1,
+		},
+	}, bootSeededBLIs()...)
+}
 
-	ctx := pkgctx.WithPromoteOnCreate(context.Background())
-	sec := pkgctx.NewSystemSecurityContext()
-
-	err := provider.Create(ctx, sec, map[string]any{
-		objects.FieldKeyID:         agentprompt.BootTPMOrchestratorTemplateID,
-		objects.FieldKeyKind:       objects.KindPromptTemplate,
-		objects.FieldKeyTitle:      "Seeded One-Signal TPM Boot",
-		objects.FieldKeyStatus:     "active",
-		objects.FieldKeyPromptBody: "SEEDED_TPM_ORCHESTRATOR_BODY",
-	})
-	require.NoError(t, err)
-
-	err = provider.Create(ctx, sec, map[string]any{
-		objects.FieldKeyID:         agentprompt.FanoutSubagentWorkerTemplateID,
-		objects.FieldKeyKind:       objects.KindPromptTemplate,
-		objects.FieldKeyTitle:      "Seeded Subagent Worker",
-		objects.FieldKeyStatus:     "active",
-		objects.FieldKeyPromptBody: "SEEDED_WORKER_BODY",
-	})
-	require.NoError(t, err)
-
-	err = provider.Create(ctx, sec, map[string]any{
-		objects.FieldKeyID:          "PRI-BOOT-TEST-001",
-		objects.FieldKeyKind:        objects.KindPriorityPlan,
-		objects.FieldKeyTitle:       "One-Signal Boot Plan",
-		objects.FieldKeyDescription: "Priority plan for one-signal boot test",
-		objects.FieldKeyStatus:      objects.ObjectStatusInProgress,
-		objects.FieldKeyActiveOrder: 1,
-	})
-	require.NoError(t, err)
-
-	blis := []map[string]any{
+func bootSeededBLIs() []map[string]any {
+	return []map[string]any{
 		{
 			objects.FieldKeyID:              "BLI-BOOT-ARCH-001",
 			objects.FieldKeyKind:            objects.KindBacklogItem,
@@ -170,9 +164,16 @@ func TestBootCmd_SeededTemplatesAndLivePlanFanOut(t *testing.T) {
 			objects.FieldKeyPriorityPlanRef: "PRI-BOOT-TEST-001",
 		},
 	}
-	for _, b := range blis {
-		err = provider.Create(ctx, sec, b)
-		require.NoError(t, err)
+}
+
+func TestBootCmd_SeededTemplatesAndLivePlanFanOut(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	ctx := pkgctx.WithPromoteOnCreate(context.Background())
+	sec := pkgctx.NewSystemSecurityContext()
+	for _, obj := range bootSeededFixtures() {
+		require.NoError(t, provider.Create(ctx, sec, obj), "create %v", obj[objects.FieldKeyID])
 	}
 
 	out, err := executeAgentCommand(t, tempDir, provider, "boot",
@@ -264,20 +265,21 @@ func TestBootHelpers_Coverage(t *testing.T) {
 	assert.Equal(t, "PER-D", firstStringRef("PER-D"))
 	assert.Equal(t, "", firstStringRef(123))
 
+	roster := bootPersonaRoster{loaded: true, lanes: map[string]string{bootLaneCraftsman: "PER-COMMUNITY-SOFTWARE-ENGINEER"}}
 	role, persona, tier := classifyWorkerForBLI(BootOpenBLI{
 		ID:        "BLI-EXPLICIT-TIER",
 		Title:     "Routine item",
 		ModelTier: "fast",
-	})
+	}, roster, nil)
 	assert.Equal(t, "scout", role)
-	assert.Equal(t, defaultCraftsmanPersonaRef, persona)
+	assert.Equal(t, "PER-COMMUNITY-SOFTWARE-ENGINEER", persona)
 	assert.Equal(t, router.TierFast, tier)
 
 	role, _, tier = classifyWorkerForBLI(BootOpenBLI{
 		ID:         "BLI-EXPLICIT-COMPLEXITY",
 		Title:      "Item with complexity",
 		Complexity: "high",
-	})
+	}, roster, nil)
 	assert.Equal(t, "architect", role)
 	assert.Equal(t, router.TierHeavy, tier)
 }

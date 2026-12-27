@@ -23,7 +23,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		group string
 		subs  []string
 	}{
-		{"agent", []string{"execute", "cap", "orchestrate", "sync-loop", "seat-worker", "validate", "next"}},
+		{"agent", []string{"execute", "cap", "orchestrate", "sync-loop", "seat-worker", "validate", "next", "boot", "prepare-context"}},
 		{"ops", []string{"level-up"}},
 		{"observer", []string{"populate"}},
 		{"eval", []string{"llm-scrutiny"}},
