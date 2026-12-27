@@ -22,8 +22,9 @@ func TestBuildOperationDescription(t *testing.T) {
 }
 
 func TestDetermineSeverity(t *testing.T) {
-	// 1. Failure -> High
+	// 1. Failure -> High; advisory exit 3 -> Low
 	assert.Equal(t, auditSeverityHigh, determineSeverity(&clitool.CommandMetric{Success: false}))
+	assert.Equal(t, auditSeverityLow, determineSeverity(&clitool.CommandMetric{Success: false, Advisory: true, ExitCode: clitool.AdvisoryWarningExitCode}))
 
 	// 2. Deleted objects -> High
 	assert.Equal(t, auditSeverityHigh, determineSeverity(&clitool.CommandMetric{
@@ -69,6 +70,8 @@ func TestBuildAuditMetadata_AllFields(t *testing.T) {
 		Milestone:      "MLS-V1",
 		ActorID:        "ACC-DEV-1",
 		ActorRoles:     []string{"developer"},
+		Advisory:       true,
+		ErrorClass:     clitool.ErrorClassAdvisoryWarning,
 		Error:          "none",
 	}
 
@@ -84,6 +87,8 @@ func TestBuildAuditMetadata_AllFields(t *testing.T) {
 	assert.Equal(t, "ACC-DEV-1", meta[auditMetaActorID])
 	assert.Equal(t, []string{"developer"}, meta[auditMetaActorRoles])
 	assert.Equal(t, "none", meta[auditMetaError])
+	assert.Equal(t, clitool.ErrorClassAdvisoryWarning, meta[auditMetaErrorClass])
+	assert.Equal(t, true, meta[auditMetaAdvisory])
 }
 
 func TestValidateAndWriteAuditEvent_NoStorage(t *testing.T) {

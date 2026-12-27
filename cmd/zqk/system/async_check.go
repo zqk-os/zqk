@@ -399,7 +399,9 @@ func runCheckFromCache(cmd *cobra.Command, ctx *cli.Context, validator *validati
 
 	// Output results using the same format as sync check
 	// Note: We don't have an audit buffer in cache-only mode, so pass nil
-	return outputResults(cmd, ctx, results, nil, nil, nil)
+	rawResults := results
+	results = filterResultsByTierIfNeeded(cmd, results)
+	return outputResultsWithUnfiltered(cmd, ctx, results, rawResults, nil, nil, nil)
 }
 
 // showValidationProgress displays validation progress and collects results
