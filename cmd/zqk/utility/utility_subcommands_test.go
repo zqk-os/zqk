@@ -1360,9 +1360,13 @@ func TestCycle141_ScenarioBuilder_PipelineStages_Direct(t *testing.T) {
 
 	checker := storage.GetCacheChecker()
 	require.NotNil(t, checker)
-	_, _ = checker("ACC-USER01")
-	_, _ = checker("account:admin")
-	_, _ = checker("NONEXISTENT")
+	_, known := checker("ACC-USER01")
+	assert.True(t, known, "data-file IDs are seeded into the reference cache")
+	for _, unknownID := range []string{"account:admin", "NONEXISTENT"} {
+		path, found := checker(unknownID)
+		assert.False(t, found, unknownID)
+		assert.Empty(t, path, unknownID)
+	}
 
 	// 2. stageScenarioSetupInfrastructure error when TargetDir is blocked
 	blocker := filepath.Join(proj.Root, "blocker_file")

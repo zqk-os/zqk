@@ -195,8 +195,9 @@ func TestBuildFromDataFile_EmitsEvents(t *testing.T) {
 	coordinator.Subscribe(subscriber)
 
 	ctx := pkgctx.NewSystemContext()
-	// BuildFromDataFile will fail on infrastructure setup, but we should see events
-	_ = builder.BuildFromDataFile(ctx)
+	if err := builder.BuildFromDataFile(ctx); err != nil {
+		t.Errorf("BuildFromDataFile: %v", err)
+	}
 
 	// Wait for "Building scenario from data file" event
 	if !testLogger.waitForInfoLog(func(entry testLogEntry) bool {

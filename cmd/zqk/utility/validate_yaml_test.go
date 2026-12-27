@@ -206,7 +206,12 @@ func TestRegisterHashViaSystemCheck(t *testing.T) {
 	// Missing hash in registry calls registerHashViaSystemCheckCommand
 	missingHashYaml := filepath.Join(kindDir, "BLI-002.yaml")
 	require.NoError(t, fileutil.WriteFile(missingHashYaml, []byte("id: BLI-002\nkind: backlog_item\ntitle: Item 2\n"), paths.FilePerm644))
-	_ = registerHashViaSystemCheck(cliCtx, logger, missingHashYaml, false)
-	_ = registerHashViaSystemCheckCommand(cliCtx, logger, missingHashYaml, "BLI-002", false)
-	_ = registerHashViaSystemCheckCommand(cliCtx, logger, missingHashYaml, "BLI-002", true)
+	zqkBin := filepath.Join(proj.Root, "zqk")
+	require.NoError(t, fileutil.WriteFile(zqkBin, []byte("#!/bin/sh\nexit 0\n"), paths.FilePerm755))
+	require.NoError(t, registerHashViaSystemCheck(cliCtx, logger, missingHashYaml, false))
+	require.NoError(t, registerHashViaSystemCheckCommand(cliCtx, logger, missingHashYaml, "BLI-002", true))
+
+	require.NoError(t, fileutil.WriteFile(zqkBin, []byte("#!/bin/sh\nexit 1\n"), paths.FilePerm755))
+	require.ErrorContains(t, registerHashViaSystemCheck(cliCtx, logger, missingHashYaml, false), "system check failed")
+	require.ErrorContains(t, registerHashViaSystemCheckCommand(cliCtx, logger, missingHashYaml, "BLI-002", true), "system check failed")
 }

@@ -325,7 +325,9 @@ func TestBuild_DataFileObjectsTakesPrecedence(t *testing.T) {
 	coordinator.Subscribe(subscriber)
 
 	ctx := pkgctx.NewSystemContext()
-	_ = builder.Build(ctx) // May return error, but we're checking which path was taken
+	if err := builder.Build(ctx); err != nil {
+		t.Errorf("Build: %v", err)
+	}
 
 	// Verify BuildFromDataFile was called (not the regular Build path)
 	infoLogs := testLogger.getInfoLogs()
