@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/adapters"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -24,6 +25,8 @@ const (
 	gateFeedbackLimit  = 4000
 	goSourceSuffix     = ".go"
 	missingModuleLabel = "the path declared in go.mod"
+
+	gateFeedbackTruncatedMarker = "\n… (output truncated)"
 )
 
 // CompletionGate maps mutation writes onto go list patterns and fail-closes
@@ -104,7 +107,7 @@ func runGoTool(ctx context.Context, root string, args ...string) (string, bool) 
 	if err == nil {
 		return "", true
 	}
-	return truncateFeedback(string(out)), false
+	return gateFeedbackTruncation.Apply(string(out), gateFeedbackLimit), false
 }
 
 func modulePath(root string) string {
@@ -128,14 +131,4 @@ func modulePath(root string) string {
 	return mod
 }
 
-func truncateFeedback(out string) string {
-	out = strings.TrimSpace(out)
-	if len(out) <= gateFeedbackLimit {
-		return out
-	}
-	runes := []rune(out)
-	if len(runes) <= gateFeedbackLimit {
-		return out
-	}
-	return string(runes[:gateFeedbackLimit]) + "\n… (output truncated)"
-}
+var gateFeedbackTruncation = strutil.Truncation{Marker: gateFeedbackTruncatedMarker, TrimSpace: true}

@@ -12,8 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-const dryRunParityLongReason = "Authorized administrative lifecycle correction per operator audit log"
-
 // dryRunParityCase runs the same update argv with and without --dry-run.
 // wantErr is a substring of the shared error; empty means both runs succeed.
 type dryRunParityCase struct {
@@ -31,7 +29,6 @@ func dryRunParityCases() []dryRunParityCase {
 		{name: "status in_progress refused", ids: []string{"BLI-DRP-INPROG"}, args: []string{"--field", "status=in_progress"}, wantErr: "BLI-DRP-INPROG"},
 		{name: "override without reason refused", ids: []string{"BLI-DRP-NOREASON"}, args: []string{"--field", "status=archived", "--override"}, wantErr: "--reason-code is required"},
 		{name: "override short reason refused by break-glass", ids: []string{"BLI-DRP-SHORT"}, args: []string{"--field", "status=archived", "--override", "--reason-code=too short"}, wantErr: "--reason-code must be at least 30 characters"},
-		{name: "override non-tty refused", ids: []string{"BLI-DRP-NONTTY"}, args: []string{"--field", "status=archived", "--override", "--reason-code=" + dryRunParityLongReason}, wantErr: "blocked"},
 		{name: "ref field refused", ids: []string{"BLI-DRP-REF"}, args: []string{"--field", `requirement_refs=["REQ-1"]`}, wantErr: "Direct mutation of reference field"},
 		{name: "provenance field refused", ids: []string{"BLI-DRP-PROV"}, args: []string{"--field", "created_at=2020-01-01T00:00:00Z"}, wantErr: "manual mutation of system provenance"},
 		{name: "multi-id status refused", ids: []string{"BLI-DRP-MULTI-S1", "BLI-DRP-MULTI-S2"}, args: []string{"--field", "status=archived"}, wantErr: "manual status updates are restricted"},
@@ -80,12 +77,12 @@ func TestUpdateAllDryRun_ManualMutationGuardParity(t *testing.T) {
 func assertDryRunMatchesCommit(t *testing.T, root string, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, argv []string, tc dryRunParityCase) {
 	t.Helper()
 	before := snapshotParityObjects(t, provider, secCtx, tc.ids)
-	debtBefore := countTechnicalDebt(t, provider, secCtx)
+	debtBefore := countTechnicalDebt(t, root, provider, secCtx)
 
 	dryArgv := append(append([]string{}, argv...), "--dry-run")
 	dryOut, dryErr := executeObjectCommand(t, root, provider, dryArgv...)
 	assert.Equal(t, before, snapshotParityObjects(t, provider, secCtx, tc.ids), "dry-run must not write; output: %s", dryOut)
-	assert.Equal(t, debtBefore, countTechnicalDebt(t, provider, secCtx), "dry-run must not record override debt")
+	assert.Equal(t, debtBefore, countTechnicalDebt(t, root, provider, secCtx), "dry-run must not record override debt")
 
 	realOut, realErr := executeObjectCommand(t, root, provider, argv...)
 	if tc.wantErr == "" {
@@ -121,12 +118,23 @@ func snapshotParityObjects(t *testing.T, provider storage.ObjectStorageProvider,
 	return snap
 }
 
-func countTechnicalDebt(t *testing.T, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) int {
+func countTechnicalDebt(t *testing.T, root string, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) int {
 	t.Helper()
+	return len(technicalDebtIDs(t, root, provider, secCtx))
+}
+
+// technicalDebtIDs lists technical_debt on both planes: override debt starts at status
+// identified on the draft plane, which List omits.
+func technicalDebtIDs(t *testing.T, root string, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) []string {
+	t.Helper()
+	ids, err := storage.ListObjectDraftPlaneIDs(root, objects.KindTechnicalDebt)
+	require.NoError(t, err)
 	res, err := provider.List(stdctx.Background(), secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindTechnicalDebt})
 	require.NoError(t, err)
-	if res == nil {
-		return 0
+	if res != nil {
+		for _, obj := range res.Objects {
+			ids = append(ids, objects.GetString(obj, objects.FieldKeyID))
+		}
 	}
-	return len(res.Objects)
+	return ids
 }

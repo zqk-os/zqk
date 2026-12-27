@@ -521,8 +521,15 @@ var (
 	persistWarnMsg atomic.Value // string
 )
 
+// backgroundWorkTeardownTimeout matches the storage teardown WAL/shutdown budget.
+const backgroundWorkTeardownTimeout = 45 * time.Second
+
 func init() {
 	storage.RegisterProjectTestTeardownHook(func(projectRoot string) {
+		// A background build opens its own storage under projectRoot; join it before the root is stripped.
+		waitCtx, cancel := stdcontext.WithTimeout(stdcontext.Background(), backgroundWorkTeardownTimeout)
+		logging.LogSwallowedError(WaitProjectCacheBackgroundWork(waitCtx, projectRoot))
+		cancel()
 		StopObjectIDCachePersistForTest(projectRoot)
 		GetGlobalObjectIDCache().ClearInMemoryCache(projectRoot)
 	})

@@ -132,6 +132,8 @@ func isMeasurementOnlyNextActionText(s string) bool {
 	}
 	exact := []string{
 		"No failing outcomes in this window.",
+		ConvergenceNoHealthLinesHint,
+		// Earlier wording, still present in next_action on previously persisted sessions.
 		"No health lines in window; widen --limit or run scheduler test bundles.",
 		"One or more bundle fingerprints still failing; use suggested_rerun_by_fingerprint or apply a fix, then re-run bundles.",
 		"Latest outcomes are green but an unrecovered bad outcome remains in-window for at least one fingerprint (e.g. ambiguous outcomes after a fail); confirm with another bundle run or inspect health.jsonl.",

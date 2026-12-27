@@ -47,7 +47,9 @@ import (
 // After split: This file now serves as documentation and module index
 
 // User-facing message when test-bundles/health.jsonl is absent (health + convergence subcommands).
-const msgTestBundleHealthFileMissing = "No test health file yet. Run zqk test run (kernel test_case objects).\n"
+const msgTestBundleHealthFileMissing = "No test health file yet (.zqk/logs/scheduler/cvs/test-bundles/health.jsonl). " +
+	"Record health lines with `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test_case; " +
+	"--dry-run records nothing), or run scheduler test-bundle jobs (`zqk scheduler start`).\n"
 
 // errTestBundleHealthFileHandled is returned when the missing-file message was already written to cmd.
 var errTestBundleHealthFileHandled = errfmt.Errorf("test-bundle health.jsonl missing (user message already written)")

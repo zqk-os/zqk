@@ -272,7 +272,7 @@ func TestInProcess_Update_Guards(t *testing.T) {
 		"--override",
 		"--reason-code=Authorized administrative provenance timestamp correction per audit log",
 	)
-	if errProvNonTTY == nil || (!strings.Contains(errProvNonTTY.Error(), "lifecycle --override is blocked without an interactive TTY") &&
+	if errProvNonTTY == nil || (!strings.Contains(errProvNonTTY.Error(), "system provenance field guard on field(s) [created_at] is blocked without an interactive TTY") &&
 		!strings.Contains(errProvNonTTY.Error(), "manual overrides are completely blocked in CI environments")) {
 		t.Errorf("expected non-TTY or CI override block error, got: %v", errProvNonTTY)
 	}

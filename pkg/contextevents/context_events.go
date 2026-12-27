@@ -16,6 +16,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -81,7 +82,7 @@ func Append(projectRoot string, rec *Record) error {
 	if rec.TsRFC3339 == "" {
 		rec.TsRFC3339 = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	rec.Note = truncateNote(rec.Note)
+	rec.Note = strutil.CutRunes(rec.Note, noteMaxRunes)
 	normalizeSliceFields(rec)
 
 	dir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir)
@@ -89,17 +90,6 @@ func Append(projectRoot string, rec *Record) error {
 	appendMu.Lock()
 	defer appendMu.Unlock()
 	return fileutil.AppendJSONLine(p, rec)
-}
-
-func truncateNote(s string) string {
-	if s == "" {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= noteMaxRunes {
-		return s
-	}
-	return string(r[:noteMaxRunes])
 }
 
 func normalizeSliceFields(rec *Record) {

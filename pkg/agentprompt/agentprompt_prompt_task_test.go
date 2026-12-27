@@ -3,10 +3,11 @@ package agentprompt
 import (
 	"context"
 	"encoding/json"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -233,21 +234,21 @@ func TestCycle165_CapStagePromptsWithStorage(t *testing.T) {
 
 // TestCycle165_TruncateRunes verifies boundary conditions on string truncation.
 func TestCycle165_TruncateRunes(t *testing.T) {
-	if got := truncateRunes("", 10); got != "" {
+	if got := promptBudgetTruncation.Apply("", 10); got != "" {
 		t.Fatalf("expected empty string, got %q", got)
 	}
-	if got := truncateRunes("hello", 0); got != "hello" {
+	if got := promptBudgetTruncation.Apply("hello", 0); got != "hello" {
 		t.Fatalf("expected untruncated string for non-positive max, got %q", got)
 	}
-	if got := truncateRunes("hello", -5); got != "hello" {
+	if got := promptBudgetTruncation.Apply("hello", -5); got != "hello" {
 		t.Fatalf("expected untruncated string for negative max, got %q", got)
 	}
-	if got := truncateRunes("short", 10); got != "short" {
+	if got := promptBudgetTruncation.Apply("short", 10); got != "short" {
 		t.Fatalf("expected untruncated string when length <= max, got %q", got)
 	}
 
 	longStr := "The quick brown fox jumps over the lazy dog."
-	truncated := truncateRunes(longStr, 15)
+	truncated := promptBudgetTruncation.Apply(longStr, 15)
 	if !strings.HasPrefix(truncated, "The quick brown") {
 		t.Fatalf("expected prefix 'The quick brown', got %q", truncated)
 	}
@@ -257,7 +258,7 @@ func TestCycle165_TruncateRunes(t *testing.T) {
 
 	// Multi-byte Unicode runes
 	unicodeStr := "🌟🚀🎯🔥💡✨🌈🎉"
-	if got := truncateRunes(unicodeStr, 4); !strings.HasPrefix(got, "🌟🚀🎯🔥") {
+	if got := promptBudgetTruncation.Apply(unicodeStr, 4); !strings.HasPrefix(got, "🌟🚀🎯🔥") {
 		t.Fatalf("expected 4 unicode runes preserved, got %q", got)
 	}
 }
