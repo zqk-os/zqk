@@ -44,6 +44,23 @@ func writeProjectLoopbackToken(t *testing.T, projectRoot, token string) {
 	}
 }
 
+func newLoopbackTokenProject(t *testing.T) (root, token string) {
+	t.Helper()
+	root = t.TempDir()
+	token = randomLoopbackTestToken(t)
+	writeProjectLoopbackToken(t, root, token)
+	return root, token
+}
+
+func newLoopbackTestAdapter(t *testing.T, cfg Config, daemonAddr string) *Adapter {
+	t.Helper()
+	cfg.DaemonTCP = daemonAddr
+	cfg.RequestTimeout = 3 * time.Second
+	adapter := New(cfg, logging.GetLoggerFromProfile("system"))
+	t.Cleanup(adapter.session.Close)
+	return adapter
+}
+
 func TestNew_RetainsProjectRootAndDaemonToken(t *testing.T) {
 	root := t.TempDir()
 	explicit := randomLoopbackTestToken(t)
@@ -78,18 +95,24 @@ func TestNew_RetainsProjectRootAndDaemonToken(t *testing.T) {
 	}
 }
 
+func listenLoopback(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	return ln
+}
+
 type capturedInitialize struct {
 	clientName string
 	token      string
 	hasToken   bool
 }
 
-func startInitializeCaptureDaemon(t *testing.T) (string, <-chan capturedInitialize, func()) {
+func startInitializeCaptureDaemon(t *testing.T) (string, <-chan capturedInitialize) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	ln := listenLoopback(t)
 	captured := make(chan capturedInitialize, 4)
 	goroutinelabels.NewGoroutine("test.ideadapter.loopback_capture", "capture adapter initialize request").
 		StartSimple(func() {
@@ -144,22 +167,18 @@ func startInitializeCaptureDaemon(t *testing.T) (string, <-chan capturedInitiali
 				}
 			}
 		})
-	return ln.Addr().String(), captured, func() { _ = ln.Close() }
+	t.Cleanup(func() {
+		if err := ln.Close(); err != nil {
+			t.Logf("close capture listener: %v", err)
+		}
+	})
+	return ln.Addr().String(), captured
 }
 
 func TestAdapter_LoopbackInitializeSendsProjectToken(t *testing.T) {
-	root := t.TempDir()
-	projectToken := randomLoopbackTestToken(t)
-	writeProjectLoopbackToken(t, root, projectToken)
-
-	addr, captured, closeFn := startInitializeCaptureDaemon(t)
-	defer closeFn()
-
-	cfg := LoadConfig(root)
-	cfg.DaemonTCP = addr
-	cfg.RequestTimeout = 3 * time.Second
-	adapter := New(cfg, logging.GetLoggerFromProfile("system"))
-	defer adapter.session.Close()
+	root, projectToken := newLoopbackTokenProject(t)
+	addr, captured := startInitializeCaptureDaemon(t)
+	adapter := newLoopbackTestAdapter(t, LoadConfig(root), addr)
 
 	if err := adapter.session.EnsureConnected(context.Background()); err != nil {
 		t.Fatalf("adapter daemon initialize failed: %v", err)
@@ -183,15 +202,10 @@ func TestAdapter_LoopbackInitializeSendsProjectToken(t *testing.T) {
 
 func TestAdapter_LoopbackInitializeSendsExplicitDaemonToken(t *testing.T) {
 	explicit := randomLoopbackTestToken(t)
-	addr, captured, closeFn := startInitializeCaptureDaemon(t)
-	defer closeFn()
-
+	addr, captured := startInitializeCaptureDaemon(t)
 	cfg := DefaultConfig()
-	cfg.DaemonTCP = addr
 	cfg.DaemonToken = explicit
-	cfg.RequestTimeout = 3 * time.Second
-	adapter := New(cfg, logging.GetLoggerFromProfile("system"))
-	defer adapter.session.Close()
+	adapter := newLoopbackTestAdapter(t, cfg, addr)
 
 	if err := adapter.session.EnsureConnected(context.Background()); err != nil {
 		t.Fatalf("adapter daemon initialize failed: %v", err)
@@ -206,24 +220,42 @@ func TestAdapter_LoopbackInitializeSendsExplicitDaemonToken(t *testing.T) {
 	}
 }
 
-func startLoopbackAuthServer(t *testing.T, token string) (string, *mcp.Server) {
+func startLoopbackAuthServer(t *testing.T, token string) string {
+	t.Helper()
+	return serveLoopbackAuthServer(t, newLoopbackAuthServer(t, token))
+}
+
+func newLoopbackAuthServer(t *testing.T, token string) *mcp.Server {
 	t.Helper()
 	s := mcp.NewServer()
 	s.SetCliInitializationContext(&pkgctx.CliInitializationContext{ProjectRoot: t.TempDir()})
 	s.SetLoopbackToken(token)
+	return s
+}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+func serveLoopbackAuthServer(t *testing.T, s *mcp.Server) string {
+	t.Helper()
+	ln := listenLoopback(t)
 	addr := ln.Addr().String()
-	_ = ln.Close()
+	if err := ln.Close(); err != nil {
+		t.Fatalf("release probe listener: %v", err)
+	}
 
+	serveErr := make(chan error, 1)
 	goroutinelabels.NewGoroutine("test.ideadapter.loopback_auth_server", "run loopback MCP server").
 		StartSimple(func() {
-			_ = s.ServeTCP(addr)
+			serveErr <- s.ServeTCP(addr)
 		})
-	t.Cleanup(func() { s.RequestShutdown("test complete") })
+	t.Cleanup(func() {
+		s.RequestShutdown("test complete")
+		select {
+		case err := <-serveErr:
+			if err != nil {
+				t.Errorf("loopback MCP server stopped with error: %v", err)
+			}
+		default:
+		}
+	})
 
 	testkit.Eventually(t, 5*time.Second, 20*time.Millisecond, func() bool {
 		conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
@@ -235,20 +267,13 @@ func startLoopbackAuthServer(t *testing.T, token string) (string, *mcp.Server) {
 		}
 		return true
 	})
-	return addr, s
+	return addr
 }
 
 func TestAdapter_LoopbackAuthenticationAcceptsProjectToken(t *testing.T) {
-	root := t.TempDir()
-	projectToken := randomLoopbackTestToken(t)
-	writeProjectLoopbackToken(t, root, projectToken)
-	addr, _ := startLoopbackAuthServer(t, projectToken)
-
-	cfg := LoadConfig(root)
-	cfg.DaemonTCP = addr
-	cfg.RequestTimeout = 3 * time.Second
-	adapter := New(cfg, logging.GetLoggerFromProfile("system"))
-	defer adapter.session.Close()
+	root, projectToken := newLoopbackTokenProject(t)
+	addr := startLoopbackAuthServer(t, projectToken)
+	adapter := newLoopbackTestAdapter(t, LoadConfig(root), addr)
 
 	if err := adapter.session.EnsureConnected(context.Background()); err != nil {
 		t.Fatalf("adapter with project loopback token was rejected: %v", err)
@@ -272,7 +297,7 @@ func TestAdapter_LoopbackAuthenticationAcceptsProjectToken(t *testing.T) {
 
 func TestAdapter_LoopbackAuthenticationRejectsMissingOrInvalidProof(t *testing.T) {
 	serverToken := randomLoopbackTestToken(t)
-	addr, _ := startLoopbackAuthServer(t, serverToken)
+	addr := startLoopbackAuthServer(t, serverToken)
 
 	cases := []struct {
 		name  string
@@ -281,9 +306,7 @@ func TestAdapter_LoopbackAuthenticationRejectsMissingOrInvalidProof(t *testing.T
 		{
 			name: "missing project token",
 			setup: func(t *testing.T) Config {
-				cfg := LoadConfig(t.TempDir())
-				cfg.DaemonTCP = addr
-				return cfg
+				return LoadConfig(t.TempDir())
 			},
 		},
 		{
@@ -291,16 +314,13 @@ func TestAdapter_LoopbackAuthenticationRejectsMissingOrInvalidProof(t *testing.T
 			setup: func(t *testing.T) Config {
 				root := t.TempDir()
 				writeProjectLoopbackToken(t, root, randomLoopbackTestToken(t))
-				cfg := LoadConfig(root)
-				cfg.DaemonTCP = addr
-				return cfg
+				return LoadConfig(root)
 			},
 		},
 		{
 			name: "invalid explicit daemon token",
 			setup: func(t *testing.T) Config {
 				cfg := LoadConfig(t.TempDir())
-				cfg.DaemonTCP = addr
 				cfg.DaemonToken = randomLoopbackTestToken(t)
 				return cfg
 			},
@@ -308,19 +328,14 @@ func TestAdapter_LoopbackAuthenticationRejectsMissingOrInvalidProof(t *testing.T
 		{
 			name: "no project root and no token",
 			setup: func(t *testing.T) Config {
-				cfg := DefaultConfig()
-				cfg.DaemonTCP = addr
-				return cfg
+				return DefaultConfig()
 			},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := tc.setup(t)
-			cfg.RequestTimeout = 3 * time.Second
-			adapter := New(cfg, logging.GetLoggerFromProfile("system"))
-			defer adapter.session.Close()
+			adapter := newLoopbackTestAdapter(t, tc.setup(t), addr)
 
 			err := adapter.session.EnsureConnected(context.Background())
 			if err == nil {
