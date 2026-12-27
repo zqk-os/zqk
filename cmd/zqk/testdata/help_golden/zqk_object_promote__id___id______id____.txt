@@ -9,6 +9,10 @@ Multi-ID and --family/--cascade promotions are ordered topologically; use
 --dry-run (with optional -f json) to preview hops, blast radius, and fix hints
 without mutating storage.
 
+Completing a backlog item prints the active completion evidence form
+(validation.backlog_completion_evidence in config/zqk.yaml) and the rule that
+accepted its evidence.
+
 Examples:
   # Promote one object
   zqk object promote ATK-001

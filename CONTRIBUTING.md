@@ -40,6 +40,7 @@ For a guided first-run walkthrough, see [Community First-Run Guide](docs/onboard
 3. **Traceability & Evidence**:
    - Backlog items promoted to `complete` require git mutation evidence outside `.zqk/process/` and must reference the corresponding `BLI-*` ID in the commit message.
    - A pull request merge or squash on `main` also counts when it is tied to the item: its message names the item or plan, its head was the item or plan `branch_name`, it closes a GitHub issue recorded on the item, or the item records the pull request (`PR #N`). `zqk object requirements <id> --to complete` and `zqk object promote` print the matched rule.
+   - A project can select a different evidence form with `validation.backlog_completion_evidence` in `config/zqk.yaml` (`commit_or_pull_request` by default, `commit_message`, `pull_request`, or `criteria_and_qa` for projects without git); see the QA pack guide. The active form is printed with the matched rule.
 
 ---
 
