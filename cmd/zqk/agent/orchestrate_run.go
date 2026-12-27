@@ -89,12 +89,13 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 	pl := b.Build()
 	pctx := &pipeline.Context{Ctx: ctx}
 	initialState := &orchestratorState{
-		cmd:     cmd,
-		proc:    proc,
-		secCtx:  proc.SecurityContext(),
-		sp:      proc.Storage(),
-		opts:    opts,
-		planArg: planArg,
+		cmd:       cmd,
+		proc:      proc,
+		secCtx:    proc.SecurityContext(),
+		sp:        proc.Storage(),
+		opts:      opts,
+		planArg:   planArg,
+		testCases: &orchestrationTestCaseIndex{},
 	}
 	defer func() {
 		if initialState.releaseGuard != nil {
@@ -648,11 +649,15 @@ func dispatchOrchestratedGraphTask(
 		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus))
 	}
 
-	agentTask := buildOrchestratedAgentTaskObject(state, kItem, itemID, personaID, titleStr, envelope)
+	reuse := existingID != "" && existingDisp == orchDispositionReuse
+	agentTask, err := buildValidatedOrchestratedAgentTask(workerCtx, state, kItem, itemID, personaID, title, envelope, reuse)
+	if err != nil {
+		return err
+	}
 	modelTier := koi.GetString(agentTask, objects.FieldKeyModelTier)
 
 	var taskID string
-	if existingID != "" && existingDisp == orchDispositionReuse {
+	if reuse {
 		taskID = existingID
 		writeOrchestrateStatusMessage(workerCtx, state, fmt.Sprintf("♻️  Reusing ATK %s (status=%s) for '%s'\n", taskID, existingStatus, titleStr))
 	} else {
@@ -1030,6 +1035,7 @@ func orchestrateStageEmitPlan(_ *pipeline.Context, payload any) (any, error) {
 	state := payload.(*orchestratorState)
 	format := cli.GetFormat(state.cmd)
 	if format != "" {
+		state.validationNotices.attachTo(state.routingPlan)
 		return nil, cli.FormatOutput(state.cmd, state.routingPlan)
 	}
 	if state.opts.BatchPlan {
