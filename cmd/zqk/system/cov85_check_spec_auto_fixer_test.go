@@ -94,21 +94,21 @@ func TestCov85CheckSpecFix_EnumAndModelTierNormalization(t *testing.T) {
 		t.Fatalf("legacy model_tier fix = (%v, %q)", v, msg)
 	}
 	for _, current := range []any{string(router.TierHeavy), "quantum"} {
-		if v, _ := resolveEnumValidationFix("goal", objects.FieldKeyModelTier, current, enumMap); v != nil {
-			t.Fatalf("model_tier %v must not be rewritten, got %v", current, v)
+		if v, msg := resolveEnumValidationFix("goal", objects.FieldKeyModelTier, current, enumMap); v != nil || msg != "" {
+			t.Fatalf("model_tier %v must not be rewritten, got (%v, %q)", current, v, msg)
 		}
 	}
 	if v, msg := resolveEnumValidationFix("goal", "level", "zzz", enumMap); v != "alpha" || !strings.Contains(msg, "first allowed enum value") {
 		t.Fatalf("enum fix = (%v, %q)", v, msg)
 	}
-	if v, _ := resolveEnumValidationFix("goal", "level", "zzz", map[string]any{}); v != nil {
-		t.Fatalf("enum fix without enum = %v", v)
+	if v, msg := resolveEnumValidationFix("goal", "level", "zzz", map[string]any{}); v != nil || msg != "" {
+		t.Fatalf("enum fix without enum = (%v, %q)", v, msg)
 	}
 	if v, msg := resolveMissingRequiredFieldFix("goal", "account_id", map[string]any{}); v != pkgctx.SystemAccountID || !strings.Contains(msg, "system account attribution") {
 		t.Fatalf("account_id fix = (%v, %q)", v, msg)
 	}
-	if v, _ := resolveMissingRequiredFieldFix("goal", "cov85_field", map[string]any{}); v != nil {
-		t.Fatalf("unfillable required field = %v", v)
+	if v, msg := resolveMissingRequiredFieldFix("goal", "cov85_field", map[string]any{}); v != nil || msg != "" {
+		t.Fatalf("unfillable required field = (%v, %q)", v, msg)
 	}
 	if msg := describeWireTypeNormalization("goal_refs", "G-1", []any{"G-1"}); !strings.Contains(msg, "(reference ID wire type)") {
 		t.Fatalf("ref wire-type message = %q", msg)
@@ -125,8 +125,8 @@ func TestCov85CheckSpecFix_LengthAndPatternStrategies(t *testing.T) {
 	if v, msg := saf.resolveMinLengthFix("goal", "tags", "requires at least 2 items", []any{"a"}, arrMin); reflect.ValueOf(v).Len() != 2 || !strings.Contains(msg, "min_items") {
 		t.Fatalf("array min-length fix = (%v, %q)", v, msg)
 	}
-	if v, _ := saf.resolveMinLengthFix("goal", "title", "too short", "abcd", strMin); v != nil {
-		t.Fatalf("satisfied min-length must not change, got %v", v)
+	if v, msg := saf.resolveMinLengthFix("goal", "title", "too short", "abcd", strMin); v != nil || msg != "" {
+		t.Fatalf("satisfied min-length must not change, got (%v, %q)", v, msg)
 	}
 	strMax := map[string]any{"validation": map[string]any{"max_length": 3}}
 	if v, msg := saf.resolveMaxLengthFix("goal", "title", "too long", "abcdef", strMax); v != "abc" || !strings.Contains(msg, "max_length") {
@@ -136,8 +136,8 @@ func TestCov85CheckSpecFix_LengthAndPatternStrategies(t *testing.T) {
 	if v, msg := saf.resolveMaxLengthFix("goal", "tags", "exceeds maximum of 1 items", []any{"a", "b"}, arrMax); !reflect.DeepEqual(v, []any{"a"}) || !strings.Contains(msg, "max_items") {
 		t.Fatalf("array max-length fix = (%v, %q)", v, msg)
 	}
-	if v, _ := saf.resolveMaxLengthFix("goal", "title", "too long", "ab", strMax); v != nil {
-		t.Fatalf("satisfied max-length must not change, got %v", v)
+	if v, msg := saf.resolveMaxLengthFix("goal", "title", "too long", "ab", strMax); v != nil || msg != "" {
+		t.Fatalf("satisfied max-length must not change, got (%v, %q)", v, msg)
 	}
 
 	fixCtx := cov85SpecFixCtx(t.TempDir(), "G-COV85", objects.KindGoal, map[string]any{})
@@ -146,8 +146,8 @@ func TestCov85CheckSpecFix_LengthAndPatternStrategies(t *testing.T) {
 	if fixed, msg := saf.attemptFixes(fixCtx, objects.KindGoal, "slug", "value does not match pattern", objMap, patternMap); !fixed || objMap["slug"] != "abc" || !strings.Contains(msg, "pattern") {
 		t.Fatalf("pattern fix = (%v, %q), slug=%v", fixed, msg, objMap["slug"])
 	}
-	if fixed, _ := saf.attemptFixes(fixCtx, objects.KindGoal, "title", "display_length exceeds 40", objMap, map[string]any{}); fixed {
-		t.Fatal("display_length violations must not be auto-fixed")
+	if fixed, msg := saf.attemptFixes(fixCtx, objects.KindGoal, "title", "display_length exceeds 40", objMap, map[string]any{}); fixed || msg != "" {
+		t.Fatalf("display_length violations must not be auto-fixed, got (%v, %q)", fixed, msg)
 	}
 }
 
@@ -198,18 +198,18 @@ func TestCov85CheckSpecFixerMain_GuardsAndFixCommandFallthrough(t *testing.T) {
 	fixCtx := cov85SpecFixCtx(root, "G-COV85", objects.KindGoal, map[string]any{})
 	store := &systemWave2FuncStorage{}
 
-	if ok, _ := saf.ExecuteFixCommandOnly(fixCtx, Issue{}, store); ok {
-		t.Fatal("empty fix command must not execute")
+	if ok, msg := saf.ExecuteFixCommandOnly(fixCtx, Issue{}, store); ok || msg != "" {
+		t.Fatalf("empty fix command must not execute, got (%v, %q)", ok, msg)
 	}
-	if ok, _ := saf.ExecuteFixCommandOnly(fixCtx, Issue{FixCommand: "zqk object update G-COV85"}, nil); ok {
-		t.Fatal("nil storage must not execute a fix command")
+	if ok, msg := saf.ExecuteFixCommandOnly(fixCtx, Issue{FixCommand: "zqk object update G-COV85"}, nil); ok || msg != "" {
+		t.Fatalf("nil storage must not execute a fix command, got (%v, %q)", ok, msg)
 	}
-	if ok, _, _ := saf.FixInstanceValidationIssueWithStorage(fixCtx, Issue{Category: "schema", Message: "title: is required"}, store); ok {
-		t.Fatal("non instance_validation issues are out of scope")
+	if ok, msg, obj := saf.FixInstanceValidationIssueWithStorage(fixCtx, Issue{Category: "schema", Message: "title: is required"}, store); ok || msg != "" || obj != nil {
+		t.Fatalf("non instance_validation issues are out of scope, got (%v, %q, %v)", ok, msg, obj)
 	}
 	bad := Issue{Category: "instance_validation", FixCommand: "not a parsable fix command", Message: "no colon here"}
 	for _, sp := range []storage.ObjectStorageProvider{nil, store} {
-		if ok, _, obj := saf.FixInstanceValidationIssueWithStorage(fixCtx, bad, sp); ok || obj != nil {
+		if ok, msg, obj := saf.FixInstanceValidationIssueWithStorage(fixCtx, bad, sp); ok || msg != "" || obj != nil {
 			t.Fatalf("unparsable fix command and message must not fix (storage=%v)", sp != nil)
 		}
 	}
@@ -219,17 +219,17 @@ func TestCov85CheckSpecFixerMain_GuardsAndFixCommandFallthrough(t *testing.T) {
 		return nil, errors.New("cov85 storage factory unavailable")
 	}
 	t.Cleanup(func() { wave9StorageFactoryProvider = prev })
-	if ok, _, _ := saf.FixInstanceValidationIssue(fixCtx, Issue{Category: "instance_validation", Message: "no colon"}); ok {
-		t.Fatal("deprecated entry point must fall back to layer 1 and not fix")
+	if ok, msg, obj := saf.FixInstanceValidationIssue(fixCtx, Issue{Category: "instance_validation", Message: "no colon"}); ok || msg != "" || obj != nil {
+		t.Fatalf("deprecated entry point must fall back to layer 1 and not fix, got (%v, %q, %v)", ok, msg, obj)
 	}
 
 	noKind := cov85SpecFixCtx(root, "", "", map[string]any{})
-	if ok, _, _ := saf.fixInstanceValidationIssueLayer1(noKind, Issue{Message: "title: is required"}); ok {
-		t.Fatal("object without a resolvable kind must not fix")
+	if ok, msg, obj := saf.fixInstanceValidationIssueLayer1(noKind, Issue{Message: "title: is required"}); ok || msg != "" || obj != nil {
+		t.Fatalf("object without a resolvable kind must not fix, got (%v, %q, %v)", ok, msg, obj)
 	}
 	unknown := cov85SpecFixCtx(root, "", "cov85_unknown_kind", map[string]any{})
-	if ok, _, _ := saf.fixInstanceValidationIssueLayer1(unknown, Issue{Message: "title: is required"}); ok {
-		t.Fatal("kind without a spec must not fix")
+	if ok, msg, obj := saf.fixInstanceValidationIssueLayer1(unknown, Issue{Message: "title: is required"}); ok || msg != "" || obj != nil {
+		t.Fatalf("kind without a spec must not fix, got (%v, %q, %v)", ok, msg, obj)
 	}
 }
 
@@ -241,10 +241,10 @@ func TestCov85CheckSpecFixerMain_Layer1RepairsEnumFromSeededSpec(t *testing.T) {
 	if !ok || obj["log_level"] != "default" || obj[objects.FieldKeyID] != "COV85-JOB" || obj[objects.FieldKeyKind] != objects.KindSchedulerJob {
 		t.Fatalf("layer1 enum repair = (%v, %q, %v)", ok, msg, obj)
 	}
-	if ok, _, _ := fixer.fixInstanceValidationIssueLayer1(fixCtx, Issue{Message: "cov85_not_a_field: is required"}); ok {
-		t.Fatal("field absent from spec must not fix")
+	if ok, msg, obj := fixer.fixInstanceValidationIssueLayer1(fixCtx, Issue{Message: "cov85_not_a_field: is required"}); ok || msg != "" || obj != nil {
+		t.Fatalf("field absent from spec must not fix, got (%v, %q, %v)", ok, msg, obj)
 	}
-	if ok, _, _ := fixer.fixInstanceValidationIssueLayer1(fixCtx, Issue{Message: "log_level: something unrecognized"}); ok {
-		t.Fatal("message matching no strategy must not fix")
+	if ok, msg, obj := fixer.fixInstanceValidationIssueLayer1(fixCtx, Issue{Message: "log_level: something unrecognized"}); ok || msg != "" || obj != nil {
+		t.Fatalf("message matching no strategy must not fix, got (%v, %q, %v)", ok, msg, obj)
 	}
 }
