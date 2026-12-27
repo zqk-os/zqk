@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -397,11 +397,8 @@ func writeVerifyReport(cmd *cobra.Command, format string, report VerifyReport) e
 		_, err = out.Write(data)
 		return err
 	default:
-		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		if _, err := fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tDETAIL"); err != nil {
-			return err
-		}
-		for _, s := range report.Skills {
+		rows := make([][]string, len(report.Skills))
+		for i, s := range report.Skills {
 			detail := s.SealHash
 			if len(detail) > 12 {
 				detail = detail[:12]
@@ -409,11 +406,9 @@ func writeVerifyReport(cmd *cobra.Command, format string, report VerifyReport) e
 			if !s.Valid {
 				detail = s.Error
 			}
-			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, detail); err != nil {
-				return err
-			}
+			rows[i] = []string{s.Skill, s.Status, s.Version, s.Issuer, detail}
 		}
-		return tw.Flush()
+		return strutil.Table{Headers: verifyTableHeaders, Rows: rows}.Render(out)
 	}
 }
 
@@ -432,20 +427,15 @@ func writeSealReport(cmd *cobra.Command, format string, report SealReport) error
 		_, err = out.Write(data)
 		return err
 	default:
-		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		if _, err := fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tSEAL_HASH"); err != nil {
-			return err
-		}
-		for _, s := range report.Skills {
+		rows := make([][]string, len(report.Skills))
+		for i, s := range report.Skills {
 			shortHash := s.SealHash
 			if len(shortHash) > 12 {
 				shortHash = shortHash[:12]
 			}
-			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, shortHash); err != nil {
-				return err
-			}
+			rows[i] = []string{s.Skill, s.Status, s.Version, s.Issuer, shortHash}
 		}
-		return tw.Flush()
+		return strutil.Table{Headers: sealTableHeaders, Rows: rows}.Render(out)
 	}
 }
 
@@ -464,11 +454,8 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 		_, err = out.Write(data)
 		return err
 	default:
-		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		if _, err := fmt.Fprintln(tw, "SKILL\tSOURCE\tSEAL\tSCHEMA\tRULES\tSTATUS\tISSUES"); err != nil {
-			return err
-		}
-		for _, s := range report.Skills {
+		rows := make([][]string, len(report.Skills))
+		for i, s := range report.Skills {
 			status := "pass"
 			if !s.Passed {
 				status = "fail"
@@ -481,19 +468,9 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 				}
 				issueSummary = strings.Join(codes, ",")
 			}
-			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				s.Skill,
-				s.Source,
-				boolPassLabel(s.SealOK),
-				boolPassLabel(s.SchemaOK),
-				boolPassLabel(s.RulesOK),
-				status,
-				issueSummary,
-			); err != nil {
-				return err
-			}
+			rows[i] = []string{s.Skill, s.Source, boolPassLabel(s.SealOK), boolPassLabel(s.SchemaOK), boolPassLabel(s.RulesOK), status, issueSummary}
 		}
-		if err := tw.Flush(); err != nil {
+		if err := (strutil.Table{Headers: evalTableHeaders, Rows: rows}).Render(out); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintf(out, "\nSummary: %d/%d passed (%d failed: seal=%d schema=%d rules=%d)\n",
@@ -507,6 +484,12 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 		return err
 	}
 }
+
+var (
+	verifyTableHeaders = []string{"SKILL", "STATUS", "VERSION", "ISSUER", "DETAIL"}
+	sealTableHeaders   = []string{"SKILL", "STATUS", "VERSION", "ISSUER", "SEAL_HASH"}
+	evalTableHeaders   = []string{"SKILL", "SOURCE", "SEAL", "SCHEMA", "RULES", "STATUS", "ISSUES"}
+)
 
 func boolPassLabel(ok bool) string {
 	if ok {
