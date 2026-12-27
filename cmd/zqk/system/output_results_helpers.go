@@ -39,6 +39,7 @@ type OutputResultsContext struct {
 	RunIssues             *ValidationRunIssues   // When set, "Validation run issues" section is shown (visibility without log diving)
 	IgnoreWarnings        bool
 	FailLevel             string
+	UnfilteredResults     []CheckResult // Pre-tier-filter results so table Layer 2/3 counts stay accurate under --tier
 }
 
 // initializeOutputResultsContext sets up the output results context
@@ -120,7 +121,7 @@ func buildCommandString(cmd *cobra.Command) string {
 // handleTableFormat handles table format output
 func handleTableFormat(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, outputCtx *OutputResultsContext) error {
 	if outputCtx.Format == cli.FormatTable || outputCtx.FormatStr == "table" {
-		return outputTable(cmd, ctx, results, outputCtx.BufferCount, outputCtx.BufferSummary, outputCtx.StaleCASCleanupResult, outputCtx.RunIssues)
+		return outputTableWithUnfiltered(cmd, ctx, results, outputCtx.UnfilteredResults, outputCtx.BufferCount, outputCtx.BufferSummary, outputCtx.StaleCASCleanupResult, outputCtx.RunIssues)
 	}
 	return nil
 }

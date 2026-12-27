@@ -167,8 +167,9 @@ func wave5FinalizeAndOutputValidationResults(vpc *ValidationProgressContext, res
 		}
 		wave5MaybeSubmitAutoFixBatch(vpc, projectRoot, filterResultsByTierIfNeeded(vpc.Cmd, results))
 	}
+	rawResults := results
 	results = filterResultsByTierIfNeeded(vpc.Cmd, results)
-	return outputResults(vpc.Cmd, vpc.Ctx, results, nil, staleCASPtr, runIssues)
+	return outputResultsWithUnfiltered(vpc.Cmd, vpc.Ctx, results, rawResults, nil, staleCASPtr, runIssues)
 }
 
 // handleValidationCompletion handles successful validation completion
