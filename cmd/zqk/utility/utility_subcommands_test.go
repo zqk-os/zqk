@@ -14,9 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/cmd/zqk/system"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -181,10 +180,7 @@ func TestCycle141_ScenarioBuilder_PrepareObjectFromDataFile(t *testing.T) {
 
 func newTestScenarioBuilder(t *testing.T, targetDir string) *ScenarioBuilder {
 	t.Helper()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
+	coordinator := newTestCoordinator()
 	return &ScenarioBuilder{
 		projectRoot: targetDir,
 		config:      &ScenarioBuilderConfig{TargetDir: targetDir},
@@ -374,10 +370,7 @@ func TestCycle141_ValidateYAML_EdgeCases(t *testing.T) {
 
 func TestCycle141_ValidateYAML_RegisterHashEdgeCases(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -426,8 +419,7 @@ func TestCycle141_ScenarioBuilder_CreateScenarioBuilderHelper(t *testing.T) {
 		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
 	})
 
-	cmd := &cobra.Command{Use: "scenario-builder"}
-	cmd.SetContext(pkgctx.NewSystemContext())
+	cmd := newScenarioBuilderTestCmd()
 
 	sb, err := createScenarioBuilder(cmd, targetDir)
 	require.NoError(t, err)
@@ -443,16 +435,9 @@ func TestCycle141_ScenarioBuilder_CreateScenarioBuilderHelper(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_FindScenarioByName(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	sb := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
+	sb := NewScenarioBuilder(proj.Root, proj.FileStorage, newTestCoordinator())
 	sb.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
 	sb.secCtx = pkgctx.NewSystemSecurityContext()
 
@@ -466,10 +451,7 @@ func TestCycle141_ScenarioBuilder_FindScenarioByName(t *testing.T) {
 func TestCycle141_ScenarioBuilder_GenerateSpecs(t *testing.T) {
 	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
+	coordinator := newTestCoordinator()
 	sb := &ScenarioBuilder{
 		coordinator: coordinator,
 	}
@@ -627,10 +609,7 @@ func TestCycle141_ScenarioBuilder_EventSubscriber_Profiles(t *testing.T) {
 
 func TestCycle141_FixHashes_CollectFilesByKind(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
@@ -663,10 +642,7 @@ func TestCycle141_FixHashes_CollectFilesByKind(t *testing.T) {
 
 func TestCycle141_FixRegistration_ApplyFixFullCycle(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	configDir := filepath.Join(proj.Root, paths.ProcessInternalConfigsDir)
 	require.NoError(t, fileutil.MkdirAll(configDir, paths.DirPerm755))
@@ -706,10 +682,7 @@ func TestCycle141_FixRegistration_ApplyFixFullCycle(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_CopyBootstrapConfigFiles_Execution(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	specsDir := filepath.Join(proj.Root, paths.ProcessInternalDir)
 	require.NoError(t, fileutil.MkdirAll(specsDir, paths.DirPerm755))
@@ -725,14 +698,9 @@ func TestCycle141_ScenarioBuilder_CopyBootstrapConfigFiles_Execution(t *testing.
 	targetInternal := filepath.Join(targetScenarioDir, paths.ProcessInternalDir)
 	require.NoError(t, fileutil.MkdirAll(targetInternal, paths.DirPerm755))
 
-	origWd, err := fileutil.Getwd()
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, fileutil.Chdir(origWd))
-	}()
-	require.NoError(t, fileutil.Chdir(targetScenarioDir))
+	chdirForTest(t, targetScenarioDir)
 
-	err = sb.copyBootstrapConfigFiles(targetInternal)
+	err := sb.copyBootstrapConfigFiles(targetInternal)
 	require.NoError(t, err)
 
 	copiedPath := filepath.Join(targetInternal, "id_prefixes_config.yaml")
@@ -788,10 +756,7 @@ func TestCycle141_ScenarioBuilder_DataLoader_References_Unit(t *testing.T) {
 }
 
 func TestCycle141_ScenarioBuilder_Build_EdgeCases(t *testing.T) {
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
+	coordinator := newTestCoordinator()
 	sb := &ScenarioBuilder{
 		config:      &ScenarioBuilderConfig{},
 		coordinator: coordinator,
@@ -818,15 +783,7 @@ func TestCycle141_ScenarioBuilder_Build_EdgeCases(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_Handlers_DryRunAndConfigure(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
-
-	cmd := &cobra.Command{Use: "scenario-builder"}
-	cmd.SetContext(pkgctx.NewSystemContext())
+	proj, cmd := newScenarioBuilderCmdFixture(t)
 	sb, err := createScenarioBuilder(cmd, proj.Root)
 	require.NoError(t, err)
 	sb.secCtx = pkgctx.NewSystemSecurityContext()
@@ -893,10 +850,7 @@ func TestCycle141_CleanObjectForUpdate(t *testing.T) {
 }
 
 func TestCycle141_TrackValidationScope_NormalAndPanicRecovery(t *testing.T) {
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
+	coordinator := newTestCoordinator()
 	sb := &ScenarioBuilder{coordinator: coordinator}
 	ctx := pkgctx.NewSystemContext()
 
@@ -1220,12 +1174,7 @@ func TestCycle141_ScenarioBuilder_LoadHelpers_ConfigApplication(t *testing.T) {
 
 func TestCycle141_FixRegistration_Helpers(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{resetCacheHandler: true, shutdownHashRegistries: true})
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileHuman))
 	val := validation.NewIDValidator(proj.Root)
@@ -1261,39 +1210,7 @@ func TestCycle141_FixRegistration_Helpers(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_ProcessObjectsSequentially_AllBranches(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	sb := &ScenarioBuilder{
-		projectRoot: proj.Root,
-		storage:     proj.FileStorage,
-		coordinator: coordinator,
-		secCtx:      pkgctx.NewSystemSecurityContext(),
-		config:      &ScenarioBuilderConfig{TargetDir: proj.Root},
-		force:       true,
-		generated:   make(map[string]int),
-	}
-
-	var counter int
-	var counterMu sync.Mutex
-	var wg sync.WaitGroup
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &wg,
-		validationCounter:   &counter,
-		validationCounterMu: &counterMu,
-	}
+	sb, state := newForcedLayerFixture(t)
 
 	// 1. Missing referenced objects branch
 	sb.dataFileObjects = []map[string]any{
@@ -1319,17 +1236,9 @@ func TestCycle141_ScenarioBuilder_ProcessObjectsSequentially_AllBranches(t *test
 
 func TestCycle141_ScenarioBuilder_PipelineStages_Direct(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{seedSchema: true, resetCacheHandler: true, shutdownHashRegistries: true})
 
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
+	coordinator := newTestCoordinator()
 	sb := &ScenarioBuilder{
 		projectRoot: proj.Root,
 		coordinator: coordinator,
@@ -1384,53 +1293,16 @@ func TestCycle141_ScenarioBuilder_CopyBootstrapConfigFiles_FallbackSearch(t *tes
 	targetInternal := filepath.Join(emptyDir, "target_internal")
 	require.NoError(t, fileutil.MkdirAll(targetInternal, paths.DirPerm755))
 
-	origWd, err := fileutil.Getwd()
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, fileutil.Chdir(origWd))
-	}()
-	require.NoError(t, fileutil.Chdir(emptyDir))
+	chdirForTest(t, emptyDir)
 
-	err = sb.copyBootstrapConfigFiles(targetInternal)
+	err := sb.copyBootstrapConfigFiles(targetInternal)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot find source bootstrap directory")
 }
 
 func TestCycle141_ScenarioBuilder_CreateObjectInLayer_Direct(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	sb := &ScenarioBuilder{
-		projectRoot: proj.Root,
-		storage:     proj.FileStorage,
-		coordinator: coordinator,
-		secCtx:      pkgctx.NewSystemSecurityContext(),
-		config:      &ScenarioBuilderConfig{TargetDir: proj.Root},
-		force:       true,
-		generated:   make(map[string]int),
-	}
-
-	var counter int
-	var counterMu sync.Mutex
-	var wg sync.WaitGroup
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &wg,
-		validationCounter:   &counter,
-		validationCounterMu: &counterMu,
-	}
+	sb, state := newForcedLayerFixture(t)
 
 	ctx := pkgctx.NewSystemContext()
 	var createdMu, skippedMu sync.Mutex
@@ -1451,12 +1323,7 @@ func TestCycle141_ScenarioBuilder_CreateObjectInLayer_Direct(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_LifecycleObjects_Branches(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{seedSchema: true, resetCacheHandler: true, shutdownHashRegistries: true})
 
 	sb := &ScenarioBuilder{
 		projectRoot: proj.Root,
@@ -1481,17 +1348,8 @@ func TestCycle141_ScenarioBuilder_LifecycleObjects_Branches(t *testing.T) {
 
 func TestCycle141_ScenarioBuilder_CreateScenarioBuilder_CacheHandlerAndDirErrors(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
-
-	cmd := &cobra.Command{Use: "scenario-builder"}
-	cliCtx := cli.ContextForProjectRoot(proj.Root).WithProfile("human")
-	cli.SetContext(cmd, cliCtx)
-	cmd.SetContext(pkgctx.NewSystemContext())
+	proj, cmd := newScenarioBuilderCmdFixture(t)
+	cli.SetContext(cmd, cli.ContextForProjectRoot(proj.Root).WithProfile("human"))
 
 	sb, err := createScenarioBuilder(cmd, proj.Root)
 	require.NoError(t, err)
@@ -1531,12 +1389,7 @@ func TestCycle141_ScenarioBuilder_CreateScenarioBuilder_CacheHandlerAndDirErrors
 
 func TestCycle141_FixHashes_CommandExecution_ErrorBranches(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		storage.SetCacheOperationHandler(nil)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{resetCacheHandler: true, shutdownHashRegistries: true})
 
 	// 1. Invalid flags (kind and internal together)
 	cmd := NewFixHashesCmd()

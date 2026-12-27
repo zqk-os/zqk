@@ -8,14 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	cli "github.com/zqk-os/zqk/pkg/cliapp"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -122,13 +117,7 @@ func TestLoadHelpers(t *testing.T) {
 	assert.False(t, st.IsZero())
 
 	// applyConfigToBuilder
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
+	builder := newScenarioHarness(t, scenarioHarnessOpts{}).builder
 
 	applyConfigToBuilder(builder, configMap)
 	assert.Equal(t, []string{"backlog_item", "goal"}, builder.config.Kinds)
@@ -159,19 +148,7 @@ func TestLoadHelpers(t *testing.T) {
 
 func TestScenarioBuilder_ScenarioManagement(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	tmpDir := proj.Root
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	builder := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, logger: true}).builder
 
 	// Test helper functions
 	assert.Equal(t, "SCN-MYTEST", generateScenarioID("my-test"))
@@ -216,15 +193,8 @@ func TestScenarioBuilder_ScenarioManagement(t *testing.T) {
 
 func TestLifecycleCreator(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.config.TargetDir = tmpDir
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{logger: true, configTargetDir: true})
+	builder := h.builder
 
 	// 1. Non-existent directory -> should return nil gracefully
 	ctx := context.Background()
@@ -236,7 +206,7 @@ func TestLifecycleCreator(t *testing.T) {
 	assert.Equal(t, "CUSTOM", getObjectTypeAbbreviationForLifecycle("custom"))
 
 	// 3. Create lifecycles directory with valid lifecycle file
-	lifecyclesDir := filepath.Join(tmpDir, paths.ProcessInternalLifecyclesDir)
+	lifecyclesDir := filepath.Join(h.root, paths.ProcessInternalLifecyclesDir)
 	require.NoError(t, fileutil.MkdirAll(lifecyclesDir, paths.DirPerm755))
 
 	lifecycleContent := `object_type: task

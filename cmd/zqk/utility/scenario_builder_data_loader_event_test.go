@@ -1,30 +1,21 @@
 package utility
 
 import (
-	"github.com/zqk-os/zqk/pkg/datacell"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/paths"
-
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // TestHandleLoadDataFile_EmitsEvents tests that handleLoadDataFile emits proper events
 func TestHandleLoadDataFile_EmitsEvents(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-	dataFile := filepath.Join(tmpDir, "test-data.yaml")
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true})
 
 	// Create test YAML file
-	yamlContent := `- kind: account
+	dataFile := writeScenarioDataFile(t, h.root, `- kind: account
   title: System Account
   username: system
   status: active
@@ -32,50 +23,16 @@ func TestHandleLoadDataFile_EmitsEvents(t *testing.T) {
   id: WS-001
   title: Test Workstream
   status: active
-`
-
-	if err := fileutil.WriteFile(dataFile, []byte(yamlContent), paths.FilePerm644); err != nil {
-		t.Fatalf("Failed to write test data file: %v", err)
-	}
-
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.projectRoot = tmpDir
+`)
 
 	// Capture events
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
-
-	flags := &ScenarioBuilderFlags{
-		DataFile: dataFile,
-		Force:    false,
-	}
+	testLogger := subscribeTestEventLogger(h.coordinator)
 
 	// Load data file
-	if err := handleLoadDataFile(nil, builder, flags); err != nil {
-		t.Fatalf("handleLoadDataFile failed: %v", err)
-	}
+	loadScenarioDataFile(t, h.builder, dataFile)
 
 	// Verify data was loaded
-	if len(builder.dataFileObjects) == 0 {
+	if len(h.builder.dataFileObjects) == 0 {
 		t.Fatal("Expected dataFileObjects to be populated after handleLoadDataFile")
 	}
 
@@ -106,41 +63,18 @@ func TestHandleLoadDataFile_EmitsEvents(t *testing.T) {
 // TestHandleLoadDataFile_EmitsErrorOnFileNotFound tests error event emission
 func TestHandleLoadDataFile_EmitsErrorOnFileNotFound(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.projectRoot = tmpDir
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true})
 
 	// Capture events
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
+	testLogger := subscribeTestEventLogger(h.coordinator)
 
 	flags := &ScenarioBuilderFlags{
-		DataFile: filepath.Join(tmpDir, "nonexistent.yaml"),
+		DataFile: filepath.Join(h.root, "nonexistent.yaml"),
 		Force:    false,
 	}
 
 	// Load data file - should fail
-	err := handleLoadDataFile(nil, builder, flags)
+	err := handleLoadDataFile(nil, h.builder, flags)
 	if err == nil {
 		t.Fatal("Expected error when file doesn't exist")
 	}
@@ -157,26 +91,10 @@ func TestHandleLoadDataFile_EmitsErrorOnFileNotFound(t *testing.T) {
 // TestBuildFromDataFile_EmitsEvents tests that BuildFromDataFile emits proper events
 func TestBuildFromDataFile_EmitsEvents(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config.TargetDir = tmpDir
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true, configTargetDir: true})
 
 	// Set dataFileObjects to simulate loaded data
-	builder.dataFileObjects = []map[string]any{
+	h.builder.dataFileObjects = []map[string]any{
 		{
 			objects.FieldKeyKind:  "account",
 			objects.FieldKeyTitle: "Test Account",
@@ -185,17 +103,9 @@ func TestBuildFromDataFile_EmitsEvents(t *testing.T) {
 	}
 
 	// Capture events
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
+	testLogger := subscribeTestEventLogger(h.coordinator)
 
-	ctx := pkgctx.NewSystemContext()
-	if err := builder.BuildFromDataFile(ctx); err != nil {
+	if err := h.builder.BuildFromDataFile(pkgctx.NewSystemContext()); err != nil {
 		t.Errorf("BuildFromDataFile: %v", err)
 	}
 
