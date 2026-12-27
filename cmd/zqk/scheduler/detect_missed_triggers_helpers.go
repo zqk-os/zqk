@@ -6,6 +6,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // buildLastCompletionsMap builds a map of last completion times by job ID
@@ -68,33 +69,20 @@ func missedTriggerAssessmentParts(missedCount int, firstMissed, lastRun time.Tim
 		// High-frequency schedule: many "misses" may be grace-window noise
 		if approxInterval < 2*time.Minute && missedCount >= 8 {
 			return missedAssessmentHF, fmt.Sprintf("high-frequency timer (~%s between runs); %d gaps — often timing/grace, not necessarily outages",
-				formatDurationShort(approxInterval), missedCount)
+				strutil.FormatDurationShort(approxInterval), missedCount)
 		}
 		if approxInterval < 10*time.Minute && missedCount >= 15 {
 			return missedAssessmentFQ, fmt.Sprintf("frequent schedule (~%s); many misses — check daemon load or widen grace if expected",
-				formatDurationShort(approxInterval))
+				strutil.FormatDurationShort(approxInterval))
 		}
 	}
 	if late >= 48*time.Hour && (approxInterval == 0 || approxInterval >= 12*time.Hour) {
-		return missedAssessmentST, fmt.Sprintf("first missed slot was %s ago — worth investigating (daemon downtime or job errors)", formatDurationShort(late))
+		return missedAssessmentST, fmt.Sprintf("first missed slot was %s ago — worth investigating (daemon downtime or job errors)", strutil.FormatDurationShort(late))
 	}
 	if !lastRun.IsZero() && lastRun.Before(firstMissed) {
 		return missedAssessmentLR, fmt.Sprintf("%d missed expected run(s) since last successful completion", missedCount)
 	}
 	return missedAssessmentM, fmt.Sprintf("%d missed expected run(s); first gap at %s", missedCount, firstMissed.Format(time.RFC3339))
-}
-
-func formatDurationShort(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("%ds", int(d.Round(time.Second)/time.Second))
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d.Round(time.Minute)/time.Minute))
-	}
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%dh", int(d.Round(time.Hour)/time.Hour))
-	}
-	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
 // parseCronSchedule parses a cron expression and returns a schedule
