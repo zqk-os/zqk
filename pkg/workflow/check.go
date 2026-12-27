@@ -144,7 +144,7 @@ func CheckPriorityPlanAdherence(
 	return "", true
 }
 
-// CheckBranchBase checks whether HEAD is rebased on top of the local main branch.
+// CheckBranchBase checks whether HEAD already contains the tip of the local main branch.
 func CheckBranchBase(projectRoot string) (string, bool) {
 	mergeBaseOut, err := execwrap.OutputInDir(projectRoot, "git", "merge-base", "HEAD", "main")
 	if err != nil {
@@ -153,7 +153,7 @@ func CheckBranchBase(projectRoot string) (string, bool) {
 	mainRevOut, err := execwrap.OutputInDir(projectRoot, "git", "rev-parse", "main")
 	if err == nil {
 		if strings.TrimSpace(mergeBaseOut) != strings.TrimSpace(mainRevOut) {
-			return "Branch is not based on latest main. Run 'git fetch origin main && git rebase origin/main'.", false
+			return "Branch is not based on latest main. Run 'git fetch origin && git merge --no-edit origin/main' (never rebase or force-push).", false
 		}
 	}
 	return "", true

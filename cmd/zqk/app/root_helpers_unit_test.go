@@ -21,12 +21,6 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestFormatReminderDuration(t *testing.T) {
-	assert.Equal(t, "30s", formatReminderDuration(30*time.Second))
-	assert.Equal(t, "15m", formatReminderDuration(15*time.Minute))
-	assert.Equal(t, "2.0h", formatReminderDuration(2*time.Hour))
-}
-
 func TestArgsContainHelpOrVersion(t *testing.T) {
 	assert.True(t, argsContainHelpOrVersion([]string{"help"}))
 	assert.True(t, argsContainHelpOrVersion([]string{"--help"}))

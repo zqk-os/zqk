@@ -130,8 +130,8 @@ var catalog = []catalogEntry{
 		events: []string{EventStaleBaseBlocked},
 		step: Step{
 			PolicyID:    "POL-WORKFLOW-003",
-			GuidingStep: "Fail-closed upstream sync violation: active branch is behind origin/main. Pushing or building on a stale base causes PR merge conflicts and redundant CI cycles. Sync local main and rebase before executing: git fetch origin && git rebase origin/main.",
-			CommandHint: "git fetch origin && git rebase origin/main",
+			GuidingStep: "Fail-closed upstream sync violation: active branch is behind origin/main. Pushing or building on a stale base causes PR merge conflicts and redundant CI cycles. Sync by merging before executing: on a feature branch run git fetch origin && git merge --no-edit origin/main; on main run git fetch origin && git merge --ff-only origin/main. Never rebase or force-push.",
+			CommandHint: "git fetch origin && git merge --no-edit origin/main",
 		},
 	},
 }

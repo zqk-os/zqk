@@ -87,13 +87,17 @@ func TestCov85CheckValidationTimeout_FallbackFinalizesWithAllOrMissingObjects(t 
 	if !done {
 		t.Fatal("fully accounted fallback must finish the run")
 	}
-	cov85RequireCheckExit(t, "fallback with stateless objects", err, 3)
+	if err != nil {
+		t.Fatalf("fallback with stateless objects reports only Tier 3 informational findings and must exit 0, got %v", err)
+	}
 	if s := out.String(); !strings.Contains(s, "G-COV85-0") || !strings.Contains(s, "G-COV85-1") {
 		t.Fatalf("fallback completion must output every enqueued object, got %q", s)
 	}
 
 	missing, missingOut := cov85VPC(t, 3, 1)
-	cov85RequireCheckExit(t, "fallback with unaccounted objects", finalizeFallbackTimeoutCompletion(missing, false, time.Minute, 1, 0, 1, 0), 3)
+	if err := finalizeFallbackTimeoutCompletion(missing, false, time.Minute, 1, 0, 1, 0); err != nil {
+		t.Fatalf("fallback with unaccounted objects reports only Tier 3 informational misses and must exit 0, got %v", err)
+	}
 	if s := missingOut.String(); !strings.Contains(s, "G-COV85-2") {
 		t.Fatalf("unaccounted objects must still be reported, got %q", s)
 	}
@@ -152,7 +156,9 @@ func TestCov85CheckValidationCompletion_CheckCompletionQueueStates(t *testing.T)
 	if !done {
 		t.Fatal("one missing object of 300 is within tolerance and must finish")
 	}
-	cov85RequireCheckExit(t, "tolerated completion", err, 3)
+	if err != nil {
+		t.Fatalf("tolerated completion reports only a Tier 3 informational miss and must exit 0, got %v", err)
+	}
 	if toleratedOut.Len() == 0 {
 		t.Fatal("tolerated completion must emit final results")
 	}
@@ -163,7 +169,9 @@ func TestCov85CheckValidationCompletion_CheckCompletionQueueStates(t *testing.T)
 	if !done {
 		t.Fatal("stopped validator with stale progress must finish")
 	}
-	cov85RequireCheckExit(t, "stalled completion", err, 3)
+	if err != nil {
+		t.Fatalf("stalled completion reports only Tier 3 informational misses and must exit 0, got %v", err)
+	}
 	if s := stalledOut.String(); !strings.Contains(s, "G-COV85-9") {
 		t.Fatalf("stalled completion must report objects without state, got %q", s)
 	}

@@ -208,6 +208,12 @@ Hosts an authenticated HTTP API allowing web hooks and local IDE sidecars to int
 - Binding to plain non-loopback addresses (outside `127.0.0.1`) without both TLS encryption and token authentication is strictly rejected.
 - Graceful shutdown handles OS termination signals (`SIGINT`, `SIGTERM`), ensuring in-flight JSONL appends flush to disk before exit.
 
+#### SSE Stream Resume & Replay Limits (`GET /v1/feed/stream`)
+- **Every event has an SSE `id:`.** Feed events use their `event_id` (`AFE-...`). Rows written without one, such as `kernel_change` notifications, get a synthetic `FLN-<byte offset>-<content hash>` id. Treat ids as opaque cursors; the `data:` payload is unchanged.
+- **Resume** by sending the last id you processed as the `Last-Event-ID` header (or `?since=<id>`); events strictly after it replay, then the stream tails live.
+- **Replay limits:** without a cursor the newest `50` events replay; with a cursor at most `500` events replay. `?limit=<N>` overrides either bound (capped at `500`); `limit=0` tails live only.
+- **Gap events:** if the cursor is no longer in the feed log (rotated, truncated, or never issued), or more than the replay limit of events followed it, the server sends `event: gap` before replaying. Its JSON carries `reason` (`unknown_event_id` or `replay_window_exceeded`), `requested_id`, `oldest_servable_id` (first replayed event, omitted when none), `skipped` (known only for `replay_window_exceeded`), and `replay_limit`. A gap frame has no `id:`, so reconnecting still resumes from your last real event. On a gap, re-sync state from `zqk object list` / `zqk feed tail` before trusting the stream again. With `limit=0` a known cursor skips replay without a gap; an unknown cursor still yields one.
+
 #### Ingress Bridge (`zqk feed bridge-ingest`)
 Enables bidirectional communication with chat platforms. The ingress adapter parses native payloads from Slack, Microsoft Teams, Telegram, and Signal, mapping external author and message text into standardized ZQK `SteerInput` structures.
 
