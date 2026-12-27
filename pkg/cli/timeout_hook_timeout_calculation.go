@@ -35,6 +35,13 @@ const (
 	agentExecuteDefaultTimeout      = 4 * time.Hour
 	agentExecuteDefaultIdleShutdown = 5 * time.Minute
 
+	// agentLaunchCommandFragment identifies `zqk agent launch` open-source model
+	// harness runs; local models can think for minutes between tool calls, so the
+	// idle window is wider than agent execute's.
+	agentLaunchCommandFragment     = "agent launch"
+	agentLaunchDefaultTimeout      = 4 * time.Hour
+	agentLaunchDefaultIdleShutdown = 30 * time.Minute
+
 	// agentCapWaitCommandFragment identifies `zqk agent cap wait` invocations so they
 	// never fall back to the 10s idle watchdog, 2m child cap, or short metrics baseline
 	// when config/command_timeouts.yaml is absent in a consumer repository.
@@ -93,6 +100,12 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		fragment:              agentExecuteCommandFragment,
 		timeout:               agentExecuteDefaultTimeout,
 		idleShutdown:          agentExecuteDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              agentLaunchCommandFragment,
+		timeout:               agentLaunchDefaultTimeout,
+		idleShutdown:          agentLaunchDefaultIdleShutdown,
 		childMaxTimeoutExempt: true,
 	},
 	{
