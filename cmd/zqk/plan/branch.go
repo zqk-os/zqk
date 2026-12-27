@@ -13,10 +13,13 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/gitconstants"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -279,6 +282,7 @@ func provisionPlanWorktree(
 			return nil, errfmt.Errorf("failed to add worktree %s for existing branch %s: %v (%s)", worktreePath, branchName, err, strings.TrimSpace(out))
 		}
 		res.Action = "worktree_existing"
+		linkPlanWorktree(ctx, repoDir, worktreePath, res.PlanID, branchName)
 		return res, nil
 	}
 
@@ -292,7 +296,24 @@ func provisionPlanWorktree(
 		return nil, errfmt.Errorf("failed to add worktree %s on new branch %s from %s: %v (%s)", worktreePath, branchName, baseRef, err, strings.TrimSpace(out))
 	}
 	res.Action = "worktree_create"
+	linkPlanWorktree(ctx, repoDir, worktreePath, res.PlanID, branchName)
 	return res, nil
+}
+
+// linkPlanWorktree ties the worktree to its plan so disk maintenance removes
+// it only after the plan has ended and the worktree is clean and merged.
+func linkPlanWorktree(ctx context.Context, repoDir, worktreePath, planID, branchName string) {
+	if !filepath.IsAbs(worktreePath) {
+		worktreePath = filepath.Join(repoDir, worktreePath)
+	}
+	link := diskmaint.WorktreeLink{TaskID: planID, Branch: branchName, LinkedBy: paths.CLIUsage("plan", "branch")}
+	if err := diskmaint.WriteWorktreeTaskLink(ctx, worktreePath, link); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("link plan worktree failed; disk maintenance will keep it").
+			WithError(err).
+			String("worktree", worktreePath).
+			Log()
+	}
 }
 
 func provisionPlanCheckout(

@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // CleanupEventsContext groups state for cleanup events from metric
@@ -86,7 +87,7 @@ func loadMetricAndExtractEventIDs(cleanupCtx *CleanupEventsContext) ([]string, e
 // handleDeleteCleanupFromMetric handles deletion cleanup from metric
 func handleDeleteCleanupFromMetric(cleanupCtx *CleanupEventsContext, eventIDs []string) error {
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "\n⚠️  Deleting %d events from metric %s...\n", len(eventIDs), cleanupCtx.MetricID)
+	fmt.Fprintf(&buf, "\n"+strutil.GlyphWarning+"  Deleting %d events from metric %s...\n", len(eventIDs), cleanupCtx.MetricID)
 	if err := cli.WriteOutput(cleanupCtx.Cmd, buf.Bytes()); err != nil {
 		return err
 	}
@@ -99,9 +100,9 @@ func handleDeleteCleanupFromMetric(cleanupCtx *CleanupEventsContext, eventIDs []
 
 	buf.Reset()
 	if deletedCount == 0 {
-		buf.WriteString("  ⚠️  Warning: 0 events deleted. Events may not exist or may already be deleted.\n")
+		buf.WriteString("  " + strutil.GlyphWarning + "  Warning: 0 events deleted. Events may not exist or may already be deleted.\n")
 	} else {
-		fmt.Fprintf(&buf, "  ✅ Events deleted: %d\n", deletedCount)
+		fmt.Fprintf(&buf, "  "+strutil.GlyphSuccessEmoji+" Events deleted: %d\n", deletedCount)
 		handleCacheInvalidationForDelete(cleanupCtx, eventIDs, &buf)
 	}
 
@@ -124,10 +125,10 @@ func handleArchiveCleanupFromMetric(cleanupCtx *CleanupEventsContext, eventIDs [
 
 	buf.Reset()
 	if archivedCount == 0 {
-		buf.WriteString("  ⚠️  Warning: 0 events archived. Events may not exist or may already be archived.\n")
-		buf.WriteString("  ℹ️  Note: Events may need to be deleted directly from filesystem if BulkUpdate fails.\n")
+		buf.WriteString("  " + strutil.GlyphWarning + "  Warning: 0 events archived. Events may not exist or may already be archived.\n")
+		buf.WriteString("  " + strutil.GlyphInfo + "  Note: Events may need to be deleted directly from filesystem if BulkUpdate fails.\n")
 	} else {
-		fmt.Fprintf(&buf, "  ✅ Events archived: %d\n", archivedCount)
+		fmt.Fprintf(&buf, "  "+strutil.GlyphSuccessEmoji+" Events archived: %d\n", archivedCount)
 	}
 
 	return cli.WriteOutput(cleanupCtx.Cmd, buf.Bytes())

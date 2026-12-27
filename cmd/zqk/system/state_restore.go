@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -134,13 +135,13 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 		}
 
 		totalSkipped := len(plan.Skipped) + plan.InvalidCount + stats.Skipped
-		cmd.Printf("✅ Restore complete. %d objects written (%d created, %d updated), %d skipped.\n",
+		cmd.Printf(strutil.GlyphSuccessEmoji+" Restore complete. %d objects written (%d created, %d updated), %d skipped.\n",
 			stats.Written, len(plan.Created), len(plan.Updated), totalSkipped)
 		if len(plan.ResolvedInTargetRefs) > 0 {
-			cmd.Printf("ℹ️  Resolved %d external reference(s) already present in target kernel.\n", len(plan.ResolvedInTargetRefs))
+			cmd.Printf(strutil.GlyphInfo+"  Resolved %d external reference(s) already present in target kernel.\n", len(plan.ResolvedInTargetRefs))
 		}
 		if len(plan.MissingRefs) > 0 {
-			cmd.Printf("⚠️  Warning: %d unresolved reference(s) in restored objects: %s (run '%s' for full integrity details)\n",
+			cmd.Printf(strutil.GlyphWarning+"  Warning: %d unresolved reference(s) in restored objects: %s (run '%s' for full integrity details)\n",
 				len(plan.MissingRefs), formatBoundedIDList(plan.MissingRefs, 10), paths.CLIUsage("system", "check"))
 		}
 		return nil
@@ -179,7 +180,7 @@ func renderStateRestoreDryRun(cmd *cobra.Command, plan *storage.SelectiveImportP
 		cmd.Printf("  External refs resolved in target (%d): %s\n", len(plan.ResolvedInTargetRefs), formatBoundedIDList(plan.ResolvedInTargetRefs, 10))
 	}
 	if len(plan.MissingRefDiagnostics) > 0 {
-		cmd.Printf("  ⚠️  Missing external refs (%d):\n", len(plan.MissingRefDiagnostics))
+		cmd.Printf("  "+strutil.GlyphWarning+"  Missing external refs (%d):\n", len(plan.MissingRefDiagnostics))
 		limit := len(plan.MissingRefDiagnostics)
 		if limit > 20 {
 			limit = 20

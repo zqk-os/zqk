@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewValidateCmd creates a new validate command
@@ -189,7 +190,7 @@ func validateKind(cmd *cobra.Command, storageProvider storage.ObjectStorageProvi
 		if objID == emptyValue {
 			invalidCount++
 			if !quiet {
-				cmd.PrintErrf("  ⚠️  [%s] Object missing id field\n", kind)
+				cmd.PrintErrf("  "+strutil.GlyphWarning+"  [%s] Object missing id field\n", kind)
 				logging.Fluent(logger).Warn("Object missing id field").Log()
 			}
 			continue
@@ -197,7 +198,7 @@ func validateKind(cmd *cobra.Command, storageProvider storage.ObjectStorageProvi
 		if objKind := objects.GetString(obj, objects.FieldKeyKind); objKind != kind {
 			invalidCount++
 			if !quiet {
-				cmd.PrintErrf("  ⚠️  %s: kind mismatch (expected %s, got %s)\n", objID, kind, objKind)
+				cmd.PrintErrf("  "+strutil.GlyphWarning+"  %s: kind mismatch (expected %s, got %s)\n", objID, kind, objKind)
 				logging.Fluent(logger).Warn(fmt.Sprintf("%s: kind mismatch (expected %s, got %s)", objID, kind, objKind)).Log()
 			}
 			continue

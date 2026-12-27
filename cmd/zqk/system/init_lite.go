@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -176,7 +177,7 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 	}
 
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "✓ Initialized ZQK Lite (zgrep-first) workspace in %s\n", projectRoot)
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Initialized ZQK Lite (zgrep-first) workspace in %s\n", projectRoot)
 	fmt.Fprintf(out, "  • Zero-bloat footprint: created %s/{cache,logs,state,metrics} (no .zqk/process CAS objects seeded)\n", paths.ProjectDataDir)
 	if configWritten {
 		fmt.Fprintf(out, "  • Wrote lite profile config: %s (zgrep, refactor, metrics enabled; process_graph disabled)\n", filepath.Join(paths.ConfigDir, paths.ZqkConfigFileName))
