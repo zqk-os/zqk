@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -186,42 +188,66 @@ func (m *ToolUtilizationMetrics) SummaryTable() string {
 	sb.WriteString("================================================================================\n")
 	sb.WriteString("            AMBIENT TOOL UTILIZATION & EFFECTIVENESS REPORT                     \n")
 	sb.WriteString("================================================================================\n")
-	fmt.Fprintf(&sb, "Generated At:                  %s\n", m.GeneratedAt.UTC().Format(time.RFC3339))
+	pairs := []strutil.KeyValue{{Key: "Generated At", Value: m.GeneratedAt.UTC().Format(time.RFC3339)}}
 	if m.Window > 0 {
-		fmt.Fprintf(&sb, "Window:                        %s\n", m.Window)
+		pairs = append(pairs, strutil.KeyValue{Key: "Window", Value: m.Window.String()})
 	}
-	fmt.Fprintf(&sb, "Total Invocations:             %d\n", m.TotalInvocations)
-	fmt.Fprintf(&sb, "Success Rate:                  %.1f%% (%d passed, %d failed)\n", m.SuccessRate*100, m.SuccessCount, m.FailureCount)
-	fmt.Fprintf(&sb, "Specialized Adoption Rate:     %.1f%% (%d specialized, %d fallback)\n", m.SpecializedAdoptionRate*100, m.SpecializedInvocations, m.FallbackInvocations)
-	fmt.Fprintf(&sb, "Fallback Rate:                 %.1f%%\n", m.FallbackRate*100)
-	fmt.Fprintf(&sb, "Average Latency:               %s\n", m.AverageDuration.Round(time.Microsecond))
-	fmt.Fprintf(&sb, "Total Tokens Used:             %d\n", m.TotalTokensUsed)
-	fmt.Fprintf(&sb, "Total Tokens Saved:            %d\n", m.TotalTokensSaved)
-	fmt.Fprintf(&sb, "Avg Tokens Saved / Spec Call:  %.1f\n", m.AverageTokensSavedPerSpecializedCall)
+	pairs = append(pairs,
+		strutil.KeyValue{Key: "Total Invocations", Value: strconv.FormatInt(m.TotalInvocations, 10)},
+		strutil.KeyValue{Key: "Success Rate", Value: fmt.Sprintf("%.1f%% (%d passed, %d failed)", m.SuccessRate*100, m.SuccessCount, m.FailureCount)},
+		strutil.KeyValue{Key: "Specialized Adoption Rate", Value: fmt.Sprintf("%.1f%% (%d specialized, %d fallback)", m.SpecializedAdoptionRate*100, m.SpecializedInvocations, m.FallbackInvocations)},
+		strutil.KeyValue{Key: "Fallback Rate", Value: fmt.Sprintf("%.1f%%", m.FallbackRate*100)},
+		strutil.KeyValue{Key: "Average Latency", Value: m.AverageDuration.Round(time.Microsecond).String()},
+		strutil.KeyValue{Key: "Total Tokens Used", Value: strconv.FormatInt(m.TotalTokensUsed, 10)},
+		strutil.KeyValue{Key: "Total Tokens Saved", Value: strconv.FormatInt(m.TotalTokensSaved, 10)},
+		strutil.KeyValue{Key: "Avg Tokens Saved / Spec Call", Value: fmt.Sprintf("%.1f", m.AverageTokensSavedPerSpecializedCall)},
+	)
+	sb.WriteString(strutil.KeyValueBlock{
+		Pairs:     pairs,
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  toolSummaryKeyWidth,
+	}.String())
 	sb.WriteString("--------------------------------------------------------------------------------\n")
 	sb.WriteString("PER-TOOL BREAKDOWN\n")
 	if len(m.ByTool) == 0 {
 		sb.WriteString("  (no recorded tool executions)\n")
 	} else {
-		tools := make([]string, 0, len(m.ByTool))
-		for t := range m.ByTool {
-			tools = append(tools, t)
-		}
-		sort.Strings(tools)
-		fmt.Fprintf(&sb, "  %-20s %-8s %-10s %-12s %-12s %-12s\n", "TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED")
-		for _, name := range tools {
-			st := m.ByTool[name]
-			fmt.Fprintf(&sb, "  %-20s %-8d %-10s %-12s %-12d %-12d\n",
-				st.ToolName,
-				st.TotalInvocations,
-				fmt.Sprintf("%d/%d", st.SuccessCount, st.TotalInvocations),
-				st.AverageDuration.Round(time.Microsecond),
-				st.TotalTokensUsed,
-				st.TotalTokensSaved)
-		}
+		sb.WriteString(m.perToolTable())
 	}
 	sb.WriteString("================================================================================\n")
 	return sb.String()
+}
+
+const toolSummaryKeyWidth = 30
+
+var perToolTableHeaders = []string{"TOOL", "CALLS", "SUCCESS", "AVG LATENCY", "TOKENS USED", "TOKENS SAVED"}
+
+func (m *ToolUtilizationMetrics) perToolTable() string {
+	tools := make([]string, 0, len(m.ByTool))
+	for t := range m.ByTool {
+		tools = append(tools, t)
+	}
+	sort.Strings(tools)
+	rows := make([][]string, 0, len(tools))
+	for _, name := range tools {
+		st := m.ByTool[name]
+		rows = append(rows, []string{
+			st.ToolName,
+			strconv.FormatInt(st.TotalInvocations, 10),
+			fmt.Sprintf("%d/%d", st.SuccessCount, st.TotalInvocations),
+			st.AverageDuration.Round(time.Microsecond).String(),
+			strconv.FormatInt(st.TotalTokensUsed, 10),
+			strconv.FormatInt(st.TotalTokensSaved, 10),
+		})
+	}
+	return strutil.Table{
+		Headers:   perToolTableHeaders,
+		Rows:      rows,
+		Indent:    "  ",
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    []int{20, 8, 10, 12, 12, 12},
+	}.String()
 }
 
 // ToJSON serializes the utilization metrics to formatted JSON.
