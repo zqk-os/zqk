@@ -837,7 +837,7 @@ func GetPromoteOnCreate(ctx stdcontext.Context) bool {
 // strictCASRequiredFieldsKey enforces schema required-field checks on direct CAS creates (`--cas`).
 type strictCASRequiredFieldsKey struct{}
 
-// WithStrictCASRequiredFields marks Create (`zqk new <kind> --cas`) to enforce schema
+// WithStrictCASRequiredFields marks Create (`zqk new <kind> --cas`, `object create --promote`) to enforce schema
 // required fields identically to promotion to `originated`, failing early rather than
 // landing a Tier 1 system-check blocker in CAS.
 func WithStrictCASRequiredFields(ctx stdcontext.Context) stdcontext.Context {

@@ -101,6 +101,11 @@ type PreparedContextInput struct {
 	TemplateID          string
 	MaxTokens           int
 	StrictTokenBudget   bool
+	// IncludeProjectIntent adds the active vision and mission as a "## Project Intent" block.
+	IncludeProjectIntent bool
+	// OmitTaskSteps drops role/task step sections for standing context composed without the
+	// delegated brief, which could otherwise contradict constraints only that brief states.
+	OmitTaskSteps bool
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -202,6 +207,10 @@ func AssemblePreparedContext(
 	if err != nil {
 		return PreparedContext{}, err
 	}
+	var projectIntent string
+	if in.IncludeProjectIntent {
+		projectIntent = agentprompt.LoadProjectIntentSection(ctx, sp, sec)
+	}
 
 	prompt, sizeReport, attributions, err := agentprompt.BuildTaskPromptWithStats(ctx, sp, sec, in.ProjectRoot, agentprompt.TaskPromptOptions{
 		TaskTitle:            out.Title,
@@ -213,6 +222,7 @@ func AssemblePreparedContext(
 		TaskContext:          taskContext,
 		TaskSteps:            taskSteps,
 		UpstreamDeliverables: upstreamDeliverables,
+		ProjectIntent:        projectIntent,
 		Host:                 resolvedHost,
 		WorkClass:            workClass,
 		RecommendedTier:      string(recommendedTier),
@@ -434,7 +444,7 @@ func buildPreparedPromptSections(
 	if out.Task != nil {
 		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
 	}
-	if !in.OmitMutationMandate || !workClass.IsCode() || taskStepsRaw != nil {
+	if !in.OmitTaskSteps && (!in.OmitMutationMandate || !workClass.IsCode() || taskStepsRaw != nil) {
 		taskSteps = agentprompt.FormatTaskStepsPromptSectionWithConstraints(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot, constraints)
 	}
 	upstreamDeliverables = formatPreparedUpstreamDeliverables(out.Deps)
