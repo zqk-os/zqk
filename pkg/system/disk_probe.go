@@ -7,9 +7,11 @@ package system
 import (
 	"errors"
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -106,9 +108,9 @@ func EvaluateDiskSpace(path string, totalBytes, availBytes uint64, thresholds Di
 		report.Status = DiskStatusFail
 		report.Detail = fmt.Sprintf(
 			"available disk space %s is below fail threshold %s (total %s, %.1f%% used)",
-			formatBytesGiB(availBytes),
-			formatBytesGiB(thresholds.FailBelowBytes),
-			formatBytesGiB(totalBytes),
+			strutil.FormatBytesGiB(availBytes),
+			strutil.FormatBytesGiB(thresholds.FailBelowBytes),
+			strutil.FormatBytesGiB(totalBytes),
 			report.UsedPercent,
 		)
 		report.Remediation = diskRemediationFail
@@ -116,9 +118,9 @@ func EvaluateDiskSpace(path string, totalBytes, availBytes uint64, thresholds Di
 		report.Status = DiskStatusWarn
 		report.Detail = fmt.Sprintf(
 			"available disk space %s is below warn threshold %s (total %s, %.1f%% used)",
-			formatBytesGiB(availBytes),
-			formatBytesGiB(thresholds.WarnBelowBytes),
-			formatBytesGiB(totalBytes),
+			strutil.FormatBytesGiB(availBytes),
+			strutil.FormatBytesGiB(thresholds.WarnBelowBytes),
+			strutil.FormatBytesGiB(totalBytes),
 			report.UsedPercent,
 		)
 		report.Remediation = diskRemediationWarn
@@ -126,15 +128,11 @@ func EvaluateDiskSpace(path string, totalBytes, availBytes uint64, thresholds Di
 		report.Status = DiskStatusPass
 		report.Detail = fmt.Sprintf(
 			"available disk space %s of %s (%.1f%% used)",
-			formatBytesGiB(availBytes),
-			formatBytesGiB(totalBytes),
+			strutil.FormatBytesGiB(availBytes),
+			strutil.FormatBytesGiB(totalBytes),
 			report.UsedPercent,
 		)
 	}
 
 	return report
-}
-
-func formatBytesGiB(b uint64) string {
-	return fmt.Sprintf("%.2f GiB", float64(b)/float64(bytesPerGiB))
 }
