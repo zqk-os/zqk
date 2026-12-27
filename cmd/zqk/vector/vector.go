@@ -3,6 +3,7 @@ package vector
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/events"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	vectorpkg "github.com/zqk-os/zqk/pkg/vector"
 )
 
@@ -120,22 +122,37 @@ func runVectorList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	activeOffsets := loadActiveSteeringOffsets(projectRoot, reg)
-	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "%-18s %-14s %-6s %-8s %-10s %-8s %-8s %s\n",
-		"VECTOR ID", "DIMENSION", "RANK", "WEIGHT", "THRESHOLD", "SCORE", "OFFSET", "STATUS")
-	fmt.Fprintln(out, strings.Repeat("─", 92))
-	for _, v := range vectors {
+	writeVectorListTable(cmd.OutOrStdout(), vectors, loadActiveSteeringOffsets(projectRoot, reg))
+	return nil
+}
+
+func writeVectorListTable(out io.Writer, vectors []vectorpkg.Vector, activeOffsets map[string]float64) {
+	rows := make([][]string, len(vectors))
+	for i, v := range vectors {
 		scoreStr := "-"
 		if !v.LastEvaluated.IsZero() || v.CurrentScore > 0 {
 			scoreStr = fmt.Sprintf("%.2f", v.CurrentScore)
 		}
 		offsetStr := fmt.Sprintf("%+.2f", round2(activeOffsets[v.ID]))
-		fmt.Fprintf(out, "%-18s %-14s %-6d %-8.2f %-10.2f %-8s %-8s %s\n",
-			v.ID, v.Dimension, v.PriorityRank, v.Weight, v.Threshold, scoreStr, offsetStr, strings.ToUpper(v.Status))
+		rows[i] = []string{v.ID, string(v.Dimension), strconv.Itoa(v.PriorityRank), fmt.Sprintf("%.2f", v.Weight),
+			fmt.Sprintf("%.2f", v.Threshold), scoreStr, offsetStr, strings.ToUpper(v.Status)}
 	}
-	return nil
+	fmt.Fprint(out, strutil.Table{
+		Headers:         vectorListHeaders,
+		HeaderRule:      "─",
+		HeaderRuleWidth: vectorListRuleWidth,
+		Rows:            rows,
+		Separator:       strutil.NarrowColumnSeparator,
+		Widths:          vectorListWidths,
+	}.String())
 }
+
+const vectorListRuleWidth = 92
+
+var (
+	vectorListHeaders = []string{"VECTOR ID", "DIMENSION", "RANK", "WEIGHT", "THRESHOLD", "SCORE", "OFFSET", "STATUS"}
+	vectorListWidths  = []int{18, 14, 6, 8, 10, 8, 8}
+)
 
 func evaluateTargetVectors(
 	cmd *cobra.Command,
