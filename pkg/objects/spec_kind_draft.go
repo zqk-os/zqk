@@ -8,9 +8,37 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 var ontologyStemPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+const (
+	minSuggestedIDPrefixLetters = 3
+	maxSuggestedIDPrefixLetters = 4
+)
+
+// SuggestKindIDPrefix derives a default ID prefix for a new kind from the initials of its
+// underscore-separated segments, padded from the last segment to three letters
+// (my_observation → MOB-, observation → OBS-). Returns "" for an empty ontology.
+func SuggestKindIDPrefix(ontology string) string {
+	parts := strings.FieldsFunc(strings.ToUpper(strings.TrimSpace(ontology)), func(r rune) bool { return r == '_' })
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) > maxSuggestedIDPrefixLetters {
+		parts = parts[:maxSuggestedIDPrefixLetters]
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		b.WriteByte(part[0])
+	}
+	last := parts[len(parts)-1]
+	for i := 1; b.Len() < minSuggestedIDPrefixLetters && i < len(last); i++ {
+		b.WriteByte(last[i])
+	}
+	return b.String() + "-"
+}
 
 // GenerateObjectSpecKindDraft returns a starter object_specs YAML document for a new kind.
 // It loads extendsName.yaml with full inheritance and materializes effective top-level defaults
@@ -60,6 +88,7 @@ func GenerateObjectSpecKindDraft(loader *SpecLoader, ontology, extendsName strin
 		Ontology       string         `yaml:"ontology"`
 		Extends        string         `yaml:"extends"`
 		Visibility     string         `yaml:"visibility"`
+		IDPrefixes     []string       `yaml:"id_prefixes,omitempty"`
 		StorageProfile string         `yaml:"storage_profile,omitempty"`
 		Traits         []string       `yaml:"traits,omitempty"`
 		ExcludeTraits  []string       `yaml:"exclude_traits,omitempty"`
@@ -70,6 +99,7 @@ func GenerateObjectSpecKindDraft(loader *SpecLoader, ontology, extendsName strin
 		Ontology:       ontology,
 		Extends:        extendsName,
 		Visibility:     visibility,
+		IDPrefixes:     []string{SuggestKindIDPrefix(ontology)},
 		StorageProfile: parent.StorageProfile,
 		Traits:         NewTraitRegistry().StripRedundantIncludedTraits(parent.ResolvedTraits),
 		ExcludeTraits:  append([]string(nil), parent.ExcludeTraits...),
@@ -103,7 +133,15 @@ func buildObjectSpecKindDraftComment(ontology, extendsName string, parent *Spec)
 	b.WriteString(string(datacell.ProfileStream))
 	b.WriteString(" for high-volume kinds listed in configs/high_volume_kinds.yaml).\n")
 	b.WriteString("# - Remove a copied default key to rely on inheritance; set explicitly to lock a value.\n")
+	b.WriteString("# - `id_prefixes` is a suggested default for new object IDs; it must not be another kind's prefix.\n")
 	b.WriteString("#\n")
+	b.WriteString("# Next steps: add fields, save this file, then register the kind (validates first; an invalid\n")
+	b.WriteString("# spec is refused and nothing is registered):\n")
+	b.WriteString("#   ")
+	b.WriteString(paths.CLIUsage("system", "spec-origination", "--ontology", ontology, "--dry-run=false"))
+	b.WriteString("\n# Then create objects of the kind:\n#   ")
+	b.WriteString(paths.CLIUsage("new", "object", ontology, `--title "..."`))
+	b.WriteString("\n#\n")
 	if parent != nil && parent.StorageProfile != emptyValue {
 		b.WriteString("# Effective defaults below include storage_profile=")
 		b.WriteString(parent.StorageProfile)

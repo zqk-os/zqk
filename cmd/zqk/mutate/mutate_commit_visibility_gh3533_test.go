@@ -177,7 +177,7 @@ func assertGH3533Planes(t *testing.T, root string, tc gh3533Case) {
 	cmd := mutate.NewMutateCmd()
 	proc, err := cli.NewProcessor(cmd)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = proc.Close() })
+	t.Cleanup(func() { assert.NoError(t, proc.Close()) })
 	ctx := context.Background()
 	for id, kind := range tc.casIDs {
 		assert.Falsef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "%s must not be on the draft plane", id)
