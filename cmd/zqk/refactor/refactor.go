@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -32,9 +31,6 @@ const (
 	errFormatUnsupported = "unsupported --format %q (use json, yaml or table)"
 	errDirRequired       = "--dir must not be blank"
 	errActionUnsupported = "unsupported --action %q (use replace or append)"
-	tableMinWidth        = 0
-	tableTabWidth        = 2
-	tablePadding         = 2
 	jsonIndent           = "  "
 )
 
@@ -272,9 +268,10 @@ func renderStructured(w io.Writer, format string, v any) error {
 	return enc.Encode(v)
 }
 
-func newTable(w io.Writer) *tabwriter.Writer {
-	return tabwriter.NewWriter(w, tableMinWidth, tableTabWidth, tablePadding, ' ', 0)
-}
+var (
+	planTableHeaders   = []string{"FILE", "KIND", "DESCRIPTION"}
+	impactTableHeaders = []string{"ROLE", "LOCATION", "CONTENT"}
+)
 
 func renderPlanTable(w io.Writer, p *refactor.Plan) error {
 	mode := "dry-run"
@@ -282,12 +279,11 @@ func renderPlanTable(w io.Writer, p *refactor.Plan) error {
 		mode = "applied"
 	}
 	fmt.Fprintf(w, "%s %s (%s, root %s)\n", p.Language, p.Operation, mode, p.Root)
-	tw := newTable(w)
-	fmt.Fprintln(tw, "FILE\tKIND\tDESCRIPTION")
-	for _, c := range p.Changes {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.File, c.Kind, c.Description)
+	rows := make([][]string, len(p.Changes))
+	for i, c := range p.Changes {
+		rows[i] = []string{c.File, string(c.Kind), c.Description}
 	}
-	if err := tw.Flush(); err != nil {
+	if err := (strutil.Table{Headers: planTableHeaders, Rows: rows}).Render(w); err != nil {
 		return err
 	}
 	for _, c := range p.Changes {
@@ -305,15 +301,14 @@ func renderImpactTable(w io.Writer, r *ImpactReport) error {
 	fmt.Fprintf(w, "impact of %s (%s): %d declaration(s), %d reference(s), %d call site(s) across %d file(s)\n",
 		r.Symbol, r.Language, r.BlastRadius.Declarations, r.BlastRadius.References,
 		r.BlastRadius.CallSites, r.BlastRadius.FileCount)
-	tw := newTable(w)
-	fmt.Fprintln(tw, "ROLE\tLOCATION\tCONTENT")
+	var rows [][]string
 	row := func(role string, ms []refactor.Match) {
 		for _, m := range ms {
-			fmt.Fprintf(tw, "%s\t%s:%d:%d\t%s\n", role, m.File, m.Line, m.Column, strings.TrimSpace(m.Content))
+			rows = append(rows, []string{role, fmt.Sprintf("%s:%d:%d", m.File, m.Line, m.Column), strings.TrimSpace(m.Content)})
 		}
 	}
 	row("declaration", r.Declarations)
 	row("reference", r.References)
 	row("call", r.CallSites)
-	return tw.Flush()
+	return strutil.Table{Headers: impactTableHeaders, Rows: rows}.Render(w)
 }

@@ -342,3 +342,50 @@ func keys(m map[string]mcp.Tool) []string {
 	}
 	return out
 }
+
+func TestRefactorTables_PinLayout(t *testing.T) {
+	t.Parallel()
+	var plan bytes.Buffer
+	err := renderPlanTable(&plan, &refactor.Plan{
+		Language:  "go",
+		Operation: "rename",
+		Root:      "/repo",
+		Changes: []refactor.Change{
+			{File: "calc/calc.go", Kind: "rename", Description: "ComputeValue -> Compute", DiffPreview: "-a\n+b"},
+			{File: "main.go", Kind: "rename", Description: "call site"},
+		},
+		Diagnostics: []refactor.Diagnostic{{Severity: "warning", Code: "R100", Message: "shadowed"}},
+	})
+	if err != nil {
+		t.Fatalf("renderPlanTable: %v", err)
+	}
+	var impact bytes.Buffer
+	err = renderImpactTable(&impact, &ImpactReport{
+		ImpactResult: &refactor.ImpactResult{
+			Language:     "go",
+			Symbol:       "ComputeValue",
+			Declarations: []refactor.Match{{File: "calc/calc.go", Line: 3, Column: 6, Content: " func ComputeValue(n int) int "}},
+			CallSites:    []refactor.Match{{File: "main.go", Line: 12, Column: 9, Content: "ComputeValue(3)"}},
+		},
+		BlastRadius: ImpactSummary{Declarations: 1, CallSites: 1, FileCount: 2},
+	})
+	if err != nil {
+		t.Fatalf("renderImpactTable: %v", err)
+	}
+	const wantPlan = "go rename (dry-run, root /repo)\n" +
+		"FILE          KIND    DESCRIPTION\n" +
+		"calc/calc.go  rename  ComputeValue -> Compute\n" +
+		"main.go       rename  call site\n" +
+		"\n--- calc/calc.go\n-a\n+b\n" +
+		"warning [R100] shadowed\n"
+	const wantImpact = "impact of ComputeValue (go): 1 declaration(s), 0 reference(s), 1 call site(s) across 2 file(s)\n" +
+		"ROLE         LOCATION          CONTENT\n" +
+		"declaration  calc/calc.go:3:6  func ComputeValue(n int) int\n" +
+		"call         main.go:12:9      ComputeValue(3)\n"
+	if plan.String() != wantPlan {
+		t.Errorf("plan table:\n got: %q\nwant: %q", plan.String(), wantPlan)
+	}
+	if impact.String() != wantImpact {
+		t.Errorf("impact table:\n got: %q\nwant: %q", impact.String(), wantImpact)
+	}
+}
