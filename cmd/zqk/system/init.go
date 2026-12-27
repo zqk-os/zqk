@@ -75,6 +75,15 @@ func applyInitHelp(initCmd *cobra.Command) {
 		"  - "+paths.ProcessDir+"/ directory structure for object storage",
 		"  - "+paths.DocsQualityDir+"/ default VDS profiles for `"+paths.CLIUsage("workflow", "vds", "evaluate")+"`",
 		"  - Initial configuration files",
+		"",
+		"Init defers per-write fsync barriers while seeding and issues one durability",
+		"barrier at the end. If init is interrupted before that barrier, rerun it:",
+		paths.ProjectDataDir+"/"+paths.StateDir+"/"+initIncompleteMarkerName+" makes the next greenfield init resume",
+		"instead of failing with \"project already initialized\".",
+		"",
+		"--lite seeds no Knowledge Kernel; kernel commands such as new, object list, and",
+		"system check fail with a pointer to '"+paths.CLIUsage("init", "--merge")+"', which expands",
+		"the workspace in place.",
 	).
 		AddExample("Greenfield: Initialize in current directory (Note: 'system init' is an alias)", "%s init").
 		AddExample("Clean kernel without starter spine", "%s init --no-starter").

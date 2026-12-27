@@ -158,7 +158,16 @@ sequenceDiagram
   3. **Negative Adversarial Boundary**: Boundary edge cases, error branches, and invalid inputs are tested and handled.
 - Once verified via `zqk agent validate`, `zqk agent next` advances the task lifecycle state and `zqk agent release` frees the claim lease.
 
-### 4. Self-Healing & Stall Recovery (`recover.go`)
+### 4. Orchestrated Task Validation Step (`orchestrate_validation.go`)
+`zqk agent orchestrate` (including `--no-execute`) attaches a `Validation Phase` step with `verification_strategy: command_exit_code` to each technical task. The step command comes from the backlog item, in this order:
+
+1. **Bound test cases:** `test_case` objects in the item's `test_case_refs`, its criteria's `test_case_refs`, or bound with `zqk test bind <TST-id> --bli <BLI-id>`. One counts only when `zqk test run` can execute it here: promoted off the draft plane, not archived or `scope: manual`, with linked criteria and a `path_or_id` that resolves in this repository. The command is `zqk test run <TST-id...>`, so any `path_or_id` runner (pytest, scripts, Go targets) works. Skipped test cases are listed with a reason, such as `TST-1 (missing test file for CRIT-1)`.
+2. **Project setting:** `agent.validation_command` in `config/zqk.yaml` or `config/zqk-local.yaml`, for example `python3 -m pytest tests`. It is split on whitespace and run without a shell, so shell syntax (`&&`, `|`, `;`, quotes, `$`) fails orchestrate closed with `invalid agent.validation_command`; put pipelines in a script.
+3. **Go module default:** `zqk agent validate`, only when the project root has a `go.mod`.
+
+With none of these, orchestrate prints `No validation configured for '<title>' (<BLI-id>)` and adds no Validation Phase step, instead of a check that cannot pass in a non-Go repository (GH #3509). With `--format json` or `yaml` the notice is not printed; the result carries it as `validation_not_configured` entries (`id`, `title`, and `skipped_test_cases` when any were skipped). Tasks minted before this change keep their steps; fix them with `zqk object update <ATK> --file` and `zqk agent recover <plan-id>`.
+
+### 5. Self-Healing & Stall Recovery (`recover.go`)
 - Dead workers or abruptly terminated processes are detected via heartbeat timeouts.
 - `zqk agent recover` performs automated triage:
   - Inspects active claims for expired proof-of-life leases.

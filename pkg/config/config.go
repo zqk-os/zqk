@@ -107,6 +107,10 @@ type ZqkConfig struct {
 		MaxSteps        *int    `yaml:"max_steps"`
 		WatchdogTimeout *string `yaml:"watchdog_timeout"`
 	} `yaml:"swarm"`
+	Agent struct {
+		// ValidationCommand is split on whitespace and run without a shell.
+		ValidationCommand *string `yaml:"validation_command"`
+	} `yaml:"agent"`
 	Validation struct {
 		DisableCriteriaAutoValidate *bool   `yaml:"disable_criteria_auto_validate"`
 		SkipSpecSchemaValidation    *bool   `yaml:"skip_spec_schema_validation"`

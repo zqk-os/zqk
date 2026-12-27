@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -221,10 +222,8 @@ func resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountI
 	// Self-heal: persist a signed local credentials envelope so future invocations hit authenticated project credentials directly.
 	localCred := paths.CredentialsPath(projectRoot)
 	if !fileutil.Exists(localCred) {
-		if writeErr := authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0); writeErr != nil {
-			// Auth still succeeds via ACC-SYSTEM; local envelope can be retried on the next invocation.
-			_ = writeErr
-		}
+		// Auth still succeeds via ACC-SYSTEM; local envelope can be retried on the next invocation.
+		logging.LogSwallowedError(authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0))
 	}
 	return sysCtx, nil
 }

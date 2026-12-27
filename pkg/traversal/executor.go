@@ -1,11 +1,15 @@
 package traversal
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
+	"math"
+	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -198,8 +202,18 @@ func formatHeaderName(ret ProjectionItem) string {
 
 func buildHeaders(returns []ProjectionItem) []string {
 	headers := make([]string, 0, len(returns))
+	seen := make(map[string]int, len(returns))
 	for _, ret := range returns {
-		headers = append(headers, formatHeaderName(ret))
+		header := formatHeaderName(ret)
+		headers = append(headers, header)
+		seen[header]++
+	}
+	// An unaliased aggregate that shares its header with another column, as in
+	// RETURN p.status, count(p.status), is renamed so neither value is lost.
+	for i, ret := range returns {
+		if ret.Aggregate != "" && ret.Alias == "" && seen[headers[i]] > 1 {
+			headers[i] = strings.ToLower(ret.Aggregate) + "(" + ret.Expression + ")"
+		}
 	}
 	return headers
 }
@@ -254,7 +268,7 @@ func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []Proj
 		}
 	}
 	if hasAggregates {
-		return e.projectAggregates(filtered, returns, headers)
+		return e.projectGroupedAggregates(filtered, returns, headers, with)
 	}
 	outputRows := make([]map[string]any, 0, len(filtered))
 	for _, b := range filtered {
@@ -914,7 +928,7 @@ func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr)
 
 func (e *QueryExecutor) evaluateComparisonTruth(bindings map[string]string, x ComparisonExpr) (truthValue, error) {
 	unresolved := truthFalse
-	if x.RightRef != nil {
+	if x.RightRef != nil || isOrderingOp(x.Op) {
 		unresolved = truthUnknown
 	}
 	nodeID, ok := bindings[x.Property.Variable]
@@ -933,6 +947,9 @@ func (e *QueryExecutor) evaluateComparisonTruth(bindings map[string]string, x Co
 			return truthUnknown, nil
 		}
 		expected = resolved
+	}
+	if isOrderingOp(x.Op) {
+		return orderingTruth(actualVal, x.Op, expected), nil
 	}
 	matched, err := compareValues(actualVal, x.Op, expected)
 	return truthFromBool(matched), err
@@ -1064,7 +1081,7 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 			return false, fmt.Errorf("IN operator requires list literal")
 		}
 	case OpLt, OpLte, OpGt, OpGte:
-		return compareNumeric(actual, op, expected)
+		return orderingTruth(actual, op, expected) == truthTrue, nil
 	}
 	return false, nil
 }
@@ -1119,53 +1136,110 @@ func valuesEqual(a, b any) bool {
 	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
 }
 
-func compareNumeric(a any, op ComparisonOp, b any) (bool, error) {
-	aNum, okA := toFloat(a)
-	bNum, okB := toFloat(b)
-	if !okA || !okB {
-		// Fallback to lexicographic string comparison
-		aStr := fmt.Sprintf("%v", a)
-		bStr := fmt.Sprintf("%v", b)
-		switch op {
-		case OpLt:
-			return aStr < bStr, nil
-		case OpLte:
-			return aStr <= bStr, nil
-		case OpGt:
-			return aStr > bStr, nil
-		case OpGte:
-			return aStr >= bStr, nil
-		}
-		return false, nil
-	}
-
-	switch op {
-	case OpLt:
-		return aNum < bNum, nil
-	case OpLte:
-		return aNum <= bNum, nil
-	case OpGt:
-		return aNum > bNum, nil
-	case OpGte:
-		return aNum >= bNum, nil
-	}
-	return false, nil
+func isOrderingOp(op ComparisonOp) bool {
+	return op == OpLt || op == OpLte || op == OpGt || op == OpGte
 }
 
-func toFloat(v any) (float64, bool) {
-	switch n := v.(type) {
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
+// orderingTruth is unknown, never false, when an operand is null or the operands
+// share no ordered domain, so NOT cannot turn an unset field into a match.
+func orderingTruth(actual any, op ComparisonOp, expected any) truthValue {
+	order, ok := orderValues(actual, expected)
+	if !ok {
+		return truthUnknown
+	}
+	switch op {
+	case OpLt:
+		return truthFromBool(order < 0)
+	case OpLte:
+		return truthFromBool(order <= 0)
+	case OpGt:
+		return truthFromBool(order > 0)
+	case OpGte:
+		return truthFromBool(order >= 0)
+	}
+	return truthUnknown
+}
+
+// orderValues compares two non-null operands of one ordered domain: instants
+// (timestamp strings included), numbers (numeric strings included), booleans,
+// or strings. Any other pairing is incomparable.
+func orderValues(a, b any) (int, bool) {
+	if a == nil || b == nil {
+		return 0, false
+	}
+	if aTime, ok := orderingInstant(a); ok {
+		if bTime, ok := orderingInstant(b); ok {
+			return aTime.Compare(bTime), true
+		}
+	}
+	if aNum, ok := orderingNumber(a); ok {
+		if bNum, ok := orderingNumber(b); ok {
+			return cmp.Compare(aNum, bNum), true
+		}
+	}
+	if aBool, ok := a.(bool); ok {
+		if bBool, ok := b.(bool); ok {
+			return compareBools(aBool, bBool), true
+		}
+		return 0, false
+	}
+	aStr, aOK := a.(string)
+	bStr, bOK := b.(string)
+	if aOK && bOK {
+		return strings.Compare(aStr, bStr), true
+	}
+	return 0, false
+}
+
+func compareBools(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
+	}
+}
+
+// orderingInstant accepts time.Time values, RFC3339 strings with any offset or
+// fractional seconds, and date-only strings, which denote midnight UTC.
+func orderingInstant(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
 	case string:
-		var f float64
-		_, err := fmt.Sscanf(n, "%f", &f)
-		return f, err == nil
+		if len(t) < len(time.DateOnly) || t[4] != '-' {
+			return time.Time{}, false
+		}
+		layout := time.RFC3339Nano
+		if len(t) == len(time.DateOnly) {
+			layout = time.DateOnly
+		}
+		parsed, err := time.Parse(layout, t)
+		return parsed, err == nil
+	}
+	return time.Time{}, false
+}
+
+// orderingNumber accepts numeric kinds and strings that parse completely as a
+// finite number.
+func orderingNumber(v any) (float64, bool) {
+	if s, ok := v.(string); ok {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	}
+	rv := reflect.ValueOf(v)
+	switch {
+	case rv.CanInt():
+		return float64(rv.Int()), true
+	case rv.CanUint():
+		return float64(rv.Uint()), true
+	case rv.CanFloat():
+		return rv.Float(), true
 	}
 	return 0, false
 }
@@ -1285,7 +1359,65 @@ func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret Projecti
 	return node
 }
 
+// projectGroupedAggregates emits one row per distinct tuple of non-aggregate,
+// non-literal projections, in first-seen order. With no grouping keys the whole
+// input is one group, so an empty input still yields a single row.
+func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
+	keyIdx := groupingKeyIndexes(returns)
+	if len(keyIdx) == 0 {
+		return e.projectAggregates(bindings, returns, headers)
+	}
+	var order []string
+	groups := make(map[string][]map[string]string)
+	keyValues := make(map[string][]any)
+	for _, b := range bindings {
+		values := make([]any, len(keyIdx))
+		for j, i := range keyIdx {
+			values[j] = e.resolveReturnValue(b, returns[i], with)
+		}
+		key := groupingKey(values)
+		if _, seen := groups[key]; !seen {
+			order = append(order, key)
+			keyValues[key] = values
+		}
+		groups[key] = append(groups[key], b)
+	}
+	rows := make([]map[string]any, 0, len(order))
+	for _, key := range order {
+		row := e.aggregateRow(groups[key], returns, headers)
+		for j, i := range keyIdx {
+			row[headers[i]] = keyValues[key][j]
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func groupingKeyIndexes(returns []ProjectionItem) []int {
+	var keyIdx []int
+	for i, ret := range returns {
+		if ret.Aggregate == "" && !ret.IsLiteral {
+			keyIdx = append(keyIdx, i)
+		}
+	}
+	return keyIdx
+}
+
+// groupingKey encodes the dynamic type with each value so 1 and "1" form
+// separate groups.
+func groupingKey(values []any) string {
+	var sb strings.Builder
+	for _, v := range values {
+		fmt.Fprintf(&sb, "%T\x00%v\x1f", v, v)
+	}
+	return sb.String()
+}
+
 func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string) []map[string]any {
+	return []map[string]any{e.aggregateRow(bindings, returns, headers)}
+}
+
+func (e *QueryExecutor) aggregateRow(bindings []map[string]string, returns []ProjectionItem, headers []string) map[string]any {
 	row := make(map[string]any, len(returns))
 	for i, ret := range returns {
 		hdr := headers[i]
@@ -1312,11 +1444,28 @@ func (e *QueryExecutor) projectAggregates(bindings []map[string]string, returns 
 				}
 			}
 			row[hdr] = collected
+		case "MIN":
+			row[hdr] = e.extremeValue(bindings, ret, -1)
+		case "MAX":
+			row[hdr] = e.extremeValue(bindings, ret, 1)
 		default:
 			row[hdr] = e.resolveDefaultAggregateValue(bindings, ret)
 		}
 	}
-	return []map[string]any{row}
+	return row
+}
+
+// extremeValue returns the smallest (sign -1) or largest (sign 1) non-null
+// value under the ORDER BY total order, or nil when every value is null.
+func (e *QueryExecutor) extremeValue(bindings []map[string]string, ret ProjectionItem, sign int) any {
+	var best any
+	for _, b := range bindings {
+		val := e.resolveProjectionValue(b, ret)
+		if val != nil && (best == nil || sortCompare(val, best)*sign > 0) {
+			best = val
+		}
+	}
+	return best
 }
 
 func (e *QueryExecutor) resolveDefaultAggregateValue(bindings []map[string]string, ret ProjectionItem) any {
@@ -1364,15 +1513,43 @@ func (e *QueryExecutor) sortRows(rows []map[string]any, orderBy []OrderByItem, h
 				return ob.Direction != "ASC"
 			}
 
-			strI := fmt.Sprintf("%v", valI)
-			strJ := fmt.Sprintf("%v", valJ)
-			if strI != strJ {
+			if order := sortCompare(valI, valJ); order != 0 {
 				if ob.Direction == "DESC" {
-					return strI > strJ
+					return order > 0
 				}
-				return strI < strJ
+				return order < 0
 			}
 		}
 		return false
 	})
+}
+
+// sortRank groups non-null values into ordered domains so mixed-type columns
+// still sort under a total order.
+func sortRank(v any) int {
+	if _, ok := v.(bool); ok {
+		return 0
+	}
+	if _, ok := orderingNumber(v); ok {
+		return 1
+	}
+	if _, ok := orderingInstant(v); ok {
+		return 2
+	}
+	if _, ok := v.(string); ok {
+		return 3
+	}
+	return 4
+}
+
+// sortCompare orders non-null values by domain rank, then within the domain by
+// the same rules as WHERE ordering comparisons, falling back to their text.
+func sortCompare(a, b any) int {
+	if rankA, rankB := sortRank(a), sortRank(b); rankA != rankB {
+		return cmp.Compare(rankA, rankB)
+	}
+	if order, ok := orderValues(a, b); ok {
+		return order
+	}
+	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
 }
