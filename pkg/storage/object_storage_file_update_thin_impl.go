@@ -200,6 +200,13 @@ func (f *FileObjectStorage) finalizeUpdateBufferPersistence(
 }
 
 func (f *FileObjectStorage) fireUpdateBufferLifecycleHook(ctx context.Context, kind string, oldObj, newObj map[string]any) {
+	// The worker applies an op before removing it from the buffer, so oldObj came from the
+	// buffer overlay (this op or a later one), not from persisted state. The writer that
+	// enqueued the op already ran the lifecycle hook; firing here journaled no-op or reversed
+	// transitions (GH #3556).
+	if buf := f.loadWriteBuffer(); buf != nil && buf.GetPending(kind, objects.GetString(newObj, objects.FieldKeyID)) != nil {
+		return
+	}
 	oldState, _ := oldObj[objects.FieldKeyStatus].(string)
 	newState, _ := newObj[objects.FieldKeyStatus].(string)
 	if newState != emptyValue && oldState != newState {
