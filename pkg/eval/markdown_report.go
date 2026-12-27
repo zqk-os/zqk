@@ -52,6 +52,9 @@ func FormatEvalResultMarkdown(res *EvalResult) string {
 	}
 
 	writeMarkdownRemediations(&b, res.Remediations)
+	if res.RemediationError != "" {
+		fmt.Fprintf(&b, "\n### Remediation Not Recorded\n\n%s\n", res.RemediationError)
+	}
 	return b.String()
 }
 

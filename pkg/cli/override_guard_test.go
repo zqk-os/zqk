@@ -10,42 +10,50 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func useNonTTYStdin(t *testing.T) {
+// swapOverrideStdin clears the CI and indirect-execution markers and points os.Stdin at in;
+// cleanup restores os.Stdin and closes closers in order.
+func swapOverrideStdin(t *testing.T, in *os.File, closers ...*os.File) {
 	t.Helper()
 	t.Setenv(zqkenv.EnvCI().Name(), "")
 	t.Setenv(zqkenv.ExecSource().Name(), "")
+	origIn := os.Stdin
+	os.Stdin = in
+	t.Cleanup(func() {
+		os.Stdin = origIn
+		for _, f := range closers {
+			closeOverrideFile(t, f)
+		}
+	})
+}
+
+func useNonTTYStdin(t *testing.T) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("pipe stdin: %v", err)
 	}
-	origIn := os.Stdin
-	os.Stdin = r
-	t.Cleanup(func() {
-		os.Stdin = origIn
-		closeOverrideFile(t, w)
-		closeOverrideFile(t, r)
-	})
+	swapOverrideStdin(t, r, w, r)
 }
 
 // useOverridePTYStdin points os.Stdin at a PTY slave and returns the master for input.
 func useOverridePTYStdin(t *testing.T) *os.File {
 	t.Helper()
-	t.Setenv(zqkenv.EnvCI().Name(), "")
-	t.Setenv(zqkenv.ExecSource().Name(), "")
 	master, slave := openOverridePTY(t)
-	origIn := os.Stdin
-	os.Stdin = slave
-	t.Cleanup(func() {
-		os.Stdin = origIn
-		closeOverrideFile(t, slave)
-		closeOverrideFile(t, master)
-	})
+	swapOverrideStdin(t, slave, slave, master)
 	return master
+}
+
+func newOverrideCommand() (*cobra.Command, *bytes.Buffer) {
+	cmd := NewCommandBuilder("guard-override").Build()
+	errOut := &bytes.Buffer{}
+	cmd.SetErr(errOut)
+	return cmd, errOut
 }
 
 func lifecycleOverrideRequest() OverrideRequest {
@@ -75,9 +83,7 @@ func TestEnforceGuardOverride_NonTTYRecordsDebtAndRefuses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			useNonTTYStdin(t)
-			cmd := NewCommandBuilder("guard-override").Build()
-			var errOut bytes.Buffer
-			cmd.SetErr(&errOut)
+			cmd, errOut := newOverrideCommand()
 			store := &recordingOverrideStorage{debtID: "TDE-7"}
 
 			err := EnforceGuardOverride(cmd, context.Background(), &pkgctx.SecurityContext{AccountID: "ACC-AGENT"}, store, tc.req)
@@ -186,9 +192,7 @@ func TestEnforceGuardOverride_TTYConfirmedRecordsDebtAndAllows(t *testing.T) {
 	if _, err := master.Write([]byte(OverrideConfirmationPhrase + "\n")); err != nil {
 		t.Fatalf("write pty confirmation: %v", err)
 	}
-	cmd := NewCommandBuilder("guard-override").Build()
-	var errOut bytes.Buffer
-	cmd.SetErr(&errOut)
+	cmd, errOut := newOverrideCommand()
 	store := &recordingOverrideStorage{debtID: "TDE-8"}
 
 	if err := EnforceGuardOverride(cmd, context.Background(), nil, store, req); err != nil {

@@ -347,7 +347,7 @@ func TestEngineFastPathAndThresholdBoundaries(t *testing.T) {
 	if v := eng.evaluateProseAndFileRules(nil, "", nil); len(v) != 0 {
 		t.Fatalf("nil template prose violations = %v", v)
 	}
-	if _, err := eng.Execute(ctx, &EvalTemplate{TemplateID: "T0"}, ""); err == nil {
+	if _, err := eng.Execute(ctx, &EvalTemplate{TemplateID: "T0", FastPath: FastPathSpec{Rules: []string{RuleNoRawOSCalls}}}, ""); err == nil {
 		t.Fatal("no target files must fail")
 	}
 
