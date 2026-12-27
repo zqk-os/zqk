@@ -7,6 +7,14 @@ description: |
   items to native sub-agents based on semantic content and dependencies.
   Persists agent_task envelopes with standing policy refs (IDs, not bodies).
 
+  The Validation Phase step command comes from the backlog item: promoted test
+  cases bound to it or its criteria run with `zqk test run <TST-id...>` when
+  their path_or_id resolves here (skipped ones are listed). Otherwise it
+  uses agent.validation_command from config/zqk.yaml (split on whitespace, no
+  shell), then `zqk agent validate` when the project root has a go.mod. With
+  none of these, orchestrate reports that no validation is configured and adds
+  no Validation Phase step. A validation_command with shell syntax fails closed.
+
 flags:
   - name: "ambient-context"
     type: "string"
