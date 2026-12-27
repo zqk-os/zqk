@@ -77,15 +77,16 @@ func ExtractPropertiesFromFile(path string, properties ...string) map[string]str
 	defer f.Close()
 
 	buf := make([]byte, defaultYAMLInspectReadLimit)
-	n, readErr := f.Read(buf)
+	n, readErr := io.ReadFull(f, buf)
 	if n <= 0 {
 		return result
 	}
 	limitData := buf[:n]
+	window := completeLinesWindow(limitData, readErr == io.ErrUnexpectedEOF)
 
 	var missing []string
 	for _, prop := range properties {
-		if val, ok := scanForCandidate(limitData, prop); ok && val != "" {
+		if val, ok := scanForCandidate(window, prop); ok && val != "" {
 			result[prop] = val
 		} else {
 			missing = append(missing, prop)
@@ -96,17 +97,12 @@ func ExtractPropertiesFromFile(path string, properties ...string) map[string]str
 		return result
 	}
 
-	// Read remainder of file if EOF was not reached
-	var fullData []byte
-	if readErr == nil && n == defaultYAMLInspectReadLimit {
+	fullData := window
+	if readErr == nil {
 		rest, err := io.ReadAll(f)
-		if err == nil && len(rest) > 0 {
+		if err == nil {
 			fullData = append(append([]byte(nil), limitData...), rest...)
-		} else {
-			fullData = limitData
 		}
-	} else {
-		fullData = limitData
 	}
 
 	var stillMissing []string
@@ -126,6 +122,16 @@ func ExtractPropertiesFromFile(path string, properties ...string) map[string]str
 	}
 
 	return result
+}
+
+// completeLinesWindow drops a trailing partial line from a read window that
+// stopped short of EOF, so a value cut at the window edge (e.g. "id: ATK-")
+// is never mistaken for the whole value.
+func completeLinesWindow(data []byte, atEOF bool) []byte {
+	if atEOF {
+		return data
+	}
+	return data[:bytes.LastIndexByte(data, '\n')+1]
 }
 
 func scanForCandidate(data []byte, prop string) (string, bool) {
