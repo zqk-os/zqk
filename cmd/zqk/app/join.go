@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var joinIdentityManagerProvider = federation.NewIdentityManager
@@ -130,7 +131,7 @@ func printJoinDiscovery(
 	cyan, green, yellow func(a ...any) string,
 ) {
 	fmt.Fprintf(cmd.OutOrStdout(), "%s Peer identified: %s\n", green("✔"), cyan(resp.KernelID))
-	fmt.Fprintf(cmd.OutOrStdout(), "%s Trust Level: %s\n", yellow("ℹ"), cyan("Verified (FHP v1.0)"))
+	fmt.Fprintf(cmd.OutOrStdout(), "%s Trust Level: %s\n", yellow(strutil.GlyphInfoText), cyan("Verified (FHP v1.0)"))
 	fmt.Fprintf(cmd.OutOrStdout(), "\n%s Advertised Capabilities:\n", yellow("✦"))
 	for _, c := range resp.Capabilities {
 		fmt.Fprintf(cmd.OutOrStdout(), "  - %s (%s): %s\n", cyan(c.ID), yellow(c.Kind), c.Name)

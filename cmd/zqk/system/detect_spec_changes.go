@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	_ "github.com/zqk-os/zqk/pkg/specbuilder/bldr_v2"
 	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewDetectSpecChangesCmd creates a command to detect manually modified spec files
@@ -80,7 +81,7 @@ func NewDetectSpecChangesCmd() *cobra.Command {
 		}
 
 		if len(changes) == 0 {
-			logging.Fluent(logger).Info("✅ No changes detected - all spec files match their builder versions").Log()
+			logging.Fluent(logger).Info(strutil.GlyphSuccessEmoji + " No changes detected - all spec files match their builder versions").Log()
 			return nil
 		}
 

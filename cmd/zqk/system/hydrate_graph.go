@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewHydrateGraphCmd creates the hydrate-graph command
@@ -79,7 +80,7 @@ func runHydrateGraph(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to write some objects").Wrap(err)
 		}
 
-		cmd.Printf("✅ Graph Hydration complete. %d objects written, %d skipped.\n", stats.Written, stats.Skipped)
+		cmd.Printf(strutil.GlyphSuccessEmoji+" Graph Hydration complete. %d objects written, %d skipped.\n", stats.Written, stats.Skipped)
 		return nil
 	})(cmd, args)
 }
@@ -117,7 +118,7 @@ func hydrateGraphNode(ctx context.Context, cmd *cobra.Command, pool provider.Con
 		if !exists {
 			writeErr = conn.CreateNode(ctx, node)
 			if writeErr != nil {
-				cmd.PrintErrf("⚠️  CreateNode failed for ID=%s Kind=%s: %v\n", id, kind, writeErr)
+				cmd.PrintErrf(strutil.GlyphWarning+"  CreateNode failed for ID=%s Kind=%s: %v\n", id, kind, writeErr)
 				// Fallback to update just in case of race
 				exists = true
 			}
@@ -144,7 +145,7 @@ func hydrateGraphNode(ctx context.Context, cmd *cobra.Command, pool provider.Con
 	}
 
 	if writeErr != nil {
-		cmd.PrintErrf("❌ Failed to update node ID=%s Kind=%s: %v\n", id, kind, writeErr)
+		cmd.PrintErrf(strutil.GlyphFailureEmoji+" Failed to update node ID=%s Kind=%s: %v\n", id, kind, writeErr)
 		for k := range obj {
 			cmd.PrintErrf("   key: %s\n", k)
 		}

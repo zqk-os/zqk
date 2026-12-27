@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -167,14 +168,14 @@ func wave5SyncHookTemplates(cmd *cobra.Command, cfg wave5SyncGitHooksFlags, temp
 				cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, cfg.sourceDir, cfg.targetDir, cfg.fromBuiltin, cfg.force))
 				return fmt.Errorf("git hooks are out of sync")
 			}
-			cmd.Printf("⚠️  Source templates directory not found: %s; skipping hook sync\n", cfg.sourceDir)
+			cmd.Printf(strutil.GlyphWarning+"  Source templates directory not found: %s; skipping hook sync\n", cfg.sourceDir)
 			return nil
 		}
 		return fmt.Errorf("failed to read source directory %s: %w", templatesDir, err)
 	}
 
 	if _, err := fileutil.Stat(installDir); fileutil.IsNotExist(err) {
-		cmd.Printf("⚠️  Target hooks directory not found: %s; skipping hook sync\n", cfg.targetDir)
+		cmd.Printf(strutil.GlyphWarning+"  Target hooks directory not found: %s; skipping hook sync\n", cfg.targetDir)
 		return nil
 	}
 
@@ -219,8 +220,8 @@ func wave5SyncSingleHook(cmd *cobra.Command, hook, templatesDir, installDir stri
 	info, err := fileutil.Lstat(installedPath)
 	if fileutil.IsNotExist(err) {
 		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
-			fmt.Sprintf("⚠️  Hook out of sync: %s (not installed)\n", hook),
-			fmt.Sprintf("✅ Installed %s hook from template\n", hook),
+			fmt.Sprintf(strutil.GlyphWarning+"  Hook out of sync: %s (not installed)\n", hook),
+			fmt.Sprintf(strutil.GlyphSuccessEmoji+" Installed %s hook from template\n", hook),
 			fmt.Sprintf("failed to copy hook %s", hook))
 	}
 	if err != nil {
@@ -228,8 +229,8 @@ func wave5SyncSingleHook(cmd *cobra.Command, hook, templatesDir, installDir stri
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
-			fmt.Sprintf("⚠️  Hook out of sync: %s (installed path is a symlink; would replace with regular file)\n", hook),
-			fmt.Sprintf("✅ Updated %s hook from template (replaced symlink with regular file)\n", hook),
+			fmt.Sprintf(strutil.GlyphWarning+"  Hook out of sync: %s (installed path is a symlink; would replace with regular file)\n", hook),
+			fmt.Sprintf(strutil.GlyphSuccessEmoji+" Updated %s hook from template (replaced symlink with regular file)\n", hook),
 			fmt.Sprintf("failed to replace symlinked hook %s", hook))
 	}
 
@@ -239,8 +240,8 @@ func wave5SyncSingleHook(cmd *cobra.Command, hook, templatesDir, installDir stri
 	}
 	if !equal {
 		return wave5ApplyHookInstallOrDryRun(cmd, dryRun, templatePath, installedPath,
-			fmt.Sprintf("⚠️  Hook out of sync: %s (template differs from installed)\n", hook),
-			fmt.Sprintf("✅ Updated %s hook from template (was out of sync)\n", hook),
+			fmt.Sprintf(strutil.GlyphWarning+"  Hook out of sync: %s (template differs from installed)\n", hook),
+			fmt.Sprintf(strutil.GlyphSuccessEmoji+" Updated %s hook from template (was out of sync)\n", hook),
 			fmt.Sprintf("failed to update hook %s", hook))
 	}
 
@@ -249,13 +250,13 @@ func wave5SyncSingleHook(cmd *cobra.Command, hook, templatesDir, installDir stri
 	// there doing nothing. Content comparison alone never noticed.
 	if info.Mode().Perm()&ownerExecuteBit == 0 {
 		if dryRun {
-			cmd.Printf("⚠️  Hook out of sync: %s (installed but not executable; git ignores it)\n", hook)
+			cmd.Printf(strutil.GlyphWarning+"  Hook out of sync: %s (installed but not executable; git ignores it)\n", hook)
 			return false, true, nil
 		}
 		if err := fileutil.EnsureExecutable(installedPath); err != nil {
 			return false, true, fmt.Errorf("failed to make hook %s executable: %w", hook, err)
 		}
-		cmd.Printf("✅ Repaired %s hook permissions (was not executable, so git ignored it)\n", hook)
+		cmd.Printf(strutil.GlyphSuccessEmoji+" Repaired %s hook permissions (was not executable, so git ignored it)\n", hook)
 		return true, true, nil
 	}
 	return false, false, nil
@@ -354,7 +355,7 @@ func setGitHookEnabled(cmd *cobra.Command, installDir, hook string, enable bool)
 		}
 	}
 
-	cmd.Printf("✅ Hook %s %s\n", hook, enabledWord(enable))
+	cmd.Printf(strutil.GlyphSuccessEmoji+" Hook %s %s\n", hook, enabledWord(enable))
 	return nil
 }
 
