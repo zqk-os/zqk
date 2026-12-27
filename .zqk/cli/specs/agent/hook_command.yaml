@@ -1,12 +1,20 @@
 $schema: ../schemas/command_spec.schema.json
 name: hook
+aliases:
+    - hooks
 short: Manage agent lifecycle hooks
-description: Configure, trigger, and inspect agent lifecycle hooks.
+description: |
+    Configure, trigger, and inspect agent lifecycle hooks.
+    Handler subcommands (pre-subagent, session-start, pre-edit, pre-command, continuation) run inside an agent host.
+    Management subcommands (list, show, add, remove, enable, disable, doctor) inspect and edit the hook settings of
+    Claude Code, Cursor and Grok Build. Git hooks are managed by `sync hooks`.
 args:
     type: no_args
 help:
     examples:
         - comment: Run agent hook
           command: '%s agent hook'
+        - comment: Show the effective hook settings of every agent host
+          command: '%s agent hooks show'
 run_e: runAgentHook
 common_flags: true

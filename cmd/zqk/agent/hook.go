@@ -63,6 +63,7 @@ func NewAgentHookCmd() *cobra.Command {
 	cmd.AddCommand(newPreEditHookCmd())
 	cmd.AddCommand(newContinuationHookCmd())
 	cmd.AddCommand(NewPreCommandHookCmd())
+	cmd.AddCommand(newHostHookCmds()...)
 	return cmd
 }
 
@@ -71,11 +72,13 @@ func newPreSubagentHookCmd() *cobra.Command {
 	var explain bool
 	var templateID string
 	var maxTokens int
+	var updatedInput bool
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreSubagentCommandBuilder(), &cobra.Command{
 		RunE: withHookProcessor(func(cmd *cobra.Command, proc *cli.Processor, in io.Reader, out io.Writer, sec *pkgctx.SecurityContext) error {
 			opts := preSubagentHookOpts{
-				templateID: strings.TrimSpace(templateID),
-				maxTokens:  maxTokens,
+				templateID:   strings.TrimSpace(templateID),
+				maxTokens:    maxTokens,
+				updatedInput: updatedInput,
 			}
 			if explain {
 				return runPreSubagentHookExplainWithOpts(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, opts, in, out)
@@ -94,6 +97,9 @@ func newPreSubagentHookCmd() *cobra.Command {
 	}
 	if cmd.Flags().Lookup("max-tokens") == nil {
 		cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "Optional fail-closed token budget ceiling for composed context")
+	}
+	if cmd.Flags().Lookup("updated-input") == nil {
+		cmd.Flags().BoolVar(&updatedInput, "updated-input", false, "claude_code PreToolUse: deliver kernel context in tool_input.prompt (updatedInput) for every launch, not only kernel-task prompts")
 	}
 	return cmd
 }
@@ -154,8 +160,9 @@ type cursorPreToolUseOutput struct {
 }
 
 type preSubagentHookOpts struct {
-	templateID string
-	maxTokens  int
+	templateID   string
+	maxTokens    int
+	updatedInput bool
 }
 
 func isCursorHookVendor(vendor string) bool {
@@ -593,8 +600,9 @@ func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.Secur
 
 	// Only an explicit kernel task or per-call template is task context. Everything else is
 	// standing context delivered by SubagentStart, so tool_input stays byte-identical and
-	// Claude Code auto mode has nothing to re-review (#1612).
-	carriesTask := extractKernelTaskID(rawPrompt) != "" || extractTemplateIDFromArgs(hookIn.ToolInput, "") != ""
+	// Claude Code auto mode has nothing to re-review (#1612). --updated-input opts every
+	// launch into prompt delivery for hosts or setups without a SubagentStart hook (#3571).
+	carriesTask := hookOpts.updatedInput || extractKernelTaskID(rawPrompt) != "" || extractTemplateIDFromArgs(hookIn.ToolInput, "") != ""
 	strict := strings.TrimSpace(hookOpts.templateID) != "" || hookOpts.maxTokens > 0
 	if !carriesTask && !strict {
 		return nil
