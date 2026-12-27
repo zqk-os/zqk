@@ -464,3 +464,42 @@ func TestPathOrID_DocumentationStatesContract(t *testing.T) {
 		}
 	}
 }
+
+func TestUnresolvedInvocationReason(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	script := filepath.Join(root, "scripts", "check.sh")
+	if err := fileutil.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		testCase map[string]any
+		want     string
+	}{
+		{"existing script with criteria", map[string]any{objects.FieldKeyPathOrID: "scripts/check.sh", objects.FieldKeyCriteriaRefs: []any{"CRIT-A"}}, ""},
+		{"no linked criteria", map[string]any{objects.FieldKeyPathOrID: "scripts/check.sh"}, "no linked criteria to run"},
+		{"missing go test file", map[string]any{objects.FieldKeyPathOrID: "cmd/zqk/system/init_starter_graph_test.go:TestInit", objects.FieldKeyCriteriaRefs: []any{"CRIT-A"}}, "missing test file for CRIT-A"},
+		{"empty path_or_id", map[string]any{objects.FieldKeyCriteriaRefs: []any{"CRIT-A"}}, "unbound test case for CRIT-A: path_or_id and verification_suites are missing"},
+		{"command not found", map[string]any{objects.FieldKeyPathOrID: "zqk-no-such-runner-3509 verify", objects.FieldKeyCriteriaRefs: []any{"CRIT-A"}}, `command "zqk-no-such-runner-3509" not found`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			invs, err := testrunner.ResolveInvocations(tc.testCase, root)
+			if err != nil {
+				t.Fatalf("ResolveInvocations: %v", err)
+			}
+			got := testrunner.UnresolvedInvocationReason(invs)
+			if tc.want == "" && got != "" {
+				t.Fatalf("reason=%q want runnable", got)
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("reason=%q want it to contain %q", got, tc.want)
+			}
+		})
+	}
+}
