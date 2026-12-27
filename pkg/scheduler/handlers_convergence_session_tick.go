@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -309,12 +310,12 @@ func mergeStringAnyMaps(a, b map[string]any) map[string]any {
 	return out
 }
 
-// truncateOrchestrateOutputPreview caps subprocess combined output for logs (ASCII-oriented; byte cap).
+// truncateOrchestrateOutputPreview caps subprocess combined output for logs (byte cap, never splitting a rune).
 func truncateOrchestrateOutputPreview(s string, maxBytes int) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	return s[:maxBytes] + "…"
+	return strutil.CutUTF8Bytes(s, maxBytes) + "…"
 }
 
 func thresholdMaxTicksPerHour(thresholds map[string]any) int {
