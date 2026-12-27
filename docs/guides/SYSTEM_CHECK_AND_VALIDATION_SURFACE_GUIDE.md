@@ -296,6 +296,18 @@ zqk system check --verbose
 zqk system check --format json
 ```
 
+### Exit Codes and Cache-Coherence Findings
+
+`zqk system check` exits 0 when clean, 1 for Tier 1 blockers, 2 for Layer 0 CAS and integrity blockers, 3 for Tier 2 warnings, and 4 when the run was incomplete (force-completed, timed out, or left autofix batches pending). Tier 3 informational and Tier 4 recommendation findings appear in the summary but do not change the exit code.
+
+A Tier 3 `cache_coherence` finding means an object was enqueued under an object-id cache key with no validation state under that key at summary time. When the key disagrees with the `id` stored in the object's file, the finding names the file's full id and the stale key. Re-run the check; if the finding persists, rebuild the object-id cache:
+
+```bash
+zqk system check --refresh-cache
+```
+
+`--clear-cache` only wipes the validation cache and `--force` only bypasses it; neither rebuilds the object-id cache.
+
 ### Inspecting Object Invariants
 
 Inspect a specific entity for lifecycle and schema compliance:

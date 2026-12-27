@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -146,19 +147,7 @@ func extractIDFromContentWithSem(ctx context.Context, filePath, kind string, log
 }
 
 func parseIDFromYAMLBytes(data []byte) string {
-	for line := range strings.SplitSeq(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "id:") {
-			parts := strings.SplitN(trimmed, ":", 2)
-			if len(parts) == 2 {
-				id := strings.TrimSpace(parts[1])
-				if id != "" {
-					return id
-				}
-			}
-		}
-	}
-	return ""
+	return objects.ExtractProperty(data, objects.FieldKeyID)
 }
 
 // FilterFilesByIDs returns only scanned files matching targetIDs (or all files if targetIDs is empty).
