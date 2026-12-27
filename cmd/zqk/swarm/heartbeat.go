@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	pkgswarm "github.com/zqk-os/zqk/pkg/swarm"
 )
 
@@ -69,7 +70,7 @@ func runHeartbeat(cmd *cobra.Command, args []string) error {
 				if displayLimit > 3 {
 					displayLimit = 3
 				}
-				fmt.Fprintf(out, "      ⚠️ Orphan alerts (%d): %s\n",
+				fmt.Fprintf(out, "      "+strutil.GlyphWarning+" Orphan alerts (%d): %s\n",
 					alertCount, strings.Join(report.Hygiene.OrphanAlerts[:displayLimit], "; "))
 			}
 			fmt.Fprintf(out, "   🎯 Alignment Pulse: score %.1f%% (%d goals, %d aligned, %d gaps) -> %s\n",

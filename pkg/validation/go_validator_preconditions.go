@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/gitevidence"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/predicate"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -87,6 +89,9 @@ func (gv *GoValidator) formatUnmetPreconditionDetailForOptions(precondition stri
 	var reason error
 	if gv != nil && isGitMutationEvidencePrecondition(precondition) {
 		reason = gv.commitHashesGitMutationEvidenceErr(obj, options)
+		if form, err := CompletionEvidenceForm(options); err == nil && form != gitevidence.DefaultForm {
+			return fmt.Sprintf("%s (%s)", precondition, formatCompletionEvidenceFormExplanation(obj, form, reason))
+		}
 	}
 	if gv != nil && strings.EqualFold(strings.TrimSpace(precondition), PrecondLinkedBacklogAllTerminal) &&
 		hasZeroVerifiedLinkedBacklogItems(objectID(obj), options, gv.kindFromID()) {
@@ -104,7 +109,36 @@ func IsGitMutationEvidencePrecondition(precondition string) bool {
 func isGitMutationEvidencePrecondition(precondition string) bool {
 	normPre := strings.ToLower(strings.TrimSpace(precondition))
 	return (strings.Contains(normPre, "git mutation evidence") || strings.Contains(normPre, predicate.GateGitMutationEvidencePresent)) &&
-		!strings.Contains(normPre, ExplanationGitMutationEvidencePrefix)
+		!strings.Contains(normPre, ExplanationGitMutationEvidencePrefix) &&
+		!strings.Contains(normPre, ExplanationCompletionEvidenceFormMarker)
+}
+
+// formatCompletionEvidenceFormExplanation explains what a non-default completion evidence form
+// accepts and, when known, why the item's evidence was rejected.
+func formatCompletionEvidenceFormExplanation(obj map[string]any, form gitevidence.Form, reason error) string {
+	id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+	if id == "" {
+		id = ExplanationGitMutationEvidencePlaceholderID
+	}
+	safeID := escapeDoubleQuotedLiteral(id)
+	var requirement string
+	switch form {
+	case gitevidence.FormCommitMessage:
+		accepted := safeID
+		if planRef := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPriorityPlanRef)); planRef != "" {
+			accepted = fmt.Sprintf(ExplanationGitMutationEvidencePlanAltFormat, safeID, escapeDoubleQuotedLiteral(planRef))
+		}
+		requirement = fmt.Sprintf(ExplanationCommitMessageFormFormat, accepted, fmt.Sprintf(ExplanationGitMutationEvidenceTagFormat, safeID))
+	case gitevidence.FormPullRequest:
+		requirement = ExplanationPullRequestFormRequirement
+	default:
+		requirement = fmt.Sprintf(ExplanationCriteriaAndQAFormFormat, paths.CLIUsage("system", "truth-sentinel", "--once", "--ids", safeID))
+	}
+	explanation := fmt.Sprintf(ExplanationCompletionEvidenceFormFormat, form, requirement)
+	if reason != nil {
+		explanation = fmt.Sprintf(ExplanationGitMutationEvidenceRejectedFormat, explanation, reason)
+	}
+	return explanation
 }
 
 // formatGitMutationEvidenceExplanation is the single formatter for the git mutation

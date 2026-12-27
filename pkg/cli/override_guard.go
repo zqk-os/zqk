@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // OverrideRequest names the guarded change an --override asks to bypass.
@@ -62,7 +63,7 @@ func EnforceGuardOverride(cmd *cobra.Command, ctx context.Context, secCtx *pkgct
 	}
 	debtID, err := recordOverrideDebt(ctx, secCtx, store, blockedOverrideDebtObject(req))
 	if err == nil {
-		fmt.Fprintln(errOut, color.YellowString(fmt.Sprintf("⚠️ Blocked --override recorded as technical debt: %s", debtID)))
+		fmt.Fprintln(errOut, color.YellowString(fmt.Sprintf(strutil.GlyphWarning+" Blocked --override recorded as technical debt: %s", debtID)))
 	}
 	return &OverrideBlockedError{Request: req, DebtID: debtID, RecordErr: err}
 }

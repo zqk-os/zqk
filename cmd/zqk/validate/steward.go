@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var stewardTickerInterval = 10 * time.Second
@@ -98,7 +99,7 @@ func runStewardLoop(cmd *cobra.Command) error {
 					}
 				}
 				if !hasBlis {
-					writeStewardOutput(cmd, eventLog, fmt.Sprintf("⏳ Steward: Plan %s is grooming but lacks backlog items. Waiting...\n", planID))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf(strutil.GlyphPending+" Steward: Plan %s is grooming but lacks backlog items. Waiting...\n", planID))
 					continue
 				}
 
@@ -111,9 +112,9 @@ func runStewardLoop(cmd *cobra.Command) error {
 				})
 				if err != nil {
 					log.Error("Steward failed to promote plan", err).Log()
-					writeStewardOutput(cmd, eventLog, fmt.Sprintf("❌ Steward: Failed to promote plan %s: %v\n", planID, err))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf(strutil.GlyphFailureEmoji+" Steward: Failed to promote plan %s: %v\n", planID, err))
 				} else {
-					writeStewardOutput(cmd, eventLog, fmt.Sprintf("✅ Steward: Plan %s successfully promoted to active.\n", planID))
+					writeStewardOutput(cmd, eventLog, fmt.Sprintf(strutil.GlyphSuccessEmoji+" Steward: Plan %s successfully promoted to active.\n", planID))
 				}
 			}
 		}

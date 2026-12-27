@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // steerOptions holds parsed and validated flags and intent for zqk steer.
@@ -310,5 +311,5 @@ func renderSteerLiveText(cmd *cobra.Command, res SteerExecutionResult) {
 	}
 	fmt.Fprintf(out, "  Audit Receipt: id=%s mode=%s recorded_at=%s\n",
 		res.Receipt.ReceiptID, res.Receipt.AuditMode, res.Receipt.RecordedAt)
-	fmt.Fprintf(out, "✓ Dispatched event '%s'\n", steerpkg.EventSteeringApplied)
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Dispatched event '%s'\n", steerpkg.EventSteeringApplied)
 }

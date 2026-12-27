@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -266,6 +265,8 @@ func CollectResourceSnapshot(ctx context.Context, statuses []DaemonStatus, inspe
 	return snap, nil
 }
 
+var resourceSnapshotHeaders = []string{"DAEMON", "PID", "STATE", "RSS", "CPU%", "FDS", "CHILDREN", "WARNING"}
+
 // FormatResourceSnapshotTable renders a HostResourceSnapshot as a clean human-readable table.
 func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 	if snap == nil {
@@ -273,10 +274,7 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 	}
 
 	var buf bytes.Buffer
-	tw := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "DAEMON\tPID\tSTATE\tRSS\tCPU%\tFDS\tCHILDREN\tWARNING"); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	rows := make([][]string, 0, len(snap.Daemons))
 	for _, d := range snap.Daemons {
 		pidStr := "-"
 		if d.PID > 0 {
@@ -286,22 +284,19 @@ func FormatResourceSnapshotTable(snap *HostResourceSnapshot) string {
 		if warnStr == "" {
 			warnStr = "-"
 		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%.1f%%\t%d\t%d\t%s\n",
+		rows = append(rows, []string{
 			d.Name,
 			pidStr,
 			d.State,
 			strutil.FormatBytesIECUpToGiB(d.RSSBytes),
-			d.CPUPercent,
-			d.OpenFDs,
-			d.ChildProcessCount,
+			fmt.Sprintf("%.1f%%", d.CPUPercent),
+			strconv.Itoa(d.OpenFDs),
+			strconv.Itoa(d.ChildProcessCount),
 			warnStr,
-		); err != nil {
-			logging.LogSwallowedError(err)
-		}
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	table := strutil.Table{Headers: resourceSnapshotHeaders, Rows: rows}
+	if err := table.Render(&buf); err != nil {
 		logging.LogSwallowedError(err)
 	}
 

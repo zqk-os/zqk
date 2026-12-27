@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -258,10 +259,10 @@ func RunRulesGenerate(cmd *cobra.Command, _ []string) error {
 	} else {
 		cmd.Printf("Generated multi-host IDE rules in %s\n", root)
 		for _, file := range res.Written {
-			cmd.Printf("  ✓ Wrote %s\n", file)
+			cmd.Printf("  "+strutil.GlyphSuccess+" Wrote %s\n", file)
 		}
 		for _, file := range res.Skipped {
-			cmd.Printf("  ⚠️ Skipped %s (already exists, use --force to overwrite)\n", file)
+			cmd.Printf("  "+strutil.GlyphWarning+" Skipped %s (already exists, use --force to overwrite)\n", file)
 		}
 	}
 

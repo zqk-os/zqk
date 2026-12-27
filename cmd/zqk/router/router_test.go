@@ -107,3 +107,44 @@ func TestRouterCmd_Stats(t *testing.T) {
 		t.Errorf("expected text output containing 'Model Requests:', got %q", buf.String())
 	}
 }
+
+func TestRenderStatsTable_PinsLayout(t *testing.T) {
+	t.Parallel()
+	stats := routerpkg.RouterStats{
+		ModelRequestsTotal:   4,
+		ToolCallsTotal:       9,
+		ToolCallsIntercepted: 3,
+		ToolCallsPassthrough: 6,
+		RouteRequestsTotal:   2,
+		FallenThroughCommands: []routerpkg.FallenThroughCommandStat{
+			{CommandWord: "git", Count: 5, SuggestedCommand: "zqk grep"},
+			{CommandWord: "find", Count: 12, SuggestedCommand: "zqk grep --path"},
+		},
+		SequenceSuggestions: []routerpkg.SequenceSuggestion{
+			{ObservedSequence: []string{"git status", "git diff"}, Occurrences: 3, SuggestedCommand: "zqk system status", Pattern: "status-diff"},
+		},
+	}
+	want := "Model Requests:  4\n" +
+		"Tool Calls:      9\n" +
+		"Intercepted:     3\n" +
+		"Passthrough:     6\n" +
+		"Fallback Events: 0\n" +
+		"Route Requests:  2\n" +
+		"\nFallen-Through Commands:\n" +
+		"COMMAND  COUNT  SUGGESTED ZQK COMMAND\n" +
+		"git      5      zqk grep\n" +
+		"find     12     zqk grep --path\n" +
+		"\nDetected Command Sequences:\n" +
+		"SEQUENCE                COUNT  SUGGESTED ZQK COMMAND  PATTERN\n" +
+		"git status -> git diff  3      zqk system status      status-diff\n"
+	var out bytes.Buffer
+	renderStatsTable(&out, stats)
+	if out.String() != want {
+		t.Errorf("renderStatsTable:\n got: %q\nwant: %q", out.String(), want)
+	}
+	var summary bytes.Buffer
+	renderStatsTable(&summary, routerpkg.RouterStats{ToolCallsTotal: 1})
+	if strings.Contains(summary.String(), "COMMAND") {
+		t.Errorf("empty command stats must omit tables, got %q", summary.String())
+	}
+}

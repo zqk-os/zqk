@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // MessageProcessor coordinates message reading, processing, and response handling
@@ -293,7 +294,7 @@ func (mp *MessageProcessor) handleParseError(parseErr error, format *MessageForm
 func (mp *MessageProcessor) recoverHandlerPanic(kind, method string, requestID any, r any) error {
 	stackTrace := string(debug.Stack())
 	panicErr := errfmt.Errorf("panic in %s handler: %v\n\nStack trace:\n%s", kind, r, stackTrace)
-	mp.server.traceLogf("[MCP_ERROR] ✗ PANIC in %s handler: method=%s, error=%v", kind, method, panicErr)
+	mp.server.traceLogf("[MCP_ERROR] "+strutil.GlyphFailure+" PANIC in %s handler: method=%s, error=%v", kind, method, panicErr)
 	fields := map[string]any{
 		objects.FieldKeyMethod: method,
 		"panic":                fmt.Sprintf("%v", r),
@@ -345,7 +346,7 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 
 	if err != nil {
 		if mp.server.getTraceWriter() != nil {
-			mp.server.traceLogf("[MCP_ERROR] ✗ Notification error: method=%s, error=%v", req.Method, err)
+			mp.server.traceLogf("[MCP_ERROR] "+strutil.GlyphFailure+" Notification error: method=%s, error=%v", req.Method, err)
 		}
 	}
 	return nil

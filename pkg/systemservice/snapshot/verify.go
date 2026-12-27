@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	checksnap "github.com/zqk-os/zqk/pkg/systemcheck/snapshot"
 )
 
@@ -98,7 +99,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (VerificationStats, error) 
 			return stats, verr
 		}
 		if diff == nil {
-			if err := writeOut(out, "  ❌ %s: Not found in live system\n", objID); err != nil {
+			if err := writeOut(out, "  "+strutil.GlyphFailureEmoji+" %s: Not found in live system\n", objID); err != nil {
 				return stats, err
 			}
 			stats.NotFound++
@@ -153,11 +154,11 @@ func OutputVerificationResult(out io.Writer, objID string, match bool, diff map[
 	}
 	if match {
 		if index < 5 {
-			return writeOut(out, "  ✅ %s: Match\n", objID)
+			return writeOut(out, "  "+strutil.GlyphSuccessEmoji+" %s: Match\n", objID)
 		}
 		return nil
 	}
-	if err := writeOut(out, "  ❌ %s: Mismatch\n", objID); err != nil {
+	if err := writeOut(out, "  "+strutil.GlyphFailureEmoji+" %s: Mismatch\n", objID); err != nil {
 		return err
 	}
 	if len(fields) == 0 || len(diff) > 0 {
@@ -185,9 +186,9 @@ func OutputVerificationSummary(out io.Writer, stats VerificationStats, verifyCou
 		args   []any
 	}{
 		{"\nVerification Summary:\n", nil},
-		{"  ✅ Verified: %d\n", []any{stats.Verified}},
-		{"  ❌ Mismatches: %d\n", []any{stats.Mismatches}},
-		{"  ⚠️  Not Found: %d\n", []any{stats.NotFound}},
+		{"  " + strutil.GlyphSuccessEmoji + " Verified: %d\n", []any{stats.Verified}},
+		{"  " + strutil.GlyphFailureEmoji + " Mismatches: %d\n", []any{stats.Mismatches}},
+		{"  " + strutil.GlyphWarning + "  Not Found: %d\n", []any{stats.NotFound}},
 		{"  Total Checked: %d\n", []any{verifyCount}},
 	}
 	for _, line := range lines {
@@ -199,9 +200,9 @@ func OutputVerificationSummary(out io.Writer, stats VerificationStats, verifyCou
 		if strict {
 			return errfmt.Errorf("verification failed: %d mismatches, %d not found", stats.Mismatches, stats.NotFound)
 		}
-		return writeOut(out, "\n⚠️  Verification completed with issues (use --strict to fail on mismatches)\n")
+		return writeOut(out, "\n"+strutil.GlyphWarning+"  Verification completed with issues (use --strict to fail on mismatches)\n")
 	}
-	return writeOut(out, "\n✅ All objects verified successfully!\n")
+	return writeOut(out, "\n"+strutil.GlyphSuccessEmoji+" All objects verified successfully!\n")
 }
 
 func writeOut(out io.Writer, format string, args ...any) error {
