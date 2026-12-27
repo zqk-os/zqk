@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 const (
@@ -29,11 +30,23 @@ func TestParkClusterLimit_StaticFloor_Flags(t *testing.T) {
 	require.Equal(t, "100", limit.DefValue)
 }
 
-// Dry-run and apply must refuse an oversize cluster identically and leave storage untouched.
-func TestParkClusterLimit_RefusesOversizeClusterWithoutConfirm(t *testing.T) {
+func setupTwoExploringParkLimitBLIs(t *testing.T) (string, *storage.FileObjectStorage) {
+	t.Helper()
 	tempDir, provider := setupRequirementsTestStorage(t)
 	seedParkTestBLI(t, provider, "BLI-PARK-LIMIT-001", objects.ObjectStatusExploring)
 	seedParkTestBLI(t, provider, "BLI-PARK-LIMIT-002", objects.ObjectStatusExploring)
+	return tempDir, provider
+}
+
+func requireParkLimitBLIStatuses(t *testing.T, provider storage.ObjectStorageProvider, status string) {
+	t.Helper()
+	require.Equal(t, status, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-001"))
+	require.Equal(t, status, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-002"))
+}
+
+// Dry-run and apply must refuse an oversize cluster identically and leave storage untouched.
+func TestParkClusterLimit_RefusesOversizeClusterWithoutConfirm(t *testing.T) {
+	tempDir, provider := setupTwoExploringParkLimitBLIs(t)
 
 	for _, extra := range [][]string{{testParkFlagDryRunArg}, nil} {
 		args := append([]string{parkOpName, testParkSeedsTwo, testParkFlagToArg, objects.ObjectStatusDeferred, testParkFlagMaxClusterArg, "1"}, extra...)
@@ -44,15 +57,12 @@ func TestParkClusterLimit_RefusesOversizeClusterWithoutConfirm(t *testing.T) {
 		require.Equal(t, 2, limitErr.Size)
 		require.Equal(t, 1, limitErr.Limit)
 		require.Contains(t, err.Error(), testParkFlagConfirmArg)
-		require.Equal(t, objects.ObjectStatusExploring, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-001"))
-		require.Equal(t, objects.ObjectStatusExploring, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-002"))
+		requireParkLimitBLIStatuses(t, provider, objects.ObjectStatusExploring)
 	}
 }
 
 func TestParkClusterLimit_ConfirmAdmitsOversizeClusterAndReportsSize(t *testing.T) {
-	tempDir, provider := setupRequirementsTestStorage(t)
-	seedParkTestBLI(t, provider, "BLI-PARK-LIMIT-001", objects.ObjectStatusExploring)
-	seedParkTestBLI(t, provider, "BLI-PARK-LIMIT-002", objects.ObjectStatusExploring)
+	tempDir, provider := setupTwoExploringParkLimitBLIs(t)
 
 	out, err := executeObjectCommandWithFormat(t, tempDir, provider, cli.FormatJSON,
 		parkOpName, testParkSeedsTwo, testParkFlagToArg, objects.ObjectStatusDeferred,
@@ -65,8 +75,7 @@ func TestParkClusterLimit_ConfirmAdmitsOversizeClusterAndReportsSize(t *testing.
 	require.EqualValues(t, 1, payload[parkFieldClusterLimit])
 	require.Equal(t, "2 backlog_item", payload[parkFieldBlastRadius])
 	require.Contains(t, payload, parkFieldBoundaries)
-	require.Equal(t, objects.ObjectStatusDeferred, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-001"))
-	require.Equal(t, objects.ObjectStatusDeferred, readObjectStatusForParkTest(t, provider, "BLI-PARK-LIMIT-002"))
+	requireParkLimitBLIStatuses(t, provider, objects.ObjectStatusDeferred)
 }
 
 func TestParkClusterLimit_RejectsNonPositiveMaxCluster(t *testing.T) {

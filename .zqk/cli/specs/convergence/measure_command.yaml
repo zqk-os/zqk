@@ -27,7 +27,7 @@ description: "Reads the rolling health timeline and computes delta_assessment, f
   \ advances\n(new bundle completions) so the watermark differs from last_measurement_at; otherwise persist is skipped by\
   \ design.\nOrchestration uses the data pipeline (INGEST → COMMIT → FINALIZE) with kind scheduler.convergence_agent_prompt\
   \ for metrics and Outcome hooks.\nIf cvs/test-bundles/health.jsonl is missing, agent-prompt still emits markdown (measurement\
-  \ section reflects an empty window); json/yaml/table keep the reminder to run scheduler test bundles first.\nAgent chat\
+  \ section reflects an empty window); table prints which commands record health lines; json/yaml report an empty window whose next_action_hint names them.\nHealth lines come from `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test case; --dry-run records nothing)\nand from scheduler test-bundle jobs (`zqk scheduler start`).\nAgent chat\
   \ is not automatic: -o / stdout only writes text; add --copy (macOS pbcopy) to put the same markdown on the clipboard for\
   \ the chat, or --paste-cursor to paste+submit in Cursor (default AppleScript: ⌘Y, ⌘V+Return\
   \ — focuses agent chat; override prefix with the value of ZQK_CURSOR_PASTE_PREFIX_STEPS, see pkg/zqkenv).\nOptional --copy (macOS) copies the markdown to the clipboard via pbcopy.\nOptional --paste-cursor\
