@@ -174,7 +174,7 @@ func TestBundleCoverage_ValidateAndVerifyRenderErrorBoundaries(t *testing.T) {
 	require.NoError(t, renderManifestValidationReport(probe, bundleFormatTable, noErrReport))
 	require.Error(t, renderManifestValidationReport(&failAfterCallsWriter{allowCalls: probe.calls}, bundleFormatTable, report))
 
-	// Embedded newline with an untabbed line flushes tabwriter during fmt.Fprintf.
+	// A cell with embedded newlines still surfaces the writer error.
 	inlineFlushReport := &pkgbundle.ManifestValidationReport{
 		Name:   "bad\nuntabbed\n",
 		Status: pkgbundle.VerificationStatusFail,

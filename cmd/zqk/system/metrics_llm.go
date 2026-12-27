@@ -3,14 +3,12 @@ package system
 import (
 	"fmt"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/telemetry/llmtranscript"
 )
@@ -104,26 +102,27 @@ func formatTableReport(report *llmtranscript.EvaluationReport) string {
 	return buf.String()
 }
 
-func writeRankingTable(buf *strings.Builder, rankings []llmtranscript.ModelMetrics) {
-	w := tabwriter.NewWriter(buf, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "RANK\tMODEL\tSCORE\tTOOL ACCURACY\tRECOVERY RATE\tTOOL CALLS\tTOKENS/SUCCESS")
-	fmt.Fprintln(w, "----\t-----\t-----\t-------------\t-------------\t----------\t--------------")
+var llmRankingHeaders = []string{"RANK", "MODEL", "SCORE", "TOOL ACCURACY", "RECOVERY RATE", "TOOL CALLS", "TOKENS/SUCCESS"}
 
+func writeRankingTable(buf *strings.Builder, rankings []llmtranscript.ModelMetrics) {
+	rows := make([][]string, 0, len(rankings))
 	for _, m := range rankings {
-		fmt.Fprintf(w, "#%d\t%s\t%.1f/100\t%.1f%%\t%.1f%%\t%d/%d\t%.0f\n",
-			m.Rank,
+		rows = append(rows, []string{
+			fmt.Sprintf("#%d", m.Rank),
 			m.Model,
-			m.CompositeScore,
-			m.ToolAccuracy*100,
-			m.SelfCorrectionRate*100,
-			m.SuccessfulToolCalls,
-			m.TotalToolCalls,
-			m.TokensPerSuccess,
-		)
+			fmt.Sprintf("%.1f/100", m.CompositeScore),
+			fmt.Sprintf("%.1f%%", m.ToolAccuracy*100),
+			fmt.Sprintf("%.1f%%", m.SelfCorrectionRate*100),
+			fmt.Sprintf("%d/%d", m.SuccessfulToolCalls, m.TotalToolCalls),
+			fmt.Sprintf("%.0f", m.TokensPerSuccess),
+		})
 	}
-	if err := w.Flush(); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	buf.WriteString(strutil.Table{
+		Headers:         llmRankingHeaders,
+		HeaderUnderline: "-",
+		Rows:            rows,
+		Separator:       strutil.WideColumnSeparator,
+	}.String())
 }
 
 func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.ModelMetrics) {

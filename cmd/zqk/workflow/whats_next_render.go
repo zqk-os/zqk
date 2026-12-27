@@ -18,6 +18,7 @@ import (
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/tpm"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -250,17 +251,9 @@ func formatWhatsNextLLMSpendLine(s *whatsnext.LLMSpendSummary) string {
 	if window == "" {
 		window = "24h"
 	}
-	runWord := "runs"
-	if s.Runs == 1 {
-		runWord = "run"
-	}
 	errPart := ""
 	if s.ErrorRuns > 0 {
-		errWord := "errors"
-		if s.ErrorRuns == 1 {
-			errWord = "error"
-		}
-		errPart = fmt.Sprintf(" (%d %s)", s.ErrorRuns, errWord)
+		errPart = fmt.Sprintf(" (%d %s)", s.ErrorRuns, strutil.Pluralize("error", s.ErrorRuns))
 	}
 	modelPart := ""
 	if strings.TrimSpace(s.TopModel) != "" {
@@ -271,7 +264,7 @@ func formatWhatsNextLLMSpendLine(s *whatsnext.LLMSpendSummary) string {
 		window,
 		s.TotalCostUSD,
 		s.Runs,
-		runWord,
+		strutil.Pluralize("run", s.Runs),
 		errPart,
 		s.TotalTokens,
 		modelPart,
@@ -367,7 +360,7 @@ func writeWhatsNextTableGuidance(b *strings.Builder, out whatsNextOut) {
 		b.WriteString("\nPrecondition & Hygiene Auto-Remedy:\n")
 		for _, o := range out.RemedyReport.Outcomes {
 			if o.Applied {
-				fmt.Fprintf(b, "  ✓ %s: %s\n", o.Plan.Title, o.Detail)
+				fmt.Fprintf(b, "  %s %s: %s\n", strutil.GlyphSuccess, o.Plan.Title, o.Detail)
 			}
 		}
 	} else if len(out.RemedyRecipes) > 0 {

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,17 +23,43 @@ import (
 )
 
 const (
-	defaultStreamLimit             = 50
-	maxStreamLimit                 = 500
+	// StreamReplayDefaultLimit is how many of the newest events GET /v1/feed/stream
+	// replays when the client sends no resume cursor (since / Last-Event-ID).
+	StreamReplayDefaultLimit = 50
+	// StreamReplayMaxLimit caps ?limit and bounds replay after a resume cursor;
+	// older events are reported through a gap frame instead of being replayed.
+	StreamReplayMaxLimit = 500
+
 	defaultStreamPollInterval      = 250 * time.Millisecond
 	defaultStreamKeepaliveInterval = 15 * time.Second
 	defaultSSEEventName            = "feed_event"
+	sseGapEventName                = "gap"
+
+	gapReasonUnknownID      = "unknown_event_id"
+	gapReasonWindowExceeded = "replay_window_exceeded"
+
+	// syntheticEventIDPrefix marks SSE ids derived from a row's byte offset and
+	// content hash, used for rows written without an event_id (kernel_change).
+	syntheticEventIDPrefix    = "FLN-"
+	syntheticEventIDHashBytes = 6
 )
 
 type parsedFeedLine struct {
 	EventID   string
 	EventType string
 	RawJSON   []byte
+}
+
+// streamGap is the payload of the SSE gap frame sent when a resume cursor
+// cannot be served in full.
+type streamGap struct {
+	EventType        string `json:"event_type"`
+	Reason           string `json:"reason"`
+	RequestedID      string `json:"requested_id"`
+	OldestServableID string `json:"oldest_servable_id,omitempty"`
+	Skipped          int    `json:"skipped,omitempty"`
+	ReplayLimit      int    `json:"replay_limit"`
+	Message          string `json:"message"`
 }
 
 func (s *Server) streamPollInterval() time.Duration {
@@ -79,7 +107,7 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := defaultStreamLimit
+	limit := StreamReplayDefaultLimit
 	limitProvided := false
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -87,8 +115,8 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "limit must be a non-negative integer")
 			return
 		}
-		if n > maxStreamLimit {
-			n = maxStreamLimit
+		if n > StreamReplayMaxLimit {
+			n = StreamReplayMaxLimit
 		}
 		limit = n
 		limitProvided = true
@@ -118,14 +146,11 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	initialLines, offset := readInitialFeedLines(eventPath)
-	backlog := selectBacklogLines(initialLines, since, limit, limitProvided)
-	for _, item := range backlog {
-		if err := writeSSEEvent(w, item); err != nil {
-			return
-		}
+	offset, wrote, err := writeStreamReplay(w, eventPath, since, limit, limitProvided)
+	if err != nil {
+		return
 	}
-	if len(backlog) > 0 {
+	if wrote {
 		flusher.Flush()
 	}
 
@@ -160,12 +185,33 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// writeStreamReplay writes the optional gap frame and the bounded replay, and
+// returns the byte offset live tailing resumes from.
+func writeStreamReplay(w io.Writer, eventPath, since string, limit int, limitProvided bool) (int64, bool, error) {
+	initialLines, offset := readInitialFeedLines(eventPath)
+	backlog, gap := selectBacklogLines(initialLines, since, limit, limitProvided)
+	wrote := false
+	if gap != nil {
+		if err := writeGapEvent(w, *gap); err != nil {
+			return offset, wrote, err
+		}
+		wrote = true
+	}
+	for _, item := range backlog {
+		if err := writeSSEEvent(w, item); err != nil {
+			return offset, wrote, err
+		}
+		wrote = true
+	}
+	return offset, wrote, nil
+}
+
 func readInitialFeedLines(path string) ([]parsedFeedLine, int64) {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		return nil, 0
 	}
-	lines, consumed := parseCompleteFeedLines(data)
+	lines, consumed := parseCompleteFeedLines(data, 0)
 	return lines, consumed
 }
 
@@ -192,13 +238,15 @@ func readFeedDelta(path string, offset int64) ([]parsedFeedLine, int64) {
 	if len(delta) == 0 {
 		return nil, offset
 	}
-	lines, consumed := parseCompleteFeedLines(delta)
+	lines, consumed := parseCompleteFeedLines(delta, offset)
 	return lines, offset + consumed
 }
 
-// parseCompleteFeedLines parses complete newline-terminated JSONL rows from data
-// and returns the parsed events alongside the exact byte count consumed.
-func parseCompleteFeedLines(data []byte) ([]parsedFeedLine, int64) {
+// parseCompleteFeedLines parses complete newline-terminated JSONL rows from data,
+// which starts at byte offset base of the feed log, and returns the parsed events
+// alongside the exact byte count consumed. Rows without an event_id get a
+// synthetic id so every SSE frame carries a resumable cursor.
+func parseCompleteFeedLines(data []byte, base int64) ([]parsedFeedLine, int64) {
 	var out []parsedFeedLine
 	var consumed int64
 	rem := data
@@ -209,6 +257,7 @@ func parseCompleteFeedLines(data []byte) ([]parsedFeedLine, int64) {
 			break
 		}
 		rawLine := bytes.TrimSpace(rem[:idx])
+		lineOffset := base + consumed
 		consumed += int64(idx + 1)
 		rem = rem[idx+1:]
 		if len(rawLine) == 0 {
@@ -222,8 +271,12 @@ func parseCompleteFeedLines(data []byte) ([]parsedFeedLine, int64) {
 		if err != nil {
 			continue
 		}
+		eventID := sanitizeSSEField(objects.StringField(ev, agentfeed.JSONFieldEventID))
+		if eventID == "" {
+			eventID = syntheticEventID(lineOffset, rawLine)
+		}
 		out = append(out, parsedFeedLine{
-			EventID:   sanitizeSSEField(objects.StringField(ev, agentfeed.JSONFieldEventID)),
+			EventID:   eventID,
 			EventType: sanitizeSSEField(objects.StringField(ev, objects.FieldKeyEventType)),
 			RawJSON:   compact,
 		})
@@ -231,43 +284,82 @@ func parseCompleteFeedLines(data []byte) ([]parsedFeedLine, int64) {
 	return out, consumed
 }
 
-func selectBacklogLines(lines []parsedFeedLine, since string, limit int, limitProvided bool) []parsedFeedLine {
-	if len(lines) == 0 {
+// syntheticEventID derives a stable SSE id for a feed row that has no event_id.
+// The zero-padded offset keeps ids monotonic in log order; the content hash
+// keeps an id from resolving to a different row after the log is rewritten.
+func syntheticEventID(offset int64, rawLine []byte) string {
+	sum := sha256.Sum256(rawLine)
+	return fmt.Sprintf("%s%012d-%s", syntheticEventIDPrefix, offset, hex.EncodeToString(sum[:syntheticEventIDHashBytes]))
+}
+
+// selectBacklogLines returns the events to replay and, when a resume cursor
+// cannot be served in full, the gap to report before them. Without a cursor
+// the newest limit events replay. With a known cursor the events after it
+// replay, bounded by limit (when provided) or StreamReplayMaxLimit. An unknown
+// cursor replays the newest events within that same bound.
+func selectBacklogLines(lines []parsedFeedLine, since string, limit int, limitProvided bool) ([]parsedFeedLine, *streamGap) {
+	if since == "" {
+		return newestLines(lines, limit), nil
+	}
+	replayLimit := StreamReplayMaxLimit
+	if limitProvided {
+		replayLimit = limit
+	}
+	found := -1
+	for i, item := range lines {
+		if item.EventID == since {
+			found = i
+		}
+	}
+	if found < 0 {
+		window := newestLines(lines, replayLimit)
+		return window, newStreamGap(gapReasonUnknownID, since, window, 0, replayLimit)
+	}
+	after := lines[found+1:]
+	window := newestLines(after, replayLimit)
+	if replayLimit == 0 || len(window) == len(after) {
+		return window, nil
+	}
+	return window, newStreamGap(gapReasonWindowExceeded, since, window, len(after)-len(window), replayLimit)
+}
+
+func newestLines(lines []parsedFeedLine, n int) []parsedFeedLine {
+	if n <= 0 || len(lines) == 0 {
 		return nil
 	}
-	if since != "" {
-		found := -1
-		for i, item := range lines {
-			if item.EventID == since {
-				found = i
-			}
-		}
-		if found < 0 {
-			return nil
-		}
-		after := lines[found+1:]
-		if len(after) == 0 {
-			return nil
-		}
-		capLimit := maxStreamLimit
-		if limitProvided {
-			if limit == 0 {
-				return nil
-			}
-			capLimit = limit
-		}
-		if len(after) > capLimit {
-			return after[len(after)-capLimit:]
-		}
-		return after
-	}
-	if limit == 0 {
-		return nil
-	}
-	if len(lines) > limit {
-		return lines[len(lines)-limit:]
+	if len(lines) > n {
+		return lines[len(lines)-n:]
 	}
 	return lines
+}
+
+func newStreamGap(reason, requestedID string, window []parsedFeedLine, skipped, replayLimit int) *streamGap {
+	gap := &streamGap{
+		EventType:   sseGapEventName,
+		Reason:      reason,
+		RequestedID: requestedID,
+		Skipped:     skipped,
+		ReplayLimit: replayLimit,
+	}
+	if len(window) > 0 {
+		gap.OldestServableID = window[0].EventID
+	}
+	if reason == gapReasonUnknownID {
+		gap.Message = fmt.Sprintf("resume cursor %s is not in the retained feed log; events after it may have been missed", requestedID)
+	} else {
+		gap.Message = fmt.Sprintf("%d events after resume cursor %s exceed the replay limit of %d and were skipped", skipped, requestedID, replayLimit)
+	}
+	return gap
+}
+
+// writeGapEvent writes the gap frame without an SSE id so the client's
+// Last-Event-ID stays on its last real event.
+func writeGapEvent(w io.Writer, gap streamGap) error {
+	data, err := json.Marshal(gap)
+	if err != nil {
+		return errfmt.Newf("marshal stream gap").Wrap(err)
+	}
+	return writeSSEEvent(w, parsedFeedLine{EventType: sseGapEventName, RawJSON: data})
 }
 
 func sanitizeSSEField(v string) string {
