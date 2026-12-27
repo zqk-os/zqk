@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/predicate"
@@ -367,6 +368,29 @@ func (h *UniversalQualityValidationHandler) Validate(ctx context.Context, obj ma
 		errs = append(errs, validateCriteriaCompleteness(obj)...)
 	}
 	return errs
+}
+
+// ValidateMintQuality is the create-time quality gate shared by `zqk new` and `zqk mutate`:
+// any universal quality violation blocks the mint. Draft-plane mints (strictCAS false) still
+// allow an omitted criteria description so scaffolds can be fleshed out before promotion.
+func ValidateMintQuality(ctx context.Context, kind string, obj map[string]any, strictCAS bool) error {
+	if obj == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var blocking []string
+	for _, ve := range NewUniversalQualityValidationHandler().Validate(ctx, obj, nil) {
+		if !strictCAS && ve.Rule == "criteria_description_required" {
+			continue
+		}
+		blocking = append(blocking, fmt.Sprintf("%s: %s", ve.Field, ve.Message))
+	}
+	if len(blocking) == 0 {
+		return nil
+	}
+	return errfmt.Errorf("validation errors block mint (%s): %s", kind, strings.Join(blocking, "; "))
 }
 
 func validateUniversalCategory(kind string, obj map[string]any) []ValidationError {
