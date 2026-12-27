@@ -244,13 +244,12 @@ func coerceToBool(value any) *bool {
 			b := false
 			return &b
 		}
-	case int, int64:
+	case int:
 		// 0 = false, non-zero = true
-		if v != 0 {
-			b := true
-			return &b
-		}
-		b := false
+		b := v != 0
+		return &b
+	case int64:
+		b := v != 0
 		return &b
 	}
 	return nil
