@@ -58,7 +58,7 @@ func TestPreCommitHooks_PkgCatalogGateWiredInAllCopies(t *testing.T) {
 func setupPkgCatalogRepo(t *testing.T) (repoDir, vetLog string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
+		t.Fatalf("git not available: %v", err)
 	}
 	repoDir = t.TempDir()
 	vetLog = filepath.Join(t.TempDir(), "vet-suites.log")
