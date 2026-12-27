@@ -27,6 +27,7 @@ func NewObjectDeleteCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("By default, deletion will fail if the object has dependents (objects that reference it).")
 	help.WithDescriptionLines("Use --unlink-references to remove this ID from dependents' reference fields (CASCADE_NULLIFY-style), then delete.")
+	help.WithDescriptionLines("For a single ID, --unlink-references finds referrers by reading object data, not only the reverse-reference index, and rewrites each one before deleting; if a referrer cannot be read or rewritten, nothing is deleted and the command exits non-zero naming it.")
 	help.WithDescriptionLines("Use --cascade to delete the object and all its dependents recursively.")
 	help.WithDescriptionLines("Do not combine --unlink-references with --cascade.")
 	help.WithDescriptionLines("Core kernel kinds (workstream, criteria, goals, plans, …) refuse hard delete unless --reason-code is set; prefer archive + aggregate/compress with lineage.")

@@ -2,6 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"reflect"
+	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -47,16 +51,25 @@ func TestStripReferenceFieldsRemovingID(t *testing.T) {
 type mockStorageForUnlinkTest struct {
 	ObjectStorageProvider
 	objects map[string]map[string]any
+	readErr map[string]error
+	// dropUpdates makes Update report success without applying the change.
+	dropUpdates bool
 }
 
 func (m *mockStorageForUnlinkTest) Read(_ context.Context, _ *pkgctx.SecurityContext, id string) (map[string]any, error) {
+	if err := m.readErr[id]; err != nil {
+		return nil, err
+	}
 	if obj, ok := m.objects[id]; ok {
-		return obj, nil
+		return maps.Clone(obj), nil
 	}
 	return nil, ErrObjectNotFound
 }
 
 func (m *mockStorageForUnlinkTest) Update(_ context.Context, _ *pkgctx.SecurityContext, id string, updates map[string]any) error {
+	if m.dropUpdates {
+		return nil
+	}
 	if obj, ok := m.objects[id]; ok {
 		for k, v := range updates {
 			obj[k] = v
@@ -80,6 +93,74 @@ func TestUnlinkReferencesFromDependents_RefusesArchivedCriteriaLineageUnderCompl
 	err := UnlinkReferencesFromDependents(context.Background(), pkgctx.NewSystemSecurityContext(), mockStore, "CRIT-1", []string{"BLI-COMPLETE-1"})
 	if err == nil {
 		t.Fatal("expected error refusing to unlink criteria from complete BLI, got nil")
+	}
+}
+
+func TestUnlinkReferencesFromDependents_FailsClosedNamingReferrer_GH3549(t *testing.T) {
+	const deletedID = "GOAL-DUP-3549"
+	newReq := func() map[string]any {
+		return map[string]any{
+			objects.FieldKeyID:       "REQ-3549",
+			objects.FieldKeyKind:     objects.KindRequirement,
+			objects.FieldKeyGoalRefs: []any{"GOAL-ORIG-3549", deletedID},
+		}
+	}
+	cases := []struct {
+		name        string
+		store       *mockStorageForUnlinkTest
+		deps        []string
+		wantErr     bool
+		wantGoalRef []any
+	}{
+		{
+			name:        "strips_reference",
+			store:       &mockStorageForUnlinkTest{objects: map[string]map[string]any{"REQ-3549": newReq()}},
+			deps:        []string{"REQ-3549"},
+			wantGoalRef: []any{"GOAL-ORIG-3549"},
+		},
+		{
+			name:  "missing_referrer_is_skipped",
+			store: &mockStorageForUnlinkTest{objects: map[string]map[string]any{}},
+			deps:  []string{"REQ-3549"},
+		},
+		{
+			name: "read_failure_names_referrer",
+			store: &mockStorageForUnlinkTest{
+				objects: map[string]map[string]any{"REQ-3549": newReq()},
+				readErr: map[string]error{"REQ-3549": errors.New("permission denied")},
+			},
+			deps:    []string{"REQ-3549"},
+			wantErr: true,
+		},
+		{
+			name: "update_not_applied_names_referrer",
+			store: &mockStorageForUnlinkTest{
+				objects:     map[string]map[string]any{"REQ-3549": newReq()},
+				dropUpdates: true,
+			},
+			deps:    []string{"REQ-3549"},
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := UnlinkReferencesFromDependents(context.Background(), pkgctx.NewSystemSecurityContext(), tc.store, deletedID, tc.deps)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "REQ-3549") {
+					t.Fatalf("want error naming REQ-3549, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantGoalRef == nil {
+				return
+			}
+			if got := tc.store.objects["REQ-3549"][objects.FieldKeyGoalRefs]; !reflect.DeepEqual(got, tc.wantGoalRef) {
+				t.Fatalf("goal_refs = %#v, want %#v", got, tc.wantGoalRef)
+			}
+		})
 	}
 }
 
