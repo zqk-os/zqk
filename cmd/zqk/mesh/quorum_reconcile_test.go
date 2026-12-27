@@ -375,3 +375,50 @@ func TestMeshQuorumReconcile_ASTAudit(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderQuorumAndReconcileTables_PinLayout(t *testing.T) {
+	t.Parallel()
+	quorum, err := renderQuorumTable(QuorumReport{
+		Status:         quorumStatusForkDetected,
+		PartitionCount: 2,
+		ForkCount:      1,
+		Partitions: []QuorumPartitionView{
+			{ClusterID: "c1", PartitionID: "p1", Epoch: 3, StateHash: "sha256:aa", Clock: map[string]uint64{"n1": 2}},
+			{ClusterID: "cluster-b", PartitionID: "p2", Epoch: 12, StateHash: "sha256:bb"},
+		},
+		Forks: []QuorumForkView{
+			{LeftClusterID: "c1", LeftPartitionID: "p1", RightClusterID: "cluster-b", RightPartitionID: "p2", Relation: "concurrent", Reason: ""},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Quorum Status: fork_detected (partitions=2, forks=1)\n"+
+		"\nPartitions:\n"+
+		"CLUSTER    PARTITION  EPOCH  STATE HASH  CLOCK\n"+
+		"c1         p1         3      sha256:aa   {n1:2}\n"+
+		"cluster-b  p2         12     sha256:bb   {}\n"+
+		"\nDetected Forks:\n"+
+		"LEFT   RIGHT         RELATION    EQUIVOCATION  REASON\n"+
+		"c1/p1  cluster-b/p2  concurrent  false         \n", quorum)
+
+	reconcile, err := renderReconcileTable(ReconcileReport{
+		WinnerClusterID: "c1",
+		WinnerStateHash: "sha256:aa",
+		WinnerEpoch:     3,
+		Votes:           2,
+		TotalNodes:      3,
+		QuorumRequired:  2,
+		TieBreak:        "quorum",
+		WinningVoters:   []string{"v1", "v2"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Winner Cluster:       c1\n"+
+		"Winner State Hash:    sha256:aa\n"+
+		"Winner Epoch:         3\n"+
+		"Votes:                2 / 3 (quorum=2)\n"+
+		"Tie-Break:            quorum\n"+
+		"Healed Clock:         {}\n"+
+		"Winning Voters:       v1, v2\n"+
+		"Discarded Proposals:  0\n"+
+		"Dry Run:              false\n"+
+		"Applied:              false\n", reconcile)
+}
