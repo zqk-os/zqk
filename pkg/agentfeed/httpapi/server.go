@@ -381,10 +381,10 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			},
 			"/v1/feed/stream": map[string]any{
 				"get": map[string]any{
-					objects.FieldKeySummary: "Stream live agent_feed events via Server-Sent Events (SSE)",
+					objects.FieldKeySummary: "Stream live agent_feed events via Server-Sent Events (SSE); every event carries a resumable SSE id",
 					"parameters": []map[string]any{
-						{"name": "since", "in": "query", "required": false, "description": "Replay events strictly after this event_id"},
-						{"name": "limit", "in": "query", "required": false, "description": "Maximum initial backlog events to replay (default 50, max 500, 0 for live only)"},
+						{"name": "since", "in": "query", "required": false, "description": "Resume cursor (SSE id; the Last-Event-ID header is used when absent). Replays events strictly after it; an unknown cursor or one older than the replay window yields an SSE gap event first"},
+						{"name": "limit", "in": "query", "required": false, "description": "Maximum backlog events to replay (default " + strconv.Itoa(StreamReplayDefaultLimit) + " without a cursor, " + strconv.Itoa(StreamReplayMaxLimit) + " with one; capped at " + strconv.Itoa(StreamReplayMaxLimit) + "; 0 for live only)"},
 					},
 				},
 			},

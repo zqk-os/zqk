@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/bundle"
@@ -25,7 +24,11 @@ const (
 	bundleFlagFormat = "format"
 
 	digestShortLen = 12
-	tabPadding     = 3
+)
+
+var (
+	manifestReportHeaders = []string{"NAME", "LANGUAGE", "VERSION", "STATUS", "SHA256"}
+	bundleAuditHeaders    = []string{"NAME", "LANGUAGE", "VERSION", "STATUS", "SHA256", "ERROR"}
 )
 
 func newValidateCmd() *cobra.Command {
@@ -139,18 +142,15 @@ func renderManifestValidationReport(out io.Writer, format string, report *bundle
 		return err
 	}
 
-	w := tabwriter.NewWriter(out, 0, 0, tabPadding, ' ', 0)
-	if _, err := fmt.Fprintln(w, "NAME\tLANGUAGE\tVERSION\tSTATUS\tSHA256"); err != nil {
-		return err
+	row := []string{
+		defaultPlaceholder(report.Name),
+		defaultPlaceholder(report.Language),
+		defaultPlaceholder(report.Version),
+		report.Status,
+		truncateDigest(report.SHA256),
 	}
-	name := defaultPlaceholder(report.Name)
-	lang := defaultPlaceholder(report.Language)
-	version := defaultPlaceholder(report.Version)
-	digest := truncateDigest(report.SHA256)
-	if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, lang, version, report.Status, digest); err != nil {
-		return err
-	}
-	if err := w.Flush(); err != nil {
+	table := strutil.Table{Headers: manifestReportHeaders, Rows: [][]string{row}, Separator: strutil.WideColumnSeparator}
+	if err := table.Render(out); err != nil {
 		return err
 	}
 	for _, issue := range report.Errors {
@@ -171,25 +171,19 @@ func renderWorkspaceBundleAudit(out io.Writer, format string, audit *bundle.Work
 		return err
 	}
 
-	w := tabwriter.NewWriter(out, 0, 0, tabPadding, ' ', 0)
-	if _, err := fmt.Fprintln(w, "NAME\tLANGUAGE\tVERSION\tSTATUS\tSHA256\tERROR"); err != nil {
-		return err
-	}
-	for _, b := range audit.Bundles {
-		if _, err := fmt.Fprintf(
-			w,
-			"%s\t%s\t%s\t%s\t%s\t%s\n",
+	rows := make([][]string, len(audit.Bundles))
+	for i, b := range audit.Bundles {
+		rows[i] = []string{
 			defaultPlaceholder(b.Name),
 			defaultPlaceholder(b.Language),
 			defaultPlaceholder(b.Version),
 			b.Status,
 			truncateDigest(b.SHA256),
 			b.Error,
-		); err != nil {
-			return err
 		}
 	}
-	if err := w.Flush(); err != nil {
+	table := strutil.Table{Headers: bundleAuditHeaders, Rows: rows, Separator: strutil.WideColumnSeparator}
+	if err := table.Render(out); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(out, "\nSummary: %d total, %d valid, %d failed\n", audit.Total, audit.Valid, audit.Failed)

@@ -14,8 +14,8 @@ body: |
   - Always fetch and branch from `origin/main` (`git fetch origin && git checkout -b <branch> origin/main`);
     never branch off stale local `main`.
   - When `whats-next` or pre-push checks report `branch_behind > 0` (`stale_base_blocked`),
-    halt execution and rebase onto `origin/main` (`git fetch origin && git rebase origin/main`)
-    before building, testing, or pushing.
+    halt execution and merge `origin/main` into the branch (`git fetch origin && git merge --no-edit origin/main`)
+    before building, testing, or pushing. Never rebase or force-push to sync.
   - After a PR merges, fast-forward local `main` (`git fetch origin && git checkout main && git merge --ff-only origin/main`)
     before starting the next `priority_plan`.
 effective_date: "2026-12-04"

@@ -105,6 +105,12 @@ High-frequency scheduler runs generate execution history and audit logs that req
 | **Run System Diagnostics** | `zqk system check --auto-remedy` | Scan for orphaned locks, expired leases, or stalled CAP stages. |
 | **Drain & Maintenance** | `zqk scheduler drain` | Gracefully drain active jobs before system maintenance or restarts. |
 
+### Desktop Notifications
+
+High-priority job notifications, macOS escalations (`MacOSNotificationProvider`) and agent-feed unrepaired-wake alerts post OS banners (`osascript`, `notify-send`, PowerShell toasts). A failed run_wrapper job, including a failing `go test` command, raises the ordinary `<title> - Failed` notification carrying the command's real error; the former test-bundle "Tests Failed" notification is decommissioned.
+
+Banners are never posted from a Go test binary (`testing.Testing()`), so fixture jobs in `pkg/scheduler` tests cannot flood the operator's notification center. Set `ZQK_DISABLE_DESKTOP_NOTIFICATIONS=1` to silence them for a daemon or CLI process as well; terminal and structured-log output are unaffected.
+
 ---
 
 ## Verification & Statement Coverage Invariant

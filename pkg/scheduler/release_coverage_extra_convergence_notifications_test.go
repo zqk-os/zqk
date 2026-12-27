@@ -169,38 +169,13 @@ func TestReleaseCoverageExtraJobNotifications(t *testing.T) {
 		t.Errorf("titled notification = %q", titled.Message)
 	}
 
-	failures := []string{"TestA", "TestB", "TestC", "TestD", "TestE", "TestF"}
-	testFailure := CreateJobNotification("SCH-5", "test_bundle", "tests", notificationEventFailed, PriorityCritical, time.Second, errors.New("ignored"), map[string]any{
+	legacyFlag := CreateJobNotification("SCH-5", "test_bundle", "tests", notificationEventFailed, PriorityCritical, time.Second, errors.New("exit status 1"), map[string]any{
 		"is_test_failure":        true,
 		objects.FieldKeyJobTitle: "Bundle",
-		KeyTestFailures:          failures,
-		KeyTestSummary:           map[string]any{"total_tests": 10, "passed_tests": 4, "failed_tests": 6, "skipped_tests": 0},
+		KeyTestFailures:          []string{"TestA"},
 	})
-	if testFailure.Title != "Bundle - Tests Failed" || testFailure.Error != nil || testFailure.Priority != PriorityCritical {
-		t.Errorf("test failure notification = %+v", testFailure)
-	}
-	for _, want := range []string{"6 test(s) failed", "4 passed, 6 failed", "- TestA", "and 1 more"} {
-		if !strings.Contains(testFailure.Message, want) {
-			t.Errorf("test failure message missing %q: %q", want, testFailure.Message)
-		}
-	}
-	jsonFailures := CreateJobNotification("SCH-6", "test_bundle", "", notificationEventFailed, PriorityLow, 0, nil, map[string]any{
-		"is_test_failure": true,
-		KeyTestFailures:   []any{"TestJSON", 4},
-	})
-	if jsonFailures.Title != "Test Bundle - Tests Failed" || !strings.Contains(jsonFailures.Message, "TestJSON") || jsonFailures.Priority != PriorityMedium {
-		t.Errorf("JSON failure notification = %+v", jsonFailures)
-	}
-	unparsed := CreateJobNotification("SCH-7", "test_bundle", "", notificationEventFailed, PriorityMedium, 0, nil, map[string]any{
-		"is_test_failure":        true,
-		objects.FieldKeyJobTitle: "Unparsed",
-	})
-	if !strings.Contains(unparsed.Message, "Unable to parse test output") {
-		t.Errorf("unparsed failure message = %q", unparsed.Message)
-	}
-	unparsedPlain := CreateJobNotification("SCH-8", "test_bundle", "", notificationEventFailed, PriorityMedium, 0, nil, map[string]any{"is_test_failure": true})
-	if !strings.Contains(unparsedPlain.Message, "Test bundle SCH-8 ran successfully") {
-		t.Errorf("unparsed plain failure message = %q", unparsedPlain.Message)
+	if legacyFlag.Title != "Bundle - Failed" || legacyFlag.Error == nil || legacyFlag.Priority != PriorityCritical || !strings.Contains(legacyFlag.Message, "failed: exit status 1") {
+		t.Errorf("legacy test-failure metadata must yield the ordinary failure notification: %+v", legacyFlag)
 	}
 
 	failed := CreateJobNotification("SCH-9", "job", "", notificationEventFailed, PriorityLow, 0, errors.New("boom"), map[string]any{

@@ -20,9 +20,15 @@ func (allowAgentTaskAdapter) Process(context.Context, *storage.KindProcessorCont
 	return nil
 }
 
+// kindProcessorStorage is a storage provider whose kind processors can be swapped during seeding.
+type kindProcessorStorage interface {
+	storage.ObjectStorageProvider
+	GetKindProcessors() *storage.KindProcessorRegistry
+}
+
 // seedUnjournaledImplementedAgentTask reproduces the GH #3556 end state: the task is implemented in
 // CAS without commit evidence while the lifecycle WAL still says in_progress.
-func seedUnjournaledImplementedAgentTask(t *testing.T, tempDir string, provider *storage.FileObjectStorage, id string) {
+func seedUnjournaledImplementedAgentTask(t *testing.T, tempDir string, provider kindProcessorStorage, id string) {
 	t.Helper()
 	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
 	secCtx := pkgctx.NewSystemSecurityContext()

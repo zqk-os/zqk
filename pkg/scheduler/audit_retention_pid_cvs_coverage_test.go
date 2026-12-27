@@ -353,7 +353,7 @@ func TestExtended_RunWrapperExecutionAndRetries(t *testing.T) {
 
 	h.runWrapperNotifyExhaustedFailure(
 		ctx, job, "go test ./...", 2, 2, time.Second, "stderr output",
-		errors.New("fatal err"), "exit_failure", "process exited with code 1", 1, 60, true, nil, nil,
+		errors.New("fatal err"), "exit_failure", "process exited with code 1", 1, 60, nil, nil,
 	)
 }
 
