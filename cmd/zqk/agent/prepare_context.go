@@ -101,18 +101,19 @@ func parsePrepareContextInput(cmd *cobra.Command, args []string, projectRoot str
 		return PreparedContextInput{}, err
 	}
 	return PreparedContextInput{
-		TaskID:      taskID,
-		Persona:     strings.TrimSpace(personaRef),
-		Description: strings.TrimSpace(taskDesc),
-		ProjectRoot: projectRoot,
-		Depth:       depth,
-		IncludeTDD:  includeTDD,
-		Host:        strings.TrimSpace(hostFlag),
-		Tier:        strings.TrimSpace(tierFlag),
-		Model:       strings.TrimSpace(modelFlag),
-		Scope:       resolvedScope,
-		TemplateID:  strings.TrimSpace(templateFlag),
-		MaxTokens:   maxTokensFlag,
+		TaskID:         taskID,
+		Persona:        strings.TrimSpace(personaRef),
+		Description:    strings.TrimSpace(taskDesc),
+		ProjectRoot:    projectRoot,
+		Depth:          depth,
+		IncludeTDD:     includeTDD,
+		Host:           strings.TrimSpace(hostFlag),
+		Tier:           strings.TrimSpace(tierFlag),
+		Model:          strings.TrimSpace(modelFlag),
+		Scope:          resolvedScope,
+		TemplateID:     strings.TrimSpace(templateFlag),
+		MaxTokens:      maxTokensFlag,
+		RequirePersona: true,
 	}, nil
 }
 
