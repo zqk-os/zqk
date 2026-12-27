@@ -68,6 +68,10 @@ func checkIntFlag(cmd *cobra.Command, name string) int {
 }
 
 func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, buffer *AuditEventBuffer, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
+	return outputResultsWithUnfiltered(cmd, ctx, results, nil, buffer, staleCASResult, runIssues)
+}
+
+func outputResultsWithUnfiltered(cmd *cobra.Command, ctx *cli.Context, results, unfilteredResults []CheckResult, buffer *AuditEventBuffer, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
 	autoFix := resolveEffectiveAutoFix(cmd, results)
 	opCtx := commandContextOrBackground(cmd)
 	if err := opCtx.Err(); err != nil {
@@ -77,6 +81,11 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 	results, err = enrichOutputResults(opCtx, cmd, ctx, results, autoFix)
 	if err != nil {
 		return err
+	}
+	if len(unfilteredResults) > 0 && cmd != nil {
+		if layer, layerErr := cmd.Flags().GetInt("layer"); layerErr == nil && layer >= 0 && layer <= 3 {
+			unfilteredResults = filterResultsByLayer(unfilteredResults, layer)
+		}
 	}
 
 	// Full-kernel live green ⇒ pending AUTOFIX-*.json are stale snapshots; clear before
@@ -96,6 +105,7 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 	if err != nil {
 		return err
 	}
+	outputCtx.UnfilteredResults = unfilteredResults
 	if staleCASResult != nil {
 		outputCtx.StaleCASCleanupResult = staleCASResult
 	}
@@ -637,6 +647,10 @@ func outputYAML(cmd *cobra.Command, results []CheckResult, bufferCount int, buff
 	return cli.FormatOutputAs(cmd, cli.FormatYAML, output)
 }
 func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bufferCount int, bufferSummary map[string]int, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
+	return outputTableWithUnfiltered(cmd, ctx, results, nil, bufferCount, bufferSummary, staleCASResult, runIssues)
+}
+
+func outputTableWithUnfiltered(cmd *cobra.Command, ctx *cli.Context, results, unfilteredResults []CheckResult, bufferCount int, bufferSummary map[string]int, staleCASResult *StaleCASCleanupResult, runIssues *ValidationRunIssues) error {
 	var buf strings.Builder
 
 	projectRoot := resolveProjectRootFromCommand(cmd)
@@ -680,7 +694,7 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	// Draft-plane objects have not met the obligations to cross the CAS membrane, so they
 	// precede the layered summary: Layers 0-3 only describe objects inside the membrane.
 	writeObjectDraftPlaneSummary(&buf, projectRoot)
-	writeLayeredSummary(&buf, results, cmd)
+	writeLayeredSummaryWithUnfiltered(&buf, results, unfilteredResults, cmd)
 	writeCASDuplicateIDSummary(&buf, casDupInv)
 	writeReverseRefOrphanSummary(&buf, revOrphanInv)
 	writeIOResourceHygieneSummaryWithContext(&buf, opCtx, projectRoot)
@@ -923,6 +937,12 @@ func (e *SystemCheckError) Error() string {
 
 func (e *SystemCheckError) ExitCode() int {
 	return e.ExitCodeVal
+}
+
+// IsAdvisoryExit reports true for warning-only exit code 3 outcomes so command
+// metrics classify advisory warnings separately from real command failures.
+func (e *SystemCheckError) IsAdvisoryExit() bool {
+	return e != nil && e.ExitCodeVal == 3
 }
 
 // isCompletedSystemCheckError reports whether err is a finished-check verdict
