@@ -4,6 +4,11 @@ to --to <status>.
 To recover an object from a terminal status (such as complete), pass both --to
 <status> and --reason "<why>" to record an audited terminal demotion.
 
+With --reason, --to may also name a non-terminal status that the terminal
+status's downward edges do not reach, such as agent_task implemented ->
+pending_verification (repairs a lifecycle WAL mismatch; see
+docs/guides/CLI_OBJECT_SUBSYSTEM_GUIDE.md).
+
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
 Examples:
@@ -13,6 +18,8 @@ Examples:
   zqk object demote PER-001 --to approved
   # Audited demote out of terminal complete status
   zqk object demote REQ-001 --to active --reason "Reopening requirement: test cases unverified"
+  # Return an implemented agent_task to verification (lifecycle WAL mismatch repair)
+  zqk object demote ATK-001 --to pending_verification --reason "Implemented without a WAL entry or commit evidence"
   # Preview demotion without mutating storage
   zqk object demote PER-001 --to approved --dry-run
   # Demote many (comma-separated)

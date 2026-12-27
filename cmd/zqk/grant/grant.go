@@ -2,7 +2,6 @@
 package grant
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -10,7 +9,6 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
 )
 
@@ -121,7 +119,7 @@ func runListGrantCmd(cmd *cobra.Command, _ []string) error {
 	}
 
 	if jsonOut {
-		return printJSON(cmd, filtered)
+		return cli.PrintJSON(cmd, filtered)
 	}
 	if len(filtered) == 0 {
 		cmd.Println("No write grants found.")
@@ -163,18 +161,9 @@ func writeGrantMutationOutput(cmd *cobra.Command, value any, opErr error, jsonOu
 		return opErr
 	}
 	if jsonOut {
-		return printJSON(cmd, value)
+		return cli.PrintJSON(cmd, value)
 	}
 	writeText()
-	return nil
-}
-
-func printJSON(cmd *cobra.Command, v any) error {
-	out, err := json.MarshalIndent(v, emptyValue, "  ")
-	if err != nil {
-		return errfmt.Newf("marshal json").Wrap(err)
-	}
-	cmd.Println(string(out))
 	return nil
 }
 

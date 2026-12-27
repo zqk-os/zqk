@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -121,21 +123,22 @@ func (a *AgentTaskProcessorAdapter) Process(ctx context.Context, kctx *KindProce
 		return nil
 	}
 
-	commitHash, _ := obj[objects.FieldKeyCommitHash].(string)
-	if commitHash == "" {
-		return errfmt.Errorf("Security Gate: agent_task cannot transition to terminal status without a valid commit_hash")
+	commitHashes := agentTaskCommitEvidence(obj)
+	if len(commitHashes) == 0 {
+		return errfmt.Errorf("Security Gate: agent_task cannot transition to terminal status without a valid commit_hash (or commit_hashes)")
 	}
 
-	// Verify commit hash exists in git
 	root := ""
 	if kctx != nil {
 		root = kctx.ProjectRoot
 	}
-	cmd := execwrap.CommandContext(ctx, "git", "cat-file", "-t", commitHash)
-	cmd.Dir = root
-	out, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(out)) != "commit" {
-		return errfmt.Errorf("Security Gate: commit_hash '%s' is not a valid commit in the repository", commitHash)
+	for _, commitHash := range commitHashes {
+		cmd := execwrap.CommandContext(ctx, "git", "cat-file", "-t", commitHash)
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != "commit" {
+			return errfmt.Errorf("Security Gate: commit_hash '%s' is not a valid commit in the repository", commitHash)
+		}
 	}
 
 	// Verify all task_steps are closed (step vocabulary ≠ agent_task lifecycle).
@@ -150,6 +153,21 @@ func (a *AgentTaskProcessorAdapter) Process(ctx context.Context, kctx *KindProce
 		}
 	}
 	return nil
+}
+
+// agentTaskCommitEvidence returns the singular commit_hash plus the commit_hashes list that
+// agent orchestrate and CAP continuations record.
+func agentTaskCommitEvidence(obj map[string]any) []string {
+	var hashes []string
+	if single := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyCommitHash)); single != "" {
+		hashes = append(hashes, single)
+	}
+	for _, h := range koi.GetStringSlice(obj, objects.FieldKeyCommitHashes) {
+		if h = strings.TrimSpace(h); h != "" && !slices.Contains(hashes, h) {
+			hashes = append(hashes, h)
+		}
+	}
+	return hashes
 }
 
 // PriorityPlanProcessorAdapter enforces shovel-ready and completion invariants

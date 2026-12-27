@@ -31,6 +31,7 @@ func TestRunMigrate_InvalidConstraint(t *testing.T) {
 }
 
 func TestRunMigrate_MissingBinary(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

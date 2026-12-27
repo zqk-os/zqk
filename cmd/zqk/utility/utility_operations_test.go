@@ -25,6 +25,7 @@ import (
 )
 
 func TestConfigFileWatcher_FullLifecycleAndEdgeCases(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	internalDir := filepath.Join(tmpDir, paths.ProcessInternalDir)
 	require.NoError(t, fileutil.MkdirAll(internalDir, paths.DirPerm755))
@@ -166,6 +167,7 @@ func TestFixHashes_FlagsValidationAndReporting(t *testing.T) {
 }
 
 func TestFixRegistration_ScanningAndEdgeCases(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -290,6 +292,7 @@ func TestValidateYAML_ElevationBranches(t *testing.T) {
 }
 
 func TestMigrate_ElevationBranches(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

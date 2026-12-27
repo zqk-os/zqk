@@ -165,7 +165,7 @@ func evaluateDemoteDryRunExplicitTarget(
 	path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
 	if !ok || len(path) == 0 {
 		validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
-		if len(validTargets) == 0 && isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+		if usesAuditedTerminalDemote(target, validTargets, reason) {
 			resolvedTarget, termErr := validateAuditedTerminalDemote(target, toStatus, reason)
 			if termErr != nil {
 				step.Action = demoteDryRunActionBlocked
@@ -178,7 +178,7 @@ func evaluateDemoteDryRunExplicitTarget(
 			return step
 		}
 		step.Action = demoteDryRunActionBlocked
-		step.Blockers = []string{formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets).Error()}
+		step.Blockers = []string{invalidExplicitDemoteTargetError(target, toStatus, validTargets).Error()}
 		return step
 	}
 

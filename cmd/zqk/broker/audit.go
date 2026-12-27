@@ -37,7 +37,7 @@ func executeAuditCmd(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if jsonOut {
-		if err := printJSON(cmd, report); err != nil {
+		if err := cli.PrintJSON(cmd, report); err != nil {
 			return err
 		}
 	} else {

@@ -88,6 +88,7 @@ func TestScenarioBuilder_FlagParsing(t *testing.T) {
 }
 
 func TestScenarioBuilder_ConfigMethods(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -126,6 +127,7 @@ func TestScenarioBuilder_ConfigMethods(t *testing.T) {
 }
 
 func TestRunScenarioBuilder_ExecutionFlows(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -192,6 +194,7 @@ func TestRunScenarioBuilder_ExecutionFlows(t *testing.T) {
 }
 
 func TestCreateScenarioBuilder_Direct(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	targetDir := filepath.Join(proj.Root, "test-target-builder")
 	t.Cleanup(func() {

@@ -21,6 +21,7 @@ import (
 // TestBucketStrategyRegistry_BlocksOnParallelAccess tests if getBucketStrategyRegistry blocks when called in parallel
 // This reproduces the scenario where many goroutines try to initialize the registry simultaneously
 func TestBucketStrategyRegistry_BlocksOnParallelAccess(t *testing.T) {
+	skipSlowUnderShort(t)
 	// Not t.Parallel(): wall-clock timing below is sensitive to CPU/IO contention from other
 	// packages when the scheduler runs cmd/zqk/utility with -p>1; parallel subtests are enough.
 	tmpDir := t.TempDir()
