@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/authcred"
@@ -336,8 +339,28 @@ func recordOrchestratedAuditEvent(ctx context.Context, state *orchestratorState,
 	}
 }
 
+// orchestrateCommandOutput serialises dispatch workers' use of the command's
+// output writer and flags. The writer may be a plain bytes.Buffer (the MCP
+// in-process runner captures output that way), and cobra initialises flag sets
+// lazily on lookup. The zero value is ready to use.
+type orchestrateCommandOutput struct {
+	mu sync.Mutex
+}
+
+func (o *orchestrateCommandOutput) write(cmd *cobra.Command, msg string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return cli.WriteOutput(cmd, []byte(msg))
+}
+
+func (o *orchestrateCommandOutput) humanFormat(cmd *cobra.Command) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return cmd == nil || orchestrateHumanFormat(cli.GetFormat(cmd))
+}
+
 func writeOrchestrateStatusMessage(ctx context.Context, state *orchestratorState, msg string) {
-	if err := cli.WriteOutput(state.cmd, []byte(msg)); err != nil {
+	if err := state.output.write(state.cmd, msg); err != nil {
 		logging.FluentEvent(logging.GetLoggerFromContext(ctx)).Warn("Failed to write orchestration status message").
 			WithError(err).
 			Log()

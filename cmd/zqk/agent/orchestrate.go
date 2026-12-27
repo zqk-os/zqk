@@ -260,6 +260,7 @@ type orchestratorState struct {
 	releaseGuard      func()
 	testCases         *orchestrationTestCaseIndex
 	validationNotices orchestrationValidationNotices
+	output            orchestrateCommandOutput
 }
 
 func hasAnyPersonaAssignment(obj map[string]any) bool {
