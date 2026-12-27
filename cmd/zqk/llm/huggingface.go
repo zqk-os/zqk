@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/process"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -48,48 +49,75 @@ func runLLMInspect(cmd *cobra.Command, args []string) error {
 	}
 
 	return renderLLMOutput(cmd.OutOrStdout(), format, info, func(buf *bytes.Buffer) {
-		fmt.Fprintf(buf, "Target:          %s (%s)\n", info.Target, info.Source)
-		fmt.Fprintf(buf, "Format:          %s\n", info.Format)
-		if info.ModelType != "" {
-			fmt.Fprintf(buf, "Model Type:      %s\n", info.ModelType)
-		}
-		if len(info.Architectures) > 0 {
-			fmt.Fprintf(buf, "Architectures:   %s\n", strings.Join(info.Architectures, ", "))
-		}
-		if info.DType != "" {
-			fmt.Fprintf(buf, "DType:           %s\n", info.DType)
-		}
-		if info.Quantization != "" {
-			fmt.Fprintf(buf, "Quantization:    %s\n", info.Quantization)
-		}
-		fmt.Fprintf(buf, "Disk Size:       %s (%d bytes)\n", info.HumanSize, info.TotalBytes)
-		fmt.Fprintf(buf, "Estimated VRAM:  %s\n", info.Memory.EstimatedVRAMHuman)
-		fmt.Fprintf(buf, "Estimated RAM:   %s\n", info.Memory.EstimatedRAMHuman)
-		fmt.Fprintf(buf, "Memory Formula:  %s\n", info.Memory.Formula)
-		if info.Mount != nil && info.Mount.IsNetworkMount {
-			fmt.Fprintf(buf, "Mount:           %s (network/FUSE at %s)\n", info.Mount.FSType, info.Mount.MountPoint)
-		}
-		if len(info.Warnings) > 0 {
-			fmt.Fprintf(buf, "\nWarnings:\n")
-			for _, w := range info.Warnings {
-				fmt.Fprintf(buf, "  - %s\n", w)
-			}
-		}
-		fmt.Fprintf(buf, "\nCompatible Local Runtimes:\n")
-		fmt.Fprintf(buf, "%-26s %-10s %-6s %s\n", "RUNTIME", "STATUS", "PORT", "COMMAND / INSTALL")
-		for _, rt := range info.Runtimes {
-			st := "missing"
-			action := rt.InstallHint
-			if rt.Installed {
-				st = "installed"
-				action = rt.ServeCommand
-			}
-			if rt.Recommended {
-				st += "*"
-			}
-			fmt.Fprintf(buf, "%-26s %-10s %-6d %s\n", rt.Name, st, rt.DefaultPort, action)
-		}
+		writeCheckpointInfoText(buf, info)
 	})
+}
+
+func writeCheckpointInfoText(buf *bytes.Buffer, info *hfadapter.CheckpointInfo) {
+	pairs := []strutil.KeyValue{
+		{Key: "Target", Value: fmt.Sprintf("%s (%s)", info.Target, info.Source)},
+		{Key: "Format", Value: fmt.Sprint(info.Format)},
+	}
+	pairs = appendNonEmpty(pairs, "Model Type", info.ModelType)
+	if len(info.Architectures) > 0 {
+		pairs = append(pairs, strutil.KeyValue{Key: "Architectures", Value: strings.Join(info.Architectures, ", ")})
+	}
+	pairs = appendNonEmpty(pairs, "DType", info.DType)
+	pairs = appendNonEmpty(pairs, "Quantization", info.Quantization)
+	pairs = append(pairs,
+		strutil.KeyValue{Key: "Disk Size", Value: fmt.Sprintf("%s (%d bytes)", info.HumanSize, info.TotalBytes)},
+		strutil.KeyValue{Key: "Estimated VRAM", Value: info.Memory.EstimatedVRAMHuman},
+		strutil.KeyValue{Key: "Estimated RAM", Value: info.Memory.EstimatedRAMHuman},
+		strutil.KeyValue{Key: "Memory Formula", Value: info.Memory.Formula},
+	)
+	if info.Mount != nil && info.Mount.IsNetworkMount {
+		pairs = append(pairs, strutil.KeyValue{Key: "Mount", Value: fmt.Sprintf("%s (network/FUSE at %s)", info.Mount.FSType, info.Mount.MountPoint)})
+	}
+	buf.WriteString(llmKeyValues(pairs))
+	if len(info.Warnings) > 0 {
+		fmt.Fprintf(buf, "\nWarnings:\n")
+		for _, w := range info.Warnings {
+			fmt.Fprintf(buf, "  - %s\n", w)
+		}
+	}
+	rows := make([][]string, len(info.Runtimes))
+	for i, rt := range info.Runtimes {
+		st := "missing"
+		action := rt.InstallHint
+		if rt.Installed {
+			st = "installed"
+			action = rt.ServeCommand
+		}
+		if rt.Recommended {
+			st += "*"
+		}
+		rows[i] = []string{rt.Name, st, fmt.Sprint(rt.DefaultPort), action}
+	}
+	fmt.Fprintf(buf, "\nCompatible Local Runtimes:\n")
+	buf.WriteString(strutil.Table{
+		Headers:   runtimeTableHeaders,
+		Rows:      rows,
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    runtimeTableWidths,
+	}.String())
+}
+
+const llmKeyWidth = 16
+
+var (
+	runtimeTableHeaders = []string{"RUNTIME", "STATUS", "PORT", "COMMAND / INSTALL"}
+	runtimeTableWidths  = []int{26, 10, 6}
+)
+
+func llmKeyValues(pairs []strutil.KeyValue) string {
+	return strutil.KeyValueBlock{Pairs: pairs, KeySuffix: ":", KeyWidth: llmKeyWidth, Separator: strutil.NarrowColumnSeparator}.String()
+}
+
+func appendNonEmpty(pairs []strutil.KeyValue, key, value string) []strutil.KeyValue {
+	if value == "" {
+		return pairs
+	}
+	return append(pairs, strutil.KeyValue{Key: key, Value: value})
 }
 
 func runLLMServe(cmd *cobra.Command, args []string) error {
@@ -172,27 +200,7 @@ func runLLMStatus(cmd *cobra.Command, args []string) error {
 		})
 
 		if err := renderLLMOutput(cmd.OutOrStdout(), format, status, func(buf *bytes.Buffer) {
-			state := "NOT LISTENING"
-			if status.Ready {
-				state = "READY"
-			} else if status.Listening {
-				state = "LISTENING (NOT READY)"
-			}
-			fmt.Fprintf(buf, "%-16s %s\n", "STATUS:", state)
-			fmt.Fprintf(buf, "%-16s %s\n", "PROVIDER:", status.Provider)
-			fmt.Fprintf(buf, "%-16s %s\n", "ENDPOINT:", status.BaseURL)
-			if status.ActiveModel != "" {
-				fmt.Fprintf(buf, "%-16s %s\n", "MODEL:", status.ActiveModel)
-			}
-			if len(status.ServedModels) > 0 {
-				fmt.Fprintf(buf, "%-16s %s\n", "SERVED MODELS:", strings.Join(status.ServedModels, ", "))
-			}
-			fmt.Fprintf(buf, "%-16s %dms\n", "LATENCY:", status.LatencyMs)
-			fmt.Fprintf(buf, "%-16s %.2f tok/s\n", "SPEED:", status.TokensPerSec)
-			fmt.Fprintf(buf, "%-16s %s\n", "BREAKER STATE:", status.BreakerState)
-			if status.Message != "" {
-				fmt.Fprintf(buf, "%-16s %s\n", "MESSAGE:", status.Message)
-			}
+			writeEndpointStatusText(buf, status)
 		}); err != nil {
 			return err
 		}
@@ -204,4 +212,29 @@ func runLLMStatus(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	})
+}
+
+func writeEndpointStatusText(buf *bytes.Buffer, status *hfadapter.EndpointStatus) {
+	state := "NOT LISTENING"
+	if status.Ready {
+		state = "READY"
+	} else if status.Listening {
+		state = "LISTENING (NOT READY)"
+	}
+	pairs := []strutil.KeyValue{
+		{Key: "STATUS", Value: state},
+		{Key: "PROVIDER", Value: status.Provider},
+		{Key: "ENDPOINT", Value: status.BaseURL},
+	}
+	pairs = appendNonEmpty(pairs, "MODEL", status.ActiveModel)
+	if len(status.ServedModels) > 0 {
+		pairs = append(pairs, strutil.KeyValue{Key: "SERVED MODELS", Value: strings.Join(status.ServedModels, ", ")})
+	}
+	pairs = append(pairs,
+		strutil.KeyValue{Key: "LATENCY", Value: fmt.Sprintf("%dms", status.LatencyMs)},
+		strutil.KeyValue{Key: "SPEED", Value: fmt.Sprintf("%.2f tok/s", status.TokensPerSec)},
+		strutil.KeyValue{Key: "BREAKER STATE", Value: status.BreakerState},
+	)
+	pairs = appendNonEmpty(pairs, "MESSAGE", status.Message)
+	buf.WriteString(llmKeyValues(pairs))
 }
