@@ -8,6 +8,10 @@ description: |
   This allows you to run a job immediately, regardless of its trigger_type.
   The job must be enabled and support manual triggering.
 
+  The scheduler re-reads the job by ID before dispatch, so a trigger right
+  after `object update` runs the stored definition. The output names the
+  definition revision (and updated_at) that will run.
+
   Use --pre-commit for pre-commit category jobs (lint, policy, integrity). When set,
   the job's callback_on_completion runs after the job finishes (writes pre-commit
   category and runs aggregate) so the hook sees results. Timer runs do not run callbacks.

@@ -88,6 +88,7 @@ const (
 	LogEventSchedulerJobMgmtImmediateLoadChunking              = schedulerJobMgmtWirePrefix + "_immediate_load_chunking"
 	LogEventSchedulerJobMgmtAdmissionTimeout                   = schedulerJobMgmtWirePrefix + "_admission_timeout"
 	LogEventSchedulerJobMgmtTimerJobPreservedOnReload          = schedulerJobMgmtWirePrefix + "_timer_job_preserved_on_reload"
+	LogEventSchedulerJobMgmtDefinitionRefreshed                = schedulerJobMgmtWirePrefix + "_definition_refreshed"
 )
 
 // Job execution path (job_execution.go).

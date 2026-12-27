@@ -187,8 +187,9 @@ func enqueueJobTriggerRequest(ctx *cli.Context, cmd *cobra.Command, jobID string
 	}
 
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf(
-		"Job trigger request for %s has been queued. The scheduler daemon will process it shortly.\n",
+		"Job trigger request for %s has been queued. The scheduler daemon will process it shortly.\n%s",
 		jobID,
+		triggerDefinitionLine(status.ProjectRoot, jobID),
 	)))
 }
 
