@@ -19,7 +19,7 @@ The **Atomic Work Claiming and Session Checkin Subsystem** (`pkg/agentclaim`) im
 3. **Continuous Cadence & Eviction Heartbeats**:
    Held claims require periodic renewal within a configurable cadence window. Silent or crashing agents miss heartbeats, triggering exponential backoff triage, eventual eviction, and release of the lease.
 4. **Git Trunk-Tip Freshness & Provenance Chain**:
-   Claiming a task records branch provenance (`branch_name` and `base_sha`) on the task, its parent backlog item, and its overarching priority plan. Branching must originate from the latest trunk tip (`main`) to guarantee mergeability.
+   Claiming a task records branch provenance (`branch_name` and `base_sha`) on the task, its parent backlog item, and its overarching priority plan. Branching must originate from the latest tip of the detected trunk (`main` or `master`; see Trunk-Tip Freshness below) to guarantee mergeability.
 5. **Asynchronous Non-Blocking Write Queue with Degraded WAL Fallback**:
    Frequent check-in disk writes are batched and deduplicated through an in-memory queue to eliminate I/O hot spots. If filesystem or CAS storage degrades, check-ins fall back to a localized write-ahead log (WAL) and memory cache without dropping active agent sessions.
 
@@ -150,7 +150,10 @@ Before updating storage, `TryClaim` validates:
 2. **Preliminary Realign Prevention**: Tasks in `conceptual` or draft states cannot be claimed until approved.
 3. **Terminal Lockout**: Tasks in `implemented` or `archived` states cannot be re-claimed.
 4. **Parent Backlog Status**: If the task references a parent backlog item, that parent must not be in a terminal lifecycle role.
-5. **Trunk-Tip Freshness**: Unless explicit test bypass is activated, the local branch merge-base with `main` must equal either `HEAD` or `main`.
+5. **Trunk-Tip Freshness**: Unless explicit test bypass is activated, the claim first detects the trunk ref, trying `main`, `master`, `origin/HEAD`, `origin/main`, `origin/master`, then `init.defaultBranch`. The merge-base of `HEAD` and that trunk must equal either `HEAD` or the trunk tip. Every failure is fail-closed and names the trunk ref:
+   - A diverged branch fails with `claim requires branching from current trunk tip (master)` and suggests `git merge master`.
+   - A branch with no shared history fails with `branch has no shared history with trunk; branch from master or run 'git merge master'`.
+   - A repository with no commits, or with no recognizable trunk, fails and lists every ref it checked.
 
 ---
 
