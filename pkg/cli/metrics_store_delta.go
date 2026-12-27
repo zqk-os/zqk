@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,9 @@ type commandMetricDelta struct {
 	NormalizedCmd  string        `json:"n"`
 	Duration       time.Duration `json:"d"`
 	Success        bool          `json:"s,omitempty"`
+	Advisory       bool          `json:"adv,omitempty"`
+	ExitCode       int           `json:"ec,omitempty"`
+	ErrorClass     string        `json:"err_cls,omitempty"`
 	TimedOut       bool          `json:"to,omitempty"`
 	Timestamp      time.Time     `json:"t"`
 	MaxMemoryBytes uint64        `json:"m,omitempty"`
@@ -88,11 +92,29 @@ func newCommandMetricDelta(metric *CommandMetric) commandMetricDelta {
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
+	advisory := metric.Advisory || IsAdvisoryExit(nil, metric.ExitCode, metric.TimedOut)
+	errorClass := strings.TrimSpace(metric.ErrorClass)
+	if errorClass == "" && (!metric.Success || metric.ExitCode != 0 || metric.TimedOut || advisory) {
+		switch {
+		case metric.TimedOut || metric.ExitCode == 124:
+			errorClass = ErrorClassTimeout
+		case advisory:
+			errorClass = ErrorClassAdvisoryWarning
+		default:
+			errorClass = ClassifyCommandError(nil, metric.ExitCode, metric.TimedOut)
+			if errorClass == ErrorClassCommandError && strings.Contains(strings.ToLower(metric.Error), "not found") {
+				errorClass = ErrorClassNotFound
+			}
+		}
+	}
 	return commandMetricDelta{
 		Command:        RedactSecrets(metric.Command),
 		NormalizedCmd:  RedactSecrets(metric.NormalizedCmd),
 		Duration:       metric.Duration,
 		Success:        metric.Success,
+		Advisory:       advisory,
+		ExitCode:       metric.ExitCode,
+		ErrorClass:     errorClass,
 		TimedOut:       metric.TimedOut,
 		Timestamp:      ts,
 		MaxMemoryBytes: metric.MaxMemoryBytes,
@@ -260,6 +282,9 @@ func isEmptyDelta(d commandMetricDelta) bool {
 		d.Duration == 0 &&
 		d.Timestamp.IsZero() &&
 		!d.Success &&
+		!d.Advisory &&
+		d.ExitCode == 0 &&
+		d.ErrorClass == "" &&
 		!d.TimedOut &&
 		d.MaxMemoryBytes == 0
 }
@@ -302,13 +327,29 @@ func applySanitizedDeltaToMetrics(metrics map[string]*CommandMetrics, delta comm
 	cmdMetrics.InvocationCount++
 	cmdMetrics.LastSeen = delta.Timestamp
 
-	if delta.Success {
+	advisory := delta.Advisory || (!delta.Success && !delta.TimedOut && delta.ExitCode == AdvisoryWarningExitCode)
+	switch {
+	case delta.Success:
 		cmdMetrics.SuccessCount++
-	} else {
+	case advisory:
+		cmdMetrics.AdvisoryCount++
+	default:
 		cmdMetrics.FailureCount++
 	}
 	if delta.TimedOut {
 		cmdMetrics.TimeoutCount++
+	}
+	if delta.ExitCode != 0 {
+		if cmdMetrics.ExitCodes == nil {
+			cmdMetrics.ExitCodes = make(map[string]int)
+		}
+		cmdMetrics.ExitCodes[strconv.Itoa(delta.ExitCode)]++
+	}
+	if delta.ErrorClass != "" {
+		if cmdMetrics.ErrorClasses == nil {
+			cmdMetrics.ErrorClasses = make(map[string]int)
+		}
+		cmdMetrics.ErrorClasses[delta.ErrorClass]++
 	}
 
 	if delta.Duration < cmdMetrics.FastestDuration || cmdMetrics.FastestDuration == 0 {
@@ -318,7 +359,7 @@ func applySanitizedDeltaToMetrics(metrics map[string]*CommandMetrics, delta comm
 		cmdMetrics.SlowestDuration = delta.Duration
 	}
 
-	if delta.Success && !delta.TimedOut {
+	if (delta.Success || advisory) && !delta.TimedOut {
 		if cmdMetrics.AvgDuration == 0 {
 			cmdMetrics.AvgDuration = delta.Duration
 		} else {

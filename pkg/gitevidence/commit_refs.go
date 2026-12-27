@@ -116,6 +116,7 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 
 	var last error
 	var matches []Match
+	var mainline []string
 	for _, raw := range hashes {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
@@ -131,41 +132,18 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 			return nil, err
 		}
 		matches = append(matches, m)
+		if entryRoot == root && m.Rule != RuleCommitNamesItem {
+			mainline = append(mainline, m.Commit)
+		}
 	}
 
-	if err := rejectDuplicateImplementations(root, bli, branchRef); err != nil {
+	if err := rejectDuplicateImplementations(root, bli, branchRef, mainline); err != nil {
 		return nil, err
 	}
 	if last != nil {
 		return nil, last
 	}
 	return matches, nil
-}
-
-func rejectDuplicateImplementations(root, bli, branchRef string) error {
-	targetBranch := branchRef
-	if targetBranch != "" {
-		if _, err := gitOutput(root, "rev-parse", "--verify", targetBranch+"^{commit}"); err != nil {
-			if _, errMain := gitOutput(root, "rev-parse", "--verify", "main^{commit}"); errMain == nil {
-				targetBranch = "main"
-			} else {
-				targetBranch = "HEAD"
-			}
-		}
-		allCommits, err := gitOutput(root, "log", "--all", "--format=%H", "--grep="+bli)
-		if err == nil {
-			for _, c := range strings.Split(allCommits, "\n") {
-				c = strings.TrimSpace(c)
-				if c == "" {
-					continue
-				}
-				if _, err := gitOutput(root, "merge-base", "--is-ancestor", c, targetBranch); err != nil {
-					return fmt.Errorf("duplicate implementation: BLI %s is also implemented in commit %s which is not an ancestor of %s", bli, short(c), branchRef)
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, error) {
@@ -266,8 +244,15 @@ func short(full string) string {
 }
 
 func gitOutput(repoRoot string, args ...string) (string, error) {
+	return gitOutputWithInput(repoRoot, "", args...)
+}
+
+func gitOutputWithInput(repoRoot, input string, args ...string) (string, error) {
 	cmd := execwrap.Command("git", args...)
 	cmd.Dir = repoRoot
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	stdout, stderr, err := execwrap.RunWithBuffers(cmd)
 	if err != nil {
 		msg := strings.TrimSpace(stderr)

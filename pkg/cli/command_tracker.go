@@ -48,10 +48,12 @@ type CommandExecutionTracker struct {
 	ObjectsDeleted []string
 
 	// Outcome
-	Success  bool
-	ExitCode int
-	Error    string
-	TimedOut bool
+	Success    bool
+	Advisory   bool
+	ExitCode   int
+	ErrorClass string
+	Error      string
+	TimedOut   bool
 }
 
 // NewCommandExecutionTracker creates a new command execution tracker
@@ -185,7 +187,9 @@ func (t *CommandExecutionTracker) SetOutcome(success bool, exitCode int, err err
 	runInSystemLock(&t.mu, LockNameCommandTrackerSetOutcome, func() {
 		t.EndTime = time.Now()
 		t.Success = success
+		t.Advisory = IsAdvisoryExit(err, exitCode, timedOut)
 		t.ExitCode = exitCode
+		t.ErrorClass = ClassifyCommandError(err, exitCode, timedOut)
 		if err != nil {
 			t.Error = err.Error()
 		}
@@ -199,8 +203,8 @@ func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
 		return nil
 	}
 	var objectsCreated, objectsUpdated, objectsDeleted, actorRoles []string
-	var command, normalizedCmd, priorityPlan, workstream, milestone, actorID, errorStr string
-	var success bool
+	var command, normalizedCmd, priorityPlan, workstream, milestone, actorID, errorStr, errorClass string
+	var success, advisory bool
 	var exitCode int
 	var timedOut bool
 	var startTime, endTime time.Time
@@ -223,7 +227,9 @@ func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
 		milestone = t.Milestone
 		actorID = t.ActorID
 		success = t.Success
+		advisory = t.Advisory
 		exitCode = t.ExitCode
+		errorClass = t.ErrorClass
 		errorStr = t.Error
 		timedOut = t.TimedOut
 		startTime = t.StartTime
@@ -239,7 +245,9 @@ func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
 		StartTime:      startTime,
 		EndTime:        endTime,
 		Success:        success,
+		Advisory:       advisory,
 		ExitCode:       exitCode,
+		ErrorClass:     errorClass,
 		Error:          errorStr,
 		TimedOut:       timedOut,
 		Timestamp:      startTime,

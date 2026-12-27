@@ -38,7 +38,7 @@ All three surfaces are hardened to **strict fail-closed invariants**:
 
 1. **Remove Heuristic Short-Circuit:** The `agentprompt.HasPreparedContextMarker(prompt)` bypass is eliminated. Untrusted prompt headings or forged hash markers can never suppress kernel context injection.
 2. **Host-Specific Authentic Injection:**
-   - **Claude Code:** Always emits out-of-band `additionalContext` via hook stdout JSON, independent of user prompt text.
+   - **Claude Code:** Emits standing context on `SubagentStart` `additionalContext` (independent of prompt text) and, for kernel-task launches, prepends task context through `PreToolUse` `updatedInput`; re-hydration is skipped only on the same exact authentic prefix match used for Antigravity (#3502).
    - **Antigravity:** Skips re-injection only when the prompt begins with the exact authentic prepared-context prefix computed by the kernel for the current session.
 
 ### 2.3 Mutation Engine Fail-Closed RBAC (`cmd/zqk/mutate/mutate.go`)
@@ -66,7 +66,7 @@ flowchart TD
 
     B -->|"pre-subagent hook"| G["Compute authentic kernel context"]
     G --> H{"Host runtime"}
-    H -->|"Claude Code"| I["Always emit out-of-band additionalContext"]
+    H -->|"Claude Code"| I["SubagentStart additionalContext + task updatedInput"]
     H -->|"Antigravity"| J["Inject unless exact authentic prefix match"]
 
     B -->|"zqk mutate"| K["Root middleware loads session & SecurityContext"]
