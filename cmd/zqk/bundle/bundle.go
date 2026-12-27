@@ -1,17 +1,17 @@
 package bundle
 
 import (
-	"encoding/json"
 	"fmt"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/bundle"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
-	"gopkg.in/yaml.v3"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+var bundleListHeaders = []string{"NAME", "LANGUAGE", "VERSION", "DESCRIPTION"}
 
 // NewBundleCmd returns the root 'bundle' command suite.
 func NewBundleCmd() *cobra.Command {
@@ -64,32 +64,20 @@ func newListCmd() *cobra.Command {
 
 			switch format {
 			case "json":
-				data, err := json.MarshalIndent(bundles, "", "  ")
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), string(data))
+				return cliapp.WriteJSON(cmd.OutOrStdout(), bundles)
 			case "yaml":
-				data, err := yaml.Marshal(bundles)
-				if err != nil {
-					return err
-				}
-				fmt.Fprint(cmd.OutOrStdout(), string(data))
+				return cliapp.WriteYAML(cmd.OutOrStdout(), bundles)
 			default:
 				if len(bundles) == 0 {
 					fmt.Fprintln(cmd.OutOrStdout(), "No language bundles currently installed in this workspace.")
 					return nil
 				}
-				w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 3, ' ', 0)
-				fmt.Fprintln(w, "NAME\tLANGUAGE\tVERSION\tDESCRIPTION")
-				for _, b := range bundles {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", b.Name, b.Language, b.Version, b.Description)
+				rows := make([][]string, len(bundles))
+				for i, b := range bundles {
+					rows[i] = []string{b.Name, b.Language, b.Version, b.Description}
 				}
-				if err := w.Flush(); err != nil {
-					return err
-				}
+				return strutil.Table{Headers: bundleListHeaders, Rows: rows, Separator: strutil.WideColumnSeparator}.Render(cmd.OutOrStdout())
 			}
-			return nil
 		},
 	})
 	return cmd
@@ -107,21 +95,10 @@ func newInfoCmd() *cobra.Command {
 				return err
 			}
 
-			switch format {
-			case "yaml":
-				data, err := yaml.Marshal(b)
-				if err != nil {
-					return err
-				}
-				fmt.Fprint(cmd.OutOrStdout(), string(data))
-			default:
-				data, err := json.MarshalIndent(b, "", "  ")
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), string(data))
+			if format == "yaml" {
+				return cliapp.WriteYAML(cmd.OutOrStdout(), b)
 			}
-			return nil
+			return cliapp.WriteJSON(cmd.OutOrStdout(), b)
 		},
 	})
 	return cmd
@@ -148,7 +125,7 @@ func newInstallCmd() *cobra.Command {
 				return fmt.Errorf("install bundle: %w", err)
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Language bundle %q (%s v%s) installed successfully.\n", m.Name, m.Language, m.Version)
+			fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphSuccess+" Language bundle %q (%s v%s) installed successfully.\n", m.Name, m.Language, m.Version)
 			return nil
 		},
 	})
@@ -163,7 +140,7 @@ func newRemoveCmd() *cobra.Command {
 			if err := reg.Remove(args[0]); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Language bundle %q uninstalled.\n", args[0])
+			fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphSuccess+" Language bundle %q uninstalled.\n", args[0])
 			return nil
 		},
 	})
