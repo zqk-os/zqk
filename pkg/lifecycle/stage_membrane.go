@@ -57,6 +57,7 @@ type MembraneHopPlan struct {
 	Policy         objects.ShockwavePolicy
 	Members        []MembraneMember
 	LineageParents []LineageParentRollup
+	Boundaries     []MembraneBoundary
 }
 
 // MembraneHopBlockedError means no member of the tree may cross until BlockingID is resolved.
@@ -138,15 +139,23 @@ type membraneHopPlanner struct {
 	lifecycles       LifecycleLookup
 	dependents       func(string) []string
 	toStatus         string
+	seedIDs          []string
 	seedSet          map[string]bool
 	archiveCoSeeds   map[string]bool
 	loaded           map[string]map[string]any
+	eligible         map[string]bool
 	seen             map[string]bool
 	requiredSeen     map[string]bool
 	queue            []pendingMembraneID
 	lineageParentIDs map[string]bool
+	boundaries       map[string]MembraneBoundary
+	readFailures     map[string]error
 	policy           objects.ShockwavePolicy
 	seedKind         string
+	// Kept across walk passes.
+	excluded  map[string]MembraneBoundary
+	readCache map[string]map[string]any
+	depCache  map[string][]string
 }
 
 func newMembraneHopPlanner(
@@ -159,25 +168,40 @@ func newMembraneHopPlanner(
 	toStatus string,
 ) *membraneHopPlanner {
 	p := &membraneHopPlanner{
-		ctx:              ctx,
-		secCtx:           secCtx,
-		reader:           reader,
-		lifecycles:       lifecycles,
-		dependents:       dependents,
-		toStatus:         toStatus,
-		seedSet:          make(map[string]bool, len(seedIDs)),
-		archiveCoSeeds:   make(map[string]bool),
-		loaded:           make(map[string]map[string]any, len(seedIDs)),
-		seen:             make(map[string]bool, len(seedIDs)),
-		requiredSeen:     make(map[string]bool, len(seedIDs)),
-		queue:            make([]pendingMembraneID, 0, len(seedIDs)),
-		lineageParentIDs: make(map[string]bool),
+		ctx:        ctx,
+		secCtx:     secCtx,
+		reader:     reader,
+		lifecycles: lifecycles,
+		dependents: dependents,
+		toStatus:   toStatus,
+		seedIDs:    seedIDs,
+		excluded:   make(map[string]MembraneBoundary),
+		readCache:  make(map[string]map[string]any, len(seedIDs)),
+		depCache:   make(map[string][]string, len(seedIDs)),
 	}
-	for _, id := range seedIDs {
+	p.resetWalk()
+	return p
+}
+
+// resetWalk clears per-pass walk state and re-enqueues the original seeds.
+func (p *membraneHopPlanner) resetWalk() {
+	n := len(p.seedIDs)
+	p.seedSet = make(map[string]bool, n)
+	p.archiveCoSeeds = make(map[string]bool)
+	p.loaded = make(map[string]map[string]any, n)
+	p.eligible = make(map[string]bool, n)
+	p.seen = make(map[string]bool, n)
+	p.requiredSeen = make(map[string]bool, n)
+	p.queue = make([]pendingMembraneID, 0, n)
+	p.lineageParentIDs = make(map[string]bool)
+	p.boundaries = make(map[string]MembraneBoundary)
+	p.readFailures = make(map[string]error)
+	p.policy = objects.ShockwavePolicy{}
+	p.seedKind = emptyValue
+	for _, id := range p.seedIDs {
 		p.seedSet[strings.TrimSpace(id)] = true
 		p.enqueue(id, true)
 	}
-	return p
 }
 
 func (p *membraneHopPlanner) enqueue(id string, required bool) {
@@ -228,7 +252,7 @@ func (p *membraneHopPlanner) maybeCoSeedCompleteArchivePlan(kind string, obj map
 	}
 	planObj := p.loaded[planRef]
 	if planObj == nil && p.reader != nil {
-		if got, err := p.reader.Read(p.ctx, p.secCtx, planRef); err == nil && got != nil {
+		if got, err := p.read(planRef); err == nil && got != nil {
 			planObj = got
 			p.loaded[planRef] = got
 		}
@@ -251,18 +275,24 @@ func (p *membraneHopPlanner) walkCluster() error {
 		if _, already := p.loaded[item.id]; already {
 			continue
 		}
-		obj, err := p.reader.Read(p.ctx, p.secCtx, item.id)
+		if b, shared := p.excluded[item.id]; shared && !p.seedSet[item.id] {
+			p.noteBoundary(b)
+			continue
+		}
+		obj, err := p.read(item.id)
 		if err != nil || obj == nil {
+			// Deferred: a later pass may exclude the path that reached this ref.
 			if item.required {
-				return p.blocked(item.id, fmt.Sprintf("failed to read: %v", err))
+				p.readFailures[item.id] = err
 			}
 			continue
 		}
+		if p.stopAtBoundary(item.id, obj) {
+			continue
+		}
 		p.loaded[item.id] = obj
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		kind = strings.TrimSpace(kind)
-		from, _ := obj[objects.FieldKeyStatus].(string)
-		from = strings.ToLower(strings.TrimSpace(from))
+		kind := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyKind))
+		from := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus)))
 
 		if p.seedSet[item.id] {
 			lc, lifeErr := p.lifecycles.LoadLifecycle(kind)
@@ -281,10 +311,15 @@ func (p *membraneHopPlanner) walkCluster() error {
 		if p.policy.Mode == emptyValue {
 			p.policy = ResolveShockwavePolicy(nil, from, p.toStatus)
 		}
+		// Only members are traversed; a non-member is a boundary, not a bridge.
+		if p.bounded() && !includeAsMember(item.id, kind, p.seedSet, p.seedKind, p.effectivePolicy()) {
+			continue
+		}
+		p.eligible[item.id] = true
 
 		p.maybeCoSeedCompleteArchivePlan(kind, obj)
 		noteLineageParents(obj, p.policy, p.lineageParentIDs, p.seedSet)
-		expandShockwave(item.id, kind, obj, p.policy, p.seedSet[item.id], p.dependents, p.enqueue)
+		expandShockwave(item.id, kind, obj, p.policy, p.seedSet[item.id], p.dependentsOf, p.enqueue)
 	}
 
 	p.policy = objects.FillShockwavePolicyDefaults(p.policy)
@@ -310,7 +345,8 @@ func (p *membraneHopPlanner) buildMembers(fallbackSeedID string) ([]MembraneMemb
 		if p.archiveCoSeeds[id] {
 			p.seedSet[id] = true
 		}
-		if !includeAsMember(id, kind, p.seedSet, p.seedKind, p.policy) {
+		walkedAsMember := !p.bounded() || p.seedSet[id] || p.eligible[id]
+		if !walkedAsMember || !includeAsMember(id, kind, p.seedSet, p.seedKind, p.policy) {
 			if !p.seedSet[id] && (p.policy.IsLineageKind(kind) || p.policy.Mode == objects.ShockwaveModeShared) {
 				p.lineageParentIDs[id] = true
 			}
@@ -362,6 +398,10 @@ func (p *membraneHopPlanner) buildLineageParentRollups() []LineageParentRollup {
 // PlanStageMembraneHop walks the shockwave set declared on the seed's lifecycle
 // membrane. Cluster mode stops at lineage trunks (child→parent). Prune mode
 // cascades reverse dependents (branch cut) and does not walk parent pointers.
+// Outside shared mode the walk only traverses members: shared hub kinds
+// (goal, milestone, epic, workstream, roadmap, persona, policy, ...) and story
+// objects still referenced by a live owner outside the hop are boundaries,
+// reported on MembraneHopPlan.Boundaries.
 func PlanStageMembraneHop(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
@@ -386,7 +426,7 @@ func PlanStageMembraneHop(
 	}
 
 	planner := newMembraneHopPlanner(ctx, secCtx, reader, lifecycles, dependents, seedIDs, toStatus)
-	if err := planner.walkCluster(); err != nil {
+	if err := planner.walkBounded(); err != nil {
 		return nil, err
 	}
 	members, err := planner.buildMembers(seedIDs[0])
@@ -404,6 +444,7 @@ func PlanStageMembraneHop(
 		Policy:         planner.policy,
 		Members:        members,
 		LineageParents: planner.buildLineageParentRollups(),
+		Boundaries:     planner.sortedBoundaries(),
 	}, nil
 }
 
