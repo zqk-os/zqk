@@ -149,6 +149,29 @@ func isTerminalDemoteSource(lifecycle *objects.Lifecycle, kind, status string) b
 	return objects.GetGlobalStatusChecker().IsTerminal(kind, status)
 }
 
+// usesAuditedTerminalDemote reports whether an explicit --to with no lifecycle demote path takes the
+// audited terminal-recovery route: always when a terminal source has no downward edge, and with
+// --reason when its edges do not reach the target (agent_task implemented -> pending_verification,
+// where the only edge is implemented -> in_progress, which requires claimed_by).
+func usesAuditedTerminalDemote(target *loadedLifecycleTarget, validTargets []string, reason string) bool {
+	if !isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+		return false
+	}
+	return len(validTargets) == 0 || reason != ""
+}
+
+func invalidExplicitDemoteTargetError(target *loadedLifecycleTarget, toStatus string, validTargets []string) error {
+	err := formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
+	if !isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+		return err
+	}
+	recovery := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus)
+	if len(recovery) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; with --reason \"<why>\" an audited terminal recovery can target: %s", err, strings.Join(recovery, ", "))
+}
+
 func validateAuditedTerminalDemote(target *loadedLifecycleTarget, toStatus, reason string) (string, error) {
 	validTargets := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus)
 	if len(validTargets) == 0 {
@@ -206,10 +229,10 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 		path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
 		if !ok || len(path) == 0 {
 			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
-			if len(validTargets) == 0 && isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+			if usesAuditedTerminalDemote(target, validTargets, reason) {
 				return demoteFromTerminalStatus(cmd, proc, tc, target, toStatus, reason)
 			}
-			return formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
+			return invalidExplicitDemoteTargetError(target, toStatus, validTargets)
 		}
 
 		workingObj := make(map[string]any, len(target.current))
