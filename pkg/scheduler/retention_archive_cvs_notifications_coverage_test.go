@@ -176,8 +176,7 @@ func TestExtended_Notifications_FormattingAndDisplay(t *testing.T) {
 
 	// 3. Create failed notification with test failures
 	notif2 := CreateJobNotification("SCH-notif-2", "test", "testing", notificationEventFailed, PriorityCritical, 5*time.Second, fmt.Errorf("tests failed"), map[string]any{
-		"is_test_failure": true,
-		"test_failures":   []string{"TestA", "TestB"},
+		"test_failures": []string{"TestA", "TestB"},
 	})
 	if notif2 == nil {
 		t.Error("expected non-nil failed notification")
