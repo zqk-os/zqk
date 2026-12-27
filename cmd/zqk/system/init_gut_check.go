@@ -41,6 +41,10 @@ rules:
   - pattern: "agent prepare-context"
     timeout: 2m
     idle_shutdown_duration: 2m
+  - pattern: "agent launch"
+    timeout: 4h
+    idle_shutdown_duration: 30m
+    child_max_timeout_exempt: true
   - pattern: "ops level-up"
     timeout: 30m
     idle_shutdown_duration: 30m

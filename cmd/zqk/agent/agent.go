@@ -62,6 +62,7 @@ Enables task routing, context delegation to specialized sub-agents, and shared s
 	cmd.AddCommand(NewAgentNewCmd())
 	cmd.AddCommand(NewSyncLoopCmd())
 	cmd.AddCommand(NewExecuteCmd())
+	cmd.AddCommand(NewLaunchCmd())
 	cmd.AddCommand(NewPrepareContextCmd())
 	cmd.AddCommand(NewBootCmd())
 	cmd.AddCommand(NewClaimCmd())

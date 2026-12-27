@@ -258,6 +258,12 @@ rules:
     idle_shutdown_duration: 5m
     child_max_timeout_exempt: true
 
+  # Agent launch: open-source model harness run; local models can think for minutes between tool calls.
+  - pattern: "agent launch"
+    timeout: 4h
+    idle_shutdown_duration: 30m
+    child_max_timeout_exempt: true
+
   # Agent cap wait: vendor-neutral CAP wake primitive; blocks until a CAP event or its own --timeout expires.
   - pattern: "agent cap wait"
     timeout: 4h

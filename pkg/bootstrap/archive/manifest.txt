@@ -82,6 +82,7 @@
 ./cli_specs/agent/hook/show_command.yaml
 ./cli_specs/agent/hook_command.yaml
 ./cli_specs/agent/install_seat_workers_command.yaml
+./cli_specs/agent/launch_command.yaml
 ./cli_specs/agent/new_command.yaml
 ./cli_specs/agent/next_command.yaml
 ./cli_specs/agent/prepare_context_command.yaml
