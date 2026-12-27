@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testrunner"
 )
 
@@ -48,7 +49,7 @@ func runCheckContamination(cmd *cobra.Command, args []string, proc *cli.Processo
 	exitCode, diff, runErr := testrunner.RunWithContaminationCheck(cmd.Context(), opts, command, out, errOut)
 
 	if diff.HasContamination() {
-		fmt.Fprintf(errOut, "\n❌ TEST CONTAMINATION: %s was modified by the command!\n", plane)
+		fmt.Fprintf(errOut, "\n"+strutil.GlyphFailureEmoji+" TEST CONTAMINATION: %s was modified by the command!\n", plane)
 		fmt.Fprintf(errOut, "   The schema plane must remain strictly read-only during test runs.\n")
 		fmt.Fprintf(errOut, "   Contaminated files:\n")
 		for _, change := range diff.AllChanged() {
@@ -62,6 +63,6 @@ func runCheckContamination(cmd *cobra.Command, args []string, proc *cli.Processo
 		return errfmt.Newf("command failed with exit code %d", exitCode).Wrap(runErr)
 	}
 
-	fmt.Fprintf(out, "✅ Zero test contamination: %s remained untouched.\n", plane)
+	fmt.Fprintf(out, strutil.GlyphSuccessEmoji+" Zero test contamination: %s remained untouched.\n", plane)
 	return nil
 }
