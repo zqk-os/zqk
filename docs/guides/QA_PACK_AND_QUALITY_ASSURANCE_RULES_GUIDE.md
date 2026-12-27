@@ -71,3 +71,24 @@ In the ZQK open-core architecture, domain capabilities are decomposed into modul
    - `squash_head_branch`: a `(#N)` squash carries a matching `Head-Branch:` trailer, or a surviving `branch_name` tip has the squash's tree.
    - `merge_pr_recorded_on_item` / `squash_pr_recorded_on_item`: the item records the pull request as `PR #N`, `pull request #N`, or a `/pull/N` URL.
    Validation never calls GitHub. Rejections are typed (`gitevidence.RejectionError.Reason`), and the matched rule is printed by `zqk object requirements --to complete` and `zqk object promote`.
+
+## Backlog Completion Evidence Forms
+
+A project chooses which objective evidence completes a backlog item with `validation.backlog_completion_evidence` in its committed `config/zqk.yaml`. The gate stays mandatory under every form; a form only selects which evidence satisfies it:
+
+```yaml
+validation:
+  backlog_completion_evidence: pull_request
+```
+
+| Form | Accepts |
+|------|---------|
+| `commit_or_pull_request` (default) | Every commit evidence rule above: a commit or merge naming the item or plan, or a mainline pull request merge or squash tied to the item. |
+| `commit_message` | Only `commit_names_item` and `merge_names_item`: the commit or merge message names the item or its `priority_plan_ref`. |
+| `pull_request` | Only the pull request ties that need no id in a message: `merge_head_branch`, `merge_closes_recorded_issue`, `merge_pr_recorded_on_item`, `squash_head_branch`, `squash_pr_recorded_on_item`. A plain commit is rejected as `not_pull_request`. |
+| `criteria_and_qa` | For projects without a git repository: at least one `criteria_ref` is validated or complete, no other non-rejected `criteria_ref` is unverified (archived is not verification), and a signed QA success exists (`zqk system truth-sentinel --once --ids <id>`). `commit_hashes` are not consulted. Reported as `criteria_and_qa_verified`. |
+
+- Every git form keeps the merge theater and process-only guards: cited merges must be on the default branch's first-parent history, and the change must touch a file outside `.zqk/process/`.
+- A missing key or file selects the default. An unknown form (`unknown_evidence_form`) or an unreadable or malformed setting (`evidence_form_config_invalid`) fails closed.
+- The setting is read only from the committed project file; it has no environment override, and `config/zqk-local.yaml` does not change it.
+- `zqk object requirements <id> --to complete` prints `Completion evidence form: <form>` and the accepting rule, `zqk object promote` prints the same lines when a backlog item completes, and an unmet precondition names the form and what it accepts.

@@ -623,13 +623,22 @@ func (gv *GoValidator) commitHashesGitMutationEvidenceErr(obj map[string]any, op
 	return err
 }
 
-// GitMutationEvidenceMatches validates obj's commit_hashes and reports the rule each cited
-// commit matched. Mainline pull request merges and squashes are tied through the item and
-// plan branch_name and the GitHub issue and pull request numbers recorded in the item's text.
+// GitMutationEvidenceMatches validates obj's completion evidence under the project's configured
+// form and reports the rule each cited commit matched. Mainline pull request merges and squashes
+// are tied through the item and plan branch_name and the GitHub issue and pull request numbers
+// recorded in the item's text; the criteria_and_qa form replaces commits with verified criteria
+// and a signed QA success.
 func GitMutationEvidenceMatches(obj map[string]any, options *ValidationOptions) ([]gitevidence.Match, error) {
 	root := resolveValidationProjectRoot(options)
 	if root == "" {
 		return nil, errGitEvidenceNoProjectRoot
+	}
+	form, err := LoadCompletionEvidenceForm(root)
+	if err != nil {
+		return nil, err
+	}
+	if !form.UsesGit() {
+		return criteriaAndQAMatches(obj, options)
 	}
 	id, _ := obj[objects.FieldKeyID].(string)
 	planRef, _ := obj[objects.FieldKeyPriorityPlanRef].(string)
@@ -641,6 +650,7 @@ func GitMutationEvidenceMatches(obj map[string]any, options *ValidationOptions) 
 		PlanBranchName: planBranchName(planRef, options),
 		RecordedText:   recordedEvidenceText(obj),
 		CommitHashes:   stringSliceField(obj[objects.FieldKeyCommitHashes]),
+		Form:           form,
 	})
 }
 

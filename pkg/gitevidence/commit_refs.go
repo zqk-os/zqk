@@ -105,7 +105,14 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 			return nil, err
 		}
 	}
-	in := newItemTies(bli, plan, []string{branchRef, planBranch}, ev.RecordedText)
+	form, err := ParseForm(string(ev.Form))
+	if err != nil {
+		return nil, err
+	}
+	if !form.UsesGit() {
+		return nil, reject("", RejectFormNotGit, "completion evidence form %s does not accept commit_hashes for %s; it is satisfied by verified criteria_refs and a signed QA success", form, bli)
+	}
+	in := newItemTies(bli, plan, form, []string{branchRef, planBranch}, ev.RecordedText)
 
 	var last error
 	var matches []Match
@@ -188,14 +195,17 @@ func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, e
 		return Match{}, &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read message: %v", hash, err), Err: err}
 	}
 	named := in.namedID(msg)
-	if named == "" && in.plan != "" {
+	if named == "" && in.plan != "" && in.form.CitesIDs() {
 		if cycleToken := resolveCycleToken(repoRoot, in.plan); cycleToken != "" && strings.Contains(strings.ToLower(msg), strings.ToLower(cycleToken)) {
 			named = cycleToken
 		}
 	}
 	if named == "" {
-		if pr := squashPullRequestNumber(msg); pr > 0 {
+		if pr := squashPullRequestNumber(msg); pr > 0 && in.form.TiesPullRequests() {
 			return validateSquash(repoRoot, in, full, hash, parents, msg, pr)
+		}
+		if !in.form.CitesIDs() {
+			return Match{}, reject(short(full), RejectNotPullRequest, "commit_hashes %q is neither a mainline pull request merge nor a pull request squash \"subject (#N)\"; completion evidence form %s accepts only those for %s", short(full), in.form, in.bli)
 		}
 	}
 	if err := requireOnBranch(repoRoot, full, branchRef); err != nil {

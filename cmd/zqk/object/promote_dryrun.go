@@ -263,7 +263,7 @@ func buildDryRunValidationOptions(
 	currentStatus string,
 	simulatedStatus map[string]string,
 ) *validation.ValidationOptions {
-	return &validation.ValidationOptions{
+	opts := &validation.ValidationOptions{
 		CurrentState:          currentStatus,
 		ValidateLifecycle:     true,
 		ValidateSemanticTypes: true,
@@ -308,6 +308,8 @@ func buildDryRunValidationOptions(
 			return storage.IsDraftPlaneOnly(proc.ProjectRoot(), "", targetID)
 		},
 	}
+	bindQASuccessVerifier(opts, ctx, proc.Storage(), proc.ProjectRoot())
+	return opts
 }
 
 func probeNextPromoteStatusDryRun(

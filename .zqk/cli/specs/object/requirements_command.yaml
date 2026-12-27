@@ -11,6 +11,8 @@ description: |
   minimum lengths, and actionable fix commands instead of stopping at the first error.
   When --to is omitted, defaults to the next natural promotion status.
 
+  For a backlog item moving to complete, also reports the active completion evidence form (validation.backlog_completion_evidence in config/zqk.yaml: commit_or_pull_request by default, commit_message, pull_request, or criteria_and_qa) and the rule that accepted the evidence.
+
 args:
   type: "exact"
   count: 1
@@ -33,6 +35,8 @@ help:
       command: "%s object requirements WS-001 --to active -f json"
     - comment: "Inspect completion verification guards for a requirement"
       command: "%s object requirements REQ-001 --to complete"
+    - comment: "Show the completion evidence form and the rule that accepted a backlog item's evidence"
+      command: "%s object requirements BLI-001 --to complete"
 
 run_e: "runRequirements"
 common_flags: true
