@@ -6,7 +6,9 @@ description: |
   evaluating dimension scores and recording results into the convergence matrix.
 
   Prerequisites: requires an existing convergence_session (CVS-*) and an evaluation
-  template YAML file in your project.
+  template YAML file in your project. The session is resolved from the same planes
+  `zqk object get` reads (draft plane, CAS, stream overlay, process YAML) without
+  opening the object WAL; an unknown session fails with "object not found".
 flags:
   - name: session-id
     shorthand: s
