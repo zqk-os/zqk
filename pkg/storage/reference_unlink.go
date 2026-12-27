@@ -186,11 +186,16 @@ func UnlinkWouldStripArchivedCriteriaLineage(dep map[string]any, deletedID strin
 }
 
 // UnlinkReferencesFromDependents strips deletedID from each dependent object’s reference fields.
+// It fails, naming the dependent, when a dependent cannot be read or still references deletedID
+// after its update; a dependent that no longer exists is skipped.
 func UnlinkReferencesFromDependents(ctx context.Context, secCtx *pkgctx.SecurityContext, store ObjectStorageProvider, deletedID string, dependentIDs []string) error {
 	updateCtx := pkgctx.WithLifecycleBreakGlassReason(ctx, "system: unlink references before delete")
 	for _, depID := range dependentIDs {
-		obj, err := store.Read(ctx, secCtx, depID)
-		if err != nil || obj == nil {
+		obj, err := readUnlinkDependent(ctx, secCtx, store, depID)
+		if err != nil {
+			return err
+		}
+		if obj == nil {
 			continue
 		}
 		if err := UnlinkWouldStripArchivedCriteriaLineage(obj, deletedID); err != nil {
@@ -203,6 +208,25 @@ func UnlinkReferencesFromDependents(ctx context.Context, secCtx *pkgctx.Security
 		if err := store.Update(updateCtx, secCtx, depID, updates); err != nil {
 			return errfmt.Errorf(ConstMiscUnlinkReferencesFromDependentSW, depID, err)
 		}
+		after, err := readUnlinkDependent(ctx, secCtx, store, depID)
+		if err != nil {
+			return err
+		}
+		if StripReferenceFieldsRemovingID(after, deletedID) != nil {
+			return errfmt.Errorf(ConstMiscUnlinkReferencesStillReferencedSS, depID, deletedID)
+		}
 	}
 	return nil
+}
+
+// readUnlinkDependent returns nil without error when depID no longer exists.
+func readUnlinkDependent(ctx context.Context, secCtx *pkgctx.SecurityContext, store ObjectStorageProvider, depID string) (map[string]any, error) {
+	obj, err := store.Read(ctx, secCtx, depID)
+	if err != nil {
+		if IsExpectedMissingErr(err) {
+			return nil, nil
+		}
+		return nil, errfmt.Errorf(ConstMiscUnlinkReferencesReadDependentSW, depID, err)
+	}
+	return obj, nil
 }

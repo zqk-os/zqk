@@ -44,7 +44,7 @@ flags:
   - name: "override"
     type: "bool"
     default: false
-    description: "Bypass a guard with --reason-code. On a TTY, type the confirmation phrase to apply and record process debt. Without an interactive TTY (agents/pipes) the change is not applied: a technical_debt is recorded, its ID printed, and the command exits non-zero. Prefer promote/demote."
+    description: "Bypass a guard with --reason-code. On a TTY, confirm to apply; records process debt. Without an interactive TTY the change is not applied: records a technical_debt, prints its ID, exits non-zero."
   - name: "reason-code"
     type: "string"
     default: ""
@@ -74,11 +74,9 @@ help:
     - "  - --all: Update all objects of a kind (requires --kind)"
     - "  - --add-missing-fields: Automatically add missing fields based on object spec"
     - "  - Best Practice: Prefer 'zqk object promote' or 'zqk object demote' for lifecycle status changes, and 'zqk object ref add/remove' for graph relationships."
-    - "  - --override --reason-code \"<reason of 5+ words>\": bypass a status, reference, or provenance field guard. On an interactive TTY, type the"
-    - "    confirmation phrase to apply the change; process debt is recorded. Without an interactive TTY (agents, pipes) automated callers cannot"
-    - "    bypass guards: the change is not applied, a technical_debt naming the object, field(s), guard, and reason is recorded for review, its ID"
-    - "    is printed, and the command exits non-zero. With --dry-run nothing is recorded. The debt starts at status identified on the draft"
-    - "    plane, which 'object list' omits: read it with 'zqk object get <id>' or list it with 'zqk object draft promote --kind technical_debt --dry-run'."
+    - "  - --override --reason-code \"<reason of 5+ words>\": bypass a status, reference, or provenance field guard. On an interactive TTY, type the confirmation phrase to apply the change; process debt is recorded."
+    - "  - --override without an interactive TTY (agents, pipes): automated callers cannot bypass guards. The change is not applied; a technical_debt naming the object, field(s), guard, and reason is recorded for review, its ID is printed, and the command exits non-zero. With --dry-run nothing is recorded."
+    - "  - Override debt starts at status identified on the draft plane, which 'object list' omits: read it with 'zqk object get <id>' or list it with 'zqk object draft promote --kind technical_debt --dry-run'."
     - "  - stdin: YAML data piped from another command"
   examples:
     - comment: "Update from file"
