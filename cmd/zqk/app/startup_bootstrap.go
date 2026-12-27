@@ -449,6 +449,12 @@ func handleChangeNotification(ctx context.Context, operation, kind, id string, o
 
 func handleLifecycleHook(ctx context.Context, kind, fromState, toState string, objectData map[string]any) error {
 	projectRoot := pkgctx.GetLifecycleProjectRoot(ctx)
+	if projectRoot == EmptyValue {
+		// GH #3510: writers outside a CLI invocation (scheduler verification callbacks) carry no
+		// lifecycle project root; without a fallback their transition is never journaled and
+		// system check reports a Layer 0 WAL mismatch that blocks every commit.
+		projectRoot = cli.ResolveProjectRoot(".")
+	}
 
 	// Attentiveness: wake host/project primary orchestrator when a plan-scoped
 	// backlog_item enters error (best-effort; never blocks the transition).
