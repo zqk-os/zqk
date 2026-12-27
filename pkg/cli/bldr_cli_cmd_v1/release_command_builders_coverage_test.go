@@ -25,8 +25,15 @@ var releaseCommandBuilders = []struct {
 	{"NewAgentFeedBridgeStatusCommandBuilder", NewAgentFeedBridgeStatusCommandBuilder},
 	{"NewAgentFeedBridgeTestWebhookCommandBuilder", NewAgentFeedBridgeTestWebhookCommandBuilder},
 	{"NewAgentFeedTailCommandBuilder", NewAgentFeedTailCommandBuilder},
+	{"NewAgentHookAddCommandBuilder", NewAgentHookAddCommandBuilder},
+	{"NewAgentHookDisableCommandBuilder", NewAgentHookDisableCommandBuilder},
+	{"NewAgentHookDoctorCommandBuilder", NewAgentHookDoctorCommandBuilder},
+	{"NewAgentHookEnableCommandBuilder", NewAgentHookEnableCommandBuilder},
+	{"NewAgentHookListCommandBuilder", NewAgentHookListCommandBuilder},
 	{"NewAgentHookPreEditCommandBuilder", NewAgentHookPreEditCommandBuilder},
+	{"NewAgentHookRemoveCommandBuilder", NewAgentHookRemoveCommandBuilder},
 	{"NewAgentHookSessionStartCommandBuilder", NewAgentHookSessionStartCommandBuilder},
+	{"NewAgentHookShowCommandBuilder", NewAgentHookShowCommandBuilder},
 	{"NewAgentInstallSeatWorkersCommandBuilder", NewAgentInstallSeatWorkersCommandBuilder},
 	{"NewAgentRosterCommandBuilder", NewAgentRosterCommandBuilder},
 	{"NewAgentRosterExportCommandBuilder", NewAgentRosterExportCommandBuilder},
@@ -162,8 +169,8 @@ var releaseCommandBuilders = []struct {
 }
 
 func TestReleaseCommandBuilders_ExposeNameHelpAndUsage(t *testing.T) {
-	if len(releaseCommandBuilders) != 146 {
-		t.Fatalf("expected 146 builders missing from the generated inventory, got %d", len(releaseCommandBuilders))
+	if len(releaseCommandBuilders) != 153 {
+		t.Fatalf("expected 153 builders missing from the generated inventory, got %d", len(releaseCommandBuilders))
 	}
 	seen := map[string]bool{}
 	for _, tt := range releaseCommandBuilders {
