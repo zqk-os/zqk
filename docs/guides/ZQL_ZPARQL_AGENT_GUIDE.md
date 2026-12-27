@@ -61,7 +61,7 @@ RETURN [DISTINCT] projection [, projection ...];
 
 Supports binary comparisons and boolean logic:
 - Equality & Inequality: `=`, `!=`
-- Numeric comparisons: `<`, `<=`, `>`, `>=`
+- Ordering comparisons: `<`, `<=`, `>`, `>=` (null-safe; see [§3](#3-zparql-comparison-and-grouping-semantics))
 - String matching: `CONTAINS`, `STARTS WITH`, `ENDS WITH` (string operands only; non-string operands fail closed)
 - Regex matching: `=~` (full-string match; string operands only; invalid patterns and non-string operands fail closed)
 - Null checks: `IS NULL`, `IS NOT NULL`
@@ -76,7 +76,7 @@ Supports binary comparisons and boolean logic:
 - Conditional projection: `CASE WHEN ... THEN ... ELSE ... END`
 - First non-null projection: `coalesce(g.note, "none")`
 - Literal projection: `RETURN "literal", 42, true, null` projects string, number, boolean, and null literals; malformed literal projections fail closed
-- Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`
+- Aggregations: `COUNT(*)`, `COUNT(b.id)`, `COLLECT(b.id)`, `MIN`, `MAX` (grouping: [§3.3](#33-implicit-aggregate-grouping))
 - Deduplication: `RETURN DISTINCT b.priority_tier`
 
 ### 2.5 Practical Examples
@@ -99,11 +99,56 @@ RETURN dep.id AS dependency, dep.status AS status, dep.priority_tier AS tier;
 
 ---
 
-## 3. ZQL: Declarative Atomic Mutations
+## 3. ZPARQL Comparison and Grouping Semantics
+
+### 3.1 Null-safe Ordering Comparisons
+
+`<`, `<=`, `>`, and `>=` never match a row where either operand is unset or `null`. The comparison is *unknown*, not false, so `NOT` does not turn it into a match either. Select unset rows explicitly with `IS NULL`.
+
+```zparql
+// Only plans that actually have an active_order of at least 100000.
+MATCH (p:priority_plan) WHERE p.active_order >= 100000 RETURN p.id;
+// NOT keeps unset rows out; add them explicitly when you want them.
+MATCH (p:priority_plan) WHERE NOT (p.active_order < 100000) OR p.active_order IS NULL RETURN p.id;
+```
+
+Operands must share an ordered domain. Numbers compare numerically, and strings that parse completely as finite numbers count as numbers (`'120000' > 100000`). Booleans compare `false < true`. Other strings compare lexicographically. A pair with no shared domain, such as a number against `'first'` or a boolean against a number, is unknown and never matches. The same rules apply to literal and property right-hand operands (`a.active_order < b.active_order`), and on every seed path (kind scan, untyped scan, ID seek, and equality pushdown).
+
+### 3.2 Chronological Date Comparison
+
+When both operands are instants, ordering operators compare points in time, not text. An instant is a timestamp field value, an RFC3339 string with any UTC offset or fractional seconds, or a date-only `YYYY-MM-DD` string, which means midnight UTC that day.
+
+```zparql
+// Plans created on or after 2026-12-26 00:00:00Z, whatever offset they were stored with.
+MATCH (p:priority_plan) WHERE p.created_at >= '2026-12-26' RETURN p.id, p.created_at;
+// One whole UTC day: use a half-open range, because '2026-12-26' alone is midnight.
+MATCH (b:backlog_item) WHERE b.updated_at >= '2026-12-26' AND b.updated_at < '2026-12-27' RETURN b.id;
+// Offsets and fractions compare as instants: 2026-12-25T20:00:00-08:00 is after 2026-12-26T00:00:00.5Z.
+MATCH (p:priority_plan) WHERE p.created_at > '2026-12-26T00:00:00.5Z' RETURN p.id;
+```
+
+An instant never orders against a number. A plain string that is not a timestamp still compares lexicographically. Equality (`=`) is unchanged and compares text.
+
+### 3.3 Implicit Aggregate Grouping
+
+When `RETURN` mixes aggregates (`COUNT`, `COLLECT`, `MIN`, `MAX`) with other projections, every non-aggregate, non-literal projection is a grouping key. The result has one row per distinct key tuple, in first-seen order unless `ORDER BY` is given. `null` is its own key, and `1` and `'1'` are different keys. With no keys, the whole match is one group, so `RETURN count(*)` over no rows still returns `0`.
+
+```zparql
+// One row per status; the counts sum to the total plan count.
+MATCH (p:priority_plan) RETURN p.status AS status, count(*) AS n ORDER BY n DESC;
+// Several keys, plus per-group COLLECT/MIN/MAX (MIN/MAX skip nulls).
+MATCH (b:backlog_item) RETURN b.status AS status, b.priority_tier AS tier, count(b) AS n, collect(b.id) AS ids, min(b.created_at) AS first;
+```
+
+`DISTINCT`, `ORDER BY`, `LIMIT`, and `SKIP`/`OFFSET` apply to the grouped rows. `ORDER BY` and `MIN`/`MAX` use the comparison rules above, so counts sort numerically and timestamps chronologically. Alias aggregates with `AS` for stable column names. An unaliased aggregate that would share a column with a key is renamed, so `RETURN p.status, count(p.status)` returns `p.status` and `count(p.status)` columns.
+
+---
+
+## 4. ZQL: Declarative Atomic Mutations
 
 Conforming to `SPEC-ZQL-DECLARATIVE-MUTATION-GRAMMAR`.
 
-### 3.1 Core Syntax
+### 4.1 Core Syntax
 
 ```zql
 BEGIN TRANSACTION [ISOLATION LEVEL STAGED_SNAPSHOT | SERIALIZABLE | READ_COMMITTED];
@@ -121,14 +166,14 @@ DELETE kind id [CASCADE | RESTRICT];
 COMMIT TRANSACTION;
 ```
 
-### 3.2 Topological Variable Resolution (Kahn's Algorithm)
+### 4.2 Topological Variable Resolution (Kahn's Algorithm)
 
 Statements in a ZQL transaction block can reference variables defined anywhere in the block. The compiler constructs a dependency DAG ($s_j \to s_i$) and schedules execution order via Kahn's algorithm:
 - Forward references and backward references resolve automatically.
 - Unbound variables trigger `ERR_ZQL_UNBOUND_VARIABLE` before write initiation.
 - Circular references trigger `ERR_ZQL_CIRCULAR_DEPENDENCY` before write initiation.
 
-### 3.3 Atomic Workstream Initiation Example
+### 4.3 Atomic Workstream Initiation Example
 
 ```zql
 BEGIN TRANSACTION ISOLATION LEVEL STAGED_SNAPSHOT;
@@ -163,9 +208,9 @@ COMMIT TRANSACTION;
 
 ---
 
-## 4. Usage Interfaces
+## 5. Usage Interfaces
 
-### 4.1 CLI Frontends
+### 5.1 CLI Frontends
 
 #### `zqk query`
 ```bash
@@ -198,7 +243,7 @@ zqk mutate "BEGIN; UPSERT priority_plan { title: 'P1 Plan', description: 'Delive
 
 Every `create_node` runs the same mint validation as `zqk new` during preflight (also under `--dry-run`): titles need at least 5 characters, descriptions at least 10, and a backlog item crossing CAS needs `requirement_refs` or `goal_refs`. Backlog items and workflows also refuse fields their resolved spec does not define (for example `technical_debt_refs` on a backlog item), with the same `unknown_field` error `zqk object promote` reports. A create without `status` crosses the CAS membrane like `zqk new --cas` (for example a goal lands at `originated`), so `zqk object list`, `zqk object count` and `zqk query` see it. A create with a preliminary status such as `status: 'conceptual'` stays on the draft plane. The receipt header then reads `[STAGED AS DRAFTS]` (or `[PARTIALLY STAGED AS DRAFTS]`), each such row reads `staged_draft`, and the output lists the `zqk object promote <id>` command. JSON receipts carry the same list under `staged_drafts`. Writes are persisted one object at a time; if storage rejects a later write, the error names the objects already persisted (they are not rolled back).
 
-### 4.2 MCP Server Tools (For AI Agents)
+### 5.2 MCP Server Tools (For AI Agents)
 
 Agents connected over Model Context Protocol (MCP) can invoke declarative tools directly without invoking subshell commands:
 
@@ -216,7 +261,7 @@ Agents connected over Model Context Protocol (MCP) can invoke declarative tools 
 
 ---
 
-## 5. Performance Benchmarks
+## 6. Performance Benchmarks
 
 Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
@@ -237,7 +282,7 @@ Performance was verified using Go benchmarks on Apple Silicon (M1 Max):
 
 ---
 
-## 6. Large Result Sets & Streaming Envelopes
+## 7. Large Result Sets & Streaming Envelopes
 
 For high-cardinality queries, prefer portable result envelopes via `zqk query --format stream` (header/chunk/trailer with `EOS_FINALIZED`) over assuming a monolithic JSON array is complete. `--explain --format stream` plans without executing and emits a plan header with no result chunks. See:
 

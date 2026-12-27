@@ -243,6 +243,31 @@ func quoteArg(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
+const (
+	placeholderFailurePrefix = "echo '"
+	placeholderFailureSuffix = "' >&2; exit 1"
+)
+
+// UnresolvedInvocationReason reports why invocations cannot pass as resolved:
+// there are none (no linked criteria), one has a ResolutionError, or one is a
+// placeholder command that always exits 1 (for example a missing test file).
+// It returns "" when every invocation can run.
+func UnresolvedInvocationReason(invocations []CriterionInvocation) string {
+	if len(invocations) == 0 {
+		return "no linked criteria to run"
+	}
+	for _, inv := range invocations {
+		if inv.ResolutionError != "" {
+			return inv.ResolutionError
+		}
+		cmd := strings.TrimSpace(inv.Command)
+		if strings.HasPrefix(cmd, placeholderFailurePrefix) && strings.HasSuffix(cmd, placeholderFailureSuffix) {
+			return strings.TrimSuffix(strings.TrimPrefix(cmd, placeholderFailurePrefix), placeholderFailureSuffix)
+		}
+	}
+	return ""
+}
+
 func isExecFormatError(err error) bool {
 	if err == nil {
 		return false
