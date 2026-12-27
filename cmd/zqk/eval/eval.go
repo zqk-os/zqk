@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -192,7 +193,7 @@ func newValidateCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Eval template %s (%s) is valid (%d fast_path rule(s), %d rubric item(s)).\n",
+			fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphSuccess+" Eval template %s (%s) is valid (%d fast_path rule(s), %d rubric item(s)).\n",
 				tmpl.TemplateID, tmpl.Title, len(tmpl.FastPath.Rules), len(tmpl.RubricItems))
 			return nil
 		},
@@ -322,7 +323,7 @@ func renderEvalMatrixOutput(out io.Writer, formatNorm, sessionID, templateID str
 		fmt.Fprint(out, eval.FormatMatrixResultMarkdown(result))
 		return nil
 	default:
-		fmt.Fprintf(out, "✓ Convergence matrix evaluated for session %s using template %s (scenarios: %d, passed: %d, score: %0.2f)\n",
+		fmt.Fprintf(out, strutil.GlyphSuccess+" Convergence matrix evaluated for session %s using template %s (scenarios: %d, passed: %d, score: %0.2f)\n",
 			sessionID, templateID, result.TotalScenarios, result.PassedScenarios, result.AverageCompositeScore)
 		return nil
 	}

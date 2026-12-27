@@ -21,6 +21,7 @@ import (
 )
 
 func TestScenarioBuilder_BuildGeneration(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	targetDir := filepath.Join(proj.Root, "build-target")
 	t.Cleanup(func() {
@@ -57,6 +58,7 @@ func TestScenarioBuilder_BuildGeneration(t *testing.T) {
 }
 
 func TestScenarioBuilder_ProcessObjectsSequentially(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
 	require.NoError(t, fileutil.MkdirAll(processDir, paths.DirPerm755))
@@ -112,6 +114,7 @@ func TestScenarioBuilder_ProcessObjectsSequentially(t *testing.T) {
 }
 
 func TestReconstructObjectState(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},

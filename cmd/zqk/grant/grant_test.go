@@ -270,7 +270,7 @@ func TestGrantCLI_ListReadError(t *testing.T) {
 
 func TestPrintJSON_MarshalError(t *testing.T) {
 	cmd := &cobra.Command{Use: "test"}
-	err := printJSON(cmd, make(chan int))
+	err := cli.PrintJSON(cmd, make(chan int))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "marshal json")
 }

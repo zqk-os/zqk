@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,4 +123,75 @@ func TestStateTsdbCmd_Execution(t *testing.T) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestFormatTSDBTelemetryText_PinsLayout(t *testing.T) {
+	ts := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	telem := &TSDBTelemetry{
+		TotalPoints:  42,
+		TotalFiles:   3,
+		DiskSizeStr:  "12.0 KiB",
+		Measurements: []string{"job_run", "cli_invocation"},
+		ChunkStats:   TSDBChunkStats{TotalChunks: 5, DiskSizeStr: "4.0 KiB", SeriesNames: []string{"cpu"}},
+		HygieneStats: TSDBHygieneStats{
+			OpenFileDescriptors: 120,
+			MaxFileDescriptors:  1024,
+			FDUsagePercent:      11.71875,
+			TotalStorageFiles:   900,
+			StorageSizeStr:      "3.2 MiB",
+			StaleLocksCount:     1,
+			Status:              "ATTENTION",
+		},
+		KindVolumes: []TSDBKindVolume{{Kind: "backlog_item", CurrentCount: 10}, {Kind: "goal", CurrentCount: 2}},
+		StreamRates: []TSDBStreamRate{{StreamName: "events", TotalFiles: 7}},
+		TopCommands: []TSDBCommandMetric{
+			{Command: "zqk object list", Invocations: 12, Failures: 0, AvgLatencyMs: 45.5},
+			{Command: "zqk workflow whats-next --with-a-very-long-flag-list", Invocations: 123456789, Failures: 2, AvgLatencyMs: 1500},
+		},
+		JobSummaries: []TSDBJobSummary{
+			{JobID: "JOB-NIGHTLY-INDEX", Executions: 4, Successes: 4, AvgDurationMs: 12, MinDurationMs: 10, MaxDurationMs: 15, LastRunAt: ts, Sparkline: "▁▂▃"},
+			{JobID: "JOB-1798352992935376000-overflowing-identifier", Executions: 1234567, Successes: 1, Failures: 1234566, AvgDurationMs: 90000, MinDurationMs: 1, MaxDurationMs: 180000},
+		},
+		RecentPoints: []TSDBPointView{{Timestamp: ts, Summary: "job_run JOB-NIGHTLY-INDEX ok"}},
+	}
+
+	rule := func(n int) string { return strings.Repeat("─", n) + "\n" }
+	want := strings.Join([]string{
+		"\n",
+		"⚡ ZQK Knowledge Kernel Time-Series Database (TSDB) Telemetry\n",
+		rule(90),
+		"Storage:      .zqk/scheduler/tsdb (42 data points across 3 files, 12.0 KiB)\n",
+		"Chunk Store:  .zqk/metrics (5 chunks across 1 series [cpu], 4.0 KiB)\n",
+		"Measurements: job_run, cli_invocation\n",
+		"Time Window:  Last 24h\n",
+		rule(90),
+		"System Vitals & Resource Hygiene:\n",
+		"  File Descriptors: 120 / 1024 (11.72%) [⚠️ ATTENTION]\n",
+		"  Storage Volume:   3.2 MiB (900 files in .zqk) │ Stale Locks: 1 │ Orphaned Temp: 0 │ Drafts: 0\n",
+		rule(90),
+		"Kernel Object Volumes (CAS Storage):\n",
+		"  backlog_item: 10 │ goal: 2\n",
+		rule(90),
+		"Active Streams Ingestion Volume:\n",
+		"  events: 7 files\n",
+		rule(90),
+		"CLI Command Velocity (Top Invocations):\n",
+		"  COMMAND                              │ RUNS     │ AVG LATENCY  │ ERRORS  \n",
+		"  " + rule(73),
+		"  zqk object list                      │ 12       │ 45.5ms       │ 0       \n",
+		"  zqk workflow whats-next --with-a-... │ 123456789 │ 1.50s        │ 2       \n",
+		rule(90),
+		"Scheduler Job Execution Performance & Latency Matrix:\n",
+		"\n",
+		"JOB IDENTIFIER               │ RUNS   │ SUCCESS │ FAIL  │ AVG LATENCY  │ MIN / MAX          │ LAST RUN   │ LATENCY TREND\n",
+		rule(106),
+		"JOB-NIGHTLY-INDEX            │ 4      │ 4       │ 0     │ 12.0ms       │ 10.0ms / 15.0ms    │ 10:00:00   │ ▁▂▃\n",
+		"JOB-1798352992935376000-o... │ 1234567 │ 1       │ 1234566 │ 90.00s       │ 1.0ms / 180.00s    │ --:--:--   │ \n",
+		"\n",
+		"Recent Time-Series Points (Latest 1):\n",
+		rule(80),
+		"[10:00:00] job_run JOB-NIGHTLY-INDEX ok\n",
+		"\n",
+	}, "")
+	assert.Equal(t, want, FormatTSDBTelemetryText(telem, "24h"))
 }
