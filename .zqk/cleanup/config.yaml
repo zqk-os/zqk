@@ -1,6 +1,6 @@
 # Default cleanup config (bundled in bootstrap; extracted to .zqk/cleanup/config.yaml by init).
 # Single input for SCH-cleanup job. See docs/architecture/CLEANUP_MAINTENANCE_DESIGN.md.
-# Steps run in order; delete_files, truncate_files, cli, build_target, reap_temp_files, reap_stale_locks, enforce_log_retention.
+# Steps run in order; delete_files, truncate_files, cli, build_target, reap_temp_files, reap_stale_locks, enforce_log_retention, disk_maintenance.
 
 working_directory: "."
 
@@ -13,3 +13,6 @@ steps:
     max_age: 48h
     max_size_bytes: 10485760
   - type: reap_orphaned_processes
+  # Threshold-gated: acts only when free space is below maintenance.disk in
+  # config/zqk.yaml. Last, because a still-low result fails the step.
+  - type: disk_maintenance

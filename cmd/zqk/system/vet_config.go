@@ -9,6 +9,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -34,18 +35,18 @@ func runVetConfig(cmd *cobra.Command, args []string) error {
 	// 1. Check brand settings
 	settingsPath := clicontext.BrandSettingsPath(projectRoot)
 	if _, err := fileutil.Stat(settingsPath); err != nil {
-		if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Missing critical brand settings file: %s\n", settingsPath))); writeErr != nil {
+		if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf(strutil.GlyphFailure+" Missing critical brand settings file: %s\n", settingsPath))); writeErr != nil {
 			return writeErr
 		}
 		issues++
 	} else {
 		if _, _, err := clicontext.LoadBrandSettingsFromFile(settingsPath); err != nil {
-			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf("✗ Invalid brand settings file: %s (%v)\n", settingsPath, err))); writeErr != nil {
+			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgRed).Sprintf(strutil.GlyphFailure+" Invalid brand settings file: %s (%v)\n", settingsPath, err))); writeErr != nil {
 				return writeErr
 			}
 			issues++
 		} else {
-			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgGreen).Sprintf("✓ Brand settings valid: %s\n", settingsPath))); writeErr != nil {
+			if writeErr := cli.WriteOutput(cmd, []byte(color.New(color.FgGreen).Sprintf(strutil.GlyphSuccess+" Brand settings valid: %s\n", settingsPath))); writeErr != nil {
 				return writeErr
 			}
 		}

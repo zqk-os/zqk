@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var federateIdentityManagerProvider = federation.NewIdentityManager
@@ -144,7 +145,7 @@ func runInitiate(cmd *cobra.Command, args []string) error {
 			proc.Logger().LogWarning("Failed to record federation initiate hop", logging.Error(hopErr))
 		}
 
-		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✅ Federated session established with: %s\nRemote ID: %s\nCapabilities: %d shared\n",
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphSuccessEmoji+" Federated session established with: %s\nRemote ID: %s\nCapabilities: %d shared\n",
 			remoteEndpoint, resp.KernelID, len(resp.Capabilities))))
 	})(cmd, args)
 }

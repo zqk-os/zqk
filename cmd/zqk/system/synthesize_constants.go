@@ -1,5 +1,7 @@
 package system
 
+import "github.com/zqk-os/zqk/pkg/strutil"
+
 const (
 	synthesizeCmdUse         = "synthesize [intent_id]"
 	synthesizeCmdShort       = "Synthesize a new autonomous capability"
@@ -15,5 +17,5 @@ const (
 	synthesizeErrObjectStore   = "failed to initialize storage context"
 	synthesizeErrInvalidIntent = "invalid intent format or object not found: %s"
 	synthesizeStatusStart      = "🤖 Initializing Capability Synthesis Orchestrator...\n"
-	synthesizeStatusComplete   = "✅ Capability Synthesized: %s (ID: %s)\n"
+	synthesizeStatusComplete   = strutil.GlyphSuccessEmoji + " Capability Synthesized: %s (ID: %s)\n"
 )

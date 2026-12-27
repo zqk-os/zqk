@@ -1,0 +1,47 @@
+Measures free space on the project volume and, below the maintenance.disk
+threshold in config/zqk.yaml, frees space in three categories. Lower free space
+selects a stricter level with shorter age limits.
+
+caches: Go build and golangci-lint cache entries not used within the level's
+cache age, trimmed per entry by last use. The rest of the cache stays warm.
+
+scratch: top-level go-build*, Test*<digits> and zqk-test-* directories in the
+temp roots whose newest file is older than the scratch age and that no process
+holds open.
+
+worktrees: linked git worktrees whose agent task has ended, that are clean
+(untracked files included), unlocked, not in use, and whose branch is merged
+into trunk. Branch tips are archived under refs/archive/.
+
+Anything uncertain is kept and reported: dirty, unmerged, unlinked or locked
+worktrees, the primary checkout, and everything when the open-file check fails.
+Real runs append to the removal log; --dry-run prints the same plan and removes
+nothing. Exits 2 with an ALERT when free space is still below the threshold
+afterwards. The SCH-cleanup job runs this as its disk_maintenance step.
+
+Examples:
+  # Preview what would be removed right now
+  zqk system disk-maintenance --dry-run --ignore-threshold
+  # Run maintenance if free space is below the threshold
+  zqk system disk-maintenance
+  # Only reap ended, merged agent worktrees
+  zqk system disk-maintenance --only worktrees
+  # Machine-readable plan
+  zqk system disk-maintenance --dry-run --format json
+
+Usage:
+  zqk system disk-maintenance [flags]
+
+Flags:
+      --dry-run[=true|false]            Print the removal plan without removing anything
+  -f, --format string                   Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --ignore-threshold[=true|false]   Run the mildest level even when free space is above the threshold
+      --only strings                    Limit to categories: caches, scratch, worktrees (comma-separated)
+  -o, --output string                   Write output to file
+  -q, --quiet[=true|false]              Suppress non-essential output
+      --timeout duration                Timeout for command execution (0 = auto-calculate)
+  -v, --verbose[=true|false]            Verbose output
+      --verbose-skips[=true|false]      List every kept candidate and its reason, not just a count per reason
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

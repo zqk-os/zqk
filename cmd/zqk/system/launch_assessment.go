@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewLaunchAssessmentCmd creates a command to generate a market-facing launch assessment.
@@ -64,7 +65,7 @@ func runLaunchAssessment(cmd *cobra.Command, args []string) error {
 		out.WriteString("## 🛡️ Verifiable Assurances\n")
 
 		if len(reqs.Objects) == 0 {
-			out.WriteString("⚠️  WARNING: No formal requirements found for this phase. Traceability Gap Detected.\n")
+			out.WriteString(strutil.GlyphWarning + "  WARNING: No formal requirements found for this phase. Traceability Gap Detected.\n")
 		} else {
 			for _, req := range reqs.Objects {
 				status := objects.GetString(req, objects.FieldKeyStatus)
@@ -84,7 +85,7 @@ func runLaunchAssessment(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(&out, "- **Project Confidence Score (PCS)**: %v/100\n", pcs)
 			fmt.Fprintf(&out, "- **Convergence Success Rate**: %.2f%%\n", successRate*100)
 		} else {
-			out.WriteString("❌ No vitality telemetry available. System state is unverified.\n")
+			out.WriteString(strutil.GlyphFailureEmoji + " No vitality telemetry available. System state is unverified.\n")
 		}
 
 		out.WriteString("\n## 🧪 Verification Methodology\n")

@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/audit"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -1204,6 +1205,10 @@ func TestElevation_Cycle92_Orchestrate_Worktree_And_Manifest(t *testing.T) {
 	wt, err := ensureOrchestrationWorktree(ctx, tempDir, taskID)
 	require.NoError(t, err)
 	assert.NotEmpty(t, wt)
+	link, linked, linkErr := diskmaint.ReadWorktreeTaskLink(ctx, wt)
+	require.NoError(t, linkErr)
+	assert.True(t, linked, "orchestration worktree must be linked to its task")
+	assert.Equal(t, taskID, link.TaskID)
 
 	// 3. Second call reuses existing checkout
 	wtSecond, errSecond := ensureOrchestrationWorktree(ctx, tempDir, taskID)

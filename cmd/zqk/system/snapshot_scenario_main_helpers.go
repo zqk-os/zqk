@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 type snapshotWorkflowManager interface {
@@ -53,9 +54,9 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 	}
 	if len(missingRefs) > 0 {
 		if flags.IncludeRefs {
-			writeSnapshotNotice(out, logger, "⚠️  Warning: %d referenced object(s) not found in live storage: %s\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+			writeSnapshotNotice(out, logger, strutil.GlyphWarning+"  Warning: %d referenced object(s) not found in live storage: %s\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
 		} else {
-			writeSnapshotNotice(out, logger, "⚠️  Warning: %d referenced object(s) not included in partial snapshot: %s (pass --include-refs to include reference closure)\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+			writeSnapshotNotice(out, logger, strutil.GlyphWarning+"  Warning: %d referenced object(s) not included in partial snapshot: %s (pass --include-refs to include reference closure)\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
 		}
 	}
 

@@ -133,6 +133,8 @@ func registerSystemMaintenanceCommands(systemCmd *cobra.Command) {
 		NewPolicyInterruptsCmd(),
 		NewStreamGCCmd(),
 		NewDiskUsageCmd(),
+		NewDiskMaintenanceCmd(),
+		NewLinkWorktreeCmd(),
 		NewResourceHygieneCmd(),
 		NewVendorPurgeCmd(),
 	)

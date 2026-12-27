@@ -106,7 +106,7 @@ var (
 		JobTypeCleanup: {
 			handlerKey: "cleanup",
 			build: func(f *HandlerFactory, job *ScheduledJob) JobHandler {
-				return NewCleanupConfigHandler(f.projectRoot, f.logger)
+				return NewCleanupConfigHandlerWithStorage(f.projectRoot, f.logger, f.storage)
 			},
 		},
 

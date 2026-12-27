@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewCacheAuditCmd creates a new cache audit command
@@ -151,7 +152,7 @@ func outputCacheAuditResults(cmd *cobra.Command, result *CacheAuditResult, forma
 				}
 			}
 		} else {
-			buf.WriteString("✓ No stale entries found - cache is in sync with filesystem\n")
+			buf.WriteString(strutil.GlyphSuccess + " No stale entries found - cache is in sync with filesystem\n")
 		}
 		return cli.WriteOutput(cmd, buf.Bytes())
 	}
