@@ -378,7 +378,7 @@ const ZQKExpertSkillContent = `---
 name: zqk-expert
 description: >-
   Expert guidance for ZQK Knowledge Kernel operations: CLI-only process data, VDS done-gates,
-  scheduler test bundles, agent feed/MCP mesh, TPM Gantt matrix (roadmap/workstream/plan),
+  zqk test run health, agent feed/MCP mesh, TPM Gantt matrix (roadmap/workstream/plan),
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.

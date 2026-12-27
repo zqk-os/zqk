@@ -15,8 +15,8 @@ Do **not** run long or package-scale suites in the agent foreground.
 
 Always record **job id** + **log path** when printed, then **continue** other work. Revisit logs / `zqk scheduler history` later.
 
-There is no `zqk scheduler scan-tests` command and no disk test-bundle JSON workflow.
-Do not treat `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl` as SSOT.
+There is no `zqk scheduler scan-tests` command.
+`zqk test run` appends outcomes to the test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl` (previously `.zqk/logs/scheduler/cvs/test-bundles/`); treat it as evidence, not SSOT.
 
 ## Foreground `go test` (narrow probes only)
 
@@ -28,5 +28,4 @@ Do not treat `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl` as SSOT.
 
 - `.cursor/rules/tests-background-output-to-file.mdc`
 - `.cursor/rules/tests-go-test-timeout.mdc`
-- `.cursor/rules/zqk-test-bundles-commit.mdc`
 - `docs/architecture/PRE_CHANGE_CHECKLIST.md` §6

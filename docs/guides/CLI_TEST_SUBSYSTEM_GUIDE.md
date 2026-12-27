@@ -188,7 +188,7 @@ zqk test run --all --timeout 60s
 zqk test run TST-001 --dry-run
 ```
 
-Each executed test case (never `--dry-run`) appends one line to `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl` with `test_outcome` `pass` or `test_fail`, `source: zqk_test_run`, and the fingerprint of `zqk test run <TEST_CASE_ID>`. `zqk convergence measure` and `zqk convergence promotion-readiness` read these lines; a rerun of the same test case supersedes its earlier outcome.
+Each executed test case (never `--dry-run`) appends one line to the test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl` (previously `.zqk/logs/scheduler/cvs/test-bundles/`) with `test_outcome` `pass` or `test_fail`, `source: zqk_test_run`, and the fingerprint of `zqk test run <TEST_CASE_ID>`. `zqk convergence measure` and `zqk convergence promotion-readiness` read these lines; a rerun of the same test case supersedes its earlier outcome.
 
 ### 2. Discovering and Synchronizing Tests to CAS
 

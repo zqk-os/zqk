@@ -6,8 +6,8 @@ The **Test Package Concurrency Limits Subsystem** ([`pkg/testpackageconcurrency`
 
 This subsystem provides persistent, content-addressed, and runtime-mergeable concurrency constraints without requiring test harnesses to take circular dependencies on heavy execution frameworks. It serves as the single source of truth for:
 - Standardized package path normalization across operating systems and workspace relative coordinates.
-- On-disk policy loading and parsing from `.zqk/test-bundles/package_concurrency_limits.json`.
-- Dynamic policy merging that combines persistent repo-level configuration with runtime job metadata and conservative scheduler defaults.
+- On-disk policy loading and parsing from `.zqk/state/test_package_concurrency_limits.json`, with a read-only fallback to the retired `.zqk/test-bundles/package_concurrency_limits.json`.
+- Dynamic policy merging that combines persistent repo-level configuration with conservative scheduler defaults.
 - Ceiling enforcement clamping concurrent test workers to safe host thresholds (maximum 32 concurrent workers per package).
 
 ---
@@ -17,15 +17,15 @@ This subsystem provides persistent, content-addressed, and runtime-mergeable con
 The subsystem coordinates four primary components across the scheduler and runtime execution boundary:
 
 1. **HardwareResourceProber:** Probes available host CPU cores, memory limits, and container cgroups to evaluate safe baseline concurrency capacity.
-2. **LimitCalculator:** Evaluates normalized package limits from on-disk declarations, job metadata annotations, and fallback rules.
-3. **ThrottlingGovernor:** Reconciles multi-source limit maps via conservative minimums, ensuring local job manifests cannot unsafely exceed project-wide constraints.
+2. **LimitCalculator:** Evaluates normalized package limits from on-disk declarations and fallback rules.
+3. **ThrottlingGovernor:** Reconciles limit maps via conservative minimums, so no source can loosen a stricter project-wide constraint.
 4. **ConcurrencySemaphore:** Allocates per-package slot semaphores that throttle simultaneous test package runners, queuing excess test jobs with context-aware timeouts.
 
 ```mermaid
 flowchart TD
     subgraph StorageLayer["Configuration & Storage Plane"]
-        DiskPolicy["On-Disk Limits\n(.zqk/test-bundles/package_concurrency_limits.json)"]
-        JobManifest["Job Metadata\n(Scheduler Raw Jobs)"]
+        DiskPolicy["On-Disk Limits\n(.zqk/state/test_package_concurrency_limits.json)"]
+        Defaults["Scheduler Default\n(unlisted go-test packages)"]
     end
 
     subgraph CoreSubsystem["pkg/testpackageconcurrency Subsystem"]
@@ -42,7 +42,7 @@ flowchart TD
 
     DiskPolicy -->|JSON Read| Reader
     Normalizer -->|Sanitized Keys| Reader
-    JobManifest -->|Dynamic Limits| Merger
+    Defaults -->|Fallback Limits| Merger
     Reader -->|Base Limits| Merger
     Prober -.->|Capacity Hints| Merger
     Merger -->|Merged Policy Map| Limiter
@@ -53,24 +53,31 @@ flowchart TD
 
 ## 3. Interface & Contract Specifications
 
-The subsystem provides three core functions defined in [`limits.go`](../../pkg/testpackageconcurrency/limits.go):
+The subsystem provides these functions in [`limits.go`](../../pkg/testpackageconcurrency/limits.go):
 
 ```go
+// LimitsFilePath returns .zqk/state/test_package_concurrency_limits.json under projectRoot.
+func LimitsFilePath(projectRoot string) string
+
+// LegacyLimitsFilePath returns .zqk/test-bundles/package_concurrency_limits.json under projectRoot.
+func LegacyLimitsFilePath(projectRoot string) string
+
 // NormalizePackagePath trims "./" and surrounding space for map keys and lookups.
 func NormalizePackagePath(packagePath string) string
 
-// ReadLimitsMap loads max concurrent run_wrapper jobs per package from disk.
-// Missing file returns (nil, nil). Invalid JSON returns an error.
+// ReadLimitsMap loads max concurrent run_wrapper jobs per package from LimitsFilePath,
+// falling back to LegacyLimitsFilePath only when the new file does not exist.
+// Both files missing returns (nil, nil). Invalid JSON returns an error.
 func ReadLimitsMap(projectRoot string) (map[string]int, error)
 
 // MergeLimitMaps returns a new map with per-key minimum of a and b (when both set).
-// Keys present in only one map are included. Used to combine on-disk policy with job metadata.
+// Keys present in only one map are included.
 func MergeLimitMaps(a, b map[string]int) map[string]int
 ```
 
 ### On-Disk Schema Specification
 
-Policy files are persisted at `paths.ProjectDataDir / paths.TestBundlesDir / LimitsFileName` (`.zqk/test-bundles/package_concurrency_limits.json`). The schema contract is defined by `limitsFile`:
+The policy file lives at `paths.ProjectDataDir / paths.StateDir / LimitsFileName` (`.zqk/state/test_package_concurrency_limits.json`). When that file does not exist, `ReadLimitsMap` reads the retired location `.zqk/test-bundles/package_concurrency_limits.json` (`LegacyLimitsFilePath`) instead. To migrate, move the legacy file to the new path; once the new file exists the legacy file is ignored. The schema contract is defined by `limitsFile`:
 
 ```json
 {
@@ -86,16 +93,17 @@ Policy files are persisted at `paths.ProjectDataDir / paths.TestBundlesDir / Lim
 ```
 
 ### Invariant Rules
-- **Path Normalization:** All keys are stripped of leading `./` and surrounding whitespace through [`NormalizePackagePath`](../../pkg/testpackageconcurrency/limits.go#L27-L29). Empty keys are discarded.
+- **Path Normalization:** All keys are stripped of leading `./` and surrounding whitespace through [`NormalizePackagePath`](../../pkg/testpackageconcurrency/limits.go#L42-L44). Empty keys are discarded.
 - **Value Clamping:** Any configured concurrency limit greater than `32` is automatically clamped to `32` to protect host CPU and process tables from unbounded thread storms.
 - **Non-Positive Discarding:** Any values `<= 0` are excluded from the active limit map.
-- **Fail-Open on Missing File:** If the limits file does not exist, [`ReadLimitsMap`](../../pkg/testpackageconcurrency/limits.go#L33-L64) returns `(nil, nil)`, allowing the caller to apply default scheduler fallbacks without failing.
+- **Fail-Open on Missing File:** If neither the new nor the legacy limits file exists, [`ReadLimitsMap`](../../pkg/testpackageconcurrency/limits.go#L62-L90) returns `(nil, nil)`, allowing the caller to apply default scheduler fallbacks without failing.
+- **No Fallback on Corrupt File:** A new-path file that exists but cannot be read or parsed returns an error; the legacy file is not consulted.
 
 ---
 
 ## 4. Concurrency Limit Resolution & Throttling Lifecycle
 
-The parallel execution lifecycle coordinates disk configuration, runtime metadata, semaphore acquisition, test dispatch, and graceful release:
+The parallel execution lifecycle coordinates disk configuration, scheduler defaults, semaphore acquisition, test dispatch, and graceful release:
 
 ```mermaid
 sequenceDiagram
@@ -107,10 +115,8 @@ sequenceDiagram
 
     S->>TPC: ReadLimitsMap(projectRoot)
     TPC-->>S: return on-disk limits (e.g. storage: 4)
-    S->>S: packageConcurrencyLimitsFromSchedulerJobRaw(jobs)
-    S->>TPC: MergeLimitMaps(fileMap, jobMap)
-    TPC-->>S: return merged conservative limits
-    S->>PCL: MergeLimits(merged)
+    S->>S: add scheduler default for unlisted go-test packages
+    S->>PCL: MergeLimits(limits)
 
     Note over S,TR: Job Dispatch Cycle
     S->>PCL: ShouldLimit("pkg/storage")
@@ -142,16 +148,16 @@ The subsystem dynamically accommodates diverse host topologies, balancing CPU sa
 ### Conflict Resolution Strategy
 
 When multiple limit definitions exist for the same package:
-1. **Both on-disk and job metadata defined:** [`MergeLimitMaps`](../../pkg/testpackageconcurrency/limits.go#L68-L84) applies `min(fileVal, jobVal)`. The more restrictive limit always wins.
-2. **Present in only one source:** The declared positive limit is preserved.
-3. **Neither declared:** The scheduler applies its conservative fallback default (`getSchedulerDefaultPackageConcurrency()`).
+1. **Aliased keys in the policy file** (for example `./pkg/foo` and `pkg/foo`): the minimum wins. [`MergeLimitMaps`](../../pkg/testpackageconcurrency/limits.go#L94-L103) applies the same `min(a, b)` rule when a caller combines two limit maps.
+2. **Declared on disk:** The declared positive limit (clamped to 32) is used.
+3. **Not declared:** The scheduler applies its conservative fallback default (`getSchedulerDefaultPackageConcurrency()`).
 
 ---
 
 ## 6. Concurrency & Thread-Safety Guarantees
 
-1. **Lock-Free Map Merging:** [`MergeLimitMaps`](../../pkg/testpackageconcurrency/limits.go#L68-L84) constructs and returns a newly allocated map, ensuring zero contention and safe immutability across concurrent readers.
-2. **Atomic Semaphore Tracking:** Downstream limiters implement mutex-protected slot acquisition with context timeouts to prevent deadlocks when test bundles run long.
+1. **Lock-Free Map Merging:** [`MergeLimitMaps`](../../pkg/testpackageconcurrency/limits.go#L94-L103) constructs and returns a newly allocated map, ensuring zero contention and safe immutability across concurrent readers.
+2. **Atomic Semaphore Tracking:** Downstream limiters implement mutex-protected slot acquisition with context timeouts to prevent deadlocks when go test packages run long.
 3. **Goroutine Labeling:** All asynchronous test and scheduler workers spawning concurrency checks are managed through `goroutinelabels.NewGoroutine`, ensuring transparent attribution in stack traces and panic telemetry.
 
 ---
@@ -161,9 +167,12 @@ When multiple limit definitions exist for the same package:
 Statement test coverage for [`pkg/testpackageconcurrency`](../../pkg/testpackageconcurrency/limits.go) is enforced at **>= 85.0%** with a verified achievement of **100.0%**:
 
 ```text
-github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:27: NormalizePackagePath 100.0%
-github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:33: ReadLimitsMap        100.0%
-github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:68: MergeLimitMaps       100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:26: LimitsFilePath       100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:31: LegacyLimitsFilePath 100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:42: NormalizePackagePath 100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:46: applyMinLimit        100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:62: ReadLimitsMap        100.0%
+github.com/zqk-os/zqk/pkg/testpackageconcurrency/limits.go:94: MergeLimitMaps       100.0%
 total:                                                         (statements)         100.0%
 ```
 

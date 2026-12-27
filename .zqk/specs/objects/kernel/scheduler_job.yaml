@@ -684,14 +684,14 @@ fields:
         - access:public
     checklist:
       authority: system.
-      automation_hooks: used for bundle metadata and execution parameters.
+      automation_hooks: used for job metadata and execution parameters.
       cardinality: zero_or_one
       criticality: composition
       default: null
       dependencies: none.
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: Structured metadata dictionary for test bundles and execution parameters.
+      purpose: Structured metadata dictionary for job execution parameters.
       security: non-sensitive
       system_usage:
         - scheduler

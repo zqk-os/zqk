@@ -13,8 +13,8 @@ func TestLimits_ReadAndMerge(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	bundlesDir := filepath.Join(tmp, paths.ProjectDataDir, paths.TestBundlesDir)
-	if err := fileutil.MkdirAll(bundlesDir, paths.DirPerm755); err != nil {
+	stateDir := filepath.Dir(LimitsFilePath(tmp))
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestLimits_ReadAndMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fileutil.WriteFile(filepath.Join(bundlesDir, LimitsFileName), raw, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(filepath.Join(stateDir, LimitsFileName), raw, paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 
