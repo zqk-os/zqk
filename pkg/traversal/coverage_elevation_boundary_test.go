@@ -153,7 +153,7 @@ func TestExecutor_EvalTruthCompareAndTraversalBoundaries(t *testing.T) {
 		t.Fatalf("expected NOT unknown -> truthUnknown, got tv=%v err=%v", tv, err)
 	}
 
-	// compareValues, compareNumeric, toFloat, lookupWithProjection, resolveCaseValue edge cases.
+	// compareValues, orderingTruth, orderingNumber, lookupWithProjection, resolveCaseValue edge cases.
 	if ok, err := compareValues("z", OpIn, []any{"a", "b"}); err != nil || ok {
 		t.Fatalf("expected false for OpIn []any miss, got ok=%v err=%v", ok, err)
 	}
@@ -163,14 +163,14 @@ func TestExecutor_EvalTruthCompareAndTraversalBoundaries(t *testing.T) {
 	if ok, err := compareValues("a", ComparisonOp("UNKNOWN"), "a"); err != nil || ok {
 		t.Fatalf("expected false for unknown ComparisonOp, got ok=%v err=%v", ok, err)
 	}
-	if ok, err := compareNumeric("abc", ComparisonOp("UNKNOWN"), "def"); err != nil || ok {
-		t.Fatalf("expected false for unknown string op, got ok=%v err=%v", ok, err)
+	if tv := orderingTruth("abc", ComparisonOp("UNKNOWN"), "def"); tv != truthUnknown {
+		t.Fatalf("expected unknown for unknown string ordering op, got %v", tv)
 	}
-	if ok, err := compareNumeric(1, ComparisonOp("UNKNOWN"), 2); err != nil || ok {
-		t.Fatalf("expected false for unknown numeric op, got ok=%v err=%v", ok, err)
+	if tv := orderingTruth(1, ComparisonOp("UNKNOWN"), 2); tv != truthUnknown {
+		t.Fatalf("expected unknown for unknown numeric ordering op, got %v", tv)
 	}
-	if _, ok := toFloat(true); ok {
-		t.Fatal("expected toFloat(bool) == false")
+	if _, ok := orderingNumber(true); ok {
+		t.Fatal("expected orderingNumber(bool) == false")
 	}
 	if _, ok := lookupWithProjection([]ProjectionItem{{Variable: "x", Alias: "ax"}}, "missing"); ok {
 		t.Fatal("expected lookupWithProjection miss")

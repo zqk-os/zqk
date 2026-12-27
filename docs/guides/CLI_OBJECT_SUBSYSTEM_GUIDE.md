@@ -82,6 +82,7 @@ To prevent unvetted, work-in-progress, or half-specified ideas from contaminatin
    - Shovel-ready and active objects reside in Content Addressable Storage.
    - Content is indexed by canonical IDs and cryptographically fingerprinted with SHA-256 digests.
    - Direct mutations to authoritative objects trigger Write-Ahead Log (WAL) recording and synchronous index updates.
+   - `object create --promote` and `--cas` fill omitted required fields from schema defaults (e.g. `outcome_character: pending`) and fail closed, naming each required field that has no default.
 
 ### 2. Content Addressable Storage (CAS) Membrane
 
@@ -153,6 +154,10 @@ zqk object requirements REQ-001 --to complete
 
 # Move object to deferred or roadmap status along valid lateral transitions
 zqk object park BLI-001 --to deferred
+
+# Preview a plan archive: the cluster stops at shared hubs (epic, milestone, goal, ...)
+# and leaves REQ/CRIT/TST still owned by live work outside the parked set
+zqk object park PRI-001 --to archived --dry-run
 
 # Retreat object status backward one valid hop
 zqk object demote BLI-001
