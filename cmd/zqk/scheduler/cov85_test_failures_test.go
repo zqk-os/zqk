@@ -47,10 +47,15 @@ func TestCov85ParseCallbackTestFailures_SkipsMalformedEntries(t *testing.T) {
 	assert.Equal(t, []string{"./pkg/scheduler#TestKept", "./cmd/zqk/scheduler#TestAlreadyRelative"}, got)
 }
 
-func TestCov85ParseTestFailuresFilterConfig_MissingFlagsAndBadSince(t *testing.T) {
+func useCov85SchedulerProjectRoot(t *testing.T) {
+	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, fileutil.EnsureDir(filepath.Join(root, paths.ProjectDataDir)))
 	t.Setenv(zqkenv.ProjectRoot().Name(), root)
+}
+
+func TestCov85ParseTestFailuresFilterConfig_MissingFlagsAndBadSince(t *testing.T) {
+	useCov85SchedulerProjectRoot(t)
 
 	cfg, err := parseTestFailuresFilterConfig(nil, &cobra.Command{Use: "list"})
 	require.Error(t, err)
@@ -59,9 +64,7 @@ func TestCov85ParseTestFailuresFilterConfig_MissingFlagsAndBadSince(t *testing.T
 }
 
 func TestCov85ParseTestFailuresFilterConfig_ParsesSince(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, fileutil.EnsureDir(filepath.Join(root, paths.ProjectDataDir)))
-	t.Setenv(zqkenv.ProjectRoot().Name(), root)
+	useCov85SchedulerProjectRoot(t)
 	cmd := &cobra.Command{Use: "list"}
 	cmd.Flags().String("package", "", "")
 	cmd.Flags().String("since", "", "")

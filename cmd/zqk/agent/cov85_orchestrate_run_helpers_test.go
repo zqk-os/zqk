@@ -36,7 +36,7 @@ func (s *cov85OrchStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, id
 	return nil, storage.ErrObjectNotFound
 }
 
-func (s *cov85OrchStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (s *cov85OrchStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *rosterStorageCtx, filter storage.ListFilter) (*storage.QueryResult, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
