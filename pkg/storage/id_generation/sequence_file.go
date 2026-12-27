@@ -39,6 +39,13 @@ func getSeqFileMutex(path string) *sync.Mutex {
 	return m
 }
 
+// lockSequencePath takes the in-process mutex for seqPath and returns its unlock function.
+func lockSequencePath(seqPath string) func() {
+	procMu := getSeqFileMutex(seqPath)
+	procMu.Lock()
+	return procMu.Unlock
+}
+
 // AllocateSequenceRange atomically allocates the next count IDs from the sequence file in dir.
 // File is named .next_<prefix>_seq (e.g. .next_AUD_seq). Uses flock(LOCK_EX) so only one process
 // holds the sequence at a time. When the file is empty, seedMax is called (if non-nil) to set
@@ -52,9 +59,7 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	if err != nil {
 		return nil, err
 	}
-	procMu := getSeqFileMutex(seqPath)
-	procMu.Lock()
-	defer procMu.Unlock()
+	defer lockSequencePath(seqPath)()
 
 	file, closeFile, err := openSequenceFile(seqPath)
 	if err != nil {

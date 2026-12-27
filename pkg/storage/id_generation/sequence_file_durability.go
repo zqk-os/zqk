@@ -115,9 +115,7 @@ func syncAndCloseDeferredSequenceFiles(open map[string]*fileutil.File) error {
 }
 
 func syncAndCloseSequenceFile(seqPath string, file *fileutil.File) error {
-	procMu := getSeqFileMutex(seqPath)
-	procMu.Lock()
-	defer procMu.Unlock()
+	defer lockSequencePath(seqPath)()
 	syncErr := syncSequenceFileFn(file)
 	if closeErr := file.Close(); closeErr != nil {
 		logging.LogSwallowedError(closeErr)
