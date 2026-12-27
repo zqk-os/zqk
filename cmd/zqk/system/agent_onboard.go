@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
 )
@@ -208,7 +209,7 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 }
 
 func writeOnboardDetectedHostsSection(buf *strings.Builder, res *agentonboard.Result) {
-	buf.WriteString("✓ Detected Agent Hosts:\n")
+	buf.WriteString(strutil.GlyphSuccess + " Detected Agent Hosts:\n")
 	if detectStage, ok := res.Stages[agentonboard.StageDetect]; ok {
 		if detected, ok := detectStage.Detail["detected"].([]agentonboard.DetectedVendor); ok && len(detected) > 0 {
 			for _, v := range detected {
@@ -228,9 +229,9 @@ func writeOnboardPrimeWorkspaceSection(buf *strings.Builder, res *agentonboard.R
 		}
 	}
 	if isDryRun {
-		buf.WriteString("\n✓ Workspace & Kernel Directives Preview (--dry-run):\n")
+		buf.WriteString("\n" + strutil.GlyphSuccess + " Workspace & Kernel Directives Preview (--dry-run):\n")
 	} else {
-		buf.WriteString("\n✓ Primed Workspace & Kernel Directives:\n")
+		buf.WriteString("\n" + strutil.GlyphSuccess + " Primed Workspace & Kernel Directives:\n")
 	}
 	primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]
 	if !ok {
@@ -310,7 +311,7 @@ func writeOnboardSpecsAndBuiltinsSection(buf *strings.Builder, res *agentonboard
 		}
 	}
 	if len(res.Warnings) > 0 {
-		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")
+		buf.WriteString("\n" + strutil.GlyphWarning + "  Directive Freshness Warnings:\n")
 		for _, w := range res.Warnings {
 			fmt.Fprintf(buf, "  • %s\n", w)
 		}
@@ -322,7 +323,7 @@ func writeOnboardSeatingSection(buf *strings.Builder, res *agentonboard.Result) 
 	if !ok {
 		return
 	}
-	buf.WriteString("\n✓ Agent Seating & Roles:\n")
+	buf.WriteString("\n" + strutil.GlyphSuccess + " Agent Seating & Roles:\n")
 	created := 0
 	if c, ok := seatStage.Detail["created"].(int); ok {
 		created = c
@@ -340,7 +341,7 @@ func writeOnboardPerSeatAccountsSection(buf *strings.Builder, res *agentonboard.
 		return
 	}
 	if seatAccStage.Status == agentonboard.StageSkipped {
-		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts: skipped (--skip-seat without --seats)\n")
+		buf.WriteString("\n" + strutil.GlyphSuccess + " Scoped Per-Seat Agent Accounts: skipped (--skip-seat without --seats)\n")
 		return
 	}
 	seatAccDryRun := false
@@ -348,9 +349,9 @@ func writeOnboardPerSeatAccountsSection(buf *strings.Builder, res *agentonboard.
 		seatAccDryRun = dr
 	}
 	if seatAccDryRun {
-		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts Preview (--dry-run):\n")
+		buf.WriteString("\n" + strutil.GlyphSuccess + " Scoped Per-Seat Agent Accounts Preview (--dry-run):\n")
 	} else {
-		buf.WriteString("\n✓ Scoped Per-Seat Agent Accounts:\n")
+		buf.WriteString("\n" + strutil.GlyphSuccess + " Scoped Per-Seat Agent Accounts:\n")
 	}
 	roleID, _ := seatAccStage.Detail["role_id"].(string)
 	if roleID == emptyValue {
@@ -379,7 +380,7 @@ func writeOnboardPerSeatAccountsSection(buf *strings.Builder, res *agentonboard.
 }
 
 func writeOnboardDaemonsAndHooksSection(buf *strings.Builder) {
-	buf.WriteString("\n✓ System Daemons & Hooks:\n")
+	buf.WriteString("\n" + strutil.GlyphSuccess + " System Daemons & Hooks:\n")
 	gitDir := filepath.Join(cli.ResolveProjectRoot("."), ".git")
 	if _, err := fileutil.Stat(gitDir); err == nil {
 		prePush := filepath.Join(gitDir, "hooks", "pre-push")
@@ -398,12 +399,12 @@ func writeOnboardDaemonsAndHooksSection(buf *strings.Builder) {
 			if hasCommit {
 				buf.WriteString("  • Git pre-commit hook: active\n")
 			} else {
-				buf.WriteString("  ⚠️  Git pre-commit hook: NOT configured in .git/hooks/pre-commit\n")
+				buf.WriteString("  " + strutil.GlyphWarning + "  Git pre-commit hook: NOT configured in .git/hooks/pre-commit\n")
 			}
 			if hasPush {
 				buf.WriteString("  • Git pre-push hook: active\n")
 			} else {
-				fmt.Fprintf(buf, "  ⚠️  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks"))
+				fmt.Fprintf(buf, "  "+strutil.GlyphWarning+"  Git pre-push hook: NOT configured in .git/hooks/pre-push (run '%s')\n", paths.CLIInvocation("system sync-git-hooks"))
 			}
 		}
 	} else {

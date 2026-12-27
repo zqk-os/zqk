@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 
 	"github.com/spf13/cobra"
 )
@@ -166,7 +167,7 @@ func writeCASDuplicateIDSummary(buf *strings.Builder, inv caspkg.CASDuplicateIDI
 		return
 	}
 	buf.WriteString("=== CAS duplicate IDs (POL-CODE-004; Tier-1) ===\n")
-	fmt.Fprintf(buf, "❌ %d object id(s) have multiple hash-named CAS blobs (object-id cache keeps one path — filesystem scan is authoritative).\n", inv.DuplicateCount)
+	fmt.Fprintf(buf, strutil.GlyphFailureEmoji+" %d object id(s) have multiple hash-named CAS blobs (object-id cache keeps one path — filesystem scan is authoritative).\n", inv.DuplicateCount)
 	fmt.Fprintf(buf, "   Fix: %s  (quarantines losers under .zqk/system-health/quarantine/hash-duplicates/)\n", paths.CLIUsage("system", "cleanup-duplicates", "--hash-duplicates"))
 	maxShow := 8
 	if len(inv.Hits) < maxShow {

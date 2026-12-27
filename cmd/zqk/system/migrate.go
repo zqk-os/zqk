@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -131,9 +132,9 @@ func formatMigrationExecutionResult(result *migration.ExecutionResult) string {
 	if len(result.StepResults) > 0 {
 		fmt.Fprintf(&b, "\nStep Results:\n")
 		for _, stepResult := range result.StepResults {
-			status := "✓"
+			status := strutil.GlyphSuccess
 			if !stepResult.Success {
-				status = "✗"
+				status = strutil.GlyphFailure
 			}
 			fmt.Fprintf(&b, "  %s %s", status, stepResult.StepID)
 			formatMigrationStepMetadata(&b, stepResult.Metadata)

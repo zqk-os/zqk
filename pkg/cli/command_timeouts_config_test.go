@@ -252,6 +252,29 @@ func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
 	}
 }
 
+func TestCommandTimeouts_diskMaintenanceOutlivesCacheWalks(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, cmd := range []string{
+		"zqk system disk-maintenance --dry-run --ignore-threshold",
+		"zqk system disk-maintenance --only worktrees -f json",
+	} {
+		rule := findMatchingRule(cmd, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", cmd)
+		}
+		if to := parseRuleDuration(t, "timeout", cmd, rule.Timeout); to < 10*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 10m", cmd, to)
+		}
+		if idle := parseRuleDuration(t, "idle_shutdown_duration", cmd, rule.IdleShutdownDuration); idle < 10*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 10m", cmd, idle)
+		}
+		if !rule.ChildMaxTimeoutExempt {
+			t.Errorf("%q must be exempt from the non-zqk parent child max timeout", cmd)
+		}
+	}
+}
+
 func writeShippedCommandTimeoutsProject(t *testing.T) string {
 	t.Helper()
 	shippedRaw, err := fileutil.ReadFile(filepath.Join("..", "..", "config", paths.CommandTimeoutsConfigFile))
