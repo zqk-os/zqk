@@ -13,11 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -193,32 +192,6 @@ func TestCycle139_SkipWindow_ValidationErrors(t *testing.T) {
 	assert.Contains(t, errNoFilters.Error(), "specify --match-all and/or --job-type")
 }
 
-func TestCycle139_CriteriaEvidence_Execution(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{ForceRemoveRootOnCleanup: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// 1. When no events file exists yet
-	outMissing, errMissing := runCycle139Cmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{}, proj.Root)
-	require.NoError(t, errMissing)
-	assert.Contains(t, outMissing, "No test-bundle events file yet")
-
-	// 2. Create events.jsonl with sample verification evidence row
-	eventsDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.LogsDir, "scheduler", "cvs", "test-bundles")
-	require.NoError(t, fileutil.MkdirAll(eventsDir, 0755))
-
-	eventsPath := filepath.Join(eventsDir, "events.jsonl")
-	line := `{"event_type":"criteria_verification_evidence","timestamp":"2026-10-23T15:00:00Z","job_id":"SCH-test-01","criteria_refs":["CRIT-TEST-001"],"criteria_verification_satisfied":true}` + "\n"
-	require.NoError(t, fileutil.WriteSecureFile(eventsPath, []byte(line)))
-
-	outEv, errEv := runCycle139Cmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{}, proj.Root)
-	require.NoError(t, errEv)
-	assert.Contains(t, outEv, "CRIT-TEST-001")
-	assert.Contains(t, outEv, "satisfied=true")
-}
-
 func TestCycle139_Submit_ErrorPaths(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
@@ -258,31 +231,6 @@ func TestCycle139_ServiceRootOrCwd(t *testing.T) {
 	tmpDir := t.TempDir()
 	assert.NotEmpty(t, serviceRootOrCwd(""))
 	assert.NotEmpty(t, serviceRootOrCwd(tmpDir))
-}
-
-func TestCycle139_IssuesBundleHealth_Lifecycle(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{ForceRemoveRootOnCleanup: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// 1. Missing health file
-	out1, err1 := runCycle139Cmd(t, NewIssuesBundleHealthCmd(), []string{}, proj.Root)
-	require.NoError(t, err1)
-	assert.Contains(t, out1, "test-bundles/health.jsonl not found")
-	assert.Contains(t, out1, "issues.json: no open issues")
-
-	// 2. Write mock issues.json and run again
-	issuesPath := filepath.Join(proj.Root, paths.ProjectDataDir, paths.SchedulerDir, "issues.json")
-	issuesData := `{"status":"issues","issues":[{"job_id":"SCH-test-issue","job_type":"test-run","recorded_at":"2026-10-23T15:00:00Z"}]}`
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(issuesPath), 0755))
-	require.NoError(t, fileutil.WriteSecureFile(issuesPath, []byte(issuesData)))
-
-	out2, err2 := runCycle139Cmd(t, NewIssuesBundleHealthCmd(), []string{}, proj.Root)
-	require.NoError(t, err2)
-	assert.Contains(t, out2, "issues.json: status=issues")
-	assert.Contains(t, out2, "SCH-test-issue")
 }
 
 func TestCycle139_RecordCvsOrchestrateRun_Validation(t *testing.T) {
@@ -595,33 +543,6 @@ func TestCycle139_IDEPasteAutomation_HumanShortAndValidation(t *testing.T) {
 	assert.Contains(t, errVal.Error(), "cmd_y keystroke count mismatch")
 }
 
-func TestCycle139_BundleProgress_PopulatedEvents(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{ForceRemoveRootOnCleanup: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	progPath := schedpkg.TestBundlesProgressFilePath(proj.Root)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(progPath), 0755))
-
-	events := `{"job_id":"SCH-run-001","event_type":"started","timestamp":"2026-10-23T12:00:00Z"}
-{"job_id":"SCH-run-001","event_type":"passed","timestamp":"2026-10-23T12:01:00Z"}
-{"job_id":"SCH-run-002","event_type":"started","timestamp":"2026-10-23T12:05:00Z"}
-{"job_id":"SCH-run-002","event_type":"failed","timestamp":"2026-10-23T12:06:00Z"}
-{"job_id":"SCH-run-003","event_type":"pending","timestamp":"2026-10-23T12:10:00Z"}
-`
-	require.NoError(t, fileutil.WriteSecureFile(progPath, []byte(events)))
-
-	out, err := runCycle139Cmd(t, NewSchedulerBundleProgressCmd(), []string{}, proj.Root)
-	require.NoError(t, err)
-	assert.Contains(t, out, "Bundle Progress Matrix:")
-	assert.Contains(t, out, "SCH-run-001")
-	assert.Contains(t, out, "SCH-run-002")
-	assert.Contains(t, out, "SCH-run-003")
-	assert.Contains(t, out, "Summary:")
-}
-
 func TestCycle139_SchedulerCoordination_Emits(t *testing.T) {
 	tmpDir := t.TempDir()
 	ctx := context.Background()
@@ -830,36 +751,6 @@ func TestCycle139_DaemonForRoot_Scenarios(t *testing.T) {
 	emptyDir := t.TempDir()
 	errEmpty := StartSchedulerDaemonForRoot(emptyDir)
 	assert.Error(t, errEmpty)
-}
-
-func TestCycle139_CriteriaEvidence_FormatsAndDryRun(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{ForceRemoveRootOnCleanup: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-
-	// Create events file with verification evidence
-	eventsDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.LogsDir, "scheduler", "cvs", "test-bundles")
-	require.NoError(t, fileutil.MkdirAll(eventsDir, 0755))
-	eventsPath := filepath.Join(eventsDir, "events.jsonl")
-	line := `{"event_type":"criteria_verification_evidence","timestamp":"2026-10-23T15:00:00Z","job_id":"SCH-test-01","criteria_refs":["CRIT-TEST-001"],"criteria_verification_satisfied":true}` + "\n"
-	require.NoError(t, fileutil.WriteSecureFile(eventsPath, []byte(line)))
-
-	// 1. JSON format
-	outJSON, errJSON := runCycle139Cmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{"--format", "json"}, proj.Root)
-	require.NoError(t, errJSON)
-	assert.Contains(t, outJSON, "CRIT-TEST-001")
-
-	// 2. YAML format
-	outYAML, errYAML := runCycle139Cmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{"--format", "yaml"}, proj.Root)
-	require.NoError(t, errYAML)
-	assert.Contains(t, outYAML, "CRIT-TEST-001")
-
-	// 3. Dry run
-	outDry, errDry := runCycle139Cmd(t, NewTestFailuresCriteriaEvidenceCmd(), []string{"--dry-run"}, proj.Root)
-	require.NoError(t, errDry)
-	assert.Contains(t, outDry, "CRIT-TEST-001")
 }
 
 func TestCycle139_TestFailures_AnalyzeCreateBacklogItems(t *testing.T) {

@@ -142,8 +142,7 @@ The synthesized metrics snapshot is persisted to `.zqk/state/ambient/metrics-rol
   "ranked_actions": [
     "monitor: kernel healthy"
   ],
-  "measured_at": "2026-10-23T12:00:00Z",
-  "test_bundle_evidence": "non-metric"
+  "measured_at": "2026-10-23T12:00:00Z"
 }
 ```
 

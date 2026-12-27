@@ -80,9 +80,7 @@ func TestExtended_ConvergenceTestBundle_StageGates(t *testing.T) {
 	// 6. Tail reading helpers
 	ctx := context.Background()
 	_, _ = ReadTestBundleHealthTailLines(ctx, tmpDir, 5)
-	_, _ = ReadTestBundleEventsTailLines(ctx, tmpDir, 5)
 	_, _ = ReadTestBundleProgressTailLines(ctx, tmpDir, 5)
-	_, _, _ = readTestBundleHealthJSONLFullScan(tmpDir, 10)
 }
 
 func TestExtended_CapStageGates_Verification(t *testing.T) {

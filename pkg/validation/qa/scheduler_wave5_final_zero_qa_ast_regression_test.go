@@ -54,7 +54,6 @@ func schedulerWave5FinalTargetFiles() []string {
 		"pkg/scheduler/notifications.go",
 		"pkg/scheduler/rollup_status_core_events.go",
 		"pkg/scheduler/stale_lock_reconciler.go",
-		"pkg/scheduler/stream_summary_health.go",
 		"pkg/scheduler/streaming_output.go",
 		"pkg/scheduler/stuck_job_drain.go",
 		"pkg/scheduler/test_bundle_rerun.go",
@@ -63,14 +62,14 @@ func schedulerWave5FinalTargetFiles() []string {
 }
 
 // TestSchedulerWave5FinalZeroQAAST_StaticFloorInvariant enforces zero blocking ASTAuditor
-// findings across all 39 remediated Wave-5 production files in pkg/scheduler and this regression test.
+// findings across all 38 remediated Wave-5 production files in pkg/scheduler and this regression test.
 func TestSchedulerWave5FinalZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	t.Parallel()
 
 	repoRoot := filepath.Join("..", "..", "..")
 	targets := append([]string(nil), schedulerWave5FinalTargetFiles()...)
-	if len(targets) != 39 {
-		t.Fatalf("expected 39 Wave-5 target files in pkg/scheduler, got %d", len(targets))
+	if len(targets) != 38 {
+		t.Fatalf("expected 38 Wave-5 target files in pkg/scheduler, got %d", len(targets))
 	}
 	targets = append(targets, schedulerWave5FinalSelfRelPath)
 	sort.Strings(targets)
@@ -78,7 +77,7 @@ func TestSchedulerWave5FinalZeroQAAST_StaticFloorInvariant(t *testing.T) {
 	assertZeroBlockingASTFindingsForRelPaths(t, NewASTAuditor(), repoRoot, targets)
 }
 
-// TestSchedulerWave5FinalZeroQAAST_OperationalDynamicProof audits all 39 Wave-5
+// TestSchedulerWave5FinalZeroQAAST_OperationalDynamicProof audits all 38 Wave-5
 // production files in pkg/scheduler via resolved absolute paths and verifies a clean audit pass.
 func TestSchedulerWave5FinalZeroQAAST_OperationalDynamicProof(t *testing.T) {
 	t.Parallel()

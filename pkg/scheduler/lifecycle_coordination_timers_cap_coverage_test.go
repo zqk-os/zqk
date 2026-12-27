@@ -564,7 +564,6 @@ func TestExtended_ConvergenceTestBundle(t *testing.T) {
 	}
 
 	_, _ = ReadTestBundleHealthTailLines(context.Background(), tmpDir, 10)
-	_, _ = ReadTestBundleEventsTailLines(context.Background(), tmpDir, 10)
 	_, _ = ReadTestBundleProgressTailLines(context.Background(), tmpDir, 10)
 }
 

@@ -73,19 +73,8 @@ type dataCellJSONRow struct {
 	OperationalEnvelopeKindOverride bool `json:"operational_envelope_kind_override"`
 }
 
-// testBundleHealthSummary mirrors stream_summary/test_bundle_health.json (scheduler stream summary).
-type testBundleHealthSummary struct {
-	LineCount        int    `json:"line_count,omitempty"`
-	UpdatedAtRFC3339 string `json:"updated_at_rfc3339,omitempty"`
-	ByteSize         int64  `json:"byte_size,omitempty"`
-	LogicalPath      string `json:"logical_path,omitempty"`
-	Kind             string `json:"kind,omitempty"`
-	PathAlias        string `json:"path_alias,omitempty"`
-}
-
 type dataCellsJSONEnvelope struct {
-	Cells                   []dataCellJSONRow        `json:"cells"`
-	TestBundleHealthSummary *testBundleHealthSummary `json:"test_bundle_health_summary,omitempty"`
+	Cells []dataCellJSONRow `json:"cells"`
 	// StreamStewardshipDrift is non-empty when high_volume_kinds stream entries disagree with spec_index (deploy gate signal).
 	StreamStewardshipDrift []string `json:"stream_stewardship_drift,omitempty"`
 	// AgentChatChannel is the pilot lite-file + JSONL path summary (not a spec-index cell row).
@@ -201,39 +190,6 @@ func operationalEnvelopeTableFooter(desc []datacell.CellKindDescriptor) string {
 	return "\nOperational envelope (v1 summary by storage_profile):\n" + strings.Join(lines, "\n") + "\n"
 }
 
-// loadTestBundleHealthSummary reads stream_summary/test_bundle_health.json when present and non-empty.
-func loadTestBundleHealthSummary(projectRoot string) (testBundleHealthSummary, bool) {
-	var zero testBundleHealthSummary
-	p := filepath.Join(projectRoot, paths.ProjectDataDir, "stream_summary", "test_bundle_health.json")
-	b, err := fileutil.ReadFile(p)
-	if err != nil || len(b) == 0 {
-		return zero, false
-	}
-	var s testBundleHealthSummary
-	if err := json.Unmarshal(b, &s); err != nil {
-		return zero, false
-	}
-	if s.LineCount == 0 && s.UpdatedAtRFC3339 == "" {
-		return zero, false
-	}
-	return s, true
-}
-
-// formatTestBundleHealthSummaryFooter formats a footer from a loaded summary. Empty when ok is false.
-func formatTestBundleHealthSummaryFooter(s testBundleHealthSummary, ok bool) string {
-	if !ok {
-		return ""
-	}
-	return paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\nTest-bundle health (rolling health.jsonl): ~%d line(s) indexed in stream summary; updated %s. Details: zqk scheduler test-failures health\n", s.LineCount, s.UpdatedAtRFC3339))
-}
-
-// testBundleHealthSummaryFooter returns a short operator hint when stream_summary/test_bundle_health.json exists
-// (written by scheduler stream summary tooling from health.jsonl). Empty string when missing or invalid.
-func testBundleHealthSummaryFooter(projectRoot string) string {
-	s, ok := loadTestBundleHealthSummary(projectRoot)
-	return formatTestBundleHealthSummaryFooter(s, ok)
-}
-
 type wave7DataCellsOptions struct {
 	jsonOut              bool
 	jsonEnvelope         bool
@@ -333,9 +289,6 @@ func wave7RenderDataCellsJSON(cmd *cobra.Command, root string, desc []datacell.C
 	if opts.jsonEnvelope {
 		env := dataCellsJSONEnvelope{Cells: rows}
 		tss := time.Now()
-		if s, ok := loadTestBundleHealthSummary(root); ok {
-			env.TestBundleHealthSummary = &s
-		}
 		if drift, err := datacellregistry.HighVolumeStreamStewardshipDrift(root); err != nil {
 			return errfmt.Newf("stream stewardship drift").Wrap(err)
 		} else if len(drift) > 0 {
@@ -415,14 +368,7 @@ func wave7RenderDataCellsTable(cmd *cobra.Command, root string, desc []datacell.
 			fmt.Fprintf(&b, "  - %s\n", line)
 		}
 	}
-	tBundle := time.Now()
-	bundleSum, bundleOK := loadTestBundleHealthSummary(root)
-	streamSummaryDur := time.Since(tBundle)
-	if hint := formatTestBundleHealthSummaryFooter(bundleSum, bundleOK); hint != "" {
-		fmt.Fprint(&b, hint)
-	} else {
-		fmt.Fprint(&b, "\n")
-	}
+	fmt.Fprint(&b, "\n")
 	rp := datacell.RuntimeOrganismMembraneReadPaths(root).AllRuntimePaths()
 	accText, accErr := datacell.ReadAgentChatChannelConfig(root)
 	eventsLine := rp.AgentChatChannelEvents
@@ -435,8 +381,7 @@ func wave7RenderDataCellsTable(cmd *cobra.Command, root string, desc []datacell.
 	if feedSum := loadAgentFeedBindingsSummary(cli.CommandContextOr(cmd, context.Background()), root); feedSum != nil { // Background: request-or-shutdown derived
 		fmt.Fprint(&b, formatAgentFeedBindingsFooter(feedSum))
 	}
-	buildDur := time.Since(buildStart) - streamSummaryDur
-	emitDataCellsStageMetrics(root, specLoadDur, buildDur, streamSummaryDur, kindFilter)
+	emitDataCellsStageMetrics(root, specLoadDur, time.Since(buildStart), 0, kindFilter)
 	return cli.WriteOutput(cmd, []byte(b.String()))
 }
 

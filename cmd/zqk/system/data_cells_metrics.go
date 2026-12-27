@@ -17,7 +17,7 @@ import (
 const dataCellsStagesJSONL = "data_cells_stages.jsonl"
 
 // emitDataCellsStageMetrics records spec load vs output-build durations asynchronously.
-// streamSummaryRead is non-zero when stream_summary/test_bundle_health.json was read (JSON envelope and/or table footer).
+// streamSummaryRead is non-zero when the --json-envelope summaries (stream stewardship, agent chat channel, feed bindings) were built.
 func emitDataCellsStageMetrics(projectRoot string, specLoad, buildOutput, streamSummaryRead time.Duration, kindFilter string) {
 	metricsrecording.DispatchAsyncAuditMetricsEvent(func(work func()) {
 		goroutinelabels.NewGoroutine("data_cells_stage_metrics", "data-cells stage timing (async)").

@@ -60,20 +60,7 @@ func TestWave2SystemDataCells_RowsFootersFlagsAndRendering(t *testing.T) {
 		t.Fatal("expected empty footer for nil descs")
 	}
 
-	// test_bundle_health summary + agent feed bindings footer
-	if testBundleHealthSummaryFooter(root) != "" {
-		t.Fatal("expected empty footer when health summary missing")
-	}
-	sumDir := filepath.Join(root, paths.ProjectDataDir, "stream_summary")
-	if err := fileutil.MkdirAll(sumDir, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir stream_summary: %v", err)
-	}
-	if err := fileutil.WriteFile(filepath.Join(sumDir, "test_bundle_health.json"), []byte(`{"line_count":42,"updated_at_rfc3339":"2026-01-01T00:00:00Z"}`), 0600); err != nil {
-		t.Fatalf("write health json: %v", err)
-	}
-	if foot := testBundleHealthSummaryFooter(root); !strings.Contains(foot, "42 line(s)") {
-		t.Fatalf("unexpected health footer: %q", foot)
-	}
+	// agent feed bindings footer
 	if formatAgentFeedBindingsFooter(nil) != "" {
 		t.Fatal("expected empty footer for nil feed bindings")
 	}

@@ -91,7 +91,6 @@ func runMetricsFeed(cmd *cobra.Command, args []string) error {
 	rollup.SlowCommands = len(analysis.SlowCommands)
 	rollup.FrequentTimeouts = len(analysis.FrequentTimeouts)
 	rollup.ChurnIndicators = len(analysis.ChurnIndicators)
-	rollup.TestBundleEvidence = "non-metric"
 	rollup.TopErrorClusters = logClusters.Errors
 	rollup.TopWarnClusters = logClusters.Warns
 	if actions := whatsnext.RankedHumanLogActions(logClusters); len(actions) > 0 {

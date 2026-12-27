@@ -106,16 +106,6 @@ func ReadTestBundleHealthTailLines(ctx context.Context, projectRoot string, maxL
 	return readTestBundleSharedJSONLTail(ctx, path, maxLines)
 }
 
-// ReadTestBundleEventsTailLines reads up to maxLines non-empty JSON objects from the end of
-// test-bundles/events.jsonl (criteria_verification_evidence and other shared events).
-func ReadTestBundleEventsTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
-	if projectRoot == emptyValue {
-		return nil, errfmt.Errorf("project root required")
-	}
-	path := TestBundlesEventsFilePath(projectRoot)
-	return readTestBundleSharedJSONLTail(ctx, path, maxLines)
-}
-
 // ReadTestBundleProgressTailLines reads up to maxLines non-empty JSON objects from the end of progress.jsonl.
 func ReadTestBundleProgressTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
 	if projectRoot == emptyValue {
@@ -172,45 +162,6 @@ func readTestBundleSharedJSONLTail(ctx context.Context, path string, maxLines in
 		}
 		return out, nil
 	})
-}
-
-// readTestBundleHealthJSONLFullScan reads health.jsonl from the start, returning parsed rows.
-// If more than maxParsedRows successfully parsed rows are seen, returns an error (caller raises --health-limit).
-// If the file is missing, returns (nil, true, nil).
-func readTestBundleHealthJSONLFullScan(projectRoot string, maxParsedRows int) ([]map[string]any, bool, error) {
-	if projectRoot == emptyValue {
-		return nil, false, errfmt.Errorf("project root required")
-	}
-	path := TestBundlesHealthFilePath(projectRoot)
-	f, err := fileutil.Open(path)
-	if err != nil {
-		if fileutil.IsNotExist(err) {
-			return nil, true, nil
-		}
-		return nil, false, err
-	}
-	defer f.Close()
-
-	var out []map[string]any
-	sc := NewTestBundleHealthJSONLScanner(f)
-	for sc.Scan() {
-		s := strings.TrimSpace(sc.Text())
-		if s == emptyValue {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal([]byte(s), &m) != nil {
-			continue
-		}
-		out = append(out, m)
-		if len(out) > maxParsedRows {
-			return nil, false, errfmt.Errorf("health.jsonl exceeds %d parsed rows (raise --health-limit)", maxParsedRows)
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, false, err
-	}
-	return out, false, nil
 }
 
 func parseSuggestedRerunCommands(m map[string]any) []string {

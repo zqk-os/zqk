@@ -247,12 +247,6 @@ func TestCycle12_HealthData_TableAndOutputs(t *testing.T) {
 			ObjectVolume: &healthcheck.Result{Summary: "50 objects (10/hr)"},
 			StreamVolume: &healthcheck.Result{Summary: "100 events (20/hr)"},
 		},
-		TestBundleHealth: &scheduler.TestBundleHealthStreamSummary{
-			PathAlias:        "bundle-1",
-			LineCount:        50,
-			ByteSize:         1024,
-			UpdatedAtRFC3339: time.Now().UTC().Format(time.RFC3339),
-		},
 		RetentionAdvisory: &RetentionAdvisoryData{
 			OverTarget:      true,
 			Message:         "object count exceeds tolerance by 15%",
@@ -694,17 +688,6 @@ func TestCycle12_DataCells_HelpersAndEnvelope(t *testing.T) {
 	// filterDataCellsByKind non-existent
 	_, err = filterDataCellsByKind(descs, "nonexistent_kind")
 	assert.Error(t, err)
-
-	// formatTestBundleHealthSummaryFooter
-	assert.Empty(t, formatTestBundleHealthSummaryFooter(testBundleHealthSummary{}, false))
-	footer := formatTestBundleHealthSummaryFooter(testBundleHealthSummary{
-		LineCount:        42,
-		UpdatedAtRFC3339: "2026-11-01T00:00:00Z",
-	}, true)
-	assert.Contains(t, footer, "42 line(s)")
-
-	// testBundleHealthSummaryFooter with empty path
-	assert.Empty(t, testBundleHealthSummaryFooter(t.TempDir()))
 }
 
 func TestCycle12_CheckTableSummary_NormalizeAndSummary(t *testing.T) {
