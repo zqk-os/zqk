@@ -2,6 +2,7 @@ package mutate_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/mutate"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -20,6 +22,9 @@ const (
 	gh3533BLIID  = "BLI-1798323766000000000-a3533b01"
 	gh3533PlanID = "PRI-1798323766000000000-a3533d01"
 	gh3533Desc   = "An example object used to reproduce GH 3533."
+	gh3533TDEID  = "TDE-1798323766000000000-a3533e01"
+
+	gh3533GoalUpsert = "UPSERT goal { id: '" + gh3533GoalID + "', title: 'Visible mutate goal', description: '" + gh3533Desc + "' }"
 )
 
 type gh3533Case struct {
@@ -27,6 +32,8 @@ type gh3533Case struct {
 	script  string
 	dryRun  bool
 	wantErr string
+	// wantUnknown is the typed error expected when a create names fields its spec does not define.
+	wantUnknown *mutation.UnknownFieldError
 	// header is the bracketed transaction disposition in table output.
 	header string
 	// casIDs must be listed and counted by storage; draftIDs must be on the draft plane only.
@@ -36,7 +43,7 @@ type gh3533Case struct {
 }
 
 func gh3533Cases() []gh3533Case {
-	goalUpsert := "UPSERT goal { id: '" + gh3533GoalID + "', title: 'Visible mutate goal', description: '" + gh3533Desc + "' }"
+	goalUpsert := gh3533GoalUpsert
 	return []gh3533Case{
 		{
 			name:     "goal_without_status_is_cas_visible",
@@ -98,8 +105,30 @@ func gh3533Cases() []gh3533Case {
 	}
 }
 
+// gh3533UnknownFieldCases cover a backlog_item carrying technical_debt_refs, which the
+// backlog_item spec does not define; promote used to be the first gate to notice.
+func gh3533UnknownFieldCases() []gh3533Case {
+	script := "BEGIN; " + gh3533GoalUpsert + "; UPSERT backlog_item { id: '" + gh3533BLIID +
+		"', title: 'Backlog item with debt refs', description: '" + gh3533Desc + "', goal_refs: ['" + gh3533GoalID +
+		"'], technical_debt_refs: ['" + gh3533TDEID + "'] }; COMMIT;"
+	want := &mutation.UnknownFieldError{Kind: objects.KindBacklogItem, Fields: []string{"technical_debt_refs"}}
+	absent := map[string]string{gh3533GoalID: objects.KindGoal, gh3533BLIID: objects.KindBacklogItem}
+	cases := make([]gh3533Case, 0, 2)
+	for _, dryRun := range []bool{false, true} {
+		cases = append(cases, gh3533Case{
+			name:        "backlog_item_unknown_field_rejected/dry_run=" + strconv.FormatBool(dryRun),
+			script:      script,
+			dryRun:      dryRun,
+			wantErr:     `field "technical_debt_refs" is not defined on resolved spec for kind backlog_item`,
+			wantUnknown: want,
+			absent:      absent,
+		})
+	}
+	return cases
+}
+
 func TestMutateCmd_CommitVisibilityAndMintValidation_GH3533(t *testing.T) {
-	for _, tc := range gh3533Cases() {
+	for _, tc := range append(gh3533Cases(), gh3533UnknownFieldCases()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := setupMutateTestProject(t)
 			args := []string{tc.script, "--format", "table"}
@@ -111,6 +140,7 @@ func TestMutateCmd_CommitVisibilityAndMintValidation_GH3533(t *testing.T) {
 				require.Error(t, err, "output: %s", out)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				assert.NotContains(t, out, "COMMITTED")
+				assertGH3533UnknownField(t, err, tc.wantUnknown)
 			} else {
 				require.NoError(t, err, "output: %s", out)
 				assert.Contains(t, out, tc.header)
@@ -129,6 +159,17 @@ func TestMutateCmd_StagedDraftsNeverClaimCommitted_GH3533(t *testing.T) {
 	assert.NotContains(t, out, "COMMITTED")
 	assert.Contains(t, out, "staged_draft")
 	assert.Contains(t, out, "object promote "+gh3533GoalID)
+}
+
+func assertGH3533UnknownField(t *testing.T, err error, want *mutation.UnknownFieldError) {
+	t.Helper()
+	if want == nil {
+		return
+	}
+	var got *mutation.UnknownFieldError
+	require.ErrorAs(t, err, &got)
+	assert.Equal(t, want.Kind, got.Kind)
+	assert.Equal(t, want.Fields, got.Fields)
 }
 
 func assertGH3533Planes(t *testing.T, root string, tc gh3533Case) {

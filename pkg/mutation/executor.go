@@ -33,6 +33,20 @@ type StagedDraft struct {
 	PromoteCommand string `json:"promote_command"`
 }
 
+// UnknownFieldError rejects a create whose fields are not defined on the kind's resolved spec.
+type UnknownFieldError struct {
+	Kind   string
+	Fields []string
+}
+
+func (e *UnknownFieldError) Error() string {
+	msgs := make([]string, 0, len(e.Fields))
+	for _, f := range e.Fields {
+		msgs = append(msgs, fmt.Sprintf("field %q is not defined on resolved spec for kind %s", f, e.Kind))
+	}
+	return "unknown_field: " + strings.Join(msgs, "; ")
+}
+
 // ExistingObjectResolver resolves existing object data from underlying storage or cache.
 type ExistingObjectResolver func(ctx context.Context, id string) (map[string]any, bool, error)
 

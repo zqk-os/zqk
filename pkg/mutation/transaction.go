@@ -199,7 +199,7 @@ func (tx *Transaction) PreCheck(ctx context.Context, validator func(ctx context.
 			} else {
 				// all_or_nothing or dry_run failure
 				tx.receipts[i].Error = err.Error()
-				return fmt.Errorf("%w on item %d: %v", ErrValidationFailed, i, err)
+				return fmt.Errorf("%w on item %d: %w", ErrValidationFailed, i, err)
 			}
 		}
 	}

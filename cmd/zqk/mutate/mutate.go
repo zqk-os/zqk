@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/kernelcas/compose"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -170,6 +172,10 @@ func mintQualityGate(ctx context.Context, kind string, fields map[string]any) er
 		obj = map[string]any{}
 	}
 	obj[objects.FieldKeyKind] = kind
+	objects.CoerceMutationFields(kind, obj)
+	if err := unknownFieldError(kind, obj); err != nil {
+		return err
+	}
 	crossesCAS := !requestsDraftPlane(kind, obj)
 	if err := validation.ValidateMintQuality(ctx, kind, obj, crossesCAS); err != nil {
 		return err
@@ -179,6 +185,20 @@ func mintQualityGate(ctx context.Context, kind string, fields map[string]any) er
 		return errors.New("backlog_item crossing CAS requires a hierarchical parent: set requirement_refs or goal_refs (GH#963)")
 	}
 	return nil
+}
+
+// unknownFieldError applies the promote-time refuse_unknown_fields rule before anything is written.
+func unknownFieldError(kind string, obj map[string]any) error {
+	violations := compose.UnknownFieldErrors(kind, obj)
+	if len(violations) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(violations))
+	for _, v := range violations {
+		fields = append(fields, v.Field)
+	}
+	slices.Sort(fields)
+	return &mutation.UnknownFieldError{Kind: kind, Fields: fields}
 }
 
 // createContext crosses the CAS membrane like `zqk new --cas` (advance past a preliminary origin,

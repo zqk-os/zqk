@@ -6,7 +6,8 @@ description: |
   mutation engine with Kahn topological variable resolution, in-memory preflight
   validation, and atomic transaction rollback.
   Creates run the same mint validation as 'zqk new' (title and description quality,
-  backlog_item parent) during preflight, including --dry-run. A create without a status
+  backlog_item parent) during preflight, including --dry-run, and refuse fields the kind's
+  resolved spec does not define wherever 'zqk object promote' would. A create without a status
   crosses the CAS membrane like 'zqk new --cas' and is visible to object list, count and query.
   A create with a preliminary status (e.g. conceptual) stays on the draft plane: the receipt
   reads STAGED AS DRAFTS with the 'zqk object promote <id>' command instead of COMMITTED.

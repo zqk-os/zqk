@@ -39,7 +39,7 @@ zqk mutate "BEGIN; \
 
 ### Commit Visibility and Draft Staging
 
-- Every `create_node` runs the `zqk new` mint validation in preflight, also under `--dry-run`: title of at least 5 characters, description of at least 10, and `requirement_refs` or `goal_refs` on a backlog item crossing CAS. A failure rejects the whole transaction before any write.
+- Every `create_node` runs the `zqk new` mint validation in preflight, also under `--dry-run`: title of at least 5 characters, description of at least 10, and `requirement_refs` or `goal_refs` on a backlog item crossing CAS. Kinds whose promote pipeline refuses unknown fields (backlog items and workflows) also reject any field missing from the resolved spec, for example `technical_debt_refs` on a backlog item, with an `unknown_field` error naming the field and kind. A failure rejects the whole transaction before any write.
 - A create without `status` crosses the CAS membrane like `zqk new --cas`, so `zqk object list`, `count` and `query` see it, and the receipt reads `[COMMITTED]`.
 - A create with a preliminary status (for example `status: 'conceptual'`) stays on the draft plane. The receipt reads `[STAGED AS DRAFTS]` (or `[PARTIALLY STAGED AS DRAFTS]`), the row reads `staged_draft`, and the output prints `zqk object promote <id>`. JSON receipts list these under `staged_drafts`.
 - Objects are persisted one at a time. If storage rejects a later write, the error names the objects already persisted; they are not rolled back.
