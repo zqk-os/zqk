@@ -15,7 +15,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
@@ -57,13 +56,11 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	procMu.Lock()
 	defer procMu.Unlock()
 
-	file, err := fileutil.OpenFile(seqPath, fileutil.O_RDWR|fileutil.O_CREATE, paths.FilePerm600)
+	file, closeFile, err := openSequenceFile(seqPath)
 	if err != nil {
 		return nil, errfmt.Newf(ConstOpenSequenceFile).Wrap(err)
 	}
-	defer func() {
-		logging.LogSwallowedError(file.Close())
-	}()
+	defer closeFile()
 
 	if err := acquireSequenceFlock(file); err != nil {
 		return nil, err
@@ -132,6 +129,9 @@ func acquireSequenceFlock(file *fileutil.File) error {
 }
 
 func readCurrentSequence(file *fileutil.File, seedMax func() (int, error)) (int, error) {
+	if _, err := file.Seek(0, 0); err != nil {
+		return 0, errfmt.Newf(ConstReadSequenceFile).Wrap(err)
+	}
 	var current int
 	scanner := bufio.NewScanner(file)
 	if scanner.Scan() {
@@ -169,7 +169,7 @@ func writeNextSequence(file *fileutil.File, nextEnd int) error {
 	if _, err := fmt.Fprintf(file, "%d\n", nextEnd); err != nil {
 		return errfmt.Newf(ConstWriteSequenceFile).Wrap(err)
 	}
-	if err := file.Sync(); err != nil {
+	if err := syncSequenceFile(file, file.Name()); err != nil {
 		return errfmt.Newf(ConstSyncSequenceFile).Wrap(err)
 	}
 	return nil
