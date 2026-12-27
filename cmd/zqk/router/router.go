@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -14,10 +13,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	routerpkg "github.com/zqk-os/zqk/pkg/router"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewRouterCmd creates the 'zqk router' command group for evaluating and inspecting the L7 gradient router.
@@ -246,37 +245,42 @@ func newStatsCmd() *cobra.Command {
 }
 
 func renderStatsTable(out *bytes.Buffer, stats routerpkg.RouterStats) {
-	fmt.Fprintf(out, "Model Requests:  %d\n", stats.ModelRequestsTotal)
-	fmt.Fprintf(out, "Tool Calls:      %d\n", stats.ToolCallsTotal)
-	fmt.Fprintf(out, "Intercepted:     %d\n", stats.ToolCallsIntercepted)
-	fmt.Fprintf(out, "Passthrough:     %d\n", stats.ToolCallsPassthrough)
-	fmt.Fprintf(out, "Fallback Events: %d\n", stats.FallbackEventsTotal)
-	fmt.Fprintf(out, "Route Requests:  %d\n", stats.RouteRequestsTotal)
+	out.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Model Requests", Value: fmt.Sprint(stats.ModelRequestsTotal)},
+			{Key: "Tool Calls", Value: fmt.Sprint(stats.ToolCallsTotal)},
+			{Key: "Intercepted", Value: fmt.Sprint(stats.ToolCallsIntercepted)},
+			{Key: "Passthrough", Value: fmt.Sprint(stats.ToolCallsPassthrough)},
+			{Key: "Fallback Events", Value: fmt.Sprint(stats.FallbackEventsTotal)},
+			{Key: "Route Requests", Value: fmt.Sprint(stats.RouteRequestsTotal)},
+		},
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+	}.String())
 
 	if len(stats.FallenThroughCommands) > 0 {
-		fmt.Fprintf(out, "\nFallen-Through Commands:\n")
-		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "COMMAND\tCOUNT\tSUGGESTED ZQK COMMAND")
-		for _, item := range stats.FallenThroughCommands {
-			fmt.Fprintf(tw, "%s\t%d\t%s\n", item.CommandWord, item.Count, item.SuggestedCommand)
+		rows := make([][]string, len(stats.FallenThroughCommands))
+		for i, item := range stats.FallenThroughCommands {
+			rows[i] = []string{item.CommandWord, fmt.Sprint(item.Count), item.SuggestedCommand}
 		}
-		if flushErr := tw.Flush(); flushErr != nil {
-			logging.LogSwallowedError(flushErr)
-		}
+		out.WriteString("\nFallen-Through Commands:\n")
+		out.WriteString(strutil.Table{Headers: fallenThroughHeaders, Rows: rows}.String())
 	}
 
 	if len(stats.SequenceSuggestions) > 0 {
-		fmt.Fprintf(out, "\nDetected Command Sequences:\n")
-		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "SEQUENCE\tCOUNT\tSUGGESTED ZQK COMMAND\tPATTERN")
-		for _, seq := range stats.SequenceSuggestions {
-			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", strings.Join(seq.ObservedSequence, " -> "), seq.Occurrences, seq.SuggestedCommand, seq.Pattern)
+		rows := make([][]string, len(stats.SequenceSuggestions))
+		for i, seq := range stats.SequenceSuggestions {
+			rows[i] = []string{strings.Join(seq.ObservedSequence, " -> "), fmt.Sprint(seq.Occurrences), seq.SuggestedCommand, seq.Pattern}
 		}
-		if flushErr := tw.Flush(); flushErr != nil {
-			logging.LogSwallowedError(flushErr)
-		}
+		out.WriteString("\nDetected Command Sequences:\n")
+		out.WriteString(strutil.Table{Headers: sequenceSuggestionHeaders, Rows: rows}.String())
 	}
 }
+
+var (
+	fallenThroughHeaders      = []string{"COMMAND", "COUNT", "SUGGESTED ZQK COMMAND"}
+	sequenceSuggestionHeaders = []string{"SEQUENCE", "COUNT", "SUGGESTED ZQK COMMAND", "PATTERN"}
+)
 
 func writeRenderedOutput(cmd *cobra.Command, data []byte) error {
 	if outPath := cliapp.GetOutputPath(cmd); outPath != "" && outPath != "-" {
