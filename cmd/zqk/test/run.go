@@ -83,6 +83,7 @@ func executeTestRunCmd(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		}
 
 		counts.run++
+		recordTestRunHealth(proc.ProjectRoot(), tcID, result)
 		if result.Status == "passed" {
 			counts.passed++
 		} else {
