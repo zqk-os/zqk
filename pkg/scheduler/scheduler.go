@@ -444,6 +444,9 @@ func (j *ScheduledJob) cloneSnapshot() *ScheduledJob {
 	running := j.Running
 	execCtx := j.executionCtx
 	execCancel := j.executionCancel
+	lastRunAt := j.LastRunAt
+	nextRunAt := j.NextRunAt
+	cronEntryID := j.CronEntryID
 	j.RunningMu.RUnlock()
 
 	var envCopy map[string]string
@@ -488,9 +491,9 @@ func (j *ScheduledJob) cloneSnapshot() *ScheduledJob {
 		AuthConfig:             j.AuthConfig,
 		CreatedAt:              j.CreatedAt,
 		UpdatedAt:              j.UpdatedAt,
-		LastRunAt:              j.LastRunAt,
-		NextRunAt:              j.NextRunAt,
-		CronEntryID:            j.CronEntryID,
+		LastRunAt:              lastRunAt,
+		NextRunAt:              nextRunAt,
+		CronEntryID:            cronEntryID,
 		Running:                running,
 		ConcurrentAllowed:      j.ConcurrentAllowed,
 		AllowParallelExecution: j.AllowParallelExecution,
