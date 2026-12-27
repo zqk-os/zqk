@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -185,7 +186,7 @@ func executeAggregateAuditCleanupCore(
 // outputAggregationResults outputs the aggregation results
 func outputAggregationResults(cmd *cobra.Command, result *storage.AuditAggregationResult) error {
 	var buf bytes.Buffer
-	buf.WriteString("\n✅ Aggregation complete!\n")
+	buf.WriteString("\n" + strutil.GlyphSuccessEmoji + " Aggregation complete!\n")
 	fmt.Fprintf(&buf, "  - Events processed: %d\n", result.EventCount)
 	fmt.Fprintf(&buf, "  - Metrics created: %d\n", result.MetricsCreated)
 	if result.MetricID != emptyValue {
@@ -193,7 +194,7 @@ func outputAggregationResults(cmd *cobra.Command, result *storage.AuditAggregati
 	}
 	fmt.Fprintf(&buf, "  - Events updated: %d\n", result.EventsUpdated)
 	if result.EventCount == 0 {
-		buf.WriteString("\nℹ️  No events in window. Audit event counts only drop when you pass --delete (or --archive).\n")
+		buf.WriteString("\n" + strutil.GlyphInfo + "  No events in window. Audit event counts only drop when you pass --delete (or --archive).\n")
 		buf.WriteString("   Run from project root; use -v for debug (e.g. CAS fallback). If using graph storage, ensure audit events are in the graph.\n")
 	}
 	return cli.WriteOutput(cmd, buf.Bytes())
@@ -202,7 +203,7 @@ func outputAggregationResults(cmd *cobra.Command, result *storage.AuditAggregati
 // handleDeleteCleanup handles deletion cleanup
 func handleDeleteCleanup(aggCtx *AggregateAuditContext, result *storage.AuditAggregationResult) error {
 	var buf bytes.Buffer
-	buf.WriteString("\n⚠️  Deleting processed events...\n")
+	buf.WriteString("\n" + strutil.GlyphWarning + "  Deleting processed events...\n")
 	fmt.Fprintf(&buf, "  - Processing %d event ID(s) (may be expanded from ranges)\n", len(result.EventsProcessed))
 	if err := cli.WriteOutput(aggCtx.Cmd, buf.Bytes()); err != nil {
 		return err
@@ -217,10 +218,10 @@ func handleDeleteCleanup(aggCtx *AggregateAuditContext, result *storage.AuditAgg
 
 	buf.Reset()
 	if deletedCount == 0 {
-		buf.WriteString("  ⚠️  Warning: 0 events deleted. Events may not exist or may already be deleted.\n")
-		buf.WriteString("  ℹ️  Note: Check if events exist and are in 'aggregated' status.\n")
+		buf.WriteString("  " + strutil.GlyphWarning + "  Warning: 0 events deleted. Events may not exist or may already be deleted.\n")
+		buf.WriteString("  " + strutil.GlyphInfo + "  Note: Check if events exist and are in 'aggregated' status.\n")
 	} else {
-		fmt.Fprintf(&buf, "  ✅ Events deleted: %d\n", deletedCount)
+		fmt.Fprintf(&buf, "  "+strutil.GlyphSuccessEmoji+" Events deleted: %d\n", deletedCount)
 		handleCacheInvalidation(aggCtx, result, &buf)
 	}
 
@@ -261,10 +262,10 @@ func invalidateBulkEventsCache(cmd *cobra.Command, projectRoot, reason string, e
 	cacheInvalidated, cacheErr := proc.InvalidateCache(cacheCtx)
 	if cacheErr != nil {
 		//nolint:gocritic // preferFprint: POL-CODE-007 buffer via WriteString(Sprintf)
-		fmt.Fprintf(buf, "  ⚠️  Warning: Failed to invalidate cache: %v\n", cacheErr)
+		fmt.Fprintf(buf, "  "+strutil.GlyphWarning+"  Warning: Failed to invalidate cache: %v\n", cacheErr)
 	} else if cacheInvalidated > 0 {
 		//nolint:gocritic // preferFprint: POL-CODE-007 buffer via WriteString(Sprintf)
-		fmt.Fprintf(buf, "  ✅ Cache entries invalidated: %d\n", cacheInvalidated)
+		fmt.Fprintf(buf, "  "+strutil.GlyphSuccessEmoji+" Cache entries invalidated: %d\n", cacheInvalidated)
 	}
 }
 
@@ -277,7 +278,7 @@ func handleCacheInvalidation(aggCtx *AggregateAuditContext, result *storage.Audi
 // outputNoCleanupMessage outputs message when no cleanup is performed
 func outputNoCleanupMessage(cmd *cobra.Command) error {
 	var buf bytes.Buffer
-	buf.WriteString("\nℹ️  Events marked as aggregated but not archived/deleted.\n")
+	buf.WriteString("\n" + strutil.GlyphInfo + "  Events marked as aggregated but not archived/deleted.\n")
 	buf.WriteString("   Use --archive or --delete to clean up processed events.\n")
 	return cli.WriteOutput(cmd, buf.Bytes())
 }

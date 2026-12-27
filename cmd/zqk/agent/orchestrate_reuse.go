@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -363,7 +364,7 @@ func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string
 		if err := resetOrchestrationWorktree(ctx, worktreePath, baseRef); err != nil {
 			return "", err
 		}
-		prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
+		prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot, taskID)
 		return worktreePath, nil
 	}
 	if _, err := fileutil.Stat(worktreePath); err == nil {
@@ -388,16 +389,16 @@ func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string
 	cmd.Dir = projectRoot
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if isGitWorktreeCheckout(worktreePath) {
-			prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
+			prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot, taskID)
 			return worktreePath, nil
 		}
 		return "", errfmt.Newf("create isolated worktree for %s: %s", taskID, strings.TrimSpace(string(out))).Wrap(err)
 	}
-	prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot)
+	prepareOrchestrationWorktreeConfig(ctx, worktreePath, projectRoot, taskID)
 	return worktreePath, nil
 }
 
-func prepareOrchestrationWorktreeConfig(ctx context.Context, worktreePath, projectRoot string) {
+func prepareOrchestrationWorktreeConfig(ctx context.Context, worktreePath, projectRoot, taskID string) {
 	if err := paths.BootstrapWorktreeSettings(worktreePath, projectRoot); err != nil {
 		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
 			Warn("bootstrap worktree settings failed").
@@ -406,6 +407,14 @@ func prepareOrchestrationWorktreeConfig(ctx context.Context, worktreePath, proje
 			Log()
 	}
 	assumeUnchangedWorktreeConfig(ctx, worktreePath)
+	link := diskmaint.WorktreeLink{TaskID: taskID, Branch: "agent/" + taskID, LinkedBy: paths.CLIUsage("agent", "orchestrate")}
+	if err := diskmaint.WriteWorktreeTaskLink(ctx, worktreePath, link); err != nil {
+		logging.FluentEvent(logging.NewEventLogger(pkgctx.NewSystemContext())).
+			Warn("link worktree to task failed; disk maintenance will keep it").
+			WithError(err).
+			String("worktree", worktreePath).
+			Log()
+	}
 }
 
 func assumeUnchangedWorktreeConfig(_ context.Context, worktreePath string) {

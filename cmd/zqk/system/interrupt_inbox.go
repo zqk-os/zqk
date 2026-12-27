@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tde"
 )
 
@@ -176,10 +177,10 @@ func reviewEnvelope(projectRoot string, reader *bufio.Reader, out io.Writer, env
 		fmt.Fprintf(out, "Invoking modular execution handler for '%s'...\n", env.Operation)
 		err = tde.ExecuteAction(context.Background(), env) // Background: request-or-shutdown derived
 		if err != nil {
-			fmt.Fprintf(out, "❌ Execution failed or unsupported: %v\n\n", err)
+			fmt.Fprintf(out, strutil.GlyphFailureEmoji+" Execution failed or unsupported: %v\n\n", err)
 			return err
 		}
-		fmt.Fprintf(out, "✅ Pipeline complete.\n")
+		fmt.Fprintf(out, strutil.GlyphSuccessEmoji+" Pipeline complete.\n")
 
 		err = wal.MarkCommitted(env.ID)
 		if err == nil {

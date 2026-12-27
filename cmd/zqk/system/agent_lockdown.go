@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func NewAgentLockdownCmd() *cobra.Command {
@@ -51,10 +52,10 @@ func runAgentLockdown(cmd *cobra.Command, unlock bool) error {
 
 		if unlock {
 			logger.Info("Agent directories successfully unlocked.")
-			cmd.Println("✓ Agent directories successfully unlocked.")
+			cmd.Println(strutil.GlyphSuccess + " Agent directories successfully unlocked.")
 		} else {
 			logger.Info("Agent directories successfully locked down.")
-			cmd.Println("✓ Agent directories successfully locked down.")
+			cmd.Println(strutil.GlyphSuccess + " Agent directories successfully locked down.")
 		}
 
 		return nil

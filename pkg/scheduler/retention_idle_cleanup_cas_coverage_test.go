@@ -284,28 +284,11 @@ func TestExtended_IdleCleanup_DeepCoverage(t *testing.T) {
 		t.Errorf("expected new.pid to still exist")
 	}
 
-	// Direct tests on shouldDropAgentWorktree
-	secCtx := pkgctx.NewSystemSecurityContext()
-	checker := objects.GetGlobalStatusChecker()
-
-	// Missing task -> drop
-	reason, drop := handler.shouldDropAgentWorktree(ctx, secCtx, checker, "ATK-missing", filepath.Join(agentWorktrees, "ATK-missing"))
-	if !drop {
-		t.Errorf("expected missing task to be dropped")
-	}
-	if reason == "" {
-		t.Errorf("expected non-empty reason")
-	}
-
-	// Old directory age check
-	staleDir := filepath.Join(agentWorktrees, "ATK-stale")
-	_ = fileutil.MkdirAll(staleDir, 0755)
-	_ = os.Chtimes(staleDir, oldTime, oldTime)
-	reasonStale, dropStale := handler.shouldDropAgentWorktree(ctx, secCtx, checker, "ATK-stale", staleDir)
-	if !dropStale {
-		t.Errorf("expected stale dir to be dropped")
-	}
-	if reasonStale == "" {
-		t.Errorf("expected non-empty reason for stale dir")
+	// Plain directories in the agent worktree containers are not git
+	// worktrees and are left alone.
+	for _, dir := range []string{filepath.Join(agentWorktrees, "ATK-dummy-1"), filepath.Join(legacyWorktrees, "ATK-legacy-1")} {
+		if !fileutil.Exists(dir) {
+			t.Errorf("idle cleanup removed non-worktree directory %s", dir)
+		}
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/migration"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -207,13 +208,13 @@ func executeGreenfieldInitFlow(
 		fmt.Fprintln(out, "2. How many people are on your team? [5]")
 		fmt.Fprintln(out, "3. What type of project is this? [software]")
 		fmt.Fprintln(out)
-		fmt.Fprintln(out, "✓ Setting up zqk with default configurations...")
-		fmt.Fprintln(out, "✓ Creating organizational structure...")
+		fmt.Fprintln(out, strutil.GlyphSuccess+" Setting up zqk with default configurations...")
+		fmt.Fprintln(out, strutil.GlyphSuccess+" Creating organizational structure...")
 	} else if advanced {
 		out := os.Stdout
 		fmt.Fprintln(out, "Initializing in advanced semantic mode...")
 		if importOntology != "" {
-			fmt.Fprintf(out, "✓ Scheduled import for ontology: %s\n", importOntology)
+			fmt.Fprintf(out, strutil.GlyphSuccess+" Scheduled import for ontology: %s\n", importOntology)
 		}
 	}
 
@@ -226,7 +227,7 @@ func executeGreenfieldInitFlow(
 		return errfmt.Newf("failed to create base ontologies").Wrap(baseOntologyErr)
 	}
 	if simple {
-		fmt.Fprintln(os.Stdout, "✓ Ready to use!")
+		fmt.Fprintln(os.Stdout, strutil.GlyphSuccess+" Ready to use!")
 	}
 	return nil
 }
@@ -319,7 +320,7 @@ func runPostInitSeedingAndDiscovery(
 			return seatingSeeded, errfmt.Newf("failed to apply seed archive %s", resolvedSeedPath).Wrap(seedErr)
 		}
 		if seedPlan != nil && len(seedPlan.MissingRefs) > 0 {
-			fmt.Fprintf(out, "⚠️  Seed archive has %d unresolved reference(s): %s (run '%s' for details)\n",
+			fmt.Fprintf(out, strutil.GlyphWarning+"  Seed archive has %d unresolved reference(s): %s (run '%s' for details)\n",
 				len(seedPlan.MissingRefs), formatBoundedIDList(seedPlan.MissingRefs, 10), paths.CLIUsage("system", "check"))
 		}
 	}

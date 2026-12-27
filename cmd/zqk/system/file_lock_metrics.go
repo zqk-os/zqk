@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewFileLockMetricsCmd creates a command group for file lock metrics
@@ -180,7 +181,7 @@ func runFileLockMetricsFlush(cmd *cobra.Command, args []string) error {
 		return cli.FormatOutput(cmd, result)
 	default:
 		var buf strings.Builder
-		fmt.Fprintf(&buf, "✅ Flushed file lock metrics\n")
+		fmt.Fprintf(&buf, strutil.GlyphSuccessEmoji+" Flushed file lock metrics\n")
 		fmt.Fprintf(&buf, "   Metric ID: %s\n", metricID)
 		fmt.Fprintf(&buf, "   Window: %s to %s (%s)\n",
 			windowStart.Format(time.RFC3339),

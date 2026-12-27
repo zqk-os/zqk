@@ -620,6 +620,7 @@
 ./cli_specs/system/config_get_command.yaml
 ./cli_specs/system/dashboard_command.yaml
 ./cli_specs/system/data_cells_command.yaml
+./cli_specs/system/disk_maintenance_command.yaml
 ./cli_specs/system/disk_usage_command.yaml
 ./cli_specs/system/doctor_command.yaml
 ./cli_specs/system/emergency_manager_command.yaml
@@ -649,6 +650,7 @@
 ./cli_specs/system/kernel_integrity/heal_dangling_command.yaml
 ./cli_specs/system/kernel_integrity/report_command.yaml
 ./cli_specs/system/kernel_integrity_command.yaml
+./cli_specs/system/link_worktree_command.yaml
 ./cli_specs/system/materialize_agent_chat_channel_command.yaml
 ./cli_specs/system/metrics/
 ./cli_specs/system/metrics/feed_command.yaml
