@@ -260,7 +260,7 @@ func projectMatchedTailEvent(
 		ToAgentID:  to,
 		InReplyTo:  objects.StringField(ev, JSONFieldInReplyTo),
 		PersonaRef: objects.StringField(ev, objects.FieldKeyPersonaRef),
-		Message:    truncateSummary(objects.StringField(ev, JSONFieldMessage), TailMessageMaxRunes),
+		Message:    feedSummaryTruncation.Apply(objects.StringField(ev, JSONFieldMessage), TailMessageMaxRunes),
 	}, true, false
 }
 

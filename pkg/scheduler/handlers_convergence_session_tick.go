@@ -149,7 +149,7 @@ func (h *ConvergenceSessionTickHandler) Execute(ctx context.Context, job *Schedu
 			objects.FieldKeyDeltaAssessment:           res.DeltaAssessment,
 			objects.FieldKeyReadyForSessionCompletion: res.ReadyForSessionCompletion,
 			objects.FieldKeyPrimaryMeasurementOutcome: res.PrimaryMeasurementOutcome,
-			objects.FieldKeyNextActionHint:            truncateCVSHint(res.NextActionHint, cvsMeasurementHintMaxRunes),
+			objects.FieldKeyNextActionHint:            cvsHintTruncation.Apply(res.NextActionHint, cvsMeasurementHintMaxRunes),
 			objects.FieldKeyAgentPromptCli: paths.CLIUsage(
 				"scheduler", "convergence", "measure", "--format", "agent-prompt", "--session-id", sessionID,
 			),

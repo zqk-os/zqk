@@ -28,6 +28,7 @@ func GoodFunction() string {
 		SchemaVersion: 1,
 		TemplateID:    "EVAL-SCENARIO-001",
 		Title:         "Sample Determinism Evaluation",
+		FastPath:      FastPathSpec{Rules: []string{RuleNoRawOSCalls}},
 		Target: TargetSpec{
 			Kind:     "file_glob",
 			Patterns: []string{"*.go"},
@@ -41,6 +42,7 @@ func GoodFunction() string {
 		SchemaVersion: 1,
 		TemplateID:    "EVAL-SCENARIO-002",
 		Title:         "Sample Quality Evaluation",
+		FastPath:      FastPathSpec{Rules: []string{RuleNoRawOSCalls}},
 		Target: TargetSpec{
 			Kind:     "file_glob",
 			Patterns: []string{"*.go"},

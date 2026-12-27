@@ -396,7 +396,7 @@ func TestTeamsEgressAdapter_TruncationAndBodyOnlyFallback(t *testing.T) {
 	}
 
 	// Also cover small truncation limit <= suffix length.
-	if got := truncateRunes("abcdef", 2, teamsTruncatedSuffix); got != "ab" {
+	if got := teamsTruncation.Apply("abcdef", 2); got != "ab" {
 		t.Fatalf("expected %q for small limit, got %q", "ab", got)
 	}
 }
