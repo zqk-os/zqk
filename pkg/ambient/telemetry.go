@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -587,19 +588,21 @@ func (r *AmbientTelemetryReport) SummaryTable() string {
 	sb.WriteString("================================================================================\n")
 	sb.WriteString("                         AMBIENT RUNTIME TELEMETRY REPORT                       \n")
 	sb.WriteString("================================================================================\n")
-	fmt.Fprintf(&sb, "Status:                 %s\n", r.Status)
-	fmt.Fprintf(&sb, "Timestamp:              %s\n", r.Timestamp.UTC().Format(time.RFC3339))
-	fmt.Fprintf(&sb, "Uptime:                 %s\n", r.Uptime.Round(time.Millisecond))
-	fmt.Fprintf(&sb, "Active Holons:          %d\n", r.ActiveHolonsCount)
-	fmt.Fprintf(&sb, "Circuit Breaker:        %s\n", r.CircuitBreakerStatus)
-	fmt.Fprintf(&sb, "Runway Watermark:       %d\n", r.RunwayWatermark)
+	sb.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Status", Value: r.Status},
+			{Key: "Timestamp", Value: r.Timestamp.UTC().Format(time.RFC3339)},
+			{Key: "Uptime", Value: r.Uptime.Round(time.Millisecond).String()},
+			{Key: "Active Holons", Value: strconv.Itoa(r.ActiveHolonsCount)},
+			{Key: "Circuit Breaker", Value: r.CircuitBreakerStatus},
+			{Key: "Runway Watermark", Value: strconv.FormatInt(r.RunwayWatermark, 10)},
+		},
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  telemetrySummaryKeyWidth,
+	}.String())
 	sb.WriteString("--------------------------------------------------------------------------------\n")
 	sb.WriteString("MESH METRICS\n")
-	fmt.Fprintf(&sb, "  Ingest Rate:          %.2f ops/sec\n", r.MeshMetrics.IngestRate)
-	fmt.Fprintf(&sb, "  Convergence Score:    %.2f%%\n", r.MeshMetrics.ConvergenceScore)
-	fmt.Fprintf(&sb, "  Divergence Count:     %d\n", r.MeshMetrics.DivergenceCount)
-	fmt.Fprintf(&sb, "  Event Throughput:     %.2f events/sec\n", r.MeshMetrics.EventThroughput)
-	fmt.Fprintf(&sb, "  Stream Latency:       %.2f ms\n", r.MeshMetrics.StreamLatencyMs)
 	leasesActive := r.MeshMetrics.ConsensusLeasesActive
 	if leasesActive == 0 && r.ConsensusLeasesActive != 0 {
 		leasesActive = r.ConsensusLeasesActive
@@ -620,34 +623,30 @@ func (r *AmbientTelemetryReport) SummaryTable() string {
 	if reflexRealign == 0 && r.ReflexRealignCount != 0 {
 		reflexRealign = r.ReflexRealignCount
 	}
-	fmt.Fprintf(&sb, "  Consensus Leases:     %d active\n", leasesActive)
-	fmt.Fprintf(&sb, "  Consensus Committed:  %d\n", committed)
-	fmt.Fprintf(&sb, "  Consensus Revoked:    %d\n", revoked)
-	fmt.Fprintf(&sb, "  Reflex Actions:       %d total\n", reflexTotal)
-	fmt.Fprintf(&sb, "  Reflex Realignments:  %d\n", reflexRealign)
+	sb.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Ingest Rate", Value: fmt.Sprintf("%.2f ops/sec", r.MeshMetrics.IngestRate)},
+			{Key: "Convergence Score", Value: fmt.Sprintf("%.2f%%", r.MeshMetrics.ConvergenceScore)},
+			{Key: "Divergence Count", Value: strconv.FormatInt(r.MeshMetrics.DivergenceCount, 10)},
+			{Key: "Event Throughput", Value: fmt.Sprintf("%.2f events/sec", r.MeshMetrics.EventThroughput)},
+			{Key: "Stream Latency", Value: fmt.Sprintf("%.2f ms", r.MeshMetrics.StreamLatencyMs)},
+			{Key: "Consensus Leases", Value: strconv.Itoa(leasesActive) + " active"},
+			{Key: "Consensus Committed", Value: strconv.FormatUint(committed, 10)},
+			{Key: "Consensus Revoked", Value: strconv.FormatUint(revoked, 10)},
+			{Key: "Reflex Actions", Value: strconv.FormatUint(reflexTotal, 10) + " total"},
+			{Key: "Reflex Realignments", Value: strconv.FormatUint(reflexRealign, 10)},
+		},
+		Indent:    "  ",
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  telemetryMeshKeyWidth,
+	}.String())
 	sb.WriteString("--------------------------------------------------------------------------------\n")
 	sb.WriteString("COMPONENTS\n")
 	if len(r.Components) == 0 {
 		sb.WriteString("  (no registered components)\n")
 	} else {
-		names := make([]string, 0, len(r.Components))
-		for name := range r.Components {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		fmt.Fprintf(&sb, "  %-25s %-12s %-25s %s\n", "NAME", "STATUS", "LAST HEARTBEAT", "MESSAGE")
-		for _, name := range names {
-			comp := r.Components[name]
-			hbStr := "-"
-			if !comp.LastHeartbeat.IsZero() {
-				hbStr = comp.LastHeartbeat.UTC().Format("15:04:05.000")
-			}
-			msg := comp.Message
-			if msg == "" {
-				msg = "-"
-			}
-			fmt.Fprintf(&sb, "  %-25s %-12s %-25s %s\n", comp.Name, comp.Status, hbStr, msg)
-		}
+		sb.WriteString(r.componentsTable())
 	}
 	if len(r.Warnings) > 0 {
 		sb.WriteString("--------------------------------------------------------------------------------\n")
@@ -658,6 +657,42 @@ func (r *AmbientTelemetryReport) SummaryTable() string {
 	}
 	sb.WriteString("================================================================================\n")
 	return sb.String()
+}
+
+const (
+	telemetrySummaryKeyWidth = 23
+	telemetryMeshKeyWidth    = 21
+)
+
+var telemetryComponentHeaders = []string{"NAME", "STATUS", "LAST HEARTBEAT", "MESSAGE"}
+
+// componentsTable renders r.Components sorted by name; callers hold r.mu.
+func (r *AmbientTelemetryReport) componentsTable() string {
+	names := make([]string, 0, len(r.Components))
+	for name := range r.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	rows := make([][]string, 0, len(names))
+	for _, name := range names {
+		comp := r.Components[name]
+		hbStr := "-"
+		if !comp.LastHeartbeat.IsZero() {
+			hbStr = comp.LastHeartbeat.UTC().Format("15:04:05.000")
+		}
+		msg := comp.Message
+		if msg == "" {
+			msg = "-"
+		}
+		rows = append(rows, []string{comp.Name, comp.Status, hbStr, msg})
+	}
+	return strutil.Table{
+		Headers:   telemetryComponentHeaders,
+		Rows:      rows,
+		Indent:    "  ",
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    []int{25, 12, 25},
+	}.String()
 }
 
 // DegradedTelemetryReport constructs an AmbientTelemetryReport representing a degraded
