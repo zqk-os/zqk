@@ -87,8 +87,11 @@ func parseLaunchOptions(cmd *cobra.Command) (launchOptions, error) {
 		warm:             flagutil.Bool(cmd, "warm"),
 		dryRun:           flagutil.Bool(cmd, "dry-run"),
 		noRun:            flagutil.Bool(cmd, "no-run"),
-		probeTimeout:     flagutil.DurationOrDefault(cmd, "probe-timeout", launchDefaultProbe),
+		probeTimeout:     launchDefaultProbe,
 		maxContinuations: flagutil.Int(cmd, "max-continuations"),
+	}
+	if cmd.Flags().Changed("probe-timeout") {
+		opts.probeTimeout = flagutil.Duration(cmd, "probe-timeout")
 	}
 	if opts.probeTimeout <= 0 {
 		return launchOptions{}, errfmt.Errorf("--probe-timeout must be positive, got %s", opts.probeTimeout)

@@ -17,10 +17,16 @@ func TestAgentLaunchSources_ASTAuditorClean(t *testing.T) {
 		"launch_resume.go",
 		"launch_hooks.go",
 		"launch_run.go",
+		"launch_discovery_test.go",
+		"launch_seat_test.go",
+		"launch_render_test.go",
+		"launch_run_test.go",
+		"launch_hooks_errors_test.go",
 		filepath.Join("..", "..", "..", "pkg", "ossharness", "provider.go"),
 		filepath.Join("..", "..", "..", "pkg", "ossharness", "discovery.go"),
 		filepath.Join("..", "..", "..", "pkg", "ossharness", "profile.go"),
 		filepath.Join("..", "..", "..", "pkg", "ossharness", "resume.go"),
+		filepath.Join("..", "..", "..", "pkg", "ossharness", "profile_errors_test.go"),
 		filepath.Join("..", "..", "..", "pkg", "ossharness", "ossharnesstest", "fake_endpoint.go"),
 	}
 	auditor := qa.NewASTAuditor()

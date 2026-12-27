@@ -34,6 +34,7 @@ func DefaultRequiredTimeoutCommands() []string {
 		"agent sync-loop",
 		"agent boot",
 		"agent prepare-context",
+		"agent launch",
 		"ops level-up",
 		"observer populate",
 		"eval llm-scrutiny",
