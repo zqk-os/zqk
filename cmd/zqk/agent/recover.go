@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/agentclaim"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -176,9 +177,9 @@ func recoverCandidateTask(
 	if status == objects.ObjectStatusInProgress {
 		// Only recover/archive in_progress tasks if:
 		// 1. Parent plan is terminal, OR
-		// 2. Task is stale (> recoverStaleThreshold), OR
+		// 2. Task is stale (> recoverStaleThreshold and no active checkin lease), OR
 		// 3. Explicitly targeted with staleFlag
-		if !parentIsTerminal && !isRecoverTaskStale(obj, now) && !staleFlag {
+		if !parentIsTerminal && !isRecoverTaskStale(proc.ProjectRoot(), obj, now) && !staleFlag {
 			// Task is actively in progress within normal window, don't interrupt
 			return false, false, nil
 		}
@@ -240,19 +241,45 @@ func isRecoverParentPlanTerminal(
 	return checker.IsTerminal(objects.KindPriorityPlan, parentStatus)
 }
 
-func isRecoverTaskStale(obj map[string]any, now time.Time) bool {
-	updatedAtStr := objects.GetString(obj, objects.FieldKeyUpdatedAt)
-	if updatedAtStr == "" {
-		updatedAtStr = objects.GetString(obj, objects.FieldKeyClaimedAt)
+func isRecoverTaskStale(projectRoot string, obj map[string]any, now time.Time) bool {
+	// If another worker holds an active, unexpired checkin lease on this task, never treat it as stale (GH #3510).
+	id := objects.GetString(obj, objects.FieldKeyID)
+	claimedBy := objects.GetString(obj, objects.FieldKeyClaimedBy)
+	if projectRoot != "" && id != "" && claimedBy != "" {
+		if timer, err := agentclaim.LoadCheckin(projectRoot, id); err == nil && timer != nil {
+			if exp, parseErr := time.Parse(time.RFC3339, timer.ExpiresAt); parseErr == nil && now.Before(exp) {
+				return false
+			}
+		}
 	}
-	if updatedAtStr == "" {
+
+	// Compare against the freshest activity timestamp among updated_at, claimed_at, and last_heartbeat
+	// so a recently-claimed task whose updated_at lags is never mistaken for stale.
+	var latest time.Time
+	hasAny := false
+	hasUnparseable := false
+	for _, field := range []string{objects.FieldKeyUpdatedAt, objects.FieldKeyClaimedAt, objects.FieldKeyLastHeartbeat} {
+		raw := objects.GetString(obj, field)
+		if raw == "" {
+			continue
+		}
+		hasAny = true
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			hasUnparseable = true
+			continue
+		}
+		if latest.IsZero() || parsed.After(latest) {
+			latest = parsed
+		}
+	}
+	if !hasAny {
 		return true
 	}
-	parsed, err := time.Parse(time.RFC3339, updatedAtStr)
-	if err != nil {
+	if latest.IsZero() && hasUnparseable {
 		return false
 	}
-	return now.Sub(parsed) >= recoverStaleThreshold
+	return now.Sub(latest) >= recoverStaleThreshold
 }
 
 func resetRecoverTaskSteps(obj map[string]any) []string {
