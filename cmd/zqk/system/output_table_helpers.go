@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/when"
 	"golang.org/x/term"
 )
@@ -154,15 +155,15 @@ func writeInternalSummary(buf *strings.Builder, grouped *TierGroupedResults, tie
 		if totalInternal > 0 {
 			buf.WriteString("System Health (Internal Objects):\n")
 			if len(grouped.InternalTier1) > 0 {
-				fmt.Fprintf(out, "  ⚠️  Blocking: %d (see details below)\n", len(grouped.InternalTier1))
+				fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Blocking: %d (see details below)\n", len(grouped.InternalTier1))
 			}
 			if len(grouped.InternalTier2) > 0 {
-				fmt.Fprintf(out, "  ⚠️  Warnings: %d (mostly hash mismatches - being fixed automatically)\n", len(grouped.InternalTier2))
+				fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Warnings: %d (mostly hash mismatches - being fixed automatically)\n", len(grouped.InternalTier2))
 			}
 			if len(grouped.InternalTier3) > 0 {
-				fmt.Fprintf(out, "  ℹ️  Informational: %d\n", len(grouped.InternalTier3))
+				fmt.Fprintf(out, "  "+strutil.GlyphInfo+"  Informational: %d\n", len(grouped.InternalTier3))
 			}
-			fmt.Fprintf(out, "  ✓ Clean: %d objects\n", len(grouped.InternalClean))
+			fmt.Fprintf(out, "  "+strutil.GlyphSuccess+" Clean: %d objects\n", len(grouped.InternalClean))
 			buf.WriteString("\n")
 		}
 	}).Run()
@@ -194,7 +195,7 @@ func writeTier1Details(buf *strings.Builder, grouped *TierGroupedResults, termin
 		for _, result := range filteredPublic {
 			fmt.Fprintf(out, "\n%s (%s):\n", result.ObjectID, result.ObjectKind)
 			for _, issue := range result.Issues {
-				message := fmt.Sprintf("❌  [%s] %s", issue.Category, issue.Message)
+				message := fmt.Sprintf(strutil.GlyphFailureEmoji+"  [%s] %s", issue.Category, issue.Message)
 				buf.WriteString(wrapText(message, terminalWidth, "  ") + "\n")
 				if issue.FixCommand != emptyValue {
 					buf.WriteString(wrapText("  → Fix: "+issue.FixCommand, terminalWidth, "  ") + "\n")
@@ -232,7 +233,7 @@ func writeInternalTier1Details(buf *strings.Builder, internalTier1 []CheckResult
 		}
 	}
 
-	fmt.Fprintf(out, "⚠️  %d blocking issue(s) detected in system objects\n", len(filteredInternal))
+	fmt.Fprintf(out, strutil.GlyphWarning+"  %d blocking issue(s) detected in system objects\n", len(filteredInternal))
 
 	issueCounts := make(map[string]int)
 	for _, result := range filteredInternal {
@@ -251,7 +252,7 @@ func writeInternalTier1Details(buf *strings.Builder, internalTier1 []CheckResult
 			for _, result := range filteredInternal {
 				fmt.Fprintf(out, "  %s (%s):\n", result.ObjectID, result.ObjectKind)
 				for _, issue := range result.Issues {
-					message := fmt.Sprintf("    ❌  [%s] %s", issue.Category, issue.Message)
+					message := fmt.Sprintf("    "+strutil.GlyphFailureEmoji+"  [%s] %s", issue.Category, issue.Message)
 					buf.WriteString(wrapText(message, terminalWidth, "      ") + "\n")
 					if issue.FixCommand != emptyValue {
 						buf.WriteString(wrapText("    → Fix: "+issue.FixCommand, terminalWidth, "      ") + "\n")
@@ -273,7 +274,7 @@ func writeTier2Details(buf *strings.Builder, grouped *TierGroupedResults, termin
 	if len(grouped.PublicTier2) > 0 {
 		buf.WriteString("=== Tier 2: Warnings (Public Objects) ===\n")
 		for _, result := range grouped.PublicTier2 {
-			writeResultIssues(buf, result, 2, terminalWidth, "⚠️")
+			writeResultIssues(buf, result, 2, terminalWidth, strutil.GlyphWarning)
 		}
 		buf.WriteString("\n")
 	}
@@ -281,7 +282,7 @@ func writeTier2Details(buf *strings.Builder, grouped *TierGroupedResults, termin
 	if len(grouped.InternalTier2) > 0 {
 		buf.WriteString("=== Tier 2: Warnings (Internal Objects) ===\n")
 		for _, result := range grouped.InternalTier2 {
-			writeResultIssues(buf, result, 2, terminalWidth, "⚠️")
+			writeResultIssues(buf, result, 2, terminalWidth, strutil.GlyphWarning)
 		}
 		buf.WriteString("\n")
 	}
@@ -300,7 +301,7 @@ func writeTier3Details(buf *strings.Builder, grouped *TierGroupedResults, termin
 				fmt.Fprintf(out, "\n... and %d more informational issues (use '%s system check --tier 3' to see all)\n", len(grouped.PublicTier3)-maxInformational, paths.CLICommandName)
 				break
 			}
-			writeResultIssues(buf, result, 3, terminalWidth, "ℹ️")
+			writeResultIssues(buf, result, 3, terminalWidth, strutil.GlyphInfo)
 			shown++
 		}
 		buf.WriteString("\n")
@@ -315,9 +316,9 @@ func writeTier3Details(buf *strings.Builder, grouped *TierGroupedResults, termin
 func writeInternalTier3Details(buf *strings.Builder, internalTier3 []CheckResult, terminalWidth int, ctx *cli.Context) {
 	out := buf
 	buf.WriteString("=== Tier 3: Informational (Internal Objects) ===\n")
-	fmt.Fprintf(out, "ℹ️  %d informational issue(s) in system objects\n\n", len(internalTier3))
+	fmt.Fprintf(out, strutil.GlyphInfo+"  %d informational issue(s) in system objects\n\n", len(internalTier3))
 	for _, result := range internalTier3 {
-		writeResultIssues(buf, result, 3, terminalWidth, "ℹ️")
+		writeResultIssues(buf, result, 3, terminalWidth, strutil.GlyphInfo)
 	}
 	buf.WriteString("\n")
 }
@@ -423,7 +424,7 @@ func writeAutoFixedItems(buf *strings.Builder, results []CheckResult, terminalWi
 			if len(result.AutoFixed) > 0 {
 				fmt.Fprintf(out, "\n%s (%s):\n", result.ObjectID, result.ObjectKind)
 				for _, fixed := range result.AutoFixed {
-					message := fmt.Sprintf("✅  %s", fixed)
+					message := fmt.Sprintf(strutil.GlyphSuccessEmoji+"  %s", fixed)
 					buf.WriteString(wrapText(message, terminalWidth, "  ") + "\n")
 				}
 			}
@@ -460,7 +461,7 @@ func writeAuditEventBufferStatus(buf *strings.Builder, bufferCount int, bufferSu
 	out := buf
 	if bufferCount > 0 {
 		buf.WriteString("=== Audit Events ===\n")
-		fmt.Fprintf(out, "⚠️  Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes.\n", bufferCount)
+		fmt.Fprintf(out, strutil.GlyphWarning+"  Note: %d audit event(s) are being buffered and will be written/flushed after this operation completes.\n", bufferCount)
 		if len(bufferSummary) > 0 {
 			buf.WriteString("   Buffered events by type:\n")
 			for eventType, count := range bufferSummary {

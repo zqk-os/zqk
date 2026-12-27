@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/community"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewExportGateCmd creates a new export-gate command to audit open-core community trees.
@@ -42,11 +43,11 @@ func runExportGate(cmd *cobra.Command, args []string, proc *cli.Processor) error
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Audited %d files in %s\n", res.FilesAudited, res.TargetDirectory)
 	if res.Passed {
-		fmt.Fprintln(cmd.OutOrStdout(), "✅ PASS: Open-core export gate clean. Zero prohibited patterns or extensions detected.")
+		fmt.Fprintln(cmd.OutOrStdout(), strutil.GlyphSuccessEmoji+" PASS: Open-core export gate clean. Zero prohibited patterns or extensions detected.")
 		return nil
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "❌ FAIL: Open-core export gate detected %d prohibited item(s):\n", len(res.Violations))
+	fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphFailureEmoji+" FAIL: Open-core export gate detected %d prohibited item(s):\n", len(res.Violations))
 	for _, v := range res.Violations {
 		fmt.Fprintf(cmd.OutOrStdout(), "   • [%s] %s: %s\n", v.Rule, v.Path, v.Message)
 	}

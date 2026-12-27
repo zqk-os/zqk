@@ -393,12 +393,6 @@ func TestBoundaryW3_ConvergenceOverseerSelectionAndRecordRun(t *testing.T) {
 func TestBoundaryW3_MissedTriggerHelpersAndAssessmentMatrix(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-	// formatDurationShort across s, m, h, d.
-	assert.Equal(t, "30s", formatDurationShort(30*time.Second))
-	assert.Equal(t, "5m", formatDurationShort(5*time.Minute))
-	assert.Equal(t, "3h", formatDurationShort(3*time.Hour))
-	assert.Equal(t, "2d", formatDurationShort(48*time.Hour))
-
 	// missedTriggerAssessmentParts across empty, HF, FQ, ST, LR, and M codes.
 	cEmpty, dEmpty := missedTriggerAssessmentParts(0, time.Time{}, time.Time{}, time.Minute, now)
 	assert.Empty(t, cEmpty+dEmpty)

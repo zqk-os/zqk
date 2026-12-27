@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -165,10 +166,10 @@ func executeRulesOnlyInit(cmd *cobra.Command, earlyFlags *clipkg.FlagBag) error 
 	}
 	cmd.Printf("Generated multi-host IDE rules in %s\n", root)
 	for _, file := range res.Written {
-		cmd.Printf("  ✓ Wrote %s\n", file)
+		cmd.Printf("  "+strutil.GlyphSuccess+" Wrote %s\n", file)
 	}
 	for _, file := range res.Skipped {
-		cmd.Printf("  ⚠️ Skipped %s (already exists, use --force to overwrite)\n", file)
+		cmd.Printf("  "+strutil.GlyphWarning+" Skipped %s (already exists, use --force to overwrite)\n", file)
 	}
 	return nil
 }
@@ -458,6 +459,30 @@ validation:
     default_seconds: 5
     kind_overrides: {}
   stuck_timeout_seconds: 30
+
+# Disk maintenance (%[1]s system disk-maintenance). Acts only below the first
+# free_below; lower free space selects a stricter level.
+maintenance:
+  disk:
+    enabled: true
+    log_path: .zqk/logs/disk-maintenance.jsonl
+    levels:
+      - free_below: 20GiB
+        cache_max_age: 5d
+        scratch_max_age: 24h
+      - free_below: 10GiB
+        cache_max_age: 48h
+        scratch_max_age: 6h
+      - free_below: 5GiB
+        cache_max_age: 12h
+        scratch_max_age: 2h
+    go_build_cache: {enabled: true, dir: ""}
+    golangci_lint_cache: {enabled: true, dir: ""}
+    scratch:
+      enabled: true
+      roots: []
+      patterns: ["go-build*", "Test*[0-9]", "zqk-test-*"]
+    worktrees: {enabled: true, base_ref: ""}
 `, cliCmd, cliCmd, projectName, template, paths.ProcessDir)
 }
 

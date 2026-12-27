@@ -49,6 +49,12 @@ type ExportAgentsResult struct {
 	Skipped      []string `json:"skipped,omitempty"`
 	Pruned       []string `json:"pruned,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// SkillPacksWritten lists .zqk/skills/<slug>/SKILL.md packs written so every rendered
+	// Pack: line resolves; in dry-run mode it lists the packs that would be written.
+	SkillPacksWritten []string `json:"skill_packs_written,omitempty"`
+	// UnexportedSkills lists skills bound to an exported persona that are not approved and
+	// therefore get no pack.
+	UnexportedSkills []string `json:"unexported_skills,omitempty"`
 	// Failed lists every blocked write/ensure target encountered during the pass (GH-2989).
 	// Export keeps going past the first denial so operators see the full blast radius.
 	Failed []string `json:"failed,omitempty"`
@@ -78,7 +84,8 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		PersonaCount: len(personas),
 	}
 
-	activeRelFiles := exportPersonaAgents(opts, personas, skillsByID, res)
+	packPaths := ensureBoundSkillPacks(opts, personas, skillsByID, res)
+	activeRelFiles := exportPersonaAgents(opts, personas, skillsByID, packPaths, res)
 	pruneStaleGeneratedAgents(opts, activeRelFiles, res)
 
 	if len(res.Failed) > 0 {
@@ -91,6 +98,7 @@ func exportPersonaAgents(
 	opts ExportAgentsOptions,
 	personas []map[string]any,
 	skillsByID map[string]map[string]any,
+	packPaths map[string]string,
 	res *ExportAgentsResult,
 ) map[string]bool {
 	activeRelFiles := make(map[string]bool, len(personas))
@@ -105,19 +113,13 @@ func exportPersonaAgents(
 
 		relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, slug+".md"))
 		activeRelFiles[relSlash] = true
-		exportSinglePersonaAgent(opts, persona, slug, relSlash, skillsByID, res)
+		canonicalBody := renderClaudeCodeAgentMarkdown(persona, slug, skillsByID, packPaths)
+		exportSinglePersonaAgent(opts, canonicalBody, relSlash, res)
 	}
 	return activeRelFiles
 }
 
-func exportSinglePersonaAgent(
-	opts ExportAgentsOptions,
-	persona map[string]any,
-	slug, relSlash string,
-	skillsByID map[string]map[string]any,
-	res *ExportAgentsResult,
-) {
-	canonicalBody := RenderClaudeCodeAgentMarkdown(persona, slug, skillsByID)
+func exportSinglePersonaAgent(opts ExportAgentsOptions, canonicalBody, relSlash string, res *ExportAgentsResult) {
 	stamped := []byte(StampGeneratedDirective(canonicalBody))
 	desiredHash := directiveBodyHash(canonicalBody)
 	abs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
@@ -246,8 +248,13 @@ func normalizeExportVendor(v VendorID) VendorID {
 }
 
 // RenderClaudeCodeAgentMarkdown renders the canonical (un-stamped) markdown document
-// for a Claude Code subagent definition in .claude/agents/<slug>.md.
+// for a Claude Code subagent definition in .claude/agents/<slug>.md. Pack lines are rendered
+// only for approved skills, at their conventional path; this function does not touch disk.
 func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsByID map[string]map[string]any) string {
+	return renderClaudeCodeAgentMarkdown(persona, slug, skillsByID, derivedSkillPackPaths(skillsByID))
+}
+
+func renderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsByID map[string]map[string]any, packPaths map[string]string) string {
 	exe := brand.ExecutableName()
 	id := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyID))
 	title := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyTitle))
@@ -320,7 +327,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 				default:
 					fmt.Fprintf(&sb, "- `%s`\n", skillID)
 				}
-				if packPath := resolveExportedSkillPackPath(skillObj); packPath != "" {
+				if packPath := packPaths[skillID]; packPath != "" {
 					fmt.Fprintf(&sb, "  - Pack: `%s`\n", packPath)
 				}
 				fmt.Fprintf(&sb, "  - Fetch: `%s object get %s --format yaml`\n", exe, skillID)
@@ -472,12 +479,8 @@ func resolveExportedSkillPackPath(skillObj map[string]any) string {
 	if skillObj == nil {
 		return ""
 	}
-	if fp := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyFilePath)); fp != "" {
-		clean := filepath.ToSlash(filepath.Clean(fp))
-		if strings.HasSuffix(strings.ToLower(clean), ".md") {
-			return clean
-		}
-		return filepath.ToSlash(filepath.Join(clean, skillFilename))
+	if declared := declaredSkillPackPath(skillObj); declared != "" {
+		return declared
 	}
 	if slug := DeriveSkillSlug(skillObj); slug != "" {
 		return filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug, skillFilename))

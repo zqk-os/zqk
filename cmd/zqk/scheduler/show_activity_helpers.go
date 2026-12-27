@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -672,6 +673,22 @@ func effMissedColSchedule() int {
 	return missedColSchedule
 }
 
+// activityTable lays out fixed-width columns as fmt "%-*s %-*s" verbs did:
+// every cell, including the last, is padded to its width and may overflow it.
+func activityTable(widths []int, align ...strutil.Align) strutil.Table {
+	return strutil.Table{Widths: widths, Align: align, Separator: strutil.NarrowColumnSeparator}
+}
+
+// writeActivityTable writes the header between two rules of effTableWidth, then rows.
+func writeActivityTable(buf *strings.Builder, t strutil.Table, headers []string, rows [][]string) {
+	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
+	t.Headers = headers
+	t.HeaderRule = "-"
+	t.HeaderRuleWidth = effTableWidth()
+	t.Rows = rows
+	buf.WriteString(t.String())
+}
+
 // outputBusynessToBuffer outputs the scheduler busyness summary (executing, queue, completed) to a buffer
 func outputBusynessToBuffer(buf *strings.Builder, b SchedulerBusyness) {
 	buf.WriteString("Scheduler busyness:\n")
@@ -759,7 +776,7 @@ func formatRelativeAge(t, ref time.Time) string {
 	if d < time.Second {
 		return "just now"
 	}
-	return formatDurationShort(d) + " ago"
+	return strutil.FormatDurationShort(d) + " ago"
 }
 
 // buildJobActivitySummaries aggregates latest started/completed/failed per job; keeps top maxJobs by last activity.
@@ -852,14 +869,7 @@ func outputRecentJobSummaryTableToBuffer(buf *strings.Builder, events []jobActiv
 		return
 	}
 	buf.WriteString("Recent jobs (one row per job; relative ages vs snapshot time):\n")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-	fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-		effColJobID(), "Job ID",
-		activityColHumanRel, "Started",
-		activityColHumanRel, "Completed",
-		activityColHumanRel, "Failed",
-		activityColHumanRel, "Last activity")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
+	cells := make([][]string, 0, len(rows))
 	for _, r := range rows {
 		st := r.StartedHuman
 		if st == emptyValue {
@@ -877,16 +887,14 @@ func outputRecentJobSummaryTableToBuffer(buf *strings.Builder, events []jobActiv
 		if la == emptyValue {
 			la = "—"
 		}
-		jid := clipkg.TruncateString(r.JobID, effColJobID())
-		fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-			effColJobID(), jid,
-			activityColHumanRel, st,
-			activityColHumanRel, co,
-			activityColHumanRel, fa,
-			activityColHumanRel, la)
+		cells = append(cells, []string{clipkg.TruncateString(r.JobID, effColJobID()), st, co, fa, la})
 	}
+	t := activityTable([]int{effColJobID(), activityColHumanRel, activityColHumanRel, activityColHumanRel, activityColHumanRel})
+	writeActivityTable(buf, t, recentJobSummaryHeaders, cells)
 	buf.WriteString("\n")
 }
+
+var recentJobSummaryHeaders = []string{"Job ID", "Started", "Completed", "Failed", "Last activity"}
 
 // outputMissedTriggersLegendToBuffer prints code key and one-line window rule (paired with missed-triggers table).
 func outputMissedTriggersLegendToBuffer(buf *strings.Builder) {
@@ -900,24 +908,15 @@ func outputMissedTriggersTableToBuffer(buf *strings.Builder, missedTriggers []mi
 		return
 	}
 
-	buf.WriteString("⚠️  Missed timer triggers\n")
+	buf.WriteString(strutil.GlyphWarning + "  Missed timer triggers\n")
 	outputMissedTriggersLegendToBuffer(buf)
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-	fmt.Fprintf(buf, "%-*s %*s %-*s %-*s %-*s %-*s %-*s\n",
-		effColJobID(), "Job ID",
-		missedColCount, "n",
-		missedColInterval, "~",
-		missedColFirstUTC, "1st",
-		missedColLastAge, "last",
-		missedColCode, "cd",
-		effMissedColSchedule(), "schedule")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
 	schW := effMissedColSchedule()
+	rows := make([][]string, 0, len(missedTriggers))
 	for _, mt := range missedTriggers {
 		jobID := clipkg.TruncateString(mt.JobID, effColJobID())
 		intervalStr := "—"
 		if mt.ApproxIntervalSec > 0 {
-			intervalStr = formatDurationShort(time.Duration(mt.ApproxIntervalSec) * time.Second)
+			intervalStr = strutil.FormatDurationShort(time.Duration(mt.ApproxIntervalSec) * time.Second)
 		}
 		intervalStr = clipkg.TruncateString(intervalStr, missedColInterval)
 		firstUTC := clipkg.TruncateString(formatActivityCompactUTC(mt.ExpectedAt.UTC(), refTime), missedColFirstUTC)
@@ -933,25 +932,22 @@ func outputMissedTriggersTableToBuffer(buf *strings.Builder, missedTriggers []mi
 		if mt.ScheduleExpr != emptyValue {
 			sched = clipkg.TruncateString(mt.ScheduleExpr, schW)
 		}
-		fmt.Fprintf(buf, "%-*s %*d %-*s %-*s %-*s %-*s %-*s\n",
-			effColJobID(), jobID,
-			missedColCount, mt.MissedCount,
-			missedColInterval, intervalStr,
-			missedColFirstUTC, firstUTC,
-			missedColLastAge, lastRunAge,
-			missedColCode, cd,
-			schW, sched)
+		rows = append(rows, []string{jobID, strconv.Itoa(mt.MissedCount), intervalStr, firstUTC, lastRunAge, cd, sched})
 	}
+	t := activityTable(
+		[]int{effColJobID(), missedColCount, missedColInterval, missedColFirstUTC, missedColLastAge, missedColCode, schW},
+		strutil.AlignLeft, strutil.AlignRight)
+	writeActivityTable(buf, t, missedTriggersHeaders, rows)
 	buf.WriteString("\n")
 }
 
+var missedTriggersHeaders = []string{"Job ID", "n", "~", "1st", "last", "cd", "schedule"}
+
 // outputStuckJobsLegendToBuffer explains stuck-job assessment codes (paired with stuck table).
 func outputStuckJobsLegendToBuffer(buf *strings.Builder, stuckRecent, stuckStale time.Duration) {
+	recent, stale := strutil.FormatDurationShort(stuckRecent), strutil.FormatDurationShort(stuckStale)
 	fmt.Fprintf(buf, "  REC within %s · WCH between %s and %s · INV past %s (see --stuck-* flags)\n",
-		formatDurationShort(stuckRecent),
-		formatDurationShort(stuckRecent),
-		formatDurationShort(stuckStale),
-		formatDurationShort(stuckStale))
+		recent, recent, stale, stale)
 	buf.WriteString("  run=time since start; cd=severity; full text in JSON stuck_assessment.\n")
 }
 
@@ -961,15 +957,9 @@ func outputStuckJobsTableToBuffer(buf *strings.Builder, stuckJobs []jobActivityE
 		return
 	}
 
-	buf.WriteString("⚠️  Jobs started but not completed\n")
+	buf.WriteString(strutil.GlyphWarning + "  Jobs started but not completed\n")
 	outputStuckJobsLegendToBuffer(buf, stuckRecent, stuckStale)
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-	fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s\n",
-		effColJobID(), "Job ID",
-		stuckColRun, "run",
-		stuckColCode, "cd",
-		stuckColStart, "started")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
+	rows := make([][]string, 0, len(stuckJobs))
 	for _, job := range stuckJobs {
 		jobID := clipkg.TruncateString(job.JobID, effColJobID())
 		runFor := "—"
@@ -980,17 +970,17 @@ func outputStuckJobsTableToBuffer(buf *strings.Builder, stuckJobs []jobActivityE
 		started := "—"
 		if st, ok := parseActivityEventTime(job.CreatedAt); ok {
 			d := refTime.Sub(st)
-			runFor = clipkg.TruncateString(formatDurationShort(d), stuckColRun)
+			runFor = clipkg.TruncateString(strutil.FormatDurationShort(d), stuckColRun)
 			started = clipkg.TruncateString(formatActivityCompactUTC(st.UTC(), refTime), stuckColStart)
 		}
-		fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s\n",
-			effColJobID(), jobID,
-			stuckColRun, runFor,
-			stuckColCode, cd,
-			stuckColStart, started)
+		rows = append(rows, []string{jobID, runFor, cd, started})
 	}
+	t := activityTable([]int{effColJobID(), stuckColRun, stuckColCode, stuckColStart})
+	writeActivityTable(buf, t, stuckJobsHeaders, rows)
 	buf.WriteString("\n")
 }
+
+var stuckJobsHeaders = []string{"Job ID", "run", "cd", "started"}
 
 // Stuck-job assessment codes for dense CLI (see outputStuckJobsLegendToBuffer).
 const (
@@ -1029,14 +1019,8 @@ func outputJobScheduleTableToBuffer(buf *strings.Builder, jobSchedules map[strin
 
 	outputCronLegendToBuffer(buf)
 	buf.WriteString("Scheduled Jobs (Timer-based):\n")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-	fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-		effColJobID(), "Job ID",
-		activityColSchedule, "Schedule",
-		activityColDateTime, "Last Run",
-		activityColDateTime, "Next Run",
-		activityColEnabled, "Enabled")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
+	t := activityTable([]int{effColJobID(), activityColSchedule, activityColDateTime, activityColDateTime, activityColEnabled})
+	writeActivityTable(buf, t, jobScheduleHeaders, nil)
 
 	if lastRuns == nil {
 		lastRuns = make(map[string]string)
@@ -1056,17 +1040,18 @@ func outputJobScheduleTableToBuffer(buf *strings.Builder, jobSchedules map[strin
 
 		lastRun := formatLastRunTime(jobID, job, lastRuns)
 		nextRun := formatNextRunTime(job)
-		jobIDTrunc := clipkg.TruncateString(jobID, effColJobID())
-		fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-			effColJobID(), jobIDTrunc,
-			activityColSchedule, clipkg.TruncateString(schedule, activityColSchedule),
-			activityColDateTime, lastRun,
-			activityColDateTime, nextRun,
-			activityColEnabled, enabledStr)
+		t.Rows = [][]string{{
+			clipkg.TruncateString(jobID, effColJobID()),
+			clipkg.TruncateString(schedule, activityColSchedule),
+			lastRun, nextRun, enabledStr,
+		}}
+		buf.WriteString(t.String())
 		appendCronFieldsLine(buf, schedule)
 	}
 	buf.WriteString("\n")
 }
+
+var jobScheduleHeaders = []string{"Job ID", "Schedule", "Last Run", "Next Run", "Enabled"}
 
 func outputCronLegendToBuffer(buf *strings.Builder) {
 	buf.WriteString("Cron schedule (timer jobs, robfig/cron v3):\n")
@@ -1156,15 +1141,7 @@ func outputRecentActivityTableToBuffer(buf *strings.Builder, events []jobActivit
 	}
 
 	buf.WriteString("Recent job events (flat list, newest first; time = relative to snapshot):\n")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-	fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-		effColJobID(), "Job ID",
-		activityColEventType, "Event Type",
-		activityColOutcome, "Outcome",
-		activityColDuration, "Duration",
-		activityColHumanRel, "When (relative)")
-	buf.WriteString(strings.Repeat("-", effTableWidth()) + "\n")
-
+	rows := make([][]string, 0, len(events))
 	for _, event := range events {
 		timeStr := "—"
 		if t, ok := parseActivityEventTime(event.CreatedAt); ok {
@@ -1177,24 +1154,23 @@ func outputRecentActivityTableToBuffer(buf *strings.Builder, events []jobActivit
 		}
 		jobID := clipkg.TruncateString(event.JobID, effColJobID())
 		eventType := clipkg.TruncateString(event.EventType, activityColEventType)
-		fmt.Fprintf(buf, "%-*s %-*s %-*s %-*s %-*s\n",
-			effColJobID(), jobID,
-			activityColEventType, eventType,
-			activityColOutcome, outcome,
-			activityColDuration, duration,
-			activityColHumanRel, timeStr)
+		rows = append(rows, []string{jobID, eventType, outcome, duration, timeStr})
 	}
+	t := activityTable([]int{effColJobID(), activityColEventType, activityColOutcome, activityColDuration, activityColHumanRel})
+	writeActivityTable(buf, t, recentActivityHeaders, rows)
 	buf.WriteString("\n")
 	fmt.Fprintf(buf, "Total: %d recent event(s)\n", len(events))
 }
 
+var recentActivityHeaders = []string{"Job ID", "Event Type", "Outcome", "Duration", "When (relative)"}
+
 // formatOutcomeWithEmoji formats outcome with emoji based on event type
 func formatOutcomeWithEmoji(eventType, outcome string) string {
 	if isSchedulerJobCompletedEventType(eventType) {
-		return "✅ Success"
+		return strutil.GlyphSuccessEmoji + " Success"
 	}
 	if isSchedulerJobFailedEventType(eventType) {
-		return "❌ Failed"
+		return strutil.GlyphFailureEmoji + " Failed"
 	}
 	if isSchedulerJobStartedEventType(eventType) {
 		return "▶️  Started"

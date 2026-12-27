@@ -14,7 +14,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+var schedulerListHeaders = []string{"ID", "Job Type", "Trigger", "Status", "Enabled", "Schedule"}
 
 // listJobs lists all scheduler jobs
 func listJobs(ctx *cli.Context, cmd *cobra.Command) error {
@@ -90,17 +93,7 @@ func outputTable(result *storagepkg.QueryResult, spec *objects.Spec, cmd *cobra.
 
 	totalWidth := colID + colJobType + colTrigger + colStatus + colEnabled + colSchedule + 10 // +10 for spacing
 
-	// Write header
-	fmt.Fprintf(&buf, "%-*s %-*s %-*s %-*s %-*s %-*s\n",
-		colID, "ID",
-		colJobType, "Job Type",
-		colTrigger, "Trigger",
-		colStatus, "Status",
-		colEnabled, "Enabled",
-		colSchedule, "Schedule")
-	buf.WriteString(strings.Repeat("-", totalWidth) + "\n")
-
-	// Write each job
+	rows := make([][]string, 0, len(result.Objects))
 	for _, obj := range result.Objects {
 		id := getString(obj, "id")
 		jobType := clipkg.TruncateString(getString(obj, "job_type"), colJobType)
@@ -114,15 +107,17 @@ func outputTable(result *storagepkg.QueryResult, spec *objects.Spec, cmd *cobra.
 			enabledStr = "Yes"
 		}
 
-		fmt.Fprintf(&buf, "%-*s %-*s %-*s %-*s %-*s %-*s\n",
-			colID, id,
-			colJobType, jobType,
-			colTrigger, triggerType,
-			colStatus, status,
-			colEnabled, enabledStr,
-			colSchedule, schedule)
+		rows = append(rows, []string{id, jobType, triggerType, status, enabledStr, schedule})
 	}
 
+	buf.WriteString(strutil.Table{
+		Headers:         schedulerListHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: totalWidth,
+		Rows:            rows,
+		Widths:          []int{colID, colJobType, colTrigger, colStatus, colEnabled, colSchedule},
+		Separator:       strutil.NarrowColumnSeparator,
+	}.String())
 	fmt.Fprintf(&buf, "\nTotal: %d scheduler job(s)\n", len(result.Objects))
 	return cli.WriteOutput(cmd, []byte(buf.String()))
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -138,11 +139,11 @@ func writeLayeredSummaryWithUnfiltered(buf *strings.Builder, results, unfiltered
 	fmt.Fprintf(buf, "\n%s\n\n",
 		colors.Bold(colors.Cyan("=== System Check: High-Level Layered Summary ===")))
 
-	layer1EmptyMsg := "✓ No CAS object issues found."
+	layer1EmptyMsg := strutil.GlyphSuccess + " No CAS object issues found."
 	if tierFilter > 0 {
-		layer1EmptyMsg = fmt.Sprintf("✓ No Tier %d CAS object issues found.", tierFilter)
+		layer1EmptyMsg = fmt.Sprintf(strutil.GlyphSuccess+" No Tier %d CAS object issues found.", tierFilter)
 	}
-	wave5RenderIssueLayerTable(buf, "Layer 0: CAS & Integrity Blockers", "✓ No CAS or integrity blockers found.",
+	wave5RenderIssueLayerTable(buf, "Layer 0: CAS & Integrity Blockers", strutil.GlyphSuccess+" No CAS or integrity blockers found.",
 		layers.layer0Issues, getGroupedLayer0Rows, details, colors.Green)
 	wave5RenderIssueLayerTable(buf, "Layer 1: Objects Needing Fixes (Inside CAS Membrane)", layer1EmptyMsg,
 		layers.activeIssues, getGroupedIssueRows, details, colors.Green)
@@ -377,7 +378,7 @@ func wave5RenderGitHooksAttention(buf *strings.Builder, yellow func(...any) stri
 		return
 	}
 	fmt.Fprintf(buf, "%s %s\n",
-		yellow("⚠️  [Git Hooks Attention]"),
+		yellow(strutil.GlyphWarning+"  [Git Hooks Attention]"),
 		"Repository git hooks are not configured or executable in .git/hooks/:")
 	if !hasCommit {
 		fmt.Fprintf(buf, "   • %s missing or not executable\n", filepath.Join(".git", "hooks", "pre-commit"))
@@ -449,7 +450,7 @@ func groupAndFormatIssueRows(results []CheckResult, details bool, filter func(is
 		severitySymbol := "🟡"
 		switch info.Tier {
 		case 1:
-			severitySymbol = "❌"
+			severitySymbol = strutil.GlyphFailureEmoji
 		case 3:
 			severitySymbol = "🔹"
 		case 4:

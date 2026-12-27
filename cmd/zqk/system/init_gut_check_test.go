@@ -27,7 +27,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"ops", []string{"level-up"}},
 		{"observer", []string{"populate"}},
 		{"eval", []string{"llm-scrutiny"}},
-		{"system", []string{"check", "align", "doctor", "resource-hygiene", "generate-agent-configs", "retention-tolerance", "compact-wal", "auto-fix-process-pending", "auto-fix-batch", "object-count-report", "state-restore", "spec-origination"}},
+		{"system", []string{"check", "align", "doctor", "resource-hygiene", "disk-maintenance", "generate-agent-configs", "retention-tolerance", "compact-wal", "auto-fix-process-pending", "auto-fix-batch", "object-count-report", "state-restore", "spec-origination"}},
 		{"ci", []string{"release-preflight"}},
 		{"test", []string{"run", "discover", "dashboard"}},
 		{"mcp", []string{"doctor"}},

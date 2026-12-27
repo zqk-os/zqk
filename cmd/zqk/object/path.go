@@ -2,13 +2,14 @@ package object
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewPathCmd creates a new path command
@@ -86,23 +87,27 @@ func outputPathTable(cmd *cobra.Command, path []map[string]any) error {
 	}
 
 	fmt.Fprintf(&buf, "Path (length: %d):\n\n", len(path))
-	fmt.Fprintf(&buf, "%-5s %-15s %-20s %-60s\n", "Step", "ID", "Kind", "Title")
-	buf.WriteString(strings.Repeat("-", 100) + "\n")
-
+	rows := make([][]string, len(path))
 	for i, obj := range path {
-		id, _ := obj[objects.FieldKeyID].(string)
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		title, _ := obj[objects.FieldKeyTitle].(string)
-
-		// Truncate long titles safely on UTF-8 rune boundaries
-		if runes := []rune(title); len(runes) > 57 {
-			title = string(runes[:54]) + "..."
-		}
-
-		fmt.Fprintf(&buf, "%-5d %-15s %-20s %-60s\n", i+1, id, kind, title)
+		rows[i] = append([]string{strconv.Itoa(i + 1)}, objectTableCells(obj)...)
 	}
+	buf.WriteString(strutil.Table{
+		Headers:         pathTableHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: pathTableRuleWidth,
+		Rows:            rows,
+		Widths:          pathTableWidths,
+		Separator:       strutil.NarrowColumnSeparator,
+	}.String())
 
 	return cli.WriteOutput(cmd, []byte(buf.String()))
 }
+
+const pathTableRuleWidth = 100
+
+var (
+	pathTableHeaders = []string{"Step", "ID", "Kind", "Title"}
+	pathTableWidths  = []int{5, 15, 20, 60}
+)
 
 // outputJSONArray and outputYAMLArray are no longer needed - FormatOutput handles these

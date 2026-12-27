@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -179,6 +180,11 @@ func TestProvisionPlanBranch_WorktreeCreateAndExisting(t *testing.T) {
 	assert.Equal(t, "integration/PRI-WT-001", wtCur)
 	wtSHA := strings.TrimSpace(mustGit(t, wtPath, "rev-parse", "HEAD"))
 	assert.Equal(t, originMainSHA, wtSHA)
+	link, linked, linkErr := diskmaint.ReadWorktreeTaskLink(context.Background(), wtPath)
+	require.NoError(t, linkErr)
+	assert.True(t, linked, "plan worktree must be linked to its plan for disk maintenance")
+	assert.Equal(t, "PRI-WT-001", link.TaskID)
+	assert.Equal(t, "integration/PRI-WT-001", link.Branch)
 
 	// Existing branch ref -> --worktree adds a worktree without -b.
 	_, err = ProvisionPlanBranch(context.Background(), PlanBranchOptions{

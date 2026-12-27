@@ -55,6 +55,7 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "agent cap start", args: []string{"agent", "cap", "start", "--allowed-tools", "Read,Edit"}},
 		{name: "docman register", args: []string{"docman", "register", "--dry-run", "--subtrees", "docs"}},
 		{name: "system clean-branches", args: []string{"system", "clean-branches", "--dry-run"}},
+		{name: "system disk-maintenance only", args: []string{"system", "disk-maintenance", "--dry-run", "--only", "worktrees"}},
 		{name: "system reports roi", args: []string{"system", "reports", "roi", "--benchmark"}},
 		{name: "system snapshot-scenario", args: []string{"system", "snapshot-scenario", "--kinds", "backlog_item"}},
 		{name: "system snapshot-verify", args: []string{"system", "snapshot-verify", "--fields", "id"}},

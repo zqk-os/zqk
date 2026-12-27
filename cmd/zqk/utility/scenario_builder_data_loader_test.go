@@ -1,30 +1,47 @@
 package utility
 
 import (
-	"github.com/zqk-os/zqk/pkg/datacell"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/paths"
-
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// buildWithAccountDataFileObjects seeds the builder with a single account data-file object,
+// captures coordinator events and runs Build.
+func buildWithAccountDataFileObjects(h scenarioHarness) (*testEventLogger, error) {
+	h.builder.dataFileObjects = []map[string]any{
+		{
+			objects.FieldKeyKind:     "account",
+			objects.FieldKeyTitle:    "Test Account",
+			objects.FieldKeyID:       "ACC-TEST",
+			objects.FieldKeyUsername: "test",
+			objects.FieldKeyStatus:   scenarioBuilderStatusActive,
+		},
+	}
+	testLogger := subscribeTestEventLogger(h.coordinator)
+	return testLogger, h.builder.Build(pkgctx.NewSystemContext())
+}
+
+func hasInfoLogMessage(logs []testLogEntry, message string) bool {
+	for _, log := range logs {
+		if log.message == message {
+			return true
+		}
+	}
+	return false
+}
 
 // TestHandleLoadDataFile_ParsesYAMLArray tests that handleLoadDataFile correctly parses YAML array format
 func TestHandleLoadDataFile_ParsesYAMLArray(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-	dataFile := filepath.Join(tmpDir, "test-data.yaml")
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true})
 
 	// Create test YAML file with array format (starting with -)
-	yamlContent := `- kind: account
+	dataFile := writeScenarioDataFile(t, h.root, `- kind: account
   title: System Account
   username: system
   status: active
@@ -36,76 +53,31 @@ func TestHandleLoadDataFile_ParsesYAMLArray(t *testing.T) {
   id: GOAL-001
   title: Test Goal
   status: active
-`
-
-	if err := fileutil.WriteFile(dataFile, []byte(yamlContent), paths.FilePerm644); err != nil {
-		t.Fatalf("Failed to write test data file: %v", err)
-	}
-
-	// Create required directory structure for storage factory
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	// Create coordinator and scenario builder
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	// Create isolated storage provider for testing (ensures storage shutdown before tmp dir cleanup).
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	flags := &ScenarioBuilderFlags{
-		DataFile: dataFile,
-		Force:    false,
-	}
-
-	// Load data file
-	if err := handleLoadDataFile(nil, builder, flags); err != nil {
-		t.Fatalf("handleLoadDataFile failed: %v", err)
-	}
+`)
+	loadScenarioDataFile(t, h.builder, dataFile)
 
 	// Verify objects were loaded
-	if len(builder.dataFileObjects) != 3 {
-		t.Errorf("Expected 3 objects, got %d", len(builder.dataFileObjects))
+	if len(h.builder.dataFileObjects) != 3 {
+		t.Errorf("Expected 3 objects, got %d", len(h.builder.dataFileObjects))
 	}
 
 	// Verify all objects are present (order may vary due to dependency sorting)
-	foundAccount := false
-	foundWorkstream := false
-	foundGoal := false
-	for _, obj := range builder.dataFileObjects {
-		if kind, ok := obj[objects.FieldKeyKind].(string); ok {
-			switch kind {
-			case "account":
-				if username, ok := obj[objects.FieldKeyUsername].(string); ok && username == "system" {
-					foundAccount = true
-				}
-			case "workstream":
-				if id, ok := obj[objects.FieldKeyID].(string); ok && id == "WS-001" {
-					foundWorkstream = true
-				}
-			case "goal":
-				if id, ok := obj[objects.FieldKeyID].(string); ok && id == "GOAL-001" {
-					foundGoal = true
-				}
-			}
+	want := map[string]struct{ field, value string }{
+		"account":    {objects.FieldKeyUsername, "system"},
+		"workstream": {objects.FieldKeyID, "WS-001"},
+		"goal":       {objects.FieldKeyID, "GOAL-001"},
+	}
+	found := make(map[string]bool, len(want))
+	for _, obj := range h.builder.dataFileObjects {
+		kind := objects.GetString(obj, objects.FieldKeyKind)
+		if w, known := want[kind]; known && objects.GetString(obj, w.field) == w.value {
+			found[kind] = true
 		}
 	}
-
-	if !foundAccount {
-		t.Error("Expected to find account object with username 'system'")
-	}
-	if !foundWorkstream {
-		t.Error("Expected to find workstream object with id 'WS-001'")
-	}
-	if !foundGoal {
-		t.Error("Expected to find goal object with id 'GOAL-001'")
+	for kind, w := range want {
+		if !found[kind] {
+			t.Errorf("Expected to find %s object with %s %q", kind, w.field, w.value)
+		}
 	}
 }
 
@@ -113,12 +85,10 @@ func TestHandleLoadDataFile_ParsesYAMLArray(t *testing.T) {
 // This matches the actual scenario-data.yaml format
 func TestHandleLoadDataFile_YAMLListFormat(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-	dataFile := filepath.Join(tmpDir, "test-data.yaml")
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true})
 
 	// Create YAML file in list format (starting with -) like scenario-data.yaml
-	yamlContent := `- kind: account
+	dataFile := writeScenarioDataFile(t, h.root, `- kind: account
   title: System Account
   username: system
   status: active
@@ -130,44 +100,16 @@ func TestHandleLoadDataFile_YAMLListFormat(t *testing.T) {
   id: WS-001
   title: Main Development Stream
   status: active
-`
-
-	if err := fileutil.WriteFile(dataFile, []byte(yamlContent), paths.FilePerm644); err != nil {
-		t.Fatalf("Failed to write test data file: %v", err)
-	}
-
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	flags := &ScenarioBuilderFlags{
-		DataFile: dataFile,
-		Force:    false,
-	}
-
-	// Load data file
-	if err := handleLoadDataFile(nil, builder, flags); err != nil {
-		t.Fatalf("handleLoadDataFile failed: %v", err)
-	}
+`)
+	loadScenarioDataFile(t, h.builder, dataFile)
 
 	// Verify objects were loaded
-	if len(builder.dataFileObjects) != 3 {
-		t.Errorf("Expected 3 objects from YAML list format, got %d", len(builder.dataFileObjects))
+	if len(h.builder.dataFileObjects) != 3 {
+		t.Errorf("Expected 3 objects from YAML list format, got %d", len(h.builder.dataFileObjects))
 	}
 
 	// Verify all objects have correct structure
-	for i, obj := range builder.dataFileObjects {
+	for i, obj := range h.builder.dataFileObjects {
 		if obj[objects.FieldKeyKind] == nil {
 			t.Errorf("Object %d missing 'kind' field", i)
 		}
@@ -180,62 +122,14 @@ func TestHandleLoadDataFile_YAMLListFormat(t *testing.T) {
 // TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet tests that BuildFromDataFile is called when dataFileObjects is set
 func TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true, configTargetDir: true})
 
-	// Create required directory structure for storage factory
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	// Create coordinator and scenario builder
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config.TargetDir = tmpDir
-
-	// Set dataFileObjects to simulate loaded data
-	builder.dataFileObjects = []map[string]any{
-		{
-			objects.FieldKeyKind:     "account",
-			objects.FieldKeyTitle:    "Test Account",
-			objects.FieldKeyID:       "ACC-TEST",
-			objects.FieldKeyUsername: "test",
-			objects.FieldKeyStatus:   scenarioBuilderStatusActive,
-		},
-	}
-
-	// Create test logger to capture events
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
-
-	// Call Build - should call BuildFromDataFile
-	ctx := pkgctx.NewSystemContext()
-	buildErr := builder.Build(ctx)
+	// Call Build with dataFileObjects set - should call BuildFromDataFile
+	testLogger, buildErr := buildWithAccountDataFileObjects(h)
 
 	// Check if BuildFromDataFile was called (should emit "Building scenario from data file")
 	infoLogs := testLogger.getInfoLogs()
-	found := false
-	for _, log := range infoLogs {
-		if log.message == "Building scenario from data file" {
-			found = true
-			break
-		}
-	}
-
-	if !found {
+	if !hasInfoLogMessage(infoLogs, "Building scenario from data file") {
 		t.Error("BuildFromDataFile was not called - 'Building scenario from data file' event not found")
 		t.Logf("Info logs received: %v", infoLogs)
 	}
@@ -250,29 +144,10 @@ func TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet(t *testing.T) {
 // TestBuildFromDataFile_EmptyDataFileObjects tests that BuildFromDataFile returns error when no objects
 func TestBuildFromDataFile_EmptyDataFileObjects(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-
-	// Create required directory structure for storage factory
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config.TargetDir = tmpDir
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true, configTargetDir: true})
 
 	// Don't set dataFileObjects (should be empty)
-
-	ctx := pkgctx.NewSystemContext()
-	buildErr := builder.BuildFromDataFile(ctx)
+	buildErr := h.builder.BuildFromDataFile(pkgctx.NewSystemContext())
 
 	if buildErr == nil {
 		t.Error("Expected error when dataFileObjects is empty, but got nil")
@@ -284,68 +159,21 @@ func TestBuildFromDataFile_EmptyDataFileObjects(t *testing.T) {
 // TestBuild_DataFileObjectsTakesPrecedence tests that dataFileObjects takes precedence over config.Kinds
 func TestBuild_DataFileObjectsTakesPrecedence(t *testing.T) {
 	skipSlowUnderShort(t)
-	t.Parallel()
-	tmpDir := t.TempDir()
-
-	// Create required directory structure for storage factory
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config.TargetDir = tmpDir
-	builder.config.Kinds = []string{scenarioBuilderKindBacklogItem} // Set kinds (should be ignored if dataFileObjects is set)
+	h := newScenarioHarness(t, scenarioHarnessOpts{parallel: true, processDir: true, logger: true, configTargetDir: true})
+	h.builder.config.Kinds = []string{scenarioBuilderKindBacklogItem} // Set kinds (should be ignored if dataFileObjects is set)
 
 	// Set dataFileObjects - should take precedence
-	builder.dataFileObjects = []map[string]any{
-		{
-			objects.FieldKeyKind:     "account",
-			objects.FieldKeyTitle:    "Test Account",
-			objects.FieldKeyID:       "ACC-TEST",
-			objects.FieldKeyUsername: "test",
-			objects.FieldKeyStatus:   scenarioBuilderStatusActive,
-		},
-	}
-
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
-
-	ctx := pkgctx.NewSystemContext()
-	if err := builder.Build(ctx); err != nil {
+	testLogger, err := buildWithAccountDataFileObjects(h)
+	if err != nil {
 		t.Errorf("Build: %v", err)
 	}
 
 	// Verify BuildFromDataFile was called (not the regular Build path)
 	infoLogs := testLogger.getInfoLogs()
-	foundDataFile := false
-	foundRegular := false
-	for _, log := range infoLogs {
-		if log.message == "Building scenario from data file" {
-			foundDataFile = true
-		}
-		if log.message == "Building test scenario" {
-			foundRegular = true
-		}
-	}
-
-	if !foundDataFile {
+	if !hasInfoLogMessage(infoLogs, "Building scenario from data file") {
 		t.Error("Expected 'Building scenario from data file' event (BuildFromDataFile path)")
 	}
-	if foundRegular {
+	if hasInfoLogMessage(infoLogs, "Building test scenario") {
 		t.Error("Did not expect 'Building test scenario' event (regular Build path) when dataFileObjects is set")
 	}
 }
@@ -355,11 +183,10 @@ func TestBuild_DataFileObjectsTakesPrecedence(t *testing.T) {
 // be draining (saveBatchTimeout 100ms); a short wait allows it to finish before RemoveAll.
 func TestFullCommandFlow_DataFileLoadAndBuild(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	dataFile := filepath.Join(tmpDir, "test-data.yaml")
+	h := newScenarioHarness(t, scenarioHarnessOpts{processDir: true, logger: true, configTargetDir: true})
 
 	// Create test YAML file
-	yamlContent := `- kind: account
+	dataFile := writeScenarioDataFile(t, h.root, `- kind: account
   title: System Account
   username: system
   status: active
@@ -367,49 +194,16 @@ func TestFullCommandFlow_DataFileLoadAndBuild(t *testing.T) {
   id: WS-001
   title: Test Workstream
   status: active
-`
-
-	if err := fileutil.WriteFile(dataFile, []byte(yamlContent), paths.FilePerm644); err != nil {
-		t.Fatalf("Failed to write test data file: %v", err)
-	}
-
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config.TargetDir = tmpDir
+`)
 
 	// Capture events - subscribe BEFORE loading data file
-	testLogger := &testEventLogger{}
-	subscriber := &ScenarioBuilderEventSubscriber{
-		id:      "test-subscriber",
-		logger:  testLogger,
-		profile: ScenarioBuilderProfileName,
-	}
-	subscriber.active.Store(true)
-	coordinator.Subscribe(subscriber)
+	testLogger := subscribeTestEventLogger(h.coordinator)
 
 	// Step 1: Load data file (simulating handleLoadDataFile)
-	flags := &ScenarioBuilderFlags{
-		DataFile: dataFile,
-		Force:    false,
-	}
-	if err := handleLoadDataFile(nil, builder, flags); err != nil {
-		t.Fatalf("handleLoadDataFile failed: %v", err)
-	}
+	loadScenarioDataFile(t, h.builder, dataFile)
 
 	// Verify data was loaded
-	if len(builder.dataFileObjects) == 0 {
+	if len(h.builder.dataFileObjects) == 0 {
 		t.Fatal("Expected dataFileObjects to be populated after handleLoadDataFile")
 	}
 
@@ -422,8 +216,7 @@ func TestFullCommandFlow_DataFileLoadAndBuild(t *testing.T) {
 	}
 
 	// Step 2: Call Build (simulating runScenarioBuilder -> builder.Build())
-	ctx := pkgctx.NewSystemContext()
-	buildErr := builder.Build(ctx)
+	buildErr := h.builder.Build(pkgctx.NewSystemContext())
 
 	// Wait for "Building scenario from data file" event using callback
 	if !testLogger.waitForInfoLog(func(entry testLogEntry) bool {
@@ -466,43 +259,20 @@ func TestHandleLoadDataFile_ActualYAMLFile(t *testing.T) {
 		t.Skip("scenario-data.yaml not found in any expected location, skipping test")
 	}
 
-	tmpDir := t.TempDir()
-	processDir := datacell.ProcessPrimaryDir(tmpDir)
-	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {
-		t.Fatalf("Failed to create process directory: %v", err)
-	}
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	flags := &ScenarioBuilderFlags{
-		DataFile: dataFile,
-		Force:    false,
-	}
-
-	// Load data file
-	if err := handleLoadDataFile(nil, builder, flags); err != nil {
-		t.Fatalf("handleLoadDataFile failed: %v", err)
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{processDir: true, logger: true})
+	loadScenarioDataFile(t, h.builder, dataFile)
 
 	// Verify objects were loaded
-	if len(builder.dataFileObjects) == 0 {
+	if len(h.builder.dataFileObjects) == 0 {
 		t.Error("Expected objects to be loaded from scenario-data.yaml, but got 0")
 	} else {
-		t.Logf("Successfully loaded %d objects from scenario-data.yaml", len(builder.dataFileObjects))
+		t.Logf("Successfully loaded %d objects from scenario-data.yaml", len(h.builder.dataFileObjects))
 	}
 
 	// Verify we have expected kinds
 	kinds := make(map[string]int)
-	for _, obj := range builder.dataFileObjects {
-		if kind, ok := obj[objects.FieldKeyKind].(string); ok {
+	for _, obj := range h.builder.dataFileObjects {
+		if kind := objects.GetString(obj, objects.FieldKeyKind); kind != "" {
 			kinds[kind]++
 		}
 	}

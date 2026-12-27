@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -279,8 +280,8 @@ func renderIncrementalClean(cmd *cobra.Command, format string, stagedOnly bool, 
 
 	cmd.Printf("%s %s (0 %s objects under %s/)\n",
 		cyan("System check:"), "Incremental mode", stagedMsg, paths.ProcessDir)
-	cmd.Printf("  %s Knowledge Kernel CAS membrane integrity verified\n", green("✓"))
-	cmd.Printf("  %s Fast relational invariants satisfied\n", green("✓"))
+	cmd.Printf("  %s Knowledge Kernel CAS membrane integrity verified\n", green(strutil.GlyphSuccess))
+	cmd.Printf("  %s Fast relational invariants satisfied\n", green(strutil.GlyphSuccess))
 	cmd.Printf("  %s Sub-second scan completed in %s\n", dim("•"), duration.Round(time.Millisecond))
 	cmd.Println("System check complete.")
 	return nil
@@ -334,8 +335,8 @@ func renderIncrementalResults(
 	cmd.Printf("Validated %d dirty/staged file(s) in %s\n\n", len(dirtyFiles)+len(deletedPaths), duration.Round(time.Millisecond))
 
 	if len(results) == 0 || totalIssues == 0 {
-		cmd.Printf("%s All dirty objects passed validation.\n", green("✓"))
-		cmd.Printf("%s Knowledge Kernel CAS membrane integrity verified.\n\n", green("✓"))
+		cmd.Printf("%s All dirty objects passed validation.\n", green(strutil.GlyphSuccess))
+		cmd.Printf("%s Knowledge Kernel CAS membrane integrity verified.\n\n", green(strutil.GlyphSuccess))
 		cmd.Println("System check complete.")
 		return nil
 	}
@@ -343,7 +344,7 @@ func renderIncrementalResults(
 	for _, r := range results {
 		if len(r.Issues) == 0 {
 			if showDetails {
-				cmd.Printf("  %s %s (%s) - clean\n", green("✓"), r.ObjectID, r.ObjectKind)
+				cmd.Printf("  %s %s (%s) - clean\n", green(strutil.GlyphSuccess), r.ObjectID, r.ObjectKind)
 			}
 			continue
 		}
@@ -361,7 +362,7 @@ func renderIncrementalResults(
 
 	if blockingIssues > 0 {
 		cmd.Printf("%s %d blocking violation(s) found in dirty objects or membrane invariants.\n",
-			red("❌"), blockingIssues)
+			red(strutil.GlyphFailureEmoji), blockingIssues)
 		cmd.Printf("%s\n", dim(fmt.Sprintf("Run '%s' or inspect dirty objects above to resolve.", paths.CLIUsage("system", "check", "--details"))))
 	}
 

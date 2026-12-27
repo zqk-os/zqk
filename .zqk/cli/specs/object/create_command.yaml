@@ -28,7 +28,7 @@ flags:
   - name: "promote"
     type: "bool"
     default: false
-    description: "Promote object immediately to first shovel-ready lifecycle status (bypasses draft plane)"
+    description: "Advance one lifecycle hop past the draft-plane origin on create and write CAS directly (e.g. conceptual -> originated); it does not approve the object, so run 'object promote <id> --to approved' for later statuses"
   - name: "override"
     type: "bool"
     default: false

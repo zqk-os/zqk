@@ -504,7 +504,12 @@ func loadKernelAgentSkills(
 	if err != nil {
 		return nil, err
 	}
+	return selectMaterializableSkills(skillsByID), nil
+}
 
+// selectMaterializableSkills supplements skillsByID (in place) with the embedded default
+// skills and returns the active exportable skills, one per slug (lowest ID wins), sorted by slug.
+func selectMaterializableSkills(skillsByID map[string]map[string]any) []namedKernelSkill {
 	// Supplement with embedded default skills from the bootstrap archive so all default
 	// kernel skills are materialized even before CAS seeding or when SkipSeat is set.
 	if embeddedFiles, err := bootstrap.ReadEmbeddedDir(defaultEmbeddedSkillsDir); err == nil {
@@ -563,7 +568,7 @@ func loadKernelAgentSkills(
 	for _, slug := range slugs {
 		out = append(out, namedKernelSkill{slug: slug, obj: bySlug[slug]})
 	}
-	return out, nil
+	return out
 }
 
 // DefaultSkillDestinations returns the relative workspace destination paths for skill projection.
