@@ -358,7 +358,7 @@ func TestPlan326_SkillsFormattingAndTruncate(t *testing.T) {
 	assert.Contains(t, resolveSkillPackDisplayPath(map[string]any{objects.FieldKeyTitle: "Title Derived"}), "title-derived/SKILL.md")
 
 	// Multi-byte UTF-8: byte length > 4, rune length == 3 <= 4.
-	assert.Equal(t, "日本語", truncateRunes("日本語", 4))
+	assert.Equal(t, "日本語", promptBudgetTruncation.Apply("日本語", 4))
 }
 
 func TestPlan326_BuilderObserverAndHostBoundaries(t *testing.T) {

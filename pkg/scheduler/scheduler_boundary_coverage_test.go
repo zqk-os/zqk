@@ -349,10 +349,10 @@ func TestBoundary_EnvelopeTickAndCVSMeasurementEvents(t *testing.T) {
 	// AppendCVSMeasurementEvent + helpers.
 	AppendCVSMeasurementEvent("", map[string]any{"a": 1})
 	AppendCVSMeasurementEvent(root, nil)
-	AppendCVSMeasurementEvent(root, map[string]any{"session_id": "CVS-BND-1", "note": truncateCVSHint("hello world", 5)})
+	AppendCVSMeasurementEvent(root, map[string]any{"session_id": "CVS-BND-1", "note": cvsHintTruncation.Apply("hello world", 5)})
 	assert.True(t, fileutil.Exists(CVSMeasurementEventsFilePath(root)))
-	assert.Equal(t, "hello…", truncateCVSHint("hello world", 5))
-	assert.Equal(t, "hi", truncateCVSHint("hi", 10))
+	assert.Equal(t, "hello…", cvsHintTruncation.Apply("hello world", 5))
+	assert.Equal(t, "hi", cvsHintTruncation.Apply("hi", 10))
 	assert.True(t, cvsMeasurementEventsEnabled(nil))
 	assert.False(t, cvsMeasurementEventsEnabled(&ScheduledJob{EnvironmentVariables: map[string]string{EnvKeyCVSMeasurementEvents: "false"}}))
 	assert.True(t, cvsMeasurementEventsEnabled(&ScheduledJob{EnvironmentVariables: map[string]string{EnvKeyCVSMeasurementEvents: "true"}}))

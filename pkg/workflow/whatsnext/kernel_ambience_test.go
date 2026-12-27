@@ -115,7 +115,7 @@ func TestProjectStewardFocus_employedWorkflows(t *testing.T) {
 }
 
 func TestTruncateAndFixtureHelpers(t *testing.T) {
-	if truncateRunes("abcd", 3) != "ab…" {
+	if workflowSummaryTruncation.Apply("abcd", 3) != "ab…" {
 		t.Fatalf("truncate")
 	}
 	if !isFixtureWorkflow(map[string]any{objects.FieldKeyTitle: "Fixture: workflow #1"}, "WFL-001") {

@@ -14,7 +14,7 @@ func TestTruncateFeedback_UTF8Safe(t *testing.T) {
 	t.Parallel()
 
 	multiByte := strings.Repeat("🚀", gateFeedbackLimit+50)
-	got := truncateFeedback(multiByte)
+	got := gateFeedbackTruncation.Apply(multiByte, gateFeedbackLimit)
 	if !utf8.ValidString(got) {
 		t.Fatal("truncated feedback must remain valid UTF-8")
 	}

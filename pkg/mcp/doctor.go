@@ -865,7 +865,7 @@ func formatDoctorProbeError(ctx, probeCtx context.Context, timeout time.Duration
 	}
 	errMsg := probeErr.Error()
 	if se := strings.TrimSpace(stderrBuf.String()); se != "" {
-		errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
+		errMsg += " (stderr: " + doctorLineTruncation.Apply(se, 200) + ")"
 	}
 	return errMsg
 }
@@ -991,14 +991,12 @@ func classifyMalformedStdioLine(line []byte) error {
 	if dec.Decode(&first) == nil && dec.Decode(&second) == nil &&
 		bytes.HasPrefix(bytes.TrimSpace(first), []byte("{")) &&
 		bytes.HasPrefix(bytes.TrimSpace(second), []byte("{")) {
-		return fmt.Errorf("interleaved JSON-RPC frames on single stdout line: %s", truncateDoctorLine(string(line), 160))
+		return fmt.Errorf("interleaved JSON-RPC frames on single stdout line: %s", doctorLineTruncation.Apply(string(line), 160))
 	}
-	return fmt.Errorf("non-JSON stdout pollution: %s", truncateDoctorLine(string(line), 160))
+	return fmt.Errorf("non-JSON stdout pollution: %s", doctorLineTruncation.Apply(string(line), 160))
 }
 
-func truncateDoctorLine(s string, maxLen int) string {
-	return strutil.TruncateRunesWithSuffix(strings.ReplaceAll(s, "\n", " "), maxLen)
-}
+var doctorLineTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, SingleLine: true}
 
 func runDoctorCrossRootAudit(projectRoot, homeDir string) DoctorCrossRootAudit {
 	var audit DoctorCrossRootAudit

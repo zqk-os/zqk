@@ -68,10 +68,10 @@ func TestWakeAndProofOfLife_EdgeCases(t *testing.T) {
 	assert.Contains(t, string(raw), "ZQK mesh: check agent feed")
 
 	// Truncation edge cases: max <= 0 returns unchanged; >max multibyte runes truncated cleanly.
-	assert.Equal(t, "abc", truncateRunes("abc", 0))
-	assert.Equal(t, "abc", truncateRunes("abc", -5))
+	assert.Equal(t, "abc", wakeAttnTruncation.Apply("abc", 0))
+	assert.Equal(t, "abc", wakeAttnTruncation.Apply("abc", -5))
 	longMsg := strings.Repeat("α", maxWakeAttnRunes+20)
-	got := truncateRunes(longMsg, maxWakeAttnRunes)
+	got := wakeAttnTruncation.Apply(longMsg, maxWakeAttnRunes)
 	assert.True(t, strings.HasSuffix(got, "…"))
 
 	// Proof-of-life formatting edge cases.

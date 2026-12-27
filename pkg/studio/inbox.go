@@ -363,7 +363,7 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 		if personaRef == "" {
 			personaRef = defaultOperatorPersona
 		}
-		if _, ackErr := agentfeed.AppendPeerAck(s.projectRoot, agentID, personaRef, inReplyTo, studioReplyPrefix+truncateText(msg, 60)); ackErr != nil && s.logger != nil {
+		if _, ackErr := agentfeed.AppendPeerAck(s.projectRoot, agentID, personaRef, inReplyTo, studioReplyPrefix+replyAckTruncation.Apply(msg, 60)); ackErr != nil && s.logger != nil {
 			logging.Fluent(s.logger).Warn(warnPeerAckAppend).WithError(ackErr).Log()
 		}
 		if _, compErr := agentfeed.CompletePeerAckAwaits(s.projectRoot, inReplyTo, agentID); compErr != nil && s.logger != nil {
@@ -375,6 +375,4 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, out)
 }
 
-func truncateText(s string, max int) string {
-	return strutil.TruncateRunesWithSuffix(strings.TrimSpace(s), max)
-}
+var replyAckTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, TrimSpace: true}

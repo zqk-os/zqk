@@ -16,9 +16,9 @@ func FormatProofOfLifeMessage(detail string) string {
 	}
 	upper := strings.ToUpper(detail)
 	if strings.HasPrefix(upper, ProofOfLifePrefix) {
-		return truncateRunes(detail, maxWakeAttnRunes)
+		return wakeAttnTruncation.Apply(detail, maxWakeAttnRunes)
 	}
-	return truncateRunes(ProofOfLifePrefix+": "+detail, maxWakeAttnRunes)
+	return wakeAttnTruncation.Apply(ProofOfLifePrefix+": "+detail, maxWakeAttnRunes)
 }
 
 // QueueProofOfLife appends zqk.wake.attn with a PROOF-OF-LIFE message (best-effort).

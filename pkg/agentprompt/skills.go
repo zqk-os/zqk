@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -530,7 +531,7 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 			}
 			if trimmed := strings.TrimSpace(instr); trimmed != "" {
 				sb.WriteString("\n")
-				sb.WriteString(truncateRunes(paths.RewriteCanonicalCLIInvocations(trimmed), maxLinkedRunes))
+				sb.WriteString(promptBudgetTruncation.Apply(paths.RewriteCanonicalCLIInvocations(trimmed), maxLinkedRunes))
 				sb.WriteString("\n\n")
 			} else {
 				sb.WriteString("\n")
@@ -637,7 +638,7 @@ func (s *SkillEnforcement) GeneratePromptSectionOpts(maxInstrRunes int) string {
 		}
 		if instr != "" {
 			sb.WriteString("\n#### Mandates\n\n")
-			sb.WriteString(truncateRunes(instr, maxInstrRunes))
+			sb.WriteString(promptBudgetTruncation.Apply(instr, maxInstrRunes))
 			sb.WriteString("\n")
 		} else {
 			sb.WriteString("\n_No instructions body on this agent_skill — treat as incomplete registration._\n")
@@ -648,13 +649,6 @@ func (s *SkillEnforcement) GeneratePromptSectionOpts(maxInstrRunes int) string {
 	return sb.String()
 }
 
-func truncateRunes(s string, max int) string {
-	if max <= 0 || s == "" || len(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "\n\n…(instructions truncated for prompt budget)…"
-}
+const promptBudgetTruncatedMarker = "\n\n…(instructions truncated for prompt budget)…"
+
+var promptBudgetTruncation = strutil.Truncation{Marker: promptBudgetTruncatedMarker, KeepWhenUnlimited: true}
