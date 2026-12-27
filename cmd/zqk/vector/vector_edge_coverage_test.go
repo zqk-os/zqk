@@ -5,8 +5,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
+	vectorpkg "github.com/zqk-os/zqk/pkg/vector"
 )
 
 func TestVectorCmd_RootDefaultsToList(t *testing.T) {
@@ -99,5 +101,21 @@ func TestWriteVectorStructured_JSONMarshalChannelError(t *testing.T) {
 	handled, err := writeVectorStructured(cmd, "json", make(chan int))
 	if !handled || err == nil {
 		t.Fatalf("expected handled=true and marshal error, got handled=%v err=%v", handled, err)
+	}
+}
+
+func TestWriteVectorListTable_PinsLayout(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	writeVectorListTable(&out, []vectorpkg.Vector{
+		{ID: "VEC-SECURITY", Dimension: "security", PriorityRank: 100, Weight: 0.9, Threshold: 0.85, CurrentScore: 0.91, Status: "passing"},
+		{ID: "VEC-A-VERY-LONG-IDENTIFIER", Dimension: "custom", PriorityRank: 7, Weight: 0.25, Threshold: 0.5, Status: "pending", LastEvaluated: time.Time{}},
+	}, map[string]float64{"VEC-SECURITY": -0.125})
+	const want = "VECTOR ID          DIMENSION      RANK   WEIGHT   THRESHOLD  SCORE    OFFSET   STATUS\n" +
+		"────────────────────────────────────────────────────────────────────────────────────────────\n" +
+		"VEC-SECURITY       security       100    0.90     0.85       0.91     -0.13    PASSING\n" +
+		"VEC-A-VERY-LONG-IDENTIFIER custom         7      0.25     0.50       -        +0.00    PENDING\n"
+	if out.String() != want {
+		t.Errorf("vector list table:\n got: %q\nwant: %q", out.String(), want)
 	}
 }
