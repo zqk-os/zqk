@@ -56,7 +56,7 @@ func TestGrepCallGraphHelpers_EmptyAndErrorBoundaries(t *testing.T) {
 
 	// Invalid graph format, empty table, empty grouped compact, and max_matches truncation footer.
 	require.Error(t, writeCallGraph(&out, "Root", edges, search.GraphFormat("bogus")))
-	require.NoError(t, writeTable(&out, "H", nil))
+	require.NoError(t, writeTable(&out, []string{"H"}, nil))
 	require.NoError(t, writeGroupedCompact(&out, 100, nil, 0, "items", false))
 
 	out.Reset()

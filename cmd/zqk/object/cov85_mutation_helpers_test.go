@@ -19,7 +19,7 @@ func TestCov85EnforceOverrideFriction_ReasonDryRunAndProc(t *testing.T) {
 	t.Setenv(zqkenv.EnvCI().Name(), "true")
 	st := &cov85ObjStorage{}
 	cmd := newCov85BareCmd("json", []string{"dry-run"}, []string{"reason-code"})
-	proc, _ := attachCov85Proc(t, cmd, st, t.TempDir())
+	proc := attachCov85Proc(t, cmd, st, t.TempDir()).proc
 
 	err := enforceOverrideFrictionFromFlags(cmd, nil, "BLI-1", objects.KindBacklogItem, "")
 	require.ErrorContains(t, err, "--reason-code is required when using --override")
@@ -37,7 +37,7 @@ func TestCov85ConfigureRelaxedMode_InstallsCacheChecker(t *testing.T) {
 	t.Cleanup(func() { storage.SetCacheChecker(nil) })
 	storage.SetCacheChecker(nil)
 	cmd := newCov85BareCmd("json", []string{"relaxed"}, nil)
-	proc, _ := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir())
+	proc := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir()).proc
 
 	configureRelaxedMode(nil, proc)
 	configureRelaxedMode(cmd, proc)
@@ -73,7 +73,7 @@ func TestCov85ReadRequiredFileFlag(t *testing.T) {
 
 func TestCov85ResolveSingleObjectIDAndDryRunErrors(t *testing.T) {
 	cmd := newCov85BareCmd("json", []string{"relaxed"}, nil)
-	proc, _ := attachCov85Proc(t, cmd, &cov85ObjStorage{listErr: errCov85Obj}, t.TempDir())
+	proc := attachCov85Proc(t, cmd, &cov85ObjStorage{listErr: errCov85Obj}, t.TempDir()).proc
 
 	_, err := resolveSingleObjectID(cmd, proc, []string{"no object answers to this phrase"})
 	require.ErrorContains(t, err, "semantic routing failed")
@@ -87,7 +87,7 @@ func TestCov85ResolveIDValidator_FallsBackToGlobal(t *testing.T) {
 	assert.Same(t, validation.GetIDValidator(), resolveIDValidator(nil))
 
 	cmd := newCov85BareCmd("json", nil, nil)
-	proc, _ := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir())
+	proc := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir()).proc
 	assert.Same(t, validation.GetIDValidator(), resolveIDValidator(proc), "non-file providers use the global validator")
 	require.NoError(t, validateObjectIDIfProvided(proc, objects.KindBacklogItem, map[string]any{objects.FieldKeyTitle: "no id"}))
 }

@@ -2,7 +2,6 @@ package system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/ambient"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"gopkg.in/yaml.v3"
@@ -190,9 +190,7 @@ func runHolonStatusWithEngineFormat(w io.Writer, format string) error {
 func writeStructuredHolonOutput(w io.Writer, payload any, format string) (bool, error) {
 	switch format {
 	case holonFormatJSON:
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return true, enc.Encode(payload)
+		return true, cli.WriteJSON(w, payload)
 	case holonFormatYAML:
 		enc := yaml.NewEncoder(w)
 		enc.SetIndent(2)

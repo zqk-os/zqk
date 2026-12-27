@@ -6,13 +6,19 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/search"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
+	"github.com/zqk-os/zqk/pkg/strutil"
+)
+
+var (
+	callerTableHeaders = []string{"CALLER", "KIND", "FILE", "CALLER_LINE", "CALL_LINE", "LANG", "CALL_TEXT"}
+	calleeTableHeaders = []string{"CALLEE", "FILE", "LINE", "COL", "CALLER_LINE", "LANG", "SNIPPET"}
+	impactTableHeaders = []string{"DEPTH", "SYMBOL", "VIA", "FILE", "LINE", "LANG", "SNIPPET"}
 )
 
 type callGraphMode string
@@ -283,16 +289,21 @@ func writeCallGraph(out io.Writer, rootSymbol string, edges []search.CallGraphEd
 	return err
 }
 
-func writeTable(out io.Writer, header string, rows [][]string) error {
+// tableCells splits cells on embedded tabs, which text/tabwriter treated as
+// column breaks, so source snippets keep their historical table layout.
+func tableCells(cells ...string) []string {
+	return strings.Split(strings.Join(cells, "\t"), "\t")
+}
+
+func writeTable(out io.Writer, headers []string, rows [][]string) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, header)
-	for _, row := range rows {
-		fmt.Fprintln(tw, strings.Join(row, "\t"))
+	body := make([][]string, len(rows))
+	for i, row := range rows {
+		body[i] = tableCells(row...)
 	}
-	return tw.Flush()
+	return strutil.Table{Headers: headers, Rows: body}.Render(out)
 }
 
 func writeGroupedCompact(out io.Writer, maxTokens int, items []groupedCompactLine, totalCount int, itemLabel string, truncatedByLimit bool) error {
@@ -377,7 +388,7 @@ func renderCallerResult(out io.Writer, format string, maxTokens int, result *sea
 				c.Language, c.CallText,
 			})
 		}
-		return writeTable(out, "CALLER\tKIND\tFILE\tCALLER_LINE\tCALL_LINE\tLANG\tCALL_TEXT", rows)
+		return writeTable(out, callerTableHeaders, rows)
 	case formatJSON:
 		return cli.WriteJSON(out, result)
 	case formatYAML:
@@ -421,7 +432,7 @@ func renderCalleeResult(out io.Writer, format string, maxTokens int, result *sea
 				c.Language, c.Snippet,
 			})
 		}
-		return writeTable(out, "CALLEE\tFILE\tLINE\tCOL\tCALLER_LINE\tLANG\tSNIPPET", rows)
+		return writeTable(out, calleeTableHeaders, rows)
 	case formatJSON:
 		return cli.WriteJSON(out, result)
 	case formatYAML:
@@ -464,7 +475,7 @@ func renderImpactResult(out io.Writer, format string, maxTokens int, result *sea
 				n.File, strconv.Itoa(n.Line), n.Language, n.Snippet,
 			})
 		}
-		return writeTable(out, "DEPTH\tSYMBOL\tVIA\tFILE\tLINE\tLANG\tSNIPPET", rows)
+		return writeTable(out, impactTableHeaders, rows)
 	case formatJSON:
 		return cli.WriteJSON(out, result)
 	case formatYAML:
