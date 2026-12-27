@@ -155,3 +155,54 @@ func TestSkillHelpers_ResolveAndWriterErrorPaths(t *testing.T) {
 		t.Fatalf("expected synthetic write failure from verify RunE, got: %v", err)
 	}
 }
+
+func renderSkillTableForTest(t *testing.T, write func(*cobra.Command) error) string {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	if err := write(cmd); err != nil {
+		t.Fatalf("render table: %v", err)
+	}
+	return out.String()
+}
+
+func TestSkillTableReports_PinLayout(t *testing.T) {
+	t.Parallel()
+	verify := renderSkillTableForTest(t, func(cmd *cobra.Command) error {
+		return writeVerifyReport(cmd, "table", VerifyReport{Skills: []VerifyEntry{
+			{Skill: "arch-design", Valid: true, Status: "sealed", Version: "2.0.0", Issuer: "system:agent-onboard", SealHash: "a76ec89520f7242aacf7"},
+			{Skill: "code-craftsman", Status: "invalid", Error: "seal mismatch"},
+		}})
+	})
+	seal := renderSkillTableForTest(t, func(cmd *cobra.Command) error {
+		return writeSealReport(cmd, "table", SealReport{Skills: []SealEntry{
+			{Skill: "arch-design", Status: "sealed", Version: "2.0.0", Issuer: "system", SealHash: "a76ec89520f7242aacf7"},
+			{Skill: "tiny", Status: "sealed", Version: "1", Issuer: "op", SealHash: "abc"},
+		}})
+	})
+	eval := renderSkillTableForTest(t, func(cmd *cobra.Command) error {
+		return writeEvalReport(cmd, "table", &pkgskill.EvalReport{
+			Summary: pkgskill.EvalSummary{Total: 2, Passed: 1, Failed: 1, RulesFailed: 1},
+			Skills: []pkgskill.EvalSkillResult{
+				{Skill: "arch-design", Source: "kernel", SealOK: true, SchemaOK: true, RulesOK: true, Passed: true},
+				{Skill: "x", Source: "local", SealOK: true, SchemaOK: true, Issues: []pkgskill.EvalIssue{{Code: "R1"}, {Code: "R2"}}},
+			},
+		})
+	})
+	const wantVerify = "SKILL           STATUS   VERSION  ISSUER                DETAIL\n" +
+		"arch-design     sealed   2.0.0    system:agent-onboard  a76ec89520f7\n" +
+		"code-craftsman  invalid                                 seal mismatch\n"
+	const wantSeal = "SKILL        STATUS  VERSION  ISSUER  SEAL_HASH\n" +
+		"arch-design  sealed  2.0.0    system  a76ec89520f7\n" +
+		"tiny         sealed  1        op      abc\n"
+	const wantEval = "SKILL        SOURCE  SEAL  SCHEMA  RULES  STATUS  ISSUES\n" +
+		"arch-design  kernel  ok    ok      ok     pass    -\n" +
+		"x            local   ok    ok      FAIL   fail    R1,R2\n" +
+		"\nSummary: 1/2 passed (1 failed: seal=0 schema=0 rules=1)\n"
+	for name, pair := range map[string][2]string{"verify": {verify, wantVerify}, "seal": {seal, wantSeal}, "eval": {eval, wantEval}} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s table:\n got: %q\nwant: %q", name, pair[0], pair[1])
+		}
+	}
+}

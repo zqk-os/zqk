@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -337,7 +338,7 @@ func evaluateCASIndexDriftCandidate(ctx context.Context, state *kindOrphanScanSt
 				Issues:     nil,
 				AutoFixed: []string{fmt.Sprintf(
 					"reindexed CAS index drift: %s id=%s (was hash %s…)",
-					cand.filename, recoveredID, truncateHashPrefix(indexedHash, 8),
+					cand.filename, recoveredID, strutil.ShortHash(indexedHash, 8),
 				)},
 			}, true, true
 		}
@@ -436,16 +437,6 @@ func casIndexSparseVersusDisk(indexMappings, diskHashFiles int) bool {
 		return true
 	}
 	return false
-}
-
-func truncateHashPrefix(hash string, n int) string {
-	if n <= 0 || hash == "" {
-		return ""
-	}
-	if len(hash) <= n {
-		return hash
-	}
-	return hash[:n]
 }
 
 // reindexOrphanCASHashFile registers a hash-named YAML into the kind CAS index when it parses

@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -384,9 +385,9 @@ func (e *Engine) runStageVDSReceipt(_ context.Context, intent string, objects []
 
 	if err := e.writeLines(
 		"  🛡️  QA Auditor Signer: KEY-AUDITOR-001 [VERIFIED]",
-		"  ✓ Static Floor Invariant Proof: PASSED",
-		"  ✓ Operational Dynamic Proof:    PASSED",
-		"  ✓ Negative Boundary Proof:      PASSED",
+		"  "+strutil.GlyphSuccess+" Static Floor Invariant Proof: PASSED",
+		"  "+strutil.GlyphSuccess+" Operational Dynamic Proof:    PASSED",
+		"  "+strutil.GlyphSuccess+" Negative Boundary Proof:      PASSED",
 		fmt.Sprintf("  🔒 Cryptographic VDS Receipt:    %s", receiptHash[:16]+"..."),
 	); err != nil {
 		return TestDriveStageResult{}, "", err
@@ -437,7 +438,7 @@ func (e *Engine) writeStageBanner(header string, bodyLines ...string) error {
 
 func (e *Engine) writeMintedObjects(objects []MintedObjectSummary) error {
 	for _, obj := range objects {
-		if err := e.writef("  ✓ Minted %s: %s\n", obj.ID, obj.Title); err != nil {
+		if err := e.writef("  "+strutil.GlyphSuccess+" Minted %s: %s\n", obj.ID, obj.Title); err != nil {
 			return err
 		}
 	}

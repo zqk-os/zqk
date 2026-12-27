@@ -8,11 +8,12 @@ import (
 	"math"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,12 +26,6 @@ const (
 	polyglotStatsMaxFileBytes = 2 * 1024 * 1024
 	// polyglotStatsExecPermMask identifies executable permission bits on extensionless binaries.
 	polyglotStatsExecPermMask = 0111
-	// polyglotStatsKBDivisor converts bytes to KiB for formatted summaries.
-	polyglotStatsKBDivisor = 1024.0
-	// polyglotStatsMBDivisor converts bytes to MiB for formatted summaries.
-	polyglotStatsMBDivisor = 1024.0 * 1024.0
-	// polyglotStatsTabPadding sets minimum column padding in formatted tables.
-	polyglotStatsTabPadding = 2
 	// polyglotStatsDefaultKind is used when a matched symbol omits a kind label.
 	polyglotStatsDefaultKind = "symbol"
 )
@@ -268,7 +263,7 @@ func FormatPolyglotIndexStats(stats *PolyglotIndexStats) string {
 		overallPct,
 		stats.TotalSymbols,
 		stats.LanguagesDetected,
-		formatStatsBytes(stats.TotalBytes),
+		strutil.FormatBytesIECUpToMiB(stats.TotalBytes),
 		stats.DurationMs,
 	)
 
@@ -278,27 +273,24 @@ func FormatPolyglotIndexStats(stats *PolyglotIndexStats) string {
 	}
 
 	b.WriteString("\n")
-	tw := tabwriter.NewWriter(&b, 0, 0, polyglotStatsTabPadding, ' ', 0)
-	fmt.Fprintln(tw, "LANGUAGE\tFILES\tINDEXED\tSYMBOLS\tCOVERAGE\tSIZE\tKINDS")
+	rows := make([][]string, 0, len(stats.ByLanguage))
 	for _, lang := range stats.ByLanguage {
-		fmt.Fprintf(
-			tw,
-			"%s\t%d\t%d\t%d\t%.2f%%\t%s\t%s\n",
+		rows = append(rows, []string{
 			lang.Language,
-			lang.FilesScanned,
-			lang.FilesWithSymbols,
-			lang.SymbolCount,
-			lang.CoveragePct,
-			formatStatsBytes(lang.TotalBytes),
+			strconv.Itoa(lang.FilesScanned),
+			strconv.Itoa(lang.FilesWithSymbols),
+			strconv.Itoa(lang.SymbolCount),
+			fmt.Sprintf("%.2f%%", lang.CoveragePct),
+			strutil.FormatBytesIECUpToMiB(lang.TotalBytes),
 			formatKindBreakdown(lang.Kinds),
-		)
+		})
 	}
-	if flushErr := tw.Flush(); flushErr != nil {
-		logging.LogSwallowedError(flushErr)
-	}
+	b.WriteString(strutil.Table{Headers: polyglotStatsHeaders, Rows: rows}.String())
 
 	return b.String()
 }
+
+var polyglotStatsHeaders = []string{"LANGUAGE", "FILES", "INDEXED", "SYMBOLS", "COVERAGE", "SIZE", "KINDS"}
 
 func classifyStatsLanguage(path string) (lang string, astSupported bool, ok bool) {
 	ext := strings.ToLower(filepath.Ext(path))
@@ -373,17 +365,6 @@ func computeCoveragePct(indexed, scanned int) float64 {
 	}
 	raw := (float64(indexed) / float64(scanned)) * polyglotStatsPercentScale
 	return math.Round(raw*polyglotStatsRoundFactor) / polyglotStatsRoundFactor
-}
-
-func formatStatsBytes(n int64) string {
-	switch {
-	case n >= int64(polyglotStatsMBDivisor):
-		return fmt.Sprintf("%.2f MiB", float64(n)/polyglotStatsMBDivisor)
-	case n >= int64(polyglotStatsKBDivisor):
-		return fmt.Sprintf("%.2f KiB", float64(n)/polyglotStatsKBDivisor)
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
 }
 
 func formatKindBreakdown(kinds map[string]int) string {

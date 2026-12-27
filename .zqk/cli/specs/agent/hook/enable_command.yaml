@@ -1,0 +1,41 @@
+$schema: ../../../schemas/command_spec.schema.json
+name: enable
+short: Re-enable an agent-host hook handler disabled by zqk
+description: |
+  Restore a handler parked by `agent hook disable` to the settings file and position it came
+  from. Enabling an active handler changes nothing. --dry-run prints the diff and writes nothing.
+flags:
+  - name: vendor
+    type: string
+    default: ""
+    description: "Agent host to edit (claude_code, cursor, grok_build)"
+  - name: scope
+    type: string
+    default: ""
+    description: "Settings scope to edit (user, project, local)"
+  - name: event
+    type: string
+    default: ""
+    description: "Lifecycle event of a custom handler"
+  - name: matcher
+    type: string
+    default: ""
+    description: "Tool matcher of a custom handler"
+  - name: command
+    type: string
+    default: ""
+    description: "Exact shell command of a custom handler"
+  - name: dry-run
+    type: bool
+    default: false
+    description: "Print the diff without writing any file"
+args:
+  type: range
+  min: 0
+  max: 1
+help:
+  examples:
+    - comment: Resume the Claude Code continuation Stop hook in local settings
+      command: '%s agent hook enable continuation --vendor claude_code --scope local'
+run_e: runAgentHookEnable
+common_flags: true

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -235,8 +236,8 @@ func TestReleaseCoverageExtraJobNotifications(t *testing.T) {
 		t.Errorf("custom notification = %q / %q", other.Title, other.Message)
 	}
 
-	if formatDuration(250*time.Millisecond) != "250ms" || formatDuration(90*time.Second) != "1m30s" {
-		t.Errorf("duration formatting = %q, %q", formatDuration(250*time.Millisecond), formatDuration(90*time.Second))
+	if strutil.FormatDurationRoundedSeconds(250*time.Millisecond) != "250ms" || strutil.FormatDurationRoundedSeconds(90*time.Second) != "1m30s" {
+		t.Errorf("duration formatting = %q, %q", strutil.FormatDurationRoundedSeconds(250*time.Millisecond), strutil.FormatDurationRoundedSeconds(90*time.Second))
 	}
 	if truncateNotificationDescription("short") != "short" {
 		t.Error("short description changed")

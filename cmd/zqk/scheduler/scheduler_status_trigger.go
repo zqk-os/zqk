@@ -208,7 +208,7 @@ func triggerJob(ctx *cli.Context, cmd *cobra.Command, jobID string) error {
 	schedulerpkg.SLog(logger).Info("Job triggered successfully").
 		JobID(jobID).
 		Log()
-	return nil
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Job %s triggered.\n%s", jobID, triggerDefinitionLine(projectRoot, jobID))))
 }
 
 const (

@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -529,11 +530,7 @@ func writeAuthRebindReport(cmd *cobra.Command, report authRebindReport) error {
 }
 
 func shortDigestPrefix(digest string) string {
-	trimmed := strings.TrimSpace(digest)
-	if len(trimmed) > authRebindDigestPrefixLen {
-		return trimmed[:authRebindDigestPrefixLen]
-	}
-	return trimmed
+	return strutil.ShortHash(strings.TrimSpace(digest), authRebindDigestPrefixLen)
 }
 
 func nonEmptyOrNone(v string) string {

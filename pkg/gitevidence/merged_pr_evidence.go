@@ -74,6 +74,8 @@ type Evidence struct {
 	// and pull request ("PR #N", "pull request #N", ".../pull/N") records.
 	RecordedText []string
 	CommitHashes []string
+	// Form selects which rules may accept a cited commit; empty selects DefaultForm.
+	Form Form
 }
 
 // Match reports which rule accepted a cited commit.
@@ -84,22 +86,27 @@ type Match struct {
 }
 
 func (m Match) String() string {
-	if m.Detail == "" {
-		return fmt.Sprintf("%s accepted by %s", m.Commit, m.Rule)
+	accepted := "accepted by " + string(m.Rule)
+	if m.Commit != "" {
+		accepted = m.Commit + " " + accepted
 	}
-	return fmt.Sprintf("%s accepted by %s (%s)", m.Commit, m.Rule, m.Detail)
+	if m.Detail == "" {
+		return accepted
+	}
+	return fmt.Sprintf("%s (%s)", accepted, m.Detail)
 }
 
 type itemTies struct {
 	bli      string
 	plan     string
+	form     Form
 	branches []string
 	issues   map[int]bool
 	prs      map[int]bool
 }
 
-func newItemTies(bli, plan string, branches []string, recorded []string) itemTies {
-	in := itemTies{bli: bli, plan: plan, issues: map[int]bool{}, prs: map[int]bool{}}
+func newItemTies(bli, plan string, form Form, branches []string, recorded []string) itemTies {
+	in := itemTies{bli: bli, plan: plan, form: form, issues: map[int]bool{}, prs: map[int]bool{}}
 	seen := map[string]bool{}
 	for _, b := range branches {
 		if b != "" && !seen[b] {
@@ -116,8 +123,11 @@ func newItemTies(bli, plan string, branches []string, recorded []string) itemTie
 	return in
 }
 
-// namedID returns the item or plan id the message names, or "".
+// namedID returns the item or plan id the message names, or "" when none is named or the form ignores ids.
 func (in itemTies) namedID(msg string) string {
+	if !in.form.CitesIDs() {
+		return ""
+	}
 	if in.bli != "" && strings.Contains(msg, in.bli) {
 		return in.bli
 	}
@@ -322,13 +332,29 @@ func validateMerge(repoRoot string, in itemTies, full, hash string, parents []st
 	if m, ok := tieMerge(repoRoot, in, full, parents, msg); ok {
 		return m, nil
 	}
-	return Match{}, reject(short(full), RejectMergeNotTied, "commit_hashes %q is a merge not tied to %s: its message names neither %s nor its priority_plan_ref, its merged head is not the item or plan branch_name, it closes no GitHub issue recorded on the item, and the item records no pull request it merged", short(full), in.bli, in.bli)
+	return Match{}, reject(short(full), RejectMergeNotTied, "commit_hashes %q is a merge not tied to %s: %s", short(full), in.bli, mergeTiesMissing(in))
+}
+
+// mergeTiesMissing lists the ties the active form checked and the merge lacked.
+func mergeTiesMissing(in itemTies) string {
+	const prTies = "its merged head is not the item or plan branch_name, it closes no GitHub issue recorded on the item, and the item records no pull request it merged"
+	switch in.form {
+	case FormCommitMessage:
+		return fmt.Sprintf("its message names neither %s nor its priority_plan_ref (completion evidence form %s)", in.bli, in.form)
+	case FormPullRequest:
+		return fmt.Sprintf("%s (completion evidence form %s ignores id mentions)", prTies, in.form)
+	default:
+		return fmt.Sprintf("its message names neither %s nor its priority_plan_ref, %s", in.bli, prTies)
+	}
 }
 
 func tieMerge(repoRoot string, in itemTies, full string, parents []string, msg string) (Match, bool) {
 	commit := short(full)
 	if id := in.namedID(msg); id != "" {
 		return Match{Commit: commit, Rule: RuleMergeNamesItem, Detail: "merge message names " + id}, true
+	}
+	if !in.form.TiesPullRequests() {
+		return Match{}, false
 	}
 	if branch, source := mergedHeadBranch(repoRoot, in, full, parents, msg); branch != "" {
 		return Match{Commit: commit, Rule: RuleMergeHeadBranch, Detail: fmt.Sprintf("merged head %s matches branch_name (%s)", branch, source)}, true

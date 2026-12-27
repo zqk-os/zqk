@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -400,4 +401,74 @@ func TestCoverageElevation_RemediationHookEdgeCasesAndNoTestBinaryReexec(t *test
 	_, err = hook.createRemediationObject(context.Background(), mockBin, filepath.Join(t.TempDir(), "missing-dir"), "technical_debt", "tde", []byte("kind: technical_debt\n"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp tde yaml")
+}
+
+func TestRenderMatrixEvaluateTable_PinsLayout(t *testing.T) {
+	sc := &matrix.FileScorecard{
+		FilePath:     "pkg/bad.go",
+		FileClass:    matrix.ClassSource,
+		ContentHash:  "sha256-bad",
+		Evaluator:    "PER-HARDCODING-ERADICATION-CZAR",
+		Dimension:    "HCODE",
+		DiamondLabel: "2/5",
+		Findings: []matrix.Finding{
+			{Line: 3, RuleID: "HC-001", Message: "hardcoded version", Severity: "error"},
+		},
+	}
+	failed := &matrix.PolicyEvaluation{
+		ThresholdFailures: []string{"duplicate literals 2 > 1"},
+		Remediation: &matrix.RemediationBlock{
+			Status:          "open",
+			TechnicalDebtID: "TDE-101",
+			BacklogItemID:   "BLI-202",
+			AssignedPersona: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		},
+	}
+	passed := &matrix.PolicyEvaluation{Passed: true}
+
+	banner := strings.Repeat("=", 80) + "\n"
+	rule := strings.Repeat("-", 80) + "\n"
+	header := []string{
+		banner,
+		"  File Verification Scorecard: pkg/bad.go\n",
+		banner,
+		"Class        : source\n",
+		"Evidence SHA : sha256-bad\n",
+		"Evaluator    : PER-HARDCODING-ERADICATION-CZAR\n",
+		"Dimension    : HCODE\n",
+		"Policy ID    : \n",
+		"Score        : 2/5\n",
+		"Findings     : 1 issue(s) reported\n",
+		"  - [error] line 3: hardcoded version (HC-001)\n",
+		rule,
+	}
+
+	for _, tc := range []struct {
+		name string
+		eval *matrix.PolicyEvaluation
+		tail []string
+	}{
+		{name: "failed with remediation", eval: failed, tail: []string{
+			"Policy Evaluation: [FAILED] - File violated policy thresholds.\n",
+			"  ✖ duplicate literals 2 > 1\n",
+			rule,
+			"Automatic Kernel Remediation Objects:\n",
+			"  Technical Debt : TDE-101\n",
+			"  Backlog Item   : BLI-202\n",
+			"  Assigned Fixer : PER-COMMUNITY-SOFTWARE-ENGINEER\n",
+			"  Remediation    : open\n",
+			banner,
+		}},
+		{name: "passed", eval: passed, tail: []string{
+			"Policy Evaluation: [PASSED] - File satisfies all invisible thresholds & rules.\n",
+			banner,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			renderMatrixEvaluateTable(&buf, sc, tc.eval)
+			want := strings.Join(append(append([]string{}, header...), tc.tail...), "")
+			assert.Equal(t, want, buf.String())
+		})
+	}
 }

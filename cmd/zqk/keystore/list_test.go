@@ -9,13 +9,14 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 func TestPluralize(t *testing.T) {
-	assert.Equal(t, "y", pluralize(1))
-	assert.Equal(t, "ies", pluralize(0))
-	assert.Equal(t, "ies", pluralize(5))
+	assert.Equal(t, "y", strutil.PluralForm(1, entrySingularSuffix, entryPluralSuffix))
+	assert.Equal(t, "ies", strutil.PluralForm(0, entrySingularSuffix, entryPluralSuffix))
+	assert.Equal(t, "ies", strutil.PluralForm(5, entrySingularSuffix, entryPluralSuffix))
 }
 
 func TestListCmd_Empty(t *testing.T) {

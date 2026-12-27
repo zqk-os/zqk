@@ -56,6 +56,7 @@ flowchart TD
 - **Role Progress Rank**: Implements unidirectional ladders (`exploring` ➔ `planned` ➔ `in_progress` ➔ `complete` ➔ `archived`), preventing backward regressions.
 - **Kernel-Critical Protection**: Built-in kinds (`goal`, `requirement`, `criterion`, `test_case`, `backlog_item`, `priority_plan`) are marked kernel-critical and protected from deletion or destructive mutation.
 - **Status History Audit Trail**: Tracks granular state transitions with timestamps and actor identities in immutable change-log structures.
+- **Base Lifecycle Fallback**: Kinds without their own `KIND_lifecycle.yaml` (the `inherit_base` list in `.zqk/specs/configs/lifecycle_inherit_base.yaml`) use `base_object_lifecycle.yaml`. The project file under `.zqk/specs/lifecycles/kernel/` wins; when it is missing, the loader reads the copy shipped in the binary's bootstrap archive, so `zqk system check` still validates those kinds. Run `zqk system sync-specs` to restore the project file.
 
 ### 4. Shockwave Propagation Policy
 - **Hierarchical Propagation**: When a child object transitions status (e.g. first backlog item enters `in_progress`), a shockwave traverses the relational graph to automatically synchronize parent containers (e.g. priority plans and parent epics).

@@ -8,17 +8,18 @@ import (
 	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/policyinterrupt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestTruncateWorkflowText(t *testing.T) {
 	t.Parallel()
-	if got := truncateWorkflowText("hello", 10); got != "hello" {
+	if got := strutil.TruncateRunesWithEllipsis("hello", 10); got != "hello" {
 		t.Fatalf("got %q", got)
 	}
 	long := strings.Repeat("a", 100)
-	got := truncateWorkflowText(long, 5)
+	got := strutil.TruncateRunesWithEllipsis(long, 5)
 	if !strings.HasSuffix(got, "…") {
 		t.Fatalf("expected ellipsis: %q", got)
 	}

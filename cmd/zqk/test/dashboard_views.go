@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // isExemptTestCaseStatus reports whether a test_case status is legitimately exempt
@@ -89,13 +90,13 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 	if len(brokenList) > 0 || len(unboundList) > 0 {
 		var errBuf strings.Builder
 		if len(brokenList) > 0 {
-			fmt.Fprintf(&errBuf, "❌ TPM Definition of Done FAILED: %d of %d test case chain(s) are incomplete or missing root objects (%s):\n", len(brokenList), checkedCount, exemptNote)
+			fmt.Fprintf(&errBuf, strutil.GlyphFailureEmoji+" TPM Definition of Done FAILED: %d of %d test case chain(s) are incomplete or missing root objects (%s):\n", len(brokenList), checkedCount, exemptNote)
 			for _, b := range brokenList {
 				fmt.Fprintf(&errBuf, "   - %s\n", b)
 			}
 		}
 		if len(unboundList) > 0 {
-			fmt.Fprintf(&errBuf, "❌ TPM Definition of Done FAILED: %d unbound test criteria detected (missing test_case binding):\n", len(unboundList))
+			fmt.Fprintf(&errBuf, strutil.GlyphFailureEmoji+" TPM Definition of Done FAILED: %d unbound test criteria detected (missing test_case binding):\n", len(unboundList))
 			for _, u := range unboundList {
 				fmt.Fprintf(&errBuf, "   - %s\n", u)
 			}
@@ -107,7 +108,7 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 		return fmt.Errorf("traceability DoD check failed: %d broken lineage chains, %d unbound test criteria", len(brokenList), len(unboundList))
 	}
 
-	if _, writeErr := fmt.Fprintf(out, "✓ TPM Definition of Done SATISFIED: All %d test case chains have intact, unbroken lineage to root objects and 0 unbound test criteria (%s)!\n", checkedCount, exemptNote); writeErr != nil {
+	if _, writeErr := fmt.Fprintf(out, strutil.GlyphSuccess+" TPM Definition of Done SATISFIED: All %d test case chains have intact, unbroken lineage to root objects and 0 unbound test criteria (%s)!\n", checkedCount, exemptNote); writeErr != nil {
 		return writeErr
 	}
 	return nil
@@ -406,7 +407,7 @@ func (s *DashboardState) renderViewSectionsLocked(buf *strings.Builder, p dashbo
 		fmt.Fprintf(buf, "%s\n", p.bold(fmt.Sprintf("🔥 ACTIVE WORKING SET (%d IN-FLIGHT / UNVERIFIED CHAINS)", len(activeTCsList))))
 		fmt.Fprintf(buf, "%s\n", strings.Repeat("─", 78))
 		if len(activeTCsList) == 0 {
-			fmt.Fprintf(buf, "  %s All test case chains verified! Working set is clean.\n\n", p.green("✓"))
+			fmt.Fprintf(buf, "  %s All test case chains verified! Working set is clean.\n\n", p.green(strutil.GlyphSuccess))
 		} else {
 			for _, tcID := range activeTCsList {
 				s.renderTestCaseEntryLocked(buf, p, tcID)
@@ -443,7 +444,7 @@ func (s *DashboardState) renderUnboundCriteriaLocked(buf *strings.Builder, p das
 			detail += fmt.Sprintf(" | method: %s", unc.ValidationMethod)
 		}
 		fmt.Fprintf(buf, "    Details  : %s\n", p.dim(detail))
-		fmt.Fprintf(buf, "    Notice   : %s\n\n", p.yellow("⚠️ Test criterion has no test_case object bound!"))
+		fmt.Fprintf(buf, "    Notice   : %s\n\n", p.yellow(strutil.GlyphWarning+" Test criterion has no test_case object bound!"))
 	}
 }
 
@@ -616,7 +617,7 @@ func statusIcon(st string) string {
 // formatLineageStrip formats the lineage chain as a visual pipeline with status icons.
 func formatLineageStrip(chain *LineageChain, currentID string, currentStatus string) string {
 	if chain == nil {
-		return fmt.Sprintf("[⚠️ NO LINEAGE] ➔ [%s %s]  %s", statusIcon(currentStatus), currentID, color.YellowString("✗ Incomplete Traceability"))
+		return fmt.Sprintf("["+strutil.GlyphWarning+" NO LINEAGE] ➔ [%s %s]  %s", statusIcon(currentStatus), currentID, color.YellowString(strutil.GlyphFailure+" Incomplete Traceability"))
 	}
 
 	var parts []string
@@ -624,7 +625,7 @@ func formatLineageStrip(chain *LineageChain, currentID string, currentStatus str
 	if chain.RootObject != nil {
 		parts = append(parts, fmt.Sprintf("[%s %s]", statusIcon(chain.RootObject.Status), chain.RootObject.ID))
 	} else {
-		parts = append(parts, "[⚠️ UNBOUND ROOT]")
+		parts = append(parts, "["+strutil.GlyphWarning+" UNBOUND ROOT]")
 	}
 
 	if len(chain.Requirements) > 0 {
@@ -634,7 +635,7 @@ func formatLineageStrip(chain *LineageChain, currentID string, currentStatus str
 		}
 		parts = append(parts, strings.Join(reqPills, ","))
 	} else if len(chain.BacklogItems) == 0 && chain.RootObject == nil {
-		parts = append(parts, "[⚠️ UNBOUND REQ]")
+		parts = append(parts, "["+strutil.GlyphWarning+" UNBOUND REQ]")
 	}
 
 	if len(chain.BacklogItems) > 0 {
@@ -651,9 +652,9 @@ func formatLineageStrip(chain *LineageChain, currentID string, currentStatus str
 	lineageStr := strings.Join(parts, arrow)
 
 	if chain.IsIntact {
-		lineageStr += "  " + color.GreenString("✓ Chain Intact")
+		lineageStr += "  " + color.GreenString(strutil.GlyphSuccess+" Chain Intact")
 	} else {
-		lineageStr += "  " + color.YellowString("✗ Incomplete (%s)", chain.BrokenReason)
+		lineageStr += "  " + color.YellowString(strutil.GlyphFailure+" Incomplete (%s)", chain.BrokenReason)
 	}
 
 	return lineageStr

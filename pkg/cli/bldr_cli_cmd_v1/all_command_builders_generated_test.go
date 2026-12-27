@@ -36,6 +36,7 @@ var allCommandBuilders = []struct {
 	{"NewAgentHookContinuationCommandBuilder", NewAgentHookContinuationCommandBuilder},
 	{"NewAgentHookPreSubagentCommandBuilder", NewAgentHookPreSubagentCommandBuilder},
 	{"NewAgentHookPreCommandCommandBuilder", NewAgentHookPreCommandCommandBuilder},
+	{"NewAgentLaunchCommandBuilder", NewAgentLaunchCommandBuilder},
 	{"NewAgentNewCommandBuilder", NewAgentNewCommandBuilder},
 	{"NewAgentNextCommandBuilder", NewAgentNextCommandBuilder},
 	{"NewAgentOrchestrateCommandBuilder", NewAgentOrchestrateCommandBuilder},

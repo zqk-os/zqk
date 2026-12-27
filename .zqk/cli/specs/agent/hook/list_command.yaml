@@ -1,0 +1,22 @@
+$schema: ../../../schemas/command_spec.schema.json
+name: list
+short: List the hook handlers zqk provides per agent host
+description: |
+  List the named zqk hook handlers each agent host can install (Claude Code, Cursor, Grok Build),
+  with the lifecycle event and matcher each one is filed under, plus the events each host fires.
+  Install one with `agent hook add <name> --vendor <host> --scope <scope>`.
+flags:
+  - name: vendor
+    type: string
+    default: ""
+    description: "Agent host to list (claude_code, cursor, grok_build); empty lists every host"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: List every host's installable zqk hooks
+      command: '%s agent hook list'
+    - comment: List Cursor hooks as JSON
+      command: '%s agent hook list --vendor cursor -f json'
+run_e: runAgentHookList
+common_flags: true

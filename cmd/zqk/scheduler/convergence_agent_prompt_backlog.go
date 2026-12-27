@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -173,7 +174,7 @@ func formatCriteriaAcceptanceBulletResolved(crit map[string]any, globalHints map
 
 	ctxText := strings.TrimSpace(convergenceFieldString(crit, objects.FieldKeyContext))
 	if ctxText != emptyValue {
-		fmt.Fprintf(&b, "    - *Context:* %s\n", truncateRunesForPrompt(ctxText, 320))
+		fmt.Fprintf(&b, "    - *Context:* %s\n", strutil.TruncateRunesWithEllipsis(ctxText, 320))
 	}
 	for _, hint := range extractVerificationHintLines(ctxText) {
 		globalHints[hint] = struct{}{}
@@ -183,14 +184,6 @@ func formatCriteriaAcceptanceBulletResolved(crit map[string]any, globalHints map
 		b.WriteString(paths.RewriteCanonicalCLIInvocations("    - **Programmatic verification:** Run targeted **`zqk test run`** (discover/bind first if cases are missing) so kernel test_case evidence advances **current_phase** / completion when **desired_end_state** is also met.\n"))
 	}
 	return b.String()
-}
-
-func truncateRunesForPrompt(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "…"
 }
 
 func backlogItemRefsFromCVS(cvs map[string]any) []string {

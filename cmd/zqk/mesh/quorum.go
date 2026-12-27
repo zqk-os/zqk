@@ -8,12 +8,12 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/consensus"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -31,11 +31,6 @@ const (
 	quorumStatusHealthy      = "healthy"
 	quorumStatusForkDetected = "fork_detected"
 	quorumStatusEquivocation = "equivocation"
-
-	meshTabMinWidth = 2
-	meshTabWidth    = 2
-	meshTabPadding  = 2
-	meshTabPadChar  = ' '
 )
 
 // QuorumPartitionView is the serialized representation of a partition in a quorum inspection report.
@@ -359,34 +354,27 @@ func writePartitionsTable(buf *bytes.Buffer, partitions []QuorumPartitionView) e
 	if _, err := fmt.Fprintln(buf, "\nPartitions:"); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(buf, meshTabMinWidth, meshTabWidth, meshTabPadding, meshTabPadChar, 0)
-	if _, err := fmt.Fprintln(tw, "CLUSTER\tPARTITION\tEPOCH\tSTATE HASH\tCLOCK"); err != nil {
-		return err
+	rows := make([][]string, len(partitions))
+	for i, p := range partitions {
+		rows[i] = []string{p.ClusterID, p.PartitionID, fmt.Sprint(p.Epoch), p.StateHash, formatVectorClockSummary(p.Clock)}
 	}
-	for _, p := range partitions {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
-			p.ClusterID, p.PartitionID, p.Epoch, p.StateHash, formatVectorClockSummary(p.Clock)); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return strutil.Table{Headers: quorumPartitionHeaders, Rows: rows}.Render(buf)
 }
 
 func writeForksTable(buf *bytes.Buffer, forks []QuorumForkView) error {
 	if _, err := fmt.Fprintln(buf, "\nDetected Forks:"); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(buf, meshTabMinWidth, meshTabWidth, meshTabPadding, meshTabPadChar, 0)
-	if _, err := fmt.Fprintln(tw, "LEFT\tRIGHT\tRELATION\tEQUIVOCATION\tREASON"); err != nil {
-		return err
-	}
-	for _, f := range forks {
+	rows := make([][]string, len(forks))
+	for i, f := range forks {
 		leftRef := f.LeftClusterID + "/" + f.LeftPartitionID
 		rightRef := f.RightClusterID + "/" + f.RightPartitionID
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\n",
-			leftRef, rightRef, f.Relation, f.Equivocation, f.Reason); err != nil {
-			return err
-		}
+		rows[i] = []string{leftRef, rightRef, f.Relation, fmt.Sprint(f.Equivocation), f.Reason}
 	}
-	return tw.Flush()
+	return strutil.Table{Headers: quorumForkHeaders, Rows: rows}.Render(buf)
 }
+
+var (
+	quorumPartitionHeaders = []string{"CLUSTER", "PARTITION", "EPOCH", "STATE HASH", "CLOCK"}
+	quorumForkHeaders      = []string{"LEFT", "RIGHT", "RELATION", "EQUIVOCATION", "REASON"}
+)

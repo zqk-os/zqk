@@ -17,6 +17,7 @@ func NewAgentHookPreSubagentCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Composes kernel orchestration context (project intent, persona, policies, skills, task) for subagent launches.")
 	help.WithDescriptionLines("With --vendor claude_code it answers two events. On SubagentStart it returns the standing context as additionalContext, which Claude Code adds to the subagent.")
 	help.WithDescriptionLines("On PreToolUse for the Agent tool it adds kernel task context to tool_input.prompt through updatedInput, without a permissionDecision, so launches keep the normal permission flow.")
+	help.WithDescriptionLines("With --updated-input every non-utility launch gets the kernel context in tool_input.prompt, for setups without a SubagentStart hook.")
 	help.AddExample("Run agent hook pre-subagent", "%s agent hook pre-subagent")
 	help.AddExample("Preview the standing context a Claude Code subagent receives at SubagentStart", "echo '{\"hook_event_name\":\"SubagentStart\",\"agent_type\":\"Explore\"}' | %s agent hook pre-subagent --vendor claude_code")
 	builder.WithHelpBuilder(help)

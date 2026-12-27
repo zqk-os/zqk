@@ -462,6 +462,9 @@ func (s *Scheduler) prepareJobForExecution(ctx context.Context, job *ScheduledJo
 		if s.jobLoader != nil {
 			s.jobLoader.RefreshEnvironmentVariablesFromRaw(job, rawJob)
 		}
+		if live := s.hydrateLiveDefinition(job, rawJob); live != nil {
+			s.syncJobDefinition(job, live)
+		}
 	}
 
 	if s.admissionAlreadyFailed(job.ID) {
@@ -799,6 +802,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 	if !s.prepareJobForExecution(ctx, job) || !s.evaluateJobCoordinationPolicy(job) {
 		return
 	}
+	ctx = contextWithJobDefinition(ctx, job)
 
 	canRun := s.conflictMgr.TryRegisterRunning(job)
 	if canRun {

@@ -15,6 +15,13 @@ error.
 
 When --to is omitted, defaults to the next natural promotion status.
 
+
+
+For a backlog item moving to complete, also reports the active completion
+evidence form (validation.backlog_completion_evidence in config/zqk.yaml:
+commit_or_pull_request by default, commit_message, pull_request, or
+criteria_and_qa) and the rule that accepted the evidence.
+
 Examples:
   # Inspect requirements for the next natural promotion status
   zqk object requirements BLI-001
@@ -26,6 +33,8 @@ Examples:
   zqk object requirements WS-001 --to active -f json
   # Inspect completion verification guards for a requirement
   zqk object requirements REQ-001 --to complete
+  # Show the completion evidence form and the rule that accepted a backlog item's evidence
+  zqk object requirements BLI-001 --to complete
 
 Usage:
   zqk object requirements <id> [flags]

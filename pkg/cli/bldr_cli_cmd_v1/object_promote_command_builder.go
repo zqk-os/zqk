@@ -17,6 +17,7 @@ func NewObjectPromoteCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Use --to <status> to stop explicitly at a target status (recommended to avoid overshooting intermediate lifecycle states).")
 	help.WithDescriptionLines("IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.")
 	help.WithDescriptionLines("Multi-ID and --family/--cascade promotions are ordered topologically; use --dry-run (with optional -f json) to preview hops, blast radius, and fix hints without mutating storage.")
+	help.WithDescriptionLines("Completing a backlog item prints the active completion evidence form (validation.backlog_completion_evidence in config/zqk.yaml) and the rule that accepted its evidence.")
 	help.AddExample("Promote one object", "%s object promote ATK-001")
 	help.AddExample("Promote to an explicit target status (recommended)", "%s object promote REQ-001 --to active")
 	help.AddExample("Promote many (comma-separated)", "%s object promote ATK-001,ATK-002,ATK-003")

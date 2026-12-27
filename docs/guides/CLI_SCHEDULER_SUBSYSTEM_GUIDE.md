@@ -24,11 +24,11 @@ The `zqk scheduler` CLI commands provide comprehensive controls across daemon su
 | `zqk scheduler status` | Diagnostics | Displays current daemon operational state, supervisor PID, uptime, active job worker pools, and keep-alive heartbeat freshness. |
 | `zqk scheduler health-check` | Monitoring / Probe | External health check probe designed for monitoring agents and external cron watchdogs. Returns standardized exit codes (`0` healthy, `1` unhealthy, `2` operational failure). |
 | `zqk scheduler submit <file\|->` | Job Ingestion | Submits ad-hoc jobs, test bundles, or scheduled job definitions to the scheduler trigger queue with environment overrides and callback specifications. |
-| `zqk scheduler trigger <job-id>` | Ad-Hoc Execution | Enqueues an immediate trigger execution event for any registered job, bypassing its configured cron interval. |
+| `zqk scheduler trigger <job-id>` | Ad-Hoc Execution | Enqueues an immediate trigger execution event for any registered job, bypassing its configured cron interval, and prints the definition revision it will run. |
 | `zqk scheduler list` | Query / Inspection | Lists registered scheduler jobs with status, cron expressions, next execution slots, and last run timestamps (`--format table\|json\|yaml`). |
 | `zqk scheduler history` | Telemetry / Audit | Analyzes historical job execution runs, success/failure ratios, and execution duration trends across rolling time windows (`--since`, `--limit`). |
 | `zqk scheduler activity` | Live Telemetry | Shows real-time scheduler activity, current busyness, queued triggers, stuck jobs, and missed trigger alerts (`--watch`, `--compact`). |
-| `zqk scheduler wait <job-id>` | Synchronization | Blocks until a submitted or triggered job finishes execution, streams status changes via WAL replay, and exits with the job's completion code. |
+| `zqk scheduler wait <job-id>` | Synchronization | Blocks until a submitted or triggered job finishes execution, resolving from WAL replay or the scheduler history store, and exits with the job's completion code. |
 | `zqk scheduler dump` | Diagnostics | Sends `SIGUSR1` to capture goroutine dumps, heap profiles, and thread diagnostics into `.zqk/scheduler/diagnostics/`. |
 | `zqk scheduler escalate` | Alerting / Recovery | Triggers dead-letter failure notifications to configured webhooks (Slack/custom) and writes persistent alert issues into `.zqk/scheduler/issues.json`. |
 | `zqk scheduler test-failures` | Quality Engineering | Subsystem for inspecting persistent test failures, managing quarantine lists, debriefing convergence rollups, and auto-scheduling regression reruns. |
@@ -177,6 +177,18 @@ When worker jobs encounter unrecoverable errors:
 
 ---
 
+## Job Definition Freshness & Executed Revision
+
+- **Per-ID Refresh**: Before dispatching a cached job, the scheduler re-reads that job by ID and adopts the stored definition when it changed, re-arming its cron entry. A trigger issued right after `zqk object update` therefore runs the edited `command`, `command_args`, environment, or schedule without waiting for the periodic full reload.
+- **Executed Revision**: Each run records the `definition_revision` (a short fingerprint of the job's execution fields) and `definition_updated_at` it executed on its audit events. `zqk scheduler trigger` prints the revision it dispatched:
+
+```text
+Job trigger request for SCH-nightly-sync has been queued. The scheduler daemon will process it shortly.
+Definition revision: 3f9a1c2b7d4e (updated_at 2026-12-26T10:00:00Z)
+```
+
+---
+
 ## Operational Scenarios & Recipes
 
 ### Scenario A: Starting the Daemon in Foreground Mode for Debugging
@@ -202,6 +214,8 @@ fi
 zqk scheduler submit ./specs/test-run-bundle.yaml
 zqk scheduler wait SCH-test-run-bundle --timeout 5m
 ```
+
+`zqk scheduler wait` resolves on the job's `scheduler_callback` WAL event, and also from the scheduler history store (the same source as `zqk scheduler history`). Jobs without callbacks never write that WAL event, so the history fallback is what lets `wait` return for them. When a trigger for the job is still queued as `wait` begins, only a run that finishes afterwards counts; otherwise the latest finished run after the job's last trigger satisfies the wait, so waiting on an already-completed run returns immediately. History-resolved results carry `source: scheduler_history` and the run's `definition_revision` in their scope.
 
 ### Scenario D: Managing Maintenance Windows
 ```bash
