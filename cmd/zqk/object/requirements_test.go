@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -515,6 +516,50 @@ func TestObjectCreate_RejectsInvalidEnumValues(t *testing.T) {
 	}
 	if out, err := executeObjectCommand(t, tempDir, provider, "create", "criteria", "--file", goodFile); err != nil {
 		t.Fatalf("expected valid draft object create criteria to succeed, got: %v\noutput: %s", err, out)
+	}
+}
+
+// TestObjectCreate_PromoteRequiredFieldDefaults_GH3559 proves `object create --promote` persists the
+// template default for an omitted required field and refuses a required field that has no default.
+func TestObjectCreate_PromoteRequiredFieldDefaults_GH3559(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	cvsFile := filepath.Join(tempDir, "cvs.yaml")
+	cvsYAML := "title: GH 3559 convergence session\ndescription: Promote create without outcome_character\ncurrent_phase: c1_scope\n"
+	if err := fileutil.WriteFile(cvsFile, []byte(cvsYAML), 0644); err != nil {
+		t.Fatalf("write convergence_session yaml: %v", err)
+	}
+	out, err := executeObjectCommandWithFormat(t, tempDir, provider, cli.FormatJSON, "create", objects.KindConvergenceSession, "--file", cvsFile, "--promote")
+	if err != nil {
+		t.Fatalf("expected convergence_session --promote create to succeed, got: %v\noutput: %s", err, out)
+	}
+	jsonStart := strings.Index(out, "{")
+	if jsonStart < 0 {
+		t.Fatalf("expected JSON create output, got: %s", out)
+	}
+	var created map[string]any
+	if err := json.Unmarshal([]byte(out[jsonStart:]), &created); err != nil {
+		t.Fatalf("decode create output: %v\noutput: %s", err, out)
+	}
+	stored, err := provider.Read(pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext(), objects.GetString(created, objects.FieldKeyID))
+	if err != nil {
+		t.Fatalf("read created convergence_session: %v", err)
+	}
+	if got := objects.GetString(stored, objects.FieldKeyOutcomeCharacter); got != "pending" {
+		t.Fatalf("expected persisted outcome_character default %q, got %q", "pending", got)
+	}
+
+	tdeFile := filepath.Join(tempDir, "tde.yaml")
+	tdeYAML := "title: GH 3559 debt probe\ndescription: Promote create missing required fields without defaults\n"
+	if err := fileutil.WriteFile(tdeFile, []byte(tdeYAML), 0644); err != nil {
+		t.Fatalf("write technical_debt yaml: %v", err)
+	}
+	_, err = executeObjectCommand(t, tempDir, provider, "create", objects.KindTechnicalDebt, "--file", tdeFile, "--promote")
+	if err == nil {
+		t.Fatalf("expected technical_debt --promote create without debt_type to fail closed")
+	}
+	if !strings.Contains(err.Error(), "debt_type") || !strings.Contains(err.Error(), "is required") {
+		t.Errorf("expected refusal naming debt_type as required, got: %v", err)
 	}
 }
 

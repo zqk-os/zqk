@@ -73,7 +73,7 @@ func executeObjectStorageCreate(
 	if promote || casDirect {
 		opCtx = pkgctx.WithPromoteOnCreate(opCtx)
 	}
-	if casDirect {
+	if promote || casDirect {
 		opCtx = pkgctx.WithStrictCASRequiredFields(opCtx)
 	}
 
