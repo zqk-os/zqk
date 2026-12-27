@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -403,16 +404,32 @@ func TestGuardManualRefFieldUpdates_refusesWithoutReasonCode(t *testing.T) {
 	}
 }
 
-func TestGuardManualRefFieldUpdates_overrideWithReasonCodePasses(t *testing.T) {
+// Without a processor the override friction still runs: a vague reason is refused
+// (or CI refuses first) instead of the guard passing unchecked.
+func TestGuardOverride_WithoutProcessorFailsClosedOnVagueReason(t *testing.T) {
 	t.Parallel()
-	cmd := &cobra.Command{}
-	cmd.Flags().Bool("override", true, "")
-	cmd.Flags().String("reason-code", "human audited emergency override", "")
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
-		"requirement_refs": []any{"REQ-1"},
-	})
-	if err != nil {
-		t.Fatalf("expected override with reason-code to pass, got %v", err)
+	cases := []struct {
+		name    string
+		reason  string
+		guard   func(*cobra.Command, *cli.Processor, string, string, map[string]any, map[string]any) error
+		updates map[string]any
+	}{
+		{name: "reference field", reason: "human audited emergency override", guard: guardManualRefFieldUpdates,
+			updates: map[string]any{"requirement_refs": []any{"REQ-1"}}},
+		{name: "provenance field", reason: "emergency audit data recovery", guard: guardManualSystemProvenanceFields,
+			updates: map[string]any{"created_at": "2026-01-01T00:00:00Z"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := &cobra.Command{}
+			cmd.Flags().Bool("override", true, "")
+			cmd.Flags().String("reason-code", tc.reason, "")
+			err := tc.guard(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, tc.updates)
+			if err == nil || (!strings.Contains(err.Error(), "--reason-code must be a descriptive justification") && !strings.Contains(err.Error(), "blocked in CI")) {
+				t.Fatalf("override with a vague reason must fail closed, got %v", err)
+			}
+		})
 	}
 }
 
@@ -470,19 +487,6 @@ func TestGuardManualSystemProvenanceFields_overrideRequiresReasonCode(t *testing
 	}
 	if !strings.Contains(err.Error(), "--reason-code is required") {
 		t.Fatalf("expected reason-code required message, got %v", err)
-	}
-}
-
-func TestGuardManualSystemProvenanceFields_overrideWithReasonCodePasses(t *testing.T) {
-	t.Parallel()
-	cmd := &cobra.Command{}
-	cmd.Flags().Bool("override", true, "")
-	cmd.Flags().String("reason-code", "emergency audit data recovery", "")
-	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
-		"created_at": "2026-01-01T00:00:00Z",
-	})
-	if err != nil {
-		t.Fatalf("expected override with reason-code to pass, got %v", err)
 	}
 }
 
