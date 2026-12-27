@@ -493,6 +493,17 @@ func evalRefuseDuplicateRefs(obj map[string]any, cfg map[string]any) []Validatio
 	return errs
 }
 
+// UnknownFieldErrors reports fields of obj absent from kind's resolved spec when kind's overlay
+// carries the refuse_unknown_fields rule, so callers reject exactly what promote would refuse.
+func UnknownFieldErrors(kind string, obj map[string]any) []ValidationError {
+	for _, rule := range kindOverlayRules(kind, IntentCreate) {
+		if rule.Op == OpRefuseUnknownFields {
+			return evalRefuseUnknownFields(kind, obj, rule.Config)
+		}
+	}
+	return nil
+}
+
 func evalRefuseUnknownFields(kind string, obj map[string]any, cfg map[string]any) []ValidationError {
 	loader := objects.GetGlobalSpecLoader()
 	spec, err := loader.LoadSpecWithInheritance(kind + ".yaml")

@@ -67,6 +67,9 @@ func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
 				defaultClaudeCodePreEditEntry(projectRoot),
 				defaultClaudeCodePreCommandEntry(projectRoot),
 			},
+			"SubagentStart": []any{
+				defaultClaudeCodeSubagentStartEntry(projectRoot),
+			},
 			"Stop": []any{
 				defaultClaudeCodeStopEntry(projectRoot),
 			},
@@ -263,6 +266,21 @@ func defaultClaudeCodePreToolUseEntry(projectRoot string) map[string]any {
 	}
 }
 
+// defaultClaudeCodeSubagentStartEntry runs pre-subagent on SubagentStart, the only Claude Code
+// event whose additionalContext reaches the subagent rather than the parent (#3502). It has no
+// matcher so every agent type gets standing context; the hook itself skips utility agents.
+func defaultClaudeCodeSubagentStartEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": claudeHookCommand(projectRoot, "pre-subagent", false),
+				"timeout": float64(30),
+			},
+		},
+	}
+}
+
 func defaultClaudeCodePreEditEntry(projectRoot string) map[string]any {
 	return map[string]any{
 		"matcher": "Edit|Write|MultiEdit|NotebookEdit",
@@ -404,6 +422,13 @@ func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, b
 			changed = true
 		}
 		hooksMap["PreToolUse"] = preToolUse
+
+		subagentStart, _ := hooksMap["SubagentStart"].([]any)
+		subagentStart, subagentStartChanged := upsertManagedClaudeHookEntry(subagentStart, defaultClaudeCodeSubagentStartEntry(projectRoot), "agent hook pre-subagent")
+		if subagentStartChanged {
+			changed = true
+		}
+		hooksMap["SubagentStart"] = subagentStart
 
 		stopHooks, _ := hooksMap["Stop"].([]any)
 		stopHooks, stopChanged := upsertManagedClaudeHookEntry(stopHooks, defaultClaudeCodeStopEntry(projectRoot), "agent hook continuation")

@@ -132,6 +132,8 @@ type claudeCodeHookInput struct {
 	ToolInput      map[string]any `json:"tool_input"`
 	Cwd            string         `json:"cwd"`
 	WorkspaceRoots []string       `json:"workspace_roots"`
+	AgentID        string         `json:"agent_id"`
+	AgentType      string         `json:"agent_type"`
 }
 
 type claudeCodePreToolUseOutput struct {
@@ -566,30 +568,40 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	return runClaudeCodePreSubagentHookWithOpts(ctx, sec, sp, projectRoot, preSubagentHookOpts{}, in, out)
 }
 
+// runClaudeCodePreSubagentHookWithOpts serves both Claude Code events wired to pre-subagent.
+// PreToolUse additionalContext is added to the parent session, so subagent context travels on
+// SubagentStart (standing context) and on PreToolUse updatedInput (task context) instead.
 func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {
+	hookIn, parsed := parseClaudeCodeHookInput(in, "pre-subagent claude_code")
+	if parsed && strings.EqualFold(strings.TrimSpace(hookIn.HookEventName), claudeCodeSubagentStartEvent) {
+		return runClaudeCodeSubagentStartHook(ctx, sec, sp, projectRoot, hookOpts, hookIn, out)
+	}
 	if sp == nil {
 		if strings.TrimSpace(hookOpts.templateID) != "" {
 			return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID))
 		}
 		return nil
 	}
-
-	hookIn, ok := parseClaudeCodeHookInput(in, "pre-subagent claude_code")
-	if !ok {
+	if !parsed || hookIn.ToolName != "Agent" || hookIn.ToolInput == nil {
 		return nil
 	}
 
-	if hookIn.ToolName != "Agent" || hookIn.ToolInput == nil {
+	rawPrompt := objects.GetString(hookIn.ToolInput, "prompt")
+	if strings.TrimSpace(rawPrompt) == "" {
 		return nil
 	}
 
-	rawPrompt, ok := hookIn.ToolInput["prompt"].(string)
-	if !ok || strings.TrimSpace(rawPrompt) == "" {
+	// Only an explicit kernel task or per-call template is task context. Everything else is
+	// standing context delivered by SubagentStart, so tool_input stays byte-identical and
+	// Claude Code auto mode has nothing to re-review (#1612).
+	carriesTask := extractKernelTaskID(rawPrompt) != "" || extractTemplateIDFromArgs(hookIn.ToolInput, "") != ""
+	strict := strings.TrimSpace(hookOpts.templateID) != "" || hookOpts.maxTokens > 0
+	if !carriesTask && !strict {
 		return nil
 	}
 
-	subagentType, _ := hookIn.ToolInput["subagent_type"].(string)
-	prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+	subagentType := objects.GetString(hookIn.ToolInput, "subagent_type")
+	hydrated, changed, err := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 		vendor:       agentprompt.HostClaudeCode,
 		subagentType: subagentType,
 		hostModel:    extractHostModelFromArgs(hookIn.ToolInput),
@@ -600,25 +612,27 @@ func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.Secur
 	if err != nil {
 		return emitClaudeCodePreEditDenyWithReason(out, err.Error())
 	}
-	if !ok {
+	if !carriesTask || !changed {
 		return nil
 	}
-	kernelCtx := prepared.Prompt
 
 	// Best-effort attribution recording so `zqk agent usage ingest` can correlate subagent
 	// token spend back to target persona, context hash, and kernel object.
-	recordHookSubagentAttribution(projectRoot, swarm.UsageVendorClaudeCode, hookIn.SessionID, subagentType, kernelCtx, rawPrompt)
+	recordHookSubagentAttribution(projectRoot, swarm.UsageVendorClaudeCode, hookIn.SessionID, subagentType, hydrated, rawPrompt)
 
-	// Deliver ZQK kernel context via additionalContext without emitting updatedInput so
-	// tool_input.prompt remains byte-identical (required by Claude Code auto mode).
-	// Do NOT emit permissionDecision: leaving it unset preserves the operator's normal permission prompt.
-	hookOut := claudeCodePreToolUseOutput{
+	// updatedInput replaces the whole tool input, so every caller field is carried over.
+	// permissionDecision stays unset: "allow" would auto-approve the launch. In auto mode
+	// Claude Code may deny the changed call once and re-send it; the re-sent prompt already
+	// carries this exact context, so hydrateSinglePromptStrict reports no change and the
+	// hook emits nothing.
+	updatedInput := cloneMapShallow(hookIn.ToolInput)
+	updatedInput["prompt"] = hydrated
+	return encodeHookJSON(out, claudeCodePreToolUseOutput{
 		HookSpecificOutput: claudeCodePreToolUseSpecific{
-			HookEventName:     "PreToolUse",
-			AdditionalContext: kernelCtx,
+			HookEventName: claudeCodePreToolUseEvent,
+			UpdatedInput:  updatedInput,
 		},
-	}
-	return encodeHookJSON(out, hookOut)
+	})
 }
 
 func runCursorPreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {

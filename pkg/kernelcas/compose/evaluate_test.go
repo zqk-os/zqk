@@ -2,6 +2,7 @@ package compose
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -38,6 +39,40 @@ func TestEvalRefuseUnknownFields_CompositionFieldsAllowed(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected nonexistent_garbage_field_xyz to be flagged as unknown, got: %v", errs)
+	}
+}
+
+func TestUnknownFieldErrors_FollowsOverlayRule_GH3533(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		kind string
+		want []string
+	}{
+		{name: "backlog_item_refuses_unknown_fields", kind: objects.KindBacklogItem, want: []string{"technical_debt_refs"}},
+		{name: "goal_overlay_has_no_unknown_field_rule", kind: objects.KindGoal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			obj := map[string]any{
+				objects.FieldKeyID:    "X-001",
+				objects.FieldKeyKind:  tc.kind,
+				objects.FieldKeyTitle: "A valid title",
+				"technical_debt_refs": []any{"TDE-001"},
+			}
+			var got []string
+			for _, e := range UnknownFieldErrors(tc.kind, obj) {
+				if e.Rule != "unknown_field" {
+					t.Errorf("unexpected rule %q for %s", e.Rule, e.Field)
+				}
+				got = append(got, e.Field)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("UnknownFieldErrors(%s) fields = %v, want %v", tc.kind, got, tc.want)
+			}
+		})
 	}
 }
 
