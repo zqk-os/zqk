@@ -4,12 +4,14 @@ package system
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -232,6 +234,9 @@ func collectResultsForCompletion(vpc *ValidationProgressContext, failedCopy map[
 
 	for objectID := range vpc.EnqueuedObjectIDs {
 		result, missing := wave5CollectSingleObjectResult(vpc, objectID, failedCopy)
+		if result.ObjectID != objectID && vpc.EnqueuedObjectIDs[result.ObjectID] {
+			continue
+		}
 		if missing {
 			missingStateCount++
 		}
@@ -294,8 +299,22 @@ func wave5BuildMissingStateCheckResult(vpc *ValidationProgressContext, objectID 
 		return result, false
 	}
 
+	if fileID := wave5FileIDBehindCacheKey(filePath, objectID); fileID != emptyValue {
+		if state, ok := vpc.Validator.GetCachedState(fileID); ok && state != nil {
+			return convertValidationStateToCheckResult(state), false
+		}
+		result.ObjectID = fileID
+		result.Issues = append(result.Issues, Issue{
+			Tier:     3,
+			Category: categoryCacheCoherence,
+			Message: fmt.Sprintf("object-id cache key %q does not match id %q in %s; re-run with --refresh-cache to rebuild the object-id cache",
+				objectID, fileID, filepath.Base(filePath)),
+		})
+		return result, true
+	}
+
 	projectRoot := wave5ResolveValidationProjectRoot(vpc)
-	msg := "validation state missing at summary time (cache miss after enqueue; re-run with --force or --clear-cache)"
+	msg := "validation state missing at summary time (cache miss after enqueue; re-run the check, or add --refresh-cache to rebuild the object-id cache if it persists)"
 	if storage.IsObjectIDCachePending(projectRoot, objectID) {
 		msg = "Excluded from blocking check: validation state missing while object-id-cache pending after CAS mutation; re-run after EnsureObjectIDCacheReady"
 	}
@@ -305,6 +324,20 @@ func wave5BuildMissingStateCheckResult(vpc *ValidationProgressContext, objectID 
 		Message:  msg,
 	})
 	return result, true
+}
+
+// wave5FileIDBehindCacheKey returns the id stored in filePath when it differs
+// from the object-id cache key the object was enqueued under (a stale or cut
+// key such as "ATK-"); the validator keys its state by the file's own id.
+func wave5FileIDBehindCacheKey(filePath, cacheKey string) string {
+	if filePath == emptyValue {
+		return emptyValue
+	}
+	fileID := objects.ReadIDFromYAMLFile(filePath)
+	if fileID == cacheKey {
+		return emptyValue
+	}
+	return fileID
 }
 
 func wave5BuildValidationFailureIssue(errMsg string) Issue {
