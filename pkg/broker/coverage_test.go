@@ -18,6 +18,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -178,8 +179,8 @@ func TestRedact_NestedArgumentsAndUTF8Bounds(t *testing.T) {
 	assert.True(t, utf8.ValidString(bounded))
 	assert.True(t, strings.HasSuffix(bounded, truncatedSuffix))
 
-	assert.Equal(t, "", truncateUTF8("abc", 0))
-	assert.Equal(t, "abc", truncateUTF8("abc", 10))
+	assert.Equal(t, "", strutil.CutUTF8Bytes("abc", 0))
+	assert.Equal(t, "abc", strutil.CutUTF8Bytes("abc", 10))
 }
 
 func TestAuditLog_FiltersNilGuardsAndCorruptionDetection(t *testing.T) {

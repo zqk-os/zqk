@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,23 +20,6 @@ const StewardEnqueueDetailMaxBytes = 512
 
 // Log events (POL-CODE-007 stable keys for dashboards).
 const LogEventStewardEnqueue = "datacell_steward_enqueue"
-
-// truncateUTF8Bytes trims s so its UTF-8 byte length is at most maxBytes
-// without splitting a multi-byte rune.
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	// Step back from maxBytes while on UTF-8 continuation bytes (10xxxxxx).
-	end := maxBytes
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end]
-}
 
 // EnqueueStewardMaintenance persists one steward enqueue JSONL record.
 func EnqueueStewardMaintenance(ctx context.Context, projectRoot string, profile datacell.StorageProfile, op datacell.MaintenanceOp, logger logging.Logger) error {
@@ -49,7 +32,7 @@ func EnqueueStewardMaintenance(ctx context.Context, projectRoot string, profile 
 		return errfmt.Errorf("enqueue steward maintenance: unknown storage_profile %q", profile)
 	}
 
-	detail := truncateUTF8Bytes(op.Detail, StewardEnqueueDetailMaxBytes)
+	detail := strutil.CutUTF8Bytes(op.Detail, StewardEnqueueDetailMaxBytes)
 
 	rec := map[string]any{
 		objects.FieldKeySchemaVersion: "steward_enqueue_v1",

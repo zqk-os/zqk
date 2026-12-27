@@ -129,13 +129,13 @@ func TestDoctorHelpersReleaseCoverage_BinaryDetectionAndProbeDiagnostics(t *test
 		t.Errorf("pollution = %v", err)
 	}
 
-	if got := truncateDoctorLine("a\nb", 0); got != "" {
+	if got := doctorLineTruncation.Apply("a\nb", 0); got != "" {
 		t.Errorf("zero length truncation = %q", got)
 	}
-	if got := truncateDoctorLine("a\nb", 10); got != "a b" {
+	if got := doctorLineTruncation.Apply("a\nb", 10); got != "a b" {
 		t.Errorf("newline replacement = %q", got)
 	}
-	if got := truncateDoctorLine("abcdef", 3); got != "abc..." {
+	if got := doctorLineTruncation.Apply("abcdef", 3); got != "abc..." {
 		t.Errorf("truncation = %q", got)
 	}
 }

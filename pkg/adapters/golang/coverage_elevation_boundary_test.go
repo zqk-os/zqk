@@ -59,7 +59,7 @@ func TestModulePath_EdgeBoundaries(t *testing.T) {
 func TestTruncateFeedback_Boundaries(t *testing.T) {
 	t.Parallel()
 
-	if got := truncateFeedback("  clean output  \n"); got != "clean output" {
+	if got := gateFeedbackTruncation.Apply("  clean output  \n", gateFeedbackLimit); got != "clean output" {
 		t.Fatalf("short feedback = %q, want %q", got, "clean output")
 	}
 
@@ -69,12 +69,12 @@ func TestTruncateFeedback_Boundaries(t *testing.T) {
 	if len(multiByteUnderRuneCap) <= gateFeedbackLimit {
 		t.Fatalf("setup invariant violated: byte len %d must exceed %d", len(multiByteUnderRuneCap), gateFeedbackLimit)
 	}
-	if got := truncateFeedback(multiByteUnderRuneCap); got != multiByteUnderRuneCap {
+	if got := gateFeedbackTruncation.Apply(multiByteUnderRuneCap, gateFeedbackLimit); got != multiByteUnderRuneCap {
 		t.Fatalf("multi-byte feedback under rune cap was unexpectedly truncated (got len=%d)", len(got))
 	}
 
 	overRuneCap := strings.Repeat("a", gateFeedbackLimit+37)
-	got := truncateFeedback(overRuneCap)
+	got := gateFeedbackTruncation.Apply(overRuneCap, gateFeedbackLimit)
 	const wantSuffix = "\n… (output truncated)"
 	if !strings.HasSuffix(got, wantSuffix) {
 		t.Fatalf("over-cap feedback missing truncation suffix: %q", got[len(got)-40:])

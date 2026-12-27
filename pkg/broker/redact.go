@@ -4,7 +4,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
@@ -166,22 +167,8 @@ func BoundOutput(input string, maxBytes int) (string, bool) {
 		return input, false
 	}
 	if limit <= len(truncatedSuffix) {
-		return truncateUTF8(input, limit), true
+		return strutil.CutUTF8Bytes(input, limit), true
 	}
 	bodyLimit := limit - len(truncatedSuffix)
-	return truncateUTF8(input, bodyLimit) + truncatedSuffix, true
-}
-
-func truncateUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return emptyValue
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+	return strutil.CutUTF8Bytes(input, bodyLimit) + truncatedSuffix, true
 }

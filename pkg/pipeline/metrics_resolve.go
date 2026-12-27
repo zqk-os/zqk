@@ -3,6 +3,8 @@ package pipeline
 import (
 	"strings"
 	"unicode"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // StageMetricsResolve is the reserved first stage when [MetricsConfig] is active. It validates
@@ -35,12 +37,12 @@ func NormalizeBucketLabels(buckets map[string]string) map[string]string {
 		if k == emptyValue {
 			continue
 		}
-		k = truncateMetricRunes(k, maxMetricKeyRunes)
+		k = strutil.CutRunes(k, maxMetricKeyRunes)
 		v = strings.TrimSpace(v)
 		if v == emptyValue {
 			continue
 		}
-		v = truncateMetricRunes(v, maxMetricValueRunes)
+		v = strutil.CutRunes(v, maxMetricValueRunes)
 		out[k] = v
 		n++
 	}
@@ -63,17 +65,6 @@ func sanitizeMetricKey(s string) string {
 		}
 	}
 	return strings.Trim(b.String(), "_-.")
-}
-
-func truncateMetricRunes(s string, max int) string {
-	if max <= 0 {
-		return emptyValue
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max])
 }
 
 func metricsResolvePreflight(pipelineKind string, cfg *MetricsConfig) StageFunc {
