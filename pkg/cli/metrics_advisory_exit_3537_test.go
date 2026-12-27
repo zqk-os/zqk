@@ -24,19 +24,35 @@ type stubExitErr struct {
 func (e stubExitErr) Error() string { return e.msg }
 func (e stubExitErr) ExitCode() int { return e.code }
 
+func newGH3537HookedMetricsStore(t *testing.T, metricsPath, chunksDir string) (*FileMetricsStore, *TimeoutHook) {
+	t.Helper()
+	store, err := NewFileMetricsStoreWithConfig(metricsPath, chunksDir, 14)
+	if err != nil {
+		t.Fatalf("NewFileMetricsStoreWithConfig: %v", err)
+	}
+	hook := NewTimeoutHook()
+	hook.SetMetricsStore(store)
+	return store, hook
+}
+
+func flushGH3537SystemCheckMetrics(t *testing.T, store *FileMetricsStore, hook *TimeoutHook) *CommandMetrics {
+	t.Helper()
+	hook.Wait()
+	store.WaitForFlushes()
+	m, err := store.GetCommandMetrics("zqk system check")
+	if err != nil || m == nil {
+		t.Fatalf("GetCommandMetrics: m=%v err=%v", m, err)
+	}
+	return m
+}
+
 func TestMetricsStore_AdvisoryExit3NotCountedAsFailure_GH3537(t *testing.T) {
 	t.Parallel()
 	tempDir := t.TempDir()
 	metricsPath := filepath.Join(tempDir, "command_metrics.json")
 	chunksDir := filepath.Join(tempDir, "command_metrics")
 
-	store, err := NewFileMetricsStoreWithConfig(metricsPath, chunksDir, 14)
-	if err != nil {
-		t.Fatalf("NewFileMetricsStoreWithConfig: %v", err)
-	}
-
-	hook := NewTimeoutHook()
-	hook.SetMetricsStore(store)
+	store, hook := newGH3537HookedMetricsStore(t, metricsPath, chunksDir)
 
 	advisoryErr := stubAdvisoryExitErr{
 		code: AdvisoryWarningExitCode,
@@ -51,13 +67,7 @@ func TestMetricsStore_AdvisoryExit3NotCountedAsFailure_GH3537(t *testing.T) {
 			t.Fatalf("run %d: expected advisory error propagated, got %v", i, gotErr)
 		}
 	}
-	hook.Wait()
-	store.WaitForFlushes()
-
-	m, err := store.GetCommandMetrics("zqk system check")
-	if err != nil || m == nil {
-		t.Fatalf("GetCommandMetrics: m=%v err=%v", m, err)
-	}
+	m := flushGH3537SystemCheckMetrics(t, store, hook)
 	if m.InvocationCount != 19 || m.AdvisoryCount != 19 || m.FailureCount != 0 || m.SuccessCount != 0 {
 		t.Fatalf("unexpected counts for advisory-only runs: %+v", m)
 	}
@@ -109,17 +119,10 @@ func TestMetricsStore_AdvisoryExit3NotCountedAsFailure_GH3537(t *testing.T) {
 func TestMetricsStore_RealFailuresStillCountedWithExitCodeAndClass_GH3537(t *testing.T) {
 	t.Parallel()
 	tempDir := t.TempDir()
-	store, err := NewFileMetricsStoreWithConfig(
+	store, hook := newGH3537HookedMetricsStore(t,
 		filepath.Join(tempDir, "command_metrics.json"),
 		filepath.Join(tempDir, "command_metrics"),
-		14,
 	)
-	if err != nil {
-		t.Fatalf("NewFileMetricsStoreWithConfig: %v", err)
-	}
-
-	hook := NewTimeoutHook()
-	hook.SetMetricsStore(store)
 
 	if err := hook.WrapCommand(context.Background(), "zqk", []string{"system", "check"}, func(context.Context) error {
 		return stubExitErr{code: 1, msg: "object \"BLI-MISSING\" not found"}
@@ -146,13 +149,7 @@ func TestMetricsStore_RealFailuresStillCountedWithExitCodeAndClass_GH3537(t *tes
 	}); err != nil {
 		t.Fatalf("expected clean exit 0, got %v", err)
 	}
-	hook.Wait()
-	store.WaitForFlushes()
-
-	m, err := store.GetCommandMetrics("zqk system check")
-	if err != nil || m == nil {
-		t.Fatalf("GetCommandMetrics: m=%v err=%v", m, err)
-	}
+	m := flushGH3537SystemCheckMetrics(t, store, hook)
 	if m.InvocationCount != 5 || m.SuccessCount != 1 || m.FailureCount != 4 || m.AdvisoryCount != 0 {
 		t.Fatalf("real failures must still be counted as failures: %+v", m)
 	}
