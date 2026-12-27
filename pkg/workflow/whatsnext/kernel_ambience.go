@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -824,7 +825,7 @@ func LoadEmployedWorkflowHints(ctx context.Context, sp storage.ObjectStorageProv
 		if title == "" {
 			title = koi.GetString(obj, objects.FieldKeyName)
 		}
-		summary := truncateRunes(firstNonEmptyLine(koi.GetString(obj, objects.FieldKeyDescription)), MaxEmployedWorkflowSummaryLen)
+		summary := workflowSummaryTruncation.Apply(firstNonEmptyLine(koi.GetString(obj, objects.FieldKeyDescription)), MaxEmployedWorkflowSummaryLen)
 		src := "active"
 		rank := 100
 		if s, ok := preferred[id]; ok {
@@ -916,19 +917,7 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-func truncateRunes(s string, max int) string {
-	if max <= 0 || s == "" {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	if max < 2 {
-		return string(r[:max])
-	}
-	return string(r[:max-1]) + "…"
-}
+var workflowSummaryTruncation = strutil.Truncation{Marker: strutil.Ellipsis, MarkerWithinLimit: true, KeepWhenUnlimited: true}
 
 // ProjectStewardFocus is the TPM thought projector: what kernel health demands next.
 // correspondenceHint is optional (ack_then_continue / await_peer_ack_keep_working).

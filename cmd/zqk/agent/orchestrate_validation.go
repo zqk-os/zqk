@@ -260,7 +260,7 @@ func reportUnconfiguredValidation(ctx context.Context, state *orchestratorState,
 	for _, entry := range skipped {
 		fmt.Fprintf(&msg, "   - skipped linked test case %s\n", entry)
 	}
-	if state.cmd != nil && !orchestrateHumanFormat(cli.GetFormat(state.cmd)) {
+	if !state.output.humanFormat(state.cmd) {
 		// A status line would corrupt structured output, so the notice rides in the result.
 		notice := map[string]any{objects.FieldKeyID: itemID, objects.FieldKeyTitle: title}
 		if len(skipped) > 0 {

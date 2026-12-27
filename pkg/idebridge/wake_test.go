@@ -32,10 +32,10 @@ func TestQueueWakeAttn_disabled(t *testing.T) {
 }
 
 func TestTruncateRunes(t *testing.T) {
-	if got := truncateRunes("abcd", 10); got != "abcd" {
+	if got := wakeAttnTruncation.Apply("abcd", 10); got != "abcd" {
 		t.Fatalf("got %q", got)
 	}
-	if got := truncateRunes("abcdefghij", 4); got != "abcd…" {
+	if got := wakeAttnTruncation.Apply("abcdefghij", 4); got != "abcd…" {
 		t.Fatalf("got %q", got)
 	}
 	_ = filepath.Separator

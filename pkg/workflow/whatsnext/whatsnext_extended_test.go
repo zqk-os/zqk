@@ -642,19 +642,19 @@ func TestWhatsNextExtended_WorkflowAndStringHelpers(t *testing.T) {
 	}
 
 	// truncateRunes
-	if s := truncateRunes("", 10); s != "" {
+	if s := workflowSummaryTruncation.Apply("", 10); s != "" {
 		t.Fatalf("expected empty, got %q", s)
 	}
-	if s := truncateRunes("hello", 0); s != "hello" {
+	if s := workflowSummaryTruncation.Apply("hello", 0); s != "hello" {
 		t.Fatalf("expected hello for max 0, got %q", s)
 	}
-	if s := truncateRunes("hello", 10); s != "hello" {
+	if s := workflowSummaryTruncation.Apply("hello", 10); s != "hello" {
 		t.Fatalf("expected hello for max 10, got %q", s)
 	}
-	if s := truncateRunes("hello", 1); s != "h" {
+	if s := workflowSummaryTruncation.Apply("hello", 1); s != "h" {
 		t.Fatalf("expected h for max 1, got %q", s)
 	}
-	if s := truncateRunes("hello world", 5); s != "hell…" {
+	if s := workflowSummaryTruncation.Apply("hello world", 5); s != "hell…" {
 		t.Fatalf("expected hell… for max 5, got %q", s)
 	}
 }

@@ -61,7 +61,7 @@ func (WorktreeBuildCheck) Verify(ctx context.Context, worktreeRoot string) error
 	cmd.Dir = worktreeRoot
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		msg := truncateFeedback(string(out))
+		msg := gateFeedbackTruncation.Apply(string(out), gateFeedbackLimit)
 		if msg == "" {
 			msg = err.Error()
 		}

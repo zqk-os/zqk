@@ -40,6 +40,19 @@ status and lifecycle order.
 lifecycle status changes, and 'zqk object ref add/remove' for graph
 relationships.
 
+- --override --reason-code "<reason of 5+ words>": bypass a status, reference,
+or provenance field guard. On an interactive TTY, type the confirmation phrase
+to apply the change; process debt is recorded.
+
+- --override without an interactive TTY (agents, pipes): automated callers
+cannot bypass guards. The change is not applied; a technical_debt naming the
+object, field(s), guard, and reason is recorded for review, its ID is printed,
+and the command exits non-zero. With --dry-run nothing is recorded.
+
+- Override debt starts at status identified on the draft plane, which 'object
+list' omits: read it with 'zqk object get <id>' or list it with 'zqk object
+draft promote --kind technical_debt --dry-run'.
+
 - stdin: YAML data piped from another command
 
 Examples:
@@ -69,6 +82,8 @@ Examples:
   zqk update BLI-626 --unset-field stray_field
   # Advance to next lifecycle status automatically
   zqk update CRIT-9037 --auto-status
+  # Record a guarded change you cannot make as technical debt (non-TTY: change not applied, exits non-zero)
+  zqk update BLI-626 --field status=complete --override --reason-code "Blocked by the status guard; record the gap for review"
 
 Usage:
   zqk object update <id>[,id...] [id...] [flags]
@@ -94,7 +109,7 @@ Flags:
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
       --kind string                          Object kind (required when using --all)
   -o, --output string                        Write output to file
-      --override[=true|false]                Human interactive TTY snap-remedy only (blocked for non-TTY/agents). Prefer promote/demote. Records process debt.
+      --override[=true|false]                Bypass a guard with --reason-code. On a TTY, confirm to apply; records process debt. Without an interactive TTY the change is not applied: records a technical_debt, prints its ID, exits non-zero.
   -q, --quiet[=true|false]                   Suppress non-essential output
       --reason-code string                   Required descriptive reason (≥5 words) when using --override
       --relaxed[=true|false]                 Relax integrity constraints during update (allow references to objects that will be created later in batch operations)

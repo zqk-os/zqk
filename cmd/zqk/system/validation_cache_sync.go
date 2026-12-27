@@ -119,13 +119,17 @@ func EnqueueValidationForObject(projectRoot, objectID, kind, filePath string) {
 		return
 	}
 	pr, id, k, fp := projectRoot, objectID, kind, filePath
+	inFlight := incrementalValidationStateFor(pr)
+	inFlight.add(1)
 	err := incrementalValidationPool().SubmitNonBlocking(context.Background(), func(context.Context) error {
+		defer inFlight.add(-1)
 		if runErr := RunEnqueueValidationForObjectViaPipeline(pr, id, k, fp); runErr != nil {
 			logging.LogSwallowedError(runErr)
 		}
 		return nil
 	})
 	if err != nil {
+		inFlight.add(-1)
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Debug("Enqueue validation dropped (pool full or stopped)").
 			ObjectID(id).
 			Kind(k).

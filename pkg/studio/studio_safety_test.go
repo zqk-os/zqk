@@ -12,13 +12,13 @@ import (
 
 func TestStudio_SafetyBoundsUTF8AndNilGuards(t *testing.T) {
 	t.Run("truncateText preserves UTF-8 runes and handles non-positive max", func(t *testing.T) {
-		if got := truncateText("hello", 0); got != "" {
+		if got := replyAckTruncation.Apply("hello", 0); got != "" {
 			t.Fatalf("expected empty string for max=0, got %q", got)
 		}
-		if got := truncateText("hello", -5); got != "" {
+		if got := replyAckTruncation.Apply("hello", -5); got != "" {
 			t.Fatalf("expected empty string for max=-5, got %q", got)
 		}
-		got := truncateText("🚀✨🎯🔥", 2)
+		got := replyAckTruncation.Apply("🚀✨🎯🔥", 2)
 		if !utf8.ValidString(got) || got != "🚀✨..." {
 			t.Fatalf("expected valid UTF-8 rune truncation '🚀✨...', got %q", got)
 		}

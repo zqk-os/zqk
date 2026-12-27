@@ -15,7 +15,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -87,8 +86,8 @@ func newRunCmd() *cobra.Command {
 
 			tmpl.Remediation.AutoMint = autoMint
 
-			engine := eval.NewEngine(root)
-			result, err := engine.Execute(context.Background(), tmpl, targetFlag)
+			engine := eval.NewEngine(root).WithRemediationSink(newKernelRemediationMinter(cmd, root))
+			result, err := engine.Execute(concurrency.ContextOrBackground(cmd.Context()), tmpl, targetFlag)
 			if err != nil {
 				return err
 			}
@@ -98,6 +97,9 @@ func newRunCmd() *cobra.Command {
 			}
 
 			if !result.Passed {
+				if result.RemediationError != "" {
+					return errfmt.Errorf("evaluation failed against template %s (%s)", tmpl.TemplateID, result.RemediationError)
+				}
 				return errfmt.Errorf("evaluation failed against template %s", tmpl.TemplateID)
 			}
 			return nil
@@ -169,6 +171,10 @@ func renderEvalRunOutput(out io.Writer, formatNorm string, tmpl *eval.EvalTempla
 				fmt.Fprintf(out, "  • %s\n", rem)
 			}
 		}
+		if result.RemediationError != "" {
+			fmt.Fprintln(out, "\n--- Remediation Not Recorded ---")
+			fmt.Fprintf(out, "  %s\n", result.RemediationError)
+		}
 		return nil
 	}
 }
@@ -186,7 +192,8 @@ func newValidateCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Eval template %s (%s) is valid.\n", tmpl.TemplateID, tmpl.Title)
+			fmt.Fprintf(cmd.OutOrStdout(), "✓ Eval template %s (%s) is valid (%d fast_path rule(s), %d rubric item(s)).\n",
+				tmpl.TemplateID, tmpl.Title, len(tmpl.FastPath.Rules), len(tmpl.RubricItems))
 			return nil
 		},
 	})
@@ -238,18 +245,17 @@ func newMatrixCmd() *cobra.Command {
 func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) error {
 	if st := existingStorageProvider(cmd, root); st != nil {
 		ctx := concurrency.ContextOrBackground(cmd.Context())
-		secCtx := pkgctx.GetSecurityContext(ctx)
-		if secCtx == nil {
-			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+		obj, readErr := st.Read(ctx, evalSecurityContext(ctx), sessionID)
+		if readErr == nil && obj != nil {
+			return nil
 		}
-		obj, readErr := st.Read(ctx, secCtx, sessionID)
+		if sessionExistsReadOnlyOnDisk(root, sessionID) {
+			return nil
+		}
 		if readErr != nil {
 			return errfmt.Errorf("session %s: object not found: %w", sessionID, readErr)
 		}
-		if obj == nil {
-			return errfmt.Errorf("session %s: object not found", sessionID)
-		}
-		return nil
+		return errfmt.Errorf("session %s: object not found", sessionID)
 	}
 	if sessionExistsReadOnlyOnDisk(root, sessionID) {
 		return nil
@@ -271,13 +277,20 @@ func existingStorageProvider(cmd *cobra.Command, root string) storage.ObjectStor
 	return nil
 }
 
-// sessionExistsReadOnlyOnDisk checks for a convergence session under <root>/.zqk/process
-// without initializing FileObjectStorage or opening/writing .zqk/wal/object.wal.
+// sessionExistsReadOnlyOnDisk checks for a convergence session in every plane `zqk object get` reads
+// (stream overlay, draft plane, CAS index, plain process YAML) without initializing FileObjectStorage
+// or opening/writing .zqk/wal/object.wal.
 func sessionExistsReadOnlyOnDisk(root, sessionID string) bool {
 	if strings.TrimSpace(root) == "" || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	if overlay := storage.GetStreamBackedObjectFilePath(root, objects.KindConvergenceSession, sessionID); overlay != "" {
+		return true
+	}
+	if storage.ObjectDraftPlaneExists(root, objects.KindConvergenceSession, sessionID) {
+		return true
+	}
+	if storage.CasBackedObjectID(root, objects.KindConvergenceSession, sessionID) {
 		return true
 	}
 	kindDir := filepath.Join(root, paths.ProjectDataDir, "process", objects.GetDirectoryFromKind(objects.KindConvergenceSession))

@@ -93,13 +93,13 @@ func TestCanonicalizeStructuralEdge_AllDirections(t *testing.T) {
 }
 
 func TestTruncateText(t *testing.T) {
-	if got := truncateText("  short  ", 10); got != "short" {
+	if got := replyAckTruncation.Apply("  short  ", 10); got != "short" {
 		t.Fatalf("truncateText short = %q, want %q", got, "short")
 	}
-	if got := truncateText("  exact  ", 5); got != "exact" {
+	if got := replyAckTruncation.Apply("  exact  ", 5); got != "exact" {
 		t.Fatalf("truncateText exact = %q, want %q", got, "exact")
 	}
-	if got := truncateText("  hello world  ", 5); got != "hello..." {
+	if got := replyAckTruncation.Apply("  hello world  ", 5); got != "hello..." {
 		t.Fatalf("truncateText long = %q, want %q", got, "hello...")
 	}
 }
