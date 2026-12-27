@@ -295,12 +295,14 @@ func TestScenarioBuilder_CreateObjectInLayer(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, layerCreated)
 
-	// 2. Invalid object missing required fields -> should return error and not crash
-	invalidObj := map[string]any{
+	// 2. Data-file objects only need a kind: the builder defaults schema_version and persists the rest as-is.
+	sparseObj := map[string]any{
 		objects.FieldKeyKind: "goal",
-		// missing title/status
 	}
-	_ = builder.createObjectInLayer(ctx, invalidObj, 1, 0, state, layerCreatedMu, layerSkippedMu, &layerCreated)
+	err = builder.createObjectInLayer(ctx, sparseObj, 1, 0, state, layerCreatedMu, layerSkippedMu, &layerCreated)
+	assert.NoError(t, err)
+	assert.Equal(t, 2, layerCreated)
+	assert.Equal(t, objects.DefaultSchemaVersion, sparseObj[objects.FieldKeySchemaVersion])
 }
 
 func TestScenarioBuilder_BuildFromObjects(t *testing.T) {
@@ -414,7 +416,9 @@ func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 		ChangePolicy:      "reconstruct",
 		SourceProjectRoot: proj.Root,
 	}
-	_, _ = handleHashChange(ctx, builder, proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReconstruct, obj)
+	resObj, ok = handleHashChange(ctx, builder, proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReconstruct, obj)
+	assert.True(t, ok, "reconstruct falls back to the current state when the journal has no history")
+	assert.Equal(t, obj, resObj)
 
 	configVerify := &ScenarioCopyConfig{
 		SnapshotHashes: map[string]string{
@@ -427,8 +431,9 @@ func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 	assert.True(t, proceed)
 	assert.NotNil(t, res)
 
-	res, _ = verifyObjectHash(ctx, builder, proj.FileStorage, "GOAL-001", "goal", configVerify, obj)
-	assert.NotNil(t, res)
+	res, proceed = verifyObjectHash(ctx, builder, proj.FileStorage, "GOAL-001", "goal", configVerify, obj)
+	assert.True(t, proceed, "an unhashable source object proceeds with its current state")
+	assert.Equal(t, obj, res)
 }
 
 func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
