@@ -8,17 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"gopkg.in/yaml.v3"
@@ -121,10 +119,7 @@ func TestFixHashes_FlagsValidationAndReporting(t *testing.T) {
 	assert.NoError(t, err)
 
 	// 2. showProgress
-	cmd := &cobra.Command{}
-	var buf bytes.Buffer
-	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
-	cmd.SetContext(ctx)
+	cmd, buf := newOutputCaptureCmd()
 
 	// Quiet suppresses output
 	showProgress(cmd, true, 0, 50)
@@ -168,16 +163,10 @@ func TestFixHashes_FlagsValidationAndReporting(t *testing.T) {
 
 func TestFixRegistration_ScanningAndEdgeCases(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	// 1. notifyScanning
-	cmd := &cobra.Command{}
-	var buf bytes.Buffer
-	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
-	cmd.SetContext(ctx)
+	cmd, buf := newOutputCaptureCmd()
 
 	notifyScanning(cmd, true)
 	assert.Empty(t, buf.String())
@@ -261,10 +250,7 @@ func TestFixRegistration_ScanningAndEdgeCases(t *testing.T) {
 func TestValidateYAML_ElevationBranches(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	cmd := &cobra.Command{}
-	var buf bytes.Buffer
-	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
-	cmd.SetContext(ctx)
+	cmd, buf := newOutputCaptureCmd()
 
 	// 1. processSingleYAMLFile with invalid YAML
 	badFile := filepath.Join(tmpDir, "bad.yaml")
@@ -293,10 +279,7 @@ func TestValidateYAML_ElevationBranches(t *testing.T) {
 
 func TestMigrate_ElevationBranches(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	cmd := NewMigrateCmd()
 	initTestCmdContext(t, cmd, proj.Root, nil)

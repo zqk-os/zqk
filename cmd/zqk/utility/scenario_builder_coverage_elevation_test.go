@@ -12,26 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	instancebuilders "github.com/zqk-os/zqk/pkg/specbuilder/instance_builders"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestScenarioBuilder_InfrastructureFileAndDirCopy(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{logger: true})
+	tmpDir, builder := h.root, h.builder
 
 	// Test copyFile
 	sourceFile := filepath.Join(tmpDir, "source.txt")
@@ -69,17 +61,8 @@ func TestScenarioBuilder_InfrastructureFileAndDirCopy(t *testing.T) {
 
 func TestScenarioBuilder_HandleLoadFromScenario(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := proj.FileStorage
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true}, fileStorage: true, logger: true})
+	proj, builder := h.proj, h.builder
 
 	ctx := storage.WithSkipWriteBehind(context.Background())
 
@@ -96,7 +79,7 @@ func TestScenarioBuilder_HandleLoadFromScenario(t *testing.T) {
 			"default_count": 10,
 		},
 	}
-	require.NoError(t, storageProvider.Create(storage.WithSkipWriteBehind(ctx), builder.secCtx, scenarioObj))
+	require.NoError(t, h.storage.Create(storage.WithSkipWriteBehind(ctx), builder.secCtx, scenarioObj))
 
 	// Test loading directly by ID
 	err := handleLoadFromScenario(builder, scenarioID, proj.Root)
@@ -189,17 +172,12 @@ func TestScenarioBuilder_LifecycleToObjectMap_FullFeatures(t *testing.T) {
 
 func TestConfigureBuilderFromFlags_Validation(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
+	h := newScenarioHarness(t, scenarioHarnessOpts{})
+	builder := h.builder
 
 	// Missing kinds
 	flags := &ScenarioBuilderFlags{
-		TargetDir: tmpDir,
+		TargetDir: h.root,
 		Kinds:     []string{},
 	}
 	err := configureBuilderFromFlags(builder, flags)
@@ -222,17 +200,11 @@ func TestConfigureBuilderFromFlags_Validation(t *testing.T) {
 
 func TestScenarioBuilder_CopyScenarioBuilderProfileAndConfigFile(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{logger: true})
+	tmpDir := h.root
 
 	// Test copyScenarioBuilderProfile
-	err := builder.copyScenarioBuilderProfile(tmpDir)
+	err := h.builder.copyScenarioBuilderProfile(tmpDir)
 	assert.NoError(t, err)
 
 	expectedProfilePath := filepath.Join(tmpDir, "pkg", "cli", "profiles", ScenarioBuilderProfileName+".yaml")
@@ -243,39 +215,19 @@ func TestScenarioBuilder_CopyScenarioBuilderProfileAndConfigFile(t *testing.T) {
 	require.NoError(t, fileutil.WriteFile(srcConfig, []byte("key: value\n"), paths.FilePerm644))
 
 	dstConfig := filepath.Join(tmpDir, "copied_config.yaml")
-	err = builder.copyConfigFile(srcConfig, dstConfig)
+	err = h.builder.copyConfigFile(srcConfig, dstConfig)
 	assert.NoError(t, err)
 	assert.True(t, fileutil.Exists(dstConfig))
 
 	// Error path: source does not exist
-	err = builder.copyConfigFile(filepath.Join(tmpDir, "nonexistent.yaml"), dstConfig)
+	err = h.builder.copyConfigFile(filepath.Join(tmpDir, "nonexistent.yaml"), dstConfig)
 	assert.Error(t, err)
 }
 
 func TestScenarioBuilder_CreateObjectInLayer(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, proj.Root)
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	counter := 0
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &sync.WaitGroup{},
-		validationCounter:   &counter,
-		validationCounterMu: &sync.Mutex{},
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, logger: true})
+	builder, state := h.builder, h.layer
 
 	layerCreatedMu := &sync.Mutex{}
 	layerSkippedMu := &sync.Mutex{}
@@ -307,20 +259,13 @@ func TestScenarioBuilder_CreateObjectInLayer(t *testing.T) {
 
 func TestScenarioBuilder_BuildFromObjects(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true, shutdownHashRegistries: true}, fileStorage: true, logger: true})
+	proj, builder := h.proj, h.builder
 	targetDir := filepath.Join(proj.Root, "target_scenario")
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(targetDir)
 		storage.ShutdownHashRegistriesForProjectTesting(targetDir)
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-		storage.ShutdownHashRegistriesForProjectTesting(proj.Root)
 	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
 
 	builder.config.TargetDir = targetDir
 	builder.copyConfig = &ScenarioCopyConfig{
@@ -340,15 +285,7 @@ func TestScenarioBuilder_BuildFromObjects(t *testing.T) {
 
 func TestScenarioBuilder_AddKindSpecificFieldsToBuilder(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
+	builder := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true}, fileStorage: true}).builder
 
 	kinds := []string{
 		objects.KindAccount,
@@ -379,16 +316,7 @@ func TestScenarioBuilder_AddKindSpecificFieldsToBuilder(t *testing.T) {
 
 func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true}, fileStorage: true, logger: true})
 
 	ctx := context.Background()
 	obj := map[string]any{
@@ -398,25 +326,25 @@ func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 
 	configReject := &ScenarioCopyConfig{
 		ChangePolicy:      "reject",
-		SourceProjectRoot: proj.Root,
+		SourceProjectRoot: h.proj.Root,
 	}
-	resObj, ok := handleHashChange(ctx, builder, proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReject, obj)
+	resObj, ok := handleHashChange(ctx, h.builder, h.proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReject, obj)
 	assert.Nil(t, resObj)
 	assert.False(t, ok)
 
 	configInclude := &ScenarioCopyConfig{
 		ChangePolicy:      "include",
-		SourceProjectRoot: proj.Root,
+		SourceProjectRoot: h.proj.Root,
 	}
-	resObj, ok = handleHashChange(ctx, builder, proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configInclude, obj)
+	resObj, ok = handleHashChange(ctx, h.builder, h.proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configInclude, obj)
 	assert.NotNil(t, resObj)
 	assert.True(t, ok)
 
 	configReconstruct := &ScenarioCopyConfig{
 		ChangePolicy:      "reconstruct",
-		SourceProjectRoot: proj.Root,
+		SourceProjectRoot: h.proj.Root,
 	}
-	resObj, ok = handleHashChange(ctx, builder, proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReconstruct, obj)
+	resObj, ok = handleHashChange(ctx, h.builder, h.proj.FileStorage, "GOAL-001", "goal", "hash1", "hash2", configReconstruct, obj)
 	assert.True(t, ok, "reconstruct falls back to the current state when the journal has no history")
 	assert.Equal(t, obj, resObj)
 
@@ -425,29 +353,21 @@ func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 			"GOAL-001": "somehash",
 		},
 		ChangePolicy:      "reject",
-		SourceProjectRoot: proj.Root,
+		SourceProjectRoot: h.proj.Root,
 	}
-	res, proceed := verifyObjectHash(ctx, builder, proj.FileStorage, "GOAL-002", "goal", configVerify, obj)
+	res, proceed := verifyObjectHash(ctx, h.builder, h.proj.FileStorage, "GOAL-002", "goal", configVerify, obj)
 	assert.True(t, proceed)
 	assert.NotNil(t, res)
 
-	res, proceed = verifyObjectHash(ctx, builder, proj.FileStorage, "GOAL-001", "goal", configVerify, obj)
+	res, proceed = verifyObjectHash(ctx, h.builder, h.proj.FileStorage, "GOAL-001", "goal", configVerify, obj)
 	assert.True(t, proceed, "an unhashable source object proceeds with its current state")
 	assert.Equal(t, obj, res)
 }
 
 func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true}, fileStorage: true, logger: true})
+	fileStorage, builder := h.proj.FileStorage, h.builder
 
 	ctx := context.Background()
 	scenarioID := "SCE-888"
@@ -458,12 +378,12 @@ func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
 		objects.FieldKeyStatus:        scenarioBuilderStatusProposed,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
-	require.NoError(t, proj.FileStorage.Create(storage.WithSkipWriteBehind(ctx), builder.secCtx, scenarioObj))
+	require.NoError(t, fileStorage.Create(storage.WithSkipWriteBehind(ctx), builder.secCtx, scenarioObj))
 
 	err := builder.updateScenarioOnConflict(ctx, "Updated Conflict", scenarioID)
 	assert.NoError(t, err)
 
-	existing, err := proj.FileStorage.Read(ctx, builder.secCtx, scenarioID)
+	existing, err := fileStorage.Read(ctx, builder.secCtx, scenarioID)
 	require.NoError(t, err)
 	err = builder.updateExistingScenario(ctx, existing)
 	assert.NoError(t, err)
@@ -474,15 +394,7 @@ func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
 
 func TestScenarioBuilder_LockHelpers(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
+	builder := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, fileStorage: true}).builder
 
 	var mu sync.Mutex
 
@@ -518,13 +430,8 @@ func TestScenarioBuilder_LockHelpers(t *testing.T) {
 }
 
 func TestConfigFileWatcher_SetupDefaultWatchers(t *testing.T) {
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	watcher := NewConfigFileWatcher(tmpDir, coordinator, logger)
+	watcher := NewConfigFileWatcher(t.TempDir(), newTestCoordinator(), logger)
 	require.NotNil(t, watcher)
 
 	watcher.SetupDefaultWatchers()

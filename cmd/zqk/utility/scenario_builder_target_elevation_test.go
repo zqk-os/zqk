@@ -9,27 +9,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
-	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestScenarioBuilder_DataLoader_LockAndMetrics(t *testing.T) {
 	skipSlowUnderShort(t)
-	tmpDir := t.TempDir()
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, tmpDir)
-	builder := NewScenarioBuilder(tmpDir, storageProvider, coordinator)
+	builder := newScenarioHarness(t, scenarioHarnessOpts{}).builder
 
 	// 1. getLockMetricsRecorder
 	recorder := builder.getLockMetricsRecorder()
@@ -73,18 +63,10 @@ func TestScenarioBuilder_DataLoader_LockAndMetrics(t *testing.T) {
 
 func TestScenarioBuilder_DataLoader_PathsAndCache(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, proj.Root)
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}})
+	builder := h.builder
 	builder.config = &ScenarioBuilderConfig{
-		TargetDir: proj.Root,
+		TargetDir: h.root,
 	}
 
 	// 1. reconstructFilePath variations
@@ -98,7 +80,7 @@ func TestScenarioBuilder_DataLoader_PathsAndCache(t *testing.T) {
 	assert.Empty(t, p4)
 
 	// Nil config / empty target dir
-	bEmpty := NewScenarioBuilder("", storageProvider, coordinator)
+	bEmpty := NewScenarioBuilder("", h.storage, h.coordinator)
 	bEmpty.config = nil
 	assert.Empty(t, bEmpty.reconstructFilePath("GOAL-001", objects.KindGoal))
 
@@ -129,19 +111,10 @@ func TestScenarioBuilder_Dependency_CAS(t *testing.T) {
 
 func TestScenarioBuilder_GenerateObject_AllKindsAndDiversities(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, proj.Root)
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, logger: true})
+	builder := h.builder
 	builder.config = &ScenarioBuilderConfig{
-		TargetDir:        proj.Root,
+		TargetDir:        h.root,
 		DefaultCount:     5,
 		DefaultDiversity: 3,
 		StartTime:        time.Now().Add(-24 * time.Hour),
@@ -183,21 +156,9 @@ func TestScenarioBuilder_GenerateObject_AllKindsAndDiversities(t *testing.T) {
 
 func TestScenarioBuilder_CreateHelpers_UpdateScenario(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := proj.FileStorage
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config = &ScenarioBuilderConfig{
-		TargetDir: proj.Root,
-		Kinds:     []string{objects.KindGoal},
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, fileStorage: true, logger: true})
+	builder := h.builder
+	builder.config = newGoalOnlyScenarioConfig(h.root)
 
 	ctx := storage.WithSkipWriteBehind(context.Background())
 
@@ -220,17 +181,8 @@ func TestScenarioBuilder_CreateHelpers_UpdateScenario(t *testing.T) {
 
 func TestScenarioBuilder_CopyHelpers_HashAndReconstruct(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, proj.Root)
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, logger: true})
+	builder, storageProvider := h.builder, h.storage
 
 	ctx := storage.WithSkipWriteBehind(context.Background())
 	obj := map[string]any{
@@ -250,7 +202,7 @@ func TestScenarioBuilder_CopyHelpers_HashAndReconstruct(t *testing.T) {
 	// 2. handleHashChange - reconstruct (error fallback)
 	cfgRecon := &ScenarioCopyConfig{
 		ChangePolicy:      "reconstruct",
-		SourceProjectRoot: proj.Root,
+		SourceProjectRoot: h.proj.Root,
 	}
 	resObj, keep = handleHashChange(ctx, builder, storageProvider, "GOAL-HASH-001", objects.KindGoal, "hash1", "hash2", cfgRecon, obj)
 	assert.True(t, keep)
@@ -297,22 +249,10 @@ func TestFixHashes_ValidateObjectFields(t *testing.T) {
 
 func TestScenarioBuilder_BuildFromObjects_WithRealObject(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	targetDir := filepath.Join(proj.Root, "copy-target")
-	require.NoError(t, fileutil.MkdirAll(datacell.ProcessPrimaryDir(targetDir), paths.DirPerm755))
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, targetSubdir: "copy-target", processDir: true, logger: true})
+	builder := h.builder
 
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, targetDir)
-	builder := NewScenarioBuilder(targetDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	// Create an object in proj
+	// Create an object in the source project
 	goalID := "GOAL-BUILD-001"
 	goalObj := map[string]any{
 		objects.FieldKeyKind:   objects.KindGoal,
@@ -321,11 +261,11 @@ func TestScenarioBuilder_BuildFromObjects_WithRealObject(t *testing.T) {
 		objects.FieldKeyStatus: "active",
 	}
 	ctx := storage.WithSkipWriteBehind(context.Background())
-	require.NoError(t, proj.FileStorage.Create(ctx, builder.secCtx, goalObj))
+	require.NoError(t, h.proj.FileStorage.Create(ctx, builder.secCtx, goalObj))
 
 	builder.copyConfig = &ScenarioCopyConfig{
-		TargetDir:         targetDir,
-		SourceProjectRoot: proj.Root,
+		TargetDir:         h.root,
+		SourceProjectRoot: h.proj.Root,
 		ObjectIDs:         []string{goalID},
 		SnapshotHashes:    make(map[string]string),
 	}
@@ -336,24 +276,9 @@ func TestScenarioBuilder_BuildFromObjects_WithRealObject(t *testing.T) {
 
 func TestScenarioBuilder_BuildFromDataFile_Pipeline(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	targetDir := filepath.Join(proj.Root, "pipeline-target")
-	require.NoError(t, fileutil.MkdirAll(datacell.ProcessPrimaryDir(targetDir), paths.DirPerm755))
-
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := setupTestStorageProvider(t, targetDir)
-	builder := NewScenarioBuilder(targetDir, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-	builder.config = &ScenarioBuilderConfig{
-		TargetDir: targetDir,
-		Kinds:     []string{objects.KindGoal},
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, targetSubdir: "pipeline-target", processDir: true, logger: true})
+	builder := h.builder
+	builder.config = newGoalOnlyScenarioConfig(h.root)
 
 	builder.dataFileObjects = []map[string]any{
 		{
@@ -371,31 +296,10 @@ func TestScenarioBuilder_BuildFromDataFile_Pipeline(t *testing.T) {
 
 func TestScenarioBuilder_ProcessObjectsSequentially_ForceAndDuplicates(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := proj.FileStorage
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	counter := 0
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &sync.WaitGroup{},
-		validationCounter:   &counter,
-		validationCounterMu: &sync.Mutex{},
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, fileStorage: true, logger: true})
 
 	goalID := "GOAL-SEQ-DUP-001"
-	builder.dataFileObjects = []map[string]any{
+	h.builder.dataFileObjects = []map[string]any{
 		{
 			objects.FieldKeyKind:   objects.KindGoal,
 			objects.FieldKeyID:     goalID,
@@ -413,14 +317,14 @@ func TestScenarioBuilder_ProcessObjectsSequentially_ForceAndDuplicates(t *testin
 	ctx := storage.WithSkipWriteBehind(context.Background())
 
 	// 1. Without force: creates first, skips duplicate
-	builder.force = false
-	created, skipped := builder.processObjectsSequentially(ctx, state)
+	h.builder.force = false
+	created, skipped := h.builder.processObjectsSequentially(ctx, h.layer)
 	assert.Equal(t, 1, created)
 	assert.Equal(t, 1, skipped)
 
 	// 2. With force: updates existing duplicate
-	builder.force = true
-	builder.dataFileObjects = []map[string]any{
+	h.builder.force = true
+	h.builder.dataFileObjects = []map[string]any{
 		{
 			objects.FieldKeyKind:   objects.KindGoal,
 			objects.FieldKeyID:     goalID,
@@ -428,35 +332,14 @@ func TestScenarioBuilder_ProcessObjectsSequentially_ForceAndDuplicates(t *testin
 			objects.FieldKeyStatus: "active",
 		},
 	}
-	created, skipped = builder.processObjectsSequentially(ctx, state)
+	created, skipped = h.builder.processObjectsSequentially(ctx, h.layer)
 	assert.Equal(t, 1, created)
 	assert.Equal(t, 0, skipped)
 }
 
 func TestScenarioBuilder_CreateObjectInLayer_ForceAndDuplicates(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	storageProvider := proj.FileStorage
-	builder := NewScenarioBuilder(proj.Root, storageProvider, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
-
-	counter := 0
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &sync.WaitGroup{},
-		validationCounter:   &counter,
-		validationCounterMu: &sync.Mutex{},
-	}
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{}, fileStorage: true, logger: true})
 
 	goalID := "GOAL-LAYER-DUP-001"
 	obj := map[string]any{
@@ -471,34 +354,31 @@ func TestScenarioBuilder_CreateObjectInLayer_ForceAndDuplicates(t *testing.T) {
 	var layerCreatedMu, layerSkippedMu sync.Mutex
 
 	// 1. Initial creation
-	builder.force = false
-	err := builder.createObjectInLayer(ctx, obj, 0, 0, state, &layerCreatedMu, &layerSkippedMu, &layerCreated)
+	h.builder.force = false
+	err := h.builder.createObjectInLayer(ctx, obj, 0, 0, h.layer, &layerCreatedMu, &layerSkippedMu, &layerCreated)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, layerCreated)
 
 	// 2. Duplicate without force (silently skips)
-	err = builder.createObjectInLayer(ctx, obj, 1, 0, state, &layerCreatedMu, &layerSkippedMu, &layerCreated)
+	err = h.builder.createObjectInLayer(ctx, obj, 1, 0, h.layer, &layerCreatedMu, &layerSkippedMu, &layerCreated)
 	assert.NoError(t, err)
 
 	// 3. Duplicate with force (updates existing)
-	builder.force = true
+	h.builder.force = true
 	objUpdate := map[string]any{
 		objects.FieldKeyKind:   objects.KindGoal,
 		objects.FieldKeyID:     goalID,
 		objects.FieldKeyTitle:  "Layer Goal Updated With Force",
 		objects.FieldKeyStatus: "active",
 	}
-	err = builder.createObjectInLayer(ctx, objUpdate, 2, 0, state, &layerCreatedMu, &layerSkippedMu, &layerCreated)
+	err = h.builder.createObjectInLayer(ctx, objUpdate, 2, 0, h.layer, &layerCreatedMu, &layerSkippedMu, &layerCreated)
 	assert.NoError(t, err)
 	assert.Equal(t, 2, layerCreated)
 }
 
 func TestReadObjectFromSource(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 	ctx := context.Background()
 
