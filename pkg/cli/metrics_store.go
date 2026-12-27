@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,7 +38,25 @@ type FileMetricsStore struct {
 	pendingDeltaRecords int   // in-process delta count hint; guarded by mu
 }
 
-// cloneCommandMetricsMap returns a deep copy of the map values (struct copies); empty input yields a new empty map.
+func cloneCommandMetrics(v *CommandMetrics) *CommandMetrics {
+	if v == nil {
+		return nil
+	}
+	vCopy := *v
+	if len(v.ExitCodes) > 0 {
+		vCopy.ExitCodes = maps.Clone(v.ExitCodes)
+	} else {
+		vCopy.ExitCodes = nil
+	}
+	if len(v.ErrorClasses) > 0 {
+		vCopy.ErrorClasses = maps.Clone(v.ErrorClasses)
+	} else {
+		vCopy.ErrorClasses = nil
+	}
+	return &vCopy
+}
+
+// cloneCommandMetricsMap returns a deep copy of the map values (struct and nested map copies); empty input yields a new empty map.
 func cloneCommandMetricsMap(src map[string]*CommandMetrics) map[string]*CommandMetrics {
 	if len(src) == 0 {
 		return make(map[string]*CommandMetrics)
@@ -47,8 +66,7 @@ func cloneCommandMetricsMap(src map[string]*CommandMetrics) map[string]*CommandM
 		if v == nil {
 			continue
 		}
-		vCopy := *v
-		out[k] = &vCopy
+		out[k] = cloneCommandMetrics(v)
 	}
 	return out
 }
@@ -480,9 +498,8 @@ func (s *FileMetricsStore) GetCommandMetrics(command string) (*CommandMetrics, e
 		return nil, nil
 	}
 
-	// Return a copy
-	result := *metrics
-	return &result, nil
+	// Return a deep copy
+	return cloneCommandMetrics(metrics), nil
 }
 
 // GetAllMetrics gets all command metrics for the current active window (today).
@@ -618,8 +635,7 @@ func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 		}
 		existing, ok := dst[k]
 		if !ok || existing == nil {
-			vCopy := *v
-			dst[k] = &vCopy
+			dst[k] = cloneCommandMetrics(v)
 			continue
 		}
 
@@ -627,8 +643,11 @@ func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 		newCount := oldCount + v.InvocationCount
 		existing.InvocationCount = newCount
 		existing.SuccessCount += v.SuccessCount
+		existing.AdvisoryCount += v.AdvisoryCount
 		existing.FailureCount += v.FailureCount
 		existing.TimeoutCount += v.TimeoutCount
+		existing.ExitCodes = mergeStringIntCounts(existing.ExitCodes, v.ExitCodes)
+		existing.ErrorClasses = mergeStringIntCounts(existing.ErrorClasses, v.ErrorClasses)
 
 		if v.FastestDuration > 0 && (v.FastestDuration < existing.FastestDuration || existing.FastestDuration == 0) {
 			existing.FastestDuration = v.FastestDuration
@@ -661,4 +680,17 @@ func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 			existing.LastSeen = v.LastSeen
 		}
 	}
+}
+
+func mergeStringIntCounts(dst, src map[string]int) map[string]int {
+	if len(src) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]int, len(src))
+	}
+	for k, count := range src {
+		dst[k] += count
+	}
+	return dst
 }

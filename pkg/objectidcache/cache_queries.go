@@ -174,6 +174,7 @@ func (c *ObjectIDCache) Clear() {
 		c.metadata = nil
 		c.countByKind = nil
 		c.processDir = emptyValue
+		c.cacheDir = emptyValue
 		return nil
 	}); err != nil {
 		logging.LogSwallowedError(err)

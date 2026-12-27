@@ -3,8 +3,11 @@ package mutate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,10 +18,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/kernelcas/compose"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 // NewMutateCmd creates the top-level 'zqk mutate' command for declarative ZQL transactions.
@@ -102,16 +109,7 @@ func renderMutateReceipt(cmd *cobra.Command, format string, dryRun bool, receipt
 		return err
 	}
 
-	// Table / human output
-	statusStr := "COMMITTED"
-	switch {
-	case dryRun:
-		statusStr = "DRY-RUN VALIDATED (NOT COMMITTED)"
-	case !receipt.Committed:
-		statusStr = "ROLLED BACK"
-	}
-
-	fmt.Fprintf(out, "Transaction %s [%s]\n", receipt.TransactionID, statusStr)
+	fmt.Fprintf(out, "Transaction %s [%s]\n", receipt.TransactionID, receiptDisposition(dryRun, receipt))
 	fmt.Fprintf(out, "Isolation: %s | Total Mutations: %d\n", receipt.IsolationLevel, len(receipt.Receipts))
 	fmt.Fprintln(out, strings.Repeat("-", 60))
 
@@ -124,7 +122,110 @@ func renderMutateReceipt(cmd *cobra.Command, format string, dryRun bool, receipt
 			r.Index, r.Action, r.TargetKind, r.TargetID, r.Status, errPart)
 	}
 
+	if len(receipt.StagedDrafts) > 0 {
+		fmt.Fprintf(out, "%d object(s) staged on the draft plane: readable with 'object get', but not shown by object list, count or query until promoted:\n", len(receipt.StagedDrafts))
+		for _, d := range receipt.StagedDrafts {
+			fmt.Fprintf(out, "  %s\n", d.PromoteCommand)
+		}
+	}
 	return nil
+}
+
+// receiptDisposition never reports COMMITTED for a transaction that left objects on the draft plane.
+func receiptDisposition(dryRun bool, receipt *mutation.ZQLExecutionReceipt) string {
+	switch {
+	case dryRun:
+		return "DRY-RUN VALIDATED (NOT COMMITTED)"
+	case !receipt.Committed:
+		return "ROLLED BACK"
+	case len(receipt.StagedDrafts) == 0:
+		return "COMMITTED"
+	case len(receipt.StagedDrafts) == countNodeWrites(receipt):
+		return "STAGED AS DRAFTS"
+	default:
+		return "PARTIALLY STAGED AS DRAFTS"
+	}
+}
+
+func countNodeWrites(receipt *mutation.ZQLExecutionReceipt) int {
+	n := 0
+	for _, r := range receipt.Receipts {
+		if r.Action == mutation.ActionCreateNode || r.Action == mutation.ActionUpdateNode {
+			n++
+		}
+	}
+	return n
+}
+
+// requestsDraftPlane is true when a create names a lifecycle-preliminary status (e.g. conceptual),
+// which keeps the object on the draft plane.
+func requestsDraftPlane(kind string, fields map[string]any) bool {
+	status := objects.GetString(fields, objects.FieldKeyStatus)
+	return status != "" && objects.GetGlobalStatusChecker().IsPreliminary(kind, status)
+}
+
+// mintQualityGate applies the `zqk new` mint checks to every ZQL create_node: universal
+// quality on all creates, plus the hierarchical-parent rule on backlog items crossing CAS.
+func mintQualityGate(ctx context.Context, kind string, fields map[string]any) error {
+	obj := maps.Clone(fields)
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	obj[objects.FieldKeyKind] = kind
+	objects.CoerceMutationFields(kind, obj)
+	if err := unknownFieldError(kind, obj); err != nil {
+		return err
+	}
+	crossesCAS := !requestsDraftPlane(kind, obj)
+	if err := validation.ValidateMintQuality(ctx, kind, obj, crossesCAS); err != nil {
+		return err
+	}
+	if crossesCAS && kind == objects.KindBacklogItem &&
+		len(objects.AppendRefList(obj[objects.FieldKeyRequirementRefs], obj[objects.FieldKeyGoalRefs])) == 0 {
+		return errors.New("backlog_item crossing CAS requires a hierarchical parent: set requirement_refs or goal_refs (GH#963)")
+	}
+	return nil
+}
+
+// unknownFieldError applies the promote-time refuse_unknown_fields rule before anything is written.
+func unknownFieldError(kind string, obj map[string]any) error {
+	violations := compose.UnknownFieldErrors(kind, obj)
+	if len(violations) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(violations))
+	for _, v := range violations {
+		fields = append(fields, v.Field)
+	}
+	slices.Sort(fields)
+	return &mutation.UnknownFieldError{Kind: kind, Fields: fields}
+}
+
+// createContext crosses the CAS membrane like `zqk new --cas` (advance past a preliminary origin,
+// enforce schema required fields) unless the create explicitly asked for a preliminary status.
+func createContext(ctx context.Context, kind string, data map[string]any) context.Context {
+	if requestsDraftPlane(kind, data) {
+		return ctx
+	}
+	return pkgctx.WithStrictCASRequiredFields(pkgctx.WithPromoteOnCreate(ctx))
+}
+
+func receiptKind(r mutation.DiagnosticReceipt, data map[string]any) string {
+	if r.TargetKind != "" {
+		return r.TargetKind
+	}
+	return objects.GetString(data, objects.FieldKeyKind)
+}
+
+func engineReceiptKind(ctx context.Context, engine *mutation.TransactionEngine, r mutation.DiagnosticReceipt) string {
+	if r.TargetKind != "" {
+		return r.TargetKind
+	}
+	data, found := engine.Get(ctx, r.TargetID)
+	if !found {
+		return ""
+	}
+	return receiptKind(r, data)
 }
 
 func runMutate(cmd *cobra.Command, args []string) error {
@@ -160,7 +261,7 @@ func runMutate(cmd *cobra.Command, args []string) error {
 		program.ApplyDryRunIsolation()
 	}
 
-	executor := mutation.NewZQLExecutor(nil)
+	executor := mutation.NewZQLExecutor(nil).WithCreateGate(mintQualityGate)
 	engine := executor.Engine()
 
 	var proc *cli.Processor
@@ -188,6 +289,7 @@ func runMutate(cmd *cobra.Command, args []string) error {
 		if err := persistCommittedMutations(ctx, proc, engine, receipt); err != nil {
 			return fmt.Errorf("mutation persistence failed: %w", err)
 		}
+		markStagedDrafts(ctx, proc, receipt)
 	}
 
 	return renderMutateReceipt(cmd, flags.format, flags.dryRun, receipt)
@@ -230,11 +332,35 @@ func normalizeTimestampFieldsForPersistence(data map[string]any) {
 	}
 }
 
-func isPermissionDeniedErr(err error) bool {
-	if err == nil {
-		return false
+func isObjectExistsErr(err error) bool {
+	return errors.Is(err, storage.ErrObjectExists) || (err != nil && strings.Contains(err.Error(), "already exists"))
+}
+
+// markStagedDrafts relabels committed node writes that storage kept on the draft plane.
+func markStagedDrafts(ctx context.Context, proc *cli.Processor, receipt *mutation.ZQLExecutionReceipt) {
+	root := proc.ProjectRoot()
+	for i := range receipt.Receipts {
+		r := &receipt.Receipts[i]
+		if r.Status != mutation.ReceiptStatusCommitted || r.TargetID == "" ||
+			(r.Action != mutation.ActionCreateNode && r.Action != mutation.ActionUpdateNode) {
+			continue
+		}
+		obj, readErr := proc.Storage().Read(ctx, proc.SecurityContext(), r.TargetID)
+		if readErr != nil {
+			logging.LogSwallowedError(readErr)
+		}
+		kind := receiptKind(*r, obj)
+		if !storage.IsDraftPlaneOnly(root, kind, r.TargetID) {
+			continue
+		}
+		r.Status = mutation.ReceiptStatusStagedDraft
+		receipt.StagedDrafts = append(receipt.StagedDrafts, mutation.StagedDraft{
+			ID:             r.TargetID,
+			Kind:           kind,
+			Status:         objects.GetString(obj, objects.FieldKeyStatus),
+			PromoteCommand: paths.CLIUsage("object", "promote", r.TargetID),
+		})
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "permission denied")
 }
 
 func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine *mutation.TransactionEngine, receipt *mutation.ZQLExecutionReceipt) error {
@@ -250,14 +376,7 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 			if r.Status != mutation.ReceiptStatusCommitted {
 				continue
 			}
-			kind := r.TargetKind
-			if kind == "" {
-				if data, found := engine.Get(ctx, r.TargetID); found {
-					if k, ok := data[objects.FieldKeyKind].(string); ok {
-						kind = k
-					}
-				}
-			}
+			kind := engineReceiptKind(ctx, engine, r)
 			var op string
 			switch r.Action {
 			case mutation.ActionCreateNode, mutation.ActionUpdateNode:
@@ -273,6 +392,7 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 		}
 	}
 
+	var persisted []string
 	for _, r := range receipt.Receipts {
 		if r.Status != mutation.ReceiptStatusCommitted {
 			continue
@@ -281,56 +401,59 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 		if !ok {
 			continue
 		}
-		kind := r.TargetKind
-		if kind == "" {
-			if k, ok := data[objects.FieldKeyKind].(string); ok {
-				kind = k
+		if err := persistReceipt(ctx, proc, secCtx, r, data); err != nil {
+			if len(persisted) > 0 {
+				return fmt.Errorf("%w (already persisted before the failure, not rolled back: %s)", err, strings.Join(persisted, ", "))
 			}
+			return err
 		}
-		if kind != "" {
-			data[objects.FieldKeyKind] = kind
-		}
-		if r.TargetID != "" {
-			data[objects.FieldKeyID] = r.TargetID
-		}
-		normalizeTimestampFieldsForPersistence(data)
+		persisted = append(persisted, r.TargetID)
+	}
+	return nil
+}
 
-		switch r.Action {
-		case mutation.ActionCreateNode, mutation.ActionUpdateNode:
-			existing, readErr := proc.Storage().Read(ctx, secCtx, r.TargetID)
+func persistReceipt(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, r mutation.DiagnosticReceipt, data map[string]any) error {
+	kind := receiptKind(r, data)
+	if kind != "" {
+		data[objects.FieldKeyKind] = kind
+	}
+	if r.TargetID != "" {
+		data[objects.FieldKeyID] = r.TargetID
+	}
+	normalizeTimestampFieldsForPersistence(data)
 
-			if readErr == nil && existing != nil {
-				// For updates to existing objects, updates map should only contain the updated domain fields.
-				// System provenance fields (created_at, created_by, updated_at, updated_by, cas_address, hash)
-				// are system-computed by Storage().Update() and must NOT be injected manually unless
-				// break-glass is explicitly armed with custom fields.
-				if !pkgctx.IsLifecycleBreakGlass(ctx) {
-					delete(data, "created_at")
-					delete(data, "created_by")
-					delete(data, "updated_at")
-					delete(data, "updated_by")
-					delete(data, "cas_address")
-					delete(data, "hash")
-				}
-
-				if err := proc.Storage().Update(ctx, secCtx, r.TargetID, data); err != nil {
-					return fmt.Errorf("failed to update node %s: %w", r.TargetID, err)
-				}
-			} else {
-				if err := proc.Storage().Create(ctx, secCtx, data); err != nil {
-					if isPermissionDeniedErr(err) {
-						return fmt.Errorf("failed to create node %s: %w", r.TargetID, err)
-					}
-					if updateErr := proc.Storage().Update(ctx, secCtx, r.TargetID, data); updateErr != nil {
-						return fmt.Errorf("failed to persist node %s: %w (create error: %v)", r.TargetID, updateErr, err)
-					}
+	switch r.Action {
+	case mutation.ActionCreateNode, mutation.ActionUpdateNode:
+		existing, readErr := proc.Storage().Read(ctx, secCtx, r.TargetID)
+		if readErr == nil && existing != nil {
+			// For updates to existing objects, updates map should only contain the updated domain fields.
+			// System provenance fields (created_at, created_by, updated_at, updated_by, cas_address, hash)
+			// are system-computed by Storage().Update() and must NOT be injected manually unless
+			// break-glass is explicitly armed with custom fields.
+			if !pkgctx.IsLifecycleBreakGlass(ctx) {
+				for _, field := range []string{"created_at", "created_by", "updated_at", "updated_by", "cas_address", "hash"} {
+					delete(data, field)
 				}
 			}
-		case mutation.ActionRemoveEdge:
-			delCtx := proc.WithCLIOperation()
-			if err := proc.Storage().Delete(delCtx, secCtx, r.TargetID, false); err != nil {
-				return fmt.Errorf("failed to delete node %s: %w", r.TargetID, err)
+			if err := proc.Storage().Update(ctx, secCtx, r.TargetID, data); err != nil {
+				return fmt.Errorf("failed to update node %s: %w", r.TargetID, err)
 			}
+			return nil
+		}
+		err := proc.Storage().Create(createContext(ctx, kind, data), secCtx, data)
+		if err == nil {
+			return nil
+		}
+		if !isObjectExistsErr(err) {
+			return fmt.Errorf("failed to create node %s: %w", r.TargetID, err)
+		}
+		if updateErr := proc.Storage().Update(ctx, secCtx, r.TargetID, data); updateErr != nil {
+			return fmt.Errorf("failed to persist node %s: %w (create error: %v)", r.TargetID, updateErr, err)
+		}
+	case mutation.ActionRemoveEdge:
+		delCtx := proc.WithCLIOperation()
+		if err := proc.Storage().Delete(delCtx, secCtx, r.TargetID, false); err != nil {
+			return fmt.Errorf("failed to delete node %s: %w", r.TargetID, err)
 		}
 	}
 	return nil
