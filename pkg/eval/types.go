@@ -68,4 +68,6 @@ type EvalResult struct {
 	DimensionScores map[string]float64 `json:"dimension_scores"`
 	Violations      []Violation        `json:"violations"`
 	Remediations    []string           `json:"remediations,omitempty"`
+	// RemediationError explains why auto_mint produced no remediation record; Remediations only lists persisted ids.
+	RemediationError string `json:"remediation_error,omitempty"`
 }

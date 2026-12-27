@@ -7,6 +7,12 @@ description: |
 
   Prerequisites: requires an evaluation template YAML file (e.g. under
   .zqk/eval/templates/ or an explicit file path) and a target path in your project.
+  Templates are validated first: unknown fast_path rules and empty rule sets are rejected.
+
+  On failure with --auto-mint (the default), a technical_debt object is written to the
+  kernel and its id is listed under Minted Remediations only after it is read back. If no
+  record could be written, the run prints "Remediation Not Recorded" with the reason
+  instead of an id, and still exits non-zero.
 flags:
   - name: template
     shorthand: t
