@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -286,4 +287,30 @@ func TestCollectResourceSnapshot_ConcurrentSafe(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestFormatResourceSnapshotTable_PinsLayout(t *testing.T) {
+	snap := &HostResourceSnapshot{
+		CollectedAt: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC),
+		Daemons: []ProcessResourceSample{
+			{Name: "zqk-mcp", PID: 4242, State: "running", RSSBytes: 64 << 20, CPUPercent: 12.345, OpenFDs: 31, ChildProcessCount: 2},
+			{Name: "zqk-scheduler-with-long-name", State: "stopped", Warning: "pid file stale"},
+		},
+		TotalRSSBytes:    64 << 20,
+		TotalChildProcs:  2,
+		TestProcessCount: 7,
+		Warnings:         []string{"high host .test process count"},
+	}
+
+	want := strings.Join([]string{
+		"DAEMON                        PID   STATE    RSS       CPU%   FDS  CHILDREN  WARNING\n",
+		"zqk-mcp                       4242  running  64.0 MiB  12.3%  31   2         -\n",
+		"zqk-scheduler-with-long-name  -     stopped  0 B       0.0%   0    0         pid file stale\n",
+		"\n",
+		"Summary: total_rss=64.0 MiB  total_children=2  test_procs=7  collected_at=2026-12-27T10:00:00Z\n",
+		"\n",
+		"WARNINGS:\n",
+		"  - high host .test process count\n",
+	}, "")
+	assert.Equal(t, want, FormatResourceSnapshotTable(snap))
 }
