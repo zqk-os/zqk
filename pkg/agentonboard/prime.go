@@ -362,12 +362,18 @@ func unmarshalJSONObject(data []byte) (map[string]any, error) {
 	return root, nil
 }
 
-func marshalIndentedJSONLine(root map[string]any) ([]byte, error) {
+func marshalIndentedJSONLine(v any) ([]byte, error) {
+	return encodeJSONUnescaped(v, "  ")
+}
+
+// encodeJSONUnescaped encodes v without HTML escaping, newline-terminated;
+// an empty indent yields compact output.
+func encodeJSONUnescaped(v any, indent string) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
+	enc.SetIndent("", indent)
+	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
