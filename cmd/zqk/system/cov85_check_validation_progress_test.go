@@ -133,9 +133,12 @@ func TestCov85CheckValidationCompletion_HandleCompletionReportsFailuresAndSnapsh
 }
 
 func TestCov85CheckValidationCompletion_CheckCompletionQueueStates(t *testing.T) {
-	vpc, _ := cov85VPC(t, 2, 2)
+	vpc, vpcOut := cov85VPC(t, 2, 2)
 	if done, err := checkCompletion(vpc, 5); done || err != nil {
 		t.Fatalf("non-empty queue = (%v, %v)", done, err)
+	}
+	if vpcOut.Len() != 0 {
+		t.Fatalf("non-empty queue must not emit output, got %q", vpcOut.String())
 	}
 	vpc.ForceComplete = true
 	done, err := checkCompletion(vpc, 0)
@@ -144,12 +147,15 @@ func TestCov85CheckValidationCompletion_CheckCompletionQueueStates(t *testing.T)
 	}
 	cov85RequireCheckExit(t, "force-complete", err, 4)
 
-	tolerated, _ := cov85VPC(t, 300, 299)
+	tolerated, toleratedOut := cov85VPC(t, 300, 299)
 	done, err = checkCompletion(tolerated, 0)
 	if !done {
 		t.Fatal("one missing object of 300 is within tolerance and must finish")
 	}
 	cov85RequireCheckExit(t, "tolerated completion", err, 3)
+	if toleratedOut.Len() == 0 {
+		t.Fatal("tolerated completion must emit final results")
+	}
 
 	stalled, stalledOut := cov85VPC(t, 10, 5)
 	stalled.LastProgressTime = time.Now().Add(-time.Minute)
@@ -162,9 +168,12 @@ func TestCov85CheckValidationCompletion_CheckCompletionQueueStates(t *testing.T)
 		t.Fatalf("stalled completion must report objects without state, got %q", s)
 	}
 
-	waiting, _ := cov85VPC(t, 10, 1)
+	waiting, waitingOut := cov85VPC(t, 10, 1)
 	if done, err := checkCompletion(waiting, 0); done || err != nil {
 		t.Fatalf("mostly unaccounted objects with fresh progress must keep waiting = (%v, %v)", done, err)
+	}
+	if waitingOut.Len() != 0 {
+		t.Fatalf("waiting completion must not emit output, got %q", waitingOut.String())
 	}
 	if waiting.QueueEmptySince == nil {
 		t.Fatal("empty queue must start fallback tracking")
