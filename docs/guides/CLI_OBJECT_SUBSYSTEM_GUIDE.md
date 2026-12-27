@@ -196,7 +196,12 @@ zqk object import --file /tmp/planned_blis.yaml --dry-run
 
 # Execute atomic bulk delete with automatic reference unlinking
 zqk object bulk delete --ids BLI-001,BLI-002 --unlink-references
+
+# Delete one object after stripping it from every referrer
+zqk object delete GOAL-001 --unlink-references --reason-code "duplicate goal created by mistake during planning"
 ```
+
+Single-ID `--unlink-references` reads referrers from stored objects, not only the reverse-reference index, which can be stale in a copied kernel. If any referrer cannot be rewritten, nothing is deleted and the command exits non-zero naming it.
 
 ---
 
