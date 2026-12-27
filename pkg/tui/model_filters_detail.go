@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func (m *UIModel) matchesQuery(targets ...string) bool {
@@ -474,9 +475,9 @@ func (m *UIModel) openQADetail(idx int) {
 			lineageStrs = append(lineageStrs, fmt.Sprintf("Backlog Item: [%s %s] %s", bli.Kind, bli.ID, bli.Title))
 		}
 		if tc.Lineage.IsIntact {
-			lineageStrs = append(lineageStrs, "Lineage Chain: ✓ INTACT (Full downward traceability confirmed)")
+			lineageStrs = append(lineageStrs, "Lineage Chain: "+strutil.GlyphSuccess+" INTACT (Full downward traceability confirmed)")
 		} else {
-			lineageStrs = append(lineageStrs, fmt.Sprintf("Lineage Chain: ✗ BROKEN (%s)", tc.Lineage.BrokenReason))
+			lineageStrs = append(lineageStrs, fmt.Sprintf("Lineage Chain: "+strutil.GlyphFailure+" BROKEN (%s)", tc.Lineage.BrokenReason))
 		}
 	}
 

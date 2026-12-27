@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 )
 
@@ -307,13 +308,13 @@ func renderActionCenterSection(b *strings.Builder, m *UIModel, w int) {
 		if item.IsTriggered {
 			switch item.Status {
 			case "completed", "processed":
-				stStr = greenBold("✓ PROCESSED")
+				stStr = greenBold(strutil.GlyphSuccess + " PROCESSED")
 			case "processing":
 				stStr = yellowBold("⚡ PROCESSING")
 			case "failed":
-				stStr = redBold("✗ FAILED")
+				stStr = redBold(strutil.GlyphFailure + " FAILED")
 			default:
-				stStr = cyanBold("⏳ ENQUEUED")
+				stStr = cyanBold(strutil.GlyphPending + " ENQUEUED")
 			}
 		}
 		actionLines = append(actionLines, fmt.Sprintf("  %s %-24s %-40s %s", keyBadge, nameStr, item.Description, stStr))

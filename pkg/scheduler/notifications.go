@@ -168,13 +168,13 @@ func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotificatio
 
 	switch notif.Event {
 	case notificationEventCompleted:
-		icon = "✅"
+		icon = strutil.GlyphSuccessEmoji
 		colorCode = "\033[32m" // Green
 	case notificationEventFailed:
-		icon = "❌"
+		icon = strutil.GlyphFailureEmoji
 		colorCode = "\033[31m" // Red
 	case notificationEventStatusUpdate:
-		icon = "ℹ️"
+		icon = strutil.GlyphInfo
 		colorCode = "\033[36m" // Cyan
 	default:
 		icon = "🔔"
@@ -188,12 +188,12 @@ func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotificatio
 		priorityIndicator = "🚨 CRITICAL"
 		colorCode = "\033[31;1m" // Bright red
 	case PriorityHigh:
-		priorityIndicator = "⚠️  HIGH"
+		priorityIndicator = strutil.GlyphWarning + "  HIGH"
 		colorCode = "\033[33;1m" // Bright yellow
 	case PriorityMedium:
 		priorityIndicator = "📢 MEDIUM"
 	case PriorityLow:
-		priorityIndicator = "ℹ️  LOW"
+		priorityIndicator = strutil.GlyphInfo + "  LOW"
 	}
 
 	// Build message
