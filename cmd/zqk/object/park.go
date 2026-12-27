@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	parkFlagTo     = "to"
-	parkFlagDryRun = "dry-run"
-	parkFlagReason = "reason"
+	parkFlagTo             = "to"
+	parkFlagDryRun         = "dry-run"
+	parkFlagReason         = "reason"
+	parkFlagMaxCluster     = "max-cluster"
+	parkFlagConfirmCluster = "confirm-cluster"
 
 	parkOpName              = "park"
 	parkLogFieldFrom        = "from"
@@ -33,6 +35,10 @@ const (
 	parkFieldLineageParents = "lineage_parents"
 	parkFieldDryRun         = "dry_run"
 	parkFieldReason         = "reason"
+	parkFieldClusterSize    = "cluster_size"
+	parkFieldClusterLimit   = "cluster_limit"
+	parkFieldBlastRadius    = "blast_radius"
+	parkFieldBoundaries     = "boundaries"
 )
 
 // Park destinations are intentional lateral / sequencing exits — not promote (forward)
@@ -44,10 +50,12 @@ var parkAllowedTargets = map[string]struct{}{
 }
 
 type parkOptions struct {
-	to     string
-	dryRun bool
-	reason string
-	args   []string
+	to             string
+	dryRun         bool
+	reason         string
+	maxCluster     int
+	confirmCluster bool
+	args           []string
 }
 
 // NewParkCmd creates object park — move to deferred, roadmap, or archived along a real lifecycle edge.
@@ -65,8 +73,13 @@ func parseParkOptions(cmd *cobra.Command, args []string) (parkOptions, error) {
 	to := strings.TrimSpace(strings.ToLower(flags.String(cmd, parkFlagTo)))
 	dryRun := flags.Bool(cmd, parkFlagDryRun)
 	rawReason := flags.String(cmd, parkFlagReason)
+	maxCluster := flags.Int(cmd, parkFlagMaxCluster)
+	confirmCluster := flags.Bool(cmd, parkFlagConfirmCluster)
 	if err := flags.Err(); err != nil {
 		return parkOptions{}, err
+	}
+	if maxCluster <= 0 {
+		return parkOptions{}, errfmt.Errorf("object park --%s must be a positive object count (got %d); use --%s to admit a large cluster", parkFlagMaxCluster, maxCluster, parkFlagConfirmCluster)
 	}
 	if to == emptyValue {
 		return parkOptions{}, errfmt.Errorf("object park requires --%s (deferred|roadmap|archived)", parkFlagTo)
@@ -83,11 +96,28 @@ func parseParkOptions(cmd *cobra.Command, args []string) (parkOptions, error) {
 		return parkOptions{}, errfmt.Errorf("object park requires at least one object id (positional, comma-separated, and/or --ids)")
 	}
 	return parkOptions{
-		to:     to,
-		dryRun: dryRun,
-		reason: reason,
-		args:   expanded,
+		to:             to,
+		dryRun:         dryRun,
+		reason:         reason,
+		maxCluster:     maxCluster,
+		confirmCluster: confirmCluster,
+		args:           expanded,
 	}, nil
+}
+
+// checkParkClusterLimit applies identically to dry-run and apply, so a preview
+// never reports a cluster that the real run would refuse.
+func checkParkClusterLimit(plan *lifecycle.MembraneHopPlan, opts parkOptions) error {
+	if opts.confirmCluster {
+		return nil
+	}
+	if err := plan.CheckClusterLimit(opts.maxCluster); err != nil {
+		return errfmt.Errorf(
+			"object park refused: %w; review it with --%s --%s, then pass --%s to proceed",
+			err, parkFlagDryRun, parkFlagConfirmCluster, parkFlagConfirmCluster,
+		)
+	}
+	return nil
 }
 
 func resolveParkSeeds(ctx context.Context, proc *cli.Processor, args []string) ([]string, error) {
@@ -146,6 +176,10 @@ func buildParkOutcome(
 		parkFieldSeeds:          seeds,
 		parkFieldShockwaveMode:  plan.Policy.Mode,
 		parkFieldLineageParents: plan.LineageParents,
+		parkFieldClusterSize:    plan.ClusterSize(),
+		parkFieldClusterLimit:   opts.maxCluster,
+		parkFieldBlastRadius:    plan.FormatBlastRadiusSummary(),
+		parkFieldBoundaries:     plan.Boundaries,
 	}
 	if opts.dryRun {
 		result[parkFieldDryRun] = true
@@ -183,6 +217,9 @@ func runPark(cmd *cobra.Command, args []string) error {
 		}
 		plan, err := lifecycle.PlanStageMembraneHop(ctx, secCtx, proc.Storage(), lifecycleLoader, dependents, seeds, opts.to)
 		if err != nil {
+			return err
+		}
+		if err := checkParkClusterLimit(plan, opts); err != nil {
 			return err
 		}
 

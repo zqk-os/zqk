@@ -204,6 +204,24 @@ func TestFindDependents_LoadCacheErrorFailsClosed(t *testing.T) {
 	}
 }
 
+// A missing cache must not become an authoritative empty index: the next mutation would
+// persist it and hide every existing edge from later commands (GH #3549).
+func TestFindDependents_MissingCacheLeavesIndexNotReady_GH3549(t *testing.T) {
+	tmpDir := setupReverseRefSyncTestDir(t)
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	f := &FileObjectStorage{projectRoot: tmpDir}
+	deps, err := f.findDependents(t.Context(), "GOAL-revindex-missing", objects.KindGoal)
+	if err != nil {
+		t.Fatalf("findDependents on missing cache: %v", err)
+	}
+	if len(deps) != 0 {
+		t.Fatalf("findDependents on missing cache = %v, want none", deps)
+	}
+	if GetGlobalReverseReferenceIndex().IsReady() {
+		t.Fatal("findDependents on a missing cache marked the index ready-empty")
+	}
+}
+
 // TestEnsureReverseReferenceIndexLoaded_MissingCacheLeavesNotReady verifies that when no cache
 // file exists on disk, the index remains not ready rather than failing open as ready-empty (BLI-CEF-R16-REVINDEX-FAILOPEN-001).
 func TestEnsureReverseReferenceIndexLoaded_MissingCacheLeavesNotReady(t *testing.T) {

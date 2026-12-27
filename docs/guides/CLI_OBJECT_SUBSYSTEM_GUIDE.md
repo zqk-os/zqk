@@ -155,6 +155,10 @@ zqk object requirements REQ-001 --to complete
 # Move object to deferred or roadmap status along valid lateral transitions
 zqk object park BLI-001 --to deferred
 
+# Preview a plan archive: the cluster stops at shared hubs (epic, milestone, goal, ...)
+# and leaves REQ/CRIT/TST still owned by live work outside the parked set
+zqk object park PRI-001 --to archived --dry-run
+
 # Retreat object status backward one valid hop
 zqk object demote BLI-001
 
@@ -192,7 +196,12 @@ zqk object import --file /tmp/planned_blis.yaml --dry-run
 
 # Execute atomic bulk delete with automatic reference unlinking
 zqk object bulk delete --ids BLI-001,BLI-002 --unlink-references
+
+# Delete one object after stripping it from every referrer
+zqk object delete GOAL-001 --unlink-references --reason-code "duplicate goal created by mistake during planning"
 ```
+
+Single-ID `--unlink-references` reads referrers from stored objects, not only the reverse-reference index, which can be stale in a copied kernel. If any referrer cannot be rewritten, nothing is deleted and the command exits non-zero naming it.
 
 ---
 
