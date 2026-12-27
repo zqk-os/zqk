@@ -1,0 +1,43 @@
+$schema: ../../../schemas/command_spec.schema.json
+name: disable
+short: Disable one agent-host hook handler without losing it
+description: |
+  Disable a hook handler in an explicit scope. Host settings have no per-handler switch, so the
+  handler is moved verbatim to .zqk/agent-runtime/host_hooks_disabled.json (under the home
+  directory for user scope) and `agent hook enable` puts it back. Disabling a disabled handler
+  changes nothing. --dry-run prints the diff and writes nothing.
+flags:
+  - name: vendor
+    type: string
+    default: ""
+    description: "Agent host to edit (claude_code, cursor, grok_build)"
+  - name: scope
+    type: string
+    default: ""
+    description: "Settings scope to edit (user, project, local)"
+  - name: event
+    type: string
+    default: ""
+    description: "Lifecycle event of a custom handler"
+  - name: matcher
+    type: string
+    default: ""
+    description: "Tool matcher of a custom handler"
+  - name: command
+    type: string
+    default: ""
+    description: "Exact shell command of a custom handler"
+  - name: dry-run
+    type: bool
+    default: false
+    description: "Print the diff without writing any file"
+args:
+  type: range
+  min: 0
+  max: 1
+help:
+  examples:
+    - comment: Pause the Claude Code continuation Stop hook in local settings
+      command: '%s agent hook disable continuation --vendor claude_code --scope local'
+run_e: runAgentHookDisable
+common_flags: true

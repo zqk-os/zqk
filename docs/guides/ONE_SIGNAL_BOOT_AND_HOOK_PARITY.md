@@ -117,10 +117,10 @@ Claude Code adds `PreToolUse` `additionalContext` to the session that called the
 | Event | Payload | What the subagent receives |
 | :--- | :--- | :--- |
 | `SubagentStart` (no matcher) | `agent_id`, `agent_type`; no prompt | Standing context as `hookSpecificOutput.additionalContext`, added to the subagent's own conversation before its first prompt: project intent (active vision and mission), context precedence, base standards for the work class, policies, and skills. Task steps are left out because the brief is not visible. Clipped below Claude Code's 10,000-character cap. |
-| `PreToolUse` (`Agent`) | full `tool_input` | Only when the prompt names a kernel task (or a per-call template): task context prepended to `tool_input.prompt` through `hookSpecificOutput.updatedInput`, with every other field carried over. |
+| `PreToolUse` (`Agent`) | full `tool_input` | Only when the prompt names a kernel task (or a per-call template), or for every launch with `--updated-input`: kernel context prepended to `tool_input.prompt` through `hookSpecificOutput.updatedInput`, with every other field carried over. |
 
 - `permissionDecision` is never set, so launches keep the operator's normal permission flow and are never auto-approved.
-- Ad-hoc launches keep `tool_input` byte-identical.
+- Ad-hoc launches keep `tool_input` byte-identical unless the handler passes `--updated-input` (#3571), the opt-in for setups without a `SubagentStart` hook.
 - In auto mode Claude Code may deny a rewritten call once and re-send it. The re-sent prompt already carries the exact context, so the hook emits nothing the second time.
 - Read-only utility subagents (`claude-code-guide`, `web-fetch`, `statusline-setup`) receive nothing.
 - With `--template` or `--max-tokens`, composition failures deny the `PreToolUse` launch and make `SubagentStart` exit non-zero.
@@ -170,9 +170,39 @@ zqk eval run --template .zqk/eval/templates/prompt-boot-hygiene.yaml
 
 ---
 
+## 6. Inspect & Edit Agent-Host Hook Settings (#3571)
+
+`zqk agent hook` (alias `hooks`) also manages the hook settings of Claude Code, Cursor and Grok Build. Git hooks stay under `zqk sync hooks`.
+
+| Command | What it does |
+| :--- | :--- |
+| `agent hook list [--vendor V]` | Named zqk handlers each host can install, with event and matcher, plus the events each host fires. |
+| `agent hook show [--vendor V] [--scope S]` | Every handler the hosts load, per file and scope, with catalogue name, timeout and state. Env blocks show key names only; literal values in commands are redacted. |
+| `agent hook add <name> --vendor V --scope S` | Installs one catalogue handler; `--event`, `--matcher` and `--command` add a custom one. |
+| `agent hook remove\|disable\|enable ...` | Same targeting. A name matches every handler running that zqk hook on its event; a custom target matches event, matcher and exact command. |
+| `agent hook doctor [--vendor V]` | Reports problems and exits 1 when it finds any. |
+
+| Host | `user` | `project` | `local` |
+| :--- | :--- | :--- | :--- |
+| `claude_code` | `~/.claude/settings.json` | `.claude/settings.json` | `.claude/settings.local.json` |
+| `cursor` | `~/.cursor/hooks.json` | `.cursor/hooks.json` | — |
+| `grok_build` | `~/.grok/hooks/*.json` | `.grok/hooks/*.json` (new handlers go to `zqk.json`) | — |
+
+Grok Build also loads the Claude Code and Cursor files, so `show` and `doctor` list them as compatibility sources. Its catalogue holds `subagent-start` (`SubagentStart`, Claude Code envelope, 30s) and `continuation` (`Stop`, `--vendor grok_build --require-gate`, 45s), resolving the binary through `GROK_WORKSPACE_ROOT`, then `CLAUDE_PROJECT_DIR`.
+
+- Edits need an explicit `--vendor` and `--scope` and are idempotent: a repeat run reports no change.
+- Only the edited containers are re-rendered; unrelated entries, key order and indentation are kept.
+- `--dry-run` prints a redacted unified diff and writes nothing.
+- `disable` moves the handler verbatim to `.zqk/agent-runtime/host_hooks_disabled.json` (`~/.zqk/agent-runtime/` for user scope), because host formats have no per-handler switch; `enable` puts it back.
+- From an agent process, writes to protected paths (`.claude/*`, `.cursor/hooks*`) need the signed grant `pre-edit` requires.
+
+Doctor findings: `invalid_config`, `unknown_event`, `missing_executable` (zqk handlers resolve `bin/zqk` in the project or a worktree's main checkout, then `PATH`), `duplicate_handler` (one zqk hook wired twice on an event, including Grok Build native plus compatibility files), `stacked_handlers` (several commands on one event and matcher), `no_timeout`, `absolute_path` (a `${VAR:-/path}` fallback is fine) and `misrouted_output` (a `--vendor` envelope the host does not read, Claude Code `PreToolUse` `pre-subagent` without `SubagentStart` or `--updated-input`, or Grok Build `PreToolUse` `pre-subagent`, which its `spawn_subagent` tool never matches).
+
+---
+
 ## Related Guides & Source References
 
 - [Agent Prompt Engineering & Dynamic Context Assembly](./AGENT_PROMPT_SUBSYSTEM_GUIDE.md)
 - [Agent Onboarding & Environment Seeding](./AGENT_ONBOARD_SUBSYSTEM_GUIDE.md)
 - [Multi-Agent Swarm Orchestration & Mesh Collaboration](./AGENT_ORCHESTRATION_AND_SWARM_COLLABORATION_GUIDE.md)
-- Source: `cmd/zqk/agent/boot.go`, `pkg/agentprompt/boot.go`, `pkg/agentprompt/template.go`, `pkg/mcp/prompt_templates.go`, `pkg/agentonboard/prime.go`, `.zqk/eval/templates/prompt-boot-hygiene.yaml`
+- Source: `cmd/zqk/agent/boot.go`, `pkg/agentprompt/boot.go`, `pkg/agentprompt/template.go`, `pkg/mcp/prompt_templates.go`, `pkg/agentonboard/prime.go`, `pkg/agentonboard/hosthooks_*.go`, `cmd/zqk/agent/host_hooks.go`, `.zqk/eval/templates/prompt-boot-hygiene.yaml`
