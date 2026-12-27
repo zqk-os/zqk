@@ -535,6 +535,7 @@ const (
 	LockNameSchedulerPackageLimiterShouldLimit     = "scheduler_package_limiter_should_limit"
 	LockNameSchedulerPackageLimiterSnapshot        = "scheduler_package_limiter_snapshot"
 	LockNameSchedulerRegisterGlobal                = "scheduler_register_global"
+	LockNameSchedulerSetRunningForTest             = "scheduler_set_running_for_test"
 	LockNameSchedulerStartCheck                    = "scheduler_start_check"
 	LockNameSchedulerStartFailedReset              = "scheduler_start_failed_reset"
 	LockNameSchedulerStopCheck                     = "scheduler_stop_check"
