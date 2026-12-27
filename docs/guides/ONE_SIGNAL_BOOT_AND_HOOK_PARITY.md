@@ -91,7 +91,7 @@ All three supported agent hosts wire `PreToolUse` interception so subagent launc
 | **Config File** | `.agents/hooks.json` (and `.agent/hooks.json` when `.agent/` exists) | `.claude/settings.json` | `.cursor/hooks.json` (`version: 1`) |
 | **Provisioning Command** | `zqk system agent-onboard` | `zqk system agent-onboard --vendors claude_code` | `zqk system agent-onboard --vendors cursor` |
 | **Binary Resolution** | `./bin/zqk`, `../bin/zqk`, `~/.gemini/antigravity-cli/bin/zqk`, or `PATH` | `${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback | `${CURSOR_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback |
-| **`pre-subagent` (`PreToolUse`)** | Matcher: `invoke_subagent`<br>`agent hook pre-subagent --vendor antigravity` (45s) | Matcher: `Agent`<br>`agent hook pre-subagent --vendor claude_code` (30s) | Matcher: `Task\|Subagent\|Agent`<br>`agent hook pre-subagent --vendor cursor` (30s) |
+| **`pre-subagent` (`PreToolUse`)** | Matcher: `invoke_subagent`<br>`agent hook pre-subagent --vendor antigravity` (45s) | Matcher: `Agent`<br>`agent hook pre-subagent --vendor claude_code` (30s)<br>`SubagentStart` (no matcher): same command (30s, fail-open) | Matcher: `Task\|Subagent\|Agent`<br>`agent hook pre-subagent --vendor cursor` (30s) |
 | **`pre-edit` (`PreToolUse`)** | — (kernel CLI-only CAS mandate) | Matcher: `Edit\|Write\|MultiEdit\|NotebookEdit`<br>`agent hook pre-edit --vendor claude_code` (**fail-closed exit 2**, 10s) | Matcher: `Write\|Edit\|MultiEdit\|StrReplace\|NotebookEdit`<br>`agent hook pre-edit --vendor cursor` (**fail-closed exit 2**, 10s) |
 | **`pre-command` (`PreToolUse`)** | — | Matcher: `Bash`<br>`agent hook pre-command --vendor claude_code` (10s) | Matcher: `Shell\|Bash`<br>`agent hook pre-command --vendor cursor` (10s) |
 | **`SessionStart` / `Stop`** | `Stop`: `agent hook stop --vendor antigravity` (15s) | `SessionStart`: `session-start` (10s)<br>`Stop`: `continuation --require-gate` (15s, inert until `zqk agent cap start`) | — |
@@ -100,7 +100,8 @@ All three supported agent hosts wire `PreToolUse` interception so subagent launc
 
 - **`pre-subagent` (NEVER Bypass):**
   - Intercepts every subagent invocation, extracts any referenced kernel object ID (`ATK-*`, `BLI-*`, `PRI-*`, `REQ-*`, `TD-*`/`TDE-*`, `TST-*`, `GOAL-*`, `EPC-*`, `MS-*`, `CRIT-*`), and hydrates lean orchestration context via `prepare-context` (supporting `--template`, `--max-tokens`, and `--explain`).
-  - Injects the composed context in each host's native response envelope (`overwrite` for Antigravity, `hookSpecificOutput.additionalContext` / `updatedInput` for Claude Code, `additional_context` / `updated_input` for Cursor).
+  - Injects the composed context in each host's native response envelope (`overwrite` for Antigravity, `additional_context` / `updated_input` for Cursor).
+  - Claude Code uses `SubagentStart` `additionalContext` and `PreToolUse` `updatedInput` (section 4).
   - Appends a `SubagentAttributionRecord` (`pkg/swarm/usage_ingest.go`) capturing vendor, session/conversation ID, `context_hash`, persona, kernel object ID, and subagent type so token usage and cost telemetry attribute accurately to the originating kernel work item.
   - **Non-Bypass Invariant:** `bypass_prohibited: true`. Never disable, strip, or pass bypass flags (`--no-pre-subagent`, `BYPASS_PRE_SUBAGENT`, `skip_pre_subagent`) to suppress `pre-subagent`.
 - **`pre-edit` (Fail-Closed Guard):** Exits with code `2` if the project binary is missing/unexecutable or if an edit violates protected kernel paths (such as hand-editing `.zqk/process` YAML) or worktree boundaries.
@@ -109,7 +110,25 @@ All three supported agent hosts wire `PreToolUse` interception so subagent launc
 
 ---
 
-## 4. Model & Token Efficiency Routing
+## 4. Claude Code Subagent Context Delivery (#3502)
+
+Claude Code adds `PreToolUse` `additionalContext` to the session that called the tool, which is the parent, not the subagent. The Claude Code `pre-subagent` hook therefore delivers context on the two channels that reach the subagent:
+
+| Event | Payload | What the subagent receives |
+| :--- | :--- | :--- |
+| `SubagentStart` (no matcher) | `agent_id`, `agent_type`; no prompt | Standing context as `hookSpecificOutput.additionalContext`, added to the subagent's own conversation before its first prompt: project intent (active vision and mission), context precedence, base standards for the work class, policies, and skills. Task steps are left out because the brief is not visible. Clipped below Claude Code's 10,000-character cap. |
+| `PreToolUse` (`Agent`) | full `tool_input` | Only when the prompt names a kernel task (or a per-call template): task context prepended to `tool_input.prompt` through `hookSpecificOutput.updatedInput`, with every other field carried over. |
+
+- `permissionDecision` is never set, so launches keep the operator's normal permission flow and are never auto-approved.
+- Ad-hoc launches keep `tool_input` byte-identical.
+- In auto mode Claude Code may deny a rewritten call once and re-send it. The re-sent prompt already carries the exact context, so the hook emits nothing the second time.
+- Read-only utility subagents (`claude-code-guide`, `web-fetch`, `statusline-setup`) receive nothing.
+- With `--template` or `--max-tokens`, composition failures deny the `PreToolUse` launch and make `SubagentStart` exit non-zero.
+- Preview the standing context: `echo '{"hook_event_name":"SubagentStart","agent_type":"Explore"}' | zqk agent hook pre-subagent --vendor claude_code`.
+
+---
+
+## 5. Model & Token Efficiency Routing
 
 `zqk go` / `zqk agent boot` emits an explicit three-tier model routing policy (`ModelRoutingPolicy`) and classifies each open BLI into the lowest sufficient tier.
 

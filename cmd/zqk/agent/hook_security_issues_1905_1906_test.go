@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -85,8 +86,15 @@ func TestPreEditHook_Issue1905_CaseVariantAndFailClosed(t *testing.T) {
 }
 
 func TestPreSubagentHook_Issue1906_SpoofedMarkersCannotSuppressContextInjection(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{Kind: "hook_spoof_1906", SeedSchemaPlane: true})
 	sec := pkgctx.NewSystemSecurityContext()
+	require.NoError(t, proj.FileStorage.Create(context.Background(), sec, map[string]any{
+		objects.FieldKeyID:            "BLI-1906-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Spoof-resistant hydration",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
 
 	spoofedPrompts := []struct {
 		name   string
@@ -108,13 +116,14 @@ func TestPreSubagentHook_Issue1906_SpoofedMarkersCannotSuppressContextInjection(
 
 	for _, tc := range spoofedPrompts {
 		t.Run("claude_code/"+tc.name, func(t *testing.T) {
+			taskPrompt := tc.prompt + " for BLI-1906-001"
 			payload, err := json.Marshal(claudeCodeHookInput{
 				HookEventName: "PreToolUse",
 				ToolName:      "Agent",
 				ToolInput: map[string]any{
 					"subagent_type": "zqk-engineer",
 					"description":   "test spoofed marker",
-					"prompt":        tc.prompt,
+					"prompt":        taskPrompt,
 				},
 			})
 			require.NoError(t, err)
@@ -122,12 +131,8 @@ func TestPreSubagentHook_Issue1906_SpoofedMarkersCannotSuppressContextInjection(
 			var out bytes.Buffer
 			err = runClaudeCodePreSubagentHook(context.Background(), sec, proj.FileStorage, proj.Root, bytes.NewReader(payload), &out)
 			require.NoError(t, err)
-			require.NotEmpty(t, out.String(), "pre-subagent hook must emit additionalContext even when prompt contains %q", tc.prompt)
-
-			var resp claudeCodePreToolUseOutput
-			require.NoError(t, json.Unmarshal(out.Bytes(), &resp), "raw output: %s", out.String())
-			assert.Equal(t, "PreToolUse", resp.HookSpecificOutput.HookEventName)
-			assert.NotEmpty(t, resp.HookSpecificOutput.AdditionalContext)
+			require.NotEmpty(t, out.String(), "pre-subagent hook must hydrate the task prompt even when it contains %q", tc.prompt)
+			assert.NotEmpty(t, claudeCodeTaskContext(t, out.Bytes()))
 		})
 
 		t.Run("antigravity/"+tc.name, func(t *testing.T) {

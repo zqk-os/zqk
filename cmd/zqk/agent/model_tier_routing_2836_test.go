@@ -266,12 +266,9 @@ func TestPreSubagentHook_Issue2836_RespectsModelTierAndHostModelAdvisory(t *test
 		var outBuf bytes.Buffer
 		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader([]byte(payload)), &outBuf))
 
-		var raw map[string]any
-		require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
-		hso := raw["hookSpecificOutput"].(map[string]any)
-		additionalCtx := hso["additionalContext"].(string)
-		assert.Contains(t, additionalCtx, "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)")
-		assert.NotContains(t, additionalCtx, "tier=heavy")
+		taskCtx := claudeCodeTaskContext(t, outBuf.Bytes())
+		assert.Contains(t, taskCtx, "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)")
+		assert.NotContains(t, taskCtx, "tier=heavy")
 	})
 
 	t.Run("claude_code_with_explicit_host_model_labels_advisory_and_audits_agent_task", func(t *testing.T) {
@@ -290,12 +287,8 @@ func TestPreSubagentHook_Issue2836_RespectsModelTierAndHostModelAdvisory(t *test
 		var outBuf bytes.Buffer
 		require.NoError(t, runPreSubagentHookWithDeps(ctx, secCtx, fs, root, "claude_code", bytes.NewReader([]byte(payload)), &outBuf))
 
-		var raw map[string]any
-		require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
-		hso := raw["hookSpecificOutput"].(map[string]any)
-		additionalCtx := hso["additionalContext"].(string)
 		expectedLine := "Model Routing (advisory; host dispatch model=haiku): tier=standard, model=sonnet, source=task_field (host: claude_code)"
-		assert.Contains(t, additionalCtx, expectedLine)
+		assert.Contains(t, claudeCodeTaskContext(t, outBuf.Bytes()), expectedLine)
 
 		// Verify audit record persisted on ATK-HOOK-2836-001.
 		updatedTask, err := fs.Read(ctx, secCtx, "ATK-HOOK-2836-001")

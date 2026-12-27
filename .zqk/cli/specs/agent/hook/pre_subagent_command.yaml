@@ -1,12 +1,18 @@
 $schema: ../../schemas/command_spec.schema.json
 name: pre-subagent
 short: Pre-subagent launch hook
-description: Pre-subagent launch hook execution and gate evaluation.
+description: |
+    Pre-subagent launch hook execution and gate evaluation.
+    Composes kernel orchestration context (project intent, persona, policies, skills, task) for subagent launches.
+    With --vendor claude_code it answers two events. On SubagentStart it returns the standing context as additionalContext, which Claude Code adds to the subagent.
+    On PreToolUse for the Agent tool it adds kernel task context to tool_input.prompt through updatedInput, without a permissionDecision, so launches keep the normal permission flow.
 args:
     type: no_args
 help:
     examples:
         - comment: Run agent hook pre-subagent
           command: '%s agent hook pre-subagent'
+        - comment: Preview the standing context a Claude Code subagent receives at SubagentStart
+          command: 'echo ''{"hook_event_name":"SubagentStart","agent_type":"Explore"}'' | %s agent hook pre-subagent --vendor claude_code'
 run_e: runAgentHookPreSubagent
 common_flags: true
