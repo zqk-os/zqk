@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -144,6 +147,13 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 	return report, nil
 }
 
+const (
+	benchRuleWidth       = 70
+	benchSummaryKeyWidth = 26
+)
+
+var benchTableHeaders = []string{"Metric", "Raw Baseline", "zgrep (Budgeted)"}
+
 // FormatBenchTable renders a crisp side-by-side human-readable self-benchmark table.
 func FormatBenchTable(report BenchReport, nextStepHint string) string {
 	var b strings.Builder
@@ -153,20 +163,35 @@ func FormatBenchTable(report BenchReport, nextStepHint string) string {
 		fmt.Fprintf(&b, "Format: %s | Match Cap (-m): %d | Token Budget (--max-tokens): %d\n",
 			report.ZgrepFormat, report.MatchCap, report.MaxTokens)
 	}
-	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
-	fmt.Fprintf(&b, "%-30s %18s %18s\n", "Metric", "Raw Baseline", "zgrep (Budgeted)")
-	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
-	fmt.Fprintf(&b, "%-30s %15.2f ms %15.2f ms\n", "Wall-Clock Latency", report.BaselineLatencyMs, report.ZgrepLatencyMs)
-	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Matches Returned", report.BaselineMatches, report.ZgrepMatches)
-	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Payload Bytes", report.BaselineBytes, report.ZgrepBytes)
-	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Est. Tokens (approx chars/4)", report.BaselineEstimatedTokens, report.ZgrepEstimatedTokens)
-	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
-	fmt.Fprintf(&b, "Token Reduction:           %.1f%% (same -m %d cap)\n", report.TokenReductionPct, report.MatchCap)
+	rule := strings.Repeat("-", benchRuleWidth) + "\n"
+	b.WriteString(rule)
+	b.WriteString(strutil.Table{
+		Headers:         benchTableHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: benchRuleWidth,
+		Rows: [][]string{
+			{"Wall-Clock Latency", fmt.Sprintf("%.2f ms", report.BaselineLatencyMs), fmt.Sprintf("%.2f ms", report.ZgrepLatencyMs)},
+			{"Matches Returned", strconv.Itoa(report.BaselineMatches), strconv.Itoa(report.ZgrepMatches)},
+			{"Payload Bytes", strconv.Itoa(report.BaselineBytes), strconv.Itoa(report.ZgrepBytes)},
+			{"Est. Tokens (approx chars/4)", strconv.Itoa(report.BaselineEstimatedTokens), strconv.Itoa(report.ZgrepEstimatedTokens)},
+		},
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    []int{30, 18, 18},
+		Align:     []strutil.Align{strutil.AlignLeft, strutil.AlignRight, strutil.AlignRight},
+	}.String())
+	b.WriteString(rule)
+	pairs := []strutil.KeyValue{{Key: "Token Reduction", Value: fmt.Sprintf("%.1f%% (same -m %d cap)", report.TokenReductionPct, report.MatchCap)}}
 	if report.UncappedBaselineMatches > report.BaselineMatches {
-		fmt.Fprintf(&b, "Uncapped Raw Baseline:     %d matches, %d bytes, %d tokens (%.1f%% reduction vs uncapped)\n",
-			report.UncappedBaselineMatches, report.UncappedBaselineBytes, report.UncappedBaselineEstimatedTokens, report.UncappedTokenReductionPct)
+		pairs = append(pairs, strutil.KeyValue{Key: "Uncapped Raw Baseline", Value: fmt.Sprintf("%d matches, %d bytes, %d tokens (%.1f%% reduction vs uncapped)",
+			report.UncappedBaselineMatches, report.UncappedBaselineBytes, report.UncappedBaselineEstimatedTokens, report.UncappedTokenReductionPct)})
 	}
-	fmt.Fprintf(&b, "Est. Saved / 100 Turns:    $%.2f (at $%.0f/1M input tokens)\n", report.EstimatedCostSavedPer100TurnsUS, benchInputCostPerMillionUSD)
+	pairs = append(pairs, strutil.KeyValue{Key: "Est. Saved / 100 Turns", Value: fmt.Sprintf("$%.2f (at $%.0f/1M input tokens)", report.EstimatedCostSavedPer100TurnsUS, benchInputCostPerMillionUSD)})
+	b.WriteString(strutil.KeyValueBlock{
+		Pairs:     pairs,
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  benchSummaryKeyWidth,
+	}.String())
 	if strings.TrimSpace(nextStepHint) != "" {
 		fmt.Fprintf(&b, "\nNext step: %s\n", nextStepHint)
 	}

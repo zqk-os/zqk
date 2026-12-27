@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -596,16 +597,34 @@ func topElements(elements []string, limit int) []string {
 	return result
 }
 
+const (
+	scrutinyKeyWidth  = 18
+	scrutinyRuleWidth = 88
+)
+
+var (
+	scrutinyRankingHeaders = []string{"RANK", "MODEL", "PROVIDER", "TOTAL", "SUCCESS", "SYNTAX-OK", "SCORE"}
+	// The SCORE header pads to 8 runes while score values pad to 7.
+	scrutinyHeaderWidths = []int{5, 25, 12, 8, 10, 12, 8}
+	scrutinyRowWidths    = []int{5, 25, 12, 8, 10, 12, 7}
+)
+
 // FormatTable renders the report as an aligned ASCII console table.
 func FormatTable(rep ScrutinyReport) string {
 	var b strings.Builder
 	b.WriteString("========================================================================================\n")
 	b.WriteString("                 LLM INTERACTION SCRUTINY & MODEL CORRECTNESS RANKING\n")
 	b.WriteString("========================================================================================\n")
-	fmt.Fprintf(&b, "Generated At       : %s\n", rep.GeneratedAt.Format(time.RFC3339))
-	fmt.Fprintf(&b, "Logs Parsed        : %d\n", rep.LogsParsed)
-	fmt.Fprintf(&b, "Total Interactions : %d\n", rep.TotalInteractions)
-	fmt.Fprintf(&b, "Models Evaluated   : %d\n", rep.ModelsScrutinized)
+	b.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Generated At", Value: rep.GeneratedAt.Format(time.RFC3339)},
+			{Key: "Logs Parsed", Value: strconv.Itoa(rep.LogsParsed)},
+			{Key: "Total Interactions", Value: strconv.Itoa(rep.TotalInteractions)},
+			{Key: "Models Evaluated", Value: strconv.Itoa(rep.ModelsScrutinized)},
+		},
+		Separator: " : ",
+		KeyWidth:  scrutinyKeyWidth,
+	}.String())
 	if len(rep.ScannedLocations) > 0 {
 		b.WriteString("Scanned Locations  :\n")
 		for _, loc := range rep.ScannedLocations {
@@ -614,16 +633,31 @@ func FormatTable(rep ScrutinyReport) string {
 	}
 	b.WriteString("\n")
 
-	fmt.Fprintf(&b, "%-5s %-25s %-12s %-8s %-10s %-12s %-8s\n",
-		"RANK", "MODEL", "PROVIDER", "TOTAL", "SUCCESS", "SYNTAX-OK", "SCORE")
-	b.WriteString(strings.Repeat("-", 88) + "\n")
-
+	rows := make([][]string, 0, len(rep.Rankings))
 	for _, r := range rep.Rankings {
-		fmt.Fprintf(&b, "#%-4d %-25s %-12s %-8d %-9.1f%% %-11.1f%% %-7.1f\n",
-			r.Rank, strutil.TruncateRunes(r.Model, 24), r.Provider, r.TotalInteractions,
-			r.SuccessRate*100, r.SyntacticValidRate*100, r.CompositeScore)
+		rows = append(rows, []string{
+			"#" + strconv.Itoa(r.Rank),
+			strutil.TruncateRunes(r.Model, 24),
+			r.Provider,
+			strconv.Itoa(r.TotalInteractions),
+			fmt.Sprintf("%-9.1f%%", r.SuccessRate*100),
+			fmt.Sprintf("%-11.1f%%", r.SyntacticValidRate*100),
+			fmt.Sprintf("%.1f", r.CompositeScore),
+		})
 	}
-	b.WriteString(strings.Repeat("-", 88) + "\n\n")
+	b.WriteString(strutil.Table{
+		Headers:         scrutinyRankingHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: scrutinyRuleWidth,
+		Separator:       strutil.NarrowColumnSeparator,
+		Widths:          scrutinyHeaderWidths,
+	}.String())
+	b.WriteString(strutil.Table{
+		Rows:      rows,
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    scrutinyRowWidths,
+	}.String())
+	b.WriteString(strings.Repeat("-", scrutinyRuleWidth) + "\n\n")
 
 	b.WriteString("--- Model Prompt Honing & Tuning Recommendations ---\n")
 	for _, r := range rep.Rankings {
