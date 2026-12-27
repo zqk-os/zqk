@@ -754,3 +754,39 @@ func mustBuildReportResult(rt ReportType, data map[string]any, workerID, iter in
 	}
 	return res
 }
+
+func TestFormatResultTable_PinsLayout(t *testing.T) {
+	res := ReportResult{
+		ReportType: ReportType("vitality"),
+		Status:     "ok",
+		Message:    "all systems nominal",
+		Timestamp:  time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC),
+		Data: map[string]any{
+			"open_items":                         3,
+			"ratio":                              0.25,
+			"a_metric_key_longer_than_the_field": "overflow",
+			"empty":                              "",
+		},
+		Metadata: ReportMetadata{Environment: "ci"},
+	}
+
+	want := strings.Join([]string{
+		"=== REPORT: VITALITY ===\n",
+		"Status:    ok\n",
+		"Message:   all systems nominal\n",
+		"Timestamp: 2026-12-27T10:00:00Z\n",
+		"Env:       ci\n",
+		"--- METRICS ---\n",
+		"a_metric_key_longer_than_the_field: overflow\n",
+		"empty                 : \n",
+		"open_items            : 3\n",
+		"ratio                 : 0.25\n",
+	}, "")
+	got, err := FormatResultTable(res)
+	if err != nil {
+		t.Fatalf("FormatResultTable: %v", err)
+	}
+	if got != want {
+		t.Errorf("FormatResultTable layout changed:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
