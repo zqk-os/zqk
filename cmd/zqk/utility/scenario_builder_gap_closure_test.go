@@ -10,9 +10,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/coordination"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -108,20 +107,11 @@ func TestVersion_GetExecutableNameDirect(t *testing.T) {
 
 func TestScenarioBuilder_CopyHelpers_UpdateScenarioObjectAndCalculateTotal(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h, ctx := newSeededWriteThroughHarness(t)
 
 	// updateScenarioObject with empty scenarioID
-	builder.scenarioID = ""
-	updateScenarioObject(context.Background(), builder, &ScenarioCopyConfig{})
+	h.builder.scenarioID = ""
+	updateScenarioObject(context.Background(), h.builder, &ScenarioCopyConfig{})
 
 	// updateScenarioObject with existing scenarioID
 	scenarioID := "SCE-777"
@@ -132,16 +122,15 @@ func TestScenarioBuilder_CopyHelpers_UpdateScenarioObjectAndCalculateTotal(t *te
 		objects.FieldKeyStatus:        scenarioBuilderStatusProposed,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
-	ctx := storage.WithSkipWriteBehind(context.Background())
-	require.NoError(t, proj.FileStorage.Create(ctx, builder.secCtx, scenarioObj))
+	require.NoError(t, h.storage.Create(ctx, h.builder.secCtx, scenarioObj))
 
-	builder.scenarioID = scenarioID
+	h.builder.scenarioID = scenarioID
 	cfg := &ScenarioCopyConfig{
 		ObjectIDs:      []string{"GOAL-001"},
 		SnapshotHashes: map[string]string{"GOAL-001": "h1"},
 		HashMappings:   map[string]string{"h1": "h2"},
 	}
-	updateScenarioObject(ctx, builder, cfg)
+	updateScenarioObject(ctx, h.builder, cfg)
 
 	// calculateTotalCopied
 	counts := map[string]int{
@@ -154,18 +143,8 @@ func TestScenarioBuilder_CopyHelpers_UpdateScenarioObjectAndCalculateTotal(t *te
 
 func TestScenarioBuilder_Copy_ReconstructObjectState_Direct(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h, ctx := newSeededWriteThroughHarness(t)
 
-	ctx := storage.WithSkipWriteBehind(context.Background())
 	goalID := "GOAL-RECON-001"
 	goalObj := map[string]any{
 		objects.FieldKeyKind:          objects.KindGoal,
@@ -174,21 +153,21 @@ func TestScenarioBuilder_Copy_ReconstructObjectState_Direct(t *testing.T) {
 		objects.FieldKeyStatus:        "active",
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
-	require.NoError(t, proj.FileStorage.Create(ctx, builder.secCtx, goalObj))
+	require.NoError(t, h.storage.Create(ctx, h.builder.secCtx, goalObj))
 
 	// 1. Non-existent object
-	_, err := builder.reconstructObjectState(ctx, proj.FileStorage, "GOAL-GHOST", "goal", "target_hash", proj.Root)
+	_, err := h.builder.reconstructObjectState(ctx, h.storage, "GOAL-GHOST", "goal", "target_hash", h.root)
 	assert.Error(t, err)
 
 	// 2. Hash already matches current
-	currentHash, err := builder.getObjectHash(ctx, proj.FileStorage, goalID, "goal", proj.Root)
+	currentHash, err := h.builder.getObjectHash(ctx, h.storage, goalID, "goal", h.root)
 	require.NoError(t, err)
-	reconstructed, err := builder.reconstructObjectState(ctx, proj.FileStorage, goalID, "goal", currentHash, proj.Root)
+	reconstructed, err := h.builder.reconstructObjectState(ctx, h.storage, goalID, "goal", currentHash, h.root)
 	assert.NoError(t, err)
 	assert.NotNil(t, reconstructed)
 
 	// 3. Hash differs -> returns not yet implemented error
-	_, err = builder.reconstructObjectState(ctx, proj.FileStorage, goalID, "goal", "different_hash_value", proj.Root)
+	_, err = h.builder.reconstructObjectState(ctx, h.storage, goalID, "goal", "different_hash_value", h.root)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not yet fully implemented")
 }
@@ -207,15 +186,7 @@ func TestScenarioBuilder_CopyHelpers_LoadSpecForKind(t *testing.T) {
 
 func TestScenarioBuilder_DataLoader_References_CollectAndMemoized(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
+	h := newScenarioHarness(t, scenarioHarnessOpts{project: &utilityProjectOpts{seedSchema: true}, fileStorage: true})
 
 	// 1. collectReferenceStrings
 	anyRefs := collectReferenceStrings([]any{"REF-1", "REF-2", 42, ""})
@@ -236,27 +207,27 @@ func TestScenarioBuilder_DataLoader_References_CollectAndMemoized(t *testing.T) 
 	ctx := context.Background()
 
 	// Hit in idStream
-	assert.True(t, builder.referenceExistsMemoized(ctx, "STREAM-001", idStream, idStreamMu, refCache, refCacheMu))
+	assert.True(t, h.builder.referenceExistsMemoized(ctx, "STREAM-001", idStream, idStreamMu, refCache, refCacheMu))
 
 	// Hit in refCache
-	assert.True(t, builder.referenceExistsMemoized(ctx, "CACHE-001", idStream, idStreamMu, refCache, refCacheMu))
+	assert.True(t, h.builder.referenceExistsMemoized(ctx, "CACHE-001", idStream, idStreamMu, refCache, refCacheMu))
 
 	// Missing in all
-	assert.False(t, builder.referenceExistsMemoized(ctx, "MISSING-001", idStream, idStreamMu, refCache, refCacheMu))
+	assert.False(t, h.builder.referenceExistsMemoized(ctx, "MISSING-001", idStream, idStreamMu, refCache, refCacheMu))
 
 	// verifyReferencedObjectsExistMemoized - valid references
 	validObj := map[string]any{
 		"owner_ref":     "STREAM-001",
 		"criteria_refs": []string{"CACHE-001"},
 	}
-	err := builder.verifyReferencedObjectsExistMemoized(ctx, validObj, "goal", idStream, idStreamMu, refCache, refCacheMu)
+	err := h.builder.verifyReferencedObjectsExistMemoized(ctx, validObj, "goal", idStream, idStreamMu, refCache, refCacheMu)
 	assert.NoError(t, err)
 
 	// verifyReferencedObjectsExistMemoized - missing reference
 	invalidObj := map[string]any{
 		"goal_ref": "MISSING-001",
 	}
-	err = builder.verifyReferencedObjectsExistMemoized(ctx, invalidObj, "req", idStream, idStreamMu, refCache, refCacheMu)
+	err = h.builder.verifyReferencedObjectsExistMemoized(ctx, invalidObj, "req", idStream, idStreamMu, refCache, refCacheMu)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "referenced objects do not exist")
 }
@@ -306,27 +277,17 @@ func TestScenarioBuilder_HelpersBuilder_CreateScenarioBuilder(t *testing.T) {
 
 func TestScenarioBuilder_CreateNewScenario_ConflictBranch(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
-		LoggingRouter:     &coordination.DefaultLoggingRouter{},
-		OperationalRouter: &coordination.DefaultOperationalRouter{},
-	})
-	builder := NewScenarioBuilder(proj.Root, proj.FileStorage, coordinator)
-	builder.logger = logging.NewEventLogger(pkgctx.NewSystemContext())
+	h, ctx := newSeededWriteThroughHarness(t)
 
-	ctx := storage.WithSkipWriteBehind(context.Background())
 	scenarioID := "SCE-GAP-CONFLICT-777"
 	scenarioName := "conflict-scenario"
 
 	// First creation
-	err := builder.createNewScenario(ctx, scenarioName, scenarioID)
+	err := h.builder.createNewScenario(ctx, scenarioName, scenarioID)
 	assert.NoError(t, err)
 
 	// Second creation with same ID -> triggers already exists / conflict branch
-	err = builder.createNewScenario(ctx, scenarioName, scenarioID)
+	err = h.builder.createNewScenario(ctx, scenarioName, scenarioID)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "scenario already exists")
 }

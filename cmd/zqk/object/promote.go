@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
@@ -229,7 +230,7 @@ func recoverUndefinedPromoteStatus(cmd *cobra.Command, proc *cli.Processor, tc *
 	if err := proc.Storage().Update(promoteCtx, tc.secCtx, target.id, updateMap); err != nil {
 		return fmt.Errorf("%s: failed to recover status '%s' → '%s': %v", target.id, target.currentStatus, recovered, err)
 	}
-	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Recovered %s from undefined '%s' to initial '%s'\n",
+	fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Recovered %s from undefined '%s' to initial '%s'\n",
 		color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(recovered))
 	tc.flushTracker.add(target.kind)
 	return nil
@@ -380,11 +381,11 @@ func applyArchivePromoteHop(
 		cascaded = 0
 	}
 	if cascaded > 0 {
-		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (cascade archived %d descendant(s), %d total: %s)\n",
+		fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Promoted %s from '%s' to '%s' (cascade archived %d descendant(s), %d total: %s)\n",
 			color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(bestStatus),
 			cascaded, len(applied), hop.FormatBlastRadiusSummary())
 	} else {
-		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
+		fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Promoted %s from '%s' to '%s' (membrane %d members)\n",
 			color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(bestStatus), len(applied))
 	}
 	emitPromoteCue(cmd, tc.ctx, proc.Storage(), tc.secCtx, target.kind, target.id, target.current, bestStatus)
@@ -436,7 +437,7 @@ func applyStandardPromoteHop(
 	if !isPrelim || storage.CasBackedObjectID(proc.ProjectRoot(), target.kind, target.id) {
 		wave2LogBestEffortErr(storage.DeleteObjectDraftFile(proc.ProjectRoot(), target.kind, target.id))
 	}
-	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(finalStatus))
+	fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Promoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(finalStatus))
 	writePromoteCompletionEvidence(promoteProgressWriter(cmd), describeCompletionEvidenceForCandidate(target.lifecycle, target.current, finalStatus,
 		newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), target.currentStatus)))
 	emitPromoteCue(cmd, tc.ctx, proc.Storage(), tc.secCtx, target.kind, target.id, target.current, finalStatus)

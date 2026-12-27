@@ -23,6 +23,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/shovelready"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -1104,6 +1105,13 @@ func (a *missingAccumulator) items() []MissingRequirement {
 	return a.order
 }
 
+const requirementsTableRuleWidth = 96
+
+var (
+	requirementsTableHeaders = []string{"FIELD", "KIND", "ACCEPTS", "REASON"}
+	requirementsTableWidths  = []int{28, 13, 14}
+)
+
 func outputRequirementsTable(cmd *cobra.Command, report *ObjectRequirementsReport) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Requirements for %s (%s): %s -> %s\n", report.ID, report.Kind, report.CurrentStatus, report.Target)
@@ -1116,8 +1124,13 @@ func outputRequirementsTable(cmd *cobra.Command, report *ObjectRequirementsRepor
 	fmt.Fprintf(&b, "Ready: NO (%d missing)\n", len(report.Missing))
 	writeRequirementsCompletionEvidence(&b, report.EvidenceForm, report.GitEvidence)
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "%-28s %-13s %-14s %s\n", "FIELD", "KIND", "ACCEPTS", "REASON")
-	b.WriteString(strings.Repeat("-", 96) + "\n")
+	b.WriteString(strutil.Table{
+		Headers:         requirementsTableHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: requirementsTableRuleWidth,
+		Widths:          requirementsTableWidths,
+		Separator:       strutil.NarrowColumnSeparator,
+	}.String())
 	for _, m := range report.Missing {
 		accepts := m.Accepts
 		if accepts == "" && m.MinLen > 0 {
@@ -1126,7 +1139,8 @@ func outputRequirementsTable(cmd *cobra.Command, report *ObjectRequirementsRepor
 		if accepts == "" {
 			accepts = "-"
 		}
-		fmt.Fprintf(&b, "%-28s %-13s %-14s %s\n", m.Field, m.Kind, accepts, m.Reason)
+		row := []string{m.Field, m.Kind, accepts, m.Reason}
+		b.WriteString(strutil.Table{Rows: [][]string{row}, Widths: requirementsTableWidths, Separator: strutil.NarrowColumnSeparator}.String())
 		if m.Fix != "" {
 			fmt.Fprintf(&b, "  fix: %s\n", m.Fix)
 		}

@@ -18,7 +18,7 @@ func NewObjectCreateCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("relaxed", "", false, "Relax integrity constraints during creation (allow references to objects that will be created later in batch operations) [Default: false]")
 	builder.AddBoolFlag("force", "", false, "Force overwrite existing object (update instead of fail if object already exists)")
 	builder.AddBoolFlag("interactive", "i", false, "Launch interactive wizard to create object")
-	builder.AddBoolFlag("promote", "", false, "Promote object immediately to first shovel-ready lifecycle status (bypasses draft plane)")
+	builder.AddBoolFlag("promote", "", false, "Advance one lifecycle hop past the draft-plane origin on create and write CAS directly (e.g. conceptual -> originated); it does not approve the object, so run 'object promote <id> --to approved' for later statuses")
 	builder.AddBoolFlag("override", "", false, "Break-glass override to allow manual status assignment on create")
 	builder.AddStringFlag("reason-code", "", "", "Reason code required when using --override")
 	builder.WithShort("Create a new object")

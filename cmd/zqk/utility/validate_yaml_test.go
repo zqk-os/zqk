@@ -11,12 +11,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -85,12 +84,7 @@ func TestValidateYAML_DirectFunctions(t *testing.T) {
 
 func TestRunValidateYAML_ValidAndInvalid(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	cmd := NewValidateYAMLCmd()
-	initTestCmdContext(t, cmd, proj.Root, nil)
+	proj, cmd := newValidateYAMLProjectCmd(t)
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(cmd.Context(), &buf)
@@ -145,12 +139,7 @@ func TestOutputValidationSummary(t *testing.T) {
 
 func TestRegisterHashViaSystemCheck(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
-	cmd := NewValidateYAMLCmd()
-	initTestCmdContext(t, cmd, proj.Root, nil)
+	proj, cmd := newValidateYAMLProjectCmd(t)
 	cliCtx := cli.GetContext(cmd)
 	require.NotNil(t, cliCtx)
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))

@@ -53,14 +53,16 @@ func runRosterExport(cmd *cobra.Command, _ []string, proc *cli.Processor) error 
 	}
 
 	payload := map[string]any{
-		"vendor":        string(res.Vendor),
-		"persona_count": res.PersonaCount,
-		"written":       res.Written,
-		"skipped":       res.Skipped,
-		"pruned":        res.Pruned,
-		"warnings":      res.Warnings,
-		"dry_run":       dryRun,
-		"force":         force,
+		"vendor":              string(res.Vendor),
+		"persona_count":       res.PersonaCount,
+		"written":             res.Written,
+		"skipped":             res.Skipped,
+		"pruned":              res.Pruned,
+		"skill_packs_written": res.SkillPacksWritten,
+		"unexported_skills":   res.UnexportedSkills,
+		"warnings":            res.Warnings,
+		"dry_run":             dryRun,
+		"force":               force,
 	}
 	return cli.FormatOutput(cmd, payload)
 }

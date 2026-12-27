@@ -6,16 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -38,10 +35,7 @@ func TestNewFixHashesCmd(t *testing.T) {
 
 func TestRunFixHashes_Flows(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 	cmd := NewFixHashesCmd()
 	initTestCmdContext(t, cmd, proj.Root, nil)
 
@@ -113,16 +107,10 @@ func TestRunFixHashes_Flows(t *testing.T) {
 
 func TestFixHashesHelpers(t *testing.T) {
 	skipSlowUnderShort(t)
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
-	t.Cleanup(func() {
-		cli.UnregisterStorageForProjectRoot(proj.Root)
-	})
+	proj := newUtilityTestProject(t, utilityProjectOpts{})
 
 	// Test outputSummary
-	cmd := &cobra.Command{}
-	var buf bytes.Buffer
-	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
-	cmd.SetContext(ctx)
+	cmd, buf := newOutputCaptureCmd()
 
 	res := &FixHashesResult{
 		FixedCount:   2,

@@ -114,6 +114,21 @@ func newBoundaryIsolatedScenarioBuilder(t *testing.T, sp storage.ObjectStoragePr
 	return sb, proj.Root
 }
 
+// newBoundaryScenarioBuilderCtx is newBoundaryIsolatedScenarioBuilder plus a background context.
+func newBoundaryScenarioBuilderCtx(t *testing.T) (*ScenarioBuilder, string, context.Context) {
+	t.Helper()
+	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
+	return sb, root, context.Background()
+}
+
+// newBoundaryWriteThroughBuilder returns an isolated builder and a context that bypasses
+// write-behind so layer operations hit storage synchronously.
+func newBoundaryWriteThroughBuilder(t *testing.T) (*ScenarioBuilder, context.Context) {
+	t.Helper()
+	sb, _, ctx := newBoundaryScenarioBuilderCtx(t)
+	return sb, storage.WithSkipWriteBehind(ctx)
+}
+
 func TestUtilityBoundary_PipelineStagesAndCacheChecker(t *testing.T) {
 	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
@@ -239,8 +254,7 @@ func TestUtilityBoundary_PipelineSetupInfrastructureErrorsAndPanicRecovery(t *te
 
 func TestUtilityBoundary_LayersValidationPanicAndDuplicates(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := storage.WithSkipWriteBehind(context.Background())
+	sb, ctx := newBoundaryWriteThroughBuilder(t)
 
 	// 1. Missing kind validation error in both layer and sequential mode.
 	err := sb.prepareAndValidateLayerObject(ctx, map[string]any{}, "", "", 0, 0)
@@ -264,15 +278,7 @@ func TestUtilityBoundary_LayersValidationPanicAndDuplicates(t *testing.T) {
 	sb.ensureCreatedObjectIDCache(ctx, ctx, objects.KindGoal, "GOAL-MISSING-CACHE-1")
 
 	// 4. trackValidationScope panic recovery when Done is invoked twice.
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &sync.WaitGroup{},
-		validationCounter:   new(int),
-		validationCounterMu: &sync.Mutex{},
-	}
+	state := newLayerTestState()
 	cleanup := sb.trackValidationScope(ctx, state, objects.KindGoal, "GOAL-TRACK-1", 0)
 	cleanup()
 	cleanup()
@@ -280,19 +286,10 @@ func TestUtilityBoundary_LayersValidationPanicAndDuplicates(t *testing.T) {
 
 func TestUtilityBoundary_LayersDuplicateUpdateAndSequentialSkip(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := storage.WithSkipWriteBehind(context.Background())
+	sb, ctx := newBoundaryWriteThroughBuilder(t)
 	baseStorage := sb.storage
 
-	state := &layerProcessingState{
-		referenceCache:      make(map[string]bool),
-		referenceCacheMu:    &sync.Mutex{},
-		idStream:            make(map[string]string),
-		idStreamMu:          &sync.Mutex{},
-		activeValidations:   &sync.WaitGroup{},
-		validationCounter:   new(int),
-		validationCounterMu: &sync.Mutex{},
-	}
+	state := newLayerTestState()
 
 	// Duplicate with force=true and empty ID.
 	sb.force = true
@@ -453,8 +450,7 @@ func TestUtilityBoundary_SetupInfraAndCopyFileErrors(t *testing.T) {
 
 func TestUtilityBoundary_BuildAndCopyHelpersErrors(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := context.Background()
+	sb, root, ctx := newBoundaryScenarioBuilderCtx(t)
 
 	// BuildFromObjects failure when TargetDir is a regular file.
 	fileBlocker := filepath.Join(t.TempDir(), "blocker")
@@ -664,8 +660,8 @@ func TestUtilityBoundary_WatcherLifecycleAndDependencyLoaders(t *testing.T) {
 func TestUtilityBoundary_CacheCheckerAndCacheHandler(t *testing.T) {
 	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	defer storage.SetCacheChecker(nil)
 	defer storage.SetCacheOperationHandler(nil)
+	defer storage.SetCacheChecker(nil)
 
 	goalPath := sb.reconstructFilePath("GOAL-CACHE-003", objects.KindGoal)
 	require.NoError(t, fileutil.MkdirAll(filepath.Dir(goalPath), paths.DirPerm755))
@@ -736,8 +732,7 @@ func TestUtilityBoundary_CacheCheckerAndCacheHandler(t *testing.T) {
 
 func TestUtilityBoundary_DataLoaderPathsFlagsAndScenarios(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := context.Background()
+	sb, root, ctx := newBoundaryScenarioBuilderCtx(t)
 
 	// 1. handleLoadDataFile relative to projectRoot and relative to CWD.
 	relData := filepath.Join(root, "rel_data.yaml")
@@ -908,8 +903,7 @@ func TestUtilityBoundary_RegistrationFixErrorsAndApply(t *testing.T) {
 
 func TestUtilityBoundary_CopyPoliciesLifecycleAndVersion(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := context.Background()
+	sb, root, ctx := newBoundaryScenarioBuilderCtx(t)
 
 	// 1. Copy policies, verifyObjectHash mismatch, copySingleObject branches, and updateReferences error.
 	require.NoError(t, sb.storage.Create(ctx, sb.secCtx, map[string]any{
@@ -1075,8 +1069,7 @@ func TestUtilityBoundary_PipelinePanicsSubscribersAndHandlers(t *testing.T) {
 
 func TestUtilityBoundary_BootstrapCopyAndLayerHelpers(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := context.Background()
+	sb, root, ctx := newBoundaryScenarioBuilderCtx(t)
 
 	// 1. copyBootstrapConfigFiles success & second-pass up-to-date skip + copySingleBootstrapFile error when source is dir.
 	srcRoot := t.TempDir()
@@ -1117,8 +1110,7 @@ func TestUtilityBoundary_BootstrapCopyAndLayerHelpers(t *testing.T) {
 
 func TestUtilityBoundary_BuilderFlagsCreateAndPrepareEdges(t *testing.T) {
 	skipSlowUnderShort(t)
-	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
-	ctx := context.Background()
+	sb, root, ctx := newBoundaryScenarioBuilderCtx(t)
 
 	// 1. Flag parsing errors, configureBuilderFromFlags empty kinds, handleLoadFromScenario fallback failure.
 	badFlagCmd := &cobra.Command{Use: "flags"}

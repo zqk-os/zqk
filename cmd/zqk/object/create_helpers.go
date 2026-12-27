@@ -196,6 +196,7 @@ func finalizeCLIObjectCreate(cmd *cobra.Command, proc *cli.Processor, objData ma
 		wave2LogBestEffortErr(cli.ClearLastDraftPointerIfPath(proc.ProjectRoot(), sourceFilePath))
 	}
 	cleanupSourceFile(cmd, sourceFilePath, proc)
+	emitAgentSkillPackNote(cmd, kind, objData)
 
 	format := cli.GetFormat(cmd)
 	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONRPC || format == cli.FormatStream {
@@ -379,7 +380,7 @@ func guardManualStatusOnCreate(cmd *cobra.Command, proc *cli.Processor, kind str
 	override := wave2OptionalBoolFlag(cmd, "override")
 	if !override {
 		exe := brand.ExecutableName()
-		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status assignment on create is prohibited to preserve lifecycle integrity. Objects start at lifecycle origin on the draft plane, or use '%s object create <kind> --promote' to advance to the initial shovel-ready status. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
+		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status assignment on create is prohibited to preserve lifecycle integrity. Objects start at lifecycle origin on the draft plane, or use '%s object create <kind> --promote' to advance one lifecycle hop past the draft plane. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
 	}
 	objID, _ := objData[objects.FieldKeyID].(string)
 	if objID == "" {
