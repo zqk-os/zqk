@@ -1,0 +1,93 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "launch"
+short: "Launch or connect to an open-source model and seat it as a kernel agent"
+description: >
+  Connects to an already-installed open-source model (local Ollama or any
+  OpenAI-compatible endpoint), health-checks and warms it, seats it in the
+  kernel like the other agent hosts (seat account, persona, boot directive,
+  MCP), and runs it on the kernel handoff: the whats-next active plan, the
+  prepare-context brief, unacked feed steering and the previous seat's last
+  status. The pre-command, pre-edit, session-start and stop/CAP hooks guard
+  every tool call. Unreachable endpoints and missing models fail closed;
+  models are never downloaded.
+
+flags:
+  - name: "provider"
+    type: "string"
+    default: "ollama"
+    description: "Model endpoint protocol: ollama or openai-compatible (vllm, llama-server, lmstudio)"
+  - name: "endpoint"
+    type: "string"
+    default: ""
+    description: "Endpoint URL (ollama default: OLLAMA_HOST or http://127.0.0.1:11434; required for openai-compatible)"
+  - name: "model"
+    type: "string"
+    default: ""
+    description: "Installed model name (default: first tools-capable model on the endpoint)"
+  - name: "api-key-env"
+    type: "string"
+    default: ""
+    description: "Environment variable holding the endpoint API key (the key is never printed or stored)"
+  - name: "seat"
+    type: "string"
+    default: ""
+    description: "Agent seat id for the launched model (default: oss-<provider>)"
+  - name: "persona-ref"
+    type: "string"
+    default: ""
+    description: "Persona id (PER-*) the seat works as (default: PER-COMMUNITY-SOFTWARE-ENGINEER, else PER-DEFAULT-AGENT)"
+  - name: "resume-from"
+    type: "string"
+    default: ""
+    description: "Previous agent seat whose unacked steering and last status seed the handoff"
+  - name: "task-id"
+    type: "string"
+    default: ""
+    description: "Task or backlog item to resume (default: first in-progress item on the lead plan)"
+  - name: "prompt"
+    type: "string"
+    default: ""
+    description: "Extra operator instruction appended to the handoff"
+  - name: "start-server"
+    type: "bool"
+    default: false
+    description: "Start the installed ollama serve when the local Ollama endpoint is down"
+  - name: "warm"
+    type: "bool"
+    default: true
+    description: "Send a one-token request so the server loads the model before seating"
+  - name: "probe-timeout"
+    type: "duration"
+    default: 2m
+    description: "Timeout for discovery, warm-up and server start"
+  - name: "max-continuations"
+    type: "int"
+    default: 3
+    description: "Stop/CAP continuation turns allowed after the model stops calling tools"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Discover and health-check only; do not seat or run"
+  - name: "no-run"
+    type: "bool"
+    default: false
+    description: "Seat and print the handoff brief without starting the agent loop"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Check the local Ollama endpoint and pick a tools-capable model"
+      command: "%s agent launch --dry-run"
+    - comment: "Seat a local model and resume where claude-code left off"
+      command: "%s agent launch --model qwen2.5-coder:32b --resume-from claude-code"
+    - comment: "Connect to a network vLLM server with a key from the environment"
+      command: "%s agent launch --provider openai-compatible --endpoint http://gpu-box:8000/v1 --api-key-env VLLM_API_KEY"
+    - comment: "Seat only and print the handoff brief"
+      command: "%s agent launch --no-run -f json"
+  exclude_flags:
+    - "columns"
+
+common_flags: true

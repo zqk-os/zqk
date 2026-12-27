@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	hfadapter "github.com/zqk-os/zqk/pkg/adapters/huggingface"
 	llmpkg "github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -484,5 +485,70 @@ func TestLLMHelpers_AnnotateAndRenderOutputBoundaries(t *testing.T) {
 	boom := errors.New("write failure")
 	if err := renderLLMOutput(errWriter{err: boom}, "yaml", map[string]string{"a": "b"}, func(_ *bytes.Buffer) {}); !errors.Is(err, boom) {
 		t.Fatalf("expected writer error %v, got %v", boom, err)
+	}
+}
+
+func TestLLMTextRenderers_PinLayout(t *testing.T) {
+	t.Parallel()
+	var inspect bytes.Buffer
+	writeCheckpointInfoText(&inspect, &hfadapter.CheckpointInfo{
+		Target:        "org/model",
+		Source:        "hub",
+		Format:        "safetensors",
+		ModelType:     "llama",
+		Architectures: []string{"LlamaForCausalLM"},
+		DType:         "bfloat16",
+		HumanSize:     "14.2 GiB",
+		TotalBytes:    15250000000,
+		Memory:        hfadapter.MemoryEstimate{EstimatedVRAMHuman: "16 GiB", EstimatedRAMHuman: "18 GiB", Formula: "w*1.2"},
+		Mount:         &hfadapter.MountInfo{IsNetworkMount: true, FSType: "nfs", MountPoint: "/mnt/models"},
+		Warnings:      []string{"cache smaller than model"},
+		Runtimes: []hfadapter.RuntimeCandidate{
+			{Name: "vllm", Installed: true, Recommended: true, DefaultPort: 8000, ServeCommand: "vllm serve org/model"},
+			{Name: "a-very-long-runtime-name-x", DefaultPort: 11434, InstallHint: "brew install x"},
+		},
+	})
+	const wantInspect = "Target:          org/model (hub)\n" +
+		"Format:          safetensors\n" +
+		"Model Type:      llama\n" +
+		"Architectures:   LlamaForCausalLM\n" +
+		"DType:           bfloat16\n" +
+		"Disk Size:       14.2 GiB (15250000000 bytes)\n" +
+		"Estimated VRAM:  16 GiB\n" +
+		"Estimated RAM:   18 GiB\n" +
+		"Memory Formula:  w*1.2\n" +
+		"Mount:           nfs (network/FUSE at /mnt/models)\n" +
+		"\n" +
+		"Warnings:\n" +
+		"  - cache smaller than model\n" +
+		"\n" +
+		"Compatible Local Runtimes:\n" +
+		"RUNTIME                    STATUS     PORT   COMMAND / INSTALL\n" +
+		"vllm                       installed* 8000   vllm serve org/model\n" +
+		"a-very-long-runtime-name-x missing    11434  brew install x\n"
+	if inspect.String() != wantInspect {
+		t.Errorf("inspect text:\n got: %q\nwant: %q", inspect.String(), wantInspect)
+	}
+	var status bytes.Buffer
+	writeEndpointStatusText(&status, &hfadapter.EndpointStatus{
+		Provider:     "openai-compatible",
+		BaseURL:      "http://127.0.0.1:8000",
+		Listening:    true,
+		ServedModels: []string{"m1", "m2"},
+		LatencyMs:    42,
+		TokensPerSec: 12.5,
+		BreakerState: "closed",
+		Message:      "warming up",
+	})
+	const wantStatus = "STATUS:          LISTENING (NOT READY)\n" +
+		"PROVIDER:        openai-compatible\n" +
+		"ENDPOINT:        http://127.0.0.1:8000\n" +
+		"SERVED MODELS:   m1, m2\n" +
+		"LATENCY:         42ms\n" +
+		"SPEED:           12.50 tok/s\n" +
+		"BREAKER STATE:   closed\n" +
+		"MESSAGE:         warming up\n"
+	if status.String() != wantStatus {
+		t.Errorf("status text:\n got: %q\nwant: %q", status.String(), wantStatus)
 	}
 }

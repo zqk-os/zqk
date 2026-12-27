@@ -58,6 +58,8 @@ zqk system agent-onboard
 | **Ollama** | `.ollama`, `OLLAMA.md` | `OLLAMA.md` | `127.0.0.1:11434` |
 | **Headless / Universal** | `AGENTS.md`, `.agents/AGENTS.md` | `.agents/AGENTS.md` | `zqk mcp serve` |
 
+When a proprietary host runs out of quota, `zqk agent launch` seats an installed Ollama or OpenAI-compatible model as a kernel agent and resumes the previous seat's work; see the [Open-Source Model Harness Guide](./OSS_MODEL_HARNESS_GUIDE.md).
+
 ---
 
 ## 4. CI & PR Markdown Scorecards
