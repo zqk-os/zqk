@@ -43,7 +43,7 @@ func TestMutateCmd_Issue1916_ViewerAccountDeniedUpsert(t *testing.T) {
 	}
 	cli.SetContext(cmd, cliCtx)
 
-	script := "BEGIN; UPSERT backlog_item { id:'BLI-VIEWER-WRITE-001', title:'viewer wrote this' }; COMMIT;"
+	script := "BEGIN; UPSERT backlog_item { id:'BLI-VIEWER-WRITE-001', title:'viewer wrote this', goal_refs: ['GOAL-VIEWER-001'] }; COMMIT;"
 	cmd.SetArgs([]string{script})
 
 	err := cmd.Execute()

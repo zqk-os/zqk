@@ -4,7 +4,8 @@ timeout statistics.
 This command provides insights into:
   - Command execution times (baseline, fastest, slowest, average)
   - Invocation frequency
-  - Success and failure rates
+  - Success, advisory warning (exit 3), and failure rates
+  - Non-zero exit codes and error classes
   - Timeout occurrences
   - Error rates
 
@@ -16,7 +17,7 @@ Flags:
     --day <string>
       View metrics for a specific date (YYYY-MM-DD or YYYYMMDD)
     --filter <string>
-      Filter by type (failures, timeouts, slow)
+      Filter by type (failures, advisory, timeouts, slow)
     --limit <int> (default: 0)
       Limit number of results (0 = all)
     --summary
@@ -50,7 +51,7 @@ Flags:
       --columns string                       Override column widths for table output (format: field:width)
       --command string                       Filter by specific command pattern
       --day string                           View metrics for a specific date (YYYY-MM-DD or YYYYMMDD)
-      --filter string                        Filter by type (failures, timeouts, slow)
+      --filter string                        Filter by type (failures, advisory, timeouts, slow)
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
       --limit int                            Limit number of results (0 = all)

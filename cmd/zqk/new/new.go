@@ -320,28 +320,7 @@ func finalizeMintedObject(cmd *cobra.Command, projectRoot, kind, id string, objD
 // On draft-plane mints (strictCAS == false), omitted criteria descriptions remain
 // allowed so draft scaffolds without -d can still be fleshed out before promotion.
 func validateMintObjectQuality(ctx context.Context, kind string, objData map[string]any, strictCAS bool) error {
-	if objData == nil {
-		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	handler := validation.NewUniversalQualityValidationHandler()
-	valErrs := handler.Validate(ctx, objData, nil)
-	if len(valErrs) == 0 {
-		return nil
-	}
-	var blocking []string
-	for _, ve := range valErrs {
-		if !strictCAS && ve.Rule == "criteria_description_required" {
-			continue
-		}
-		blocking = append(blocking, fmt.Sprintf("%s: %s", ve.Field, ve.Message))
-	}
-	if len(blocking) == 0 {
-		return nil
-	}
-	return errfmt.Errorf("validation errors block mint (%s): %s", kind, strings.Join(blocking, "; "))
+	return validation.ValidateMintQuality(ctx, kind, objData, strictCAS)
 }
 
 // writeMintedObjectOutput writes the minted object when --output is set.

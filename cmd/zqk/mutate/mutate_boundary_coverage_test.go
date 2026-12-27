@@ -198,15 +198,15 @@ func TestMutateBoundary_ObjectResolverSeedsAndHitsEngine(t *testing.T) {
 	}
 }
 
-func TestMutateBoundary_IsPermissionDeniedAndPersistErrorPaths(t *testing.T) {
-	if isPermissionDeniedErr(nil) {
-		t.Fatalf("expected isPermissionDeniedErr(nil) == false")
+func TestMutateBoundary_IsObjectExistsAndPersistErrorPaths(t *testing.T) {
+	if isObjectExistsErr(nil) {
+		t.Fatalf("expected isObjectExistsErr(nil) == false")
 	}
-	if isPermissionDeniedErr(errors.New("disk full")) {
-		t.Fatalf("expected non-permission error == false")
+	if isObjectExistsErr(errors.New("validation errors block save")) {
+		t.Fatalf("expected non-exists error == false")
 	}
-	if !isPermissionDeniedErr(errors.New("Permission Denied: viewer")) {
-		t.Fatalf("expected case-insensitive permission denied == true")
+	if !isObjectExistsErr(storage.ErrObjectExists) || !isObjectExistsErr(errors.New("object GOAL-1 already exists")) {
+		t.Fatalf("expected exists errors == true")
 	}
 
 	ctx := context.Background()
@@ -254,7 +254,7 @@ func TestMutateBoundary_IsPermissionDeniedAndPersistErrorPaths(t *testing.T) {
 		t.Fatalf("expected created_at to be stripped without break-glass")
 	}
 
-	// 3. Create fallback succeeds via Update when Create returns non-permission error.
+	// 3. Create fallback succeeds via Update when Create reports the object already exists.
 	fallbackUpdated := false
 	stFallback := &stubMutateStorage{
 		readFn: func(_ context.Context, _ *pkgctx.SecurityContext, _ string) (map[string]any, error) {
@@ -282,7 +282,7 @@ func TestMutateBoundary_IsPermissionDeniedAndPersistErrorPaths(t *testing.T) {
 		t.Fatalf("expected create->update fallback success, got err=%v updated=%v", err, fallbackUpdated)
 	}
 
-	// 4. Create permission denied returns immediately without fallback Update.
+	// 4. Any other create error (here permission denied) returns immediately without fallback Update.
 	fallbackCalled := false
 	stPermDenied := &stubMutateStorage{
 		createFn: func(_ context.Context, _ *pkgctx.SecurityContext, _ map[string]any) error {

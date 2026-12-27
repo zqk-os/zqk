@@ -469,6 +469,48 @@ func extractExitCode(execErr error) int {
 	return 1
 }
 
+// IsAdvisoryExit reports whether a command outcome is a non-blocking advisory warning
+// exit (e.g. exit code 3 or an AdvisoryExitError) rather than a command failure.
+func IsAdvisoryExit(execErr error, exitCode int, timedOut bool) bool {
+	if timedOut {
+		return false
+	}
+	if execErr != nil {
+		var adv AdvisoryExitError
+		if errors.As(execErr, &adv) && adv.IsAdvisoryExit() {
+			return true
+		}
+	}
+	return exitCode == AdvisoryWarningExitCode
+}
+
+// ClassifyCommandError returns a stable error_class label for non-zero command exits.
+// Returns "" for clean exit 0 runs.
+func ClassifyCommandError(execErr error, exitCode int, timedOut bool) string {
+	if execErr == nil && exitCode == 0 && !timedOut {
+		return ""
+	}
+	if timedOut || exitCode == 124 {
+		return ErrorClassTimeout
+	}
+	if exitCode == 130 {
+		return ErrorClassInterrupted
+	}
+	if IsAdvisoryExit(execErr, exitCode, timedOut) {
+		return ErrorClassAdvisoryWarning
+	}
+	if exitCode == 2 {
+		return ErrorClassIntegrityError
+	}
+	if exitCode == 4 {
+		return ErrorClassRunError
+	}
+	if execErr != nil && strings.Contains(strings.ToLower(execErr.Error()), "not found") {
+		return ErrorClassNotFound
+	}
+	return ErrorClassCommandError
+}
+
 func (h *TimeoutHook) startCommandExecutorGoroutine(normalizedCmd string, fn func() error, errChan chan<- error) {
 	// NOTE: We don't pass WithContext here because we want the goroutine to run even if timeoutCtx
 	// is cancelled (the select will handle timeout). Passing WithContext would cause the goroutine
@@ -575,6 +617,9 @@ func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []s
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 
+	advisory := IsAdvisoryExit(execErr, exitCode, timedOut)
+	errorClass := ClassifyCommandError(execErr, exitCode, timedOut)
+
 	metric := &CommandMetric{
 		Command:        command,
 		NormalizedCmd:  normalizedCmd,
@@ -582,7 +627,9 @@ func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []s
 		StartTime:      startTime,
 		EndTime:        endTime,
 		Success:        execErr == nil && !timedOut,
+		Advisory:       advisory,
 		ExitCode:       exitCode,
+		ErrorClass:     errorClass,
 		Error:          h.sanitizeError(execErr),
 		TimedOut:       timedOut,
 		Timestamp:      startTime,
