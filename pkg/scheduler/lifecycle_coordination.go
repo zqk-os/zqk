@@ -303,14 +303,20 @@ func (s *Scheduler) rearmStaleTimerJob(job *ScheduledJob, now time.Time, zombieR
 			if s.cron != nil && s.handlerFactory != nil {
 				if job.CronEntryID != 0 {
 					s.cron.Remove(job.CronEntryID)
-					job.CronEntryID = 0
+					runInSchedulerLock(&job.RunningMu, LockNameSchedulerJobClearContext, func() error {
+						job.CronEntryID = 0
+						return nil
+					})
 				}
 				rearmErr = s.scheduleTimerJob(job)
 				return nil
 			}
 			if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
 				nextRun := schedule.Next(now)
-				job.NextRunAt = &nextRun
+				runInSchedulerLock(&job.RunningMu, LockNameSchedulerJobClearContext, func() error {
+					job.NextRunAt = &nextRun
+					return nil
+				})
 			} else {
 				rearmErr = err
 			}
