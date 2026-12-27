@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -664,7 +665,7 @@ func (m *UIModel) TriggerActionCenter(key string) bool {
 	tq := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
 	err := tq.EnqueueTriggerRequest(target.JobID)
 	if err != nil {
-		m.SetDynamicMessage(fmt.Sprintf("✗ Trigger queue error for %s: %v", target.Name, err))
+		m.SetDynamicMessage(fmt.Sprintf(strutil.GlyphFailure+" Trigger queue error for %s: %v", target.Name, err))
 		return true
 	}
 
@@ -738,7 +739,7 @@ func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
 	if delaySeconds <= 0 {
 		err := tq.EnqueueTriggerRequest(jobID)
 		if err != nil {
-			m.SetDynamicMessage(fmt.Sprintf("✗ Trigger queue error for %s: %v", jobID, err))
+			m.SetDynamicMessage(fmt.Sprintf(strutil.GlyphFailure+" Trigger queue error for %s: %v", jobID, err))
 			return true
 		}
 		m.SetDynamicMessage(fmt.Sprintf("⚡ Enqueued [%s] to scheduler trigger queue (immediate)", jobID))
@@ -750,7 +751,7 @@ func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
 		m.timerMu.Unlock()
 		return false
 	}
-	m.DynamicMessage = fmt.Sprintf("⏳ Scheduled [%s] to trigger in %d seconds...", jobID, delaySeconds)
+	m.DynamicMessage = fmt.Sprintf(strutil.GlyphPending+" Scheduled [%s] to trigger in %d seconds...", jobID, delaySeconds)
 	m.pendingWG.Add(1)
 	var timer *time.Timer
 	timer = time.AfterFunc(time.Duration(delaySeconds)*time.Second, func() {
@@ -777,9 +778,9 @@ func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
 			return
 		}
 		if err != nil {
-			m.DynamicMessage = fmt.Sprintf("✗ Delayed trigger failed for %s: %v", jobID, err)
+			m.DynamicMessage = fmt.Sprintf(strutil.GlyphFailure+" Delayed trigger failed for %s: %v", jobID, err)
 		} else {
-			m.DynamicMessage = fmt.Sprintf("✓ Delayed trigger enqueued [%s] to scheduler queue", jobID)
+			m.DynamicMessage = fmt.Sprintf(strutil.GlyphSuccess+" Delayed trigger enqueued [%s] to scheduler queue", jobID)
 		}
 	})
 	m.pendingTimers = append(m.pendingTimers, timer)
