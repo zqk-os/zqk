@@ -518,9 +518,9 @@ func renderQATab(b *strings.Builder, m *UIModel) {
 	testCases := m.GetVisibleTestCases()
 	if len(testCases) == 0 {
 		if m.SearchQuery != "" {
-			b.WriteString(yellow(fmt.Sprintf("  ⚠  No test cases matching search query \"%s\".\n\n", m.SearchQuery)))
+			b.WriteString(yellow(fmt.Sprintf("  "+strutil.GlyphWarningText+"  No test cases matching search query \"%s\".\n\n", m.SearchQuery)))
 		} else {
-			b.WriteString(yellow("  ⚠  No active test case objects discovered in test_dashboard_lite.json or CAS storage.\n"))
+			b.WriteString(yellow("  " + strutil.GlyphWarningText + "  No active test case objects discovered in test_dashboard_lite.json or CAS storage.\n"))
 			b.WriteString(dim(fmt.Sprintf("     To generate test suites and link criteria, run '%s' or '%s'.\n\n", paths.CLIInvocation("test bind"), paths.CLIInvocation("workflow whats-next"))))
 		}
 		return
@@ -618,9 +618,9 @@ func renderQATestSuitesTable(b *strings.Builder, m *UIModel, testCases []*TestCa
 			stBadge = redBold(tc.Status)
 		}
 
-		lineageBadge := greenBold("✓ INTACT")
+		lineageBadge := greenBold(strutil.GlyphSuccess + " INTACT")
 		if tc.Lineage == nil || !tc.Lineage.IsIntact {
-			lineageBadge = redBold("✗ BROKEN")
+			lineageBadge = redBold(strutil.GlyphFailure + " BROKEN")
 		}
 
 		crStr := fmt.Sprintf("%d/%d ok", tc.CompletedCriteria, tc.TotalCriteria)
@@ -632,7 +632,7 @@ func renderQATestSuitesTable(b *strings.Builder, m *UIModel, testCases []*TestCa
 
 func renderQAExtraSections(b *strings.Builder, m *UIModel, w int) {
 	if len(m.UnboundCriteria) > 0 {
-		b.WriteString(tds.SectionDivider("⚠️ UNBOUND CRITERIA (Missing test_case binding)", w))
+		b.WriteString(tds.SectionDivider(strutil.GlyphWarning+" UNBOUND CRITERIA (Missing test_case binding)", w))
 		critLimit := 2
 		if len(m.UnboundCriteria) < critLimit {
 			critLimit = len(m.UnboundCriteria)

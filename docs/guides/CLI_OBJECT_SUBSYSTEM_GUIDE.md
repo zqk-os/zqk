@@ -213,6 +213,25 @@ Terminal transitions on requirements and recovery from terminal states are enfor
 - **Pre-Flight Guard Inspection**: Run `zqk object requirements <REQ-ID> --to complete` to list every unmet verification guard before promoting.
 - **Explicit Promote Targets**: Prefer `zqk object promote <ID> --to <status>` (for example, `--to active`) so promotion stops cleanly at the intended lifecycle stage rather than advancing unintentionally.
 - **Audited Terminal Demote**: Demoting an object out of a terminal status (such as `complete`) when no normal downward edge exists requires both `--to <non-terminal-status>` and a non-empty `--reason "<why>"`. Omitting `--reason` fails closed; providing it records the justification in the kernel mutation audit trail.
+- **Audited Recovery Past the Lifecycle Edges**: When a terminal status has downward edges that do not reach the status you need, `--reason` also enables the audited route to any non-terminal status. Without `--reason`, the error lists the targets that route can reach.
+
+---
+
+## Repairing an agent_task Lifecycle WAL Mismatch
+
+`zqk system check` reports a Layer 0 `Lifecycle WAL mismatch detected for object ...` when an object's stored status differs from the last status in the lifecycle journal (WAL). The pre-commit hook refuses commits until it clears. A common case is an `agent_task` that reached `implemented` while the journal still shows `in_progress` or `pending_verification` (GH #3556).
+
+The lifecycle gives `implemented` only one downward edge, `in_progress`. That edge requires `claimed_by`, and `agent claim` refuses terminal tasks. Return the task to verification non-interactively with an audited demote:
+
+```bash
+zqk object demote ATK-... --to pending_verification --reason "implemented without a WAL entry or commit evidence" --dry-run
+zqk object demote ATK-... --to pending_verification --reason "implemented without a WAL entry or commit evidence"
+zqk system check ATK-...
+```
+
+The demote writes a journal entry (`implemented -> pending_verification`), so the stored status and the WAL agree again, and the reason is recorded in the mutation audit trail. Re-verify the task from `pending_verification`. Reaching `implemented` again requires commit evidence: a `commit_hash` or a `commit_hashes` list in which every hash resolves to a commit in the repository.
+
+Automated writers such as `agent sync-loop` make status changes inside storage transactions. When such a transaction commits, it runs the agent_task commit-evidence gate and writes the journal entry, as `zqk object update` does. The write-behind worker that later flushes the change to disk does not journal it again.
 
 ---
 
