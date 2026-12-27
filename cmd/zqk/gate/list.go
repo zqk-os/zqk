@@ -5,6 +5,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/gate"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewListCmd creates the 'zqk gate list' command.
@@ -49,10 +50,7 @@ func NewListCmd() *cobra.Command {
 					return nil
 				}
 
-				cmd.Printf("%-24s  %-12s  %-16s  %-10s  %-20s\n", "ID", "TYPE", "TARGET", "STATUS", "CREATED_AT")
-				for _, item := range list {
-					cmd.Printf("%-24s  %-12s  %-16s  %-10s  %-20s\n", item.ID, item.Type, item.Target, item.Status, item.CreatedAt)
-				}
+				cmd.Print(formatApprovalsTable(list))
 				return nil
 			}
 		},
@@ -64,4 +62,18 @@ func NewListCmd() *cobra.Command {
 	cmd.Flags().Bool("json", false, "Output result in JSON format")
 
 	return cmd
+}
+
+var approvalsTableHeaders = []string{"ID", "TYPE", "TARGET", "STATUS", "CREATED_AT"}
+
+func formatApprovalsTable(list []*gate.ApprovalRequest) string {
+	rows := make([][]string, 0, len(list))
+	for _, item := range list {
+		rows = append(rows, []string{item.ID, item.Type, item.Target, item.Status, item.CreatedAt})
+	}
+	return strutil.Table{
+		Headers: approvalsTableHeaders,
+		Rows:    rows,
+		Widths:  []int{24, 12, 16, 10, 20},
+	}.String()
 }

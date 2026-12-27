@@ -261,3 +261,19 @@ func TestGateCommands_YAMLFormatParity(t *testing.T) {
 	assert.Equal(t, "json-target", stagedJSON.Target)
 	assert.Equal(t, gate.StatusStaged, stagedJSON.Status)
 }
+
+func TestFormatApprovalsTable_PinsLayout(t *testing.T) {
+	list := []*gate.ApprovalRequest{
+		{ID: "APR-0001", Type: "merge", Target: "pr-12", Status: "staged", CreatedAt: "2026-12-27T10:00:00Z"},
+		{ID: "APR-1798352992935376000-overflow", Type: "promote-object", Target: "BLI-1798352992935376000", Status: "approved", CreatedAt: ""},
+		{ID: "APR-0003"},
+	}
+
+	want := strings.Join([]string{
+		"ID                        TYPE          TARGET            STATUS      CREATED_AT          \n",
+		"APR-0001                  merge         pr-12             staged      2026-12-27T10:00:00Z\n",
+		"APR-1798352992935376000-overflow  promote-object  BLI-1798352992935376000  approved                        \n",
+		"APR-0003                                                                                  \n",
+	}, "")
+	assert.Equal(t, want, formatApprovalsTable(list))
+}
