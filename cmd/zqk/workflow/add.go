@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -352,8 +353,12 @@ func applyAddItemUpdate(cmd *cobra.Command, proc *cli.Processor, item validatedB
 		return cli.Guard(cmd).Err(err).Wrapf("failed to update backlog item: %w").Return()
 	}
 
-	fmt.Fprintln(cmd.OutOrStdout(), color.GreenString(fmt.Sprintf("✓ Backlog item %s added to plan %s (milestone: %s, priority: %s, status: planned)", id, resolvedPlanID, resolvedMilestoneID, priority)))
+	fmt.Fprintln(cmd.OutOrStdout(), color.GreenString(addedToPlanMessage(id, resolvedPlanID, resolvedMilestoneID, priority)))
 	return nil
+}
+
+func addedToPlanMessage(id, planID, milestoneID, priority string) string {
+	return fmt.Sprintf("%s Backlog item %s added to plan %s (milestone: %s, priority: %s, status: planned)", strutil.GlyphSuccess, id, planID, milestoneID, priority)
 }
 
 func extractAnySlice(obj map[string]any, key string) []any {

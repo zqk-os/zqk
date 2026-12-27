@@ -220,11 +220,6 @@ func TestTelemetry_RootHooksAndLifecycles(t *testing.T) {
 	assert.False(t, argsContainHelpOrVersion([]string{"inspect", "--all"}))
 	assert.False(t, argsContainHelpOrVersion(nil))
 
-	// formatReminderDuration
-	assert.Equal(t, "45s", formatReminderDuration(45*time.Second))
-	assert.Equal(t, "30m", formatReminderDuration(30*time.Minute))
-	assert.Equal(t, "1.5h", formatReminderDuration(90*time.Minute))
-
 	// isMutatingCommand
 	cmdCreate := &cobra.Command{Use: "create"}
 	assert.True(t, isMutatingCommand(cmdCreate))

@@ -355,7 +355,7 @@ func TestStreamHelpers_ParseAndSelectBacklog(t *testing.T) {
 	}
 
 	raw := []byte("\nnot-json\n{\"event_id\":\"E1\",\"event_type\":\"steering\"}\n{\"partial\":")
-	parsed, consumed := parseCompleteFeedLines(raw)
+	parsed, consumed := parseCompleteFeedLines(raw, 0)
 	if len(parsed) != 1 || parsed[0].EventID != "E1" {
 		t.Fatalf("parsed=%+v", parsed)
 	}
@@ -368,26 +368,26 @@ func TestStreamHelpers_ParseAndSelectBacklog(t *testing.T) {
 		{EventID: "E2", RawJSON: []byte(`{}`)},
 		{EventID: "E3", RawJSON: []byte(`{}`)},
 	}
-	if got := selectBacklogLines(nil, "", 10, false); got != nil {
-		t.Fatalf("empty input: %v", got)
+	if got, gap := selectBacklogLines(nil, "", 10, false); got != nil || gap != nil {
+		t.Fatalf("empty input: %v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "", 0, true); got != nil {
-		t.Fatalf("limit=0: %v", got)
+	if got, gap := selectBacklogLines(items, "", 0, true); got != nil || gap != nil {
+		t.Fatalf("limit=0: %v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "", 2, true); len(got) != 2 || got[0].EventID != "E2" {
-		t.Fatalf("limit=2: %+v", got)
+	if got, gap := selectBacklogLines(items, "", 2, true); len(got) != 2 || got[0].EventID != "E2" || gap != nil {
+		t.Fatalf("limit=2: %+v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "MISSING", 10, false); got != nil {
-		t.Fatalf("missing since: %+v", got)
+	if got, gap := selectBacklogLines(items, "MISSING", 10, false); len(got) != 3 || gap == nil || gap.Reason != gapReasonUnknownID {
+		t.Fatalf("missing since: %+v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "E3", 10, false); got != nil {
-		t.Fatalf("since at end: %+v", got)
+	if got, gap := selectBacklogLines(items, "E3", 10, false); got != nil || gap != nil {
+		t.Fatalf("since at end: %+v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "E1", 1, true); len(got) != 1 || got[0].EventID != "E3" {
-		t.Fatalf("since+limit=1: %+v", got)
+	if got, gap := selectBacklogLines(items, "E1", 1, true); len(got) != 1 || got[0].EventID != "E3" || gap == nil || gap.Skipped != 1 {
+		t.Fatalf("since+limit=1: %+v %+v", got, gap)
 	}
-	if got := selectBacklogLines(items, "E1", 0, true); got != nil {
-		t.Fatalf("since+limit=0: %+v", got)
+	if got, gap := selectBacklogLines(items, "E1", 0, true); got != nil || gap != nil {
+		t.Fatalf("since+limit=0: %+v %+v", got, gap)
 	}
 }
 

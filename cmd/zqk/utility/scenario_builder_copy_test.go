@@ -226,7 +226,7 @@ func TestScenarioCopyConfig_ValidationAndHelpers(t *testing.T) {
 
 	// inferKindFromID
 	idValidator := validation.GetIDValidator()
-	_ = idValidator.LoadPatterns()
+	require.NoError(t, idValidator.LoadPatterns())
 	logger := logging.NewEventLogger(pkgctx.NewSystemContext())
 
 	kind := inferKindFromID("BLI-12345", idValidator, logger)
