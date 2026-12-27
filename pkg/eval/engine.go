@@ -26,6 +26,7 @@ const (
 // Engine orchestrates scenario evaluations against declarative eval templates.
 type Engine struct {
 	projectRoot string
+	sink        RemediationSink
 }
 
 // NewEngine creates a new evaluation engine bound to a project root.
@@ -33,10 +34,20 @@ func NewEngine(projectRoot string) *Engine {
 	return &Engine{projectRoot: projectRoot}
 }
 
+// WithRemediationSink configures the sink that persists auto-minted remediations. Without one,
+// failed auto_mint runs report RemediationError instead of a remediation identifier.
+func (e *Engine) WithRemediationSink(s RemediationSink) *Engine {
+	e.sink = s
+	return e
+}
+
 // Execute runs the evaluation pipeline according to the provided template and target override.
 func (e *Engine) Execute(ctx context.Context, tmpl *EvalTemplate, targetOverride string) (*EvalResult, error) {
 	if tmpl == nil {
 		return nil, errfmt.Errorf("template cannot be nil")
+	}
+	if err := requireRuleSet(tmpl); err != nil {
+		return nil, err
 	}
 
 	result := &EvalResult{
@@ -74,10 +85,7 @@ func (e *Engine) Execute(ctx context.Context, tmpl *EvalTemplate, targetOverride
 
 	// 5. Automated remediation minting
 	if !result.Passed && tmpl.Remediation.AutoMint {
-		remediationID, err := e.mintRemediation(ctx, tmpl, result)
-		if err == nil && remediationID != "" {
-			result.Remediations = append(result.Remediations, remediationID)
-		}
+		e.recordRemediation(ctx, tmpl, result)
 	}
 
 	return result, nil
@@ -282,19 +290,6 @@ func (e *Engine) inspectFile(relPath string, tmpl *EvalTemplate) []Violation {
 	return violations
 }
 
-func (e *Engine) mintRemediation(ctx context.Context, tmpl *EvalTemplate, result *EvalResult) (string, error) {
-	// Construct remediation technical_debt identifier and title
-	desc := fmt.Sprintf("Evaluation failed for template %s on target %s with composite score %0.2f. Violations:\n",
-		tmpl.TemplateID, result.Target, result.CompositeScore)
-	for _, v := range result.Violations {
-		desc += fmt.Sprintf("- [%s] %s (%s)\n", v.Severity, v.Message, v.Rule)
-	}
-
-	tdeID := fmt.Sprintf("TD-EVAL-%d", time.Now().UnixNano()%1000000)
-	// Return the receipt identifier
-	return tdeID, nil
-}
-
 func hasProseOrFileRules(tmpl *EvalTemplate) bool {
 	if tmpl == nil {
 		return false
@@ -304,7 +299,7 @@ func hasProseOrFileRules(tmpl *EvalTemplate) bool {
 	}
 	for _, r := range tmpl.FastPath.Rules {
 		trimmed := strings.TrimSpace(r)
-		if trimmed != "" && trimmed != "no_raw_os_calls" {
+		if trimmed != "" && trimmed != RuleNoRawOSCalls {
 			return true
 		}
 	}
@@ -368,7 +363,7 @@ func (e *Engine) evaluateProseAndFileRules(tmpl *EvalTemplate, targetOverride st
 	// 2. Evaluate prose/file-state FastPath.Rules expressions.
 	for _, rawRule := range tmpl.FastPath.Rules {
 		rule := strings.TrimSpace(rawRule)
-		if rule == "" || rule == "no_raw_os_calls" {
+		if rule == "" || rule == RuleNoRawOSCalls {
 			continue
 		}
 		if v, failed := e.evaluateFastPathRule(rule, filesToScan, baselineDir); failed {
