@@ -63,7 +63,9 @@ type ObjectRequirementsReport struct {
 	Target        string               `json:"target" yaml:"target"`
 	Ready         bool                 `json:"ready" yaml:"ready"`
 	Missing       []MissingRequirement `json:"missing" yaml:"missing"`
-	// GitEvidence names the rule each cited commit matched when the target carries the git mutation evidence gate.
+	// EvidenceForm is the project's completion evidence form when the target carries the git mutation evidence gate.
+	EvidenceForm gitevidence.Form `json:"evidence_form,omitempty" yaml:"evidence_form,omitempty"`
+	// GitEvidence names the rule that accepted the item's completion evidence under EvidenceForm.
 	GitEvidence []gitevidence.Match `json:"git_evidence,omitempty" yaml:"git_evidence,omitempty"`
 }
 
@@ -158,6 +160,8 @@ func evaluateObjectRequirements(
 	}
 
 	missing := evaluateLifecycleTargetRequirements(ctx, secCtx, proc, env, target, spec, to)
+	evidence := describeCompletionEvidenceForCandidate(target.lifecycle, target.current, to,
+		buildValidationOptionsForRequirements(ctx, secCtx, proc, target.currentStatus))
 	return &ObjectRequirementsReport{
 		ID:            target.id,
 		Kind:          target.kind,
@@ -165,8 +169,8 @@ func evaluateObjectRequirements(
 		Target:        to,
 		Ready:         len(missing) == 0,
 		Missing:       missing,
-		GitEvidence: describeGitEvidenceForCandidate(target.lifecycle, target.current, to,
-			buildValidationOptionsForRequirements(ctx, secCtx, proc, target.currentStatus)),
+		EvidenceForm:  evidence.Form,
+		GitEvidence:   evidence.Matches,
 	}, nil
 }
 
@@ -579,6 +583,7 @@ func buildValidationOptionsForRequirements(
 	valOptions.DependentsLookup = func(targetID string) []string {
 		return storage.DependentsForID(ctx, proc.Storage(), targetID)
 	}
+	bindQASuccessVerifier(valOptions, ctx, proc.Storage(), proc.ProjectRoot())
 	return valOptions
 }
 
@@ -1104,12 +1109,12 @@ func outputRequirementsTable(cmd *cobra.Command, report *ObjectRequirementsRepor
 	fmt.Fprintf(&b, "Requirements for %s (%s): %s -> %s\n", report.ID, report.Kind, report.CurrentStatus, report.Target)
 	if report.Ready {
 		b.WriteString("Ready: YES (all guards satisfied)\n")
-		writeRequirementsGitEvidence(&b, report.GitEvidence)
+		writeRequirementsCompletionEvidence(&b, report.EvidenceForm, report.GitEvidence)
 		return cli.WriteOutput(cmd, []byte(b.String()))
 	}
 
 	fmt.Fprintf(&b, "Ready: NO (%d missing)\n", len(report.Missing))
-	writeRequirementsGitEvidence(&b, report.GitEvidence)
+	writeRequirementsCompletionEvidence(&b, report.EvidenceForm, report.GitEvidence)
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "%-28s %-13s %-14s %s\n", "FIELD", "KIND", "ACCEPTS", "REASON")
 	b.WriteString(strings.Repeat("-", 96) + "\n")
