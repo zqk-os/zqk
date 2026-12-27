@@ -169,3 +169,50 @@ func TestEngine_RunSelfBench_ApplesToApplesMatchCapHonesty(t *testing.T) {
 		t.Errorf("expected markdown to disclose both match cap and uncapped raw baseline, got:\n%s", md)
 	}
 }
+
+func TestFormatBenchTable_PinsLayout(t *testing.T) {
+	report := BenchReport{
+		Query:                           "func main",
+		Repository:                      "/repo",
+		ZgrepFormat:                     "compact",
+		MatchCap:                        50,
+		MaxTokens:                       2000,
+		BaselineLatencyMs:               12.345,
+		BaselineBytes:                   40960,
+		BaselineEstimatedTokens:         10240,
+		BaselineMatches:                 50,
+		UncappedBaselineMatches:         400,
+		UncappedBaselineBytes:           327680,
+		UncappedBaselineEstimatedTokens: 81920,
+		UncappedTokenReductionPct:       97.5,
+		ZgrepLatencyMs:                  123456789012345.5,
+		ZgrepBytes:                      8192,
+		ZgrepEstimatedTokens:            2048,
+		ZgrepMatches:                    50,
+		TokenReductionPct:               80,
+		EstimatedCostSavedPer100TurnsUS: 2.46,
+	}
+
+	rule := strings.Repeat("-", 70) + "\n"
+	want := strings.Join([]string{
+		"zgrep Self-Benchmark (/repo)\n",
+		"Query: \"func main\"\n",
+		"Format: compact | Match Cap (-m): 50 | Token Budget (--max-tokens): 2000\n",
+		rule,
+		"Metric                               Raw Baseline   zgrep (Budgeted)\n",
+		rule,
+		"Wall-Clock Latency                       12.35 ms 123456789012345.50 ms\n",
+		"Matches Returned                               50                 50\n",
+		"Payload Bytes                               40960               8192\n",
+		"Est. Tokens (approx chars/4)                10240               2048\n",
+		rule,
+		"Token Reduction:           80.0% (same -m 50 cap)\n",
+		"Uncapped Raw Baseline:     400 matches, 327680 bytes, 81920 tokens (97.5% reduction vs uncapped)\n",
+		"Est. Saved / 100 Turns:    $2.46 (at $3/1M input tokens)\n",
+		"\n",
+		"Next step: zqk grep --bench\n",
+	}, "")
+	if got := FormatBenchTable(report, "zqk grep --bench"); got != want {
+		t.Errorf("FormatBenchTable layout changed:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
