@@ -33,6 +33,7 @@ func TestNewFixRegistrationCmd(t *testing.T) {
 }
 
 func TestRunFixRegistration_Flows(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
