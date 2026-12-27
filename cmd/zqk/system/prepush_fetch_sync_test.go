@@ -82,7 +82,7 @@ func runPrePushGit(t *testing.T, dir string, args ...string) string {
 func setupBehindRemoteClone(t *testing.T) (cloneDir, originDir string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
+		t.Fatalf("git not available: %v", err)
 	}
 	baseDir := t.TempDir()
 	originDir = filepath.Join(baseDir, "origin.git")
