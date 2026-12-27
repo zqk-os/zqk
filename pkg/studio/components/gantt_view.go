@@ -3,6 +3,8 @@ package components
 import (
 	"fmt"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // GanttViewComponent dynamically renders the Timeline & Gantt View panel.
@@ -32,8 +34,8 @@ func NewDefaultGanttView() *GanttViewComponent {
 			{Icon: "◆", IconColor: "#f0883e", Class: "gantt-bar-milestone", Label: "Milestone", IsLine: false},
 			{Icon: "🌐", IconColor: "#58a6ff", Class: "gantt-bar-workstream", Label: "Workstream", IsLine: false},
 			{Icon: "▶", IconColor: "#58a6ff", Class: "gantt-bar-inprogress", Label: "In Progress", IsLine: false},
-			{Icon: "⏳", IconColor: "#8b949e", Class: "gantt-bar-planned", Label: "Planned", IsLine: false},
-			{Icon: "✓", IconColor: "#3fb950", Class: "gantt-bar-complete", Label: "Completed", IsLine: false},
+			{Icon: strutil.GlyphPending, IconColor: "#8b949e", Class: "gantt-bar-planned", Label: "Planned", IsLine: false},
+			{Icon: strutil.GlyphSuccess, IconColor: "#3fb950", Class: "gantt-bar-complete", Label: "Completed", IsLine: false},
 			{Icon: "⚙", IconColor: "#bc8cff", Class: "gantt-bar-testing", Label: "Testing", IsLine: false},
 			{Icon: "", IconColor: "#f85149", Class: "gantt-legend-today-line", Label: "Today Line", IsLine: true},
 		},

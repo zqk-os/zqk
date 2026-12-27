@@ -143,9 +143,9 @@ func StopSpinner(success bool, finalMessage string) {
 			return
 		}
 		if success {
-			globalSpinner.FinalMSG = color.GreenString("✓ ") + finalMessage + "\n"
+			globalSpinner.FinalMSG = color.GreenString(strutil.GlyphSuccess+" ") + finalMessage + "\n"
 		} else {
-			globalSpinner.FinalMSG = color.RedString("✗ ") + finalMessage + "\n"
+			globalSpinner.FinalMSG = color.RedString(strutil.GlyphFailure+" ") + finalMessage + "\n"
 		}
 		globalSpinner.Stop()
 	}

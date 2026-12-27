@@ -316,6 +316,6 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(out, "  New Weight:    %.2f\n", vec.Weight)
 	fmt.Fprintf(out, "  Priority Rank: %d\n", vec.PriorityRank)
 	fmt.Fprintf(out, "  Threshold:     %.2f\n", vec.Threshold)
-	fmt.Fprintf(out, "✓ Dispatched event '%s'\n", vectorpkg.EventVectorSteered)
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Dispatched event '%s'\n", vectorpkg.EventVectorSteered)
 	return nil
 }

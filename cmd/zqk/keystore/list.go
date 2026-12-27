@@ -151,7 +151,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			}
 
 			// Add warning about sensitive fields
-			buf.WriteString("⚠️  Sensitive fields (credential_hash, salt) are never displayed\n")
+			buf.WriteString(strutil.GlyphWarning + "  Sensitive fields (credential_hash, salt) are never displayed\n")
 			outputData := []byte(buf.String())
 			return cli.WriteOutput(cmd, outputData)
 		}

@@ -71,7 +71,7 @@ func executeTestRunCmd(cmd *cobra.Command, args []string, proc *cli.Processor) e
 
 		result, runErr := testrunner.RunTestCase(ctx, sp, proc.ProjectRoot(), tcID, opts)
 		if runErr != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "❌ Error running %s: %v\n", tcID, runErr)
+			fmt.Fprintf(cmd.ErrOrStderr(), strutil.GlyphFailureEmoji+" Error running %s: %v\n", tcID, runErr)
 			counts.failed++
 			continue
 		}
@@ -177,16 +177,16 @@ func resolveTargetTestCases(
 	}
 	if len(ids) == 0 {
 		if len(criteriaFilter) > 0 {
-			return nil, "ℹ️  No active test cases matched the specified --criteria filter.\n", nil
+			return nil, strutil.GlyphInfo + "  No active test cases matched the specified --criteria filter.\n", nil
 		}
-		return nil, "ℹ️  No active test cases found to run.\n", nil
+		return nil, strutil.GlyphInfo + "  No active test cases found to run.\n", nil
 	}
 	return ids, "", nil
 }
 
 func renderDryRunResult(out io.Writer, tcID string, result *testrunner.TestRunResult, criteriaFilter []string) {
 	if len(criteriaFilter) > 0 && result.TotalCriteria == 0 {
-		fmt.Fprintf(out, "  ⚠️  Test case %s has no criteria matching --criteria filter (%s)\n", tcID, strings.Join(criteriaFilter, ", "))
+		fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Test case %s has no criteria matching --criteria filter (%s)\n", tcID, strings.Join(criteriaFilter, ", "))
 	}
 	seenBatchCmds := make(map[string]bool)
 	for _, cr := range result.CriteriaResults {
@@ -207,13 +207,13 @@ func renderDryRunResult(out io.Writer, tcID string, result *testrunner.TestRunRe
 
 func renderTestRunResult(out io.Writer, tcID string, result *testrunner.TestRunResult, opts testrunner.RunOptions) {
 	if len(opts.CriteriaFilter) > 0 && result.TotalCriteria == 0 {
-		fmt.Fprintf(out, "  ⚠️  Test case %s has no criteria matching --criteria filter (%s)\n", tcID, strings.Join(opts.CriteriaFilter, ", "))
+		fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Test case %s has no criteria matching --criteria filter (%s)\n", tcID, strings.Join(opts.CriteriaFilter, ", "))
 	}
 	for _, cr := range result.CriteriaResults {
 		if cr.Passed {
-			fmt.Fprintf(out, "  ✓ [PASS] %s: %s (%v)\n", cr.CriterionID, cr.Command, cr.Duration.Round(time.Millisecond))
+			fmt.Fprintf(out, "  "+strutil.GlyphSuccess+" "+strutil.GlyphPassASCII+" %s: %s (%v)\n", cr.CriterionID, cr.Command, cr.Duration.Round(time.Millisecond))
 		} else {
-			fmt.Fprintf(out, "  ✗ [FAIL] %s: %s (exit code %d, %v)\n", cr.CriterionID, cr.Command, cr.ExitCode, cr.Duration.Round(time.Millisecond))
+			fmt.Fprintf(out, "  "+strutil.GlyphFailure+" "+strutil.GlyphFailASCII+" %s: %s (exit code %d, %v)\n", cr.CriterionID, cr.Command, cr.ExitCode, cr.Duration.Round(time.Millisecond))
 			if cr.Error != "" {
 				fmt.Fprintf(out, "    Error: %s\n", strings.TrimSpace(cr.Error))
 			}
@@ -231,7 +231,7 @@ func renderTestRunResult(out io.Writer, tcID string, result *testrunner.TestRunR
 		tcStatusBadge = "COMPLETE"
 	}
 	if result.FallbackTriggered {
-		fmt.Fprintf(out, "  ⚠️  Batch execution failed (exit code %d); re-ran each criterion in isolated single-criterion mode.\n", result.FallbackExitCode)
+		fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Batch execution failed (exit code %d); re-ran each criterion in isolated single-criterion mode.\n", result.FallbackExitCode)
 	}
 	fmt.Fprintf(out, "  ⚡ Status: %s | Criteria: %d/%d passed | Test Case: [%s]\n",
 		strings.ToUpper(result.Status), result.PassedCriteria, result.TotalCriteria, tcStatusBadge,

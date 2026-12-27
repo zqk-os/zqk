@@ -143,12 +143,12 @@ func formatTSDBHygieneSection(buf *strings.Builder, stats TSDBHygieneStats) {
 		return
 	}
 	buf.WriteString(tsdbWhiteBold("System Vitals & Resource Hygiene:\n"))
-	fdStatus := tsdbGreenBold("[✓ HEALTHY]")
+	fdStatus := tsdbGreenBold("[" + strutil.GlyphSuccess + " HEALTHY]")
 	switch stats.Status {
 	case "ATTENTION":
-		fdStatus = tsdbYellowBold("[⚠️ ATTENTION]")
+		fdStatus = tsdbYellowBold("[" + strutil.GlyphWarning + " ATTENTION]")
 	case "CRITICAL":
-		fdStatus = tsdbRedBold("[✗ CRITICAL]")
+		fdStatus = tsdbRedBold("[" + strutil.GlyphFailure + " CRITICAL]")
 	}
 	fmt.Fprintf(buf, "  File Descriptors: %d / %d (%.2f%%) %s\n",
 		stats.OpenFileDescriptors, stats.MaxFileDescriptors, stats.FDUsagePercent, fdStatus)

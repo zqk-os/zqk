@@ -28,6 +28,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/quality"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -65,7 +66,7 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 	}
 
 	if len(changedFiles) == 0 {
-		cmd.Println("❌ No Go files changed. If this task modifies kernel objects, you must use a different verification_strategy or explicitly verify the objects.")
+		cmd.Println(strutil.GlyphFailureEmoji + " No Go files changed. If this task modifies kernel objects, you must use a different verification_strategy or explicitly verify the objects.")
 		return errfmt.Errorf("validation failed: no code changes detected")
 	}
 
@@ -93,8 +94,8 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 
 	// Compilation and unbounded foreground go test are not the validation path.
 	// Kernel test_case objects are the process: discover, then run.
-	cmd.Println("✅ Validation analysis complete.")
-	cmd.Println(paths.RewriteCanonicalCLIInvocations("⏳ Queueing zqk test discover for kernel test_case refresh..."))
+	cmd.Println(strutil.GlyphSuccessEmoji + " Validation analysis complete.")
+	cmd.Println(paths.RewriteCanonicalCLIInvocations(strutil.GlyphPending + " Queueing zqk test discover for kernel test_case refresh..."))
 	queueBackgroundTestDiscover(cmd, projectRoot)
 
 	return nil
@@ -133,7 +134,7 @@ func verifyAgentStamp(cmd *cobra.Command, stamp string, localFallback bool) erro
 	if commit == "" {
 		commit = objects.GetString(claims, "commit")
 	}
-	cmd.Printf("✅ Verified cryptographic stamp for agent %s (commit: %s)\n", agentID, commit)
+	cmd.Printf(strutil.GlyphSuccessEmoji+" Verified cryptographic stamp for agent %s (commit: %s)\n", agentID, commit)
 	return nil
 }
 
@@ -149,11 +150,11 @@ func verifyTargetArtifactChanges(cmd *cobra.Command, projectRoot string, changed
 			continue
 		}
 		if matchesAnyTargetArtifact(relFile, targetArts) {
-			cmd.Printf("✅ Verified: Changes detected in target artifacts: %s\n", targetArtsEnv)
+			cmd.Printf(strutil.GlyphSuccessEmoji+" Verified: Changes detected in target artifacts: %s\n", targetArtsEnv)
 			return nil
 		}
 	}
-	cmd.Printf("❌ Validation Rejected: No changes detected in required target artifacts/packages: %s\n", targetArtsEnv)
+	cmd.Printf(strutil.GlyphFailureEmoji+" Validation Rejected: No changes detected in required target artifacts/packages: %s\n", targetArtsEnv)
 	return errfmt.Errorf("validation failed: no changes detected in required target artifacts: %s. You must write/modify the required code files to complete the task.", targetArtsEnv)
 }
 
@@ -179,7 +180,7 @@ func queueBackgroundTestDiscover(cmd *cobra.Command, projectRoot string) {
 	disc := execwrap.Command(exe, "test", "discover")
 	disc.Dir = projectRoot
 	if err := disc.Start(); err != nil {
-		cmd.Printf("⚠️ Background test discover failed: %v\n", err)
+		cmd.Printf(strutil.GlyphWarning+" Background test discover failed: %v\n", err)
 		return
 	}
 	goroutinelabels.NewGoroutine("test_discover_wait", "waiting for background test discover").
@@ -191,7 +192,7 @@ func queueBackgroundTestDiscover(cmd *cobra.Command, projectRoot string) {
 					Log()
 			}
 		})
-	cmd.Println(paths.RewriteCanonicalCLIInvocations("✅ Background test discover queued. Run zqk test run for execution."))
+	cmd.Println(paths.RewriteCanonicalCLIInvocations(strutil.GlyphSuccessEmoji + " Background test discover queued. Run zqk test run for execution."))
 }
 
 func gitDiffNameOnly(projectRoot string, extraArgs ...string) (string, error) {

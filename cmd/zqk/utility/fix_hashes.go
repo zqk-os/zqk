@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewFixHashesCmd creates a hash fixing command
@@ -197,9 +198,9 @@ func processFileForHashFix(cmd *cobra.Command, stdCtx context.Context, file, pro
 	if fixed := fixHashForFile(stdCtx, file, data, kind, objID, relPath, projectRoot, flags, logger, result); fixed {
 		result.FixedCount++
 		if !flags.Quiet {
-			msg := "✓ Fixed hash for %s (%s)\n"
+			msg := strutil.GlyphSuccess + " Fixed hash for %s (%s)\n"
 			if flags.DryRun {
-				msg = "✓ Would fix hash for %s (%s)\n"
+				msg = strutil.GlyphSuccess + " Would fix hash for %s (%s)\n"
 			}
 			if outErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf(msg, relPath, objID))); outErr != nil {
 				// best effort output

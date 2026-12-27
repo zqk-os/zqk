@@ -9,6 +9,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // LoggingWaitGroupObserver implements WaitGroupObserver with logging
@@ -256,7 +257,7 @@ func (o *LoggingWaitGroupObserver) Summary() string {
 		summary += fmt.Sprintf(ConstMiscCreatedVN, stats.createdAt)
 		summary += fmt.Sprintf(ConstMiscAddsDDonesDWaitsDN, stats.addCount, stats.doneCount, stats.waitCount)
 		if stats.addCount != stats.doneCount {
-			summary += fmt.Sprintf("    ⚠️  MISMATCH: Add/Done difference: %d\n", stats.addCount-stats.doneCount)
+			summary += fmt.Sprintf("    "+strutil.GlyphWarning+"  MISMATCH: Add/Done difference: %d\n", stats.addCount-stats.doneCount)
 		}
 		if !stats.lastAdd.IsZero() {
 			summary += fmt.Sprintf(ConstMiscLastAddVN, stats.lastAdd)

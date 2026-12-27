@@ -174,6 +174,7 @@ func newPromoteValidationOptions(
 			return storage.IsDraftPlaneOnly(projectRoot, "", targetID)
 		}
 	}
+	bindQASuccessVerifier(valOptions, ctx, sp, projectRoot)
 	return valOptions
 }
 
@@ -436,7 +437,7 @@ func applyStandardPromoteHop(
 		wave2LogBestEffortErr(storage.DeleteObjectDraftFile(proc.ProjectRoot(), target.kind, target.id))
 	}
 	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(finalStatus))
-	writePromoteGitEvidence(promoteProgressWriter(cmd), describeGitEvidenceForCandidate(target.lifecycle, target.current, finalStatus,
+	writePromoteCompletionEvidence(promoteProgressWriter(cmd), describeCompletionEvidenceForCandidate(target.lifecycle, target.current, finalStatus,
 		newPromoteValidationOptions(tc.ctx, tc.secCtx, proc.Storage(), proc.ProjectRoot(), target.currentStatus)))
 	emitPromoteCue(cmd, tc.ctx, proc.Storage(), tc.secCtx, target.kind, target.id, target.current, finalStatus)
 	tc.flushTracker.addWithBacklogCascade(target.kind)

@@ -131,7 +131,7 @@ func TestTriggerQueue_EditThenTriggerWithinCASDebounceRunsStoredCommandArgs(t *t
 
 func TestAdoptLiveJobDefinition_RearmsCronAndIgnoresUnchanged(t *testing.T) {
 	// No t.Parallel(): setupTestScheduler sets ZQK_TEST_ROOT and the handler overlay is process-global.
-	sched, _, _ := setupLoadedRunWrapperJob(t)
+	sched, _, rec := setupLoadedRunWrapperJob(t)
 	cached, ok := sched.lookupJobInCache(gh3558JobID)
 	require.True(t, ok)
 	oldEntry := cached.CronEntryID
@@ -150,6 +150,7 @@ func TestAdoptLiveJobDefinition_RearmsCronAndIgnoresUnchanged(t *testing.T) {
 	require.NotEqual(t, oldEntry, adopted.CronEntryID)
 	require.False(t, sched.cron.Entry(oldEntry).Valid(), "stale cron closure must be removed")
 	require.True(t, sched.cron.Entry(adopted.CronEntryID).Valid())
+	require.Empty(t, rec.runs, "adopting a definition must re-arm cron without dispatching a run")
 }
 
 func TestAdoptLiveJobDefinition_IgnoresUncachedJob(t *testing.T) {

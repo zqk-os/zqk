@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/observer"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/sortutil"
 )
 
@@ -176,7 +177,7 @@ func (o *ObserverContext) GeneratePromptSectionCensus() string {
 			if entity.Complexity > 0 {
 				complexityStr = fmt.Sprintf(" (Complexity: %d)", entity.Complexity)
 				if entity.Complexity > 10 {
-					complexityStr += " ⚠️ HIGH COMPLEXITY"
+					complexityStr += " " + strutil.GlyphWarning + " HIGH COMPLEXITY"
 				}
 			}
 			fmt.Fprintf(&sb, "- **%s** (`%s`): `%s` %s\n", entity.Name, entity.Kind, entity.Signature, complexityStr)
