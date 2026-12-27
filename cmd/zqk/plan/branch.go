@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/gitconstants"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 	"github.com/zqk-os/zqk/pkg/workflow/batchdag"
@@ -534,7 +535,7 @@ func formatPlanBranchText(res *PlanBranchResult) string {
 		fmt.Fprintf(&b, "Plan branch ready: %s (%s)\n", res.Branch, res.Action)
 	}
 	fmt.Fprintf(&b, "  Plan ID     : %s\n", res.PlanID)
-	fmt.Fprintf(&b, "  Base Ref    : %s (%s)\n", res.BaseRef, shortSHA(res.BaseCommit))
+	fmt.Fprintf(&b, "  Base Ref    : %s (%s)\n", res.BaseRef, strutil.ShortHash(res.BaseCommit, planShortSHALen))
 	if res.WorktreePath != "" {
 		fmt.Fprintf(&b, "  Worktree    : %s\n", res.WorktreePath)
 	}
@@ -550,9 +551,4 @@ func formatPlanBranchText(res *PlanBranchResult) string {
 	return b.String()
 }
 
-func shortSHA(sha string) string {
-	if len(sha) > 10 {
-		return sha[:10]
-	}
-	return sha
-}
+const planShortSHALen = 10

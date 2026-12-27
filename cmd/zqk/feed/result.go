@@ -7,6 +7,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // feedResult builds a concise, format-friendly command result.
@@ -23,7 +24,7 @@ func feedResult(cmd *cobra.Command, res agentfeed.AppendEventResult, wake *agent
 		out[agentfeed.JSONFieldEventPath] = res.EventPath
 		if res.Event != nil {
 			if msg := objects.GetString(res.Event, agentfeed.JSONFieldMessage); strings.TrimSpace(msg) != "" {
-				out[agentfeed.JSONFieldMessage] = truncateRunes(msg, 120)
+				out[agentfeed.JSONFieldMessage] = feedMessageTruncation.Apply(msg, 120)
 			}
 		}
 	}
@@ -64,10 +65,4 @@ func feedResult(cmd *cobra.Command, res agentfeed.AppendEventResult, wake *agent
 	return out
 }
 
-func truncateRunes(s string, max int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= max {
-		return string(r)
-	}
-	return string(r[:max]) + "…"
-}
+var feedMessageTruncation = strutil.Truncation{Marker: strutil.Ellipsis, TrimSpace: true}

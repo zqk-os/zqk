@@ -18,6 +18,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -37,12 +38,12 @@ func TestCycle128_Next_StringSliceAndTruncate(t *testing.T) {
 	require.Len(t, anySlice, 2)
 	assert.Equal(t, []string{"alpha", "beta"}, anySlice)
 
-	assert.Equal(t, "", truncateWorkflowText("some text", 0))
-	assert.Equal(t, "", truncateWorkflowText("some text", -5))
-	assert.Equal(t, "short", truncateWorkflowText("short", 10))
-	assert.Equal(t, "exact", truncateWorkflowText("exact", 5))
-	assert.Equal(t, "long…", truncateWorkflowText("longtext", 4))
-	assert.True(t, strings.HasPrefix(truncateWorkflowText("abcde", 2), "ab"))
+	assert.Equal(t, "", strutil.TruncateRunesWithEllipsis("some text", 0))
+	assert.Equal(t, "", strutil.TruncateRunesWithEllipsis("some text", -5))
+	assert.Equal(t, "short", strutil.TruncateRunesWithEllipsis("short", 10))
+	assert.Equal(t, "exact", strutil.TruncateRunesWithEllipsis("exact", 5))
+	assert.Equal(t, "long…", strutil.TruncateRunesWithEllipsis("longtext", 4))
+	assert.True(t, strings.HasPrefix(strutil.TruncateRunesWithEllipsis("abcde", 2), "ab"))
 }
 
 func TestCycle128_Next_PriorityRankAndCountQuestions(t *testing.T) {
