@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -59,8 +60,8 @@ func TestPlanBranch_ValidationAndFormattingHelpers(t *testing.T) {
 	assert.Equal(t, "origin", r)
 	assert.Equal(t, "main", b)
 
-	assert.Equal(t, "abc123", shortSHA("abc123"))
-	assert.Equal(t, "0123456789", shortSHA("0123456789abcdef"))
+	assert.Equal(t, "abc123", strutil.ShortHash("abc123", planShortSHALen))
+	assert.Equal(t, "0123456789", strutil.ShortHash("0123456789abcdef", planShortSHALen))
 
 	text := formatPlanBranchText(&PlanBranchResult{
 		PlanID:       "PRI-EDGE-1",

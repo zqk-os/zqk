@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -536,9 +537,9 @@ func TestCycle121_InspectHelpers(t *testing.T) {
 	assert.Equal(t, "fallback", defaultStr("   ", "fallback"))
 	assert.Equal(t, "hello", defaultStr("hello", "fallback"))
 
-	assert.Equal(t, "short", truncateString("short", 10))
-	assert.Equal(t, "ab", truncateString("abc", 2))
-	assert.Equal(t, "test...", truncateString("testinglonger", 7))
+	assert.Equal(t, "short", strutil.TruncateRunes("short", 10))
+	assert.Equal(t, "ab", strutil.TruncateRunes("abc", 2))
+	assert.Equal(t, "test...", strutil.TruncateRunes("testinglonger", 7))
 
 	obj := map[string]any{"status": "active", "kind": "backlog_item"}
 	assert.True(t, matchesFilterExpr(obj, []string{"status=active"}))

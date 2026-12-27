@@ -133,7 +133,7 @@ func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.Mo
 			for _, p := range m.TopFailurePatterns {
 				fmt.Fprintf(buf, "  • [%s] %s (count: %d)\n", p.Tool, p.Pattern, p.Count)
 				if p.Sample != "" {
-					fmt.Fprintf(buf, "    Sample: %s\n", truncateSample(p.Sample, 80))
+					fmt.Fprintf(buf, "    Sample: %s\n", llmSampleTruncation.Apply(p.Sample, 80))
 				}
 			}
 		}
@@ -147,13 +147,4 @@ func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.Mo
 	}
 }
 
-func truncateRunes(s string, maxLen int, includeEllipsisInLimit bool) string {
-	if !includeEllipsisInLimit {
-		return strutil.TruncateRunesWithSuffix(s, maxLen)
-	}
-	return strutil.TruncateRunes(s, maxLen)
-}
-
-func truncateSample(s string, maxLen int) string {
-	return truncateRunes(strings.ReplaceAll(s, "\n", " "), maxLen, true)
-}
+var llmSampleTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, MarkerWithinLimit: true, SingleLine: true}

@@ -3,17 +3,19 @@ package plan
 import (
 	"strings"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestShortSHA(t *testing.T) {
-	if got := shortSHA("0123456789abcdef"); got != "0123456789" {
-		t.Fatalf("shortSHA(long) = %q, want 0123456789", got)
+	if got := strutil.ShortHash("0123456789abcdef", planShortSHALen); got != "0123456789" {
+		t.Fatalf("strutil.ShortHash(long, planShortSHALen) = %q, want 0123456789", got)
 	}
-	if got := shortSHA("abc123"); got != "abc123" {
-		t.Fatalf("shortSHA(short) = %q, want abc123", got)
+	if got := strutil.ShortHash("abc123", planShortSHALen); got != "abc123" {
+		t.Fatalf("strutil.ShortHash(short, planShortSHALen) = %q, want abc123", got)
 	}
-	if got := shortSHA(""); got != "" {
-		t.Fatalf("shortSHA(empty) = %q, want empty", got)
+	if got := strutil.ShortHash("", planShortSHALen); got != "" {
+		t.Fatalf("strutil.ShortHash(empty, planShortSHALen) = %q, want empty", got)
 	}
 }
 

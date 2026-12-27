@@ -9,6 +9,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -359,17 +360,12 @@ func coerceToObject(value any, logger logging.Logger) map[string]any {
 		}
 
 		logging.Fluent(logger).Debug("Coerce to object: failed to coerce string to map").
-			String("value_preview", truncateForLog(v, 80)).
+			String("value_preview", strutil.TruncateRunesWithSuffix(v, 80)).
 			Log()
 		return nil
 	}
 
 	return nil
-}
-
-// truncateForLog returns s truncated to maxLen runes for logging.
-func truncateForLog(s string, maxLen int) string {
-	return truncateRunes(s, maxLen, false)
 }
 
 // parseAndFormatDateTime parses various datetime formats and returns ISO-8601 string

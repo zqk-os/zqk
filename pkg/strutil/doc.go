@@ -25,7 +25,10 @@
 //   - pkg/cli: tables (RenderTable, RenderTableWithTitle) and the colour palette.
 //   - pkg/cliapp: -f output formats (json, yaml, csv, table) for command results.
 //
-// Durations (FormatDurationMs) live here; byte sizes, counts and pluralisation,
-// hash and ID prefixes, and status glyphs join strutil in later migration batches
+// # Other formatters
+//
+// ShortHash shortens ASCII digests, commit SHAs and hash-like IDs for display, and
+// FormatDurationMs formats millisecond durations. Byte sizes, counts and
+// pluralisation, and status glyphs join strutil in later migration batches
 // recorded on the GH #3567 backlog items.
 package strutil

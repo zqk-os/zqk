@@ -597,10 +597,10 @@ func TestFeedHelpers_DirectCoverage(t *testing.T) {
 		Skipped: "policy_denied",
 	})
 
-	if s := truncateRunes("hello", 10); s != "hello" {
+	if s := feedMessageTruncation.Apply("hello", 10); s != "hello" {
 		t.Errorf("expected hello, got %s", s)
 	}
-	if s := truncateRunes("superlongstring", 5); !strings.HasSuffix(s, "…") {
+	if s := feedMessageTruncation.Apply("superlongstring", 5); !strings.HasSuffix(s, "…") {
 		t.Errorf("expected ellipsis, got %s", s)
 	}
 }

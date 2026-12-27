@@ -69,7 +69,7 @@ func logFinalDebugState(checkCtx *CheckObjectContext, objMap map[string]any) {
 		bodyVal, bodyExists := objMap[objects.FieldKeyBody]
 		categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
 		policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-		bodyStr := truncatePreviewUTF8(fmt.Sprintf("%v", bodyVal), 100)
+		bodyStr := bodyPreviewTruncation.Apply(fmt.Sprintf("%v", bodyVal), 100)
 		logging.Fluent(checkCtx.Logger).Info("Final objMap state").
 			String("body_exists", fmt.Sprintf("%v", bodyExists)).
 			String("body_type", fmt.Sprintf("%T", bodyVal)).
@@ -82,12 +82,7 @@ func logFinalDebugState(checkCtx *CheckObjectContext, objMap map[string]any) {
 	}
 }
 
-func truncatePreviewUTF8(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return s
-	}
-	return strutil.TruncateRunesWithSuffix(s, maxRunes)
-}
+var bodyPreviewTruncation = strutil.Truncation{Marker: strutil.EllipsisASCII, KeepWhenUnlimited: true}
 
 func discoverObjectKinds(processDir string) []string {
 	return objectidcache.DiscoverObjectKinds(processDir)
