@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
@@ -23,11 +24,11 @@ var (
 func Badge(status string) string {
 	switch strings.ToUpper(status) {
 	case "PASS", "HEALTHY", "ACTIVE", "OK", "DONE", "ENFORCING":
-		return badgePassStyle("[✓ " + status + "]")
+		return badgePassStyle("[" + strutil.GlyphSuccess + " " + status + "]")
 	case "WARN", "ATTENTION", "DEGRADED", "STALE":
-		return badgeWarnStyle("[⚠️  " + status + "]")
+		return badgeWarnStyle("[" + strutil.GlyphWarning + "  " + status + "]")
 	case "FAIL", "BLOCKED", "ERROR", "CRITICAL":
-		return badgeFailStyle("[✗ " + status + "]")
+		return badgeFailStyle("[" + strutil.GlyphFailure + " " + status + "]")
 	case "IDLE", "DRAFT", "PENDING", "UNKNOWN":
 		return badgeDimStyle("[" + status + "]")
 	default:
