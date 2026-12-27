@@ -67,7 +67,7 @@ The root command acts as a gateway to:
 - **DNA Scaffolding**: `zqk new command-spec <command-path>`
 - **Scenario Bundles**: `zqk new bundle`
 - **Swarm Packages**: `zqk new swarm`
-- **Ontology Extension**: `zqk new object-spec <ontology>`
+- **Ontology Extension**: `zqk new object-spec <ontology>` (register the result with `zqk system spec-origination`; see [Project-Local Object Kinds](#8-project-local-object-kinds))
 
 ### 1.2 First-Class Kind Convenience Commands
 
@@ -298,6 +298,11 @@ zqk new command-spec storage/sync-status --from-cmd
 
 # 6. Draft a benchmark scenario bundle directly to stdout
 zqk new bundle --name storage-perf --output - | yq .
+
+# 7. Scaffold, register, and use a project-local object kind
+zqk new object-spec my_observation --extends base_metric -o .zqk/specs/objects/my_observation.yaml
+zqk system spec-origination --ontology my_observation --dry-run=false
+zqk object list --kind my_observation
 ```
 
 ### Verification & Statement Coverage Invariant
@@ -309,3 +314,40 @@ All components of the CLI New subsystem are verified against strict continuous q
 - **AST Function Complexity Bounds**: All production and unit test functions adhere to strict line count boundaries (under 100 lines per function, targeting under 80 lines) to maintain modularity, readability, and clean test separation.
 - **CAS Non-Contamination Invariant**: Zero manual mutation of restricted system provenance fields (`created_at`, `created_by`, `updated_at`, `updated_by`). Provenance fields are system-computed; attempts to manually supply or overwrite them during object updates fail closed.
 - **Project Root Test Isolation**: Test suites isolate their execution environments using temporary project roots bootstrapped via test environment helpers, guaranteeing hermetic verification with zero leakage into the host workspace.
+
+---
+
+## 8. Project-Local Object Kinds
+
+A project can define its own object kind without rebuilding the binary. The kind becomes usable only after it is **registered**: added to `kind_mappings_config.yaml`, given an ID prefix in `id_prefixes_config.yaml`, and written to the materialized spec index (`.zqk/specs/spec_index.json`). Until then `object create`, `object list`, and `system check` reject it as an unknown kind.
+
+```bash
+# 1. Scaffold the spec (inherited defaults plus a suggested id_prefixes value)
+zqk new object-spec my_observation --extends base_metric -o .zqk/specs/objects/my_observation.yaml
+
+# 2. Edit fields and id_prefixes, then preview the registration
+zqk system spec-origination --ontology my_observation
+
+# 3. Register the kind
+zqk system spec-origination --ontology my_observation --dry-run=false
+
+# 4. Use it (base_metric requires metric_type, collection_count, first_seen, last_seen)
+zqk object create my_observation --data 'title: "First reading"
+description: "Observed reading"
+metric_type: custom
+collection_count: 1
+first_seen: "2026-12-26T00:00:00Z"
+last_seen: "2026-12-26T00:00:00Z"'
+zqk object list --kind my_observation
+```
+
+`system spec-origination` is the registration command. `zqk system generate-spec-index` is a maintainer codegen command that is registered only when admin codegen is enabled; it does not update kind mappings or ID prefixes.
+
+**Fail-closed registration.** Before writing anything, registration refuses the spec and leaves every config and the spec index unchanged when:
+
+- the spec fails validation (for example an unknown trait or an incomplete field checklist);
+- the kind has no ID prefix: declare `id_prefixes: ["MOB-"]` (the scaffold suggests one from the kind's initials, because a prefix can only be inferred from a first name segment of at least three letters);
+- a prefix is malformed (it must be uppercase letters and digits ending in `-`, such as `MOB-`);
+- a prefix is already registered to another kind.
+
+The error names the cause and the spec file to fix. Re-running registration for an already registered kind is safe and does not duplicate config entries.
