@@ -45,6 +45,7 @@ func cleanupStorageTestRoot(t *testing.T, tmpDir string, storageProvider storage
 // This test reproduces the exact scenario: creating objects that already exist triggers audit events
 // which may use WaitGroups internally, causing a "negative WaitGroup counter" panic
 func TestWaitGroupPanic_Reproduce(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir, err := fileutil.MkdirTemp("", "zqk-waitgroup-reproduce-*")
 	if err != nil {
@@ -160,6 +161,7 @@ func TestWaitGroupPanic_Reproduce(t *testing.T) {
 // TestWaitGroupPanic_ConcurrentDuplicateCreates tests concurrent creation of duplicate objects
 // This more closely matches the scenario builder's concurrent processing
 func TestWaitGroupPanic_ConcurrentDuplicateCreates(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir, err := fileutil.MkdirTemp("", "zqk-waitgroup-dup-*")
 	if err != nil {
@@ -300,6 +302,7 @@ func TestWaitGroupPanic_ConcurrentDuplicateCreates(t *testing.T) {
 // TestWaitGroupPanic_WithActiveValidations tests the exact scenario from scenario builder
 // where activeValidations WaitGroup is used alongside layer WaitGroup
 func TestWaitGroupPanic_WithActiveValidations(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir, err := fileutil.MkdirTemp("", "zqk-waitgroup-activeval-*")
 	if err != nil {

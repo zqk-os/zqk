@@ -37,6 +37,7 @@ func TestNewFixHashesCmd(t *testing.T) {
 }
 
 func TestRunFixHashes_Flows(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -111,6 +112,7 @@ func TestRunFixHashes_Flows(t *testing.T) {
 }
 
 func TestFixHashesHelpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

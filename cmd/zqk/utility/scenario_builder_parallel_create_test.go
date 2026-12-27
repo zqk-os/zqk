@@ -30,6 +30,7 @@ import (
 // NewStorageFactory + parallel goroutines can deadlock: async validation scanners / write-behind
 // leave Create blocked so wg.Wait never returns (see bundle utility test timeouts).
 func TestParallelCreate_ReproducesIssue(t *testing.T) {
+	skipSlowUnderShort(t)
 	metricsrecording.EnterAllowRecording()
 	t.Cleanup(metricsrecording.LeaveAllowRecording)
 
@@ -193,6 +194,7 @@ func TestParallelCreate_ReproducesIssue(t *testing.T) {
 // otherwise "Skipping SetProjectRoot/SetStorage... different project root already set" causes flaky failures.
 // Uses NewFileObjectStorageForTest (no WAL) so Create is synchronous and ref validation sees just-created objects.
 func TestParallelCreate_WithValidation(t *testing.T) {
+	skipSlowUnderShort(t)
 	metricsrecording.EnterAllowRecording()
 	t.Cleanup(metricsrecording.LeaveAllowRecording)
 

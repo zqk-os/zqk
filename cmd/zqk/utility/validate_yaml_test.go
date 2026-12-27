@@ -84,6 +84,7 @@ func TestValidateYAML_DirectFunctions(t *testing.T) {
 }
 
 func TestRunValidateYAML_ValidAndInvalid(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -143,6 +144,7 @@ func TestOutputValidationSummary(t *testing.T) {
 }
 
 func TestRegisterHashViaSystemCheck(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

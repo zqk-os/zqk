@@ -18,6 +18,7 @@ import (
 
 // TestHandleLoadDataFile_ParsesYAMLArray tests that handleLoadDataFile correctly parses YAML array format
 func TestHandleLoadDataFile_ParsesYAMLArray(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	dataFile := filepath.Join(tmpDir, "test-data.yaml")
@@ -111,6 +112,7 @@ func TestHandleLoadDataFile_ParsesYAMLArray(t *testing.T) {
 // TestHandleLoadDataFile_YAMLListFormat tests that YAML list format (starting with -) is parsed correctly
 // This matches the actual scenario-data.yaml format
 func TestHandleLoadDataFile_YAMLListFormat(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	dataFile := filepath.Join(tmpDir, "test-data.yaml")
@@ -177,6 +179,7 @@ func TestHandleLoadDataFile_YAMLListFormat(t *testing.T) {
 
 // TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet tests that BuildFromDataFile is called when dataFileObjects is set
 func TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 
@@ -246,6 +249,7 @@ func TestBuildFromDataFile_IsCalledWhenDataFileObjectsSet(t *testing.T) {
 
 // TestBuildFromDataFile_EmptyDataFileObjects tests that BuildFromDataFile returns error when no objects
 func TestBuildFromDataFile_EmptyDataFileObjects(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 
@@ -279,6 +283,7 @@ func TestBuildFromDataFile_EmptyDataFileObjects(t *testing.T) {
 
 // TestBuild_DataFileObjectsTakesPrecedence tests that dataFileObjects takes precedence over config.Kinds
 func TestBuild_DataFileObjectsTakesPrecedence(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 
@@ -347,6 +352,7 @@ func TestBuild_DataFileObjectsTakesPrecedence(t *testing.T) {
 // Runs without t.Parallel() so temp dir cleanup can succeed: async hash registry save worker may still
 // be draining (saveBatchTimeout 100ms); a short wait allows it to finish before RemoveAll.
 func TestFullCommandFlow_DataFileLoadAndBuild(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	dataFile := filepath.Join(tmpDir, "test-data.yaml")
 
