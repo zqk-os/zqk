@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 type refAddOptions struct {
@@ -309,7 +310,7 @@ func runRefAddForSource(cmd *cobra.Command, proc *cli.Processor, sourceRawID str
 		lifecycle.NoteOpenCountableMemberEntered(context.WithoutCancel(proc.OperationContext()), proc.Storage(), associatedLivePlanID)
 	}
 
-	msg := fmt.Sprintf("✓ Successfully added reference(s) to %s", source.id)
+	msg := fmt.Sprintf(strutil.GlyphSuccess+" Successfully added reference(s) to %s", source.id)
 	finishRefMutationSuccess(cmd, proc, "ref_add", kinds.kinds(), msg)
 	return nil
 }
@@ -394,7 +395,7 @@ func tryAddInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSource
 	if source.kind == objects.KindPriorityPlan {
 		lifecycle.NoteOpenCountableMemberEntered(proc.OperationContext(), proc.Storage(), source.id)
 	}
-	msg := fmt.Sprintf("✓ Successfully linked %s %s to %s %s", targetKind, targetID, source.kind, source.id)
+	msg := fmt.Sprintf(strutil.GlyphSuccess+" Successfully linked %s %s to %s %s", targetKind, targetID, source.kind, source.id)
 	finishRefMutationSuccess(cmd, proc, "ref_add", []string{targetKind, source.kind}, msg)
 	return true, nil
 }
@@ -681,7 +682,7 @@ func tryRemoveInvertedRef(cmd *cobra.Command, proc *cli.Processor, source refSou
 			lifecycle.WithPark(opts.parkFlag),
 		)
 	}
-	msg := fmt.Sprintf("✓ Successfully removed %s %s association from %s %s", targetKind, tid, source.kind, source.id)
+	msg := fmt.Sprintf(strutil.GlyphSuccess+" Successfully removed %s %s association from %s %s", targetKind, tid, source.kind, source.id)
 	if err := finishRefRemoveSuccess(cmd, proc, []string{targetKind, source.kind}, source.id, tid, msg, statusChange); err != nil {
 		return true, err
 	}
@@ -777,7 +778,7 @@ func commitDirectRefRemove(cmd *cobra.Command, proc *cli.Processor, source refSo
 		)
 		affectedKinds = append(affectedKinds, objects.KindPriorityPlan)
 	}
-	msg := fmt.Sprintf("✓ Successfully removed reference(s) from %s", source.id)
+	msg := fmt.Sprintf(strutil.GlyphSuccess+" Successfully removed reference(s) from %s", source.id)
 	return finishRefRemoveSuccess(cmd, proc, affectedKinds, source.id, "", msg, statusChange)
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewRelatedCmd creates a new related command
@@ -94,24 +95,38 @@ func outputTableArray(cmd *cobra.Command, objs []map[string]any) error {
 		return cli.WriteOutput(cmd, []byte(buf.String()))
 	}
 
-	// Print header
-	fmt.Fprintf(&buf, "%-15s %-20s %-60s\n", "ID", "Kind", "Title")
-	buf.WriteString(strings.Repeat("-", 95) + "\n")
-
-	// Print rows
-	for _, obj := range objs {
-		id, _ := obj[objects.FieldKeyID].(string)
-		kind, _ := obj[objects.FieldKeyKind].(string)
-		title, _ := obj[objects.FieldKeyTitle].(string)
-
-		// Truncate long titles safely on UTF-8 rune boundaries
-		if runes := []rune(title); len(runes) > 57 {
-			title = string(runes[:54]) + "..."
-		}
-
-		fmt.Fprintf(&buf, "%-15s %-20s %-60s\n", id, kind, title)
+	rows := make([][]string, len(objs))
+	for i, obj := range objs {
+		rows[i] = objectTableCells(obj)
 	}
+	buf.WriteString(strutil.Table{
+		Headers:         relatedTableHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: relatedTableRuleWidth,
+		Rows:            rows,
+		Widths:          relatedTableWidths,
+		Separator:       strutil.NarrowColumnSeparator,
+	}.String())
 
 	fmt.Fprintf(&buf, "\nTotal: %d object(s)\n", len(objs))
 	return cli.WriteOutput(cmd, []byte(buf.String()))
+}
+
+const (
+	objectTableTitleMaxRunes = 57
+	relatedTableRuleWidth    = 95
+)
+
+var (
+	relatedTableHeaders = []string{"ID", "Kind", "Title"}
+	relatedTableWidths  = []int{15, 20, 60}
+)
+
+// objectTableCells returns the ID, kind and rune-truncated title cells of obj.
+func objectTableCells(obj map[string]any) []string {
+	return []string{
+		objects.GetString(obj, objects.FieldKeyID),
+		objects.GetString(obj, objects.FieldKeyKind),
+		strutil.TruncateRunes(objects.GetString(obj, objects.FieldKeyTitle), objectTableTitleMaxRunes),
+	}
 }
