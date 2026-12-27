@@ -60,7 +60,8 @@ func TestStartLoopbackAuthServer_IsolatesProjectRoot(t *testing.T) {
 		t.Fatalf("resolve package cwd: %v", err)
 	}
 
-	_, srv := startLoopbackAuthServer(t, randomLoopbackTestToken(t))
+	srv := newLoopbackAuthServer(t, randomLoopbackTestToken(t))
+	serveLoopbackAuthServer(t, srv)
 	root := srv.GetProjectRoot()
 	if root == "" {
 		t.Fatal("expected startLoopbackAuthServer to bind a non-empty temp ProjectRoot")
