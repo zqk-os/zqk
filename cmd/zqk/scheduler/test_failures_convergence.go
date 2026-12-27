@@ -226,18 +226,59 @@ func renderTestFailuresConvergenceTable(
 	return cli.WriteOutput(cmd, []byte(b.String()))
 }
 
+// ErrConvergencePromotionNotReady is returned by `convergence promotion-readiness` (after its report is
+// written) when the test-bundle health gates do not report ready_for_session_completion.
+var ErrConvergencePromotionNotReady = errfmt.Errorf("convergence promotion not ready")
+
+const msgPromotionNotReadyNoHealth = "no test-bundle health lines recorded; run `zqk test run <TEST_CASE_ID>` or " +
+	"`zqk test run --all`, or scheduler test-bundle jobs, then re-check"
+
+// convergenceMeasureResult is the health-backed outcome of one measure run. A nil result means the
+// session uses a non-health evaluation surface (e.g. CEF diamond scorecard).
+type convergenceMeasureResult struct {
+	snap          *schedpkg.TestBundleConvergenceSnapshot
+	healthMissing bool
+}
+
 func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
+	res, err := runConvergenceMeasure(cliCtx, cmd, args)
+	if err != nil {
+		return err
+	}
+	return promotionReadinessGate(cmd, res)
+}
+
+// promotionReadinessGate fails closed for the promotion-readiness subcommand: the report has already been
+// written, and the command must exit non-zero unless the bundle-health gates say the session is ready.
+func promotionReadinessGate(cmd *cobra.Command, res *convergenceMeasureResult) error {
+	if res == nil || subcommandUseWord(cmd) != "promotion-readiness" {
+		return nil
+	}
+	if res.healthMissing || res.snap == nil {
+		return errfmt.Errorf("%w: %s", ErrConvergencePromotionNotReady, msgPromotionNotReadyNoHealth)
+	}
+	if res.snap.ReadyForSessionCompletion {
+		return nil
+	}
+	reasons := res.snap.SessionCompletionBlockedReasons
+	if len(reasons) == 0 {
+		reasons = []string{"delta_assessment=" + res.snap.DeltaAssessment}
+	}
+	return errfmt.Errorf("%w: %s", ErrConvergencePromotionNotReady, strings.Join(reasons, "; "))
+}
+
+func runConvergenceMeasure(cliCtx *cli.Context, cmd *cobra.Command, args []string) (*convergenceMeasureResult, error) {
 	// Single ResolveProjectRoot(".") per invocation; all downstream I/O uses this value (health.jsonl,
 	// rollup JSONL, agent_prompt_runs.jsonl, agent-prompt pipeline). Do not use cliCtx.ProjectRoot —
 	// merged config can point at the real repo and bypass ZQK_TEST_ROOT in subprocess tests.
 	projectRoot := cli.ResolveProjectRoot(".")
 	if projectRoot == emptyValue {
-		return errfmt.Errorf("project root not found")
+		return nil, errfmt.Errorf("project root not found")
 	}
 
 	opts, err := parseConvergenceMeasureFlags(cmd, args)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	effCurrentPhase, effFlowVariant := opts.currentPhase, opts.flowVariant
@@ -246,20 +287,20 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 		var rerr error
 		effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds, rerr = resolveConvergenceRoutingForCLI(cmd, opts.sessionID, opts.currentPhase, opts.flowVariant, opts.skipSessionCtx)
 		if rerr != nil {
-			return rerr
+			return nil, rerr
 		}
 		if !opts.skipSessionCtx && sessionRoutingMeta != nil {
 			if readOK, ok := sessionRoutingMeta["read_ok"].(bool); ok && !readOK {
 				if readErrStr, _ := sessionRoutingMeta["read_error"].(string); readErrStr != emptyValue {
-					return errfmt.Errorf("convergence session %q not found: %s", opts.sessionID, readErrStr)
+					return nil, errfmt.Errorf("convergence session %q not found: %s", opts.sessionID, readErrStr)
 				}
-				return errfmt.Errorf("convergence session %q not found", opts.sessionID)
+				return nil, errfmt.Errorf("convergence session %q not found", opts.sessionID)
 			}
 		}
 		surfaceID := schedpkg.EvaluationSurfaceIDFromRoutingMeta(sessionRoutingMeta)
 		if surfaceID == schedpkg.EvaluationSurfaceCEFDiamondScorecard {
 			// Pluggable surface: do not read health.jsonl or twin SCH-cvs ticks.
-			return runCEFDiamondConvergenceMeasure(cliCtx, cmd, projectRoot, opts.sessionID, opts.persistSession, effCurrentPhase, effFlowVariant, sessionRoutingMeta, sessionThresholds)
+			return nil, runCEFDiamondConvergenceMeasure(cliCtx, cmd, projectRoot, opts.sessionID, opts.persistSession, effCurrentPhase, effFlowVariant, sessionRoutingMeta, sessionThresholds)
 		}
 	}
 
@@ -267,15 +308,15 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 	if opts.format == schedulerFormatAgentPrompt {
 		lines, err = readTestBundleHealthTailForAgentPrompt(projectRoot, opts.limit)
 		if err != nil {
-			return errfmt.Newf("read health log").Wrap(err)
+			return nil, errfmt.Newf("read health log").Wrap(err)
 		}
 	} else {
 		lines, err = readTestBundleHealthTailForCLI(cmd, projectRoot, opts.limit)
 		if err != nil {
 			if errors.Is(err, errTestBundleHealthFileHandled) {
-				return nil
+				return &convergenceMeasureResult{healthMissing: true}, nil
 			}
-			return err
+			return nil, err
 		}
 	}
 
@@ -286,20 +327,21 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 		var perr error
 		persistOut, perr = runConvergenceSessionPersist(cliCtx, cmd, opts.sessionID, snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, sessionThresholds)
 		if perr != nil {
-			return perr
+			return nil, perr
 		}
 	}
 
 	rollupCore, rerr := buildRollupStatusCore(cmd, projectRoot, opts.skipSessionCtx, opts.sessionID, snap, opts.skipRollupGates)
 	if rerr != nil {
-		return rerr
+		return nil, rerr
 	}
 	schedpkg.AppendRollupStatusCoreEvent(projectRoot, opts.sessionID, rollupCore)
 
+	res := &convergenceMeasureResult{snap: snap}
 	if opts.format == schedulerFormatAgentPrompt {
 		md, footer, err := runConvergenceAgentPromptPipeline(cmd, projectRoot, snap, opts.sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, opts.skipSessionCtx, opts.pasteIDE, opts.copyClip, opts.attentionMode, persistOut, sessionThresholds, rollupCore)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		deliverMode := agentPromptDeliverNone
 		if opts.pasteIDE {
@@ -308,22 +350,22 @@ func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command,
 			deliverMode = agentPromptDeliverClipboard
 		}
 		httpURL := effectiveAgentPromptHTTPDeliveryURL(cmd)
-		return deliverAgentPromptMarkdownOutput(cmd, projectRoot, md, footer, opts.sessionID, deliverMode, opts.attentionMode, httpURL)
+		return res, deliverAgentPromptMarkdownOutput(cmd, projectRoot, md, footer, opts.sessionID, deliverMode, opts.attentionMode, httpURL)
 	}
 
 	switch opts.format {
 	case schedulerFormatJSON, schedulerFormatYAML:
 		m, err := buildConvergenceOutputMap(snap, opts.sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, opts.stampTombstone, sessionPredictions, opts.finalizeDebrief, opts.debriefNotes, sessionThresholds, persistOut, rollupCore)
 		if err != nil {
-			return errfmt.Newf("build convergence output").Wrap(err)
+			return nil, errfmt.Newf("build convergence output").Wrap(err)
 		}
 		outFmt := cli.FormatJSON
 		if opts.format == schedulerFormatYAML {
 			outFmt = cli.FormatYAML
 		}
-		return cli.FormatOutputAs(cmd, outFmt, m)
+		return res, cli.FormatOutputAs(cmd, outFmt, m)
 	default:
-		return renderTestFailuresConvergenceTable(cmd, snap, rollupCore, persistOut, opts, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds)
+		return res, renderTestFailuresConvergenceTable(cmd, snap, rollupCore, persistOut, opts, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds)
 	}
 }
 
