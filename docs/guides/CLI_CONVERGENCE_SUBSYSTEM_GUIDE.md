@@ -62,7 +62,23 @@ The `zqk convergence` command group exposes nest management veneers, metrics com
 | `zqk convergence overseer` | Supervision | Run convergence overseer checks and health assessments | Autonomous watchdog evaluation of running sessions |
 | `zqk convergence record-cvs-orchestrate-run` | Ingestion | Ingest structured JSON run records from worker runs | Store execution telemetry from worker subprocesses |
 | `zqk convergence record-overseer-run` | Supervision | Record a native coordinator overseer snapshot | Persist overseer telemetry across nested CVS runs |
-| `zqk convergence promotion-readiness` | Evaluation | Check whether a session is eligible for phase promotion | Gate phase transitions against objective criteria |
+| `zqk convergence promotion-readiness` | Evaluation | Check whether a session is eligible for phase promotion; exits non-zero when not ready | Gate phase transitions against objective criteria |
+
+### 2.1 Health Lines, Measure, and Promotion Readiness
+
+`zqk convergence measure` and `zqk convergence promotion-readiness` read `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl`. Two producers write it:
+
+- `zqk test run <TEST_CASE_ID>` or `zqk test run --all`: one line per executed test case (`--dry-run` records nothing).
+- Scheduler test-bundle jobs, which run only while the scheduler is up (`zqk scheduler start`).
+
+With no health file, measure prints which commands record lines and exits 0; with an empty window its `next_action_hint` names the same commands. `--persist-session` stores the measured `lines_in_window` in `after_state_snapshot`.
+
+`promotion-readiness` prints the same report, then fails closed: it exits non-zero (`convergence promotion not ready: <reasons>`) unless `ready_for_session_completion` is true. Missing health lines, failing or flaking fingerprints, an earlier unrecovered failure in the window, a stale heartbeat, or pending trigger-queue work all block it.
+
+```bash
+zqk test run --all
+zqk convergence promotion-readiness CVS-001 && echo "ready to promote"
+```
 
 ---
 

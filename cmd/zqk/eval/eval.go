@@ -243,13 +243,16 @@ func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) err
 			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
 		}
 		obj, readErr := st.Read(ctx, secCtx, sessionID)
+		if readErr == nil && obj != nil {
+			return nil
+		}
+		if sessionExistsReadOnlyOnDisk(root, sessionID) {
+			return nil
+		}
 		if readErr != nil {
 			return errfmt.Errorf("session %s: object not found: %w", sessionID, readErr)
 		}
-		if obj == nil {
-			return errfmt.Errorf("session %s: object not found", sessionID)
-		}
-		return nil
+		return errfmt.Errorf("session %s: object not found", sessionID)
 	}
 	if sessionExistsReadOnlyOnDisk(root, sessionID) {
 		return nil
@@ -271,13 +274,20 @@ func existingStorageProvider(cmd *cobra.Command, root string) storage.ObjectStor
 	return nil
 }
 
-// sessionExistsReadOnlyOnDisk checks for a convergence session under <root>/.zqk/process
-// without initializing FileObjectStorage or opening/writing .zqk/wal/object.wal.
+// sessionExistsReadOnlyOnDisk checks for a convergence session in every plane `zqk object get` reads
+// (stream overlay, draft plane, CAS index, plain process YAML) without initializing FileObjectStorage
+// or opening/writing .zqk/wal/object.wal.
 func sessionExistsReadOnlyOnDisk(root, sessionID string) bool {
 	if strings.TrimSpace(root) == "" || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	if overlay := storage.GetStreamBackedObjectFilePath(root, objects.KindConvergenceSession, sessionID); overlay != "" {
+		return true
+	}
+	if storage.ObjectDraftPlaneExists(root, objects.KindConvergenceSession, sessionID) {
+		return true
+	}
+	if storage.CasBackedObjectID(root, objects.KindConvergenceSession, sessionID) {
 		return true
 	}
 	kindDir := filepath.Join(root, paths.ProjectDataDir, "process", objects.GetDirectoryFromKind(objects.KindConvergenceSession))
