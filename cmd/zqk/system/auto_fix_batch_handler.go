@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // AutofixProcessPendingJobID is the well-known job that processes all AUTOFIX-*.json in .zqk/autofix/.
@@ -99,7 +100,7 @@ func handleAutoFixBatching(ctx *cli.Context, cmd *cobra.Command, projectRoot str
 	// Inform user: apply the autofixes (scheduler will process; no manual step needed)
 	out := cli.CommandOutputWriter(cmd, nil)
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n✅ Apply the autofixes: %d batch(es) submitted (%d issues total).\n", len(batches), len(batchIssues))
+	fmt.Fprintf(&b, "\n"+strutil.GlyphSuccessEmoji+" Apply the autofixes: %d batch(es) submitted (%d issues total).\n", len(batches), len(batchIssues))
 	b.WriteString("   Scheduler will process shortly (triggered). No manual step needed.\n")
 	fmt.Fprintf(&b, "   Job IDs: %s", jobIDs[0])
 	if len(jobIDs) > 1 {

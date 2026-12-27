@@ -26,6 +26,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -751,7 +752,7 @@ func outputTableWithUnfiltered(cmd *cobra.Command, ctx *cli.Context, results, un
 // writeValidationRunIssues writes a prominent "Validation run issues" section so these are visible without digging through logs.
 func writeValidationRunIssues(buf *strings.Builder, runIssues *ValidationRunIssues, terminalWidth int) {
 	buf.WriteString("=== Validation run issues (check logs for details) ===\n")
-	buf.WriteString("⚠️  This run had issues that may affect results. Review logs if counts or cache seem wrong:\n\n")
+	buf.WriteString(strutil.GlyphWarning + "  This run had issues that may affect results. Review logs if counts or cache seem wrong:\n\n")
 	if runIssues.ForceComplete {
 		buf.WriteString("  • Force-complete: queue was empty for 15s+ but some tasks were not accounted for. Results may be partial.\n")
 	}
@@ -768,7 +769,7 @@ func writeValidationRunIssues(buf *strings.Builder, runIssues *ValidationRunIssu
 // So "healthy" is not reported until batches are processed or removed.
 func writeUnprocessedAutofixBatches(buf *strings.Builder, count int, terminalWidth int) {
 	buf.WriteString("=== Unprocessed autofix batches (blocking) ===\n")
-	fmt.Fprintf(buf, "⚠️  %d unprocessed batch file(s) under .zqk/autofix/ — fixes have not been applied.\n", count)
+	fmt.Fprintf(buf, strutil.GlyphWarning+"  %d unprocessed batch file(s) under .zqk/autofix/ — fixes have not been applied.\n", count)
 	buf.WriteString(paths.RewriteCanonicalCLIInvocations("   Run: zqk system auto-fix-batch --batch-file .zqk/autofix/<file> --project-root <root>\n"))
 	buf.WriteString("   Or wait for the scheduler to process the batch job.\n\n")
 }
@@ -888,7 +889,7 @@ func writeSystemCheckPassBanner(buf *strings.Builder, cmd *cobra.Command, result
 	}
 	green := color.New(color.FgGreen).SprintFunc()
 	bold := color.New(color.Bold).SprintFunc()
-	fmt.Fprintf(buf, "%s %s\n\n", green("✓"), bold(green("System check passed. No violations found (public and internal).")))
+	fmt.Fprintf(buf, "%s %s\n\n", green(strutil.GlyphSuccess), bold(green("System check passed. No violations found (public and internal).")))
 }
 
 func preliminaryCASIssue(r CheckResult) (Issue, bool) {
@@ -1124,9 +1125,9 @@ func writeIOResourceHygieneSummaryWithContext(buf *strings.Builder, ctx context.
 	yellow := color.New(color.FgYellow).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
 
-	fdStatus := green("✓ healthy")
+	fdStatus := green(strutil.GlyphSuccess + " healthy")
 	if ioTel.MaxFileDescriptors > 0 && ioTel.OpenFileDescriptors > ioTel.MaxFileDescriptors*8/10 {
-		fdStatus = yellow("⚠️ warning (>80% FD limit)")
+		fdStatus = yellow(strutil.GlyphWarning + " warning (>80% FD limit)")
 	}
 	fdVal := fmt.Sprintf("%d / %d", ioTel.OpenFileDescriptors, ioTel.MaxFileDescriptors)
 	if ioTel.OpenFileDescriptors < 0 {
@@ -1135,24 +1136,24 @@ func writeIOResourceHygieneSummaryWithContext(buf *strings.Builder, ctx context.
 
 	storageVal := fmt.Sprintf("%d files (%s)", ioTel.TotalZqkFiles, diskusage.FormatBytes(ioTel.TotalZqkBytes))
 
-	lockStatus := green("✓ clean (0 stale)")
+	lockStatus := green(strutil.GlyphSuccess + " clean (0 stale)")
 	if ioTel.StaleLocksCount > 0 {
 		if ioTel.ForeignLocksCount > 0 {
-			lockStatus = yellow(fmt.Sprintf("⚠️ attention (%d stale .lock files, %d foreign)", ioTel.StaleLocksCount, ioTel.ForeignLocksCount))
+			lockStatus = yellow(fmt.Sprintf(strutil.GlyphWarning+" attention (%d stale .lock files, %d foreign)", ioTel.StaleLocksCount, ioTel.ForeignLocksCount))
 		} else {
-			lockStatus = yellow(fmt.Sprintf("⚠️ attention (%d stale .lock files)", ioTel.StaleLocksCount))
+			lockStatus = yellow(fmt.Sprintf(strutil.GlyphWarning+" attention (%d stale .lock files)", ioTel.StaleLocksCount))
 		}
 	}
 
-	tempStatus := green("✓ clean (0 orphaned)")
+	tempStatus := green(strutil.GlyphSuccess + " clean (0 orphaned)")
 	if ioTel.OrphanedTempCount > 0 {
-		tempStatus = yellow(fmt.Sprintf("⚠️ attention (%d orphaned .tmp files)", ioTel.OrphanedTempCount))
+		tempStatus = yellow(fmt.Sprintf(strutil.GlyphWarning+" attention (%d orphaned .tmp files)", ioTel.OrphanedTempCount))
 	}
 
 	headers := []string{"METRIC", "VALUE", "STATUS"}
 	rows := [][]string{
 		{"Open File Descriptors", fdVal, fdStatus},
-		{".zqk Storage Volume", storageVal, cyan("✓ tracked")},
+		{".zqk Storage Volume", storageVal, cyan(strutil.GlyphSuccess + " tracked")},
 		{"Stale Lock Files", fmt.Sprintf("%d", ioTel.StaleLocksCount), lockStatus},
 		{"Orphaned Temp Files", fmt.Sprintf("%d", ioTel.OrphanedTempCount), tempStatus},
 	}
@@ -1190,7 +1191,7 @@ func writeRemedySummaryWithContext(buf *strings.Builder, ctx context.Context, cm
 		if err == nil && report != nil && report.TotalApplied > 0 {
 			green := color.New(color.FgGreen).SprintFunc()
 			bold := color.New(color.Bold).SprintFunc()
-			fmt.Fprintf(buf, "%s %s\n", green("✓"), bold(fmt.Sprintf("Auto-Remedy applied %d of %d fixes:", report.TotalApplied, report.TotalDiagnosed)))
+			fmt.Fprintf(buf, "%s %s\n", green(strutil.GlyphSuccess), bold(fmt.Sprintf("Auto-Remedy applied %d of %d fixes:", report.TotalApplied, report.TotalDiagnosed)))
 			for _, o := range report.Outcomes {
 				if o.Applied {
 					fmt.Fprintf(buf, "  • %s: %s\n", o.Plan.Title, o.Detail)
