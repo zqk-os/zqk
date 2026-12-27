@@ -1,7 +1,12 @@
 $schema: ../schemas/command_spec.schema.json
 name: spec-origination
 short: Originate a complete object-kind membrane
-description: Run the staged spec origination pipeline for one object kind, materializing kind mappings, identifiers, indexes, builders, and validation evidence from canonical object-spec DNA.
+description: |-
+  Run the staged spec origination pipeline for one object kind, materializing kind mappings, identifiers, indexes, builders, and validation evidence from canonical object-spec DNA.
+
+  This is the command that registers a project-local object spec. After scaffolding .zqk/specs/objects/<kind>.yaml (zqk new object-spec <kind>) and editing its fields, run it with --dry-run=false to add the kind to kind_mappings_config.yaml, id_prefixes_config.yaml, and .zqk/specs/spec_index.json so object create, object list, and system check accept it.
+
+  Registration fails closed: an invalid spec, a missing or malformed id_prefixes value, or an ID prefix owned by another kind is refused before anything is written. Re-running for an already registered kind is safe.
 
 args:
   type: no_args
@@ -37,6 +42,8 @@ help:
   examples:
     - comment: Preview a new kind membrane
       command: "%s system spec-origination --ontology mcp_spec"
+    - comment: Register a project-local spec scaffolded with new object-spec
+      command: "%s system spec-origination --ontology my_observation --dry-run=false"
     - comment: Materialize the kind, indexes, field keys, and trigger steps
       command: "%s system spec-origination --ontology mcp_spec --dry-run=false --materialize-field-keys --apply-trigger"
   exclude_flags:

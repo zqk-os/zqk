@@ -30,7 +30,7 @@ func NewSystemUpdateSpecsCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("- Validating changes before applying")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("- Refreshing .zqk/specs/spec_index.json after successful writes (same path as")
-	help.WithDescriptionLines("generate-spec-index)")
+	help.WithDescriptionLines("system spec-origination)")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("  Preview what would be updated (dry-run)")
 	help.WithDescriptionLines("  zqk system update-specs --dry-run")

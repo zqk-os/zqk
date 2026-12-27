@@ -20,7 +20,7 @@ description: |-
     - Validating changes before applying
 
     - Refreshing .zqk/specs/spec_index.json after successful writes (same path as
-    generate-spec-index)
+    system spec-origination)
 
       Preview what would be updated (dry-run)
       zqk system update-specs --dry-run

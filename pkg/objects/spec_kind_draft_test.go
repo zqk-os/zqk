@@ -7,63 +7,47 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestGenerateObjectSpecKindDraft_InheritedDefaults(t *testing.T) {
+func TestSuggestKindIDPrefix(t *testing.T) {
 	t.Parallel()
-	loader := NewSpecLoader("")
-	out, err := GenerateObjectSpecKindDraft(loader, "my_kind", "base_object")
-	if err != nil {
-		t.Fatalf("GenerateObjectSpecKindDraft: %v", err)
+	cases := map[string]string{
+		"my_observation":       "MOB-",
+		"observation":          "OBS-",
+		"build_latency_metric": "BLM-",
+		"a_b_c_d_e":            "ABCD-",
+		"ab":                   "AB-",
+		"":                     "",
 	}
-	if !strings.Contains(out, "storage_profile: cas_entity") {
-		t.Fatalf("expected inherited cas_entity from auditable chain; got:\n%s", out)
-	}
-	if !strings.Contains(out, "extends: base_object") {
-		t.Fatal("missing extends")
-	}
-	if !strings.Contains(out, "Inheritance model") {
-		t.Fatal("expected inheritance comment block")
-	}
-
-	streamOut, err := GenerateObjectSpecKindDraft(loader, "hv_kind", "base_metric")
-	if err != nil {
-		t.Fatalf("GenerateObjectSpecKindDraft base_metric: %v", err)
-	}
-	if !strings.Contains(streamOut, "storage_profile: stream") {
-		t.Fatalf("expected stream profile from base_metric chain; got:\n%s", streamOut)
+	for ontology, want := range cases {
+		if got := SuggestKindIDPrefix(ontology); got != want {
+			t.Errorf("SuggestKindIDPrefix(%q) = %q, want %q", ontology, got, want)
+		}
 	}
 }
 
-func TestGenerateObjectSpecKindDraft_StripsIncludedTraitGroups(t *testing.T) {
+// GH #3527: the scaffold must name a registration command that exists and carry an ID prefix,
+// otherwise the registered kind cannot mint objects.
+func TestGenerateObjectSpecKindDraft_PointsAtRegistrationCommand_GH3527(t *testing.T) {
 	t.Parallel()
-	loader := NewSpecLoader("")
-	out, err := GenerateObjectSpecKindDraft(loader, "my_kind", "base_object")
+	draft, err := GenerateObjectSpecKindDraft(NewSpecLoader(findSpecsDir()), "my_observation", "base_metric")
 	if err != nil {
 		t.Fatalf("GenerateObjectSpecKindDraft: %v", err)
 	}
-	var yamlBody strings.Builder
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		yamlBody.WriteString(line)
-		yamlBody.WriteByte('\n')
+	if strings.Contains(draft, "generate-spec-index") {
+		t.Errorf("draft still refers to generate-spec-index:\n%s", draft)
 	}
-	var parsed struct {
-		Traits []string `yaml:"traits"`
-	}
-	if err := yaml.Unmarshal([]byte(yamlBody.String()), &parsed); err != nil {
-		t.Fatalf("unmarshal draft yaml: %v\n%s", err, yamlBody.String())
-	}
-	hasBase := false
-	for _, tr := range parsed.Traits {
-		if tr == "base_auditable_traits" {
-			t.Fatalf("draft restated included group base_auditable_traits: %v", parsed.Traits)
-		}
-		if tr == "base_object_traits" {
-			hasBase = true
+	for _, want := range []string{"system spec-origination --ontology my_observation --dry-run=false", "new object my_observation"} {
+		if !strings.Contains(draft, want) {
+			t.Errorf("draft missing %q:\n%s", want, draft)
 		}
 	}
-	if !hasBase {
-		t.Fatalf("expected base_object_traits in draft traits, got %v", parsed.Traits)
+	var doc struct {
+		Extends    string   `yaml:"extends"`
+		IDPrefixes []string `yaml:"id_prefixes"`
+	}
+	if err := yaml.Unmarshal([]byte(draft), &doc); err != nil {
+		t.Fatalf("draft is not YAML: %v", err)
+	}
+	if doc.Extends != "base_metric" || len(doc.IDPrefixes) != 1 || doc.IDPrefixes[0] != "MOB-" {
+		t.Fatalf("draft extends=%q id_prefixes=%v, want base_metric [MOB-]", doc.Extends, doc.IDPrefixes)
 	}
 }

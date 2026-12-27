@@ -126,6 +126,13 @@ rules:
   - pattern: "system generate-"
     timeout: 10m
 
+  # Spec origination (project-local kind registration): validates the spec, writes kind/prefix
+  # configs, and rebuilds spec_index.json; the default idle watchdog cancels it mid-index (#3527).
+  - pattern: "system spec-origination"
+    timeout: 5m
+    child_max_timeout_exempt_if_explicit: true
+    idle_shutdown_duration: 5m
+
   # Automation docman-sync (universal markdown documentation registration & cryptographic hash sealing)
   - pattern: "automation docman-sync"
     timeout: 30m

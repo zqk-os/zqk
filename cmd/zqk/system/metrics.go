@@ -25,7 +25,8 @@ func NewMetricsCmd() *cobra.Command {
 		"This command provides insights into:",
 		"  - Command execution times (baseline, fastest, slowest, average)",
 		"  - Invocation frequency",
-		"  - Success and failure rates",
+		"  - Success, advisory warning (exit 3), and failure rates",
+		"  - Non-zero exit codes and error classes",
 		"  - Timeout occurrences",
 		"  - Error rates",
 	).
@@ -42,7 +43,7 @@ func NewMetricsCmd() *cobra.Command {
 	})
 
 	cmd.Flags().String("command", "", "Filter by specific command pattern")
-	cmd.Flags().String("filter", "", "Filter by type (failures, timeouts, slow)")
+	cmd.Flags().String("filter", "", "Filter by type (failures, advisory, timeouts, slow)")
 	cmd.Flags().Int("limit", 0, "Limit number of results (0 = all)")
 	cmd.Flags().Bool("summary", false, "Generate detailed analysis summary report")
 	cmd.Flags().Bool("all-time", false, "Aggregate across current and all day-rolled historical chunks")
@@ -156,6 +157,10 @@ func filterMetrics(metrics map[string]*clipkg.CommandMetrics, cmdFilter, typeFil
 			if m.FailureCount == 0 {
 				continue
 			}
+		case "advisory", "warnings":
+			if m.AdvisoryCount == 0 {
+				continue
+			}
 		case "timeouts":
 			if m.TimeoutCount == 0 {
 				continue
@@ -192,38 +197,68 @@ func outputMetricsTable(cmd *cobra.Command, metrics []*clipkg.CommandMetrics) er
 
 	var buf bytes.Buffer
 	// One-line summary for quick observability
-	totalInv, totalFail, totalTimeout := 0, 0, 0
+	totalInv, totalFail, totalAdvisory, totalTimeout := 0, 0, 0, 0
 	for _, m := range metrics {
 		totalInv += m.InvocationCount
 		totalFail += m.FailureCount
+		totalAdvisory += m.AdvisoryCount
 		totalTimeout += m.TimeoutCount
 	}
 	errPct := 0.0
 	if totalInv > 0 {
 		errPct = 100 * float64(totalFail) / float64(totalInv)
 	}
-	fmt.Fprintf(&buf, "Commands: %d | Invocations: %d | Failures: %d (%.1f%%) | Timeouts: %d\n\n",
-		len(metrics), totalInv, totalFail, errPct, totalTimeout)
+	fmt.Fprintf(&buf, "Commands: %d | Invocations: %d | Failures: %d (%.1f%%) | Advisory: %d | Timeouts: %d\n\n",
+		len(metrics), totalInv, totalFail, errPct, totalAdvisory, totalTimeout)
 	buf.WriteString("Command Metrics Summary\n")
 	buf.WriteString("=======================\n\n")
-	fmt.Fprintf(&buf, "%-50s %8s %8s %8s %10s %10s %8s %8s\n",
-		"Command", "Count", "Success", "Failed", "Avg Time", "Baseline", "Err %", "Timeout")
-	buf.WriteString("------------------------------------------------------------------------------------------------------------------------\n")
+	fmt.Fprintf(&buf, "%-45s %7s %7s %8s %7s %9s %9s %7s %7s  %s\n",
+		"Command", "Count", "Success", "Advisory", "Failed", "Avg Time", "Baseline", "Err %", "Timeout", "Non-Zero Exits")
+	buf.WriteString("----------------------------------------------------------------------------------------------------------------------------------------\n")
 
 	for _, m := range metrics {
-		fmt.Fprintf(&buf, "%-50s %8d %8d %8d %10s %10s %7.1f%% %8d\n",
-			truncate(m.NormalizedCmd, 50),
+		fmt.Fprintf(&buf, "%-45s %7d %7d %8d %7d %9s %9s %6.1f%% %7d  %s\n",
+			truncate(m.NormalizedCmd, 45),
 			m.InvocationCount,
 			m.SuccessCount,
+			m.AdvisoryCount,
 			m.FailureCount,
 			formatDuration(m.AvgDuration),
 			formatDuration(m.BaselineDuration),
 			m.ErrorRate,
-			m.TimeoutCount)
+			m.TimeoutCount,
+			formatNonZeroExits(m))
 	}
 
 	fmt.Fprintf(&buf, "\nTotal commands: %d\n", len(metrics))
 	return cli.WriteOutput(cmd, buf.Bytes())
+}
+
+func formatNonZeroExits(m *clipkg.CommandMetrics) string {
+	if m == nil || (len(m.ExitCodes) == 0 && len(m.ErrorClasses) == 0) {
+		return "-"
+	}
+	parts := make([]string, 0, 2)
+	if len(m.ExitCodes) > 0 {
+		parts = append(parts, "exit="+formatCountBreakdown(m.ExitCodes))
+	}
+	if len(m.ErrorClasses) > 0 {
+		parts = append(parts, "["+formatCountBreakdown(m.ErrorClasses)+"]")
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatCountBreakdown(counts map[string]int) string {
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s:%d", k, counts[k]))
+	}
+	return strings.Join(parts, ",")
 }
 
 func formatDuration(d time.Duration) string {

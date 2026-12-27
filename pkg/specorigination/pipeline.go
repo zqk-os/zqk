@@ -89,6 +89,14 @@ func stageIngest(_ *pipeline.Context, payload any) (any, error) {
 	return s, nil
 }
 
+// stageContext returns the pipeline's request context, or Background when none is attached.
+func stageContext(pctx *pipeline.Context) context.Context {
+	if pctx != nil && pctx.Ctx != nil {
+		return pctx.Ctx
+	}
+	return context.Background()
+}
+
 func requireState(stage string, pl any) (*State, error) {
 	s, ok := pl.(*State)
 	if !ok || s == nil {
@@ -138,6 +146,9 @@ func stageCommit(pctx *pipeline.Context, pl any) (any, error) {
 	}
 	if st.IsDir() {
 		return nil, errfmt.Errorf("spec path is a directory: %s", s.SpecPath)
+	}
+	if err := preflightRegistration(stageContext(pctx), s); err != nil {
+		return nil, err
 	}
 	if pctx != nil && pctx.Outcome != nil {
 		pctx.Outcome[pipeline.OutcomeKeySpecFileExists] = true
@@ -366,11 +377,7 @@ func stageTrigger(pctx *pipeline.Context, pl any) (any, error) {
 	}
 
 	if !s.Opts.DryRun && s.Opts.ApplyTrigger {
-		ctx := context.Background()
-		if pctx != nil && pctx.Ctx != nil {
-			ctx = pctx.Ctx
-		}
-		if err := applyTriggerCommands(ctx, s.Opts.ProjectRoot, s.Opts.Ontology); err != nil {
+		if err := applyTriggerCommands(stageContext(pctx), s.Opts.ProjectRoot, s.Opts.Ontology); err != nil {
 			return nil, err
 		}
 		if pctx != nil && pctx.Outcome != nil {
@@ -392,11 +399,7 @@ func stageFinalize(pctx *pipeline.Context, pl any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
-	if pctx != nil && pctx.Ctx != nil {
-		ctx = pctx.Ctx
-	}
-	errs := objects.ValidateLoadedSpec(ctx, s.Loader, authoredFieldValidationSpec(s.Spec), nil)
+	errs := objects.ValidateLoadedSpec(stageContext(pctx), s.Loader, authoredFieldValidationSpec(s.Spec), nil)
 	if pctx != nil && pctx.Outcome != nil {
 		pctx.Outcome[pipeline.OutcomeKeyValidationErrorCount] = len(errs)
 	}
@@ -407,18 +410,7 @@ func stageFinalize(pctx *pipeline.Context, pl any) (any, error) {
 		return s, nil
 	}
 	if len(errs) > 0 {
-		var b strings.Builder
-		for i, e := range errs {
-			if i > 0 {
-				b.WriteString("; ")
-			}
-			if e.Field != "" {
-				b.WriteString(e.Field)
-				b.WriteString(": ")
-			}
-			b.WriteString(e.Message)
-		}
-		return nil, errfmt.Errorf("spec validation failed (%d): %s", len(errs), b.String())
+		return nil, errfmt.Errorf("spec validation failed (%d): %s", len(errs), formatSpecValidationErrors(errs))
 	}
 	return s, nil
 }
