@@ -177,7 +177,7 @@ func TestCov85CheckAsync_CollectCachedFilesFiltersEntries(t *testing.T) {
 func TestCov85CheckAsync_ResultCallbackStreamsSuccessAndFailure(t *testing.T) {
 	root := newSystemWave2TempRoot(t)
 	t.Cleanup(func() { validation.StopSharedValidationCacheForTest(root) })
-	cmd, _ := newSystemWave2CmdOut(t, root, string(cli.FormatJSONL), nil)
+	cmd := newSystemWave2CmdOnly(t, root, string(cli.FormatJSONL), nil)
 
 	validator := validation.NewAsyncValidator(stdcontext.Background(), root, 1, time.Minute)
 	validator.SetValidationFunc(func(_ stdcontext.Context, id, kind, path string, _ []byte) (*validation.ValidationState, error) {
