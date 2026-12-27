@@ -53,7 +53,7 @@ func TestCvsMeasurementEventsEnabled(t *testing.T) {
 func TestTruncateCVSHint(t *testing.T) {
 	t.Parallel()
 	s := strings.Repeat("あ", 10)
-	got := truncateCVSHint(s, 3)
+	got := cvsHintTruncation.Apply(s, 3)
 	if !strings.HasSuffix(got, "…") {
 		t.Fatalf("expected ellipsis suffix, got %q", got)
 	}

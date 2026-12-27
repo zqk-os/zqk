@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/strutil"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -57,7 +58,7 @@ func applyTriggerCommands(ctx context.Context, projectRoot, ontology string) err
 		cmd.Env = os.Environ()
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			msg := strings.TrimSpace(truncateRunes(string(out), triggerOutputMaxRunes))
+			msg := strings.TrimSpace(strutil.TruncateRunesWithEllipsis(string(out), triggerOutputMaxRunes))
 			if msg != "" {
 				return errfmt.Errorf("spec origination trigger step %s failed: %w\n%s", st.name, err, msg)
 			}
@@ -132,15 +133,4 @@ func adminTriggerBinaryCandidates(current string) []string {
 		)
 	}
 	return candidates
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes]) + "…"
 }

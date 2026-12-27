@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -258,16 +259,16 @@ func TestCycle212_StageNamesAndConstants(t *testing.T) {
 }
 
 func TestCycle212_TruncateRunes_Boundaries(t *testing.T) {
-	if got := truncateRunes("anything", 0); got != "" {
+	if got := strutil.TruncateRunesWithEllipsis("anything", 0); got != "" {
 		t.Fatalf("expected empty string for maxRunes=0, got %q", got)
 	}
-	if got := truncateRunes("anything", -5); got != "" {
+	if got := strutil.TruncateRunesWithEllipsis("anything", -5); got != "" {
 		t.Fatalf("expected empty string for negative maxRunes, got %q", got)
 	}
-	if got := truncateRunes("hello", 5); got != "hello" {
+	if got := strutil.TruncateRunesWithEllipsis("hello", 5); got != "hello" {
 		t.Fatalf("expected exact match for maxRunes=len, got %q", got)
 	}
-	if got := truncateRunes("hello world", 5); got != "hello…" {
+	if got := strutil.TruncateRunesWithEllipsis("hello world", 5); got != "hello…" {
 		t.Fatalf("expected truncated with ellipsis, got %q", got)
 	}
 }
