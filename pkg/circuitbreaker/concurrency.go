@@ -1,7 +1,7 @@
 // Package scheduler: package_concurrency_limiter limits how many run_wrapper jobs
 // for the same go-test package path may run concurrently (separate go test processes).
-// Limits come from scan output (.zqk/test-bundles/package_concurrency_limits.json) and
-// scheduler_job metadata (max_concurrent_same_package), merged on ReloadJobs — not from
+// Limits come from the on-disk policy (.zqk/state/test_package_concurrency_limits.json, read
+// via pkg/testpackageconcurrency) plus the scheduler default, merged on ReloadJobs — not from
 // hardcoded package paths.
 
 package circuitbreaker

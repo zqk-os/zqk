@@ -17,7 +17,7 @@ The architecture is built on four core pillars:
    - Mutations pass through the Semantic Intake Reasoner (`zqk intake` / `zqk object create`) to guarantee schema validation and prevent unauthorized state drift.
 
 3. **Deterministic Scheduler & Task DAG**:
-   - High-performance, concurrent scheduler daemon (`zqk scheduler`) manages background loops, maintenance tasks, and automated test-bundle sweeps.
+   - High-performance, concurrent scheduler daemon (`zqk scheduler`) manages background loops, maintenance tasks, and passive test sweeps.
    - Fail-closed execution semantics ensure tasks cannot silently fail or corrupt system state.
 
 4. **Native Agent Mesh & MCP Integration**:

@@ -12,7 +12,7 @@ In the ZQK orchestration model, autonomous execution unfolds across multi-level 
 To prevent infinite loops, split-brain completions, or premature session termination while child workers remain active, `pkg/convergerollup` establishes three invariant pillars:
 1. **Depth-Bounded BFS Tree Traversal ([`CollectCVSTreeBFS`](../../pkg/convergerollup/cvs_tree_bfs.go#L18)):** Traverses nested session hierarchies with strict depth ceilings (`DefaultOverseerCVSTreeMaxDepth = 3`), diamond deduplication, and non-CVS reference filtering.
 2. **Cycle-Safe DFS Reference Gate ([`DetectCVSRefCycle`](../../pkg/convergerollup/ref_cycle.go#L17)):** Validates parent-child relationships upfront before link mutation via depth-limited depth-first cycle path detection (`MaxRelatedCVSHopDepth = 8`).
-3. **Multi-Surface Rollup Status Aggregation & Overseer Arbitration ([`ComputeRollupStatus`](../../pkg/convergerollup/rollup_status.go#L43), [`BuildArbitratedParentMessage`](../../pkg/convergerollup/overseer.go#L36)):** Synthesizes test bundle health, static gate exit codes, vetting matrix progress, and active child session states into a deterministic four-tier status (`satisfied`, `ready_for_review`, `partial`, `blocked`), computing normative primary measurement outcomes and actionable next steps.
+3. **Multi-Surface Rollup Status Aggregation & Overseer Arbitration ([`ComputeRollupStatus`](../../pkg/convergerollup/rollup_status.go#L43), [`BuildArbitratedParentMessage`](../../pkg/convergerollup/overseer.go#L36)):** Synthesizes test health (`zqk test run` outcomes), static gate exit codes, vetting matrix progress, and active child session states into a deterministic four-tier status (`satisfied`, `ready_for_review`, `partial`, `blocked`), computing normative primary measurement outcomes and actionable next steps.
 
 ---
 
@@ -40,7 +40,7 @@ flowchart TD
 
     subgraph KernelStorage["Knowledge Kernel Storage"]
         CVSLoader["CVS Node Loader\n(related_object_refs, status, phase)"]
-        TestBundles["Test Bundle Surfaces\n(.zqk/logs/scheduler/cvs/test-bundles)"]
+        TestBundles["Test Health Surface\n(.zqk/logs/scheduler/cvs/test-health/health.jsonl)"]
         GatesSurface["Static AST & Env Literal Gates"]
     end
 
@@ -51,7 +51,7 @@ flowchart TD
     NestValidator -->|Cycle Guard| CycleDetector
     TreeBFS -->|Fetch Session Nodes| CVSLoader
     CycleDetector -->|Walk References| CVSLoader
-    RollupCompute -->|Incorporate Bundles| TestBundles
+    RollupCompute -->|Incorporate Test Health| TestBundles
     RollupCompute -->|Incorporate Gates| GatesSurface
     RollupCompute -->|Derive Next Step| NextActionBuilder
     RollupCompute -->|Determine Outcome| OutcomeTaxonomy
@@ -64,7 +64,7 @@ flowchart TD
 - **`cvs_tree_bfs.go`**: Implements breadth-first search tree collection across nested `convergence_session` objects via `related_object_refs`. Strictly enforces `maxDepth` ceilings and filters non-`CVS-` reference identifiers.
 - **`ref_cycle.go`**: Implements depth-first cycle path discovery. Detects circular dependencies within session linkages up to `MaxRelatedCVSHopDepth` (8 hops) and returns the full cycle path.
 - **`nest.go`**: Coordinates spawn requests, status queries, and pre-link verification via `ValidateNestLink`. Enforces coordinator tree membership, maximum nesting depth, and circular reference avoidance prior to storage writes.
-- **`rollup_status.go`**: Evaluates composite convergence across test bundles, static code gates (`field_key_literals_gate`, `zqk_env_literals_gate`), verification matrix rows, and child session states. Classifies status into `satisfied`, `ready_for_review`, `partial`, or `blocked`.
+- **`rollup_status.go`**: Evaluates composite convergence across test health, static code gates (`field_key_literals_gate`, `zqk_env_literals_gate`), verification matrix rows, and child session states. Classifies status into `satisfied`, `ready_for_review`, `partial`, or `blocked`.
 - **`primary_measurement_outcome.go`**: Normalizes measured states into four primary outcome taxonomies: `measurement_yields_convergence`, `measurement_yields_divergence`, `measurement_yields_halt_or_error`, and `measurement_yields_ambiguous_outcome`.
 - **`recommended_next.go`**: Transforms blocker codes and rollup conditions into human-legible, deterministic command directives for agent prompts and human operators.
 - **`overseer.go`**: Evaluates coordinator descendant trees to gate parent session exits while active child sessions remain incomplete, formatting consolidated overseer directives.
@@ -166,7 +166,7 @@ sequenceDiagram
 ### 5.1 Rollup Status Classification Model
 
 [`ComputeRollupStatus`](../../pkg/convergerollup/rollup_status.go#L43) evaluates four distinct surface inputs:
-1. **Test Bundles (`TestBundleInput`)**: `ReadyForSessionCompletion`, `FailingFingerprintsNow`, and `DeltaAssessment` (`trending_away` vs `trending_toward`).
+1. **Test Health (`TestBundleInput`)**: `ReadyForSessionCompletion`, `FailingFingerprintsNow`, and `DeltaAssessment` (`trending_away` vs `trending_toward`).
 2. **Literal Code Quality Gates**: Exit status of AST field key literal gate and environment variable literal gate.
 3. **Verification Matrix**: Pending human-scope `.go` matrix rows or unreadable matrix files.
 4. **Child Sessions (`ChildSessionInput`)**: Active, completed, or errored child convergence sessions.
@@ -176,7 +176,7 @@ flowchart TD
     Start["Surface Evaluation"] --> HardCheck{"Any Hard Blocker?\n- Failing Fingerprints\n- Trending Away\n- Gate Exit != 0\n- Matrix Unreadable\n- Child Session Error"}
     
     HardCheck -- Yes --> StatusBlocked["RollupStatus = blocked\n(ready_for_parent_completion = false)"]
-    HardCheck -- No --> ReadyCheck{"Test Bundles Ready?\n(ReadyForSessionCompletion == true)"}
+    HardCheck -- No --> ReadyCheck{"Test Health Ready?\n(ReadyForSessionCompletion == true)"}
     
     ReadyCheck -- No --> StatusPartial["RollupStatus = partial\n(bundle_gate_not_ready blocker)"]
     ReadyCheck -- Yes --> BlockerCheck{"Any Remaining Blockers?\n(Pending Matrix Rows or Child Sessions)"}
@@ -192,9 +192,9 @@ The computed `RollupStatus` and blockers are mapped into the normative four-fold
 | Primary Outcome | Operational Condition | Actionable Guidance |
 | :--- | :--- | :--- |
 | **`measurement_yields_convergence`** | `RollupStatus == RollupStatusSatisfied` with zero blockers. | All surfaces green. Advance session phase or complete session. |
-| **`measurement_yields_divergence`** | Blocked with failing test bundles, `trending_away` delta, active child sessions, or pending matrix rows. | Stabilize failing tests, resolve pending rows, or complete child sessions. |
+| **`measurement_yields_divergence`** | Blocked with failing test fingerprints, `trending_away` delta, active child sessions, or pending matrix rows. | Stabilize failing tests, resolve pending rows, or complete child sessions. |
 | **`measurement_yields_halt_or_error`** | Static literal gate failure (`exit != 0`) or unreadable vetting matrix. | Halt autonomous loop; resolve AST/literal violations or matrix configuration. |
-| **`measurement_yields_ambiguous_outcome`** | Test bundle window incomplete (`bundle_gate_not_ready`) or gates skipped. | Await test runner execution completion and re-measure. |
+| **`measurement_yields_ambiguous_outcome`** | Test health window incomplete (`bundle_gate_not_ready`) or gates skipped. | Await test runner execution completion and re-measure. |
 
 ---
 
@@ -289,10 +289,10 @@ msg := convergerollup.BuildArbitratedParentMessage(rollupMap, treeNodes, coordin
 | `nesting under CVS-xxx would exceed max depth 3` | Attempted to spawn a child session under a parent that is already at maximum permitted depth. | Flatten session hierarchy. Link new task to coordinator directly or complete existing intermediate sessions. |
 | `linking CVS-xxx under CVS-yyy would create a cycle` | The proposed child session references an ancestor session, creating a circular graph. | Inspect `related_object_refs` on child session. Remove upstream references before linking. |
 | `parent CVS-xxx not found under coordinator CVS-yyy` | The targeted parent session does not belong to the coordinator's descendant tree. | Verify session ancestry or use the correct coordinator ID as root. |
-| Rollup status is `blocked` with `test_bundles_failing` | One or more test bundle fingerprints have failed in recent scheduler runs. | Run `zqk test run` on failing test cases; inspect `.zqk/logs/scheduler/cvs/test-bundles/`. |
+| Rollup status is `blocked` with `test_bundles_failing` | One or more test fingerprints have failed in recent `zqk test run` executions. | Run `zqk test run` on failing test cases; inspect the test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl` (previously `.zqk/logs/scheduler/cvs/test-bundles/`). |
 | Rollup status is `blocked` with `field_key_literals_gate` | Go source code contains hardcoded object field key strings instead of `pkg/objects` constants. | Replace raw string literals with canonical constants from `pkg/objects`. |
 | Rollup status is `ready_for_review` but parent does not complete | Child sessions remain in `active` state, or verification matrix has pending rows. | Verify child session outputs, transition completed children to `completed` or `archived`, then re-measure. |
-| Rollup status is `partial` with `bundle_gate_not_ready` | Test bundle execution has not completed or test evidence window is stale. | Trigger test run via `zqk test run` and allow scheduler background worker to update bundle state. |
+| Rollup status is `partial` with `bundle_gate_not_ready` | Test execution has not completed or the test evidence window is stale. | Run `zqk test run` and re-measure. |
 
 ---
 

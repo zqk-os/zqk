@@ -121,7 +121,7 @@ sequenceDiagram
    - The test harnesses Go's `t.TempDir()` to allocate a clean, thread-isolated filesystem root.
    - Operating in isolated temp directories prevents cross-test state pollution and enables safe parallel execution (`t.Parallel()`).
 2. **Stage 2: Canonical Layout Provisioning**
-   - `Setup(testRoot)` initializes the 14 process directories under `.zqk/process` (e.g. `goals`, `requirements`, `backlog_items`, `scheduler_jobs`, `test_bundles`).
+   - `Setup(testRoot)` initializes the canonical process directories under `.zqk/process` (e.g. `goals`, `requirements`, `backlog_items`, `scheduler_jobs`).
    - Generates `config/zqk-test.yaml` containing the canonical brand settings version and empty path overrides.
 3. **Stage 3: Schema Plane Replication**
    - When `projectRoot` is provided, `BootstrapRoot` copies all internal specifications, lifecycles, traits, configurations, and pack definitions into the test root.

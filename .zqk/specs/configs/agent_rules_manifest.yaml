@@ -41,4 +41,3 @@ rules:
     - tpm-agy-mesh-wake.mdc
     - validation-progress-completion.mdc
     - verifiable-decomposition-spine.mdc
-    - zqk-test-bundles-commit.mdc

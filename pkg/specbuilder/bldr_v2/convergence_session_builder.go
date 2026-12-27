@@ -20,7 +20,7 @@ func NewConvergenceSessionBuilder() *ConvergenceSessionBuilder {
 	// Configure the spec
 	builder.
 		SetExtends("work_interval").
-		SetDescription("Persistent record of a convergence lifecycle run: hypothesis, triggers, desired end state, phased progress (C1–C6),\\npredictions and adjustable thresholds, chronological activity, before/after snapshots, delta and outcome character,\\nand next action. Supports handoffs across sessions and automation hooks that react to phase or measurement updates.\\nComplements glossary term GLS (convergence lifecycle concept); this kind is the machine-usable data structure.\\nRelated glossary terms (operational semantics): evaluation surface, observable artifact, remedy observation lifecycle,\\ndeviation response — use them to name what is measured, how signal state evolves, and how to react when observations\\ndiverge from expectations, across use cases beyond test-bundle health.jsonl.\\nLifecycle: convergence_session_lifecycle.yaml.\\n").
+		SetDescription("Persistent record of a convergence lifecycle run: hypothesis, triggers, desired end state, phased progress (C1–C6),\\npredictions and adjustable thresholds, chronological activity, before/after snapshots, delta and outcome character,\\nand next action. Supports handoffs across sessions and automation hooks that react to phase or measurement updates.\\nComplements glossary term GLS (convergence lifecycle concept); this kind is the machine-usable data structure.\\nRelated glossary terms (operational semantics): evaluation surface, observable artifact, remedy observation lifecycle,\\ndeviation response — use them to name what is measured, how signal state evolves, and how to react when observations\\ndiverge from expectations, across use cases beyond the test-run health file (health.jsonl).\\nLifecycle: convergence_session_lifecycle.yaml.\\n").
 		SetVisibility("public").
 		SetSchemaVersion(objects.DefaultSchemaVersion).
 		AddTrait("base_object_traits").
@@ -385,7 +385,7 @@ func (b *ConvergenceSessionBuilder) addConvergenceSessionFieldsPart6() {
 			Dependencies("none.").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("Proposed iteration or loop body (human-readable); may reference PRE_CHANGE_CHECKLIST or bundle commands.").
+			Purpose("Proposed iteration or loop body (human-readable); may reference PRE_CHANGE_CHECKLIST or test commands.").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"procedures",

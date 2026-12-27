@@ -107,7 +107,7 @@ stateDiagram-v2
 ## 5. Concurrency Limiter & Dynamic Semaphore Allocation
 
 The `MapConcurrencyLimiter` manages concurrency per package path or resource key:
-- **Dynamic Capacity Upsert (`MergeLimits`):** Ingests limit maps (e.g. from `.zqk/test-bundles/package_concurrency_limits.json`). Caps are clamped to $[1, 32]$ per key.
+- **Dynamic Capacity Upsert (`MergeLimits`):** Ingests limit maps (e.g. from `.zqk/state/test_package_concurrency_limits.json`). Caps are clamped to $[1, 32]$ per key.
 - **Dynamic Expansion & Shrinking:** Increasing a limit immediately dequeues and activates waiting acquisition channels. Setting a limit $\le 0$ restores the default capacity (`defaultMaxConcurrentPerPackage = 1`).
 - **Wait Queue Hygiene:** Waiters are allocated buffered notification channels (`chan struct{}`) and enqueued in FIFO order. If a caller context is canceled or exceeds `maxWait`, the waiter is removed without leaking slots or deadlocking concurrent acquisitions.
 

@@ -66,10 +66,7 @@ The `zqk convergence` command group exposes nest management veneers, metrics com
 
 ### 2.1 Health Lines, Measure, and Promotion Readiness
 
-`zqk convergence measure` and `zqk convergence promotion-readiness` read `.zqk/logs/scheduler/cvs/test-bundles/health.jsonl`. Two producers write it:
-
-- `zqk test run <TEST_CASE_ID>` or `zqk test run --all`: one line per executed test case (`--dry-run` records nothing).
-- Scheduler test-bundle jobs, which run only while the scheduler is up (`zqk scheduler start`).
+`zqk convergence measure` and `zqk convergence promotion-readiness` read the test health file `.zqk/logs/scheduler/cvs/test-health/health.jsonl`. `zqk test run <TEST_CASE_ID>` and `zqk test run --all` write it: one line per executed test case (`--dry-run` records nothing).
 
 With no health file, measure prints which commands record lines and exits 0; with an empty window its `next_action_hint` names the same commands. `--persist-session` stores the measured `lines_in_window` in `after_state_snapshot`.
 
