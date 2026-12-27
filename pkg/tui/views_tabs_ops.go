@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
 )
 
@@ -323,7 +324,7 @@ func renderMetricsCommandSection(b *strings.Builder, m *UIModel, w int) {
 			cmdTable.AddRow(
 				tds.RowCursor(i == m.SelectedIndex, cm.Command),
 				fmt.Sprintf("%d", cm.Invocations),
-				formatDurationMs(cm.AvgLatencyMs),
+				strutil.FormatDurationMs(cm.AvgLatencyMs),
 				errStr,
 				stBadge,
 			)
@@ -437,8 +438,8 @@ func renderMetricsJobSummariesSection(b *strings.Builder, m *UIModel, w int) {
 			fmt.Sprintf("%d", j.Executions),
 			fmt.Sprintf("%d", j.Successes),
 			failBadge,
-			formatDurationMs(j.AvgDurationMs),
-			fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs)),
+			strutil.FormatDurationMs(j.AvgDurationMs),
+			fmt.Sprintf("%s / %s", strutil.FormatDurationMs(j.MinDurationMs), strutil.FormatDurationMs(j.MaxDurationMs)),
 			lastRunStr,
 			formatMetricsLatencyTrend(j.Sparkline),
 		)

@@ -124,6 +124,13 @@ func hydrateJobTimestamps(result map[string]any) (*time.Time, *time.Time, time.T
 	return lastRunAt, nextRunAt, createdAt
 }
 
+func hydrateJobUpdatedAt(result map[string]any) time.Time {
+	if t, ok := koi.GetTime(result, objects.FieldKeyUpdatedAt); ok {
+		return t
+	}
+	return time.Time{}
+}
+
 // HydrateJob converts a raw job object from storage into a ScheduledJob
 func (jl *JobLoader) HydrateJob(result map[string]any) (*ScheduledJob, error) {
 	jobID := koi.ID(result)
@@ -181,6 +188,7 @@ func (jl *JobLoader) HydrateJob(result map[string]any) (*ScheduledJob, error) {
 		Transactional:          koi.GetBoolOr(result, objects.FieldKeyTransactional, false),
 		MaxRuntimeSeconds:      maxRuntimeSeconds,
 		CreatedAt:              createdAt,
+		UpdatedAt:              hydrateJobUpdatedAt(result),
 		LastRunAt:              lastRunAt,
 		NextRunAt:              nextRunAt,
 		LogLevel:               logLevel,

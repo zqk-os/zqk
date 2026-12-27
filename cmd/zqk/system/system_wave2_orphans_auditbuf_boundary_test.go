@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	storageaudit "github.com/zqk-os/zqk/pkg/storage/audit"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -49,7 +50,7 @@ func TestWave2SystemOrphanScan_PredicatesAndWorkspaceGuards(t *testing.T) {
 	if casIndexSparseVersusDisk(5, 0) || !casIndexSparseVersusDisk(0, 3) || !casIndexSparseVersusDisk(2, 10) || casIndexSparseVersusDisk(5, 6) {
 		t.Fatal("unexpected casIndexSparseVersusDisk result")
 	}
-	if truncateHashPrefix("", 8) != "" || truncateHashPrefix("abcd", 0) != "" || truncateHashPrefix("abcd", 8) != "abcd" || truncateHashPrefix("abcdefghij", 4) != "abcd" {
+	if strutil.ShortHash("", 8) != "" || strutil.ShortHash("abcd", 0) != "" || strutil.ShortHash("abcd", 8) != "abcd" || strutil.ShortHash("abcdefghij", 4) != "abcd" {
 		t.Fatal("unexpected truncateHashPrefix result")
 	}
 

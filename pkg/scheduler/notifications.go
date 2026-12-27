@@ -212,7 +212,7 @@ func (nd *NotificationDisplay) displayTerminalNotification(notif *JobNotificatio
 		lines = append(lines, fmt.Sprintf("  Kernel:    %s", label))
 	}
 	if notif.Duration > 0 {
-		lines = append(lines, fmt.Sprintf("  Duration:  %s", formatDuration(notif.Duration)))
+		lines = append(lines, fmt.Sprintf("  Duration:  %s", strutil.FormatDurationRoundedSeconds(notif.Duration)))
 	}
 	if notif.Message != emptyValue {
 		lines = append(lines, fmt.Sprintf("  Message:   %s", notif.Message))
@@ -298,18 +298,6 @@ func desktopNotificationText(projectRoot string, notif *JobNotification) (string
 	return hostservice.QualifyNotificationText(projectRoot, notif.Title, body)
 }
 
-// formatDuration formats a duration with appropriate precision
-// - Durations < 1 second: show milliseconds (e.g., "269ms", "15ms")
-// - Durations >= 1 second: show rounded seconds (e.g., "5s", "1m30s")
-func formatDuration(d time.Duration) string {
-	if d < time.Second {
-		// Show milliseconds for sub-second durations
-		return fmt.Sprintf("%dms", d.Milliseconds())
-	}
-	// Round to seconds for longer durations
-	return d.Round(time.Second).String()
-}
-
 // isTerminal checks if the file descriptor is a terminal
 func isTerminal(f *fileutil.File) bool {
 	fileInfo, err := f.Stat()
@@ -327,7 +315,7 @@ func populateCompletedNotification(notif *JobNotification, jobID, jobTitle, jobD
 	}).Run()
 	if jobTitle != emptyValue {
 		when.When(func() bool { return duration > 0 }).Then(func() {
-			notif.Message = fmt.Sprintf("%s (%s) completed in %s", jobTitle, jobID, formatDuration(duration))
+			notif.Message = fmt.Sprintf("%s (%s) completed in %s", jobTitle, jobID, strutil.FormatDurationRoundedSeconds(duration))
 		}).OrElse(func() {
 			notif.Message = fmt.Sprintf("%s (%s) completed", jobTitle, jobID)
 		}).Run()
@@ -337,7 +325,7 @@ func populateCompletedNotification(notif *JobNotification, jobID, jobTitle, jobD
 		return
 	}
 	when.When(func() bool { return duration > 0 }).Then(func() {
-		notif.Message = fmt.Sprintf("Job %s completed in %s", jobID, formatDuration(duration))
+		notif.Message = fmt.Sprintf("Job %s completed in %s", jobID, strutil.FormatDurationRoundedSeconds(duration))
 	}).OrElse(func() {
 		notif.Message = fmt.Sprintf("Job %s completed", jobID)
 	}).Run()

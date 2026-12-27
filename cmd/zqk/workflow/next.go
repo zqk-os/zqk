@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/policyinterrupt"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -383,7 +384,7 @@ func enrichPriorityPlanBacklog(ctx context.Context, sp workflowStorage, result *
 			result.PriorityPlanTitle = strings.TrimSpace(t)
 		}
 		if d, _ := planObj[objects.FieldKeyDescription].(string); strings.TrimSpace(d) != emptyValue {
-			result.PriorityPlanSummary = truncateWorkflowText(strings.TrimSpace(d), workflowPlanSummaryMaxRunes)
+			result.PriorityPlanSummary = strutil.TruncateRunesWithEllipsis(strings.TrimSpace(d), workflowPlanSummaryMaxRunes)
 		}
 	}
 
@@ -392,7 +393,7 @@ func enrichPriorityPlanBacklog(ctx context.Context, sp workflowStorage, result *
 		return
 	}
 	if d, _ := itemObj[objects.FieldKeyDescription].(string); strings.TrimSpace(d) != emptyValue {
-		result.BacklogItemSummary = truncateWorkflowText(strings.TrimSpace(d), workflowItemSummaryMaxRunes)
+		result.BacklogItemSummary = strutil.TruncateRunesWithEllipsis(strings.TrimSpace(d), workflowItemSummaryMaxRunes)
 	}
 	result.GoalRefs = stringSliceFromAnyField(itemObj[objects.FieldKeyGoalRefs])
 	if len(result.GoalRefs) > workflowGoalRefsDisplayLimit {
@@ -424,17 +425,6 @@ func countOpenQuestions(ctx context.Context, sp workflowStorage) int {
 		return 0
 	}
 	return n
-}
-
-func truncateWorkflowText(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes]) + "…"
 }
 
 func stringSliceFromAnyField(v any) []string {

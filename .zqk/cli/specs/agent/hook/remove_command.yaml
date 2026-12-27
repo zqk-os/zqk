@@ -1,0 +1,45 @@
+$schema: ../../../schemas/command_spec.schema.json
+name: remove
+aliases:
+  - rm
+short: Remove one agent-host hook handler idempotently
+description: |
+  Remove a hook handler from an agent host's settings file in an explicit scope, including a
+  disabled copy. Name a handler from `agent hook list` (every handler running that zqk hook on
+  its event matches), or pass --event, --matcher and the exact --command. Removing a handler
+  that is absent changes nothing. --dry-run prints the diff and writes nothing.
+flags:
+  - name: vendor
+    type: string
+    default: ""
+    description: "Agent host to edit (claude_code, cursor, grok_build)"
+  - name: scope
+    type: string
+    default: ""
+    description: "Settings scope to edit (user, project, local)"
+  - name: event
+    type: string
+    default: ""
+    description: "Lifecycle event of a custom handler"
+  - name: matcher
+    type: string
+    default: ""
+    description: "Tool matcher of a custom handler"
+  - name: command
+    type: string
+    default: ""
+    description: "Exact shell command of a custom handler"
+  - name: dry-run
+    type: bool
+    default: false
+    description: "Print the diff without writing any file"
+args:
+  type: range
+  min: 0
+  max: 1
+help:
+  examples:
+    - comment: Remove the Claude Code continuation Stop hook from local settings
+      command: '%s agent hook remove continuation --vendor claude_code --scope local'
+run_e: runAgentHookRemove
+common_flags: true

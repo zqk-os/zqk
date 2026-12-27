@@ -785,46 +785,23 @@ func (s *Scheduler) lookupJobInCache(jobID string) (*ScheduledJob, bool) {
 
 // TriggerJob manually triggers a job execution (for manual, workflow, or event triggers).
 // If the job is not in cache, ReloadJobs is called once so newly created jobs (e.g. from another process) become visible.
+// A cached job is re-read by ID first so an `object update` since the last reload runs its stored definition.
 func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	// Check permission to execute jobs
 	if err := s.checkPermission("execute:scheduler_job"); err != nil {
 		return errfmt.Newf("permission denied").Wrap(err)
 	}
 
-	job, ok := s.lookupJobInCache(jobID)
-	if !ok {
-		// Refresh job list once so cache is valid (e.g. job created by another process or trigger queue batch).
-		if reloadErr := s.ReloadJobs(ctx); reloadErr != nil {
-			return errfmt.Errorf("job not found: %s (reload failed: %w)", jobID, reloadErr)
-		}
-		job, ok = s.lookupJobInCache(jobID)
-	}
-	if !ok {
-		// CAS list index can lag cross-process creates (object get works; List omits id until index catches up).
-		// Sync scan + second reload — same idea as trigger-queue batchNeedsCASReconcileBeforeTriggerReload.
-		if recErr := s.ReconcileSchedulerJobCASIndex(ctx); recErr != nil {
-			SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleCASReconcileSecondReloadFailed).
-				JobID(jobID).
-				WithError(recErr).
-				Log()
-		}
-		if reloadErr := s.ReloadJobs(ctx); reloadErr != nil {
-			return errfmt.Errorf("job not found: %s (reload after CAS reconcile failed: %w)", jobID, reloadErr)
-		}
-		job, ok = s.lookupJobInCache(jobID)
-	}
-	if !ok {
-		// Get/Read can succeed while List still omits the id (CAS index lag).
-		if s.AdmitJobFromStorage(ctx, jobID) {
-			job, ok = s.lookupJobInCache(jobID)
-		}
-	}
-	if !ok {
-		return errfmt.Errorf("job not found: %s", jobID)
+	job, resolveErr := s.resolveTriggerJob(ctx, jobID)
+	if resolveErr != nil {
+		return resolveErr
 	}
 
-	if !job.Enabled {
+	if !job.Enabled || job.Status == StatusDisabled {
 		return errfmt.Errorf("job is disabled: %s", jobID)
+	}
+	if job.Status == objects.ObjectStatusArchived {
+		return errfmt.Errorf("job is archived: %s", jobID)
 	}
 
 	// Validate trigger type allows manual/queue triggering
@@ -882,6 +859,47 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	// so Scheduler.Stop() deterministically drains it before storage/TempDir teardown.
 	s.startFallbackTriggeredJob(jobCtx, cancel, job, handler)
 	return nil
+}
+
+// resolveTriggerJob returns a dispatch snapshot of jobID carrying its stored definition,
+// reloading / reconciling / admitting from storage when the job is not cached yet.
+func (s *Scheduler) resolveTriggerJob(ctx context.Context, jobID string) (*ScheduledJob, error) {
+	job, ok := s.lookupJobInCache(jobID)
+	if ok {
+		if live := s.readJobForAdmission(ctx, jobID); live != nil {
+			s.syncJobDefinition(job, live)
+		}
+	} else {
+		// Refresh job list once so cache is valid (e.g. job created by another process or trigger queue batch).
+		if reloadErr := s.ReloadJobs(ctx); reloadErr != nil {
+			return nil, errfmt.Errorf("job not found: %s (reload failed: %w)", jobID, reloadErr)
+		}
+		job, ok = s.lookupJobInCache(jobID)
+	}
+	if !ok {
+		// CAS list index can lag cross-process creates (object get works; List omits id until index catches up).
+		// Sync scan + second reload — same idea as trigger-queue batchNeedsCASReconcileBeforeTriggerReload.
+		if recErr := s.ReconcileSchedulerJobCASIndex(ctx); recErr != nil {
+			SchedulerLifecycleLog(s.logger).Debug(LogEventSchedulerLifecycleCASReconcileSecondReloadFailed).
+				JobID(jobID).
+				WithError(recErr).
+				Log()
+		}
+		if reloadErr := s.ReloadJobs(ctx); reloadErr != nil {
+			return nil, errfmt.Errorf("job not found: %s (reload after CAS reconcile failed: %w)", jobID, reloadErr)
+		}
+		job, ok = s.lookupJobInCache(jobID)
+	}
+	if !ok {
+		// Get/Read can succeed while List still omits the id (CAS index lag).
+		if s.AdmitJobFromStorage(ctx, jobID) {
+			job, ok = s.lookupJobInCache(jobID)
+		}
+	}
+	if !ok {
+		return nil, errfmt.Errorf("job not found: %s", jobID)
+	}
+	return job, nil
 }
 
 // startFallbackTriggeredJob executes a manually triggered job outside the worker pool

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -109,11 +110,11 @@ func TestEvalCoverage_LLMScrutinyHelpersAndSaveMetrics(t *testing.T) {
 		}
 	}
 
-	if got := truncateStr("short", 10); got != "short" {
-		t.Fatalf("truncateStr short = %q", got)
+	if got := strutil.TruncateRunes("short", 10); got != "short" {
+		t.Fatalf("TruncateRunes short = %q", got)
 	}
-	if got := truncateStr("this is a long string", 10); got != "this is..." {
-		t.Fatalf("truncateStr long = %q", got)
+	if got := strutil.TruncateRunes("this is a long string", 10); got != "this is..." {
+		t.Fatalf("TruncateRunes long = %q", got)
 	}
 
 	root := t.TempDir()
