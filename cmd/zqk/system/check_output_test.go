@@ -449,7 +449,7 @@ func TestEvaluateSystemCheckPristine(t *testing.T) {
 		t.Fatalf("expected exit code 4, got: %+v", errRun)
 	}
 
-	// Case 6: summary-time cache miss is cache_coherence, not Layer 0 CAS.
+	// Case 6: summary-time cache miss is Tier 3 informational: neither Layer 0 CAS nor a warning.
 	cacheMissResults := []CheckResult{
 		{
 			ObjectID:   "CVS-001",
@@ -460,12 +460,8 @@ func TestEvaluateSystemCheckPristine(t *testing.T) {
 			},
 		},
 	}
-	errCache := evaluateSystemCheckPristine(cacheMissResults, nil, "")
-	if errCache == nil {
-		t.Fatalf("expected warning exit for cache_coherence miss, got nil")
-	}
-	if scErr, ok := errCache.(*SystemCheckError); !ok || scErr.ExitCode() != 3 {
-		t.Fatalf("expected exit code 3 for cache_coherence, got: %+v", errCache)
+	if errCache := evaluateSystemCheckPristine(cacheMissResults, nil, ""); errCache != nil {
+		t.Fatalf("expected informational cache_coherence miss to exit 0, got: %+v", errCache)
 	}
 
 	// Case 7: Auto-fixed issues are discounted -> Exit 0 (pristine after auto-fix)

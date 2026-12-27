@@ -24,7 +24,7 @@ func ReadIDAndKindFromYAMLFile(path string) (id, kind string) {
 // Used by tests; callers typically use ReadIDAndKindFromYAMLFile(path).
 func ExtractIDAndKindFromYAMLPrefix(data []byte) (id, kind string) {
 	if len(data) > yamlIDReadLimit {
-		data = data[:yamlIDReadLimit]
+		data = completeLinesWindow(data[:yamlIDReadLimit], false)
 	}
 	props := ExtractProperties(data, FieldKeyID, FieldKeyKind)
 	return props[FieldKeyID], props[FieldKeyKind]
