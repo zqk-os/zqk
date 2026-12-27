@@ -37,7 +37,7 @@ func seedSingleCASObjectForPlan349(t *testing.T, projectRoot, kind, id, status s
 	if err := fileutil.WriteFile(fp, raw, paths.FilePerm644); err != nil {
 		t.Fatalf("write CAS file %s: %v", id, err)
 	}
-	cas := storagepkg.NewContentAddressableStorage(kindDir, kind)
+	cas := openWave9CAS(kindDir, kind)
 	if err := cas.GetIndex().SetMapping(id, hash); err != nil {
 		t.Fatalf("SetMapping %s: %v", id, err)
 	}
@@ -47,30 +47,43 @@ func seedSingleCASObjectForPlan349(t *testing.T, projectRoot, kind, id, status s
 	return fp
 }
 
-func TestSystemCheck_NonexistentExplicitID_FailsClosed_GH3538(t *testing.T) {
+func prepareGH3538ProjectWithGoal(t *testing.T, kind, goalID string) string {
+	t.Helper()
 	project := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "cmd.system.check.gh3538",
+		Kind:            kind,
 		SeedSchemaPlane: true,
 	})
-	t.Cleanup(func() { _ = projecttemp.RunIsolatedRootStrip(project.Root) })
+	t.Cleanup(func() {
+		if err := projecttemp.RunIsolatedRootStrip(project.Root); err != nil {
+			t.Logf("strip isolated root: %v", err)
+		}
+	})
+	seedSingleCASObjectForPlan349(t, project.Root, objects.KindGoal, goalID, objects.ObjectStatusActive)
+	return project.Root
+}
 
-	validID := "GOAL-1798306091000000001-35380001"
-	seedSingleCASObjectForPlan349(t, project.Root, objects.KindGoal, validID, objects.ObjectStatusActive)
-
-	missingID := "BLI-1111111111111111111-00000000"
+func executeGH3538Check(t *testing.T, projectRoot string, ids ...string) (string, string, error) {
+	t.Helper()
 	var outBuf, errBuf bytes.Buffer
 	cmd := NewCheckCmd()
 	cmd.SetOut(&outBuf)
 	cmd.SetErr(&errBuf)
-	cmd.SetArgs([]string{missingID, "--workers", "1", "--fast"})
-	cli.SetContext(cmd, cli.ContextForProjectAndProfile(project.Root, "test"))
+	cmd.SetArgs(append(ids, "--workers", "1", "--fast"))
+	cli.SetContext(cmd, cli.ContextForProjectAndProfile(projectRoot, "test"))
 	ctx, cancel := context.WithTimeout(pkgctx.WithCommandOutputWriter(context.Background(), &outBuf), 30*time.Second)
 	defer cancel()
 	cmd.SetContext(ctx)
-
 	err := cmd.Execute()
+	return outBuf.String(), errBuf.String(), err
+}
+
+func TestSystemCheck_NonexistentExplicitID_FailsClosed_GH3538(t *testing.T) {
+	root := prepareGH3538ProjectWithGoal(t, "cmd.system.check.gh3538", "GOAL-1798306091000000001-35380001")
+
+	missingID := "BLI-1111111111111111111-00000000"
+	stdout, stderr, err := executeGH3538Check(t, root, missingID)
 	if err == nil {
-		t.Fatalf("expected non-zero not-found error for nonexistent ID %s, got nil\nstdout:\n%s\nstderr:\n%s", missingID, outBuf.String(), errBuf.String())
+		t.Fatalf("expected non-zero not-found error for nonexistent ID %s, got nil\nstdout:\n%s\nstderr:\n%s", missingID, stdout, stderr)
 	}
 	if !strings.Contains(strings.ToLower(err.Error()), "not found") || !strings.Contains(err.Error(), missingID) {
 		t.Fatalf("expected error naming %s as not found, got: %v", missingID, err)
@@ -78,7 +91,7 @@ func TestSystemCheck_NonexistentExplicitID_FailsClosed_GH3538(t *testing.T) {
 	if code := rootruntime.ExitCodeFromError(err); code == 0 {
 		t.Fatalf("expected non-zero exit code for missing ID, got 0")
 	}
-	combined := outBuf.String() + errBuf.String()
+	combined := stdout + stderr
 	if strings.Contains(combined, "Validating 0 objects") {
 		t.Fatalf("must not print 'Validating 0 objects' for nonexistent ID, got:\n%s", combined)
 	}
@@ -88,27 +101,11 @@ func TestSystemCheck_NonexistentExplicitID_FailsClosed_GH3538(t *testing.T) {
 }
 
 func TestSystemCheck_MixedValidAndMissingIDs_FailsClosed_GH3538(t *testing.T) {
-	project := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "cmd.system.check.gh3538.mixed",
-		SeedSchemaPlane: true,
-	})
-	t.Cleanup(func() { _ = projecttemp.RunIsolatedRootStrip(project.Root) })
-
 	validID := "GOAL-1798306091000000002-35380002"
-	seedSingleCASObjectForPlan349(t, project.Root, objects.KindGoal, validID, objects.ObjectStatusActive)
+	root := prepareGH3538ProjectWithGoal(t, "cmd.system.check.gh3538.mixed", validID)
 
 	missingID := "BLI-1111111111111111111-00000001"
-	var outBuf, errBuf bytes.Buffer
-	cmd := NewCheckCmd()
-	cmd.SetOut(&outBuf)
-	cmd.SetErr(&errBuf)
-	cmd.SetArgs([]string{validID, missingID, "--workers", "1", "--fast"})
-	cli.SetContext(cmd, cli.ContextForProjectAndProfile(project.Root, "test"))
-	ctx, cancel := context.WithTimeout(pkgctx.WithCommandOutputWriter(context.Background(), &outBuf), 30*time.Second)
-	defer cancel()
-	cmd.SetContext(ctx)
-
-	err := cmd.Execute()
+	_, _, err := executeGH3538Check(t, root, validID, missingID)
 	if err == nil {
 		t.Fatalf("expected error when any explicit ID is missing, got nil")
 	}
@@ -121,26 +118,10 @@ func TestSystemCheck_MixedValidAndMissingIDs_FailsClosed_GH3538(t *testing.T) {
 }
 
 func TestSystemCheck_ValidExplicitID_SucceedsDiscovery_GH3538(t *testing.T) {
-	project := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "cmd.system.check.gh3538.valid",
-		SeedSchemaPlane: true,
-	})
-	t.Cleanup(func() { _ = projecttemp.RunIsolatedRootStrip(project.Root) })
-
 	validID := "GOAL-1798306091000000003-35380003"
-	seedSingleCASObjectForPlan349(t, project.Root, objects.KindGoal, validID, objects.ObjectStatusActive)
+	root := prepareGH3538ProjectWithGoal(t, "cmd.system.check.gh3538.valid", validID)
 
-	var outBuf, errBuf bytes.Buffer
-	cmd := NewCheckCmd()
-	cmd.SetOut(&outBuf)
-	cmd.SetErr(&errBuf)
-	cmd.SetArgs([]string{validID, "--workers", "1", "--fast"})
-	cli.SetContext(cmd, cli.ContextForProjectAndProfile(project.Root, "test"))
-	ctx, cancel := context.WithTimeout(pkgctx.WithCommandOutputWriter(context.Background(), &outBuf), 30*time.Second)
-	defer cancel()
-	cmd.SetContext(ctx)
-
-	err := cmd.Execute()
+	_, _, err := executeGH3538Check(t, root, validID)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "not found") {
 		t.Fatalf("valid explicit ID %s should not return not found, got: %v", validID, err)
 	}
