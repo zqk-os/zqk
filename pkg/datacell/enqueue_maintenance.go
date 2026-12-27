@@ -5,6 +5,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // StewardEnqueueDetailMaxBytes caps optional MaintenanceOp.Detail on the steward JSONL queue (line size bound;
@@ -21,7 +22,7 @@ func truncateStewardEnqueueDetail(detail string) string {
 	if len(detail) <= StewardEnqueueDetailMaxBytes {
 		return detail
 	}
-	return detail[:StewardEnqueueDetailMaxBytes]
+	return strutil.CutUTF8Bytes(detail, StewardEnqueueDetailMaxBytes)
 }
 
 // EnqueueStewardMaintenance persists one steward enqueue JSONL record for profile and op — the pkg/datacell side

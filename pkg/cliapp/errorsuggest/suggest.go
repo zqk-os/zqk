@@ -12,6 +12,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const emptyValue = ""
@@ -197,7 +198,7 @@ func truncateHint(hint string, maxLen int) string {
 	if len(hint) <= maxLen {
 		return hint
 	}
-	return hint[:maxLen-3] + "..."
+	return strutil.CutUTF8Bytes(hint, maxLen-3) + "..."
 }
 
 var (
