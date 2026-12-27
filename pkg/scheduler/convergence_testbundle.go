@@ -30,6 +30,10 @@ func NewTestBundleHealthJSONLScanner(r io.Reader) *bufio.Scanner {
 	return sc
 }
 
+// ConvergenceNoHealthLinesHint is the next_action_hint for an empty health.jsonl window. It names the
+// producers of health lines: `zqk test run` (one line per executed test case) and scheduler test-bundle jobs.
+const ConvergenceNoHealthLinesHint = "No health lines in window; run `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (records one line per executed test case; --dry-run records nothing) or scheduler test-bundle jobs (`zqk scheduler start`), or widen --limit."
+
 // DefaultConvergenceHeartbeatStaleAfter is the default age after which health.jsonl is considered stale for automation.
 const DefaultConvergenceHeartbeatStaleAfter = 15 * time.Minute
 
@@ -318,7 +322,7 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 	out.TriggerQueuePending = readTriggerQueuePending(projectRoot)
 	if len(lines) == 0 {
 		out.DeltaAssessment = "unknown"
-		out.NextActionHint = "No health lines in window; widen --limit or run scheduler test bundles."
+		out.NextActionHint = ConvergenceNoHealthLinesHint
 		applySessionCompletionGates(out)
 		fillPrimaryMeasurementOutcomeFromRollup(out)
 		return out

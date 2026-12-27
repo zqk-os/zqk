@@ -60,6 +60,8 @@ zqk eval matrix --session-id CVS-001 --template .zqk/eval/templates/go-ast-hygie
 | `-f, --format` | profile default | Output format: `table`, `json`, `yaml`, `markdown` (`md`). |
 | `--json` | `false` | Shorthand flag to force JSON output. |
 
+Session lookup is read-only and resolves the same planes `zqk object get` reads: the draft plane (`.zqk/object_drafts/`, where a freshly created session lands), the CAS index, the stream overlay, and plain `.zqk/process` YAML. It never opens `.zqk/wal/object.wal`. An unknown session ID fails with `session <ID>: object not found` and a non-zero exit.
+
 ### `zqk eval llm-scrutiny`
 
 Rank model correctness and inspect failure categories across agent transcripts and swarm logs:
