@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -323,14 +324,14 @@ func (p *MacOSNotificationProvider) Escalate(ctx context.Context, notice Escalat
 	}
 	title, msg := macOSEscalationText(root, notice)
 
-	cmd := execwrap.CommandContext(ctx, "osascript",
-		"-e", "on run argv",
-		"-e", "display notification (item 1 of argv) with title (item 2 of argv) sound name \"Sosumi\"",
-		"-e", "end run",
-		"--", msg, title,
-	)
-
-	out, err := cmd.CombinedOutput()
+	out, err := runDesktopNotificationCommand(func() *exec.Cmd {
+		return execwrap.CommandContext(ctx, "osascript",
+			"-e", "on run argv",
+			"-e", "display notification (item 1 of argv) with title (item 2 of argv) sound name \"Sosumi\"",
+			"-e", "end run",
+			"--", msg, title,
+		)
+	})
 	if err != nil {
 		return fmt.Errorf("macos notification failed: %s: %w", string(out), err)
 	}

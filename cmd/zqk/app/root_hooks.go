@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"path/filepath"
 	"runtime/pprof"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/policyinterrupt"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -145,7 +145,7 @@ func checkCLIReminderInRoot(projectRoot string) {
 			age := time.Since(modTime)
 			logging.Fluent(logger).Info("Reminder last updated").
 				String("last_updated", zqktime.FormatLayoutUTC(modTime, zqktime.LayoutDateTimeSpace)).
-				String("age", formatReminderDuration(age)).
+				String("age", strutil.FormatDurationAge(age)).
 				Log()
 		}
 	}
@@ -186,16 +186,6 @@ func checkPolicyInterruptGateInRoot(projectRoot string) error {
 		String("action", paths.RewriteCanonicalCLIInvocations("Run: zqk system policy-interrupts ack --dedupe-key ")+latest.DedupeKey).
 		Log()
 	return errfmt.Errorf("critical policy interrupt requires acknowledgement: %s", latest.DedupeKey)
-}
-
-func formatReminderDuration(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("%.0fs", d.Seconds())
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%.0fm", d.Minutes())
-	}
-	return fmt.Sprintf("%.1fh", d.Hours())
 }
 
 // checkSchedulerDaemonStatus checks if scheduler daemon is running and warns users if not

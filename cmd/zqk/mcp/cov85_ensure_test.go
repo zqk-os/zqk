@@ -17,54 +17,57 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func newCov85EnsureProject(t *testing.T) string {
+// cov85EnsureRun is an isolated project root plus a live TCP listener for `mcp ensure --tcp` to adopt.
+type cov85EnsureRun struct {
+	root string
+	addr string
+	port string
+}
+
+func newCov85EnsureRun(t *testing.T) cov85EnsureRun {
 	t.Helper()
 	projectRoot := t.TempDir()
 	testutil.RegisterMCPDaemonCleanup(t, projectRoot)
 	testutil.IsolateHome(t)
 	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
 	require.NoError(t, fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProjectDataDir)))
-	return projectRoot
-}
 
-func cov85Listen(t *testing.T) (addr, port string) {
-	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, ln.Close()) })
-	addr = ln.Addr().String()
-	_, port, err = net.SplitHostPort(addr)
+	addr := ln.Addr().String()
+	_, port, err := net.SplitHostPort(addr)
 	require.NoError(t, err)
-	return addr, port
+	return cov85EnsureRun{root: projectRoot, addr: addr, port: port}
+}
+
+func (r cov85EnsureRun) execute() error {
+	cmd := NewEnsureCmd()
+	cmd.SetArgs([]string{"--tcp", r.addr})
+	return cmd.Execute()
+}
+
+func (r cov85EnsureRun) pidRecorded() bool {
+	return fileutil.Exists(mcpDaemonPIDPath(r.root, r.port))
 }
 
 func TestCov85Ensure_GitignoreUnreadableFailsBeforeProbe(t *testing.T) {
-	projectRoot := newCov85EnsureProject(t)
-	require.NoError(t, fileutil.EnsureDir(filepath.Join(projectRoot, ".gitignore")))
-	addr, port := cov85Listen(t)
+	r := newCov85EnsureRun(t)
+	require.NoError(t, fileutil.EnsureDir(filepath.Join(r.root, ".gitignore")))
 
-	cmd := NewEnsureCmd()
-	cmd.SetArgs([]string{"--tcp", addr})
-	err := cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read .gitignore")
-	assert.False(t, fileutil.Exists(mcpDaemonPIDPath(projectRoot, port)), "ensure must stop before probing the daemon")
+	require.ErrorContains(t, r.execute(), "read .gitignore")
+	assert.False(t, r.pidRecorded(), "ensure must stop before probing the daemon")
 }
 
 func TestCov85Ensure_MalformedWorkspaceIDEConfigFails(t *testing.T) {
-	projectRoot := newCov85EnsureProject(t)
-	cursorCfg := filepath.Join(projectRoot, ".cursor", "mcp.json")
+	r := newCov85EnsureRun(t)
+	cursorCfg := filepath.Join(r.root, ".cursor", "mcp.json")
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(cursorCfg)))
 	require.NoError(t, fileutil.WriteStandardFile(cursorCfg, []byte("{not json")))
-	addr, port := cov85Listen(t)
 
-	cmd := NewEnsureCmd()
-	cmd.SetArgs([]string{"--tcp", addr})
-	err := cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "parse IDE MCP config")
-	assert.False(t, fileutil.Exists(filepath.Join(projectRoot, ".gitignore")), "gitignore hygiene runs after IDE sync")
-	assert.False(t, fileutil.Exists(mcpDaemonPIDPath(projectRoot, port)))
+	require.ErrorContains(t, r.execute(), "parse IDE MCP config")
+	assert.False(t, fileutil.Exists(filepath.Join(r.root, ".gitignore")), "gitignore hygiene runs after IDE sync")
+	assert.False(t, r.pidRecorded(), "a failed IDE sync must not record a daemon PID")
 }
 
 func TestCov85StartMCPDaemonProcess_LogDirBlockedAndMissingBinary(t *testing.T) {
@@ -87,19 +90,17 @@ func TestCov85StartMCPDaemonProcess_LogDirBlockedAndMissingBinary(t *testing.T) 
 }
 
 func TestCov85Ensure_StdioTokenFailureStillAdoptsListeningDaemon(t *testing.T) {
-	projectRoot := newCov85EnsureProject(t)
-	require.NoError(t, fileutil.EnsureDir(filepath.Join(paths.MCPDirPath(projectRoot), "stdio.token")))
-	addr, port := cov85Listen(t)
+	r := newCov85EnsureRun(t)
+	tokenPath := filepath.Join(paths.MCPDirPath(r.root), "stdio.token")
+	require.NoError(t, fileutil.EnsureDir(tokenPath))
 
-	cmd := NewEnsureCmd()
-	cmd.SetArgs([]string{"--tcp", addr})
-	require.NoError(t, cmd.Execute())
+	require.NoError(t, r.execute())
 
-	assert.True(t, fileutil.Exists(filepath.Join(projectRoot, ".gitignore")))
-	tokenInfo, err := os.Stat(filepath.Join(paths.MCPDirPath(projectRoot), "stdio.token"))
+	assert.True(t, fileutil.Exists(filepath.Join(r.root, ".gitignore")))
+	tokenInfo, err := os.Stat(tokenPath)
 	require.NoError(t, err)
 	assert.True(t, tokenInfo.IsDir(), "ensure must not replace a stdio.token it cannot write")
-	pid, ok := readPIDFile(mcpDaemonPIDPath(projectRoot, port))
+	pid, ok := readPIDFile(mcpDaemonPIDPath(r.root, r.port))
 	require.True(t, ok, "listening daemon PID should be recorded")
 	assert.Equal(t, os.Getpid(), pid)
 }

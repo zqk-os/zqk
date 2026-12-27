@@ -218,9 +218,9 @@ func TestCycle120_MetricsHelpers_FilteringAndFormatting(t *testing.T) {
 	t.Parallel()
 
 	// formatDuration tests
-	assert.Equal(t, "500ms", formatDuration(500*time.Millisecond))
-	assert.Equal(t, "5.0s", formatDuration(5*time.Second))
-	assert.Equal(t, "2.5m", formatDuration(150*time.Second))
+	assert.Equal(t, "500ms", strutil.FormatDurationDecimal(500*time.Millisecond))
+	assert.Equal(t, "5.0s", strutil.FormatDurationDecimal(5*time.Second))
+	assert.Equal(t, "2.5m", strutil.FormatDurationDecimal(150*time.Second))
 
 	// truncate tests
 	assert.Equal(t, "short", strutil.TruncateRunes("short", 10))

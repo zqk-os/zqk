@@ -2,6 +2,7 @@ package agentfeed
 
 import (
 	"fmt"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -77,13 +78,26 @@ func IsUnrepairedWake(wake PeerWakeResult) (bool, UnrepairedWakeReason, string) 
 	return false, "", ""
 }
 
+// desktopNotifyDisabledFn and desktopNotifyRunFn let tests prove go test never
+// executes the banner command while a daemon process still does.
+var (
+	desktopNotifyDisabledFn = hostservice.DesktopNotificationsDisabled
+	desktopNotifyRunFn      = (*exec.Cmd).Run
+)
+
 func defaultDesktopNotify(title, body string) error {
+	desktopNotifyMu.Lock()
+	disabled, run := desktopNotifyDisabledFn, desktopNotifyRunFn
+	desktopNotifyMu.Unlock()
+	if disabled() {
+		return nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		script := fmt.Sprintf(`display notification %q with title %q`, body, title)
-		return execwrap.Command("osascript", "-e", script).Run()
+		return run(execwrap.Command("osascript", "-e", script))
 	case "linux":
-		return execwrap.Command("notify-send", "-u", "critical", title, body).Run()
+		return run(execwrap.Command("notify-send", "-u", "critical", title, body))
 	default:
 		return nil
 	}

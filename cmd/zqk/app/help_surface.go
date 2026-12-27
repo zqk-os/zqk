@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -234,16 +235,12 @@ func formatRootUsage(root *cobra.Command, showAll bool) string {
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s\n", g.Title)
-		for _, sub := range cmds {
-			fmt.Fprintf(&b, "  %-*s %s\n", namePad, sub.Name(), sub.Short)
-		}
+		b.WriteString(helpCommandTable(cmds, namePad))
 	}
 
 	if len(additional) > 0 {
 		b.WriteString("\nAdditional Commands:\n")
-		for _, sub := range additional {
-			fmt.Fprintf(&b, "  %-*s %s\n", namePad, sub.Name(), sub.Short)
-		}
+		b.WriteString(helpCommandTable(additional, namePad))
 	}
 
 	root.InitDefaultHelpFlag()
@@ -261,6 +258,19 @@ func formatRootUsage(root *cobra.Command, showAll bool) string {
 	}
 
 	return b.String()
+}
+
+func helpCommandTable(cmds []*cobra.Command, namePad int) string {
+	rows := make([][]string, len(cmds))
+	for i, sub := range cmds {
+		rows[i] = []string{sub.Name(), sub.Short}
+	}
+	return strutil.Table{
+		Rows:      rows,
+		Indent:    "  ",
+		Separator: strutil.NarrowColumnSeparator,
+		Widths:    []int{namePad},
+	}.String()
 }
 
 func collectDisplayedGroupCommands(

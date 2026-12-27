@@ -166,7 +166,8 @@ func TestScenarioBuilder_GenerateObject_AllKindsAndDiversities(t *testing.T) {
 	validStatuses := []string{scenarioBuilderStatusExploring}
 
 	for i, kind := range kinds {
-		spec, _ := specLoader.LoadSpecWithInheritance(kind + ".yaml")
+		spec, err := specLoader.LoadSpecWithInheritance(kind + ".yaml")
+		require.NoError(t, err, "load spec for %s", kind)
 
 		// Low diversity
 		objLow := builder.generateObject(kind, i, 1, spec, validStatuses)

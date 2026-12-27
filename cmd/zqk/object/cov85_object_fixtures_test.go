@@ -30,6 +30,7 @@ type cov85ObjStorage struct {
 	assignID  string
 	listRes   *storage.QueryResult
 	listErr   error
+	listCalls int
 	createErr error
 	updateErr error
 	bulkErr   error
@@ -86,7 +87,10 @@ func (s *cov85ObjStorage) Update(_ context.Context, _ *pkgctx.SecurityContext, i
 	return nil
 }
 
-func (s *cov85ObjStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, _ storage.ListFilter) (*storage.QueryResult, error) {
+func (s *cov85ObjStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *wave2StorageContext, _ storage.ListFilter) (*storage.QueryResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listCalls++
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
@@ -119,17 +123,24 @@ func newCov85BareCmd(format string, boolFlags, stringFlags []string) *cobra.Comm
 	return cmd
 }
 
-// attachCov85Proc wires st and a project root into cmd and returns its processor and output buffer.
-func attachCov85Proc(t *testing.T, cmd *cobra.Command, st storage.ObjectStorageProvider, root string) (*cli.Processor, *bytes.Buffer) {
+// cov85Harness bundles a command wired to a test provider with its processor and captured output.
+type cov85Harness struct {
+	cmd  *cobra.Command
+	proc *cli.Processor
+	out  *bytes.Buffer
+}
+
+// attachCov85Proc wires st and a project root into cmd and returns the resulting harness.
+func attachCov85Proc(t *testing.T, cmd *cobra.Command, st storage.ObjectStorageProvider, root string) cov85Harness {
 	t.Helper()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetContext(cli.WithStorageProvider(pkgctx.WithCommandOutputWriter(context.Background(), &out), st))
+	out := &bytes.Buffer{}
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	cmd.SetContext(cli.WithStorageProvider(pkgctx.WithCommandOutputWriter(context.Background(), out), st))
 	cli.SetContext(cmd, cli.ContextForProjectRoot(root))
 	proc, err := cli.NewProcessor(cmd)
 	require.NoError(t, err)
-	return proc, &out
+	return cov85Harness{cmd: cmd, proc: proc, out: out}
 }
 
 func setCov85Flags(t *testing.T, cmd *cobra.Command, kv ...string) {
