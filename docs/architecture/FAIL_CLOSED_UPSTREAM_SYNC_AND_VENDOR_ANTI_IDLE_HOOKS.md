@@ -30,7 +30,9 @@ Upstream base synchronization is enforced fail-closed across three distinct arch
 │ Layer 1: Workflow Materialized View & Whats-Next Gland                 │
 │ - Facade.CountBehindOriginMain() probes HEAD..origin/main              │
 │ - EventStaleBaseBlocked preempts idle / execution turns                │
-│ - Emits actionable rebase guiding step: git fetch && git rebase       │
+│ - Emits merge guiding step (never rebase or force-push):               │
+│   git fetch origin && git merge --no-edit origin/main                  │
+│   (on main: git merge --ff-only origin/main)                           │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼
@@ -97,6 +99,6 @@ To guarantee the **Hierarchical Chain of Integrity**, backlog items entering the
 
 - [x] `pkg/git/facade.go`: Context-safe `CountBehindOriginMain` and `CountBehindUpstream` implementation.
 - [x] `pkg/interactionpolicy`: `EventStaleBaseBlocked` priority preemption in `ClassifyAmbience` and `catalog.go`.
-- [x] `cmd/zqk/workflow`: `whatsNextOut` correctly surfaces stale base blockers and guiding rebase instructions.
+- [x] `cmd/zqk/workflow`: `whatsNextOut` correctly surfaces stale base blockers and merge-based sync instructions (never rebase or force-push).
 - [x] `cmd/zqk/agent`: Multi-vendor support (`claude`, `cursor`, `antigravity`, `generic`) in `continuation_hook.go`.
 - [x] Zero raw nanosecond identifiers in all public documentation.
