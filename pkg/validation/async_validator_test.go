@@ -953,7 +953,7 @@ func TestAsyncValidator_NoProgressUpdatesDroppedUnderLoad(t *testing.T) {
 
 // TestAsyncValidator_Stop_DrainsInFlightValidationAndSurvivesPreStartStop verifies that:
 //  1. Calling Stop() before Start() does not disable a subsequent Start() + Stop().
-//  2. Stop() waits for in-flight validation goroutines (validationWg) to exit before returning,
+//  2. Stop() waits for in-flight validation goroutines (av.inFlight) to exit before returning,
 //     preventing late disk/log writes from racing with t.TempDir() cleanup.
 func TestAsyncValidator_Stop_DrainsInFlightValidationAndSurvivesPreStartStop(t *testing.T) {
 	t.Parallel()
@@ -1003,4 +1003,106 @@ func TestAsyncValidator_Stop_DrainsInFlightValidationAndSurvivesPreStartStop(t *
 			t.Fatal("timed out verifying progress channel closure")
 		}
 	}
+}
+
+type completionRaceFixture struct {
+	av       *AsyncValidator
+	finished *atomic.Int32
+	objectID string
+	objFile  string
+}
+
+// newCompletionRaceFixture starts a validator whose validation func succeeds immediately and
+// whose result callback counts finished tasks, plus one goal object file to enqueue.
+// Stop runs on test cleanup.
+func newCompletionRaceFixture(t *testing.T, workers int, objectID string) completionRaceFixture {
+	t.Helper()
+	av := NewAsyncValidator(context.Background(), t.TempDir(), workers, 0)
+	av.SetValidationFunc(func(_ context.Context, id, kind, path string, _ []byte) (*ValidationState, error) {
+		return &ValidationState{ObjectID: id, ObjectKind: kind, FilePath: path, LastValidated: time.Now()}, nil
+	})
+	finished := &atomic.Int32{}
+	av.SetResultCallback(func(_ *ValidationState, _ error) {
+		finished.Add(1)
+	})
+	objFile := filepath.Join(av.projectRoot, objectID+".yaml")
+	require.NoError(t, fileutil.WriteFile(objFile, []byte("id: "+objectID+"\nkind: goal\n"), paths.FilePerm644))
+	require.NoError(t, av.Start())
+	t.Cleanup(func() {
+		require.NoError(t, av.Stop())
+	})
+	return completionRaceFixture{av: av, finished: finished, objectID: objectID, objFile: objFile}
+}
+
+// TestAsyncValidator_WaitForValidationCompletion_ConcurrentWithTaskLaunch hammers Enqueue followed
+// immediately by WaitForValidationCompletion, plus a waiter that overlaps the worker's task launch.
+// Under -race this caught Wait racing the first Add on a sync.WaitGroup; a true result must also
+// mean the enqueued task finished rather than merely that no task goroutine had launched yet.
+func TestAsyncValidator_WaitForValidationCompletion_ConcurrentWithTaskLaunch(t *testing.T) {
+	t.Parallel()
+	const iterations = 50
+	for i := 0; i < iterations; i++ {
+		fx := newCompletionRaceFixture(t, 2, fmt.Sprintf("GOAL-COMPLETION-RACE-%d", i))
+
+		var waiters sync.WaitGroup
+		overlapResult := make(chan bool, 1)
+		goroutinelabels.NewGoroutine("completion_race_waiter", "wait for completion during task launch").
+			WithWaitGroup(&waiters).
+			StartSimple(func() {
+				overlapResult <- fx.av.WaitForValidationCompletion(30 * time.Second)
+			})
+
+		require.False(t, fx.av.Enqueue(fx.objectID, "goal", fx.objFile, 1), "iteration %d: expected cache miss", i)
+		require.True(t, fx.av.WaitForValidationCompletion(30*time.Second), "iteration %d: completion wait timed out", i)
+		require.EqualValues(t, 1, fx.finished.Load(), "iteration %d: completion reported before the task finished", i)
+		waiters.Wait()
+		require.True(t, <-overlapResult, "iteration %d: overlapping completion wait timed out", i)
+	}
+}
+
+// TestAsyncValidator_Drain_ConcurrentWithWorkerSpawn overlaps Enqueue-driven worker spawns with
+// Drain so Drain's worker WaitGroup wait cannot race a wakeWorkerIfNeeded Add under -race.
+func TestAsyncValidator_Drain_ConcurrentWithWorkerSpawn(t *testing.T) {
+	t.Parallel()
+	const iterations = 50
+	for i := 0; i < iterations; i++ {
+		fx := newCompletionRaceFixture(t, 4, fmt.Sprintf("GOAL-DRAIN-RACE-%d", i))
+
+		var enqueuers sync.WaitGroup
+		goroutinelabels.NewGoroutine("drain_race_enqueuer", "enqueue while drain waits for workers").
+			WithWaitGroup(&enqueuers).
+			StartSimple(func() {
+				fx.av.Enqueue(fx.objectID, "goal", fx.objFile, 1)
+			})
+
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		require.NoError(t, fx.av.Drain(drainCtx), "iteration %d: drain failed", i)
+		drainCancel()
+		enqueuers.Wait()
+	}
+}
+
+func TestValidationInFlight_WaitUntilTracksAcquireRelease(t *testing.T) {
+	t.Parallel()
+	var tracker validationInFlight
+	isIdle := func(inFlight int) bool { return inFlight == 0 }
+
+	require.NoError(t, tracker.waitUntil(context.Background(), isIdle), "zero value must be idle")
+
+	tracker.acquire()
+	tracker.acquire()
+	require.Equal(t, 2, tracker.load())
+
+	expired, cancelExpired := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancelExpired()
+	require.ErrorIs(t, tracker.waitUntil(expired, isIdle), context.DeadlineExceeded)
+
+	tracker.release()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, tracker.waitUntil(cancelled, isIdle), context.Canceled, "one task still in flight")
+
+	tracker.release()
+	require.NoError(t, tracker.waitUntil(context.Background(), isIdle))
+	require.Panics(t, tracker.release, "release without acquire must fail loudly")
 }

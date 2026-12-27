@@ -262,7 +262,8 @@ func (gv *GoValidator) validateLifecycleAndDynamicRules(ctx context.Context, obj
 // applySpecDefaults sets required fields that have a machine default when the object is missing the value.
 // This allows create to omit fields like context_scope / category when the spec declares field-level `default`.
 //
-// checklist.default is human documentation (often prose like "required at creation") and must not be applied.
+// checklist.default is human documentation (often prose like "required at creation") and is applied only
+// when it is a declared enum member of the field (e.g. convergence_session outcome_character: pending).
 func (gv *GoValidator) applySpecDefaults(obj map[string]any, spec *objects.Spec) {
 	if objects.SpecResolvedFieldsMissing(spec) {
 		return
@@ -283,15 +284,30 @@ func (gv *GoValidator) applySpecDefaults(obj map[string]any, spec *objects.Spec)
 		if _, exists := obj[fieldName]; exists && obj[fieldName] != nil && obj[fieldName] != emptyValue {
 			continue
 		}
-		defaultValue, ok := fieldMap["default"]
-		if !ok || defaultValue == nil {
-			continue
+		if defaultValue, ok := specFieldMachineDefault(fieldMap, validation); ok {
+			obj[fieldName] = defaultValue
 		}
-		if isDocumentationTitleProse(fmt.Sprint(defaultValue)) {
-			continue
-		}
-		obj[fieldName] = defaultValue
 	}
+}
+
+// specFieldMachineDefault returns the field-level `default`, else a checklist.default that is an
+// exact member of validation.enum. Free-form checklist prose never matches an enum member.
+func specFieldMachineDefault(fieldMap, validation map[string]any) (any, bool) {
+	if defaultValue, ok := fieldMap["default"]; ok && defaultValue != nil {
+		return defaultValue, !isDocumentationTitleProse(fmt.Sprint(defaultValue))
+	}
+	checklist, _ := fieldMap["checklist"].(map[string]any)
+	checklistDefault, ok := checklist["default"]
+	if !ok || checklistDefault == nil {
+		return nil, false
+	}
+	enumValues, _ := validation["enum"].([]any)
+	for _, allowed := range enumValues {
+		if reflect.DeepEqual(checklistDefault, allowed) {
+			return checklistDefault, true
+		}
+	}
+	return nil, false
 }
 
 // isDocumentationTitleProse reports checklist/docs placeholder strings that must never be stored as title.

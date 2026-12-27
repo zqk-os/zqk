@@ -193,10 +193,12 @@ func (av *AsyncValidator) worker(id int) {
 			held, timedOut := av.holdHostAwareValidationSlot(taskCopy.ObjectID)
 			if timedOut {
 				av.handleSemaphoreFull(taskCopy)
+				av.inFlight.release()
 				failedCount++
 				continue
 			}
 			if !held {
+				av.inFlight.release()
 				return
 			}
 
@@ -252,7 +254,7 @@ func (av *AsyncValidator) dequeueNextTask() *ValidationTask {
 			Error("lock failed in queue empty check: %v\n", err).Log()
 	}
 
-	task := av.priorityQueue.Dequeue()
+	task := av.dequeueInFlight()
 	queueSizeAfter := av.priorityQueue.Size()
 
 	var qCallback func()
@@ -272,6 +274,18 @@ func (av *AsyncValidator) dequeueNextTask() *ValidationTask {
 
 	if wasNonEmpty && queueSizeAfter == 0 && qCallback != nil {
 		qCallback()
+	}
+	return task
+}
+
+// dequeueInFlight removes the next task while holding an in-flight token, so completion waits
+// never see an empty queue with zero in-flight work between dequeue and launch. When a task is
+// returned the caller owns the token and must hand it to launchValidationTask or release it.
+func (av *AsyncValidator) dequeueInFlight() *ValidationTask {
+	av.inFlight.acquire()
+	task := av.priorityQueue.Dequeue()
+	if task == nil {
+		av.inFlight.release()
 	}
 	return task
 }
@@ -300,7 +314,7 @@ func (av *AsyncValidator) waitForTaskOrIdle(id int, idleStartTime, startTime tim
 		return nil, true
 	case <-av.taskAvailable:
 		checkTimer.Stop()
-		return av.priorityQueue.Dequeue(), false
+		return av.dequeueInFlight(), false
 	case <-checkTimer.C:
 		return nil, false
 	}
@@ -348,12 +362,14 @@ func (av *AsyncValidator) handleSemaphoreFull(taskCopy ValidationTask) {
 	av.notifyWorkers()
 }
 
+// launchValidationTask takes ownership of the caller's in-flight token. Pre-cleanup releases it
+// on every goroutine exit, including an early return when av.ctx is already cancelled.
 func (av *AsyncValidator) launchValidationTask(taskCopy ValidationTask) {
 	validationGoroutineName := fmt.Sprintf("validation_task_%s", taskCopy.ObjectID)
 	validationGoroutinePurpose := fmt.Sprintf("validating %s (%s)", taskCopy.ObjectID, taskCopy.ObjectKind)
 	valBud := goroutinelabels.DefaultBudget()
 	valBuilder := goroutinelabels.NewGoroutine(validationGoroutineName, validationGoroutinePurpose).
-		WithWaitGroup(&av.validationWg).
+		WithPreCleanup(av.inFlight.release).
 		WithCleanup(func() {
 			<-av.validationSemaphore // Release semaphore slot
 		})

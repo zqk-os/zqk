@@ -99,58 +99,73 @@ func asyncValidatorStopStageWaitWorkers(_ *pipeline.Context, payload any) (any, 
 		stopWaitBuilder = stopWaitBuilder.WithBudget(stopBud)
 	}
 	stopWaitBuilder.StartWithContext(stopCtx, func(ctx context.Context) error {
-		// Synchronize with any in-flight wakeWorkerIfNeeded() before waiting on av.wg.
-		// av.shutdown is already closed, so later wakeWorkerIfNeeded() calls exit without Add(1).
-		if err := concurrency.RunInLockWithLogger(
-			&av.workerMu,
-			LockNameAsyncValidatorDrainWorkers,
-			lockLoggerSystem(),
-			func() error {
-				return nil
-			},
-		); err != nil {
-			logging.Fluent(av.logger).Warn("Failed to acquire worker barrier during stop").
-				WithError(err).
-				Log()
-		}
+		av.awaitWorkerSpawnBarrier("Failed to acquire worker barrier during stop")
 		av.wg.Wait()
-		// All workers have exited so no new validation goroutines can be added to validationWg.
-		// Drain in-flight validation goroutines before persisting cache and closing logger destinations.
-		av.validationWg.Wait()
-		return nil
+		// Workers released their dequeue tokens on exit; drain launched validation tasks before
+		// persisting cache and closing logger destinations.
+		return av.inFlight.waitUntil(ctx, func(inFlight int) bool {
+			return inFlight == 0
+		})
 	})
 
 	select {
 	case <-stopComplete:
-		logging.Fluent(av.logger).Info("All workers stopped").Log()
-	case <-stopCtx.Done():
-		av.workerStopTimedOut.Store(true)
-		remainingWorkers := int(av.activeWorkers.Load())
-		remainingGoroutines := int(getActiveGoroutines())
-		remainingQueueSize := av.priorityQueue.Size()
-		logging.Fluent(av.logger).Warn("Timeout waiting for workers to stop - some workers may be stuck").
-			ActiveWorkers(remainingWorkers).
-			ActiveGoroutines(remainingGoroutines).
-			QueueSize(remainingQueueSize).
-			Timeout(p.workerTimeout.String()).
-			DiagnosticDetail("Workers may be blocked on validation, I/O, or locks").
-			Log()
-		workerCount := 0
-		av.workerStates.Range(func(key, value any) bool {
-			workerCount++
-			logging.Fluent(av.logger).Warn("Worker still active after stop timeout").
-				WorkerID(key.(int)).
-				WorkerStateLabel(value.(string)).
-				Log()
-			return true
-		})
-		if workerCount == 0 && remainingWorkers > 0 {
-			logging.Fluent(av.logger).Debug("Worker state snapshot empty at stop timeout (workers may have exited immediately after)").
-				ActiveWorkersRemainingAtTimeout(remainingWorkers).
-				Log()
+		// The in-flight wait also returns when stopCtx expires; that is still a stop timeout.
+		if stopCtx.Err() == nil {
+			logging.Fluent(av.logger).Info("All workers stopped").Log()
+			return payload, nil
 		}
+	case <-stopCtx.Done():
 	}
+	av.recordWorkerStopTimeout(p.workerTimeout)
 	return payload, nil
+}
+
+func (av *AsyncValidator) recordWorkerStopTimeout(workerTimeout time.Duration) {
+	av.workerStopTimedOut.Store(true)
+	remainingWorkers := int(av.activeWorkers.Load())
+	remainingGoroutines := int(getActiveGoroutines())
+	remainingQueueSize := av.priorityQueue.Size()
+	logging.Fluent(av.logger).Warn("Timeout waiting for workers to stop - some workers may be stuck").
+		ActiveWorkers(remainingWorkers).
+		ActiveGoroutines(remainingGoroutines).
+		QueueSize(remainingQueueSize).
+		Int("in_flight_validations", av.inFlight.load()).
+		Timeout(workerTimeout.String()).
+		DiagnosticDetail("Workers may be blocked on validation, I/O, or locks").
+		Log()
+	workerCount := 0
+	av.workerStates.Range(func(key, value any) bool {
+		workerCount++
+		logging.Fluent(av.logger).Warn("Worker still active after stop timeout").
+			WorkerID(key.(int)).
+			WorkerStateLabel(value.(string)).
+			Log()
+		return true
+	})
+	if workerCount == 0 && remainingWorkers > 0 {
+		logging.Fluent(av.logger).Debug("Worker state snapshot empty at stop timeout (workers may have exited immediately after)").
+			ActiveWorkersRemainingAtTimeout(remainingWorkers).
+			Log()
+	}
+}
+
+// awaitWorkerSpawnBarrier synchronizes with any wakeWorkerIfNeeded() that passed its shutdown
+// check before av.shutdown closed, so a following av.wg.Wait() cannot race its wg.Add(1).
+// Callers must close av.shutdown first; later wakeWorkerIfNeeded() calls then exit without Add.
+func (av *AsyncValidator) awaitWorkerSpawnBarrier(failureMsg string) {
+	if err := concurrency.RunInLockWithLogger(
+		&av.workerMu,
+		LockNameAsyncValidatorDrainWorkers,
+		lockLoggerSystem(),
+		func() error {
+			return nil
+		},
+	); err != nil {
+		logging.Fluent(av.logger).Warn(failureMsg).
+			WithError(err).
+			Log()
+	}
 }
 
 func asyncValidatorStopStageLogStopped(_ *pipeline.Context, payload any) (any, error) {
