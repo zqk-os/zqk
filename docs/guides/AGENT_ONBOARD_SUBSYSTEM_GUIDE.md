@@ -161,6 +161,8 @@ The subsystem provides built-in adapter definitions for major agent platforms:
 | `openclaw` | OpenClaw | `.openclaw`, `OPENCLAW.md` | `OPENCLAW.md` |
 | `ollama` | Ollama (Local Air-Gapped) | `.ollama`, `OLLAMA.md`, `local:11434` | `OLLAMA.md` |
 
+`zqk agent launch` runs this onboarding for the `ollama` (or `agents_md`) vendor when it seats an open-source model; see the [Open-Source Model Harness Guide](./OSS_MODEL_HARNESS_GUIDE.md).
+
 ### Filesystem Layout Example
 
 A fully onboarded hybrid workspace exhibits the following directory structure:

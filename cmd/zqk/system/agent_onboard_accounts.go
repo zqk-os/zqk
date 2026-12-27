@@ -532,3 +532,34 @@ func EnsurePerSeatAgentAccounts(
 
 	return createdAccounts, createdRoles, nil
 }
+
+// EnsureAgentSeatAccountKeepingExisting provisions the scoped account for one seat
+// and returns its account ID. EnsurePerSeatAgentAccounts rewrites agent_seats.json
+// with exactly the seats it is given, so every recorded seat is re-converged too.
+func EnsureAgentSeatAccountKeepingExisting(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	seat string,
+	logger logging.Logger,
+) (string, error) {
+	slug := sanitizeSeatSlug(seat)
+	if slug == emptyValue {
+		return "", fmt.Errorf("agent seat %q is empty after normalization", seat)
+	}
+	var names []string
+	existing, err := loadAgentSeatsState(projectRoot)
+	switch {
+	case err == nil:
+		for _, binding := range existing.Seats {
+			names = append(names, binding.SeatName)
+		}
+	case !fileutil.IsNotExist(err):
+		return "", fmt.Errorf("read agent seats state: %w", err)
+	}
+	names = append(names, slug)
+	if _, _, err := EnsurePerSeatAgentAccounts(ctx, projectRoot, sp, names, logger); err != nil {
+		return "", err
+	}
+	return seatAccountIDForSlug(slug), nil
+}
