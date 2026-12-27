@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -248,7 +249,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 			if serr != nil {
 				return fmt.Errorf("failed to synchronize acronyms to kernel: %w", serr)
 			}
-			return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Successfully synchronized %d acronym terms into scheme %s\n", synced, acronyms.KernelAcronymsSchemeID)))
+			return cli.WriteOutput(cmd, []byte(fmt.Sprintf(strutil.GlyphSuccess+" Successfully synchronized %d acronym terms into scheme %s\n", synced, acronyms.KernelAcronymsSchemeID)))
 		}
 
 		listMode := len(args) == 0
