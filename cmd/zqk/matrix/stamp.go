@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
 
@@ -98,7 +99,7 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "✓ Stamped %s [%s] -> %s (%s)\n", targetFile, result.CheckID, result.Status, result.DiamondScore)
+	fmt.Fprintf(out, strutil.GlyphSuccess+" Stamped %s [%s] -> %s (%s)\n", targetFile, result.CheckID, result.Status, result.DiamondScore)
 	fmt.Fprintf(out, "  Evaluator : %s\n", result.Evaluator)
 	fmt.Fprintf(out, "  Timestamp : %s\n", result.EvaluatedAt.Format("2006-01-02T15:04:05Z"))
 	if result.Feedback != "" {
