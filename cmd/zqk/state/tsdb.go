@@ -3,6 +3,8 @@ package state
 import (
 	"fmt"
 	"math"
+	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
@@ -125,16 +128,23 @@ func formatTSDBHeaderSection(buf *strings.Builder, telem *TSDBTelemetry, sinceSt
 		measStr = "none"
 	}
 
-	fmt.Fprintf(buf, "Storage:      .zqk/scheduler/tsdb (%d data points across %d files, %s)\n",
-		telem.TotalPoints, telem.TotalFiles, telem.DiskSizeStr)
 	seriesStr := strings.Join(telem.ChunkStats.SeriesNames, ", ")
 	if seriesStr != "" {
 		seriesStr = " [" + seriesStr + "]"
 	}
-	fmt.Fprintf(buf, "Chunk Store:  .zqk/metrics (%d chunks across %d series%s, %s)\n",
-		telem.ChunkStats.TotalChunks, len(telem.ChunkStats.SeriesNames), seriesStr, telem.ChunkStats.DiskSizeStr)
-	fmt.Fprintf(buf, "Measurements: %s\n", tsdbCyanBold(measStr))
-	fmt.Fprintf(buf, "Time Window:  %s\n", tsdbYellowBold(windowStr))
+	buf.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Storage", Value: fmt.Sprintf("%s (%d data points across %d files, %s)",
+				path.Join(paths.ProjectDataDir, paths.SchedulerDir, "tsdb"), telem.TotalPoints, telem.TotalFiles, telem.DiskSizeStr)},
+			{Key: "Chunk Store", Value: fmt.Sprintf("%s (%d chunks across %d series%s, %s)",
+				path.Join(paths.ProjectDataDir, paths.MetricsDir), telem.ChunkStats.TotalChunks, len(telem.ChunkStats.SeriesNames), seriesStr, telem.ChunkStats.DiskSizeStr)},
+			{Key: "Measurements", Value: tsdbCyanBold(measStr)},
+			{Key: "Time Window", Value: tsdbYellowBold(windowStr)},
+		},
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  tsdbHeaderKeyWidth,
+	}.String())
 	buf.WriteString("──────────────────────────────────────────────────────────────────────────────────────────\n")
 }
 
@@ -150,10 +160,18 @@ func formatTSDBHygieneSection(buf *strings.Builder, stats TSDBHygieneStats) {
 	case "CRITICAL":
 		fdStatus = tsdbRedBold("[" + strutil.GlyphFailure + " CRITICAL]")
 	}
-	fmt.Fprintf(buf, "  File Descriptors: %d / %d (%.2f%%) %s\n",
-		stats.OpenFileDescriptors, stats.MaxFileDescriptors, stats.FDUsagePercent, fdStatus)
-	fmt.Fprintf(buf, "  Storage Volume:   %s (%d files in .zqk) │ Stale Locks: %d │ Orphaned Temp: %d │ Drafts: %d\n",
-		stats.StorageSizeStr, stats.TotalStorageFiles, stats.StaleLocksCount, stats.OrphanedTempCount, stats.DraftObjectsCount)
+	buf.WriteString(strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "File Descriptors", Value: fmt.Sprintf("%d / %d (%.2f%%) %s",
+				stats.OpenFileDescriptors, stats.MaxFileDescriptors, stats.FDUsagePercent, fdStatus)},
+			{Key: "Storage Volume", Value: fmt.Sprintf("%s (%d files in .zqk) │ Stale Locks: %d │ Orphaned Temp: %d │ Drafts: %d",
+				stats.StorageSizeStr, stats.TotalStorageFiles, stats.StaleLocksCount, stats.OrphanedTempCount, stats.DraftObjectsCount)},
+		},
+		Indent:    "  ",
+		KeySuffix: ":",
+		Separator: strutil.NarrowColumnSeparator,
+		KeyWidth:  tsdbHygieneKeyWidth,
+	}.String())
 	buf.WriteString(tsdbDim(strings.Repeat("─", 90)) + "\n")
 }
 
@@ -204,18 +222,24 @@ func formatTSDBTopCommandsSection(buf *strings.Builder, cmds []TSDBCommandMetric
 		latColW = 12
 		errColW = 8
 	)
-	fmt.Fprintf(buf, "  %-*s │ %-*s │ %-*s │ %-*s\n",
-		cmdColW, "COMMAND", invColW, "RUNS", latColW, "AVG LATENCY", errColW, "ERRORS")
-	buf.WriteString("  " + tsdbDim(strings.Repeat("─", cmdColW+invColW+latColW+errColW+9)) + "\n")
+	rows := make([][]string, 0, len(cmds))
 	for _, c := range cmds {
-		cName := truncateRunes(c.Command, cmdColW)
-		errStr := fmt.Sprintf("%d", c.Failures)
+		errStr := strconv.Itoa(c.Failures)
 		if c.Failures > 0 {
 			errStr = tsdbRedBold(errStr)
 		}
-		fmt.Fprintf(buf, "  %-*s │ %-*d │ %-*s │ %-*s\n",
-			cmdColW, cName, invColW, c.Invocations, latColW, formatDurationMs(c.AvgLatencyMs), errColW, errStr)
+		rows = append(rows, []string{
+			truncateRunes(c.Command, cmdColW),
+			strconv.Itoa(c.Invocations),
+			formatDurationMs(c.AvgLatencyMs),
+			errStr,
+		})
 	}
+	writeTSDBTable(buf, strutil.Table{
+		Indent:    "  ",
+		Separator: tsdbColumnSeparator,
+		Widths:    []int{cmdColW, invColW, latColW, errColW},
+	}, tsdbCommandHeaders, "  "+tsdbDim(strings.Repeat("─", cmdColW+invColW+latColW+errColW+9))+"\n", rows)
 	buf.WriteString(tsdbDim(strings.Repeat("─", 90)) + "\n")
 }
 
@@ -234,27 +258,53 @@ func formatTSDBJobSummariesSection(buf *strings.Builder, summaries []TSDBJobSumm
 		minMaxW = 18
 		lastW   = 10
 	)
-	fmt.Fprintf(buf, "%-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
-		idW, "JOB IDENTIFIER", runsW, "RUNS", succW, "SUCCESS", failW, "FAIL", avgW, "AVG LATENCY", minMaxW, "MIN / MAX", lastW, "LAST RUN", "LATENCY TREND")
-	buf.WriteString(tsdbDim(strings.Repeat("─", 106)) + "\n")
-
+	rows := make([][]string, 0, len(summaries))
 	for _, j := range summaries {
 		lastRunStr := "--:--:--"
 		if !j.LastRunAt.IsZero() {
 			lastRunStr = j.LastRunAt.Format("15:04:05")
 		}
-		failBadge := fmt.Sprintf("%d", j.Failures)
+		failBadge := strconv.Itoa(j.Failures)
 		if j.Failures > 0 {
 			failBadge = tsdbRedBold(failBadge)
 		}
-		avgDurStr := formatDurationMs(j.AvgDurationMs)
-		minMaxStr := fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs))
-		displayID := truncateRunes(j.JobID, idW)
-
-		fmt.Fprintf(buf, "%-*s │ %-*d │ %-*d │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
-			idW, displayID, runsW, j.Executions, succW, j.Successes, failW, failBadge, avgW, avgDurStr, minMaxW, minMaxStr, lastW, lastRunStr, j.Sparkline)
+		rows = append(rows, []string{
+			truncateRunes(j.JobID, idW),
+			strconv.Itoa(j.Executions),
+			strconv.Itoa(j.Successes),
+			failBadge,
+			formatDurationMs(j.AvgDurationMs),
+			fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs)),
+			lastRunStr,
+			j.Sparkline,
+		})
 	}
+	writeTSDBTable(buf, strutil.Table{
+		Separator: tsdbColumnSeparator,
+		Widths:    []int{idW, runsW, succW, failW, avgW, minMaxW, lastW},
+	}, tsdbJobHeaders, tsdbDim(strings.Repeat("─", 106))+"\n", rows)
 	buf.WriteString("\n")
+}
+
+const (
+	tsdbHeaderKeyWidth  = 13
+	tsdbHygieneKeyWidth = 17
+	tsdbColumnSeparator = " │ "
+)
+
+var (
+	tsdbCommandHeaders = []string{"COMMAND", "RUNS", "AVG LATENCY", "ERRORS"}
+	tsdbJobHeaders     = []string{"JOB IDENTIFIER", "RUNS", "SUCCESS", "FAIL", "AVG LATENCY", "MIN / MAX", "LAST RUN", "LATENCY TREND"}
+)
+
+// writeTSDBTable writes the header row, ruleLine, then rows. The rule is passed
+// pre-rendered because it carries ANSI styling that Table.HeaderRule would repeat per rune.
+func writeTSDBTable(buf *strings.Builder, table strutil.Table, headers []string, ruleLine string, rows [][]string) {
+	table.Rows = [][]string{headers}
+	buf.WriteString(table.String())
+	buf.WriteString(ruleLine)
+	table.Rows = rows
+	buf.WriteString(table.String())
 }
 
 func formatTSDBRecentPointsSection(buf *strings.Builder, points []TSDBPointView) {

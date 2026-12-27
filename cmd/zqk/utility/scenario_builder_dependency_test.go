@@ -46,6 +46,7 @@ func setupTestStorageProvider(t *testing.T, projectRoot string) storage.ObjectSt
 
 // TestBuildDependencyGraphAndSort_BasicOrdering tests that objects are sorted by dependencies
 func TestBuildDependencyGraphAndSort_BasicOrdering(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -119,6 +120,7 @@ func TestBuildDependencyGraphAndSort_BasicOrdering(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_ForwardReferences tests that forward references within data file are allowed
 func TestBuildDependencyGraphAndSort_ForwardReferences(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -180,6 +182,7 @@ func TestBuildDependencyGraphAndSort_ForwardReferences(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_ComplexChain tests a complex dependency chain
 func TestBuildDependencyGraphAndSort_ComplexChain(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -257,6 +260,7 @@ func TestBuildDependencyGraphAndSort_ComplexChain(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_ObjectsWithoutIDs tests that objects without IDs are handled
 func TestBuildDependencyGraphAndSort_ObjectsWithoutIDs(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -327,6 +331,7 @@ func TestBuildDependencyGraphAndSort_ObjectsWithoutIDs(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_AccountUsernameMapping tests account username to ID mapping
 func TestBuildDependencyGraphAndSort_AccountUsernameMapping(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -395,6 +400,7 @@ func TestBuildDependencyGraphAndSort_AccountUsernameMapping(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_MultipleReferences tests objects with multiple references
 func TestBuildDependencyGraphAndSort_MultipleReferences(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -476,6 +482,7 @@ func TestBuildDependencyGraphAndSort_MultipleReferences(t *testing.T) {
 
 // TestBuildDependencyGraphAndSort_CircularDependency tests that circular dependencies are handled gracefully
 func TestBuildDependencyGraphAndSort_CircularDependency(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -607,6 +614,7 @@ func TestBuildDependencyGraphAndSort_ExternalReferences(t *testing.T) {
 
 // TestReferenceExistsMemoized tests the memoized reference cache
 func TestReferenceExistsMemoized(t *testing.T) {
+	skipSlowUnderShort(t)
 	t.Parallel()
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
@@ -663,6 +671,7 @@ func TestReferenceExistsMemoized(t *testing.T) {
 
 // TestVerifyReferencedObjectsExistMemoized tests reference validation with memoized cache
 func TestVerifyReferencedObjectsExistMemoized(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
 	if err := fileutil.MkdirAll(processDir, paths.DirPerm755); err != nil {

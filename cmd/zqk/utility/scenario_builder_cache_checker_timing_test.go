@@ -64,6 +64,7 @@ func newTimingTestScenarioBuilder(t *testing.T) (*ScenarioBuilder, *storagepkg.F
 // Create previously wedged wg.Wait until bundle timeout (SCH-run-cmd-zqk-utility-0).
 // Do not use t.Parallel(): storage.SetCacheChecker is process-global.
 func TestCacheCheckerTiming_RaceCondition(t *testing.T) {
+	skipSlowUnderShort(t)
 	builder, storageProvider := newTimingTestScenarioBuilder(t)
 
 	// Create test objects with dependencies (account -> workstream)
@@ -191,6 +192,7 @@ func TestCacheCheckerTiming_RaceCondition(t *testing.T) {
 // until all validations complete (correct behavior)
 // Do not use t.Parallel(): storage.SetCacheChecker is process-global.
 func TestCacheCheckerTiming_CorrectBehavior(t *testing.T) {
+	skipSlowUnderShort(t)
 	builder, storageProvider := newTimingTestScenarioBuilder(t)
 
 	// Create test objects with dependencies

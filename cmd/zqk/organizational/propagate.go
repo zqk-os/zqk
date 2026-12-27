@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewPropagateCmd creates the propagate command from the generated builder.
@@ -114,8 +115,8 @@ func runPropagate(cmd *cobra.Command, args []string) error {
 
 		switch {
 		case confirm && !dryRun:
-			summary += fmt.Sprintf("✓ %d objects updated with last_propagated_change_ref\n", updated)
-			summary += "✓ Change propagation complete\n"
+			summary += fmt.Sprintf(strutil.GlyphSuccess+" %d objects updated with last_propagated_change_ref\n", updated)
+			summary += strutil.GlyphSuccess + " Change propagation complete\n"
 		case dryRun:
 			summary += fmt.Sprintf("Dry run: %d objects would be updated (use --confirm to apply)\n", total)
 		default:

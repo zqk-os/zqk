@@ -3,8 +3,8 @@ $schema: "../schemas/command_spec.schema.json"
 name: "claim <task_id>"
 short: "Atomically claim an agent_task for exclusive execution"
 description: |
-  Sets claimed_by and claimed_at so only one seat executes the task. Fails if
-  another agent already holds the claim. Hourglass deadline wake is opt-in.
+  Sets claimed_by and claimed_at so only one seat executes the task. Fails if another agent already holds the claim. Hourglass deadline wake is opt-in.
+  Trunk freshness: the trunk ref is detected (main, master, origin/HEAD, origin/main, origin/master, then init.defaultBranch) and HEAD must branch from its current tip. A diverged branch, or one with no shared history with the trunk, fails closed with a message naming the trunk ref, for example "branch from master or run 'git merge master'".
 
 flags:
   - name: "agent"

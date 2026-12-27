@@ -6,6 +6,14 @@ hash registry.
 Optionally updates all objects that reference the old ID to use the new ID
 (--update-references).
 
+
+
+With --update-references, referencing objects are found before the ID changes,
+from the reverse-reference index and a scan of stored objects, so a missing
+index cache does not hide them. If they cannot be determined, the rename is
+refused and nothing is changed. If any of them cannot be rewritten, the command
+exits non-zero and names each one.
+
 Examples:
   # Rename an object
   zqk object rename BLI-001 BLI-XYZ
@@ -19,7 +27,7 @@ Usage:
 
 Flags:
       --dry-run[=true|false]             Show what would be renamed without making changes
-      --update-references[=true|false]   Update all objects that reference the old ID to use the new ID
+      --update-references[=true|false]   Rewrite every object that references the old ID; refuse the rename if they cannot be determined
 
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

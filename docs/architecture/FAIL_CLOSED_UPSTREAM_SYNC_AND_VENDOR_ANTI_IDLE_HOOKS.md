@@ -38,6 +38,8 @@ Upstream base synchronization is enforced fail-closed across three distinct arch
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │ Layer 2: Git Pre-Commit / Pre-Push Hooks (Gate 0b POL-WORKFLOW-003)    │
+│ - Pre-push fetches origin main first (warns and uses last fetch        │
+│   when offline); pre-commit uses the local origin/main ref             │
 │ - Evaluates BEHIND_COUNT="$(git rev-list --count HEAD..origin/main)"   │
 │ - Refuses push if BEHIND_COUNT > 0 unless ZQK_ALLOW_STALE_BASE=1       │
 └───────────────────────────────────┬────────────────────────────────────┘
@@ -55,6 +57,20 @@ In `pkg/git/facade.go`, high-performance, context-bounded probes query commit of
 - `CountAheadUpstream() int`: Computes `rev-list --count @{upstream}..HEAD` to detect unpushed local changes.
 - `CountBehindOriginMain() int`: Computes `rev-list --count HEAD..origin/main` to detect divergence from the primary branch.
 - `CountBehindUpstream() int`: Computes `rev-list --count HEAD..@{upstream}` for tracked branch tracking.
+
+### 1.4 Pre-Push Fetch and Merge-Based Remediation
+A behind-count against a stale local `origin/main` ref reports zero even when the real `main` has moved, so a stale branch could pass the gate and spend a full CI run on a PR that will conflict. The pre-push hook (`tools/git-hooks/pre-push` and the built-in template installed by `zqk system sync-git-hooks`) therefore refreshes the ref right before counting:
+
+```sh
+GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+```
+
+- The fetch runs only when an `origin` remote is configured and the current branch is not `main` or `master`.
+- If the fetch fails (offline, authentication), the hook prints one warning that the check is using the last-fetched `origin/main` and continues with the local ref; the push itself needs the network, so the hook does not block on the fetch.
+- `ZQK_ALLOW_STALE_BASE=1` still bypasses the gate.
+- The pre-commit hook does not fetch, because it runs on every commit; it checks the local `origin/main` ref.
+
+Both hooks print merge-based remediation, as POL-WORKFLOW-003 requires: `git fetch origin`, then `git merge --no-edit origin/main` on the branch, then re-run tests and push (pre-commit first stashes staged changes, because `git merge` refuses to run over them). The hooks never suggest rebase or force-push.
 
 ---
 

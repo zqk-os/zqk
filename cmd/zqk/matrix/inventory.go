@@ -12,6 +12,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
 
@@ -118,7 +119,7 @@ func runMatrixInventory(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintln(out, "--------------------------------------------------------------------------------")
 
 	if len(dups) == 0 && duplicatesOnly {
-		fmt.Fprintln(out, "✓ Zero duplicate string literals found. Repository conforms to single-occurrence policy.")
+		fmt.Fprintln(out, strutil.GlyphSuccess+" Zero duplicate string literals found. Repository conforms to single-occurrence policy.")
 		fmt.Fprintln(out, "================================================================================")
 		return nil
 	}

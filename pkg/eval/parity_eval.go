@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -511,7 +512,7 @@ func truncateExcerpt(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen-3] + "..."
+	return strutil.CutUTF8Bytes(s, maxLen-3) + "..."
 }
 
 func summarizeDeliveryDiff(rec DeliveryDiffRecord) string {

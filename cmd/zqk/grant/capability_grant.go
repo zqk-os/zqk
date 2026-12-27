@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
@@ -191,7 +192,7 @@ func newRequestCmd() *cobra.Command {
 			}
 
 			if in.jsonOut {
-				return printJSON(cmd, record)
+				return cli.PrintJSON(cmd, record)
 			}
 			cmd.Printf("Capability grant request recorded: %s\n", record.ID)
 			cmd.Printf("  Capability: %s\n", record.Capability)
@@ -278,7 +279,7 @@ func newApproveCmd() *cobra.Command {
 		}
 
 		if in.jsonOut {
-			return printJSON(cmd, issued)
+			return cli.PrintJSON(cmd, issued)
 		}
 		cmd.Printf("Capability grant approved: %s\n", issued.ID)
 		cmd.Printf("  Capability: %s\n", issued.Capability)
@@ -337,7 +338,7 @@ func runListCapabilityGrants(cmd *cobra.Command, projectRoot, capFilter, statusF
 	}
 
 	if jsonOut {
-		return printJSON(cmd, items)
+		return cli.PrintJSON(cmd, items)
 	}
 	if len(items) == 0 {
 		cmd.Println("No capability grants found.")
@@ -361,7 +362,7 @@ func runRevokeCapabilityGrant(cmd *cobra.Command, projectRoot, grantID, actor, r
 		return err
 	}
 	if jsonOut {
-		return printJSON(cmd, rev)
+		return cli.PrintJSON(cmd, rev)
 	}
 	cmd.Printf("Capability grant revoked: %s (revoked_by=%s)\n", rev.GrantID, rev.RevokedBy)
 	return nil

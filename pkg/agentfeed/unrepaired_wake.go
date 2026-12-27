@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -92,6 +93,5 @@ func truncateRunes(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	// byte-safe enough for ASCII log/CLI detail
-	return s[:max] + "…"
+	return strutil.CutUTF8Bytes(s, max) + "…"
 }
