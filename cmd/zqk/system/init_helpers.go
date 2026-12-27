@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/migration"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/systemcheck/snapshot"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -296,7 +297,7 @@ func runInteractiveWizard(projectRoot string, logger logging.Logger) error {
 	}
 
 	clearDiscoveryDraft(projectRoot)
-	fmt.Fprintln(out, "\n✓ Discovery complete. Mission, vision, strategic context, stakeholder profile, and important date objects created.")
+	fmt.Fprintln(out, "\n"+strutil.GlyphSuccess+" Discovery complete. Mission, vision, strategic context, stakeholder profile, and important date objects created.")
 	return nil
 }
 
@@ -798,7 +799,7 @@ func applyInitSeedArchive(
 			Log()
 	}
 	if out != nil {
-		fmt.Fprintf(out, "✓ Seeded %d object(s) from %s (%d created, %d updated, %d skipped)\n",
+		fmt.Fprintf(out, strutil.GlyphSuccess+" Seeded %d object(s) from %s (%d created, %d updated, %d skipped)\n",
 			stats.Written, filepath.Base(seedPath), len(plan.Created), len(plan.Updated), len(plan.Skipped))
 	}
 	return plan, nil

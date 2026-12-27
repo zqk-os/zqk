@@ -34,6 +34,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const (
@@ -530,12 +531,12 @@ func formatStatusTableStatus(statusData map[string]any) string {
 	}
 	if status == projectStatusIncomplete {
 		if m := objects.GetString(statusData, "message"); m != "" {
-			return fmt.Sprintf("Status: ⚠️  %s\n", m)
+			return fmt.Sprintf("Status: "+strutil.GlyphWarning+"  %s\n", m)
 		}
-		return fmt.Sprintf("Status: ⚠️  Incomplete (%s directory not found)\n", paths.ProcessDir)
+		return fmt.Sprintf("Status: "+strutil.GlyphWarning+"  Incomplete (%s directory not found)\n", paths.ProcessDir)
 	}
 
-	statusMsg := "✅ Initialized"
+	statusMsg := strutil.GlyphSuccessEmoji + " Initialized"
 	if health, ok := statusData["system_health"].(map[string]any); ok {
 		statusMsg = formatHealthStatusMessage(health)
 	}
@@ -554,18 +555,18 @@ func formatHealthStatusMessage(health map[string]any) string {
 
 	switch {
 	case healthStatus == "critical" || healthStatus == "error":
-		return fmt.Sprintf("❌ Degraded / Critical (%s)", formatHealthCriticalReason(health))
+		return fmt.Sprintf(strutil.GlyphFailureEmoji+" Degraded / Critical (%s)", formatHealthCriticalReason(health))
 	case healthStatus == "degraded":
-		return "⚠️  Degraded (health check timed out)"
+		return strutil.GlyphWarning + "  Degraded (health check timed out)"
 	case !schedRunning:
-		return "⚠️  Initialized (Scheduler daemon stopped)"
+		return strutil.GlyphWarning + "  Initialized (Scheduler daemon stopped)"
 	case healthStatus == "warning":
 		if w, ok := health["warnings"].(int); ok && w > 0 {
-			return fmt.Sprintf("⚠️  Initialized (%d warnings)", w)
+			return fmt.Sprintf(strutil.GlyphWarning+"  Initialized (%d warnings)", w)
 		}
-		return "⚠️  Initialized (warnings detected)"
+		return strutil.GlyphWarning + "  Initialized (warnings detected)"
 	default:
-		return "✅ Initialized (Healthy)"
+		return strutil.GlyphSuccessEmoji + " Initialized (Healthy)"
 	}
 }
 

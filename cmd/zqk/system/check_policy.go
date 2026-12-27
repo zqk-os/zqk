@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/systemcheck/policy"
 )
 
@@ -66,11 +67,11 @@ func writeCheckPolicyOutput(cmd *cobra.Command, results []*policy.Result, passed
 	out := cmd.OutOrStdout()
 	for _, res := range results {
 		if res.Passed {
-			if _, err := fmt.Fprintf(out, "✅ PASS: %s - %s\n", res.GateName, res.Message); err != nil {
+			if _, err := fmt.Fprintf(out, strutil.GlyphSuccessEmoji+" PASS: %s - %s\n", res.GateName, res.Message); err != nil {
 				return err
 			}
 		} else {
-			if _, err := fmt.Fprintf(out, "❌ FAIL: %s - %s\n", res.GateName, res.Message); err != nil {
+			if _, err := fmt.Fprintf(out, strutil.GlyphFailureEmoji+" FAIL: %s - %s\n", res.GateName, res.Message); err != nil {
 				return err
 			}
 			for _, v := range res.Violations {
@@ -81,7 +82,7 @@ func writeCheckPolicyOutput(cmd *cobra.Command, results []*policy.Result, passed
 		}
 		if verbose {
 			for _, w := range res.Warnings {
-				if _, err := fmt.Fprintf(out, "   ⚠ %s\n", w); err != nil {
+				if _, err := fmt.Fprintf(out, "   "+strutil.GlyphWarningText+" %s\n", w); err != nil {
 					return err
 				}
 			}
