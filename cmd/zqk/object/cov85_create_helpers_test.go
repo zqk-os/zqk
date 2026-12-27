@@ -36,7 +36,7 @@ func TestCov85RunCreateWithData_RejectsUnknownKindAndManualStatus(t *testing.T) 
 
 func TestCov85GuardManualStatusOnCreate_BlankStatusAllowed(t *testing.T) {
 	cmd := newCov85CreateCmd()
-	proc, _ := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir())
+	proc := attachCov85Proc(t, cmd, &cov85ObjStorage{}, t.TempDir()).proc
 	assert.NoError(t, guardManualStatusOnCreate(cmd, proc, objects.KindBacklogItem, map[string]any{objects.FieldKeyStatus: "   "}))
 	assert.NoError(t, guardManualStatusOnCreate(cmd, proc, objects.KindBacklogItem, map[string]any{objects.FieldKeyStatus: 7}))
 }
@@ -44,7 +44,7 @@ func TestCov85GuardManualStatusOnCreate_BlankStatusAllowed(t *testing.T) {
 func TestCov85RunCreateWithData_FillsKindAndReportsCreatedObject(t *testing.T) {
 	st := &cov85ObjStorage{assignID: cov85CreateID}
 	cmd := newCov85CreateCmd()
-	_, out := attachCov85Proc(t, cmd, st, t.TempDir())
+	out := attachCov85Proc(t, cmd, st, t.TempDir()).out
 
 	require.NoError(t, RunCreateWithData(cmd, objects.KindBacklogItem, map[string]any{objects.FieldKeyTitle: "cov85 create"}))
 	require.Len(t, st.created, 1)
@@ -55,7 +55,7 @@ func TestCov85RunCreateWithData_FillsKindAndReportsCreatedObject(t *testing.T) {
 func TestCov85ExecuteObjectStorageCreate_ForceBranches(t *testing.T) {
 	st := &cov85ObjStorage{createErr: storage.ErrObjectExists}
 	cmd := newCov85CreateCmd()
-	proc, _ := attachCov85Proc(t, cmd, st, t.TempDir())
+	proc := attachCov85Proc(t, cmd, st, t.TempDir()).proc
 	kind := objects.KindBacklogItem
 
 	err := executeObjectStorageCreate(cmd, proc, map[string]any{objects.FieldKeyKind: kind}, kind, "", true, false, false)
@@ -71,11 +71,11 @@ func TestCov85ExecuteObjectStorageCreate_ForceBranches(t *testing.T) {
 func TestCov85FinalizeCLIObjectCreate_EmptyIDWritesRepairDraft(t *testing.T) {
 	root := t.TempDir()
 	cmd := newCov85CreateCmd()
-	proc, out := attachCov85Proc(t, cmd, &cov85ObjStorage{}, root)
+	h := attachCov85Proc(t, cmd, &cov85ObjStorage{}, root)
 
-	err := finalizeCLIObjectCreate(cmd, proc, map[string]any{objects.FieldKeyTitle: "ghost"}, objects.KindBacklogItem, "", "")
+	err := finalizeCLIObjectCreate(cmd, h.proc, map[string]any{objects.FieldKeyTitle: "ghost"}, objects.KindBacklogItem, "", "")
 	require.ErrorContains(t, err, "repair draft at")
-	assert.Contains(t, out.String(), "create produced empty object id")
+	assert.Contains(t, h.out.String(), "create produced empty object id")
 	drafts, globErr := filepath.Glob(filepath.Join(root, paths.ProjectDataDir, paths.DraftsDir, "create-repair-backlog_item-unknown-id-*.yaml"))
 	require.NoError(t, globErr)
 	assert.Len(t, drafts, 1)
@@ -96,10 +96,10 @@ func TestCov85FinalizeCLIObjectCreate_DraftPlaneFileProvesVisibility(t *testing.
 		obj := map[string]any{objects.FieldKeyID: cov85CreateID, objects.FieldKeyKind: kind}
 		st := &cov85ObjStorage{failReads: failReads, objs: map[string]map[string]any{cov85CreateID: obj}}
 		cmd := newCov85CreateCmd()
-		proc, out := attachCov85Proc(t, cmd, st, root)
+		h := attachCov85Proc(t, cmd, st, root)
 
-		require.NoError(t, finalizeCLIObjectCreate(cmd, proc, obj, kind, cov85CreateID, ""), "failReads=%d", failReads)
-		assert.Contains(t, out.String(), cov85CreateID)
+		require.NoError(t, finalizeCLIObjectCreate(cmd, h.proc, obj, kind, cov85CreateID, ""), "failReads=%d", failReads)
+		assert.Contains(t, h.out.String(), cov85CreateID)
 		assert.Equal(t, 2, st.readCalls, "draft-plane presence stops after one retry (failReads=%d)", failReads)
 	}
 }
@@ -110,13 +110,13 @@ func TestCov85FinalizeCLIObjectCreate_PostFlushRetry(t *testing.T) {
 
 	st := &cov85ObjStorage{failReads: 2, objs: map[string]map[string]any{cov85CreateID: obj}}
 	cmd := newCov85CreateCmd()
-	proc, _ := attachCov85Proc(t, cmd, st, t.TempDir())
+	proc := attachCov85Proc(t, cmd, st, t.TempDir()).proc
 	require.NoError(t, finalizeCLIObjectCreate(cmd, proc, obj, kind, cov85CreateID, ""))
 	assert.Equal(t, 3, st.readCalls)
 
 	stGone := &cov85ObjStorage{failReads: 100}
 	cmdGone := newCov85CreateCmd()
-	procGone, _ := attachCov85Proc(t, cmdGone, stGone, t.TempDir())
+	procGone := attachCov85Proc(t, cmdGone, stGone, t.TempDir()).proc
 	require.ErrorContains(t, finalizeCLIObjectCreate(cmdGone, procGone, obj, kind, cov85CreateID, ""), "repair draft at")
 	assert.Equal(t, 5, stGone.readCalls)
 }
@@ -137,7 +137,7 @@ func TestCov85CreateRepairDraft_WriteFailures(t *testing.T) {
 	require.ErrorContains(t, err, "marshal create repair draft")
 
 	cmd := newCov85CreateCmd()
-	proc, _ := attachCov85Proc(t, cmd, &cov85ObjStorage{}, root)
+	proc := attachCov85Proc(t, cmd, &cov85ObjStorage{}, root).proc
 	err = emitCreateRepairDraft(cmd, proc, map[string]any{}, objects.KindBacklogItem, cov85CreateID, errCov85Obj, storage.ErrObjectNotFound)
 	require.ErrorContains(t, err, "create not membrane-visible and draft write failed")
 }

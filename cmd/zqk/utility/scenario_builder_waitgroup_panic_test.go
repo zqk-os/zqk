@@ -37,7 +37,9 @@ func cleanupStorageTestRoot(t *testing.T, tmpDir string, storageProvider storage
 				t.Logf("project test teardown: %v", err)
 			}
 		}
-		_ = fileutil.RemoveAll(tmpDir)
+		if err := fileutil.RemoveAll(tmpDir); err != nil {
+			t.Logf("remove storage test root: %v", err)
+		}
 	})
 }
 
