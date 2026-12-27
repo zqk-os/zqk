@@ -22,6 +22,7 @@ import (
 )
 
 func TestValidateYAML_InitializeContextAndSummary(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -106,6 +107,7 @@ func TestVersion_GetExecutableNameDirect(t *testing.T) {
 }
 
 func TestScenarioBuilder_CopyHelpers_UpdateScenarioObjectAndCalculateTotal(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -151,6 +153,7 @@ func TestScenarioBuilder_CopyHelpers_UpdateScenarioObjectAndCalculateTotal(t *te
 }
 
 func TestScenarioBuilder_Copy_ReconstructObjectState_Direct(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -203,6 +206,7 @@ func TestScenarioBuilder_CopyHelpers_LoadSpecForKind(t *testing.T) {
 }
 
 func TestScenarioBuilder_DataLoader_References_CollectAndMemoized(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -279,6 +283,7 @@ func TestScenarioBuilder_EventSubscriber_AllProfiles(t *testing.T) {
 }
 
 func TestScenarioBuilder_HelpersBuilder_CreateScenarioBuilder(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	targetDir := filepath.Join(proj.Root, "sb_target")
 	t.Cleanup(func() {
@@ -300,6 +305,7 @@ func TestScenarioBuilder_HelpersBuilder_CreateScenarioBuilder(t *testing.T) {
 }
 
 func TestScenarioBuilder_CreateNewScenario_ConflictBranch(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

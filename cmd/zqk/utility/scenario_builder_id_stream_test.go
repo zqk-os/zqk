@@ -160,6 +160,7 @@ func TestResolveReferencesFromIDStream(t *testing.T) {
 }
 
 func TestCopyBootstrapConfigFiles_Idempotent(t *testing.T) {
+	skipSlowUnderShort(t)
 	// No t.Parallel(): this test calls os.Chdir, which mutates the working directory of the
 	// whole test binary. Running it concurrently makes every relative path read by another
 	// parallel test resolve against an arbitrary directory.

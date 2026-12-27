@@ -115,6 +115,7 @@ func newBoundaryIsolatedScenarioBuilder(t *testing.T, sp storage.ObjectStoragePr
 }
 
 func TestUtilityBoundary_PipelineStagesAndCacheChecker(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	defer storage.SetCacheChecker(nil)
 
@@ -196,6 +197,7 @@ func setupUtilityFailingOutFixture(t *testing.T) (testkit.IsolatedTempProject, l
 }
 
 func TestUtilityBoundary_PipelineSetupInfrastructureErrorsAndPanicRecovery(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
 	pctx := &pipeline.Context{Ctx: context.Background(), Outcome: make(map[string]any)}
 
@@ -236,6 +238,7 @@ func TestUtilityBoundary_PipelineSetupInfrastructureErrorsAndPanicRecovery(t *te
 }
 
 func TestUtilityBoundary_LayersValidationPanicAndDuplicates(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := storage.WithSkipWriteBehind(context.Background())
 
@@ -276,6 +279,7 @@ func TestUtilityBoundary_LayersValidationPanicAndDuplicates(t *testing.T) {
 }
 
 func TestUtilityBoundary_LayersDuplicateUpdateAndSequentialSkip(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := storage.WithSkipWriteBehind(context.Background())
 	baseStorage := sb.storage
@@ -343,6 +347,7 @@ func TestUtilityBoundary_LayersDuplicateUpdateAndSequentialSkip(t *testing.T) {
 }
 
 func TestUtilityBoundary_InfrastructureAndGeneratorsErrors(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
 
 	// recordInfraMetric error path.
@@ -400,6 +405,7 @@ func TestUtilityBoundary_InfrastructureAndGeneratorsErrors(t *testing.T) {
 }
 
 func TestUtilityBoundary_SetupInfraAndCopyFileErrors(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, _ := newBoundaryIsolatedScenarioBuilder(t, nil)
 	fileBlocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, fileutil.WriteFile(fileBlocker, []byte("x"), paths.FilePerm644))
@@ -446,6 +452,7 @@ func TestUtilityBoundary_SetupInfraAndCopyFileErrors(t *testing.T) {
 }
 
 func TestUtilityBoundary_BuildAndCopyHelpersErrors(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := context.Background()
 
@@ -513,6 +520,7 @@ func TestUtilityBoundary_BuildAndCopyHelpersErrors(t *testing.T) {
 }
 
 func TestUtilityBoundary_FixRegistrationAndFixHashesAndValidateYAML(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := newBoundaryIsolatedProject(t)
 
 	// 1. fix-registration Args validation & context errors.
@@ -581,6 +589,7 @@ func TestUtilityBoundary_FixRegistrationAndFixHashesAndValidateYAML(t *testing.T
 }
 
 func TestUtilityBoundary_WatcherLifecycleAndDependencyLoaders(t *testing.T) {
+	skipSlowUnderShort(t)
 	// 1. ConfigFileWatcher: zero pollInterval fallback, ReloadFn error, canceled context lock timeout.
 	coord := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -653,6 +662,7 @@ func TestUtilityBoundary_WatcherLifecycleAndDependencyLoaders(t *testing.T) {
 }
 
 func TestUtilityBoundary_CacheCheckerAndCacheHandler(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	defer storage.SetCacheChecker(nil)
 	defer storage.SetCacheOperationHandler(nil)
@@ -725,6 +735,7 @@ func TestUtilityBoundary_CacheCheckerAndCacheHandler(t *testing.T) {
 }
 
 func TestUtilityBoundary_DataLoaderPathsFlagsAndScenarios(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := context.Background()
 
@@ -784,6 +795,7 @@ func TestUtilityBoundary_DataLoaderPathsFlagsAndScenarios(t *testing.T) {
 }
 
 func TestUtilityBoundary_FixHandlersOutputErrorsAndValidateYAML(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj, logger, fw := setupUtilityFailingOutFixture(t)
 
 	// 1. Failing writer on showProgress, outputSummary, notifyScanning, outputValidationSummary.
@@ -862,6 +874,7 @@ func TestUtilityBoundary_FixHandlersOutputErrorsAndValidateYAML(t *testing.T) {
 }
 
 func TestUtilityBoundary_RegistrationFixErrorsAndApply(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj, logger, fw := setupUtilityFailingOutFixture(t)
 
 	regCmd := NewFixRegistrationCmd()
@@ -894,6 +907,7 @@ func TestUtilityBoundary_RegistrationFixErrorsAndApply(t *testing.T) {
 }
 
 func TestUtilityBoundary_CopyPoliciesLifecycleAndVersion(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := context.Background()
 
@@ -970,6 +984,7 @@ func TestUtilityBoundary_CopyPoliciesLifecycleAndVersion(t *testing.T) {
 }
 
 func TestUtilityBoundary_VersionAndMigrateFlags(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 
 	origVer := versionInfo
@@ -1003,6 +1018,7 @@ func TestUtilityBoundary_VersionAndMigrateFlags(t *testing.T) {
 }
 
 func TestUtilityBoundary_PipelinePanicsSubscribersAndHandlers(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	proj := newBoundaryIsolatedProject(t)
 
@@ -1058,6 +1074,7 @@ func TestUtilityBoundary_PipelinePanicsSubscribersAndHandlers(t *testing.T) {
 }
 
 func TestUtilityBoundary_BootstrapCopyAndLayerHelpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := context.Background()
 
@@ -1099,6 +1116,7 @@ func TestUtilityBoundary_BootstrapCopyAndLayerHelpers(t *testing.T) {
 }
 
 func TestUtilityBoundary_BuilderFlagsCreateAndPrepareEdges(t *testing.T) {
+	skipSlowUnderShort(t)
 	sb, root := newBoundaryIsolatedScenarioBuilder(t, nil)
 	ctx := context.Background()
 

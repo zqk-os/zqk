@@ -77,6 +77,7 @@ func TestPIIHelpers(t *testing.T) {
 }
 
 func TestLoadHelpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	// convertToInt
 	i, ok := convertToInt(42)
 	assert.True(t, ok)
@@ -157,6 +158,7 @@ func TestLoadHelpers(t *testing.T) {
 }
 
 func TestScenarioBuilder_ScenarioManagement(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -213,6 +215,7 @@ func TestScenarioBuilder_ScenarioManagement(t *testing.T) {
 }
 
 func TestLifecycleCreator(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},

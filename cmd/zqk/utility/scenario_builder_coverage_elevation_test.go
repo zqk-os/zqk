@@ -23,6 +23,7 @@ import (
 )
 
 func TestScenarioBuilder_InfrastructureFileAndDirCopy(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -67,6 +68,7 @@ func TestScenarioBuilder_InfrastructureFileAndDirCopy(t *testing.T) {
 }
 
 func TestScenarioBuilder_HandleLoadFromScenario(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -186,6 +188,7 @@ func TestScenarioBuilder_LifecycleToObjectMap_FullFeatures(t *testing.T) {
 }
 
 func TestConfigureBuilderFromFlags_Validation(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -218,6 +221,7 @@ func TestConfigureBuilderFromFlags_Validation(t *testing.T) {
 }
 
 func TestScenarioBuilder_CopyScenarioBuilderProfileAndConfigFile(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 	coordinator := coordination.NewCoordinator(coordination.CoordinatorConfig{
 		LoggingRouter:     &coordination.DefaultLoggingRouter{},
@@ -249,6 +253,7 @@ func TestScenarioBuilder_CopyScenarioBuilderProfileAndConfigFile(t *testing.T) {
 }
 
 func TestScenarioBuilder_CreateObjectInLayer(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -299,6 +304,7 @@ func TestScenarioBuilder_CreateObjectInLayer(t *testing.T) {
 }
 
 func TestScenarioBuilder_BuildFromObjects(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	targetDir := filepath.Join(proj.Root, "target_scenario")
 	t.Cleanup(func() {
@@ -331,6 +337,7 @@ func TestScenarioBuilder_BuildFromObjects(t *testing.T) {
 }
 
 func TestScenarioBuilder_AddKindSpecificFieldsToBuilder(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -369,6 +376,7 @@ func TestScenarioBuilder_AddKindSpecificFieldsToBuilder(t *testing.T) {
 }
 
 func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -424,6 +432,7 @@ func TestScenarioBuilder_HandleHashChange_And_VerifyObjectHash(t *testing.T) {
 }
 
 func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -459,6 +468,7 @@ func TestScenarioBuilder_UpdateScenarioOnConflict(t *testing.T) {
 }
 
 func TestScenarioBuilder_LockHelpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
