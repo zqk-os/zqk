@@ -19,7 +19,7 @@ func TestExtended_NotificationsAndEnvelope(t *testing.T) {
 
 	// 1. Notification Display paths
 	for _, pri := range []NotificationPriority{PriorityCritical, PriorityHigh, PriorityMedium, PriorityLow, NotificationPriority("unknown")} {
-		notif := CreateJobNotification("SCH-1", "test", "maintenance", "completed", pri, 2*time.Second, nil, map[string]any{"is_test_failure": true})
+		notif := CreateJobNotification("SCH-1", "test", "maintenance", "completed", pri, 2*time.Second, nil, nil)
 		nd.Display(notif)
 		nd.DisplayTerminalNotification(notif)
 		nd.DisplayDesktopNotification(notif)

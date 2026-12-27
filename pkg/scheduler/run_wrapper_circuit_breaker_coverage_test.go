@@ -169,7 +169,6 @@ func TestExtended_RunWrapperRetry_CircuitBreakerAndFailures(t *testing.T) {
 		"exit code 1",
 		1,
 		30,
-		true,
 		failedNames,
 		summaryMap,
 	)

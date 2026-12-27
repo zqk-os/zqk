@@ -131,13 +131,6 @@ func (nd *NotificationDisplay) logNotification(notif *JobNotification) {
 		logging.String("event", notif.Event),
 		logging.String("priority", string(notif.Priority)),
 	}
-	// Log if this is a test failure notification (always include in log)
-	if isTestFailure, ok := notif.Metadata["is_test_failure"].(bool); ok && isTestFailure {
-		fields = append(fields, logging.Bool("is_test_failure", true))
-		fields = append(fields, logging.String("notification_message", notif.Message))
-		fields = append(fields, logging.String("priority_before_downgrade", "high"))
-		fields = append(fields, logging.String("priority_after_downgrade", string(notif.Priority)))
-	}
 
 	if notif.Duration > 0 {
 		fields = append(fields, logging.String(KeyDuration, notif.Duration.String()))
@@ -239,23 +232,34 @@ func (nd *NotificationDisplay) displayDesktopNotification(notif *JobNotification
 		return
 	}
 
-	var cmd *exec.Cmd
 	title, body := desktopNotificationText(nd.projectRoot, notif)
+	_, err := runDesktopNotificationCommand(func() *exec.Cmd {
+		return desktopNotificationCommand(runtime.GOOS, title, body, notif.Priority)
+	})
+	// Best effort: desktop notifications are optional.
+	if err != nil && nd.logger != nil {
+		SchedulerNotificationsLog(nd.logger).Debug(LogEventSchedulerNotificationsDesktopDisplayFailed).
+			WithFields(append([]logging.Field{logging.String("os", runtime.GOOS)}, logErrField(err)...)...).
+			Log()
+	}
+}
 
-	switch runtime.GOOS {
+// desktopNotificationCommand builds the OS banner command for goos, or nil when unsupported.
+func desktopNotificationCommand(goos, title, body string, priority NotificationPriority) *exec.Cmd {
+	switch goos {
 	case "darwin": // macOS
 		// Use osascript to show notification with strict escaping (L:F-SEC-02)
 		cleanBody := strings.ReplaceAll(strings.ReplaceAll(body, `\`, `\\`), `"`, `\"`)
 		cleanTitle := strings.ReplaceAll(strings.ReplaceAll(title, `\`, `\\`), `"`, `\"`)
 		script := fmt.Sprintf(`display notification "%s" with title "%s"`, cleanBody, cleanTitle)
-		cmd = execwrap.Command("osascript", "-e", script)
+		return execwrap.Command("osascript", "-e", script)
 	case "linux":
 		// Try notify-send (most common on Linux)
 		urgency := "normal"
-		if notif.Priority == PriorityCritical {
+		if priority == PriorityCritical {
 			urgency = "critical"
 		}
-		cmd = execwrap.Command("notify-send", "-u", urgency, title, body)
+		return execwrap.Command("notify-send", "-u", urgency, title, body)
 	case "windows":
 		// Use PowerShell for Windows 10+ notifications with XML escaping (L:F-SEC-02)
 		xmlEscape := func(s string) string {
@@ -269,20 +273,9 @@ func (nd *NotificationDisplay) displayDesktopNotification(notif *JobNotification
 		cleanTitle := xmlEscape(title)
 		cleanBody := xmlEscape(body)
 		script := fmt.Sprintf(`[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; $xml = [Windows.Data.Xml.Dom.XmlDocument]::new(); $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1">%s</text><text id="2">%s</text></binding></visual></toast>'); $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("ZQK").Show($toast);`, cleanTitle, cleanBody)
-		cmd = execwrap.Command("powershell", "-Command", script)
+		return execwrap.Command("powershell", "-Command", script)
 	default:
-		// Unsupported platform
-		return
-	}
-
-	// Execute notification command (best effort - don't fail if it doesn't work)
-	if err := cmd.Run(); err != nil {
-		// Silently ignore - desktop notifications are optional
-		if nd != nil && nd.logger != nil {
-			SchedulerNotificationsLog(nd.logger).Debug(LogEventSchedulerNotificationsDesktopDisplayFailed).
-				WithFields(append([]logging.Field{logging.String("os", runtime.GOOS)}, logErrField(err)...)...).
-				Log()
-		}
+		return nil
 	}
 }
 
@@ -329,70 +322,6 @@ func populateCompletedNotification(notif *JobNotification, jobID, jobTitle, jobD
 	}).OrElse(func() {
 		notif.Message = fmt.Sprintf("Job %s completed", jobID)
 	}).Run()
-}
-
-func extractNotificationTestFailures(metadata map[string]any) ([]string, map[string]any) {
-	var testFailures []string
-	if tf, ok := metadata[KeyTestFailures].([]string); ok {
-		testFailures = tf
-	} else if tfAny, ok := metadata[KeyTestFailures].([]any); ok {
-		testFailures = make([]string, 0, len(tfAny))
-		for _, v := range tfAny {
-			if s, ok := v.(string); ok {
-				testFailures = append(testFailures, s)
-			}
-		}
-	}
-	testSummary, _ := metadata[KeyTestSummary].(map[string]any)
-	return testFailures, testSummary
-}
-
-func populateTestFailureNotification(notif *JobNotification, jobID, jobTitle string, testFailures []string, testSummary map[string]any) {
-	notif.Error = nil
-	when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-		notif.Title = fmt.Sprintf("%s - Tests Failed", jobTitle)
-	}).OrElse(func() {
-		notif.Title = "Test Bundle - Tests Failed"
-	}).Run()
-
-	var message strings.Builder
-	if len(testFailures) > 0 {
-		when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-			fmt.Fprintf(&message, "%s (%s) ran successfully, but %d test(s) failed", jobTitle, jobID, len(testFailures))
-		}).OrElse(func() {
-			fmt.Fprintf(&message, "Test bundle %s ran successfully, but %d test(s) failed", jobID, len(testFailures))
-		}).Run()
-		if testSummary != nil {
-			if total, ok := testSummary["total_tests"].(int); ok && total > 0 {
-				passed, _ := testSummary["passed_tests"].(int)
-				failed, _ := testSummary["failed_tests"].(int)
-				skipped, _ := testSummary["skipped_tests"].(int)
-				fmt.Fprintf(&message, "\n  Test results: %d passed, %d failed, %d skipped (of %d total)", passed, failed, skipped, total)
-			}
-		}
-		message.WriteString("\n  Failed tests:")
-		maxFailures := len(testFailures)
-		if maxFailures > 5 {
-			maxFailures = 5
-		}
-		for i := 0; i < maxFailures; i++ {
-			fmt.Fprintf(&message, "\n    - %s", testFailures[i])
-		}
-		if len(testFailures) > maxFailures {
-			fmt.Fprintf(&message, "\n    ... and %d more", len(testFailures)-maxFailures)
-		}
-	} else {
-		when.When(func() bool { return jobTitle != emptyValue }).Then(func() {
-			fmt.Fprintf(&message, "%s (%s) ran successfully, but some test(s) failed", jobTitle, jobID)
-		}).OrElse(func() {
-			fmt.Fprintf(&message, "Test bundle %s ran successfully, but some test(s) failed", jobID)
-		}).Run()
-		message.WriteString("\n  (Unable to parse test output for detailed failure information)")
-	}
-	notif.Message = message.String()
-	if notif.Priority > PriorityMedium {
-		notif.Priority = PriorityMedium
-	}
 }
 
 func populateExecutionFailureNotification(notif *JobNotification, jobID, jobTitle, jobDescription string, err error) {
@@ -456,13 +385,7 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 	case notificationEventCompleted:
 		populateCompletedNotification(notif, jobID, jobTitle, jobDescription, duration)
 	case notificationEventFailed:
-		isTestFailure, _ := metadata["is_test_failure"].(bool)
-		if isTestFailure {
-			testFailures, testSummary := extractNotificationTestFailures(metadata)
-			populateTestFailureNotification(notif, jobID, jobTitle, testFailures, testSummary)
-		} else {
-			populateExecutionFailureNotification(notif, jobID, jobTitle, jobDescription, err)
-		}
+		populateExecutionFailureNotification(notif, jobID, jobTitle, jobDescription, err)
 		ensureMinimumFailurePriority(notif, priority)
 	case notificationEventStatusUpdate:
 		notif.Title = "Job Status Update"

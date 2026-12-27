@@ -13,7 +13,6 @@ const (
 	LogEventRunWrapperCommandTimedOut                            = JobTypeRunWrapper + "_command_timed_out"
 	LogEventRunWrapperCommandFailed                              = JobTypeRunWrapper + "_command_failed"
 	LogEventRunWrapperCommandStderr                              = JobTypeRunWrapper + "_command_stderr"
-	LogEventRunWrapperTestFailureFlagSet                         = JobTypeRunWrapper + "_test_failure_flag_set"
 	LogEventRunWrapperRetryingCommand                            = JobTypeRunWrapper + "_retrying_command"
 	LogEventRunWrapperBootstrapTestRootFailed                    = JobTypeRunWrapper + "_bootstrap_test_root_failed"
 	LogEventRunWrapperCommandStillRunning                        = JobTypeRunWrapper + "_command_still_running"
