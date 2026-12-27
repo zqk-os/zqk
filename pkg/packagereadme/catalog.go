@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -174,9 +175,9 @@ func writeCatalogIndexTable(b *strings.Builder, infos []packageInfo) {
 		importPath := "`" + pi.ImportPath + "`"
 		filesCol := fmt.Sprintf("%d+%d", pi.ImplCount, pi.TestCount)
 		testsCol := fmt.Sprintf("%d", pi.TestCount)
-		readmeCol := "❌ -"
+		readmeCol := strutil.GlyphFailureEmoji + " -"
 		if pi.HasReadme {
-			readmeCol = fmt.Sprintf("✅ [README](./%s/README.md)", pi.Name)
+			readmeCol = fmt.Sprintf(strutil.GlyphSuccessEmoji+" [README](./%s/README.md)", pi.Name)
 		}
 		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s |\n",
 			pkgLink, importPath, filesCol, testsCol, formatCatalogSubpkgsCol(pi.Subpkgs), readmeCol, pi.Description)
@@ -213,7 +214,7 @@ func renderCatalogIndex(target, importPrefix string, infos []packageInfo) string
 	b.WriteString("**Status**: Active  \n")
 	b.WriteString("**Last Updated**: AUTO-GENERATED - Do not edit manually\n\n")
 	b.WriteString("This directory contains Go packages for the ZQK project. Each package is a modular component with a defined boundary and contract.\n\n")
-	b.WriteString("**⚠️ This README is auto-generated. To update it, run:**\n")
+	b.WriteString("**" + strutil.GlyphWarning + " This README is auto-generated. To update it, run:**\n")
 	b.WriteString("```bash\n")
 	b.WriteString("./scripts/open-core/generate-code-readme-index.sh " + target + "\n")
 	b.WriteString("```\n\n")
