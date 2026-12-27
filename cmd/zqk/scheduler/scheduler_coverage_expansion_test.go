@@ -37,6 +37,7 @@ import (
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -294,8 +295,8 @@ func TestConvergenceAgentPrompt_Helpers(t *testing.T) {
 
 func TestConvergenceAgentPromptBacklog_Helpers(t *testing.T) {
 	// truncateRunesForPrompt
-	assert.Equal(t, "hello", truncateRunesForPrompt("hello", 10))
-	assert.Equal(t, "hell…", truncateRunesForPrompt("hello world", 4))
+	assert.Equal(t, "hello", strutil.TruncateRunesWithEllipsis("hello", 10))
+	assert.Equal(t, "hell…", strutil.TruncateRunesWithEllipsis("hello world", 4))
 
 	// isCriteriaRefToken
 	assert.True(t, isCriteriaRefToken("CRIT-123"))

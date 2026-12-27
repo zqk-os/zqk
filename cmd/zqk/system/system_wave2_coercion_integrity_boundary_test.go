@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -108,7 +109,7 @@ func TestWave2SystemCoercion_ObjectJSONYAMLAndIntegrityHelpers(t *testing.T) {
 	if coerceToObject("[unclosed", logger) != nil {
 		t.Fatal("expected nil for unparseable object string")
 	}
-	if truncateForLog("abcdef", 3) == "" {
+	if strutil.TruncateRunesWithSuffix("abcdef", 3) == "" {
 		t.Fatal("expected non-empty truncateForLog")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -222,8 +223,8 @@ func TestCycle120_MetricsHelpers_FilteringAndFormatting(t *testing.T) {
 	assert.Equal(t, "2.5m", formatDuration(150*time.Second))
 
 	// truncate tests
-	assert.Equal(t, "short", truncate("short", 10))
-	assert.Equal(t, "very lo...", truncate("very long string", 10))
+	assert.Equal(t, "short", strutil.TruncateRunes("short", 10))
+	assert.Equal(t, "very lo...", strutil.TruncateRunes("very long string", 10))
 
 	// contains tests
 	assert.True(t, strings.Contains("system check", "check"))

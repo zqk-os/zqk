@@ -398,7 +398,7 @@ func inspectKindList(cmd *cobra.Command, kind string, fields, filters []string, 
 			p.ID,
 			p.Status,
 			defaultStr(p.Priority, "-"),
-			truncateString(p.Title, 40),
+			strutil.TruncateRunes(p.Title, 40),
 			defaultStr(p.ClaimedBy, "-"),
 		)
 	}
@@ -845,10 +845,6 @@ func defaultStr(s, fallback string) string {
 		return fallback
 	}
 	return s
-}
-
-func truncateString(s string, maxLen int) string {
-	return strutil.TruncateRunes(s, maxLen)
 }
 
 func getTerminalWidth() int {

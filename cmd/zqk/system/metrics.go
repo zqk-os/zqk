@@ -218,7 +218,7 @@ func outputMetricsTable(cmd *cobra.Command, metrics []*clipkg.CommandMetrics) er
 
 	for _, m := range metrics {
 		fmt.Fprintf(&buf, "%-45s %7d %7d %8d %7d %9s %9s %6.1f%% %7d  %s\n",
-			truncate(m.NormalizedCmd, 45),
+			strutil.TruncateRunes(m.NormalizedCmd, 45),
 			m.InvocationCount,
 			m.SuccessCount,
 			m.AdvisoryCount,
@@ -269,10 +269,6 @@ func formatDuration(d time.Duration) string {
 		return fmt.Sprintf("%.1fs", d.Seconds())
 	}
 	return fmt.Sprintf("%.1fm", d.Minutes())
-}
-
-func truncate(s string, maxLen int) string {
-	return strutil.TruncateRunes(s, maxLen)
 }
 
 func outputMetrics(cmd *cobra.Command, metrics []*clipkg.CommandMetrics, _ *metricsOptions) error {
