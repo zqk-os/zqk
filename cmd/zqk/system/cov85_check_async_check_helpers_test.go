@@ -242,7 +242,7 @@ func TestCov85CheckAsyncHelpers_TargetResolutionAndDraftPlaneLookup(t *testing.T
 
 func TestCov85CheckAsyncHelpers_EnqueueFilesBatchesAndDefersWrongKind(t *testing.T) {
 	root := newSystemWave2TempRoot(t)
-	cmd, _ := newSystemWave2CmdOut(t, root, "json", nil)
+	cmd := newSystemWave2CmdOnly(t, root, "json", nil)
 	checkCtx := &AsyncCheckContext{
 		Cmd:                cmd,
 		Ctx:                cli.ContextForProjectAndProfile(root, "test"),
