@@ -162,6 +162,15 @@ curl -N \
   http://127.0.0.1:8787/v1/feed/stream
 ```
 
+Every streamed event, including `kernel_change`, carries an SSE `id:`. To resume after a disconnect, send the last id you processed:
+```bash
+curl -N \
+  -H "Authorization: Bearer $ZQK_FEED_TOKEN" \
+  -H "Last-Event-ID: $LAST_ID" \
+  http://127.0.0.1:8787/v1/feed/stream
+```
+Without a cursor the newest 50 events replay; with a cursor at most 500 replay (`?limit=` overrides, capped at 500). If the cursor can no longer be served in full, the stream sends an `event: gap` frame (`requested_id`, `oldest_servable_id`, `reason`) before replaying. See "SSE Stream Resume & Replay Limits" in the [CLI Agent Feed Subsystem Guide](CLI_FEED_SUBSYSTEM_GUIDE.md).
+
 ---
 
 ## 5. SMS Bridge Setup (Twilio & Generic) & Command Shortcuts

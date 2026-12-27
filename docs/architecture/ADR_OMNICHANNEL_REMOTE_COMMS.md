@@ -44,7 +44,8 @@ Remote transports follow ZQK's **Existing Adapter Pattern**: a single common cor
 
 1. **`GET /v1/feed/stream` (Server-Sent Events Live Tail):**
    - Streams live `agent_feed` events as `text/event-stream` (`Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`) with periodic SSE keepalive comments (`: keepalive`).
-   - Supports bounded backlog replay via `?since=<event_id>` (or standard `Last-Event-ID` header) and `?limit=<N>` (default `50`, capped at `500`; `limit=0` tails live only).
+   - Supports bounded backlog replay via `?since=<event_id>` (or standard `Last-Event-ID` header) and `?limit=<N>` (default `50` without a cursor and `500` with one, capped at `500`; `limit=0` tails live only).
+   - Every frame carries an SSE `id:`; rows without an `event_id` (e.g. `kernel_change`) get a synthetic `FLN-<offset>-<hash>` id. A cursor that is unknown or older than the replay window yields an `event: gap` frame (`reason`, `requested_id`, `oldest_servable_id`, `skipped`, `replay_limit`) before replay instead of silent loss.
    - Clears the per-request write deadline via `http.ResponseController` while retaining `http.Server.WriteTimeout` for non-streaming endpoints, and terminates cleanly on client disconnect (`r.Context().Done()`).
 2. **`POST /v1/bridge/{channel}` (Webhook Ingress):**
    - Routes webhook payloads through `pkg/agentfeed/bridge.Parse(channel, body)` and appends a typed `steering` event onto `agent_feed` via `bridge.ToSteerInput` + `agentfeed.AppendEvent`, triggering the peer-wake membrane and returning a structured JSON receipt (`event_id`, `feed_id`, `sender`, `channel`, `external_id`, `peer_wake`).
