@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -194,7 +195,10 @@ func outputMetricsTable(cmd *cobra.Command, metrics []*clipkg.CommandMetrics) er
 	if len(metrics) == 0 {
 		return cli.WriteOutput(cmd, []byte("No metrics found.\n"))
 	}
+	return cli.WriteOutput(cmd, formatMetricsTable(metrics))
+}
 
+func formatMetricsTable(metrics []*clipkg.CommandMetrics) []byte {
 	var buf bytes.Buffer
 	// One-line summary for quick observability
 	totalInv, totalFail, totalAdvisory, totalTimeout := 0, 0, 0, 0
@@ -212,26 +216,49 @@ func outputMetricsTable(cmd *cobra.Command, metrics []*clipkg.CommandMetrics) er
 		len(metrics), totalInv, totalFail, errPct, totalAdvisory, totalTimeout)
 	buf.WriteString("Command Metrics Summary\n")
 	buf.WriteString("=======================\n\n")
-	fmt.Fprintf(&buf, "%-45s %7s %7s %8s %7s %9s %9s %7s %7s  %s\n",
-		"Command", "Count", "Success", "Advisory", "Failed", "Avg Time", "Baseline", "Err %", "Timeout", "Non-Zero Exits")
-	buf.WriteString("----------------------------------------------------------------------------------------------------------------------------------------\n")
-
-	for _, m := range metrics {
-		fmt.Fprintf(&buf, "%-45s %7d %7d %8d %7d %9s %9s %6.1f%% %7d  %s\n",
-			strutil.TruncateRunes(m.NormalizedCmd, 45),
-			m.InvocationCount,
-			m.SuccessCount,
-			m.AdvisoryCount,
-			m.FailureCount,
-			formatDuration(m.AvgDuration),
-			formatDuration(m.BaselineDuration),
-			m.ErrorRate,
-			m.TimeoutCount,
-			formatNonZeroExits(m))
-	}
-
+	buf.WriteString(metricsSummaryTable(metrics).String())
 	fmt.Fprintf(&buf, "\nTotal commands: %d\n", len(metrics))
-	return cli.WriteOutput(cmd, buf.Bytes())
+	return buf.Bytes()
+}
+
+const (
+	metricsCommandWidth = 45
+	metricsRuleWidth    = 136
+	// metricsExitsGap widens the single-space separator to two spaces before the last column.
+	metricsExitsGap = " "
+)
+
+var (
+	metricsSummaryHeaders = []string{"Command", "Count", "Success", "Advisory", "Failed", "Avg Time", "Baseline", "Err %", "Timeout", metricsExitsGap + "Non-Zero Exits"}
+	metricsSummaryWidths  = []int{metricsCommandWidth, 7, 7, 8, 7, 9, 9, 7, 7}
+	metricsSummaryAlign   = []strutil.Align{strutil.AlignLeft, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight, strutil.AlignRight}
+)
+
+func metricsSummaryTable(metrics []*clipkg.CommandMetrics) strutil.Table {
+	rows := make([][]string, 0, len(metrics))
+	for _, m := range metrics {
+		rows = append(rows, []string{
+			strutil.TruncateRunes(m.NormalizedCmd, metricsCommandWidth),
+			strconv.Itoa(m.InvocationCount),
+			strconv.Itoa(m.SuccessCount),
+			strconv.Itoa(m.AdvisoryCount),
+			strconv.Itoa(m.FailureCount),
+			strutil.FormatDurationDecimal(m.AvgDuration),
+			strutil.FormatDurationDecimal(m.BaselineDuration),
+			fmt.Sprintf("%.1f%%", m.ErrorRate),
+			strconv.Itoa(m.TimeoutCount),
+			metricsExitsGap + formatNonZeroExits(m),
+		})
+	}
+	return strutil.Table{
+		Headers:         metricsSummaryHeaders,
+		HeaderRule:      "-",
+		HeaderRuleWidth: metricsRuleWidth,
+		Rows:            rows,
+		Separator:       strutil.NarrowColumnSeparator,
+		Widths:          metricsSummaryWidths,
+		Align:           metricsSummaryAlign,
+	}
 }
 
 func formatNonZeroExits(m *clipkg.CommandMetrics) string {
@@ -259,16 +286,6 @@ func formatCountBreakdown(counts map[string]int) string {
 		parts = append(parts, fmt.Sprintf("%s:%d", k, counts[k]))
 	}
 	return strings.Join(parts, ",")
-}
-
-func formatDuration(d time.Duration) string {
-	if d < time.Second {
-		return fmt.Sprintf("%dms", d.Milliseconds())
-	}
-	if d < time.Minute {
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	}
-	return fmt.Sprintf("%.1fm", d.Minutes())
 }
 
 func outputMetrics(cmd *cobra.Command, metrics []*clipkg.CommandMetrics, _ *metricsOptions) error {

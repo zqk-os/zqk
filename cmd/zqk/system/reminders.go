@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -79,28 +80,18 @@ func showReminders(ctx *cli.Context, cmd *cobra.Command) error {
 
 			modTime := info.ModTime()
 			age := time.Since(modTime)
-			wave7WriteReminderStringf(&b, "\n⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatReminderDuration(age))
+			wave7WriteReminderStringf(&b, "\n⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), strutil.FormatDurationAge(age))
 			b.WriteString("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 			b.WriteString("\n")
 		}
 	}
 
 	if !hasReminders {
-		b.WriteString("✅ No active reminders\n")
+		b.WriteString(strutil.GlyphSuccessEmoji + " No active reminders\n")
 		return cli.WriteOutput(cmd, []byte(b.String()))
 	}
 
 	return cli.WriteOutput(cmd, []byte(b.String()))
-}
-
-func formatReminderDuration(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("%.0fs", d.Seconds())
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%.0fm", d.Minutes())
-	}
-	return fmt.Sprintf("%.1fh", d.Hours())
 }
 
 // checkCLIReminder checks for CLI reminder and displays it if present (routes via cli.WriteOutput).
@@ -125,7 +116,7 @@ func checkCLIReminder(cmd *cobra.Command, projectRoot string) bool {
 
 		modTime := info.ModTime()
 		age := time.Since(modTime)
-		wave7WriteReminderStringf(&b, "⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), formatDuration(age))
+		wave7WriteReminderStringf(&b, "⏰ Last updated: %s (%s ago)\n", modTime.Format("2006-01-02 15:04:05"), strutil.FormatDurationDecimal(age))
 		b.WriteString("🚨 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 		b.WriteString("\n")
 		logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(b.String())))
