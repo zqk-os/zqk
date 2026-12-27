@@ -17,6 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentclaim"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -563,63 +564,62 @@ func writeBoundaryJobStateYAML(t *testing.T, path string, st JobExecutionState) 
 	require.NoError(t, fileutil.WriteSecureFile(path, raw))
 }
 
-func TestBoundaryW3_IdleCleanupWorktreesAndForceRemove(t *testing.T) {
+type noOpenFiles struct{}
+
+func (noOpenFiles) OpenPaths(context.Context) (*diskmaint.OpenSet, error) {
+	return diskmaint.NewOpenSet(nil), nil
+}
+
+// isolateSchedulerTestGit keeps git in temp repos away from the caller's
+// repository (hooks export GIT_DIR and friends) and user config.
+func isolateSchedulerTestGit(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func TestBoundaryW3_IdleCleanupReapsOnlyEndedMergedWorktrees(t *testing.T) {
 	root, store, ctx, sec, logger, sched := newBoundarySchedulerInst(t)
 	assert.NotNil(t, sched)
-	hNil := NewIdleCleanupHandler(root, logger, nil)
-	checker := objects.GetGlobalStatusChecker()
-	staleDir := filepath.Join(root, "wt-stale")
-	freshDir := filepath.Join(root, "wt-fresh")
-	require.NoError(t, fileutil.EnsureDir(staleDir))
-	require.NoError(t, fileutil.EnsureDir(freshDir))
-	oldTime := time.Now().Add(-48 * time.Hour)
-	require.NoError(t, fileutil.Chtimes(staleDir, oldTime, oldTime))
-
-	// Nil storage: stale dropped, fresh kept.
-	r1, drop1 := hNil.shouldDropAgentWorktree(ctx, sec, checker, "ATK-1", staleDir)
-	assert.True(t, drop1)
-	assert.Equal(t, "no_storage_stale_mtime", r1)
-	_, drop2 := hNil.shouldDropAgentWorktree(ctx, sec, checker, "ATK-1", freshDir)
-	assert.False(t, drop2)
-
-	// With storage: missing object, terminal object, stale active object, fresh active object.
-	h := NewIdleCleanupHandler(root, logger, store)
-	r3, drop3 := h.shouldDropAgentWorktree(ctx, sec, checker, "ATK-MISSING", freshDir)
-	assert.True(t, drop3)
-	assert.Equal(t, "object_missing", r3)
-	require.NoError(t, store.Create(ctx, sec, map[string]any{
-		objects.FieldKeyID: "ATK-DONE-1", objects.FieldKeyKind: objects.KindAgentTask,
-		objects.FieldKeyTitle: "Done", objects.FieldKeyDescription: "Done desc",
-		objects.FieldKeyStatus: objects.ObjectStatusArchived, objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
-	}))
-	r4, drop4 := h.shouldDropAgentWorktree(ctx, sec, checker, "ATK-DONE-1", freshDir)
-	assert.True(t, drop4)
-	assert.Contains(t, r4, "terminal_status:")
-	require.NoError(t, store.Create(ctx, sec, map[string]any{
-		objects.FieldKeyID: "ATK-ACT-1", objects.FieldKeyKind: objects.KindAgentTask,
-		objects.FieldKeyTitle: "Active", objects.FieldKeyDescription: "Act desc",
-		objects.FieldKeyStatus: objects.ObjectStatusApproved, objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaDefaultOperator,
-	}))
-	r5, drop5 := h.shouldDropAgentWorktree(ctx, sec, checker, "ATK-ACT-1", staleDir)
-	assert.True(t, drop5)
-	assert.Equal(t, "stale_active_mtime", r5)
-	_, drop6 := h.shouldDropAgentWorktree(ctx, sec, checker, "ATK-ACT-1", freshDir)
-	assert.False(t, drop6)
-
-	// forceRemoveWorktreePath hazard guard (refuses root) + real legacy git worktree prune.
-	h.forceRemoveWorktreePath(ctx, SLog(logger), root, "hazard")
-	assert.True(t, fileutil.Exists(root))
-	require.NoError(t, runGit(ctx, root, "init", "-b", "main"))
-	require.NoError(t, runGit(ctx, root, "config", "user.email", "test@example.com"))
-	require.NoError(t, runGit(ctx, root, "config", "user.name", "Test"))
+	for id, status := range map[string]string{"ATK-DONE-1": objects.ObjectStatusArchived, "ATK-ACT-1": objects.ObjectStatusApproved} {
+		require.NoError(t, store.Create(ctx, sec, map[string]any{
+			objects.FieldKeyID: id, objects.FieldKeyKind: objects.KindAgentTask,
+			objects.FieldKeyTitle: id, objects.FieldKeyDescription: id + " desc",
+			objects.FieldKeyStatus: status,
+		}))
+	}
+	isolateSchedulerTestGit(t)
+	container := t.TempDir()
+	t.Setenv(zqkenv.AgentWorktreeRoot().Key, container)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		require.NoError(t, runGit(ctx, dir, args...), "git %v", args)
+	}
+	git(root, "init", "-q", "-b", "main")
+	git(root, "config", "user.email", "test@example.com")
+	git(root, "config", "user.name", "Test")
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(root, "f.txt"), []byte("ok\n")))
-	require.NoError(t, runGit(ctx, root, "add", "f.txt"))
-	require.NoError(t, runGit(ctx, root, "commit", "-m", "init"))
+	git(root, "add", "f.txt")
+	git(root, "commit", "-q", "-m", "init")
+	for _, id := range []string{"ATK-DONE-1", "ATK-ACT-1"} {
+		git(root, "worktree", "add", "-q", "-b", "agent/"+id, filepath.Join(container, id))
+	}
 	legacyWT := filepath.Join(t.TempDir(), "legacy-wt")
-	require.NoError(t, runGit(ctx, root, "worktree", "add", "-b", "feat-legacy", legacyWT))
+	git(root, "worktree", "add", "-q", "-b", "feat-legacy", legacyWT)
 	veryOld := time.Now().Add(-72 * time.Hour)
 	require.NoError(t, fileutil.Chtimes(legacyWT, veryOld, veryOld))
-	assert.GreaterOrEqual(t, h.pruneLegacyGitWorktrees(ctx, SLog(logger)), 1)
+
+	h := NewIdleCleanupHandler(root, logger, store)
+	h.openFiles = noOpenFiles{}
+	require.NoError(t, h.Execute(ctx, &ScheduledJob{ID: "SCH-IDLE-W3"}))
+	assert.NoDirExists(t, filepath.Join(container, "ATK-DONE-1"), "ended, clean, merged agent worktree is reaped")
+	assert.DirExists(t, filepath.Join(container, "ATK-ACT-1"), "worktree of an active task is kept")
+	assert.DirExists(t, legacyWT, "unlinked worktrees are never removed by age")
+	assert.FileExists(t, filepath.Join(root, "f.txt"), "primary checkout is untouched")
 }
 
 func TestBoundaryW3_JobStateRegistryMigrationDeferAndStaleLocks(t *testing.T) {

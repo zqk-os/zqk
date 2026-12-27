@@ -630,10 +630,6 @@ func TestExtended_IdleCleanupDeep(t *testing.T) {
 	ich := NewIdleCleanupHandler(tmpDir, logger, sp)
 	_ = ich.Execute(context.Background(), &ScheduledJob{ID: "idle-clean"})
 
-	reason, drop := ich.shouldDropAgentWorktree(context.Background(), nil, nil, "agent-1", filepath.Join(tmpDir, "agent-1"))
-	_ = reason
-	_ = drop
-
 	_, _ = runGitOutput(context.Background(), tmpDir, "status")
 	_ = runGit(context.Background(), tmpDir, "status")
 }

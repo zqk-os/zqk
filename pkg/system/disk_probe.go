@@ -31,8 +31,8 @@ const (
 	// DiskStatusFail indicates available disk space is below the fail threshold or the volume capacity is invalid.
 	DiskStatusFail = "FAIL"
 
-	diskRemediationWarn = "Free disk space by cleaning Go build caches (go clean -cache), unused container images, or stale worktrees."
-	diskRemediationFail = "Critically low disk space; builds and swarm runs risk ENOSPC failure. Run 'go clean -cache -testcache', prune stale worktrees, and free host volume space before continuing."
+	diskRemediationWarn = "Free disk space with 'zqk system disk-maintenance' (preview with --dry-run; trims unused Go/golangci-lint cache entries, stale scratch, and ended merged agent worktrees); also prune unused container images."
+	diskRemediationFail = "Critically low disk space; builds and swarm runs risk ENOSPC failure. Run 'zqk system disk-maintenance' and free host volume space before continuing; see docs/guides/DISK_MAINTENANCE_GUIDE.md."
 	diskRemediationZero = "Verify the workspace path resides on a mounted, healthy filesystem with nonzero capacity."
 )
 

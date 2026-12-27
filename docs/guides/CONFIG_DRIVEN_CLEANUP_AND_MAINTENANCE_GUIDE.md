@@ -62,6 +62,7 @@ flowchart TD
         Dispatcher -- "reap_temp_files" --> ExecTemp["resourcehygiene.ReapOrphanedTempFiles"]
         Dispatcher -- "enforce_log_retention" --> ExecLogs["resourcehygiene.EnforceLogRetention"]
         Dispatcher -- "reap_orphaned_processes" --> ExecProcs["resourcehygiene.ReapOrphanedProcesses"]
+        Dispatcher -- "disk_maintenance" --> ExecDisk["diskmaint.Run (caches, scratch, worktrees)"]
     end
 ```
 
@@ -131,6 +132,9 @@ steps:
     max_size_bytes: 10485760
 
   - type: reap_orphaned_processes
+
+  - type: disk_maintenance
+    only: [caches, scratch, worktrees]
 ```
 
 ### Step Specification & Parameter Details
@@ -146,6 +150,7 @@ steps:
 | `reap_temp_files` | — | `older_than` / `threshold` (duration, default 30m) | Sweeps scratch directories for orphaned temporary buffers and evicts expired descriptors via `resourcehygiene.ReapOrphanedTempFiles`. |
 | `enforce_log_retention` | — | `max_age` (duration, default 48h), `max_size_bytes` (int, default 10MB) | Enforces dual time-and-size retention ceilings across structured logs via `resourcehygiene.EnforceLogRetention`. |
 | `reap_orphaned_processes` | — | — | Inspects process table for detached worker child processes whose parent PID has terminated via `resourcehygiene.ReapOrphanedProcesses`. |
+| `disk_maintenance` | — | `dry_run` (bool), `ignore_threshold` (bool), `only` (list: `caches`, `scratch`, `worktrees`) | Runs `zqk system disk-maintenance` in-process with the `maintenance.disk` settings from `config/zqk.yaml`. Does nothing while free space is above the threshold. Fails the step (exit code 2 semantics) when free space is still below it afterwards, so keep it last. See [Disk Maintenance Guide](./DISK_MAINTENANCE_GUIDE.md). |
 
 ### Duration Expression Parsing
 

@@ -13,10 +13,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 
 	"github.com/zqk-os/zqk/pkg/cleanup"
+	"github.com/zqk-os/zqk/pkg/diskmaint"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -32,14 +34,24 @@ const (
 type CleanupConfigHandler struct {
 	projectRoot string
 	logger      logging.Logger
+	storage     storagepkg.ObjectStorageProvider
+	// diskMaintenance runs the disk_maintenance step; tests replace it.
+	diskMaintenance func(context.Context, diskmaint.Options) (*diskmaint.Report, error)
 }
 
 // NewCleanupConfigHandler creates a handler that loads cleanup config and runs steps.
-// NewCleanupConfigHandler creates a new cleanup config handler
+// Without storage, the disk_maintenance step keeps every worktree.
 func NewCleanupConfigHandler(projectRoot string, logger logging.Logger) CleanupConfigHandlerInterface {
+	return NewCleanupConfigHandlerWithStorage(projectRoot, logger, nil)
+}
+
+// NewCleanupConfigHandlerWithStorage lets the disk_maintenance step look up agent task status.
+func NewCleanupConfigHandlerWithStorage(projectRoot string, logger logging.Logger, storage storagepkg.ObjectStorageProvider) CleanupConfigHandlerInterface {
 	return &CleanupConfigHandler{
-		projectRoot: projectRoot,
-		logger:      logger,
+		projectRoot:     projectRoot,
+		logger:          logger,
+		storage:         storage,
+		diskMaintenance: diskmaint.Run,
 	}
 }
 
@@ -98,6 +110,8 @@ func (h *CleanupConfigHandler) runStep(ctx context.Context, job *ScheduledJob, w
 		return h.runReapOrphanedProcesses(workDir, step.Params)
 	case "sweep_root_artifacts":
 		return h.runSweepRootArtifacts(workDir, step.Params)
+	case "disk_maintenance":
+		return h.runDiskMaintenanceStep(ctx, job, step.Params)
 	default:
 		SLog(h.logger).Debug(LogEventCleanupStepNotImplemented).
 			JobID(job.ID).

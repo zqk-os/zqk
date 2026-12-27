@@ -531,16 +531,9 @@ func TestBoundaryW2_EvaluationAdaptersAndIdleCleanup(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, mRes.ObjectUpdateBody)
 
-	// IdleCleanupHandler.Execute + shouldDropAgentWorktree branches.
+	// IdleCleanupHandler.Execute outside a git checkout reaps nothing and does not fail.
 	ih := NewIdleCleanupHandler(root, logger, store)
 	require.NoError(t, ih.Execute(ctx, &ScheduledJob{ID: "SCH-IDLE-1"}))
-	wtDir := filepath.Join(t.TempDir(), "ATK-MISSING")
-	require.NoError(t, fileutil.EnsureDir(wtDir))
-	reason, drop := ih.shouldDropAgentWorktree(ctx, sec, objects.GetGlobalStatusChecker(), "ATK-MISSING", wtDir)
-	assert.True(t, drop)
-	assert.Equal(t, "object_missing", reason)
-	_, dropNil := NewIdleCleanupHandler(root, logger, nil).shouldDropAgentWorktree(ctx, sec, objects.GetGlobalStatusChecker(), "ATK-1", wtDir)
-	assert.False(t, dropNil)
 }
 
 func TestBoundaryW2_CriticalPackagesHealthSlackAndThreadCount(t *testing.T) {
