@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testrunner"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -255,7 +256,7 @@ func resolveOrchestrationValidation(ctx context.Context, state *orchestratorStat
 
 func reportUnconfiguredValidation(ctx context.Context, state *orchestratorState, itemID, title string, skipped []string) {
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "ℹ️  No validation configured for '%s' (%s): no runnable bound test case, no agent.validation_command project setting, and no go.mod. The task has no Validation Phase step; bind a test case with `%s` or set agent.validation_command in config/zqk.yaml.\n",
+	fmt.Fprintf(&msg, strutil.GlyphInfo+"  No validation configured for '%s' (%s): no runnable bound test case, no agent.validation_command project setting, and no go.mod. The task has no Validation Phase step; bind a test case with `%s` or set agent.validation_command in config/zqk.yaml.\n",
 		title, itemID, paths.CLIInvocation("test bind <TST-id> --bli "+itemID))
 	for _, entry := range skipped {
 		fmt.Fprintf(&msg, "   - skipped linked test case %s\n", entry)

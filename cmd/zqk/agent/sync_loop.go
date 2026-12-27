@@ -34,6 +34,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification"
@@ -678,7 +679,7 @@ func (r *syncLoopRunner) runSystemVerificationLayer(
 	if verificationTriggered {
 		updates := stepFieldUpdateMap(currentTask, updatedSteps)
 		if uErr := r.sp.Update(ctx, r.secCtx, r.taskID, updates); uErr != nil {
-			writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ System verification layer failed to persist update: %v\n", uErr))
+			writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" System verification layer failed to persist update: %v\n", uErr))
 		}
 		return true, nil
 	}
@@ -712,9 +713,9 @@ func (r *syncLoopRunner) evaluatePendingVerificationStep(
 		// race and leave steps stuck at pending_verification.
 		stepFieldUpdates := stepFieldUpdateMap(currentTask, steps)
 		if errMut := applyStateMutationWithFields(ctx, r.secCtx, r.sp, r.taskID, koi.Kind(currentTask), r.validator, r.auditStream, objects.ObjectStatusError, stepFieldUpdates); errMut != nil {
-			writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Failed to apply state mutation: %v\n", errMut))
+			writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Failed to apply state mutation: %v\n", errMut))
 		}
-		writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Max verification loop limit reached (%d/%d attempts). Transitioning task %s to error.\n", attempts, maxAttempts, r.taskID))
+		writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Max verification loop limit reached (%d/%d attempts). Transitioning task %s to error.\n", attempts, maxAttempts, r.taskID))
 		return true
 	}
 
@@ -786,7 +787,7 @@ func (r *syncLoopRunner) mergeAgentWorktreeOnSuccess(ctx context.Context) string
 	// Swarm sync-loop: build-gate then commit worktree branch before teardown.
 	wtRoot := r.proc.ProjectRoot()
 	if bErr := worktreeBuildCheck(ctx, wtRoot); bErr != nil {
-		writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Worktree build gate failed for %s: %v\n", r.taskID, bErr))
+		writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Worktree build gate failed for %s: %v\n", r.taskID, bErr))
 		return objects.ObjectStatusError
 	}
 	branchName := "agent/" + r.taskID
@@ -803,13 +804,13 @@ func (r *syncLoopRunner) mergeAgentWorktreeOnSuccess(ctx context.Context) string
 
 	mainRepo, rErr := agentWorktreeMainRepo(wtRoot)
 	if rErr != nil {
-		writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Worktree studio checkout unresolved for %s: %v\n", r.taskID, rErr))
+		writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Worktree studio checkout unresolved for %s: %v\n", r.taskID, rErr))
 		return objects.ObjectStatusError
 	}
 	mergeCmd := execwrap.Command("git", "merge", branchName)
 	mergeCmd.Dir = mainRepo
 	if out, mErr := mergeCmd.CombinedOutput(); mErr != nil {
-		writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Worktree merge failed for %s: %v\n%s\n", r.taskID, mErr, string(out)))
+		writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Worktree merge failed for %s: %v\n%s\n", r.taskID, mErr, string(out)))
 		return objects.ObjectStatusError
 	}
 	return objects.ObjectStatusImplemented
@@ -818,7 +819,7 @@ func (r *syncLoopRunner) mergeAgentWorktreeOnSuccess(ctx context.Context) string
 func (r *syncLoopRunner) teardownAgentWorktree(ctx context.Context) {
 	mainRepo, rErr := agentWorktreeMainRepo(r.proc.ProjectRoot())
 	if rErr != nil {
-		writeSyncLoopOutput(r.cmd, fmt.Sprintf("❌ Worktree teardown skipped for %s: %v\n", r.taskID, rErr))
+		writeSyncLoopOutput(r.cmd, fmt.Sprintf(strutil.GlyphFailureEmoji+" Worktree teardown skipped for %s: %v\n", r.taskID, rErr))
 		return
 	}
 	maintenanceService := maintenance.NewGitMaintenanceService(mainRepo)
