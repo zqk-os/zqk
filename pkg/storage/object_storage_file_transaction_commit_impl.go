@@ -23,7 +23,11 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 		return false, nil
 	}
 
-	recs, prepErr := f.prepareBatchWALRecords(ctx, secCtx, tx.ops)
+	recs, transitions, prepErr := f.prepareBatchWALRecords(ctx, secCtx, tx.ops)
+	var gateErr *batchWALGateError
+	if errors.As(prepErr, &gateErr) {
+		return true, gateErr.err
+	}
 	if prepErr != nil || len(recs) != len(tx.ops) {
 		logging.LogSwallowedError(prepErr)
 		return false, nil
@@ -64,6 +68,9 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 	if failedAppend := appendErr; failedAppend != nil {
 		logging.LogSwallowedError(failedAppend)
 		return false, nil
+	}
+	for _, tr := range transitions {
+		f.triggerUpdateLifecycleHook(ctx, tr.kind, tr.from, tr.to, tr.obj)
 	}
 
 	if worker := f.loadWriteBehindWorker(); worker != nil {
@@ -267,52 +274,112 @@ func (tx *FileObjectTransaction) commitStageFinalize(deleteErrors []error) {
 	tx.committed = true
 }
 
-// prepareBatchWALRecords builds WAL records for transaction ops for write-behind batch append.
-// Returns (recs, nil) only when all ops can be prepared; otherwise returns (nil, err) and Commit falls back to per-op.
-func (f *FileObjectStorage) prepareBatchWALRecords(ctx context.Context, secCtx *pkgctx.SecurityContext, ops []fileTransactionOp) ([]*WALRecord, error) {
+// batchWALStatusTransition is a status change committed through the write-behind batch path. The
+// committing writer journals it once the batch is enqueued: the worker applies the op later against
+// the buffer overlay, where the prior status is no longer visible (GH #3556).
+type batchWALStatusTransition struct {
+	kind string
+	from string
+	to   string
+	obj  map[string]any
+}
+
+// batchWALGateError is a kind-gate refusal (for example agent_task commit evidence). It fails the
+// commit rather than falling back to the per-op path.
+type batchWALGateError struct{ err error }
+
+func (e *batchWALGateError) Error() string { return e.err.Error() }
+
+func (e *batchWALGateError) Unwrap() error { return e.err }
+
+// batchWALStatusGate runs the kind processors that validateObject runs on the per-op path, for a
+// status change that the batch path would otherwise persist unchecked.
+func (f *FileObjectStorage) batchWALStatusGate(ctx context.Context, kind, fromStatus string, merged map[string]any) error {
+	kctx := &KindProcessorContext{
+		Storage:       f,
+		ProjectRoot:   f.projectRoot,
+		CurrentStatus: fromStatus,
+		IDValidator:   f.idValidator,
+	}
+	if err := f.GetKindProcessors().Process(ctx, kctx, kind, merged); err != nil {
+		return &batchWALGateError{err: err}
+	}
+	return nil
+}
+
+// prepareBatchWALRecords builds WAL records for transaction ops for write-behind batch append, plus the
+// status transitions to journal after enqueue. Returns (recs, transitions, nil) only when all ops can be
+// prepared; a *batchWALGateError fails the commit, any other error makes Commit fall back to per-op.
+func (f *FileObjectStorage) prepareBatchWALRecords(ctx context.Context, secCtx *pkgctx.SecurityContext, ops []fileTransactionOp) ([]*WALRecord, []batchWALStatusTransition, error) {
 	recs := make([]*WALRecord, 0, len(ops))
+	var transitions []batchWALStatusTransition
 	for _, op := range ops {
 		var rec WALRecord
 		switch op.opType {
 		case OpCreate:
 			filePath, err := f.prepareObjectPath(op.id, op.kind)
 			if err != nil {
-				return nil, errfmt.Errorf(ConstStreamPreparePathStrErr, op.id, err)
+				return nil, nil, errfmt.Errorf(ConstStreamPreparePathStrErr, op.id, err)
 			}
 			if err := f.checkObjectExists(ctx, op.id, op.kind, filePath); err != nil {
-				return nil, errfmt.Errorf(ConstStreamCheckExistsStrErr, op.id, err)
+				return nil, nil, errfmt.Errorf(ConstStreamCheckExistsStrErr, op.id, err)
 			}
 			if err := f.validateObjectBeforeCreation(ctx, op.obj, op.kind, secCtx); err != nil {
-				return nil, errfmt.Errorf(ConstStreamValidateStrErr, op.id, err)
+				return nil, nil, errfmt.Errorf(ConstStreamValidateStrErr, op.id, err)
 			}
 			data, err := f.marshalObjectForCreation(op.obj, filePath)
 			if err != nil {
-				return nil, errfmt.Errorf(ConstStreamMarshalStrErr, op.id, err)
+				return nil, nil, errfmt.Errorf(ConstStreamMarshalStrErr, op.id, err)
 			}
 			rec = WALRecord{Op: "create", Kind: op.kind, ID: op.id, DataB64: base64.StdEncoding.EncodeToString(data)}
 		case OpUpdate:
-			// Skip ID-change updates; Commit will fall back to per-op for the whole transaction
-			if newID := objects.GetString(op.updates, objects.FieldKeyID); newID != "" && newID != op.id {
-				return nil, errfmt.Errorf(ConstStreamUpdateStrChangesIdUsePerOpPath, op.id)
-			}
-			existing, err := f.Read(ctx, secCtx, op.id)
+			updateRec, tr, err := f.prepareBatchWALUpdate(ctx, secCtx, op)
 			if err != nil {
-				return nil, errfmt.Errorf("read %s: %w", op.id, err)
+				return nil, nil, err
 			}
-			applyFieldUpdates(existing, op.updates)
-			data, err := yaml.Marshal(existing)
-			if err != nil {
-				return nil, errfmt.Errorf(ConstStreamMarshalUpdateStrErr, op.id, err)
+			if tr != nil {
+				transitions = append(transitions, *tr)
 			}
-			rec = WALRecord{Op: "update", Kind: op.kind, ID: op.id, DataB64: base64.StdEncoding.EncodeToString(data)}
+			rec = updateRec
 		case OpDelete:
 			rec = WALRecord{Op: "delete", Kind: op.kind, ID: op.id}
 		default:
-			return nil, errfmt.Errorf(ConstStreamUnknownOpTypeQuote, op.opType)
+			return nil, nil, errfmt.Errorf(ConstStreamUnknownOpTypeQuote, op.opType)
 		}
 		recs = append(recs, &rec)
 	}
-	return recs, nil
+	return recs, transitions, nil
+}
+
+func (f *FileObjectStorage) prepareBatchWALUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, op fileTransactionOp) (WALRecord, *batchWALStatusTransition, error) {
+	// Skip ID-change updates; Commit will fall back to per-op for the whole transaction
+	if newID := objects.GetString(op.updates, objects.FieldKeyID); newID != "" && newID != op.id {
+		return WALRecord{}, nil, errfmt.Errorf(ConstStreamUpdateStrChangesIdUsePerOpPath, op.id)
+	}
+	existing, err := f.Read(ctx, secCtx, op.id)
+	if err != nil {
+		return WALRecord{}, nil, errfmt.Errorf("read %s: %w", op.id, err)
+	}
+	fromStatus := objects.GetString(existing, objects.FieldKeyStatus)
+	applyFieldUpdates(existing, op.updates)
+
+	var tr *batchWALStatusTransition
+	if toStatus := objects.GetString(existing, objects.FieldKeyStatus); toStatus != emptyValue && toStatus != fromStatus {
+		kind := op.kind
+		if kind == emptyValue {
+			kind = objects.GetString(existing, objects.FieldKeyKind)
+		}
+		if err := f.batchWALStatusGate(ctx, kind, fromStatus, existing); err != nil {
+			return WALRecord{}, nil, err
+		}
+		tr = &batchWALStatusTransition{kind: kind, from: fromStatus, to: toStatus, obj: maps.Clone(existing)}
+	}
+
+	data, err := yaml.Marshal(existing)
+	if err != nil {
+		return WALRecord{}, nil, errfmt.Errorf(ConstStreamMarshalUpdateStrErr, op.id, err)
+	}
+	return WALRecord{Op: "update", Kind: op.kind, ID: op.id, DataB64: base64.StdEncoding.EncodeToString(data)}, tr, nil
 }
 
 func (tx *FileObjectTransaction) rollbackAndLog(ctx context.Context) {

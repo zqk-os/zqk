@@ -187,7 +187,7 @@ func TestTransactionCommitWave2_PrepareBatchWALRecords_Boundaries(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			recs, err := fs.prepareBatchWALRecords(ctx, secCtx, tc.ops)
+			recs, _, err := fs.prepareBatchWALRecords(ctx, secCtx, tc.ops)
 			if err == nil {
 				t.Fatalf("expected error for %s, got recs=%v", tc.name, recs)
 			}
