@@ -29,12 +29,19 @@ func commitFile(t *testing.T, dir, name string) {
 	runGitIn(t, dir, "commit", "-q", "-m", name)
 }
 
+// initRepoWithCommit creates a temp git repository on branch with a single commit of file.
+func initRepoWithCommit(t *testing.T, branch, file string) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGitIn(t, dir, "init", "-q", "-b", branch)
+	commitFile(t, dir, file)
+	return dir
+}
+
 // TestEnforceTrunkTipFreshness_MasterTrunk_3503 reproduces GH #3503: a repo whose trunk is
 // master (no main branch, no remote) must pass the gate from a topic branch.
 func TestEnforceTrunkTipFreshness_MasterTrunk_3503(t *testing.T) {
-	dir := t.TempDir()
-	runGitIn(t, dir, "init", "-q", "-b", "master")
-	commitFile(t, dir, "a.txt")
+	dir := initRepoWithCommit(t, "master", "a.txt")
 	runGitIn(t, dir, "checkout", "-q", "-b", "topic")
 	commitFile(t, dir, "b.txt")
 
@@ -44,9 +51,7 @@ func TestEnforceTrunkTipFreshness_MasterTrunk_3503(t *testing.T) {
 // TestEnforceTrunkTipFreshness_UnlinkedBranchNamesRefs_3503 proves the gate still fails closed
 // on a branch with no shared history and that the error names the ref that was checked.
 func TestEnforceTrunkTipFreshness_UnlinkedBranchNamesRefs_3503(t *testing.T) {
-	dir := t.TempDir()
-	runGitIn(t, dir, "init", "-q", "-b", "master")
-	commitFile(t, dir, "a.txt")
+	dir := initRepoWithCommit(t, "master", "a.txt")
 	runGitIn(t, dir, "checkout", "-q", "--orphan", "orphan")
 	commitFile(t, dir, "z.txt")
 
@@ -58,9 +63,7 @@ func TestEnforceTrunkTipFreshness_UnlinkedBranchNamesRefs_3503(t *testing.T) {
 // TestEnforceTrunkTipFreshness_NoTrunkListsCandidates_3503 proves a repo with no recognizable
 // trunk fails closed and lists every ref it looked for.
 func TestEnforceTrunkTipFreshness_NoTrunkListsCandidates_3503(t *testing.T) {
-	dir := t.TempDir()
-	runGitIn(t, dir, "init", "-q", "-b", "develop")
-	commitFile(t, dir, "a.txt")
+	dir := initRepoWithCommit(t, "develop", "a.txt")
 
 	err := enforceTrunkTipFreshness(context.Background(), dir)
 	require.Error(t, err)
@@ -74,9 +77,7 @@ func TestEnforceTrunkTipFreshness_NoTrunkListsCandidates_3503(t *testing.T) {
 // in a newly initialized repo on main with origin/main at the same commit and a linked
 // worktree branched from main, claim must succeed even if a tag/ref triggers git stderr warnings.
 func TestEnforceTrunkTipFreshness_FreshMainOriginAndWorktree_3560(t *testing.T) {
-	dir := t.TempDir()
-	runGitIn(t, dir, "init", "-q", "-b", "main")
-	commitFile(t, dir, "init.txt")
+	dir := initRepoWithCommit(t, "main", "init.txt")
 	runGitIn(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
 
 	// 1. Directly on main at same commit as origin/main.
@@ -96,7 +97,7 @@ func TestEnforceTrunkTipFreshness_FreshMainOriginAndWorktree_3560(t *testing.T) 
 
 // TestEnforceTrunkTipFreshness_UnbornAndDivergedDiagnostics_3560 proves GH #3560 diagnostics:
 // zero-commit repos explain unborn HEAD + how to satisfy it, and diverged branches name
-// trunk ref, HEAD ref, commit SHAs, merge-base, and git rebase command.
+// trunk ref, HEAD ref, commit SHAs, merge-base, and git merge command.
 func TestEnforceTrunkTipFreshness_UnbornAndDivergedDiagnostics_3560(t *testing.T) {
 	emptyDir := t.TempDir()
 	runGitIn(t, emptyDir, "init", "-q", "-b", "main")
@@ -106,9 +107,7 @@ func TestEnforceTrunkTipFreshness_UnbornAndDivergedDiagnostics_3560(t *testing.T
 	require.Contains(t, err.Error(), "main")
 	require.Contains(t, err.Error(), "initial commit")
 
-	divDir := t.TempDir()
-	runGitIn(t, divDir, "init", "-q", "-b", "main")
-	commitFile(t, divDir, "base.txt")
+	divDir := initRepoWithCommit(t, "main", "base.txt")
 	runGitIn(t, divDir, "checkout", "-q", "-b", "feature/diverged")
 	commitFile(t, divDir, "feat.txt")
 	runGitIn(t, divDir, "checkout", "-q", "main")
