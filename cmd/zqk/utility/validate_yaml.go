@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NewValidateYAMLCmd creates a YAML validation command
@@ -142,7 +143,7 @@ func processSingleYAMLFile(cmd *cobra.Command, file string, ctx *cli.Context, lo
 	result.ValidCount++
 	if !flags.Quiet {
 		// Output success message for each file
-		msg := fmt.Sprintf("✓ %s is valid\n", file)
+		msg := fmt.Sprintf(strutil.GlyphSuccess+" %s is valid\n", file)
 		logging.LogSwallowedError(cli.WriteOutput(cmd, []byte(msg)))
 	}
 

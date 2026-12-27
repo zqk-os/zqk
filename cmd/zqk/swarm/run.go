@@ -27,6 +27,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scenario"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm/metabolism"
 	"github.com/zqk-os/zqk/pkg/swarm/pack"
 	"github.com/zqk-os/zqk/pkg/swarm/remote"
@@ -98,7 +99,7 @@ func runSwarmPackage(cmd *cobra.Command, targetPath string, dryRun bool, entrypo
 	out := cmd.OutOrStdout()
 	printSwarmSummary(out, pkg, selectedEntrypoint)
 	if dryRun {
-		fmt.Fprintf(out, "\n✓ Swarm validation successful (dry-run mode).\n")
+		fmt.Fprintf(out, "\n"+strutil.GlyphSuccess+" Swarm validation successful (dry-run mode).\n")
 		return nil
 	}
 
@@ -124,7 +125,7 @@ func runSwarmPackage(cmd *cobra.Command, targetPath string, dryRun bool, entrypo
 	refreshSwarmMaterializedView(opCtx, secCtx, sp, projectRoot)
 	emitSwarmFeedEvent(projectRoot, pkg, planID, selectedEntrypoint)
 
-	fmt.Fprintf(out, "\n✓ Swarm initialized and dispatch ready for %d agents.\n", len(pkg.Agents))
+	fmt.Fprintf(out, "\n"+strutil.GlyphSuccess+" Swarm initialized and dispatch ready for %d agents.\n", len(pkg.Agents))
 	fmt.Fprintf(out, "  • Graph Ingested:    %d kernel objects persisted, %d prompt templates stored\n", objectsPersisted, templatesStored)
 	fmt.Fprintf(out, "  • Active Plan:       %s\n", planID)
 	fmt.Fprintf(out, "  • Output Directory:  %s\n", outputDir)
