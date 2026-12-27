@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -64,20 +64,7 @@ func AppendCVSMeasurementEvent(projectRoot string, entry map[string]any) {
 	}
 }
 
-func truncateCVSHint(s string, maxRunes int) string {
-	s = strings.TrimSpace(s)
-	if maxRunes <= 0 || s == emptyValue {
-		return s
-	}
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes]) + "…"
-}
+var cvsHintTruncation = strutil.Truncation{Marker: strutil.Ellipsis, TrimSpace: true, KeepWhenUnlimited: true}
 
 // cvsMeasurementEventsEnabled returns false when job env sets CVS_MEASUREMENT_EVENTS to 0 or false (case-insensitive).
 func cvsMeasurementEventsEnabled(job *ScheduledJob) bool {

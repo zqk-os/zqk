@@ -52,7 +52,7 @@ func TestQueueWakeAttn_EmptyAndTruncation(t *testing.T) {
 	if !QueueWakeAttn(root, longMsg) {
 		t.Fatal("expected QueueWakeAttn with long message to succeed")
 	}
-	truncated := truncateRunes(longMsg, maxWakeAttnRunes)
+	truncated := wakeAttnTruncation.Apply(longMsg, maxWakeAttnRunes)
 	if !strings.HasSuffix(truncated, "…") {
 		t.Fatalf("expected truncated string to end with ellipsis, got %q", truncated)
 	}

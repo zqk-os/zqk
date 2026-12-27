@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // GeminiClient implements the Client interface using Google's Gemini API.
@@ -88,7 +89,7 @@ func (c *GeminiClient) doGenerateContent(ctx context.Context, payload any) (stri
 
 func (c *GeminiClient) GenerateIntent(ctx context.Context, code string) (string, error) {
 	if c.shouldMock() {
-		return fmt.Sprintf("Semantic intent for: %s", truncate(code, 50)), nil
+		return fmt.Sprintf("Semantic intent for: %s", strutil.TruncateRunesWithSuffix(code, 50)), nil
 	}
 
 	payload := map[string]any{
@@ -180,7 +181,7 @@ func (c *GeminiClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byte, 
 	if c.shouldMock() {
 		return AnalysisResult{
 			TruthScore: 1.0,
-			Summary:    fmt.Sprintf("Mock analysis: script '%s' matches %d frames", truncate(script, 50), len(frames)),
+			Summary:    fmt.Sprintf("Mock analysis: script '%s' matches %d frames", strutil.TruncateRunesWithSuffix(script, 50), len(frames)),
 		}, nil
 	}
 
@@ -226,7 +227,7 @@ func (c *GeminiClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byte, 
 func (c *GeminiClient) VerifyImage(ctx context.Context, image []byte, referenceImage []byte, textPrompt string) (AnalysisResult, error) {
 	return AnalysisResult{
 		TruthScore: 1.0,
-		Summary:    fmt.Sprintf("Mock analysis: image verified against prompt '%s'", truncate(textPrompt, 50)),
+		Summary:    fmt.Sprintf("Mock analysis: image verified against prompt '%s'", strutil.TruncateRunesWithSuffix(textPrompt, 50)),
 	}, nil
 }
 

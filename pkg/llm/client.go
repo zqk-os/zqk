@@ -483,7 +483,7 @@ func (c *OpenAIClient) doAnalysisRequest(ctx context.Context, content []map[stri
 func (c *OpenAIClient) GenerateIntent(ctx context.Context, code string) (string, error) {
 	if c.shouldMock() {
 		// Mock implementation for when no API key is provided
-		return fmt.Sprintf("Semantic intent for: %s", truncate(code, 50)), nil
+		return fmt.Sprintf("Semantic intent for: %s", strutil.TruncateRunesWithSuffix(code, 50)), nil
 	}
 
 	payload := map[string]any{
@@ -579,7 +579,7 @@ func (c *OpenAIClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byte, 
 		// Mock implementation for testing
 		return AnalysisResult{
 			TruthScore: 1.0,
-			Summary:    fmt.Sprintf("Mock analysis: script '%s' matches %d frames", truncate(script, 50), len(frames)),
+			Summary:    fmt.Sprintf("Mock analysis: script '%s' matches %d frames", strutil.TruncateRunesWithSuffix(script, 50), len(frames)),
 		}, nil
 	}
 
@@ -608,7 +608,7 @@ func (c *OpenAIClient) VerifyImage(ctx context.Context, image []byte, referenceI
 		// Mock implementation for testing
 		return AnalysisResult{
 			TruthScore: 1.0,
-			Summary:    fmt.Sprintf("Mock analysis: image verified against prompt '%s'", truncate(textPrompt, 50)),
+			Summary:    fmt.Sprintf("Mock analysis: image verified against prompt '%s'", strutil.TruncateRunesWithSuffix(textPrompt, 50)),
 		}, nil
 	}
 
@@ -749,8 +749,4 @@ func optionalFloatEnv(key string) *float64 {
 		return nil
 	}
 	return &v
-}
-
-func truncate(s string, max int) string {
-	return strutil.TruncateRunesWithSuffix(s, max)
 }

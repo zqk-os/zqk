@@ -8,22 +8,23 @@ import (
 	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestTruncateUTF8Bytes_PreservesValidUTF8(t *testing.T) {
 	t.Parallel()
 
-	if got := truncateUTF8Bytes("hello", 0); got != "" {
+	if got := strutil.CutUTF8Bytes("hello", 0); got != "" {
 		t.Fatalf("expected empty string for maxBytes=0, got %q", got)
 	}
-	if got := truncateUTF8Bytes("hello", -5); got != "" {
+	if got := strutil.CutUTF8Bytes("hello", -5); got != "" {
 		t.Fatalf("expected empty string for maxBytes<0, got %q", got)
 	}
 
 	// Build a string of 4-byte emoji runes that exceeds StewardEnqueueDetailMaxBytes
 	// and also test a cut right in the middle of a 3-byte rune (510 ASCII + 3-byte '€').
 	s := strings.Repeat("a", StewardEnqueueDetailMaxBytes-2) + "€€"
-	got := truncateUTF8Bytes(s, StewardEnqueueDetailMaxBytes)
+	got := strutil.CutUTF8Bytes(s, StewardEnqueueDetailMaxBytes)
 	if !utf8.ValidString(got) {
 		t.Fatalf("truncated string is not valid UTF-8: %q", got)
 	}
