@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
 
@@ -154,17 +155,25 @@ func renderMatrixEvaluateOutput(out io.Writer, targetFile, formatNorm string, sc
 	return nil
 }
 
+const matrixKeyValueSeparator = " : "
+
 func renderMatrixEvaluateTable(out io.Writer, sc *matrix.FileScorecard, eval *matrix.PolicyEvaluation) {
 	fmt.Fprintln(out, "================================================================================")
 	fmt.Fprintf(out, "  File Verification Scorecard: %s\n", sc.FilePath)
 	fmt.Fprintln(out, "================================================================================")
-	fmt.Fprintf(out, "Class        : %s\n", sc.FileClass)
-	fmt.Fprintf(out, "Evidence SHA : %s\n", sc.ContentHash)
-	fmt.Fprintf(out, "Evaluator    : %s\n", sc.Evaluator)
-	fmt.Fprintf(out, "Dimension    : %s\n", sc.Dimension)
-	fmt.Fprintf(out, "Policy ID    : %s\n", sc.PolicyID)
-	fmt.Fprintf(out, "Score        : %s\n", sc.DiamondLabel)
-	fmt.Fprintf(out, "Findings     : %d issue(s) reported\n", len(sc.Findings))
+	fmt.Fprint(out, strutil.KeyValueBlock{
+		Pairs: []strutil.KeyValue{
+			{Key: "Class", Value: string(sc.FileClass)},
+			{Key: "Evidence SHA", Value: sc.ContentHash},
+			{Key: "Evaluator", Value: sc.Evaluator},
+			{Key: "Dimension", Value: string(sc.Dimension)},
+			{Key: "Policy ID", Value: sc.PolicyID},
+			{Key: "Score", Value: sc.DiamondLabel},
+			{Key: "Findings", Value: fmt.Sprintf("%d issue(s) reported", len(sc.Findings))},
+		},
+		Separator: matrixKeyValueSeparator,
+		KeyWidth:  12,
+	}.String())
 
 	for _, f := range sc.Findings {
 		fmt.Fprintf(out, "  - [%s] line %d: %s (%s)\n", f.Severity, f.Line, f.Message, f.RuleID)
@@ -189,10 +198,16 @@ func renderMatrixEvaluateTable(out io.Writer, sc *matrix.FileScorecard, eval *ma
 	if eval.Remediation != nil {
 		fmt.Fprintln(out, "--------------------------------------------------------------------------------")
 		fmt.Fprintln(out, "Automatic Kernel Remediation Objects:")
-		fmt.Fprintf(out, "  Technical Debt : %s\n", eval.Remediation.TechnicalDebtID)
-		fmt.Fprintf(out, "  Backlog Item   : %s\n", eval.Remediation.BacklogItemID)
-		fmt.Fprintf(out, "  Assigned Fixer : %s\n", eval.Remediation.AssignedPersona)
-		fmt.Fprintf(out, "  Remediation    : %s\n", eval.Remediation.Status)
+		fmt.Fprint(out, strutil.KeyValueBlock{
+			Pairs: []strutil.KeyValue{
+				{Key: "Technical Debt", Value: eval.Remediation.TechnicalDebtID},
+				{Key: "Backlog Item", Value: eval.Remediation.BacklogItemID},
+				{Key: "Assigned Fixer", Value: eval.Remediation.AssignedPersona},
+				{Key: "Remediation", Value: eval.Remediation.Status},
+			},
+			Indent:    "  ",
+			Separator: matrixKeyValueSeparator,
+		}.String())
 	}
 	fmt.Fprintln(out, "================================================================================")
 }

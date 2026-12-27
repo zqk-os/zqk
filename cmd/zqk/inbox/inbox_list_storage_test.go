@@ -302,3 +302,37 @@ func TestCycle102_InboxList_EdgeCaseFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, jsonOut, "AGI-SPARSE-001")
 }
+
+func TestFormatInboxTable_PinsLayout(t *testing.T) {
+	items := []map[string]any{
+		{
+			objects.FieldKeyID:            "AGI-0001",
+			objects.FieldKeyStatus:        "proposed",
+			objects.FieldKeyTargetPersona: "PER-ENG",
+			objects.FieldKeySourceSession: "sess-1",
+			objects.FieldKeyInstruction:   "short instruction",
+		},
+		{
+			objects.FieldKeyID:            "AGI-1798352992935376000-882ae580-overflowing",
+			objects.FieldKeyStatus:        "approved",
+			objects.FieldKeyTargetPersona: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+			objects.FieldKeySourceSession: "",
+			objects.FieldKeyInstruction:   "Ünïcödé instruction that runs well past the forty rune limit",
+		},
+		{
+			objects.FieldKeyID:          "AGI-0003",
+			objects.FieldKeyInstruction: "exactly forty runes in this instruction!",
+		},
+	}
+
+	want := strings.Join([]string{
+		"ID                                       STATUS       PERSONA      SESSION                                  INSTRUCTION\n",
+		strings.Repeat("─", 120) + "\n",
+		"AGI-0001                                 proposed     PER-ENG      sess-1                                   short instruction\n",
+		"AGI-1798352992935376000-882ae580-overflowing approved     PER-COMMUNITY-SOFTWARE-ENGINEER                                          Ünïcödé instruction that runs well pa...\n",
+		"AGI-0003                                                                                                    exactly forty runes in this instruction!\n",
+		"\n",
+		"3 item(s)\n",
+	}, "")
+	assert.Equal(t, want, formatInboxTable(items))
+}
