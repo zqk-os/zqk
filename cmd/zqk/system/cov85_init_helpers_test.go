@@ -18,14 +18,17 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-// cov85InitFakeStore is an in-memory provider for the seeding and per-seat account paths.
+// cov85InitListScope names the provider List scope parameter so the fake can satisfy
+// storage.ObjectStorageProvider; it is the same type as storage.StorageContext.
+type cov85InitListScope = storage.StorageContext
+
+// cov85InitFakeStore is an in-memory provider for the seeding paths.
 // Methods outside List/Read/Create/Update are deliberately unimplemented.
 type cov85InitFakeStore struct {
 	storage.ObjectStorageProvider
 	objs       map[string]map[string]any
 	listErr    error
 	createErrs map[string]error
-	updateErr  error
 }
 
 func newCov85InitFakeStore(seed ...map[string]any) *cov85InitFakeStore {
@@ -36,7 +39,7 @@ func newCov85InitFakeStore(seed ...map[string]any) *cov85InitFakeStore {
 	return s
 }
 
-func (s *cov85InitFakeStore) List(_ context.Context, _ *pkgctx.SecurityContext, _ *storage.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+func (s *cov85InitFakeStore) List(_ context.Context, _ *pkgctx.SecurityContext, _ *cov85InitListScope, filter storage.ListFilter) (*storage.QueryResult, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
@@ -79,9 +82,6 @@ func (s *cov85InitFakeStore) Create(_ context.Context, _ *pkgctx.SecurityContext
 }
 
 func (s *cov85InitFakeStore) Update(_ context.Context, _ *pkgctx.SecurityContext, id string, updates map[string]any) error {
-	if s.updateErr != nil {
-		return s.updateErr
-	}
 	obj, ok := s.objs[id]
 	if !ok {
 		return storage.ErrObjectNotFound
