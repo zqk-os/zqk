@@ -3,7 +3,6 @@
 package attest
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqksession"
@@ -87,7 +85,7 @@ func newRecordCmd() *cobra.Command {
 		}
 
 		if jsonOut {
-			return printJSON(cmd, att)
+			return cli.PrintJSON(cmd, att)
 		}
 		cmd.Printf("Attestation recorded: %s\n", att.ID)
 		cmd.Printf("  Account: %s\n", att.Identity.AccountID)
@@ -125,7 +123,7 @@ func newVerifyCmd() *cobra.Command {
 			WritePreCommit:    writePreCommit,
 		})
 		if jsonOut && res != nil {
-			if err := printJSON(cmd, res); err != nil && verifyErr == nil {
+			if err := cli.PrintJSON(cmd, res); err != nil && verifyErr == nil {
 				return err
 			}
 			return verifyErr
@@ -180,7 +178,7 @@ func newDisparityCmd() *cobra.Command {
 				return err
 			}
 			if jsonOut {
-				return printJSON(cmd, disp)
+				return cli.PrintJSON(cmd, disp)
 			}
 			cmd.Printf("Disparity request created: %s\n", disp.ID)
 			cmd.Printf("  Attestation:  %s\n", disp.AttestationID)
@@ -197,13 +195,4 @@ func newDisparityCmd() *cobra.Command {
 		})
 	}
 	return cmd
-}
-
-func printJSON(cmd *cobra.Command, v any) error {
-	out, err := json.MarshalIndent(v, emptyValue, "  ")
-	if err != nil {
-		return errfmt.Newf("marshal json").Wrap(err)
-	}
-	cmd.Println(string(out))
-	return nil
 }

@@ -15,6 +15,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -139,7 +140,7 @@ func runIssue(cmd *cobra.Command, args []string) error {
 			return cli.FormatOutput(cmd, result)
 		default:
 			var buf strings.Builder
-			buf.WriteString("✅ API key issued (plaintext shown once)\n\n")
+			buf.WriteString(strutil.GlyphSuccessEmoji + " API key issued (plaintext shown once)\n\n")
 			fmt.Fprintf(&buf, "Key ID:       %s\n", keyID)
 			fmt.Fprintf(&buf, "Account:      %s\n", accountID)
 			fmt.Fprintf(&buf, "Fingerprint:  %s\n", fingerprintHash)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestCopyDirectoryHelpers(t *testing.T) {
+	skipSlowUnderShort(t)
 	tmpDir := t.TempDir()
 
 	// 1. validateSourceDirectory
@@ -65,6 +66,7 @@ func TestCopyDirectoryHelpers(t *testing.T) {
 }
 
 func TestCopyObjects_CaptureAndExecute(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)
@@ -117,6 +119,7 @@ func TestCopyObjects_CaptureAndExecute(t *testing.T) {
 }
 
 func TestScenarioBuilder_UpdateReferences(t *testing.T) {
+	skipSlowUnderShort(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(proj.Root)

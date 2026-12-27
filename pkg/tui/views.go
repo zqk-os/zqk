@@ -261,13 +261,13 @@ func renderHeader(b *strings.Builder, m *UIModel) {
 }
 
 func colorizeDynamicMessage(raw, clean string) string {
-	if strings.Contains(raw, "✓") {
+	if strings.Contains(raw, strutil.GlyphSuccess) {
 		return greenBold(clean)
 	}
-	if strings.Contains(raw, "⚡") || strings.Contains(raw, "⏳") {
+	if strings.Contains(raw, "⚡") || strings.Contains(raw, strutil.GlyphPending) {
 		return yellowBold(clean)
 	}
-	if strings.Contains(raw, "✗") || strings.Contains(raw, "FAIL") || strings.Contains(raw, "ERR") {
+	if strings.Contains(raw, strutil.GlyphFailure) || strings.Contains(raw, "FAIL") || strings.Contains(raw, "ERR") {
 		return redBold(clean)
 	}
 	return cyan(clean)

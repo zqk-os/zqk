@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -178,7 +179,7 @@ func buildCreateResult(id, accountID, keyType, title, expiresAt string) map[stri
 // formatCreateOutputText returns human-readable create success output (default format).
 func formatCreateOutputText(flags *CreateFlags, id, accountID string) []byte {
 	var buf strings.Builder
-	buf.WriteString("✅ Keystore entry created successfully\n\n")
+	buf.WriteString(strutil.GlyphSuccessEmoji + " Keystore entry created successfully\n\n")
 	fmt.Fprintf(&buf, "ID:         %s\n", id)
 	fmt.Fprintf(&buf, "Account:    %s\n", accountID)
 	fmt.Fprintf(&buf, "Key Type:   %s\n", flags.KeyType)
@@ -189,6 +190,6 @@ func formatCreateOutputText(flags *CreateFlags, id, accountID string) []byte {
 	if flags.ExpiresAt != emptyValue {
 		fmt.Fprintf(&buf, "Expires:    %s\n", flags.ExpiresAt)
 	}
-	buf.WriteString("\n⚠️  Keep your credential secure - it cannot be retrieved after creation\n")
+	buf.WriteString("\n" + strutil.GlyphWarning + "  Keep your credential secure - it cannot be retrieved after creation\n")
 	return []byte(buf.String())
 }

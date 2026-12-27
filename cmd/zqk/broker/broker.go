@@ -4,7 +4,6 @@ package broker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -117,7 +116,7 @@ func executeDoctorCmd(cmd *cobra.Command, _ []string) error {
 
 	report := RunDoctor(ctx, projectRoot, strings.TrimSpace(socketOverride))
 	if jsonOut {
-		if err := printJSON(cmd, report); err != nil {
+		if err := cli.PrintJSON(cmd, report); err != nil {
 			return err
 		}
 	} else {
@@ -334,15 +333,6 @@ func printHumanReport(cmd *cobra.Command, r DoctorReport) {
 	for _, f := range r.Failures {
 		cmd.Printf("  FAILURE: %s\n", f)
 	}
-}
-
-func printJSON(cmd *cobra.Command, v any) error {
-	out, err := json.MarshalIndent(v, emptyValue, "  ")
-	if err != nil {
-		return errfmt.Newf("marshal json").Wrap(err)
-	}
-	cmd.Println(string(out))
-	return nil
 }
 
 func nonEmptyOr(val, fallback string) string {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/search"
 )
 
@@ -40,9 +41,9 @@ func runGrepStats(cmd *cobra.Command, args []string) error {
 func renderPolyglotStats(out io.Writer, format string, stats *search.PolyglotIndexStats) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case formatJSON:
-		return writeJSON(out, stats)
+		return cli.WriteJSON(out, stats)
 	case formatYAML:
-		return writeYAML(out, stats)
+		return cli.WriteYAML(out, stats)
 	default:
 		_, err := io.WriteString(out, search.FormatPolyglotIndexStats(stats))
 		return err
