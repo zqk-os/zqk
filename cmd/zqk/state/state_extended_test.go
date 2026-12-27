@@ -10,9 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -155,10 +157,10 @@ func TestFormatMutationLine(t *testing.T) {
 func TestFormatByteSizeAndSparkline(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "500 B", formatByteSize(500))
-	assert.Contains(t, formatByteSize(2048), "KB")
-	assert.Contains(t, formatByteSize(10*1024*1024), "MB")
-	assert.Contains(t, formatByteSize(5*1024*1024*1024), "GB")
+	assert.Equal(t, "500 B", strutil.FormatBytesJEDEC(500))
+	assert.Contains(t, strutil.FormatBytesJEDEC(2048), "KB")
+	assert.Contains(t, strutil.FormatBytesJEDEC(10*1024*1024), "MB")
+	assert.Contains(t, strutil.FormatBytesJEDEC(5*1024*1024*1024), "GB")
 
 	spark := generateDurationSparkline([]float64{10.0, 50.0, 100.0, 20.0})
 	assert.NotEmpty(t, spark)

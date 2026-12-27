@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,10 +26,6 @@ const (
 	polyglotStatsMaxFileBytes = 2 * 1024 * 1024
 	// polyglotStatsExecPermMask identifies executable permission bits on extensionless binaries.
 	polyglotStatsExecPermMask = 0111
-	// polyglotStatsKBDivisor converts bytes to KiB for formatted summaries.
-	polyglotStatsKBDivisor = 1024.0
-	// polyglotStatsMBDivisor converts bytes to MiB for formatted summaries.
-	polyglotStatsMBDivisor = 1024.0 * 1024.0
 	// polyglotStatsTabPadding sets minimum column padding in formatted tables.
 	polyglotStatsTabPadding = 2
 	// polyglotStatsDefaultKind is used when a matched symbol omits a kind label.
@@ -268,7 +265,7 @@ func FormatPolyglotIndexStats(stats *PolyglotIndexStats) string {
 		overallPct,
 		stats.TotalSymbols,
 		stats.LanguagesDetected,
-		formatStatsBytes(stats.TotalBytes),
+		strutil.FormatBytesIECUpToMiB(stats.TotalBytes),
 		stats.DurationMs,
 	)
 
@@ -289,7 +286,7 @@ func FormatPolyglotIndexStats(stats *PolyglotIndexStats) string {
 			lang.FilesWithSymbols,
 			lang.SymbolCount,
 			lang.CoveragePct,
-			formatStatsBytes(lang.TotalBytes),
+			strutil.FormatBytesIECUpToMiB(lang.TotalBytes),
 			formatKindBreakdown(lang.Kinds),
 		)
 	}
@@ -373,17 +370,6 @@ func computeCoveragePct(indexed, scanned int) float64 {
 	}
 	raw := (float64(indexed) / float64(scanned)) * polyglotStatsPercentScale
 	return math.Round(raw*polyglotStatsRoundFactor) / polyglotStatsRoundFactor
-}
-
-func formatStatsBytes(n int64) string {
-	switch {
-	case n >= int64(polyglotStatsMBDivisor):
-		return fmt.Sprintf("%.2f MiB", float64(n)/polyglotStatsMBDivisor)
-	case n >= int64(polyglotStatsKBDivisor):
-		return fmt.Sprintf("%.2f KiB", float64(n)/polyglotStatsKBDivisor)
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
 }
 
 func formatKindBreakdown(kinds map[string]int) string {

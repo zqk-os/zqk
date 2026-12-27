@@ -3,6 +3,8 @@ package search
 import (
 	"strings"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 func TestImpactHelpers_Boundaries(t *testing.T) {
@@ -50,13 +52,13 @@ func TestImpactHelpers_Boundaries(t *testing.T) {
 }
 
 func TestIndexStatsHelpers_Boundaries(t *testing.T) {
-	if got := formatStatsBytes(512); got != "512 B" {
+	if got := strutil.FormatBytesIECUpToMiB(512); got != "512 B" {
 		t.Fatalf("expected 512 B, got %q", got)
 	}
-	if got := formatStatsBytes(2048); !strings.Contains(got, "KiB") {
+	if got := strutil.FormatBytesIECUpToMiB(2048); !strings.Contains(got, "KiB") {
 		t.Fatalf("expected KiB format, got %q", got)
 	}
-	if got := formatStatsBytes(2 * 1024 * 1024); !strings.Contains(got, "MiB") {
+	if got := strutil.FormatBytesIECUpToMiB(2 * 1024 * 1024); !strings.Contains(got, "MiB") {
 		t.Fatalf("expected MiB format, got %q", got)
 	}
 
