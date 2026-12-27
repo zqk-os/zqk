@@ -14,6 +14,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm/pack"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
@@ -113,7 +114,7 @@ func runPackInit(cmd *cobra.Command, args []string, name, version, desc string) 
 		return fmt.Errorf("failed to write sample template: %w", err)
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "✓ Successfully scaffolded holonic swarm package %q in %s\n", name, targetDir)
+	fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphSuccess+" Successfully scaffolded holonic swarm package %q in %s\n", name, targetDir)
 	return nil
 }
 
@@ -229,7 +230,7 @@ func newSealCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "✓ Cryptographically sealed pack in %s\n", packDir)
+			fmt.Fprintf(out, strutil.GlyphSuccess+" Cryptographically sealed pack in %s\n", packDir)
 			fmt.Fprintf(out, "  Signer:  %s\n", integrity.SignerID)
 			fmt.Fprintf(out, "  Digest:  %s\n", integrity.ContentDigest)
 			fmt.Fprintf(out, "  Pubkey:  %s\n", hex.EncodeToString(pubKey))
@@ -363,12 +364,12 @@ func renderPackValidateOutput(cmd *cobra.Command, res packValidateResult, format
 	out := cmd.OutOrStdout()
 	if res.Sealed {
 		if res.KeyTrust == "trusted_key" {
-			fmt.Fprintf(out, "✓ Swarm package %s v%s is valid and SEALED (%s) — signature verified with trusted key %s (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.KeyFingerprint, res.SignerID)
+			fmt.Fprintf(out, strutil.GlyphSuccess+" Swarm package %s v%s is valid and SEALED (%s) — signature verified with trusted key %s (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.KeyFingerprint, res.SignerID)
 		} else {
-			fmt.Fprintf(out, "✓ Swarm package %s v%s is valid and SEALED (%s) — digest verified, no external trusted --key supplied (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.SignerID)
+			fmt.Fprintf(out, strutil.GlyphSuccess+" Swarm package %s v%s is valid and SEALED (%s) — digest verified, no external trusted --key supplied (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.SignerID)
 		}
 	} else {
-		fmt.Fprintf(out, "⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
+		fmt.Fprintf(out, strutil.GlyphWarning+" Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
 	}
 	return nil
 }
@@ -414,7 +415,7 @@ func newManifestCmd() *cobra.Command {
 			if err := fileutil.WriteFileAtomic(outPath, manifestBytes, paths.FilePerm644); err != nil {
 				return fmt.Errorf("failed to write manifest to %s: %w", outPath, err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ Successfully wrote swarm manifest to %s\n", outPath)
+			fmt.Fprintf(cmd.OutOrStdout(), strutil.GlyphSuccess+" Successfully wrote swarm manifest to %s\n", outPath)
 			return nil
 		},
 	}
