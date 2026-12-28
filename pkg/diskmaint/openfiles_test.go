@@ -79,6 +79,26 @@ func TestDefaultOpenFileProbe_MatchesPlatform(t *testing.T) {
 	}
 }
 
+func TestProcessIdentity_MatchesThisProcessAndDirOwner(t *testing.T) {
+	if got := currentPID(); got != os.Getpid() {
+		t.Fatalf("currentPID() = %d, want %d", got, os.Getpid())
+	}
+	dir := t.TempDir()
+	uid, ok := ownerUID(dir)
+	if runtime.GOOS == "windows" {
+		if ok {
+			t.Fatalf("ownerUID must be unknown on windows, got %d", uid)
+		}
+		return
+	}
+	if !ok || uid != os.Getuid() || uid != currentUID() {
+		t.Fatalf("ownerUID(%s) = (%d, %v), want this process's uid %d", dir, uid, ok, os.Getuid())
+	}
+	if _, ok := ownerUID(filepath.Join(dir, "absent")); ok {
+		t.Fatal("a missing path must not report an owner")
+	}
+}
+
 // installFakeLsof puts an lsof shell script first on PATH.
 func installFakeLsof(t *testing.T, script string) {
 	t.Helper()
