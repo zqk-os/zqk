@@ -20,7 +20,7 @@ workflows:
         - 'github/codeql-action@v4.39.7'
     '.github/workflows/ossar.yml':
         - 'actions/checkout@v4.4.0'
-        - 'github/codeql-action@v3.39.7'
+        - 'github/codeql-action@v4.39.7'
         - 'github/ossar-action@v2.0.0'
     '.github/workflows/publish-containers.yml':
         - 'actions/attest-build-provenance@v4.2.2'
@@ -130,11 +130,6 @@ dependencies:
         commit: 'sha1-99012661954931238ded8c8b007157a8430204e1'
         owner_id: 5429470
         repo_id: 288487894
-    'github/codeql-action@v3.39.7':
-        ref: 'v3.39.7'
-        commit: 'sha1-107d1bed955603d0450c957e04541fd3660ec063'
-        owner_id: 9919
-        repo_id: 259445878
     'github/codeql-action@v4.39.7':
         ref: 'v4.39.7'
         commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
