@@ -21,8 +21,8 @@ import (
 // Distinct from CLI template drafts under .zqk/drafts/ (paths.DraftsDir).
 //
 // The object-id-cache is the identity index (id → live path). Get/Exists follow
-// that one path. List/Count use the CAS index and must omit draft-plane paths;
-// a draft-plane list view is a separate API if we build one.
+// that one path. List/Count include draft-plane objects and mark them as drafts
+// so listing stays consistent with get-by-id.
 //
 
 const (
@@ -35,7 +35,7 @@ const (
 )
 
 // ObjectDraftPlaneInventory is a filesystem rollup of `.zqk/object_drafts` for system check / doctor.
-// Normal object List/Count do not include these IDs.
+// Object List/Count include these IDs and mark them as drafts.
 type ObjectDraftPlaneInventory struct {
 	Total  int            `json:"total"`
 	ByKind map[string]int `json:"by_kind,omitempty"`

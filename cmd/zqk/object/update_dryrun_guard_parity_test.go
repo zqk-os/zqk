@@ -123,18 +123,33 @@ func countTechnicalDebt(t *testing.T, root string, provider storage.ObjectStorag
 	return len(technicalDebtIDs(t, root, provider, secCtx))
 }
 
-// technicalDebtIDs lists technical_debt on both planes: override debt starts at status
-// identified on the draft plane, which List omits.
+// technicalDebtIDs lists technical_debt on both planes. List now includes
+// draft-plane objects, so IDs are de-duplicated.
 func technicalDebtIDs(t *testing.T, root string, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) []string {
 	t.Helper()
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
 	ids, err := storage.ListObjectDraftPlaneIDs(root, objects.KindTechnicalDebt)
 	require.NoError(t, err)
+	for _, id := range ids {
+		add(id)
+	}
 	res, err := provider.List(stdctx.Background(), secCtx, pkgctx.GetStorageContext(), storage.ListFilter{Kind: objects.KindTechnicalDebt})
 	require.NoError(t, err)
 	if res != nil {
 		for _, obj := range res.Objects {
-			ids = append(ids, objects.GetString(obj, objects.FieldKeyID))
+			add(objects.GetString(obj, objects.FieldKeyID))
 		}
 	}
-	return ids
+	return out
 }

@@ -260,13 +260,54 @@ func flushAndReportBulkCreate(cmd *cobra.Command, proc *cli.Processor, kind stri
 	}
 	proc.TriggerCacheFreshnessCheck("bulk_create", kindsList)
 
+	annotateBulkCreateDraftResults(proc, kind, result)
 	if err := projectAndOutputBulkResult(cmd, proc, result, "create"); err != nil {
 		return err
 	}
+	writeBulkCreateDraftNotice(cmd, result)
 
 	if len(result.Errors) > 0 {
 		return cli.Guard(cmd).Err(errfmt.Errorf("bulk create failed with %d errors", len(result.Errors))).Return()
 	}
 
 	return nil
+}
+
+func annotateBulkCreateDraftResults(proc *cli.Processor, kind string, result *storagepkg.BulkResult) {
+	if proc == nil || result == nil {
+		return
+	}
+	root := proc.ProjectRoot()
+	for _, obj := range result.Results {
+		id := objkeys.GetString(obj, objkeys.FieldKeyID)
+		objKind := objkeys.GetString(obj, objkeys.FieldKeyKind)
+		if objKind == emptyValue {
+			objKind = kind
+		}
+		if id == emptyValue || objKind == emptyValue {
+			continue
+		}
+		if storagepkg.IsDraftPlaneOnly(root, objKind, id) {
+			obj["draft"] = true
+		}
+	}
+}
+
+func writeBulkCreateDraftNotice(cmd *cobra.Command, result *storagepkg.BulkResult) {
+	if cmd == nil || result == nil {
+		return
+	}
+	n := 0
+	for _, obj := range result.Results {
+		if listedObjectMarkedDraft(obj) {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	if cli.GetFormat(cmd) == cli.FormatJSON || cli.GetFormat(cmd) == cli.FormatYAML {
+		return
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Wrote %d draft-plane object(s); promote to materialize into CAS.\n", n)
 }

@@ -216,9 +216,6 @@ func (f *FileObjectStorage) startCountFilterWorkers(listCtx context.Context, wor
 }
 
 func (f *FileObjectStorage) evaluateCountFilterPath(listCtx context.Context, filePath string, filter ListFilter) bool {
-	if IsObjectDraftPlanePath(f.projectRoot, filePath) {
-		return false
-	}
 	obj, err := f.readObjectFile(listCtx, filePath)
 	if err != nil {
 		return false

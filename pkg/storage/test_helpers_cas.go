@@ -57,7 +57,7 @@ func FlushOrFail(t testing.TB, projectRoot, kind string) {
 }
 
 // defaultLeavePreliminaryStatus picks a non-preliminary status for membrane promote in tests.
-// Create parks preliminary statuses on the draft plane; List/Count intentionally omit drafts.
+// Create parks preliminary statuses on the draft plane; List/Count include those drafts and mark them.
 // TRACK: draft-plane create / promote membrane.
 func defaultLeavePreliminaryStatus(kind string) string {
 	switch kind {

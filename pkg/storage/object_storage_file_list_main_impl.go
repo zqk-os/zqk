@@ -58,7 +58,7 @@ func (f *FileObjectStorage) List(ctx context.Context, secCtx *pkgctx.SecurityCon
 	if runErr != nil {
 		return nil, runErr
 	}
-	f.omitDraftPlaneOnlyFromList(st.result)
+	f.markDraftPlaneOnlyInList(st.result)
 	return st.result, st.err
 }
 
@@ -169,7 +169,7 @@ func (f *FileObjectStorage) listAuditEventsByIDs(ctx context.Context, cas casLis
 					}
 				} else if errors.Is(err, ErrObjectNotFound) || strings.Contains(err.Error(), "not found") {
 					filePath, pathErr := f.getObjectFilePath(id, kind)
-					if pathErr == nil && filePath != emptyValue && !IsObjectDraftPlanePath(f.projectRoot, filePath) {
+					if pathErr == nil && filePath != emptyValue {
 						var _err_83789713 error
 						obj, _err_83789713 = f.readObjectFileFast(filePath)
 						if _err_83789713 != nil {
