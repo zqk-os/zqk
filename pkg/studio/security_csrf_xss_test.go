@@ -169,6 +169,12 @@ func TestStudioSecurity_AppJSEscapesDynamicFieldsAndSendsSessionToken_Issue1962(
 	if !strings.Contains(defaultEmbeddedJS, "replace(/'/g, '&#39;')") {
 		t.Errorf("escapeHtml in app.js must escape single quotes")
 	}
+	if strings.Contains(defaultEmbeddedJS, ".innerHTML") || strings.Contains(defaultEmbeddedJS, ".outerHTML") || strings.Contains(defaultEmbeddedJS, "insertAdjacentHTML") {
+		t.Errorf("app.js must not assign innerHTML/outerHTML or call insertAdjacentHTML")
+	}
+	if !strings.Contains(defaultEmbeddedJS, "textContent") {
+		t.Errorf("app.js must render untrusted fields through textContent")
+	}
 	if !strings.Contains(defaultEmbeddedJS, "'X-ZQK-Studio-Token': getStudioToken()") {
 		t.Errorf("app.js POST handlers must send X-ZQK-Studio-Token header")
 	}

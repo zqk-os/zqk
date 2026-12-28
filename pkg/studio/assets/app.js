@@ -159,6 +159,19 @@
       return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    function clearChildren(el) {
+      if (el) el.replaceChildren();
+    }
+
+    function makeEl(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
     function getStudioToken() {
       const meta = document.querySelector('meta[name="zqk-studio-token"]');
       return meta ? (meta.getAttribute('content') || '') : '';
@@ -387,8 +400,17 @@
       const wsNodes = graphData.nodes.filter(n => n.kind === 'workstream');
       const current = select.value;
 
-      select.innerHTML = '<option value="all">🌐 All Workstreams</option>' +
-        wsNodes.map(w => '<option value="' + escapeHtml(w.id) + '">' + escapeHtml(w.id) + ' (' + escapeHtml(w.title || w.kind) + ')</option>').join('');
+      clearChildren(select);
+      const allOpt = document.createElement('option');
+      allOpt.value = 'all';
+      allOpt.textContent = '🌐 All Workstreams';
+      select.appendChild(allOpt);
+      wsNodes.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w.id;
+        opt.textContent = w.id + ' (' + (w.title || w.kind) + ')';
+        select.appendChild(opt);
+      });
 
       if (current && wsNodes.some(w => w.id === current)) {
         select.value = current;
@@ -496,11 +518,17 @@
     }
 
     function renderGraph() {
-      nodesLayer.innerHTML = '';
-      edgesLayer.innerHTML = '';
+      clearChildren(nodesLayer);
+      clearChildren(edgesLayer);
 
       if (filteredNodes.length === 0) {
-        nodesLayer.innerHTML = '<text x="60" y="100" fill="var(--text-muted)" font-size="14">No nodes match the active filter or focus criteria.</text>';
+        const emptyText = document.createElementNS(SVG_NS, 'text');
+        emptyText.setAttribute('x', '60');
+        emptyText.setAttribute('y', '100');
+        emptyText.setAttribute('fill', 'var(--text-muted)');
+        emptyText.setAttribute('font-size', '14');
+        emptyText.textContent = 'No nodes match the active filter or focus criteria.';
+        nodesLayer.appendChild(emptyText);
         return;
       }
 
@@ -663,8 +691,8 @@
       const body = document.getElementById('gantt-body');
       const ticksContainer = document.getElementById('gantt-timeline-ticks');
       if (!body || !ticksContainer) return;
-      body.innerHTML = '';
-      ticksContainer.innerHTML = '';
+      clearChildren(body);
+      clearChildren(ticksContainer);
 
       // Collect execution items: workstreams, priority plans, milestones, backlog items, tasks
       const validKinds = new Set(['workstream', 'milestone', 'priority_plan', 'backlog_item', 'agent_task']);
@@ -682,7 +710,11 @@
       document.getElementById('gantt-task-count').textContent = items.length + ' items';
 
       if (items.length === 0) {
-        body.innerHTML = '<div style="padding: 40px; color: var(--text-muted); text-align: center;">No execution items match current filters. Select "All" or adjust density.</div>';
+        const empty = makeEl('div', '', 'No execution items match current filters. Select "All" or adjust density.');
+        empty.style.padding = '40px';
+        empty.style.color = 'var(--text-muted)';
+        empty.style.textAlign = 'center';
+        body.appendChild(empty);
         return;
       }
 
@@ -880,16 +912,18 @@
         }
       }
 
-      ticksContainer.innerHTML = ticks.map(tick => {
+      ticks.forEach(tick => {
         const d = new Date(tick.time);
         const month = d.toLocaleString('en-US', { month: 'short' });
         const day = d.getDate();
         const weekday = d.toLocaleString('en-US', { weekday: 'short' });
-        return '<div class="gantt-tick" style="left: ' + tick.left + '%;">' +
-          '<span>' + month + ' ' + day + '</span>' +
-          '<span class="gantt-tick-sub">' + weekday + '</span>' +
-        '</div>';
-      }).join('');
+        const tickEl = document.createElement('div');
+        tickEl.className = 'gantt-tick';
+        tickEl.style.left = tick.left + '%';
+        tickEl.appendChild(makeEl('span', '', month + ' ' + day));
+        tickEl.appendChild(makeEl('span', 'gantt-tick-sub', weekday));
+        ticksContainer.appendChild(tickEl);
+      });
 
       // Add Today vertical marker badge in header
       const todayPercent = ((now - minTime) / totalDuration) * 100;
@@ -946,16 +980,35 @@
         const header = document.createElement('div');
         header.className = 'gantt-section-header';
         header.style.cursor = 'pointer';
-        header.innerHTML =
-          '<div style="display: flex; align-items: center; gap: 8px;">' +
-            '<span class="gantt-collapse-arrow" style="display: inline-block; width: 14px; font-size: 10px; color: var(--text-muted);">' + (isCollapsed ? '▶' : '▼') + '</span>' +
-            '<span>⚡ ' + escapeHtml(groupName) + '</span>' +
-          '</div>' +
-          '<div style="display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: normal;">' +
-            (groupActiveCount > 0 ? '<span class="gantt-group-badge active">' + groupActiveCount + ' active</span>' : '') +
-            (groupDoneCount > 0 ? '<span class="gantt-group-badge done">' + groupDoneCount + ' done</span>' : '') +
-            '<span style="color: var(--text-muted);">' + groupItems.length + ' items</span>' +
-          '</div>';
+        const headerLeft = document.createElement('div');
+        headerLeft.style.display = 'flex';
+        headerLeft.style.alignItems = 'center';
+        headerLeft.style.gap = '8px';
+        const arrow = makeEl('span', 'gantt-collapse-arrow', isCollapsed ? '▶' : '▼');
+        arrow.style.display = 'inline-block';
+        arrow.style.width = '14px';
+        arrow.style.fontSize = '10px';
+        arrow.style.color = 'var(--text-muted)';
+        headerLeft.appendChild(arrow);
+        headerLeft.appendChild(makeEl('span', '', '⚡ ' + groupName));
+
+        const headerRight = document.createElement('div');
+        headerRight.style.display = 'flex';
+        headerRight.style.alignItems = 'center';
+        headerRight.style.gap = '8px';
+        headerRight.style.fontSize = '11px';
+        headerRight.style.fontWeight = 'normal';
+        if (groupActiveCount > 0) {
+          headerRight.appendChild(makeEl('span', 'gantt-group-badge active', groupActiveCount + ' active'));
+        }
+        if (groupDoneCount > 0) {
+          headerRight.appendChild(makeEl('span', 'gantt-group-badge done', groupDoneCount + ' done'));
+        }
+        const countSpan = makeEl('span', '', groupItems.length + ' items');
+        countSpan.style.color = 'var(--text-muted)';
+        headerRight.appendChild(countSpan);
+        header.appendChild(headerLeft);
+        header.appendChild(headerRight);
 
         header.addEventListener('click', () => {
           if (ganttCollapsedGroups.has(groupName)) {
@@ -996,14 +1049,21 @@
           const info = document.createElement('div');
           info.className = 'gantt-row-info';
           info.style.paddingLeft = (16 + indentPx) + 'px';
-          info.innerHTML =
-            '<div class="gantt-row-title-line">' +
-              (indentPx > 0 ? '<span class="gantt-tree-elbow">↳</span>' : '') +
-              '<span class="kind-pill ' + escapeHtml(kindClass) + '" title="' + escapeHtml(getAcronymTooltip(item.kind)) + '">' + escapeHtml((item.kind || '').replace('_', ' ')) + '</span>' +
-              '<span class="gantt-row-id" title="' + escapeHtml(getAcronymTooltip(item.id)) + '">' + escapeHtml(item.id) + '</span>' +
-              '<span class="status-pill-mini status-' + escapeHtml(status) + '">' + escapeHtml(item.status || '') + '</span>' +
-            '</div>' +
-            '<div class="gantt-row-title" title="' + escapeHtml(item.title || '') + '">' + escapeHtml(item.title || '') + '</div>';
+          const titleLine = makeEl('div', 'gantt-row-title-line');
+          if (indentPx > 0) {
+            titleLine.appendChild(makeEl('span', 'gantt-tree-elbow', '↳'));
+          }
+          const kindPill = makeEl('span', 'kind-pill ' + kindClass, (item.kind || '').replace('_', ' '));
+          kindPill.setAttribute('title', getAcronymTooltip(item.kind));
+          const idSpan = makeEl('span', 'gantt-row-id', item.id);
+          idSpan.setAttribute('title', getAcronymTooltip(item.id));
+          titleLine.appendChild(kindPill);
+          titleLine.appendChild(idSpan);
+          titleLine.appendChild(makeEl('span', 'status-pill-mini status-' + status, item.status || ''));
+          const titleDiv = makeEl('div', 'gantt-row-title', item.title || '');
+          titleDiv.setAttribute('title', item.title || '');
+          info.appendChild(titleLine);
+          info.appendChild(titleDiv);
 
           // Right Bar Cell
           const cell = document.createElement('div');
@@ -1065,10 +1125,35 @@
           tooltip += '\n(Click to inspect in DAG)';
           bar.setAttribute('title', tooltip);
 
-          bar.innerHTML = '<span style="margin-right: 5px; flex-shrink: 0;">' + statusIcon + '</span>' +
-            '<span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; flex-shrink: 0;">' + escapeHtml(item.id) + '</span>' +
-            (widthPercent > 10 && item.title ? '<span style="opacity: 0.9; font-weight: normal; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + escapeHtml(item.title) + '</span>' : '') +
-            (widthPercent > 20 && (item.actualEffort || item.estimatedEffort) ? '<span style="margin-left: auto; font-size: 10px; opacity: 0.85; padding-left: 6px; flex-shrink: 0; font-family: ui-monospace, monospace;">⏱ ' + escapeHtml(item.actualEffort || item.estimatedEffort) + '</span>' : '');
+          const iconSpan = makeEl('span', '', statusIcon);
+          iconSpan.style.marginRight = '5px';
+          iconSpan.style.flexShrink = '0';
+          const idBar = makeEl('span', '', item.id);
+          idBar.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+          idBar.style.fontWeight = '700';
+          idBar.style.flexShrink = '0';
+          bar.appendChild(iconSpan);
+          bar.appendChild(idBar);
+          if (widthPercent > 10 && item.title) {
+            const barTitle = makeEl('span', '', item.title);
+            barTitle.style.opacity = '0.9';
+            barTitle.style.fontWeight = 'normal';
+            barTitle.style.marginLeft = '6px';
+            barTitle.style.overflow = 'hidden';
+            barTitle.style.textOverflow = 'ellipsis';
+            barTitle.style.whiteSpace = 'nowrap';
+            bar.appendChild(barTitle);
+          }
+          if (widthPercent > 20 && (item.actualEffort || item.estimatedEffort)) {
+            const effortSpan = makeEl('span', '', '⏱ ' + (item.actualEffort || item.estimatedEffort));
+            effortSpan.style.marginLeft = 'auto';
+            effortSpan.style.fontSize = '10px';
+            effortSpan.style.opacity = '0.85';
+            effortSpan.style.paddingLeft = '6px';
+            effortSpan.style.flexShrink = '0';
+            effortSpan.style.fontFamily = 'ui-monospace, monospace';
+            bar.appendChild(effortSpan);
+          }
 
           cell.appendChild(bar);
           row.appendChild(info);
@@ -1085,9 +1170,13 @@
 
     function renderObjectsList() {
       const container = document.getElementById('objects-list-container');
-      container.innerHTML = '';
+      clearChildren(container);
       if (filteredNodes.length === 0) {
-        container.innerHTML = '<div style="padding: 24px; color: var(--text-muted); text-align: center;">No matching objects.</div>';
+        const empty = makeEl('div', '', 'No matching objects.');
+        empty.style.padding = '24px';
+        empty.style.color = 'var(--text-muted)';
+        empty.style.textAlign = 'center';
+        container.appendChild(empty);
         return;
       }
 
@@ -1096,13 +1185,12 @@
         const kindClass = 'kind-' + n.kind;
         const card = document.createElement('div');
         card.className = 'node-card' + (isSel ? ' selected' : '');
-        card.innerHTML =
-          '<div class="node-card-top">' +
-            '<span class="kind-pill ' + escapeHtml(kindClass) + '">' + escapeHtml((n.kind || '').replace('_', ' ')) + '</span>' +
-            '<span class="status-pill-mini">' + escapeHtml(n.status || '') + '</span>' +
-          '</div>' +
-          '<div class="node-card-id">' + escapeHtml(n.id) + '</div>' +
-          '<div class="node-card-title">' + escapeHtml(n.title || '') + '</div>';
+        const top = makeEl('div', 'node-card-top');
+        top.appendChild(makeEl('span', 'kind-pill ' + kindClass, (n.kind || '').replace('_', ' ')));
+        top.appendChild(makeEl('span', 'status-pill-mini', n.status || ''));
+        card.appendChild(top);
+        card.appendChild(makeEl('div', 'node-card-id', n.id));
+        card.appendChild(makeEl('div', 'node-card-title', n.title || ''));
         card.addEventListener('click', () => selectNode(n.id, true));
         container.appendChild(card);
       });
@@ -1116,7 +1204,11 @@
       switchTab('inspector');
 
       const inspector = document.getElementById('inspector-content');
-      inspector.innerHTML = '<div style="padding: 24px; color: var(--text-muted);">Fetching object details...</div>';
+      clearChildren(inspector);
+      const fetching = makeEl('div', '', 'Fetching object details...');
+      fetching.style.padding = '24px';
+      fetching.style.color = 'var(--text-muted)';
+      inspector.appendChild(fetching);
 
       try {
         const res = await fetch('/api/objects/' + encodeURIComponent(nodeId) + '?_t=' + Date.now(), { cache: 'no-store' });
@@ -1141,7 +1233,7 @@
 
     function renderInspector(node) {
       const inspector = document.getElementById('inspector-content');
-      inspector.innerHTML = '';
+      clearChildren(inspector);
       const kindClass = 'kind-' + (node.kind || 'default');
 
       const header = document.createElement('div');
@@ -1149,9 +1241,10 @@
 
       const topRow = document.createElement('div');
       topRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center;';
-      topRow.innerHTML =
-        '<span class="kind-pill ' + escapeHtml(kindClass) + '" title="' + escapeHtml(getAcronymTooltip(node.kind)) + '">' + escapeHtml((node.kind || 'object').replace('_', ' ')) + '</span>' +
-        '<span class="status-pill-mini">' + escapeHtml(node.status || '') + '</span>';
+      const inspectorKind = makeEl('span', 'kind-pill ' + kindClass, (node.kind || 'object').replace('_', ' '));
+      inspectorKind.setAttribute('title', getAcronymTooltip(node.kind));
+      topRow.appendChild(inspectorKind);
+      topRow.appendChild(makeEl('span', 'status-pill-mini', node.status || ''));
 
       const idRow = document.createElement('div');
       idRow.className = 'inspector-id-row';
@@ -1242,48 +1335,124 @@
         const count = unacked.length + envelopes.length;
         document.getElementById('inbox-count').textContent = count;
 
+        clearChildren(container);
         if (count === 0) {
-          container.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📭</div><div class="empty-state-title">Inbox Empty</div><div style="font-size: 12px; margin-top: 4px;">No unacknowledged correspondence or staged envelopes.</div></div>';
+          const empty = makeEl('div', 'empty-state');
+          empty.appendChild(makeEl('div', 'empty-state-icon', '📭'));
+          empty.appendChild(makeEl('div', 'empty-state-title', 'Inbox Empty'));
+          const emptyHint = makeEl('div', '', 'No unacknowledged correspondence or staged envelopes.');
+          emptyHint.style.fontSize = '12px';
+          emptyHint.style.marginTop = '4px';
+          empty.appendChild(emptyHint);
+          container.appendChild(empty);
           return;
         }
 
-        let html = '';
         if (envelopes.length > 0) {
-          html += '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--warning); margin: 8px 4px;">⚡ Staged Envelopes (' + envelopes.length + ')</div>';
+          const envHeading = makeEl('div', '', '⚡ Staged Envelopes (' + envelopes.length + ')');
+          envHeading.style.fontSize = '11px';
+          envHeading.style.fontWeight = '700';
+          envHeading.style.textTransform = 'uppercase';
+          envHeading.style.color = 'var(--warning)';
+          envHeading.style.margin = '8px 4px';
+          container.appendChild(envHeading);
           envelopes.forEach(env => {
-            html += '<div style="background: var(--card-bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px;">' +
-              '<div style="display: flex; justify-content: space-between; align-items: center;">' +
-                '<span style="font-weight: 600; color: var(--accent); font-size: 12px;">' + escapeHtml(env.id) + '</span>' +
-                '<span class="status-pill-mini">' + escapeHtml(env.status) + '</span>' +
-              '</div>' +
-              '<div style="font-size: 12px; margin-top: 4px; color: var(--text);">' + escapeHtml(env.operation) + ' ' + escapeHtml(env.kind) + ' (' + escapeHtml(env.target_id) + ')</div>' +
-              '<div style="margin-top: 8px; display: flex; gap: 6px;">' +
-                '<button class="btn btn-sm" onclick="ackEnvelope(\'' + escapeHtml(env.id) + '\')">Commit / Ack</button>' +
-              '</div>' +
-            '</div>';
+            const card = document.createElement('div');
+            card.style.background = 'var(--card-bg)';
+            card.style.border = '1px solid var(--border)';
+            card.style.borderRadius = '6px';
+            card.style.padding = '10px';
+            card.style.marginBottom = '8px';
+
+            const top = document.createElement('div');
+            top.style.display = 'flex';
+            top.style.justifyContent = 'space-between';
+            top.style.alignItems = 'center';
+            const envId = makeEl('span', '', env.id);
+            envId.style.fontWeight = '600';
+            envId.style.color = 'var(--accent)';
+            envId.style.fontSize = '12px';
+            top.appendChild(envId);
+            top.appendChild(makeEl('span', 'status-pill-mini', env.status));
+            card.appendChild(top);
+
+            const detail = makeEl('div', '', (env.operation || '') + ' ' + (env.kind || '') + ' (' + (env.target_id || '') + ')');
+            detail.style.fontSize = '12px';
+            detail.style.marginTop = '4px';
+            detail.style.color = 'var(--text)';
+            card.appendChild(detail);
+
+            const actions = document.createElement('div');
+            actions.style.marginTop = '8px';
+            actions.style.display = 'flex';
+            actions.style.gap = '6px';
+            const ackBtn = makeEl('button', 'btn btn-sm', 'Commit / Ack');
+            ackBtn.addEventListener('click', () => ackEnvelope(env.id));
+            actions.appendChild(ackBtn);
+            card.appendChild(actions);
+            container.appendChild(card);
           });
         }
 
         if (unacked.length > 0) {
-          html += '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 8px 4px;">📬 Unacknowledged Messages (' + unacked.length + ')</div>';
+          const msgHeading = makeEl('div', '', '📬 Unacknowledged Messages (' + unacked.length + ')');
+          msgHeading.style.fontSize = '11px';
+          msgHeading.style.fontWeight = '700';
+          msgHeading.style.textTransform = 'uppercase';
+          msgHeading.style.color = 'var(--text-muted)';
+          msgHeading.style.margin = '8px 4px';
+          container.appendChild(msgHeading);
           unacked.forEach(item => {
             const sender = item.from_agent_id || item.sender || 'agent';
-            html += '<div style="background: var(--card-bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px;">' +
-              '<div style="display: flex; justify-content: space-between; align-items: center;">' +
-                '<span style="font-weight: 600; color: var(--teal); font-size: 12px;">From: ' + escapeHtml(sender) + '</span>' +
-                '<span style="font-size: 10px; color: var(--text-muted);">' + escapeHtml(item.timestamp || '') + '</span>' +
-              '</div>' +
-              '<div style="font-size: 12px; margin-top: 6px; color: var(--text-bright); line-height: 1.4;">' + escapeHtml(item.message || item.summary || '') + '</div>' +
-              '<div style="margin-top: 8px; display: flex; gap: 6px;">' +
-                '<button class="btn btn-sm" onclick="ackInboxItem(\'' + escapeHtml(item.event_id) + '\')">✓ Ack</button>' +
-                '<button class="btn btn-sm" onclick="promptRespond(\'' + escapeHtml(sender) + '\', \'' + escapeHtml(item.event_id) + '\')">💬 Reply</button>' +
-              '</div>' +
-            '</div>';
+            const card = document.createElement('div');
+            card.style.background = 'var(--card-bg)';
+            card.style.border = '1px solid var(--border)';
+            card.style.borderRadius = '6px';
+            card.style.padding = '10px';
+            card.style.marginBottom = '8px';
+
+            const top = document.createElement('div');
+            top.style.display = 'flex';
+            top.style.justifyContent = 'space-between';
+            top.style.alignItems = 'center';
+            const fromSpan = makeEl('span', '', 'From: ' + sender);
+            fromSpan.style.fontWeight = '600';
+            fromSpan.style.color = 'var(--teal)';
+            fromSpan.style.fontSize = '12px';
+            const timeSpan = makeEl('span', '', item.timestamp || '');
+            timeSpan.style.fontSize = '10px';
+            timeSpan.style.color = 'var(--text-muted)';
+            top.appendChild(fromSpan);
+            top.appendChild(timeSpan);
+            card.appendChild(top);
+
+            const body = makeEl('div', '', item.message || item.summary || '');
+            body.style.fontSize = '12px';
+            body.style.marginTop = '6px';
+            body.style.color = 'var(--text-bright)';
+            body.style.lineHeight = '1.4';
+            card.appendChild(body);
+
+            const actions = document.createElement('div');
+            actions.style.marginTop = '8px';
+            actions.style.display = 'flex';
+            actions.style.gap = '6px';
+            const ackBtn = makeEl('button', 'btn btn-sm', '✓ Ack');
+            ackBtn.addEventListener('click', () => ackInboxItem(item.event_id));
+            const replyBtn = makeEl('button', 'btn btn-sm', '💬 Reply');
+            replyBtn.addEventListener('click', () => promptRespond(sender, item.event_id));
+            actions.appendChild(ackBtn);
+            actions.appendChild(replyBtn);
+            card.appendChild(actions);
+            container.appendChild(card);
           });
         }
-        container.innerHTML = html;
       } catch (err) {
-        container.innerHTML = '<div style="padding: 16px; color: var(--text-muted);">Failed to load inbox: ' + escapeHtml(err.message) + '</div>';
+        clearChildren(container);
+        const fail = makeEl('div', '', 'Failed to load inbox: ' + (err && err.message ? err.message : ''));
+        fail.style.padding = '16px';
+        fail.style.color = 'var(--text-muted)';
+        container.appendChild(fail);
       }
     }
 

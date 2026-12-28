@@ -316,8 +316,8 @@ def get_asset_hash(file_path: str) -> str:
                 h = hashlib.sha256(f.read()).hexdigest()[:8]
                 _asset_hash_cache[file_path] = h
                 return h
-    except Exception:
-        pass
+    except OSError as err:
+        print(f"Warning: could not hash asset {file_path}: {err}", file=sys.stderr)
     return ""
 
 def resolve_asset_path(target: str, current_dir: str, repo_root: str) -> str:
@@ -374,8 +374,8 @@ def get_git_commit_sha(repo_root: str) -> str:
         out = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=repo_root, text=True, stderr=subprocess.DEVNULL).strip()
         if out:
             return out
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"Warning: could not resolve git commit SHA: {err}", file=sys.stderr)
     return "zqk"
 
 def is_likely_math(expr: str) -> bool:
@@ -644,8 +644,11 @@ def render_markdown_to_html(content: str, current_html_rel: str, link_map: dict,
             )
             rendered = bust_html_img_cache(rendered, current_html_rel, repo_root, default_hash)
             return rendered, has_math
-        except Exception:
-            pass
+        except Exception as err:
+            print(
+                f"Warning: markdown render failed for {current_html_rel}: {err}",
+                file=sys.stderr,
+            )
             
     preview = f"<pre class=\"markdown-preview\">{html.escape(content)}</pre>"
     return bust_html_img_cache(preview, current_html_rel, repo_root, default_hash), False
@@ -852,9 +855,22 @@ def build_portal(repo_root: str, target_dir: str):
                 clean_content = clean_content[fm_end + 4:].strip()
                 try:
                     import yaml
-                    frontmatter = yaml.safe_load(fm_raw) or {}
-                except Exception:
-                    pass
+                except ImportError as err:
+                    print(
+                        f"Warning: PyYAML unavailable; skipping frontmatter in {rel_path}: {err}",
+                        file=sys.stderr,
+                    )
+                else:
+                    try:
+                        loaded = yaml.safe_load(fm_raw) or {}
+                    except yaml.YAMLError as err:
+                        print(
+                            f"Warning: could not parse YAML frontmatter in {rel_path}: {err}",
+                            file=sys.stderr,
+                        )
+                    else:
+                        if isinstance(loaded, dict):
+                            frontmatter = loaded
 
         lines = [line.strip() for line in clean_content.splitlines() if line.strip()]
         title = ""

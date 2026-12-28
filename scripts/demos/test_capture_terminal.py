@@ -35,6 +35,15 @@ class CaptureTerminalTests(unittest.TestCase):
             leftovers = [n for n in os.listdir(tmp) if n.endswith(".tmp")]
             self.assertEqual(leftovers, [])
 
+    def test_sanitize_paths_strips_cwd_and_home_prefixes(self):
+        cwd = os.path.abspath(os.getcwd())
+        home_like = os.path.join(os.sep, "Users", "example", "secret")
+        text = cwd + "/pkg/studio/assets/app.js and " + home_like
+        sanitized = mod.sanitize_paths(text)
+        self.assertNotIn(cwd, sanitized)
+        self.assertIn("pkg/studio/assets/app.js", sanitized)
+        self.assertIn("~/secret", sanitized)
+
     def test_run_and_capture_closes_fds_on_missing_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_svg = os.path.join(tmp, "out.svg")
