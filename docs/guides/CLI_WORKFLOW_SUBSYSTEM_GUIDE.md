@@ -11,7 +11,7 @@ The Workflow Subsystem bridges human engineering intent with autonomous AI swarm
 2. **How is work scoped and linked?** (`zqk workflow add`, `zqk workflow link`, `zqk workflow gen-trace-pipeline`) — Slices features into atomic, token-budgeted backlog items satisfying the Three-Fold Verification Proof.
 3. **Is execution adhering to process?** (`zqk workflow check`, `zqk workflow vds`) — Verifies git branch topology, commit state, and Verifiable Decomposition Spine (VDS) compliance.
 4. **What does the full graph look like?** (`zqk workflow tree`) — Visualizes hierarchical dependencies from strategic compass down to atomic criteria.
-5. **How can agents self-correct?** (`zqk workflow coach`) — Synthesizes real-time system state tips for human and AI pair programmers.
+5. **How can agents self-correct?** (`zqk workflow coach`) — Raises deterministic stalled or unequipped kernel conditions and merges any cached observer tips for human and AI pair programmers.
 
 ---
 
@@ -25,7 +25,7 @@ The `zqk workflow` command group provides a cohesive operational toolkit:
 | `zqk workflow next` | Deterministic Guidance | Recommends specific commands based on strict precedence: Critical Policy Interrupt > Active Convergence > Backlog Item | `--format json\|yaml\|table` |
 | `zqk workflow add <bli-id...> [order\|plan]` | Work Ingestion | Attaches backlog items to priority plans and milestones; auto-scaffolds plan/milestone/goal resources if absent | `--milestone`, `--priority`, `--override`, `--reason-code` |
 | `zqk workflow check` | Adherence Verification | Validates working copy clean status, branch naming conventions, plan alignment, and base commit synchronization | None |
-| `zqk workflow coach` | Real-time Guidance | Generates dynamic observer tips by evaluating active plans, scheduler status, and swarm parallelism | `--update-tips`, `--format json\|yaml` |
+| `zqk workflow coach` | Real-time Guidance | Surfaces deterministic kernel-condition tips (unwritten skills, missing host skill packs, plans with no ready work, interim objects, undated milestones, requirements without criteria) and merges any cached observer tips. `--update-tips` refreshes the cache; LLM tips are optional and never required for those kernel conditions. | `--update-tips`, `--format json\|yaml` |
 | `zqk workflow do [task_or_bli_id]` | Autonomous Execution | Discovers, claims, context-prepares, verifies, and latches a backlog item or task in one invocation (aliases `auto-exec`, `auto-do`) | `--by`, `--persona-ref`, `--verify`, `--dry-run`, `-f table\|json\|yaml` |
 | `zqk workflow gen-trace-pipeline <id>` | Slicing & Synthesis | Generates complete verification cascades (criteria, test cases, atomic backlog items) for requirements, goals, or milestones | `--criteria-count`, `--format` |
 | `zqk workflow link <obj-id> <target-ref>` | Graph Binding | Attaches arbitrary kernel objects to traceability pipelines via criteria references | None |
@@ -166,6 +166,15 @@ zqk workflow whats-next --format json --skip-measure
 
 # Force deep CAS graph synchronization sweep
 zqk workflow whats-next --sync-sweep --format yaml
+```
+
+### Recipe 1b: Coach stalled or unequipped kernel state
+
+`zqk workflow coach` evaluates live kernel conditions without an LLM: unwritten skills, approved skills missing from host export, plans with no ready work, objects left in interim states, milestones without dates, and requirements without criteria. Cached observer tips from `.zqk/state/observer_tips.json` are merged after those conditions. `--update-tips` rewrites that cache; if the LLM is unavailable, coach still writes the deterministic kernel tips.
+
+```bash
+zqk workflow coach --format json
+zqk workflow coach --update-tips --format json
 ```
 
 ### Recipe 2: Claiming and Slicing Features with Traceability
