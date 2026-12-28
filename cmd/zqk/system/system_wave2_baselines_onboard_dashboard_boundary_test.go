@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -124,9 +126,43 @@ func newSystemWave2TempRoot(t *testing.T) string {
 	root := t.TempDir()
 	t.Setenv("ZQK_PROJECT_ROOT", root)
 	t.Setenv("ZQK_TEST_ROOT", root)
-	// Deferred object-id-cache persists for root must drain before t.TempDir RemoveAll.
-	t.Cleanup(func() { objectidcache.TeardownObjectIDCacheTestRoot(root) })
+	t.Cleanup(func() { teardownSystemWave2TempRoot(root) })
 	return root
+}
+
+// teardownSystemWave2TempRoot joins background writers for root (incremental validation, then the
+// object-id cache and reverse-reference builds they or a blocking check started) before draining
+// deferred persists, so nothing writes under .zqk/cache while t.TempDir runs RemoveAll.
+func teardownSystemWave2TempRoot(root string) {
+	joinIncrementalValidationForProjectTeardown(root)
+	objectidcache.TeardownObjectIDCacheTestRoot(root)
+}
+
+func TestTeardownSystemWave2TempRoot_JoinsInFlightBackgroundWriters(t *testing.T) {
+	root := t.TempDir()
+	inFlight := incrementalValidationStateFor(root)
+	inFlight.add(1)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { inFlight.add(-1) }) }
+	t.Cleanup(release)
+
+	joined := make(chan struct{})
+	goroutinelabels.NewGoroutine("system_test", "wave2 temp root teardown join").StartSimple(func() {
+		teardownSystemWave2TempRoot(root)
+		close(joined)
+	})
+	select {
+	case <-joined:
+		t.Fatal("teardown returned while a background writer for the root was still in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case <-joined:
+	case <-time.After(30 * time.Second):
+		t.Fatal("teardown did not return after the background writer finished")
+	}
 }
 
 func TestWave2SystemCheckBaseline_MetricsSaveAndRun(t *testing.T) {

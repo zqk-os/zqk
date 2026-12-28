@@ -275,29 +275,33 @@ func triggerBackgroundObjectIDCacheBuild(projectRoot string, forceRebuild bool) 
 	if !ok {
 		return
 	}
-	bud := goroutinelabels.DefaultBudget()
-	// When no budget is set, StartWithContext always starts the goroutine — count before spawn so
-	// WaitProjectCacheBackgroundWork does not observe a false idle between schedule and fn body.
-	if bud == nil {
-		projectCacheBgIncObjectID(root)
-	}
-	builder := goroutinelabels.NewGoroutine("object_id_cache_background_build", "building object ID cache in background")
-	if bud != nil {
+	startCountedCacheBackgroundWork(root, "object_id_cache_background_build", "building object ID cache in background",
+		projectCacheBgIncObjectID, projectCacheBgDecObjectID, func(ctx stdcontext.Context) error {
+			if err := EnsureObjectIDCacheReady(ctx, root, forceRebuild, nil, nil); err != nil {
+				logging.Fluent(logger).Debug("Background object ID cache build failed (non-blocking)").
+					ProjectRoot(root).
+					WithError(err).
+					Log()
+				return nil // Don't propagate; this is best-effort
+			}
+			return nil
+		})
+}
+
+// startCountedCacheBackgroundWork counts background work for root before spawning it, with or
+// without a default budget, so [WaitProjectCacheBackgroundWork] never observes a false idle
+// between the trigger returning and the goroutine starting. The builder must not set an
+// onBudgetExceeded hook: that is the only path where Start skips the spawn, which would leave the
+// count held forever.
+func startCountedCacheBackgroundWork(root, name, purpose string, inc, dec func(projectRoot string), fn func(stdcontext.Context) error) {
+	inc(root)
+	builder := goroutinelabels.NewGoroutine(name, purpose)
+	if bud := goroutinelabels.DefaultBudget(); bud != nil {
 		builder = builder.WithBudget(bud)
 	}
 	builder.StartWithContext(stdcontext.Background(), func(ctx stdcontext.Context) error {
-		if bud != nil {
-			projectCacheBgIncObjectID(root)
-		}
-		defer projectCacheBgDecObjectID(root)
-		if err := EnsureObjectIDCacheReady(ctx, root, forceRebuild, nil, nil); err != nil {
-			logging.Fluent(logger).Debug("Background object ID cache build failed (non-blocking)").
-				ProjectRoot(root).
-				WithError(err).
-				Log()
-			return nil // Don't propagate; this is best-effort
-		}
-		return nil
+		defer dec(root)
+		return fn(ctx)
 	})
 }
 
@@ -402,45 +406,34 @@ func triggerBackgroundReverseReferenceIndexBuild(projectRoot string) {
 			Log()
 		return
 	}
-	bud := goroutinelabels.DefaultBudget()
-	if bud == nil {
-		projectCacheBgIncReverseRef(root)
-	}
-	builder := goroutinelabels.NewGoroutine("reverse_reference_index_background_build", "building reverse reference index in background")
-	if bud != nil {
-		builder = builder.WithBudget(bud)
-	}
-	builder.StartWithContext(stdcontext.Background(), func(ctx stdcontext.Context) error {
-		if bud != nil {
-			projectCacheBgIncReverseRef(root)
-		}
-		defer projectCacheBgDecReverseRef(root)
-		processDir := datacell.ProcessPrimaryDir(root)
-		kinds := discoverKindsForCache(ctx, root)
-		if kinds == nil {
-			if km := objects.GetGlobalKindMapper(); km != nil && km.EnsureReady(ctx) == nil {
-				kinds = km.GetAllKinds()
-			}
+	startCountedCacheBackgroundWork(root, "reverse_reference_index_background_build", "building reverse reference index in background",
+		projectCacheBgIncReverseRef, projectCacheBgDecReverseRef, func(ctx stdcontext.Context) error {
+			processDir := datacell.ProcessPrimaryDir(root)
+			kinds := discoverKindsForCache(ctx, root)
 			if kinds == nil {
-				kinds = []string{}
+				if km := objects.GetGlobalKindMapper(); km != nil && km.EnsureReady(ctx) == nil {
+					kinds = km.GetAllKinds()
+				}
+				if kinds == nil {
+					kinds = []string{}
+				}
 			}
-		}
-		revIndex := storage.GetGlobalReverseReferenceIndex()
-		if err := revIndex.BuildFromScan(projectRoot, processDir, kinds); err != nil {
-			logging.Fluent(logger).Debug("Background reverse reference index build failed (non-blocking)").
-				ProjectRoot(projectRoot).
-				WithError(err).
-				Log()
+			revIndex := storage.GetGlobalReverseReferenceIndex()
+			if err := revIndex.BuildFromScan(projectRoot, processDir, kinds); err != nil {
+				logging.Fluent(logger).Debug("Background reverse reference index build failed (non-blocking)").
+					ProjectRoot(projectRoot).
+					WithError(err).
+					Log()
+				return nil
+			}
+			if err := revIndex.SaveCache(projectRoot); err != nil {
+				logging.Fluent(logger).Debug("Background reverse reference index save failed (non-blocking)").
+					ProjectRoot(projectRoot).
+					WithError(err).
+					Log()
+			}
 			return nil
-		}
-		if err := revIndex.SaveCache(projectRoot); err != nil {
-			logging.Fluent(logger).Debug("Background reverse reference index save failed (non-blocking)").
-				ProjectRoot(projectRoot).
-				WithError(err).
-				Log()
-		}
-		return nil
-	})
+		})
 }
 
 // warmStorageHolder wraps storage for warmStorageForNextBuild so we can clear with storage=nil (atomic.Value cannot store nil).
