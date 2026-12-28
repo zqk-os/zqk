@@ -37,7 +37,8 @@ class CaptureTerminalTests(unittest.TestCase):
 
     def test_sanitize_paths_strips_cwd_and_home_prefixes(self):
         cwd = os.path.abspath(os.getcwd())
-        text = cwd + "/pkg/studio/assets/app.js and /Users/example/secret"
+        home_like = os.path.join(os.sep, "Users", "example", "secret")
+        text = cwd + "/pkg/studio/assets/app.js and " + home_like
         sanitized = mod.sanitize_paths(text)
         self.assertNotIn(cwd, sanitized)
         self.assertIn("pkg/studio/assets/app.js", sanitized)
