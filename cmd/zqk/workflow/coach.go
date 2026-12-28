@@ -40,22 +40,29 @@ func NewCoachCmd() *cobra.Command {
 
 func runCoach(cmd *cobra.Command, proc *cli.Processor, updateTips bool) error {
 	projectRoot := proc.ResolvedProjectRoot()
+	ctx, secCtx, store := proc.StorageTuple()
+	if store == nil {
+		return fmt.Errorf("coach storage unavailable")
+	}
+	kernelTips := collectCoachKernelTips(ctx, proc, secCtx, projectRoot)
+	cachedTips := observerpkg.ReadCachedTips(projectRoot)
 	if !updateTips {
-		tips := observerpkg.ReadCachedTips(projectRoot)
-		return cli.FormatOutput(cmd, map[string]any{"tips": tips})
+		return cli.FormatOutput(cmd, map[string]any{"tips": observerpkg.MergeCoachTips(kernelTips, cachedTips)})
 	}
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	logging.Fluent(logger).Info("Generating dynamic observer tips").Log()
 
-	ctx := proc.OperationContext()
-	secCtx := pkgctx.GetSecurityContext(ctx)
-
 	systemStateSummary := buildCoachSystemSummary(ctx, proc, secCtx, projectRoot)
 	llmClient := llm.NewClient(ctx, nil)
-	tips, err := observerpkg.GenerateDynamicTips(ctx, llmClient, projectRoot, systemStateSummary)
+	llmTips, err := observerpkg.GenerateDynamicTips(ctx, llmClient, projectRoot, systemStateSummary)
 	if err != nil {
-		return err
+		logging.Fluent(logger).Warn("LLM observer tips unavailable; using deterministic kernel tips").WithError(err).Log()
+		llmTips = nil
+	}
+	tips := observerpkg.MergeCoachTips(kernelTips, llmTips)
+	if len(tips) == 0 {
+		tips = cachedTips
 	}
 
 	if err := observerpkg.WriteCachedTips(projectRoot, tips); err != nil {
@@ -63,6 +70,26 @@ func runCoach(cmd *cobra.Command, proc *cli.Processor, updateTips bool) error {
 	}
 	logging.Fluent(logger).Info("Updated observer tips").Int("count", len(tips)).Log()
 	return cli.FormatOutput(cmd, map[string]any{"tips": tips})
+}
+
+func collectCoachKernelTips(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, projectRoot string) []string {
+	return observerpkg.CollectKernelConditionTips(observerpkg.KernelConditionInput{
+		ProjectRoot:  projectRoot,
+		Skills:       listCoachObjects(ctx, proc, secCtx, objects.KindAgentSkill),
+		Goals:        listCoachObjects(ctx, proc, secCtx, objects.KindGoal),
+		Milestones:   listCoachObjects(ctx, proc, secCtx, objects.KindMilestone),
+		Requirements: listCoachObjects(ctx, proc, secCtx, objects.KindRequirement),
+		Plans:        listCoachObjects(ctx, proc, secCtx, objects.KindPriorityPlan),
+		BacklogItems: listCoachObjects(ctx, proc, secCtx, objects.KindBacklogItem),
+	})
+}
+
+func listCoachObjects(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, kind string) []map[string]any {
+	listRes, err := proc.Storage().List(ctx, secCtx, proc.StorageContext(), storage.ListFilter{Kind: kind})
+	if err != nil || listRes == nil {
+		return nil
+	}
+	return listRes.Objects
 }
 
 func buildCoachSystemSummary(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, projectRoot string) string {
