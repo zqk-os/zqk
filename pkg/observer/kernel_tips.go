@@ -3,9 +3,10 @@ package observer
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode"
 
-	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -266,7 +267,7 @@ func skillPackExported(obj map[string]any, exported exportedSkillIndex) bool {
 	if _, ok := exported.ids[id]; ok {
 		return true
 	}
-	slug := agentonboard.DeriveSkillSlug(obj)
+	slug := deriveCoachSkillSlug(obj)
 	if slug == "" {
 		return false
 	}
@@ -313,4 +314,66 @@ func skillIDFromPack(body string) string {
 		}
 	}
 	return ""
+}
+
+// generatedCoachSkillIDPattern matches auto-generated agent_skill IDs such as
+// ASK-1798492532123814000-ab12. Semantic IDs keep the stripped ID as the slug.
+var generatedCoachSkillIDPattern = regexp.MustCompile(`(?i)^ASK-[0-9]{6,}-[0-9a-f]{4,}$`)
+
+// deriveCoachSkillSlug mirrors host skill-pack directory naming without importing
+// pkg/agentonboard, which would pull pkg/bootstrap into observer dependents.
+func deriveCoachSkillSlug(obj map[string]any) string {
+	if raw := strings.TrimSpace(objects.GetString(obj, "slug")); raw != "" {
+		if slug := sanitizeCoachKebabSlug(raw); slug != "" {
+			return slug
+		}
+	}
+	if raw := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyName)); raw != "" {
+		if slug := sanitizeCoachKebabSlug(raw); slug != "" {
+			return slug
+		}
+	}
+	id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+	if id != "" && !generatedCoachSkillIDPattern.MatchString(id) {
+		raw := id
+		upper := strings.ToUpper(raw)
+		for _, prefix := range []string{"ASK-COMMUNITY-", "ASK-DEFAULT-", "ASK-SYSTEM-", "ASK-"} {
+			if strings.HasPrefix(upper, prefix) {
+				raw = raw[len(prefix):]
+				break
+			}
+		}
+		if slug := sanitizeCoachKebabSlug(raw); slug != "" {
+			return slug
+		}
+	}
+	if slug := sanitizeCoachKebabSlug(objects.GetString(obj, objects.FieldKeyTitle)); slug != "" {
+		return slug
+	}
+	if id != "" {
+		raw := id
+		upper := strings.ToUpper(raw)
+		if strings.HasPrefix(upper, "ASK-") {
+			raw = raw[len("ASK-"):]
+		}
+		return sanitizeCoachKebabSlug(raw)
+	}
+	return ""
+}
+
+func sanitizeCoachKebabSlug(s string) string {
+	var sb strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+			prevDash = false
+			continue
+		}
+		if !prevDash && sb.Len() > 0 && (r == '-' || r == '_' || unicode.IsSpace(r) || r == '/') {
+			sb.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(sb.String(), "-")
 }

@@ -226,6 +226,26 @@ func TestCollectKernelConditionTips_HealthyAndCappedIDs(t *testing.T) {
 	}
 }
 
+func TestDeriveCoachSkillSlug_MatchesHostPackNaming(t *testing.T) {
+	cases := []struct {
+		name string
+		obj  map[string]any
+		want string
+	}{
+		{name: "community semantic id", obj: map[string]any{objects.FieldKeyID: "ASK-COMMUNITY-ZQK-EXPERT"}, want: "zqk-expert"},
+		{name: "explicit slug", obj: map[string]any{"slug": "Custom Slug", objects.FieldKeyID: "ASK-1"}, want: "custom-slug"},
+		{name: "generated id uses title", obj: map[string]any{
+			objects.FieldKeyID:    "ASK-1798492532123814000-ab12",
+			objects.FieldKeyTitle: "Core Skillset for Nobody Equipped",
+		}, want: "core-skillset-for-nobody-equipped"},
+	}
+	for _, tc := range cases {
+		if got := deriveCoachSkillSlug(tc.obj); got != tc.want {
+			t.Fatalf("%s: deriveCoachSkillSlug = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func writeExportedSkillPack(t *testing.T, root, slug, skillID string) {
 	t.Helper()
 	dir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir, slug)
