@@ -230,8 +230,8 @@ func TestCICoverageBaseline_FailClosedNineShardRollup(t *testing.T) {
 	unitJob, ok := doc.Jobs["unit-tests"]
 	require.True(t, ok, "unit-tests job must exist in .github/workflows/ci.yml")
 
-	pinnedRestoreRE := regexp.MustCompile(`^actions/cache/restore@[0-9a-f]{40}$`)
-	pinnedSaveRE := regexp.MustCompile(`^actions/cache/save@[0-9a-f]{40}$`)
+	pinnedRestoreRE := regexp.MustCompile(`^actions/cache/restore@v[0-9]\.[0-9]\.[0-9]$`)
+	pinnedSaveRE := regexp.MustCompile(`^actions/cache/save@v[0-9]\.[0-9]\.[0-9]$`)
 
 	// 1. Impact-skipped shards attempt to restore main baseline coverage profile via pinned action.
 	baselineCov, ok := findCIStepByID(unitJob.Steps, "baseline-cov")
