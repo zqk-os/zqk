@@ -30,11 +30,12 @@ jobs:
       contents: read # for actions/checkout to fetch code
       security-events: write # for github/codeql-action/upload-sarif to upload SARIF results
       actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
+      id-token: write
     runs-on: windows-latest
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4.4.0
+      uses: actions/checkout@v7.0.1
 
     # Ensure a compatible version of dotnet is installed.
     # The [Microsoft Security Code Analysis CLI](https://aka.ms/mscadocs) is built with dotnet v3.1.201.
@@ -47,6 +48,12 @@ jobs:
     #     dotnet-version: '3.1.x'
 
       # Run open source static analysis tools
+    - name: Install Node
+      uses: github/setup-node@v7.2.0
+      with:
+        node-version: '24'
+        package-manager-cache: false
+        
     - name: Run OSSAR
       uses: github/ossar-action@v2.0.0
       id: ossar
