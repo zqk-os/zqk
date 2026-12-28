@@ -81,7 +81,7 @@ func TestWave2SystemCheckImpl_BlockingCheckAndPristineVerdict(t *testing.T) {
 	if res := performBlockingCheck(&pkgctx.BlockingCheckContext{ProjectRoot: ""}); res.HasBlockingIssues {
 		t.Fatal("empty root blocking check should not block")
 	}
-	root := t.TempDir()
+	root := newSystemWave2TempRoot(t)
 	if res := performBlockingCheck(&pkgctx.BlockingCheckContext{ProjectRoot: root}); res.HasBlockingIssues {
 		t.Fatal("empty workspace blocking check should not block")
 	}
