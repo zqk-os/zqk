@@ -13,6 +13,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -36,7 +37,7 @@ type gh3533Case struct {
 	wantUnknown *mutation.UnknownFieldError
 	// header is the bracketed transaction disposition in table output.
 	header string
-	// casIDs must be listed and counted by storage; draftIDs must be on the draft plane only.
+	// casIDs must be listed and counted by storage; draftIDs stay on the draft plane, listed, and marked draft.
 	casIDs   map[string]string
 	draftIDs map[string]string
 	absent   map[string]string
@@ -144,6 +145,9 @@ func TestMutateCmd_CommitVisibilityAndMintValidation_GH3533(t *testing.T) {
 			} else {
 				require.NoError(t, err, "output: %s", out)
 				assert.Contains(t, out, tc.header)
+				if len(tc.draftIDs) > 0 {
+					assert.NotContains(t, out, "COMMITTED")
+				}
 			}
 			assertGH3533Planes(t, root, tc)
 		})
@@ -188,7 +192,11 @@ func assertGH3533Planes(t *testing.T, root string, tc gh3533Case) {
 	}
 	for id, kind := range tc.draftIDs {
 		assert.Truef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "%s must be on the draft plane", id)
-		assert.NotContainsf(t, listedIDs(t, ctx, proc, kind), id, "draft %s is not listed until promoted", id)
+		assert.Containsf(t, listedIDs(t, ctx, proc, kind), id, "draft %s must be listed", id)
+		assert.Truef(t, listedObjectMarkedDraft(t, ctx, proc, kind, id), "draft %s must be marked draft", id)
+		count, countErr := proc.Storage().Count(ctx, proc.SecurityContext(), storage.ListFilter{Kind: kind})
+		require.NoError(t, countErr)
+		assert.GreaterOrEqualf(t, count, 1, "draft %s must be counted", id)
 	}
 	for id, kind := range tc.absent {
 		assert.Falsef(t, fileutil.Exists(storage.ObjectDraftPlanePath(root, kind, id)), "rejected %s must not be written as a draft", id)
@@ -205,4 +213,17 @@ func listedIDs(t *testing.T, ctx context.Context, proc *cli.Processor, kind stri
 		ids = append(ids, objects.GetString(obj, objects.FieldKeyID))
 	}
 	return strings.Join(ids, ",")
+}
+
+func listedObjectMarkedDraft(t *testing.T, ctx context.Context, proc *cli.Processor, kind, id string) bool {
+	t.Helper()
+	res, err := proc.Storage().List(ctx, proc.SecurityContext(), nil, storage.ListFilter{Kind: kind})
+	require.NoError(t, err)
+	for _, obj := range res.Objects {
+		if objects.GetString(obj, objects.FieldKeyID) != id {
+			continue
+		}
+		return koi.GetBoolOr(obj, "draft", false)
+	}
+	return false
 }

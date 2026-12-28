@@ -86,6 +86,53 @@ func TestObjectDraftPlane_ListAndCountIncludeDrafts_Issue3673(t *testing.T) {
 	}
 }
 
+func TestObjectDraftPlane_ListGroupsEmptyDraftRefs_Issue3673(t *testing.T) {
+	testRoot, fileStorage, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	if testRoot == "" || fileStorage == nil || secCtx == nil {
+		t.Fatal("expected complete storage test environment")
+	}
+	ctx := WithCLIOperation(pkgctx.NewSystemContext())
+	id := "ATK-1777000000000000000-draftgrp01"
+	if err := fileStorage.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:            id,
+		objects.FieldKeyKind:          objects.KindAgentTask,
+		objects.FieldKeyTitle:         "Draft grouping task",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyStatus:        objects.ObjectStatusPendingVerification,
+	}); err != nil {
+		t.Fatalf("Create draft agent_task: %v", err)
+	}
+	if !fileStorage.IsDraftPlaneOnly(id) {
+		t.Fatal("expected agent_task to stay on the draft plane")
+	}
+
+	listed, err := fileStorage.List(ctx, secCtx, pkgctx.GetStorageContext(), ListFilter{Kind: objects.KindAgentTask})
+	if err != nil {
+		t.Fatalf("List agent_task: %v", err)
+	}
+	draftObj := listObjectByID(listed, id)
+	if draftObj == nil {
+		t.Fatalf("List must include draft-plane id %s", id)
+	}
+	if !objectMarkedDraft(draftObj) {
+		t.Fatalf("listed draft %s must be marked as a draft, got %#v", id, draftObj)
+	}
+
+	storageCtx := pkgctx.GetStorageContext()
+	storageCtx.EnableGrouping = true
+	grouped, groupErr := fileStorage.List(ctx, secCtx, storageCtx, ListFilter{
+		Kind:    objects.KindAgentTask,
+		GroupBy: objects.FieldKeyPolicyRefs,
+	})
+	if groupErr != nil {
+		t.Fatalf("group by policy_refs: %v", groupErr)
+	}
+	verifyGrouping(t, grouped.Groups, objects.FieldKeyPolicyRefs)
+	if t.Failed() {
+		t.Fatalf("empty draft policy_refs must group with the listed field value")
+	}
+}
+
 func draftPlaneGoal(id, title string) map[string]any {
 	obj := draftPlaneDocEntry(id, title, objects.ObjectStatusConceptual)
 	obj[objects.FieldKeyKind] = objects.KindGoal

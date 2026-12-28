@@ -2,8 +2,6 @@ package scheduler
 
 import (
 	"context"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"os"
 	"strings"
 	"testing"
 
@@ -14,11 +12,7 @@ import (
 )
 
 func TestExtended_TriggerQueue_PeekAndStructs(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "test-tq-peek-*")
-	if err != nil {
-		t.Fatalf("temp dir failed: %v", err)
-	}
-	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
+	tmpDir := t.TempDir()
 
 	q := NewJobTriggerQueue(tmpDir)
 
@@ -58,19 +52,16 @@ func TestExtended_TriggerQueue_PeekAndStructs(t *testing.T) {
 }
 
 func TestExtended_CapDispatch_VerificationAndMint(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "test-cap-disp-*")
-	if err != nil {
-		t.Fatalf("temp dir failed: %v", err)
-	}
+	tmpDir := t.TempDir()
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("storage failed: %v", err)
 	}
-	defer func() {
-		_ = sp.Shutdown(context.Background())
-		_ = fileutil.RemoveAll(tmpDir)
-	}()
+	t.Cleanup(func() {
+		if shutErr := sp.Shutdown(context.Background()); shutErr != nil {
+			t.Errorf("storage shutdown: %v", shutErr)
+		}
+	})
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	h := NewCapOrchestratorHandler(sp, tmpDir, logger).(*CapOrchestratorHandler)
@@ -93,13 +84,15 @@ func TestExtended_CapDispatch_VerificationAndMint(t *testing.T) {
 	planID := "PRI-TEST-VERIF-1"
 	taskNoCommitsID := "ATK-1785886324283087000-nocommit1"
 	bgCtx := pkgctx.WithLifecycleBreakGlass(ctx, "test-pending-verif")
-	_ = sp.Create(bgCtx, secCtx, map[string]any{
+	if createErr := sp.Create(bgCtx, secCtx, map[string]any{
 		objects.FieldKeyID:              taskNoCommitsID,
 		objects.FieldKeyKind:            objects.KindAgentTask,
 		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
 		objects.FieldKeyStatus:          objects.ObjectStatusPendingVerification,
 		objects.FieldKeyPriorityPlanRef: planID,
-	})
+	}); createErr != nil {
+		t.Fatalf("create pending verification task: %v", createErr)
+	}
 	listRes, listErr := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storagepkg.ListFilter{
 		Kind: objects.KindAgentTask,
 		Filters: map[string]any{
@@ -107,6 +100,9 @@ func TestExtended_CapDispatch_VerificationAndMint(t *testing.T) {
 			objects.FieldKeyPriorityPlanRef: planID,
 		},
 	})
+	if listErr != nil {
+		t.Fatalf("list pending verification tasks: %v", listErr)
+	}
 	t.Logf("direct List: len=%d, err=%v", len(listRes.Objects), listErr)
 
 	err = h.resumePendingVerificationTasks(ctx, "zqk", planID)
@@ -122,10 +118,34 @@ func TestExtended_CapDispatch_VerificationAndMint(t *testing.T) {
 		objects.FieldKeyPriorityPlanRef: planID,
 		objects.FieldKeyCommitHashes:    []any{"deadbeef1234"},
 	})
-	t.Logf("taskWithCommits create: %v", crErr2)
+	if crErr2 != nil {
+		t.Fatalf("create task with commits: %v", crErr2)
+	}
 
-	// Delete the no-commits task so it doesn't block this test
-	_ = sp.Delete(ctx, secCtx, taskNoCommitsID, false)
+	// Resume lists with the system context. Production Delete requires a CLI
+	// context; a successful delete must remove the draft-plane task from List.
+	if ignoredErr := sp.Delete(ctx, secCtx, taskNoCommitsID, false); ignoredErr == nil {
+		t.Fatal("delete without CLI context must fail closed")
+	}
+	cliCtx := storagepkg.WithCLIOperation(bgCtx)
+	if delErr := sp.Delete(cliCtx, secCtx, taskNoCommitsID, false); delErr != nil {
+		t.Fatalf("delete no-commits task: %v", delErr)
+	}
+	afterDelete, afterErr := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storagepkg.ListFilter{
+		Kind: objects.KindAgentTask,
+		Filters: map[string]any{
+			objects.FieldKeyStatus:          objects.ObjectStatusPendingVerification,
+			objects.FieldKeyPriorityPlanRef: planID,
+		},
+	})
+	if afterErr != nil {
+		t.Fatalf("list after delete: %v", afterErr)
+	}
+	for _, obj := range afterDelete.Objects {
+		if objects.GetString(obj, objects.FieldKeyID) == taskNoCommitsID {
+			t.Fatalf("deleted task %s must not remain visible to List/resume", taskNoCommitsID)
+		}
+	}
 
 	// Since deadbeef1234 is not merged, allMerged=false and wakeAgentAndScheduleHourglass is called
 	err = h.resumePendingVerificationTasks(ctx, "zqk", planID)

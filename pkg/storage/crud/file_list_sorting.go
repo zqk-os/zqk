@@ -82,7 +82,7 @@ func GroupObjectsWithOptions(objList []map[string]any, groupBy string, maxGroups
 		var groupValueParts []string
 		for _, field := range groupFields {
 			if resolveRefFields && objects.IsKernelObjectRefField(field) {
-				groupValueParts = append(groupValueParts, objects.KernelObjectRefGroupKey(obj, field))
+				groupValueParts = append(groupValueParts, kernelRefListGroupKey(obj, field))
 				continue
 			}
 			if val, ok := obj[field]; ok && val != nil && fmt.Sprintf("%v", val) != "" {
@@ -106,6 +106,42 @@ func GroupObjectsWithOptions(objList []map[string]any, groupBy string, maxGroups
 	}
 
 	return groups
+}
+
+// kernelRefListGroupKey groups kernel ref fields by bound IDs. A present empty
+// slice stays "[]" so draft-plane objects that materialize empty refs group with
+// the listed field value; a missing/nil ref stays in the empty group.
+func kernelRefListGroupKey(obj map[string]any, field string) string {
+	key := objects.KernelObjectRefGroupKey(obj, field)
+	if key != "" {
+		return key
+	}
+	if emptyKernelRefSlicePresent(obj, field) {
+		return "[]"
+	}
+	return ""
+}
+
+func emptyKernelRefSlicePresent(obj map[string]any, field string) bool {
+	if obj == nil {
+		return false
+	}
+	singular, plural, ok := objects.KernelRefFieldPair(field)
+	if !ok {
+		return isEmptySliceValue(obj[field])
+	}
+	return isEmptySliceValue(obj[field]) || isEmptySliceValue(obj[plural]) || isEmptySliceValue(obj[singular])
+}
+
+func isEmptySliceValue(v any) bool {
+	switch s := v.(type) {
+	case []any:
+		return len(s) == 0
+	case []string:
+		return len(s) == 0
+	default:
+		return false
+	}
 }
 
 // FlattenGroups converts grouped objects back to a flat list sorted by group key.
