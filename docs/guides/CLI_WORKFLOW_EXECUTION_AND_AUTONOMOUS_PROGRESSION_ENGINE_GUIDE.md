@@ -177,5 +177,5 @@ chunks:
 | `zqk workflow vds checklist` | Inspect active stages, chunk contracts, and VDS culture | Text, JSON |
 | `zqk workflow add <BLI-ID> [PLAN-ID]` | Associate backlog items with a priority plan and milestone | Formatted text |
 | `zqk workflow link <OBJ-ID> <TARGET-ID>`| Link loosely attached orphan items into the criteria graph | Formatted text |
-| `zqk workflow coach [--update-tips]` | Surface real-time observer tips and recommendations | JSON, text |
+| `zqk workflow coach [--update-tips]` | Surface deterministic kernel-condition tips plus any cached observer tips. Default coach reads `.zqk/state/observer_tips.json` when present and always evaluates live kernel conditions without an LLM. `--update-tips` rewrites that cache. | JSON, text |
 | `zqk workflow gen-trace-pipeline <REQ-ID>`| Scaffold missing criteria, test cases, and BLIs automatically | Formatted text |
