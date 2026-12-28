@@ -101,8 +101,15 @@ func hostHookCatalogMatch(vendor, event, command string) (HostHookCatalogEntry, 
 
 // hostHookKnownEvents lists the lifecycle events each host fires.
 var hostHookKnownEvents = map[string][]string{
-	HostHookVendorClaudeCode: {"PreToolUse", "PostToolUse", "PermissionRequest", "UserPromptSubmit", "Notification",
-		"Stop", "SubagentStart", "SubagentStop", "PreCompact", "SessionStart", "SessionEnd"},
+	HostHookVendorClaudeCode: {
+		"SessionStart", "Setup", "UserPromptSubmit", "UserPromptExpansion", "PreSkillShellCommand",
+		"PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure",
+		"PostToolBatch", "Notification", "MessageDisplay", "SubagentStart", "SubagentStop",
+		"TaskCreated", "TaskCompleted", "Stop", "StopFailure", "Interrupt", "TeammateIdle",
+		"InstructionsLoaded", "ConfigChange", "CwdChanged", "DirectoryAdded", "FileChanged",
+		"WorktreeCreate", "WorktreeRemove", "PreCompact", "PostCompact", "PreModelSwitch",
+		"PostModelSwitch", "Elicitation", "ElicitationResult", "SessionEnd",
+	},
 	HostHookVendorCursor: {"sessionStart", "sessionEnd", "preToolUse", "postToolUse", "postToolUseFailure",
 		"subagentStart", "subagentStop", "beforeShellExecution", "afterShellExecution", "beforeMCPExecution",
 		"afterMCPExecution", "beforeReadFile", "afterFileEdit", "beforeSubmitPrompt", "preCompact", "stop",

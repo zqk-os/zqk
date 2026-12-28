@@ -121,6 +121,25 @@ func TestHostHookDoctorResolvesZQKBinary(t *testing.T) {
 	assert.Empty(t, diagnose(t, p, vendors).Findings, "main checkout of a linked worktree")
 }
 
+func TestHostHookDoctorAcceptsDocumentedClaudeCodeEvents(t *testing.T) {
+	p := newHostHookPaths(t)
+	installProjectBinary(t, p.ProjectRoot)
+	writeHostHookFixture(t, filepath.Join(p.ProjectRoot, ".claude", "settings.json"), `{"hooks":{
+  "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "echo fail", "timeout": 5}]}],
+  "PermissionDenied": [{"hooks": [{"type": "command", "command": "echo deny", "timeout": 5}]}],
+  "Setup": [{"hooks": [{"type": "command", "command": "echo setup", "timeout": 5}]}],
+  "NotARealClaudeEvent": [{"hooks": [{"type": "command", "command": "echo unknown", "timeout": 5}]}]
+}}`)
+	report := diagnose(t, p, []string{HostHookVendorClaudeCode}, "echo")
+	var unknown []string
+	for _, f := range report.Findings {
+		if f.Code == HostHookFindingUnknownEvent {
+			unknown = append(unknown, f.Event)
+		}
+	}
+	assert.Equal(t, []string{"NotARealClaudeEvent"}, unknown)
+}
+
 func TestHostHookDoctorStaticHelpers(t *testing.T) {
 	assert.Equal(t, "/home/me/x.sh", hardcodedAbsolutePath(`BIN="${A:-${B:-/abs/root}}/bin/zqk"; /home/me/x.sh 2>/dev/null`))
 	assert.Empty(t, hardcodedAbsolutePath(`/usr/bin/env bash -c "cat /etc/hosts" >/dev/null`))
