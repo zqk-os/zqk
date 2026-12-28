@@ -397,3 +397,6 @@ _archive-cef-runs/
 /*.scratch.*
 .zcom/
 config/zqk-local.yaml
+
+# ZQK MCP Daemon Runtime Secrets & PIDs
+.zqk/mcp/stdio.token
