@@ -142,6 +142,9 @@ The Kernel tracks state transformations using append-only, line-delimited JSON s
 - **Automatic Fallback Resolution**: When stream records omit explicit diff summaries, the reader automatically falls back to operation descriptions, titles, instructions, or change types.
 - **Chronological Sorting**: Records are collated across all tracked stream directories, sorted descending by timestamp (with ID fallback tie-breaking), and truncated to the requested limit.
 
+#### Hash-chain verification (`zqk state journal --verify`):
+Walks `prev_hash`/`entry_hash` for `change_journal_entry`, `audit_event`, `agent_instruction`, and `process_lifecycle` streams. Consolidation re-chains merged PID shards into the daily file. Verify is read-only. Pre-rechain daily files may restart at the genesis hash on former shard boundaries; that documented pattern is accepted when each `entry_hash` is intact. `zqk system check` reports a Tier 1 integrity finding (`JOURNAL-CHAIN-BROKEN`) when verification fails.
+
 ---
 
 ## 3. Time-Series Telemetry & Vitals Engine (`zqk state tsdb`)

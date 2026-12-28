@@ -245,7 +245,7 @@ func removeStreamChainTip(segmentPath string) {
 	}
 }
 
-func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, expectedPrev string) (string, []StreamChainViolation, bool) {
+func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, expectedPrev string, allowGenesisBoundary bool) (string, []StreamChainViolation, bool) {
 	var record map[string]any
 	dec := json.NewDecoder(bytes.NewReader([]byte(line)))
 	dec.UseNumber()
@@ -274,13 +274,19 @@ func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, 
 
 	var violations []StreamChainViolation
 	if prevHash != expectedPrev {
-		violations = append(violations, StreamChainViolation{
-			StreamKind: streamKind,
-			File:       segmentPath,
-			Line:       lineNum,
-			EntryID:    entryID,
-			Reason:     fmt.Sprintf("prev_hash mismatch: got %q, expected %q (entry removed or reordered)", prevHash, expectedPrev),
-		})
+		// GH #3675 compatibility: daily files consolidated before re-chaining kept each
+		// source PID segment's genesis prev_hash. Accept that boundary when the record's
+		// own entry_hash is still valid. Verify never rewrites the file.
+		genesisBoundary := allowGenesisBoundary && prevHash == StreamChainGenesisHash
+		if !genesisBoundary {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				EntryID:    entryID,
+				Reason:     fmt.Sprintf("prev_hash mismatch: got %q, expected %q (entry removed or reordered)", prevHash, expectedPrev),
+			})
+		}
 	}
 
 	computed, hashErr := ComputeStreamEntryHash(record)
@@ -376,6 +382,7 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 	lastHash := StreamChainGenesisHash
 	var hashesByCount []string
 	lineNum := 0
+	allowGenesisBoundary := isConsolidatedDailyStreamFile(segmentPath)
 
 	for scanner.Scan() {
 		lineNum++
@@ -384,7 +391,7 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 			continue
 		}
 		entries++
-		entryHash, recViolations, ok := verifyStreamChainRecord(streamKind, segmentPath, lineNum, line, expectedPrev)
+		entryHash, recViolations, ok := verifyStreamChainRecord(streamKind, segmentPath, lineNum, line, expectedPrev, allowGenesisBoundary)
 		violations = append(violations, recViolations...)
 		if !ok {
 			continue
@@ -446,4 +453,14 @@ func VerifyStreamChains(projectRoot string, streamKinds ...string) (*StreamChain
 	}
 
 	return result, nil
+}
+
+// isConsolidatedDailyStreamFile reports whether path is a unified daily segment
+// (YYYY-MM-DD_stream.json), not a per-process PID shard.
+func isConsolidatedDailyStreamFile(segmentPath string) bool {
+	base := filepath.Base(segmentPath)
+	if strings.Contains(base, "_pid") {
+		return false
+	}
+	return strings.HasSuffix(base, streamFileSuffix)
 }

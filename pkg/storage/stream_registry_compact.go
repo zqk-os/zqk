@@ -3,9 +3,11 @@ package storage
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -177,6 +179,7 @@ func finalizeCompactionState(projectRoot, kind string, relocations map[string]st
 // MergeDailySegmentsForKind merges daily process-specific segment files (e.g. YYYY-MM-DD_pidXXXXX_stream.json)
 // into unified YYYY-MM-DD_stream.json files. It only keeps records that are live according to the registry snapshot.
 // Today's live-PID shards are left in place (writers still append); dead-PID shards from today are merged.
+// Live records are re-chained so the unified file is one continuous prev_hash/entry_hash sequence (GH #3675).
 // It returns a map from ID to new location format (path::offset) for all updated entries.
 // TRACK: follow-up in kernel backlog
 func MergeDailySegmentsForKind(projectRoot, kind string, snap *streamRegistrySnapshot) (map[string]string, error) {
@@ -196,6 +199,7 @@ func MergeDailySegmentsForKind(projectRoot, kind string, snap *streamRegistrySna
 		if skip {
 			continue
 		}
+		sortStreamMergeFiles(mergeFiles)
 		if err := mergeDateSegmentFiles(dir, kind, date, mergeFiles, snap, relocations); err != nil {
 			return nil, err
 		}
@@ -244,12 +248,13 @@ func mergeDateSegmentFiles(dir, kind, date string, mergeFiles []string, snap *st
 
 	liveCount := 0
 	var currentOffset int64
+	lastHash := StreamChainGenesisHash
 	var mergeErr error
 
 	mu := streamMutexForKind(kind)
 	mu.Lock()
 	for _, file := range mergeFiles {
-		liveCount, currentOffset, mergeErr = appendLiveLinesFromSegmentFile(file, unifiedPath, fOut, snap, relocations, currentOffset, liveCount)
+		liveCount, currentOffset, lastHash, mergeErr = appendLiveLinesFromSegmentFile(file, unifiedPath, fOut, snap, relocations, currentOffset, liveCount, lastHash)
 		if mergeErr != nil {
 			break
 		}
@@ -268,7 +273,13 @@ func mergeDateSegmentFiles(dir, kind, date string, mergeFiles []string, snap *st
 		return mergeErr
 	}
 
-	return finalizeMergedDateOutput(unifiedPath, tempPath, mergeFiles, liveCount)
+	if err := finalizeMergedDateOutput(unifiedPath, tempPath, mergeFiles, liveCount); err != nil {
+		return err
+	}
+	if liveCount > 0 {
+		commitStreamChainTip(unifiedPath, streamChainTip{Count: liveCount, LastHash: lastHash})
+	}
+	return nil
 }
 
 func appendLiveLinesFromSegmentFile(
@@ -278,10 +289,11 @@ func appendLiveLinesFromSegmentFile(
 	relocations map[string]string,
 	currentOffset int64,
 	liveCount int,
-) (int, int64, error) {
+	lastHash string,
+) (int, int64, string, error) {
 	fIn, err := fileutil.OpenRead(file)
 	if err != nil {
-		return liveCount, currentOffset, nil
+		return liveCount, currentOffset, lastHash, nil
 	}
 	defer func() {
 		if closeErr := fIn.Close(); closeErr != nil {
@@ -298,15 +310,60 @@ func appendLiveLinesFromSegmentFile(
 		if id == "" || !isStreamRecordLive(snap, id) {
 			continue
 		}
-		writeLine := append(line, '\n')
+		rechained, nextHash, rechainErr := rechainMergedStreamLine(line, lastHash)
+		if rechainErr != nil {
+			return liveCount, currentOffset, lastHash, rechainErr
+		}
+		writeLine := append(rechained, '\n')
 		if _, writeErr := fOut.Write(writeLine); writeErr != nil {
-			return liveCount, currentOffset, writeErr
+			return liveCount, currentOffset, lastHash, writeErr
 		}
 		relocations[id] = FormatStreamLocation(unifiedPath, currentOffset)
 		currentOffset += int64(len(writeLine))
 		liveCount++
+		lastHash = nextHash
 	}
-	return liveCount, currentOffset, nil
+	if scanErr := sc.Err(); scanErr != nil {
+		return liveCount, currentOffset, lastHash, scanErr
+	}
+	return liveCount, currentOffset, lastHash, nil
+}
+
+// rechainMergedStreamLine rewrites prev_hash to the unified-file predecessor and
+// recomputes entry_hash. Each source PID segment starts at the genesis hash, so
+// copying lines unchanged would break --verify after consolidation (GH #3675).
+func rechainMergedStreamLine(line []byte, prevHash string) ([]byte, string, error) {
+	var record map[string]any
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(line)))
+	dec.UseNumber()
+	if err := dec.Decode(&record); err != nil {
+		return nil, "", errfmt.Newf("stream merge: decode record").Wrap(err)
+	}
+	record[StreamFieldPrevHash] = prevHash
+	entryHash, err := ComputeStreamEntryHash(record)
+	if err != nil {
+		return nil, "", errfmt.Newf("stream merge: compute entry hash").Wrap(err)
+	}
+	record[StreamFieldEntryHash] = entryHash
+	out, err := json.Marshal(record)
+	if err != nil {
+		return nil, "", errfmt.Newf("stream merge: marshal rechained record").Wrap(err)
+	}
+	return out, entryHash, nil
+}
+
+// sortStreamMergeFiles puts an existing unified daily file first, then PID shards
+// in name order, so re-compaction preserves previously merged history.
+func sortStreamMergeFiles(files []string) {
+	sort.SliceStable(files, func(i, j int) bool {
+		bi, bj := filepath.Base(files[i]), filepath.Base(files[j])
+		iPID := strings.Contains(bi, "_pid")
+		jPID := strings.Contains(bj, "_pid")
+		if iPID != jPID {
+			return !iPID
+		}
+		return bi < bj
+	})
 }
 
 func isStreamRecordLive(snap *streamRegistrySnapshot, id string) bool {
