@@ -419,6 +419,7 @@ func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowSt
 	if out == nil {
 		return
 	}
+	defer applyOpenBlockerDriveOverlay(out, ctx, sp)
 	out.FillItem = whatsnext.CompileFillItem(out.KernelAmbience)
 	ambience := buildDriveAmbience(out)
 	event := interactionpolicy.ClassifyAmbience(ambience)
@@ -458,6 +459,16 @@ func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowSt
 		CommandHint: hint,
 		Hydrated:    hydrated,
 	}
+}
+
+func applyOpenBlockerDriveOverlay(out *whatsNextOut, ctx context.Context, sp workflowStorage) {
+	if out == nil {
+		return
+	}
+	if len(out.OpenBlockerIDs) == 0 && sp != nil && out.PriorityPlan != nil {
+		_, out.OpenBlockerIDs = openBlockerAffectedBacklog(ctx, sp, out.PriorityPlan.ID)
+	}
+	overlayOpenBlockerGuidingStep(out)
 }
 
 func buildDriveAmbience(out *whatsNextOut) interactionpolicy.Ambience {

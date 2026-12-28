@@ -175,7 +175,7 @@ func (f *FileObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 
 	if IsHighVolumeKindForCache(filter.Kind) {
 		if count, ok := f.tryHighVolumeCacheCount(ctx, filter); ok {
-			return count, nil
+			return count + f.draftPlaneOnlyMatchingCount(ctx, filter), nil
 		}
 	}
 
@@ -191,14 +191,23 @@ func (f *FileObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 	kindDir := filepath.Join(f.processDir, dirName)
 	usesBucketing := f.usesBucketedStorage(filter.Kind, kindDir)
 
+	var (
+		n        int
+		countErr error
+	)
 	if len(filter.Filters) == 0 {
 		if f.usesContentAddressableStorage(filter.Kind) {
-			return f.countFromCASIndex(ctx, filter.Kind, kindDir)
+			n, countErr = f.countFromCASIndex(ctx, filter.Kind, kindDir)
+		} else {
+			n, countErr = f.countFiles(ctx, kindDir, usesBucketing)
 		}
-		return f.countFiles(ctx, kindDir, usesBucketing)
+	} else {
+		n, countErr = f.countWithFilters(ctx, kindDir, filter, usesBucketing)
 	}
-
-	return f.countWithFilters(ctx, kindDir, filter, usesBucketing)
+	if countErr != nil {
+		return 0, countErr
+	}
+	return n + f.draftPlaneOnlyMatchingCount(ctx, filter), nil
 }
 
 func (f *FileObjectStorage) tryHighVolumeCacheCount(ctx context.Context, filter ListFilter) (int, bool) {

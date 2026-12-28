@@ -3,9 +3,10 @@ $schema: "../../schemas/command_spec.schema.json"
 name: "draft"
 short: "Object draft-plane operations (enumerate / sweep / promote)"
 description: |
-  Operate on lifecycle-preliminary objects parked under .zqk/object_drafts/
-  (not visible to object list/count). Subcommands: sweep (delete drafts),
-  promote (materialize to CAS) — see CAS create membrane docs.
+  Operate on lifecycle-preliminary objects parked under .zqk/object_drafts/.
+  object list and object count include these drafts and mark them as drafts.
+  Subcommands: sweep (delete drafts), promote (materialize to CAS) — see CAS
+  create membrane docs.
 
 args:
   type: "no_args"

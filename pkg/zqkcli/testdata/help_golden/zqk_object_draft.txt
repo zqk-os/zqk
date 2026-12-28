@@ -1,8 +1,10 @@
-Operate on lifecycle-preliminary objects parked under .zqk/object_drafts/
+Operate on lifecycle-preliminary objects parked under .zqk/object_drafts/.
 
-(not visible to object list/count). Subcommands: sweep (delete drafts),
+object list and object count include these drafts and mark them as drafts.
 
-promote (materialize to CAS) — see CAS create membrane docs.
+Subcommands: sweep (delete drafts), promote (materialize to CAS) — see CAS
+
+create membrane docs.
 
   Dry-run sweep all draft-plane objects
   zqk object draft sweep --dry-run --all

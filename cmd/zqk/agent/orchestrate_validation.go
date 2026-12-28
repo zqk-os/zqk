@@ -140,6 +140,15 @@ func validationTestCaseSkipReason(tc map[string]any, projectRoot string) string 
 	return testrunner.UnresolvedInvocationReason(invocations)
 }
 
+// boundTestCaseOnDraftPlane reports a test case that List now returns but that
+// has not crossed into CAS. Bound draft-plane test cases never gate a task.
+func boundTestCaseOnDraftPlane(projectRoot, id string, tc map[string]any) bool {
+	if id != "" && storage.IsDraftPlaneOnly(projectRoot, objects.KindTestCase, id) {
+		return true
+	}
+	return koi.GetBoolOr(tc, "draft", false)
+}
+
 func testCaseBoundToItem(tc map[string]any, itemID string, criteriaRefs []string) bool {
 	if itemID != "" && slices.Contains(koi.GetStringSlice(tc, objects.FieldKeyBacklogItemRefs), itemID) {
 		return true
@@ -164,6 +173,9 @@ func boundValidationTestCases(ctx context.Context, sp storage.ObjectStorageProvi
 	candidates := slices.Clone(koi.GetStringSlice(item, objects.FieldKeyTestCaseRefs))
 	for _, tc := range set.listed {
 		id := koi.ID(tc)
+		if boundTestCaseOnDraftPlane(projectRoot, id, tc) {
+			continue
+		}
 		byID[id] = tc
 		if testCaseBoundToItem(tc, itemID, criteriaRefs) {
 			candidates = append(candidates, id)
@@ -186,7 +198,7 @@ func boundValidationTestCases(ctx context.Context, sp storage.ObjectStorageProvi
 	candidates = slices.Compact(candidates)
 
 	for _, id := range candidates {
-		if draftIDs[id] {
+		if draftIDs[id] || boundTestCaseOnDraftPlane(projectRoot, id, byID[id]) {
 			skipped = append(skipped, fmt.Sprintf("%s (draft plane; promote it with `%s`)", id, paths.CLIInvocation("object promote "+id)))
 			continue
 		}

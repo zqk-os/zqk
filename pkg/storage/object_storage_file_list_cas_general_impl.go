@@ -82,12 +82,7 @@ func (f *FileObjectStorage) resolveCASListCandidateIDs(ctx context.Context, filt
 	}
 
 	f.applyWriteBehindToListIDSet(filter.Kind, idSet)
-
-	casIDSet := make(map[string]bool, len(casIDs))
-	for _, id := range casIDs {
-		casIDSet[id] = true
-	}
-	f.dropDraftPlaneOnlyIDs(filter.Kind, idSet, casIDSet)
+	f.includeDraftPlaneOnlyIDs(filter.Kind, idSet)
 
 	ids := make([]string, 0, len(idSet))
 	for id := range idSet {
@@ -272,7 +267,7 @@ func (f *FileObjectStorage) loadCASOrDiskFallbackObject(kind string, cas casList
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, pathErr).Log()
 		}
 	}
-	if filePath != emptyValue && !IsObjectDraftPlanePath(f.projectRoot, filePath) {
+	if filePath != emptyValue {
 		var readErr error
 		obj, readErr = f.readObjectFileFast(filePath)
 		if readErr != nil {

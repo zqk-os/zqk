@@ -74,7 +74,7 @@ var (
 
 // cachedLivePath returns the object-id-cache path for id when that file still exists.
 // The cache is the identity index: Get/Exists follow this one path (draft YAML or CAS hash).
-// List-like operations must omit draft-plane paths unless a draft-plane list view is built on purpose.
+// List/Count include draft-plane paths and mark those objects as drafts.
 
 // SetLifecycleHookHandler sets the function to handle lifecycle transitions
 // This should be called by the CLI layer to wire up scheduler job triggers

@@ -166,6 +166,7 @@ func outputUngroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Que
 			objectsToShow = result.Objects[:maxRows]
 		}
 		outputTableForObjects(out, cmd, objectsToShow, spec, tableFieldOrder)
+		writeDraftPlaneListFooter(out, result.Objects)
 		if maxRows > 0 && len(result.Objects) > maxRows {
 			totalForNote := totalCount
 			if totalForNote <= 0 {
@@ -175,6 +176,35 @@ func outputUngroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Que
 		}
 	}
 	writeHiddenOutsideScopeFooter(out, result.Meta)
+}
+
+func listedObjectMarkedDraft(obj map[string]any) bool {
+	if obj == nil {
+		return false
+	}
+	raw, present := obj["draft"]
+	if !present {
+		return false
+	}
+	switch v := raw.(type) {
+	case bool:
+		return v
+	default:
+		return false
+	}
+}
+
+func writeDraftPlaneListFooter(out io.Writer, objs []map[string]any) {
+	n := 0
+	for _, obj := range objs {
+		if listedObjectMarkedDraft(obj) {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%d draft-plane object(s) marked as drafts.\n", n)
 }
 
 // writeHiddenOutsideScopeFooter prints a clear footer note when namespace

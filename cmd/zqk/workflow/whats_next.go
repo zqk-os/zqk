@@ -45,6 +45,7 @@ type whatsNextOut struct {
 	KernelAmbience                 *whatsnext.KernelAmbience             `json:"kernel_ambience,omitempty"`
 	FillItem                       *whatsnext.FillItem                   `json:"fill_item,omitempty"`
 	GuidingStep                    *whatsNextGuidingStep                 `json:"guiding_step,omitempty"`
+	OpenBlockerIDs                 []string                              `json:"-"`
 	StrategicReplenishmentCue      string                                `json:"strategic_replenishment_cue,omitempty"`
 	RunwayDepth                    int                                   `json:"runway_depth,omitempty"`
 	MaterializedViewStale          bool                                  `json:"materialized_view_stale,omitempty"`
@@ -337,9 +338,15 @@ func resolveExplicitPlanFromLite(ctx context.Context, sp storage.ObjectStoragePr
 func populateLiteBacklogAndInstruction(ctx context.Context, sp storage.ObjectStorageProvider, lite *whatsnext.WhatsNextLitePayload, out *whatsNextOut) {
 	if out.PriorityPlan != nil {
 		if counts, ok := lite.BacklogCountsByPlan[out.PriorityPlan.ID]; ok && len(counts) > 0 {
-			out.BacklogCountsByStatus = counts
+			copied := make(map[string]int, len(counts))
+			for st, n := range counts {
+				copied[st] = n
+			}
+			out.BacklogCountsByStatus = copied
+			out.OpenBlockerIDs = applyOpenBlockerShovelReadyFilter(ctx, sp, out.PriorityPlan.ID, out.BacklogCountsByStatus)
 		} else if sp != nil {
 			out.BacklogCountsByStatus = countBacklogByStatus(ctx, sp, out.PriorityPlan.ID, nil)
+			_, out.OpenBlockerIDs = openBlockerAffectedBacklog(ctx, sp, out.PriorityPlan.ID)
 		}
 	}
 	if len(out.BacklogCountsByStatus) == 0 && len(lite.TotalBacklogCounts) > 0 && out.PriorityPlan == nil {
@@ -454,6 +461,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	if planID != emptyValue {
 		out.BacklogCountsByStatus = countBacklogByStatus(ctx, sp, planID, columnIDs)
+		_, out.OpenBlockerIDs = openBlockerAffectedBacklog(ctx, sp, planID)
 		out.AgentInstruction = deriveAgentInstructionFromCounts(out.BacklogCountsByStatus, "")
 		if planSumm != nil {
 			out.PackagingCue = whatsnext.PriorityPlanPackagingCue(planSumm.ID, planSumm.Title, planSumm.Status, out.BacklogCountsByStatus)
@@ -919,6 +927,10 @@ func countBacklogByStatus(ctx context.Context, sp workflowStorage, planID string
 		return out
 	}
 
+	blocked, blockerIDs := openBlockerAffectedBacklog(ctx, sp, planID)
+	if len(blockerIDs) == 0 {
+		blocked = map[string]struct{}{}
+	}
 	for _, o := range res.Objects {
 		if !hasPersonaMatch(o, personaIDs) {
 			continue
@@ -926,6 +938,11 @@ func countBacklogByStatus(ctx context.Context, sp workflowStorage, planID string
 		st := koi.Status(o)
 		if st == emptyValue || st == "" {
 			st = "unknown"
+		}
+		if st == objects.ObjectStatusPlanned {
+			if _, isBlocked := blocked[koi.ID(o)]; isBlocked {
+				continue
+			}
 		}
 		out[st]++
 	}

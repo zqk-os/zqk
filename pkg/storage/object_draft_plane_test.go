@@ -147,11 +147,13 @@ func TestObjectDraftPlane_CreateGetPromote(t *testing.T) {
 	}
 }
 
-func TestObjectDraftPlane_GetByID_ListOmitsDrafts(t *testing.T) {
-	tmpDir, fileStorage, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	secCtx := pkgctx.NewSystemSecurityContext()
+func TestObjectDraftPlane_GetByID_ListIncludesDrafts(t *testing.T) {
+	tmpDir, fileStorage, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	if tmpDir == "" || fileStorage == nil || secCtx == nil {
+		t.Fatal("expected complete storage test environment")
+	}
 	ctx := pkgctx.NewSystemContext()
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	draftID := "DOC-1777000000000000000-draftlist01"
 	casID := "DOC-1777000000000000000-draftlist02"
@@ -187,11 +189,17 @@ func TestObjectDraftPlane_GetByID_ListOmitsDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List doc_entry: %v", err)
 	}
-	if listContainsID(result, draftID) {
-		t.Fatalf("normal List must omit draft-plane id %s", draftID)
+	if !listContainsID(result, draftID) {
+		t.Fatalf("normal List must include draft-plane id %s", draftID)
+	}
+	if !objectMarkedDraft(listObjectByID(result, draftID)) {
+		t.Fatalf("listed draft %s must be marked as a draft", draftID)
 	}
 	if !listContainsID(result, casID) {
 		t.Fatalf("normal List must include post-membrane id %s", casID)
+	}
+	if objectMarkedDraft(listObjectByID(result, casID)) {
+		t.Fatalf("CAS object %s must not be marked as a draft", casID)
 	}
 
 	n, err := fileStorage.Count(ctx, secCtx, ListFilter{Kind: objects.KindDocEntry})
@@ -199,7 +207,7 @@ func TestObjectDraftPlane_GetByID_ListOmitsDrafts(t *testing.T) {
 		t.Fatalf("Count doc_entry: %v", err)
 	}
 	if n != len(result.Objects) {
-		t.Fatalf("Count=%d List=%d (draft plane must not inflate Count)", n, len(result.Objects))
+		t.Fatalf("Count=%d List=%d (draft plane must be included in both)", n, len(result.Objects))
 	}
 	if n < 1 {
 		t.Fatalf("Count expected >=1 (CAS review), got %d", n)
@@ -219,17 +227,18 @@ func TestObjectDraftPlane_GetByID_ListOmitsDrafts(t *testing.T) {
 	if !listContainsID(result2, draftID) {
 		t.Fatalf("after promote, List should include %s", draftID)
 	}
-	_ = tmpDir
 }
 
-func TestObjectDraftPlane_ListOmitsConceptualEvenWithStatusDraftFilter(t *testing.T) {
-	// `zqk object list --filter status=draft` (and status=conceptual) must never
-	// return conceptual objects that exist only on the draft plane.
+func TestObjectDraftPlane_ListIncludesConceptualDraftsWithStatusFilter(t *testing.T) {
+	// `zqk object list --filter status=conceptual` must include conceptual
+	// objects that exist only on the draft plane, marked as drafts.
 	//
-	_, fileStorage, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	secCtx := pkgctx.NewSystemSecurityContext()
+	testRoot, fileStorage, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	if testRoot == "" || fileStorage == nil || secCtx == nil {
+		t.Fatal("expected complete storage test environment")
+	}
 	ctx := WithCLIOperation(pkgctx.NewSystemContext())
-	storageCtx := pkgctx.NewStorageContext()
+	storageCtx := pkgctx.GetStorageContext()
 
 	id := "BLI-1777000000000000000-conceptual01"
 	if err := fileStorage.Create(ctx, secCtx, draftPlaneBacklogItem(id, "Conceptual only", objects.ObjectStatusConceptual)); err != nil {
@@ -261,8 +270,15 @@ func TestObjectDraftPlane_ListOmitsConceptualEvenWithStatusDraftFilter(t *testin
 		if listErr != nil {
 			t.Fatalf("List filters=%v: %v", filters, listErr)
 		}
-		if listContainsID(result, id) {
-			t.Fatalf("List filters=%v must omit conceptual draft-plane-only id %s", filters, id)
+		wantDraft := statusFilter == nil || statusFilter == objects.ObjectStatusConceptual || statusFilter == got[objects.FieldKeyStatus]
+		if wantDraft && !listContainsID(result, id) {
+			t.Fatalf("List filters=%v must include conceptual draft-plane-only id %s", filters, id)
+		}
+		if !wantDraft && listContainsID(result, id) {
+			t.Fatalf("List filters=%v must exclude conceptual draft-plane-only id %s", filters, id)
+		}
+		if wantDraft && listContainsID(result, id) && !objectMarkedDraft(listObjectByID(result, id)) {
+			t.Fatalf("listed draft %s must be marked as a draft", id)
 		}
 	}
 }
