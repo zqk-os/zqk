@@ -273,7 +273,8 @@ def extract_go_doc_comment(pkg_dir: str) -> str:
         try:
             with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
-        except Exception:
+        except OSError as err:
+            print(f"Warning: skipping unreadable Go file {filepath}: {err}", file=sys.stderr)
             continue
             
         m = re.search(r"(?:/\*[\s\S]*?\*/|(?://[^\n]*\n)+)\s*package\s+([a-zA-Z0-9_]+)", content)
@@ -335,8 +336,8 @@ def extract_readme_description(readme_path: str) -> str:
                 clean_line = clean_line.strip()
                 if len(clean_line) > 15:
                     return clean_line
-    except Exception:
-        pass
+    except OSError as err:
+        print(f"Warning: could not read README {readme_path}: {err}", file=sys.stderr)
     return ""
 
 def inspect_package(base_dir: str, pkg_name: str, import_prefix: str) -> Dict:

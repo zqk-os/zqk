@@ -68,8 +68,8 @@ def sanitize_paths(text: str) -> str:
         cwd = os.path.abspath(os.getcwd())
         if cwd and len(cwd) > 1:
             text = text.replace(cwd + "/", "").replace(cwd, ".")
-    except Exception:
-        pass
+    except OSError as err:
+        print(f"(path sanitize skipped: {err})", file=sys.stderr)
     return re.sub(r'/(?:Users|home)/[a-zA-Z0-9._\-]+/', '~/', text)
 
 
