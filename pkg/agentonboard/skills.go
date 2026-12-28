@@ -482,6 +482,9 @@ func deriveSkillSlug(obj map[string]any) string {
 }
 
 func isActiveExportableSkill(obj map[string]any) bool {
+	if objects.IsPlaceholderSkillInstructions(obj) {
+		return false
+	}
 	status := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus)))
 	switch status {
 	case objects.ObjectStatusApproved,
