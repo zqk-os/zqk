@@ -116,6 +116,27 @@ func TestHostHookCatalogEntriesInstallTheirSubcommand(t *testing.T) {
 	assert.Contains(t, HostHookKnownEvents(HostHookVendorCursor), "preToolUse")
 }
 
+// documentedClaudeCodeHookEvents is the event table at https://code.claude.com/docs/en/hooks.
+var documentedClaudeCodeHookEvents = []string{
+	"SessionStart", "Setup", "UserPromptSubmit", "UserPromptExpansion", "PreSkillShellCommand",
+	"PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure",
+	"PostToolBatch", "Notification", "MessageDisplay", "SubagentStart", "SubagentStop",
+	"TaskCreated", "TaskCompleted", "Stop", "StopFailure", "Interrupt", "TeammateIdle",
+	"InstructionsLoaded", "ConfigChange", "CwdChanged", "DirectoryAdded", "FileChanged",
+	"WorktreeCreate", "WorktreeRemove", "PreCompact", "PostCompact", "PreModelSwitch",
+	"PostModelSwitch", "Elicitation", "ElicitationResult", "SessionEnd",
+}
+
+func TestClaudeCodeKnownEventsMatchDocumentedHostSet(t *testing.T) {
+	got := HostHookKnownEvents(HostHookVendorClaudeCode)
+	assert.ElementsMatch(t, documentedClaudeCodeHookEvents, got)
+	for _, event := range documentedClaudeCodeHookEvents {
+		assert.True(t, isKnownHostHookEvent(HostHookVendorClaudeCode, event), event)
+	}
+	assert.False(t, isKnownHostHookEvent(HostHookVendorClaudeCode, "PreToolUsee"))
+	assert.False(t, isKnownHostHookEvent(HostHookVendorClaudeCode, "NotARealClaudeEvent"))
+}
+
 func TestGrokHostHookCommandQuotesUnsafeRoots(t *testing.T) {
 	cmd := grokHostHookCommand(`/tmp/it's "here"`, "", "pre-subagent", "--vendor claude_code")
 	assert.True(t, strings.HasPrefix(cmd, `ROOT='/tmp/it'\''s "here"'; BIN="${GROK_WORKSPACE_ROOT:-${CLAUDE_PROJECT_DIR:-$ROOT}}/bin/`), cmd)
