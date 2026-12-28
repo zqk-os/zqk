@@ -3,6 +3,7 @@ package agentonboard
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestExportHostAgents_MixedPlaceholderSkillStillExportsReadyPersona_GH3679(t
 	if !fileutil.Exists(filepath.Join(root, ".claude", "agents", "zqk-mixed-researcher.md")) {
 		t.Fatalf("persona with a real skill plus a placeholder skill was not exported")
 	}
-	if !slicesContains(res.UnexportedSkills, todoID) {
+	if !slices.Contains(res.UnexportedSkills, todoID) {
 		t.Fatalf("unexported_skills = %v, want %s", res.UnexportedSkills, todoID)
 	}
 }

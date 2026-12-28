@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -100,32 +101,18 @@ func (w *boundSkillPackWriter) reportUnapproved(id string, skillObj map[string]a
 }
 
 func (w *boundSkillPackWriter) reportPlaceholder(id string, _ []string) {
-	if !slicesContains(w.res.UnexportedSkills, id) {
+	if !slices.Contains(w.res.UnexportedSkills, id) {
 		w.res.UnexportedSkills = append(w.res.UnexportedSkills, id)
 	}
 }
 
-func slicesContains(ids []string, want string) bool {
-	for _, id := range ids {
-		if id == want {
-			return true
-		}
-	}
-	return false
-}
-
 func warnPlaceholderSkills(skillsByID map[string]map[string]any, personas []map[string]any, res *ExportAgentsResult) {
 	owners := boundSkillOwners(personas)
-	ids := make([]string, 0, len(skillsByID))
-	for id := range skillsByID {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range sortedStringMapKeys(skillsByID) {
 		if !objects.IsPlaceholderSkillInstructions(skillsByID[id]) {
 			continue
 		}
-		if !slicesContains(res.UnexportedSkills, id) {
+		if !slices.Contains(res.UnexportedSkills, id) {
 			res.UnexportedSkills = append(res.UnexportedSkills, id)
 		}
 		res.Warnings = append(res.Warnings, placeholderSkillExportWarning(id, owners[id]))
