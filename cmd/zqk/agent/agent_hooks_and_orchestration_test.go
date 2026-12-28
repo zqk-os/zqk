@@ -357,19 +357,27 @@ func TestElevation_Cycle92_NewAgent_ExecutionAndPromote(t *testing.T) {
 	require.NoError(t, err2)
 	assert.Contains(t, out2, "Successfully initialized agent: ShortDescAgent")
 
-	// 4. Verify created personas and skills in storage are approved
+	// 4. Placeholder personas and skills stay proposed until real instructions exist
 	personas, err := provider.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindPersona})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(personas.Objects), 2)
 	for _, p := range personas.Objects {
-		assert.Equal(t, objects.ObjectStatusApproved, p[objects.FieldKeyStatus])
+		title := objects.GetString(p, objects.FieldKeyTitle)
+		if title != "SecurityAuditor" && title != "ShortDescAgent" {
+			continue
+		}
+		assert.Equal(t, objects.ObjectStatusProposed, p[objects.FieldKeyStatus])
 	}
 
 	skills, err := provider.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindAgentSkill})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(skills.Objects), 2)
 	for _, s := range skills.Objects {
-		assert.Equal(t, objects.ObjectStatusApproved, s[objects.FieldKeyStatus])
+		title := objects.GetString(s, objects.FieldKeyTitle)
+		if title != "Core Skillset for SecurityAuditor" && title != "Core Skillset for ShortDescAgent" {
+			continue
+		}
+		assert.Equal(t, objects.ObjectStatusProposed, s[objects.FieldKeyStatus])
 	}
 
 	// 5. Test rejectNonManualPromoteHop branches

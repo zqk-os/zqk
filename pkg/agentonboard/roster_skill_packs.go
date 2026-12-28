@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,6 +64,10 @@ func ensureBoundSkillPacks(
 }
 
 func (w *boundSkillPackWriter) resolve(id string, skillObj map[string]any, personaIDs []string) (string, bool) {
+	if objects.IsPlaceholderSkillInstructions(skillObj) {
+		w.reportPlaceholder(id, personaIDs)
+		return "", false
+	}
 	if !isActiveExportableSkill(skillObj) {
 		w.reportUnapproved(id, skillObj, personaIDs)
 		return "", false
@@ -93,6 +98,74 @@ func (w *boundSkillPackWriter) reportUnapproved(id string, skillObj map[string]a
 		id, strings.Join(personaIDs, ", "),
 		UnapprovedSkillPackNote(id, objects.GetString(skillObj, objects.FieldKeyStatus)),
 		paths.CLIUsage("agent", "roster", "export")))
+}
+
+func (w *boundSkillPackWriter) reportPlaceholder(id string, _ []string) {
+	if !slices.Contains(w.res.UnexportedSkills, id) {
+		w.res.UnexportedSkills = append(w.res.UnexportedSkills, id)
+	}
+}
+
+func warnPlaceholderSkills(skillsByID map[string]map[string]any, personas []map[string]any, res *ExportAgentsResult) {
+	owners := boundSkillOwners(personas)
+	for _, id := range sortedStringMapKeys(skillsByID) {
+		if !objects.IsPlaceholderSkillInstructions(skillsByID[id]) {
+			continue
+		}
+		if !slices.Contains(res.UnexportedSkills, id) {
+			res.UnexportedSkills = append(res.UnexportedSkills, id)
+		}
+		res.Warnings = append(res.Warnings, placeholderSkillExportWarning(id, owners[id]))
+	}
+}
+
+func personasReadyForExport(personas []map[string]any, skillsByID map[string]map[string]any, res *ExportAgentsResult) []map[string]any {
+	ready := make([]map[string]any, 0, len(personas))
+	for _, persona := range personas {
+		if personaUnequippedPlaceholder(persona, skillsByID) {
+			personaID := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyID))
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"persona %s is not exported: bound skill instructions are only the TODO placeholder",
+				personaID))
+			continue
+		}
+		ready = append(ready, persona)
+	}
+	return ready
+}
+
+func personaUnequippedPlaceholder(persona map[string]any, skillsByID map[string]map[string]any) bool {
+	refs := objects.CollectPersonaASKRefs(persona)
+	if len(refs) == 0 {
+		return false
+	}
+	sawPlaceholder := false
+	for _, id := range refs {
+		skillObj := skillsByID[id]
+		if skillObj == nil {
+			continue
+		}
+		if objects.IsPlaceholderSkillInstructions(skillObj) {
+			sawPlaceholder = true
+			continue
+		}
+		if isActiveExportableSkill(skillObj) {
+			return false
+		}
+	}
+	return sawPlaceholder
+}
+
+func placeholderSkillExportWarning(id string, personaIDs []string) string {
+	bound := strings.Join(personaIDs, ", ")
+	if bound == "" {
+		bound = "no exported persona"
+	}
+	return fmt.Sprintf("skill %s (bound to %s) instructions are only the TODO placeholder; write real instructions with: %s; then promote with: %s; then re-run: %s",
+		id, bound,
+		paths.CLIUsage("object", "update", id, "--field", "instructions=<text>"),
+		paths.CLIUsage("object", "promote", id, "--to", objects.ObjectStatusApproved),
+		paths.CLIUsage("agent", "roster", "export"))
 }
 
 // UnapprovedSkillPackNote explains why an agent_skill at status gets no SKILL.md pack from
