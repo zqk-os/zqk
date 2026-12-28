@@ -21,7 +21,7 @@ workflows:
     '.github/workflows/ossar.yml':
         - 'actions/checkout@v7.0.1'
         - 'github/codeql-action@v4.39.7'
-        - 'zqk-os/ossar-action@v2.1.0'
+        - 'zqk-os/ossar-action@v2.1.1'
     '.github/workflows/publish-containers.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
@@ -150,8 +150,8 @@ dependencies:
         commit: 'sha1-881c63bd87e38389154debd8331404ce7ca8a3ab'
         owner_id: 71096353
         repo_id: 351211695
-    'zqk-os/ossar-action@v2.1.0':
-        ref: 'v2.1.0'
-        commit: 'sha1-48724700644c0bcc16899a845a02807e7eb587fd'
+    'zqk-os/ossar-action@v2.1.1':
+        ref: 'v2.1.1'
+        commit: 'sha1-447777451db5d12228e60338de65bbaa57f7f37d'
         owner_id: 311582948
         repo_id: 1514902924
