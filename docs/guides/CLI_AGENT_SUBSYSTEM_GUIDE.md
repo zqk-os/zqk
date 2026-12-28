@@ -49,7 +49,7 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | `zqk agent guiding-step` | Emit the kernel pong (guiding step) for an activity event. |
 | `zqk agent install-seat-workers` | Install root-scoped LaunchAgent/systemd units for mesh seat-workers. |
 | `zqk agent learn` | Interactive curriculum mode. |
-| `zqk agent new` | Create a persona and `agent_skill` placeholder. |
+| `zqk agent new` | Create a persona and `agent_skill` placeholder. Both stay `proposed` until real skill instructions are written and the objects are promoted. Roster export and `zqk system check` warn when a skill still has only the TODO scaffold. |
 | `zqk agent next` | Push an `agent_task` to its next lifecycle state. |
 | `zqk agent roster` | Manage and export the kernel persona roster for agent hosts. |
 | `zqk agent swarm` / `swarm-init` | Multi-agent swarm observability and mesh swarm-init pipeline recipes. |

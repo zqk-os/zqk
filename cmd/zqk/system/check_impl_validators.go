@@ -174,7 +174,26 @@ func checkPostValidationInvariants(obj *parser.ParsedObject, kind, currentState 
 		issues = append(issues, *issue)
 	}
 	issues = append(issues, checkRequirementInvariants(obj.ID, kind, currentState, objMap, options)...)
+	if issue := checkPlaceholderSkillInstructions(obj.ID, kind, currentState, objMap); issue != nil {
+		issues = append(issues, *issue)
+	}
 	return issues
+}
+
+func checkPlaceholderSkillInstructions(objID, kind, currentState string, objMap map[string]any) *Issue {
+	if kind != objects.KindAgentSkill || !objects.IsPlaceholderSkillInstructions(objMap) {
+		return nil
+	}
+	if currentState == objects.ObjectStatusArchived || currentState == "error" {
+		return nil
+	}
+	return &Issue{
+		Tier:        2,
+		Category:    "instance_validation",
+		Message:     fmt.Sprintf("agent_skill %s instructions are only the TODO placeholder; write real instructions before treating this skill as ready", objID),
+		AutoFixable: false,
+		FixCommand:  paths.CLIUsage("object", "update", objID, "--field", "instructions=<text>"),
+	}
 }
 
 func checkPriorityPlanAllBLIsTerminal(objID, kind, currentState string, options *validation.ValidationOptions) *Issue {

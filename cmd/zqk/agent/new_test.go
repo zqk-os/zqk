@@ -61,8 +61,18 @@ func TestAgentNew(t *testing.T) {
 	if len(res.Objects) < 1 {
 		t.Errorf("Expected 1 persona, got %d", len(res.Objects))
 	}
-	if st := objects.GetString(res.Objects[0], objects.FieldKeyStatus); st != objects.ObjectStatusApproved {
-		t.Errorf("persona status=%q want %q", st, objects.ObjectStatusApproved)
+	foundPersona := false
+	for _, obj := range res.Objects {
+		if objects.GetString(obj, objects.FieldKeyTitle) != "TestAgent" {
+			continue
+		}
+		foundPersona = true
+		if st := objects.GetString(obj, objects.FieldKeyStatus); st != objects.ObjectStatusProposed {
+			t.Errorf("persona status=%q want %q", st, objects.ObjectStatusProposed)
+		}
+	}
+	if !foundPersona {
+		t.Errorf("created persona TestAgent was not listed")
 	}
 
 	resSkill, err := store.List(ctx, secCtx, nil, storage.ListFilter{
@@ -74,7 +84,17 @@ func TestAgentNew(t *testing.T) {
 	if len(resSkill.Objects) < 1 {
 		t.Errorf("Expected 1 agent_skill, got %d", len(resSkill.Objects))
 	}
-	if st := objects.GetString(resSkill.Objects[0], objects.FieldKeyStatus); st != objects.ObjectStatusApproved {
-		t.Errorf("agent_skill status=%q want %q", st, objects.ObjectStatusApproved)
+	foundSkill := false
+	for _, obj := range resSkill.Objects {
+		if objects.GetString(obj, objects.FieldKeyTitle) != "Core Skillset for TestAgent" {
+			continue
+		}
+		foundSkill = true
+		if st := objects.GetString(obj, objects.FieldKeyStatus); st != objects.ObjectStatusProposed {
+			t.Errorf("agent_skill status=%q want %q", st, objects.ObjectStatusProposed)
+		}
+	}
+	if !foundSkill {
+		t.Errorf("created agent_skill for TestAgent was not listed")
 	}
 }

@@ -84,8 +84,11 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		PersonaCount: len(personas),
 	}
 
-	packPaths := ensureBoundSkillPacks(opts, personas, skillsByID, res)
-	activeRelFiles := exportPersonaAgents(opts, personas, skillsByID, packPaths, res)
+	warnPlaceholderSkills(skillsByID, personas, res)
+	readyPersonas := personasReadyForExport(personas, skillsByID, res)
+	res.PersonaCount = len(readyPersonas)
+	packPaths := ensureBoundSkillPacks(opts, readyPersonas, skillsByID, res)
+	activeRelFiles := exportPersonaAgents(opts, readyPersonas, skillsByID, packPaths, res)
 	pruneStaleGeneratedAgents(opts, activeRelFiles, res)
 
 	if len(res.Failed) > 0 {

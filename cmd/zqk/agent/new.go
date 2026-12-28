@@ -96,7 +96,7 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 		objects.FieldKeyDescription:   fmt.Sprintf("Core operational skill set for %s.", personaName),
 		objects.FieldKeyStatus:        objects.ObjectStatusProposed,
 		objects.FieldKeyProvider:      "zqk",
-		objects.FieldKeyInstructions:  "TODO: Add instructions here.",
+		objects.FieldKeyInstructions:  objects.PlaceholderSkillInstructions,
 	}
 	if err := tx.Create(ctx, secCtx, skillObj); err != nil {
 		return errfmt.Newf("failed to create agent_skill").Wrap(err)
@@ -107,19 +107,11 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 	}
 	committed = true
 
-	// Leave proposed via a manual one-hop (proposed → approved). A raw status
-	// Update still validates the lifecycle *edge*, but object promote also
-	// refuses auto-only and wildcard hops (* → archived). Require the same
-	// neighbor set here so this cannot skip Promote's hop checker.
-	if err := promoteStatusOneHop(ctx, secCtx, sp, skillID, objects.ObjectStatusApproved); err != nil {
-		return errfmt.Newf("promote agent_skill %s", skillID).Wrap(err)
-	}
-	if err := promoteStatusOneHop(ctx, secCtx, sp, personaID, objects.ObjectStatusApproved); err != nil {
-		return errfmt.Newf("promote persona %s", personaID).Wrap(err)
-	}
-
+	// agent_skill proposed means draft instructions, not yet pickup-ready.
+	// Auto-approving a TODO scaffold would let an unequipped persona pass
+	// shovel-ready gates and roster export.
 	return cli.WriteOutput(cmd, []byte(fmt.Sprintf(
-		"\n✨ Successfully initialized agent: %s\n   Persona ID: %s\n   Skill Placeholder ID: %s\n\n",
+		"\n✨ Successfully initialized agent: %s\n   Persona ID: %s\n   Skill Placeholder ID: %s\n   Status: proposed until real skill instructions are written and both objects are promoted.\n\n",
 		personaName, personaID, skillID,
 	)))
 }

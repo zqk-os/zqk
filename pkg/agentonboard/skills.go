@@ -482,6 +482,9 @@ func deriveSkillSlug(obj map[string]any) string {
 }
 
 func isActiveExportableSkill(obj map[string]any) bool {
+	if objects.IsPlaceholderSkillInstructions(obj) {
+		return false
+	}
 	status := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus)))
 	switch status {
 	case objects.ObjectStatusApproved,
@@ -537,11 +540,7 @@ func selectMaterializableSkills(skillsByID map[string]map[string]any) []namedKer
 		}
 	}
 
-	ids := make([]string, 0, len(skillsByID))
-	for id := range skillsByID {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := sortedStringMapKeys(skillsByID)
 
 	bySlug := make(map[string]map[string]any, len(ids))
 	for _, id := range ids {
@@ -569,6 +568,15 @@ func selectMaterializableSkills(skillsByID map[string]map[string]any) []namedKer
 		out = append(out, namedKernelSkill{slug: slug, obj: bySlug[slug]})
 	}
 	return out
+}
+
+func sortedStringMapKeys[T any](m map[string]T) []string {
+	ids := make([]string, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // DefaultSkillDestinations returns the relative workspace destination paths for skill projection.
