@@ -145,6 +145,7 @@ func enrichOutputResults(opCtx context.Context, cmd *cobra.Command, ctx *cli.Con
 	}
 	results = appendTrackedKeystoreResults(cmd, ctx.ProjectRoot, results)
 	results = appendCredentialsIntegrityResults(cmd, ctx.ProjectRoot, results)
+	results = appendJournalChainIntegrityResults(cmd, ctx.ProjectRoot, results)
 	results, agentIDErr := appendAgentIdentityCheckResultsWithContext(opCtx, cmd, ctx.ProjectRoot, results)
 	if agentIDErr != nil {
 		return nil, agentIDErr
