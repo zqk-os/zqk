@@ -61,18 +61,31 @@ func claimLockPath(root, taskID string) string {
 	return filepath.Join(paths.StateDirPath(root), "locks", "claim_"+hex.EncodeToString(sum[:8])+".lock")
 }
 
+func claimLockContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func holdClaimMutex(mu *sync.Mutex) func() {
+	mu.Lock()
+	return mu.Unlock
+}
+
 // withClaimLock serializes claim and release of one task across goroutines and
 // OS processes. Storage Update already flocks the object, but TryClaim's
 // occupancy check happens before that write; without this lock two processes
 // can both observe an empty claimed_by and both report success (GH #3688).
 func withClaimLock(ctx context.Context, sp storage.ObjectStorageProvider, taskID, projectRoot string, fn func() error) error {
+	if err := claimLockContextErr(ctx); err != nil {
+		return err
+	}
 	root := claimProjectRoot(sp, projectRoot)
-	mu := getClaimMutex(claimLockKey(root, taskID))
-	mu.Lock()
-	defer mu.Unlock()
-
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+	unlock := holdClaimMutex(getClaimMutex(claimLockKey(root, taskID)))
+	defer unlock()
+	if err := claimLockContextErr(ctx); err != nil {
+		return err
 	}
 	if root == "" {
 		return fn()
@@ -85,49 +98,71 @@ func withClaimFileLock(ctx context.Context, root, taskID string, fn func() error
 	if mkErr := fileutil.MkdirAll(filepath.Dir(lockPath), paths.DirPerm755); mkErr != nil {
 		return errfmt.Newf("create claim lock directory for %s", taskID).Wrap(mkErr)
 	}
+	wait, waitErr := claimLockWait(ctx)
+	if waitErr != nil {
+		return waitErr
+	}
+	fl, err := openClaimFileLock(lockPath, taskID)
+	if err != nil {
+		return err
+	}
+	if lockErr := fl.LockWithTimeout(wait); lockErr != nil {
+		closeClaimFileLock(fl)
+		return errfmt.Newf("acquire claim lock for %s", taskID).Wrap(lockErr)
+	}
+	defer dropClaimFileLock(fl, lockPath)
+	return fn()
+}
+
+func openClaimFileLock(lockPath, taskID string) (*file.FileLock, error) {
 	fl, err := file.NewFileLockWithConfig(lockPath, file.FileLockConfig{
 		EnableMetrics: true,
 		StaleLockTTL:  claimLockTTL,
 	})
 	if err != nil {
-		return errfmt.Newf("initialize claim lock for %s", taskID).Wrap(err)
+		return nil, errfmt.Newf("initialize claim lock for %s", taskID).Wrap(err)
 	}
-
-	timeout := claimLockTimeout
-	if ctx != nil {
-		if deadline, ok := ctx.Deadline(); ok {
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				if closeErr := fl.Close(); closeErr != nil {
-					logging.LogSwallowedError(closeErr)
-				}
-				return ctx.Err()
-			}
-			if remaining < timeout {
-				timeout = remaining
-			}
-		}
-	}
-
-	if lockErr := fl.LockWithTimeout(timeout); lockErr != nil {
-		if closeErr := fl.Close(); closeErr != nil {
-			logging.LogSwallowedError(closeErr)
-		}
-		return errfmt.Newf("acquire claim lock for %s", taskID).Wrap(lockErr)
-	}
-	defer releaseClaimFileLock(fl, lockPath)
-	return fn()
+	return fl, nil
 }
 
-func releaseClaimFileLock(fl *file.FileLock, lockPath string) {
-	if rmErr := fileutil.Remove(lockPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-		logging.LogSwallowedError(rmErr)
+func claimLockWait(ctx context.Context) (time.Duration, error) {
+	if ctx == nil {
+		return claimLockTimeout, nil
 	}
-	if unlockErr := fl.Unlock(); unlockErr != nil {
-		logging.LogSwallowedError(unlockErr)
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return claimLockTimeout, nil
 	}
-	if closeErr := fl.Close(); closeErr != nil {
-		logging.LogSwallowedError(closeErr)
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 0, ctx.Err()
+	}
+	if remaining < claimLockTimeout {
+		return remaining, nil
+	}
+	return claimLockTimeout, nil
+}
+
+func dropClaimFileLock(fl *file.FileLock, lockPath string) {
+	unlinkClaimLockFile(lockPath)
+	closeClaimFileLock(fl)
+}
+
+func unlinkClaimLockFile(lockPath string) {
+	if err := fileutil.Remove(lockPath); err != nil && !fileutil.IsNotExist(err) {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func closeClaimFileLock(fl *file.FileLock) {
+	if fl == nil {
+		return
+	}
+	if err := fl.Unlock(); err != nil {
+		logging.LogSwallowedError(err)
+	}
+	if err := fl.Close(); err != nil {
+		logging.LogSwallowedError(err)
 	}
 }
 

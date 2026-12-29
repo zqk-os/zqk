@@ -160,9 +160,7 @@ func TestTryClaim_ConcurrentProcessesExactlyOneWinner(t *testing.T) {
 		})
 	}
 
-	if waitErr := waitForClaimRaceReady(resultDir, claimRaceWorkers); waitErr != nil {
-		t.Fatalf("ready barrier: %v", waitErr)
-	}
+	waitForClaimRaceReady(t, resultDir, claimRaceWorkers)
 	if unlockErr := startLock.Unlock(); unlockErr != nil {
 		t.Fatalf("release start gate: %v", unlockErr)
 	}
@@ -232,25 +230,26 @@ func spawnClaimRaceWorker(t *testing.T, root, resultDir, startLockPath string, w
 	return nil
 }
 
-func waitForClaimRaceReady(resultDir string, want int) error {
-	deadline := time.Now().Add(claimRaceReadyDeadline)
-	for time.Now().Before(deadline) {
-		entries, err := fileutil.ReadDir(resultDir)
-		if err != nil {
-			return fmt.Errorf("read ready dir: %w", err)
-		}
-		ready := 0
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".ready") {
-				ready++
-			}
-		}
-		if ready >= want {
-			return nil
-		}
-		time.Sleep(20 * time.Millisecond)
+func waitForClaimRaceReady(t *testing.T, resultDir string, want int) {
+	t.Helper()
+	testkit.Eventually(t, claimRaceReadyDeadline, 20*time.Millisecond, func() bool {
+		return claimRaceReadyCount(t, resultDir) >= want
+	})
+}
+
+func claimRaceReadyCount(t *testing.T, resultDir string) int {
+	t.Helper()
+	entries, err := fileutil.ReadDir(resultDir)
+	if err != nil {
+		t.Fatalf("read ready dir: %v", err)
 	}
-	return fmt.Errorf("timed out waiting for %d ready markers", want)
+	ready := 0
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".ready") {
+			ready++
+		}
+	}
+	return ready
 }
 
 func assertExactlyOneClaimWinner(t *testing.T, store storage.ObjectStorageProvider, ctx context.Context, sec *pkgctx.SecurityContext, resultDir string) {
