@@ -676,8 +676,11 @@ func TestCycle162_Claim_TryClaim_ParentBacklogAndValidation(t *testing.T) {
 	})
 	raceStore.claimRaceWinner = "concurrent-agent-winner"
 	res, err = TryClaim(ctx, raceStore, sec, "ATK-race", "my-agent")
-	if err == nil || res.Reason != "lost_race" {
-		t.Fatalf("expected lost_race error, got %+v, %v", res, err)
+	if err == nil || res.Reason != "already_claimed" {
+		t.Fatalf("expected already_claimed error, got %+v, %v", res, err)
+	}
+	if !strings.Contains(err.Error(), "already claimed by") {
+		t.Fatalf("expected already claimed by, got %v", err)
 	}
 }
 

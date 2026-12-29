@@ -25,7 +25,7 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | Command | Invocation | Operational Role & Lifecycle Behavior |
 |---|---|---|
 | `orchestrate` | `zqk agent orchestrate --plan-id <plan_id>` | High-level swarm orchestrator dispatching parallel subagent workers against a Priority Plan. |
-| `claim` | `zqk agent claim <task_id> --for <backlog-id>` | Acquires an exclusive atomic lease on a backlog item or agent task, transitioning state to `in_progress`. |
+| `claim` | `zqk agent claim <task_id> --for <backlog-id>` | Acquires an exclusive atomic lease on a backlog item or agent task, transitioning state to `in_progress`. Concurrent claims of one task admit exactly one winner; losers fail with `already claimed by`. |
 | `prepare-context` | `zqk agent prepare-context --task <task_id>` | Synthesizes a lean, token-budgeted instruction envelope with relevant AST symbols, schema contracts, and DoD criteria. |
 | `validate` | `zqk agent validate` | Validates codebase changes and optionally verifies cryptographic provenance stamps before completion. |
 | `release` | `zqk agent release <task_id>` | Relinquishes an active `agent_task` execution claim gracefully so another worker can resume. |
@@ -137,6 +137,7 @@ sequenceDiagram
 
 ### 1. Atomic Work Claim Gates (`claim` & `claim_gate.go`)
 - Prevents multi-agent edit collisions by enforcing single-claimant leases.
+- Concurrent `zqk agent claim` calls on one released task admit exactly one winner. The other callers exit non-zero with `already claimed by`. The holder may reclaim the same task.
 - When an agent claims work, `enforcePreClaimGates()` checks:
   - Is the backlog item already claimed by another live worker?
   - Does the active agent hold another uncompleted task in the same worktree?

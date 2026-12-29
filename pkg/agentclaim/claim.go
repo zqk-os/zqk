@@ -111,6 +111,16 @@ func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx
 	if claimant == "" {
 		return Result{Reason: "empty_claimant"}, errfmt.Errorf("claimed_by claimant is required")
 	}
+	var out Result
+	err := withClaimLock(ctx, sp, taskID, explicitClaimRoot(opts), func() error {
+		res, claimErr := tryClaimLocked(ctx, sp, sec, taskID, claimant, opts...)
+		out = res
+		return claimErr
+	})
+	return out, err
+}
+
+func tryClaimLocked(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, opts ...ClaimOptions) (Result, error) {
 	task, kind, res, err := readOccupiableTask(ctx, sp, sec, taskID)
 	if err != nil {
 		return res, err
@@ -132,15 +142,11 @@ func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx
 
 	holder := strings.TrimSpace(objects.StringField(task, objects.FieldKeyClaimedBy))
 	if holder != "" && !strings.EqualFold(holder, claimant) {
-		return Result{
-			Claimed:   false,
-			ClaimedBy: holder,
-			ClaimedAt: objects.StringField(task, objects.FieldKeyClaimedAt),
-			Reason:    "already_claimed",
-		}, errfmt.Errorf("task %s already claimed by %s", taskID, holder)
+		return alreadyClaimedResult(taskID, holder, objects.StringField(task, objects.FieldKeyClaimedAt))
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	updates := buildClaimUpdates(task, status, claimant, now, opts)
+	attachClaimCAS(task, updates)
 
 	kindName, _ := task[objects.FieldKeyKind].(string)
 
@@ -165,20 +171,56 @@ func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx
 	}
 
 	if err := sp.Update(ctx, sec, taskID, updates); err != nil {
-		return Result{}, errfmt.Newf("claim update %s", taskID).Wrap(err)
+		return claimUpdateConflict(ctx, sp, sec, taskID, claimant, err)
 	}
-	// Re-read to detect lost races (best-effort; CAS update is single-writer per process).
-	after, err := sp.Read(ctx, sec, taskID)
-	if err == nil {
-		got := strings.TrimSpace(objects.StringField(after, objects.FieldKeyClaimedBy))
-		if got != "" && !strings.EqualFold(got, claimant) {
-			return Result{Claimed: false, ClaimedBy: got, Reason: "lost_race"},
-				errfmt.Errorf("claim race lost on %s (held by %s)", taskID, got)
-		}
+	if lost, verifyErr := verifyClaimWinner(ctx, sp, sec, taskID, claimant); verifyErr != nil {
+		return lost, verifyErr
 	}
 	stampClaimProvenance(ctx, sp, sec, task, opts)
 	armCheckin(opts, taskID, claimant, kindName)
 	return Result{Claimed: true, ClaimedBy: claimant, ClaimedAt: now, Reason: "claimed"}, nil
+}
+
+func attachClaimCAS(task, updates map[string]any) {
+	if updatedAt := strings.TrimSpace(objects.StringField(task, objects.FieldKeyUpdatedAt)); updatedAt != "" {
+		updates[storage.FieldKeyExpectedUpdatedAt] = updatedAt
+	}
+}
+
+func alreadyClaimedResult(taskID, holder, claimedAt string) (Result, error) {
+	return Result{
+		Claimed:   false,
+		ClaimedBy: holder,
+		ClaimedAt: claimedAt,
+		Reason:    "already_claimed",
+	}, errfmt.Errorf("task %s already claimed by %s", taskID, holder)
+}
+
+func claimUpdateConflict(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, updateErr error) (Result, error) {
+	after, readErr := sp.Read(ctx, sec, taskID)
+	if readErr != nil {
+		return Result{}, errfmt.Newf("claim update %s", taskID).Wrap(updateErr)
+	}
+	holder := strings.TrimSpace(objects.StringField(after, objects.FieldKeyClaimedBy))
+	if holder != "" && !strings.EqualFold(holder, claimant) {
+		return alreadyClaimedResult(taskID, holder, objects.StringField(after, objects.FieldKeyClaimedAt))
+	}
+	return Result{}, errfmt.Newf("claim update %s", taskID).Wrap(updateErr)
+}
+
+func verifyClaimWinner(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string) (Result, error) {
+	after, err := sp.Read(ctx, sec, taskID)
+	if err != nil {
+		return Result{}, errfmt.Newf("re-read claimed task %s", taskID).Wrap(err)
+	}
+	got := strings.TrimSpace(objects.StringField(after, objects.FieldKeyClaimedBy))
+	if got == "" || !strings.EqualFold(got, claimant) {
+		if got == "" {
+			return Result{Reason: "already_claimed"}, errfmt.Errorf("task %s already claimed by another worker", taskID)
+		}
+		return alreadyClaimedResult(taskID, got, objects.StringField(after, objects.FieldKeyClaimedAt))
+	}
+	return Result{}, nil
 }
 
 func refuseClaimIfParentBacklogTerminal(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, task map[string]any, taskID string) error {
@@ -317,6 +359,16 @@ func Release(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.
 			}
 		}
 	}()
+	var out Result
+	err := withClaimLock(ctx, sp, taskID, explicitReleaseRoot(projectRoot), func() error {
+		res, relErr := releaseLocked(ctx, sp, sec, taskID, claimant, force)
+		out = res
+		return relErr
+	})
+	return out, err
+}
+
+func releaseLocked(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, force bool) (Result, error) {
 	task, _, res, err := readOccupiableTask(ctx, sp, sec, taskID)
 	if err != nil {
 		return res, err

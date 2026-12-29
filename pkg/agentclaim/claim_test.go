@@ -50,7 +50,15 @@ func (m *claimMemStore) Update(ctx context.Context, sec *pkgctx.SecurityContext,
 	if !ok {
 		return errfmt.Errorf("not found")
 	}
+	if expected := strings.TrimSpace(objects.StringField(updates, storage.FieldKeyExpectedUpdatedAt)); expected != "" {
+		if objects.StringField(o, objects.FieldKeyUpdatedAt) != expected {
+			return storage.ErrVersionConflict
+		}
+	}
 	for k, v := range updates {
+		if k == storage.FieldKeyExpectedUpdatedAt {
+			continue
+		}
 		o[k] = v
 	}
 	return nil
