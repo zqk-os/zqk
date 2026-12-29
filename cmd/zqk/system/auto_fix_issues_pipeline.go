@@ -73,47 +73,10 @@ func RunAutoFixIssuesViaPipeline(
 	pl := pipeline.NewBuilder(pipelineKindAutoFixIssues, logger).
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSink{}, Strategy: pipeline.NoopBucketing{}}).
-		AddStage("INGEST", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*autoFixIssuesPipelinePayload](payload)
-			if !ok {
-				in = &autoFixIssuesPipelinePayload{}
-			}
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			// Pipeline observability only; actual auto-fix behavior remains in the core.
-			pctx.Outcome[autoFixIssuesOutcomeKeyIssuesCount] = len(issues)
-			pctx.Outcome[autoFixIssuesOutcomeKeyAutoFixRequested] = in != nil // placeholder; actual decision is inside core
-			return in, nil
-		}).
-		AddStage("NORMALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[autoFixIssuesOutcomeKeyNormalizedInputCount] = len(issues)
-			return payload, nil
-		}).
-		AddStage("COMMIT", func(pctx *pipeline.Context, payload any) (any, error) {
-			in, ok := nildecode.DecodeNonNilPayload[*autoFixIssuesPipelinePayload](payload)
-			if !ok {
-				return nil, errfmt.Errorf("COMMIT expected *autoFixIssuesPipelinePayload, got %T", payload)
-			}
-
-			fixed := executeAutoFixIssuesCore(ctx, cmd, obj, filePath, kind, issues, registry, hashRegistryCache, objectIDCache, storageProvider)
-			in.fixed = fixed
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[autoFixIssuesOutcomeKeyFixedCount] = len(fixed)
-			return in, nil
-		}).
-		AddStage("FINALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
-			pctx.Outcome[autoFixIssuesOutcomeKeyFinalizeDone] = true
-			return payload, nil
-		}).
+		AddStage("INGEST", autoFixIssuesIngestStage(issues)).
+		AddStage("NORMALIZE", autoFixIssuesNormalizeStage(issues)).
+		AddStage("COMMIT", autoFixIssuesCommitStage(ctx, cmd, obj, filePath, kind, issues, registry, hashRegistryCache, objectIDCache, storageProvider)).
+		AddStage("FINALIZE", autoFixIssuesFinalizeStage()).
 		Build()
 
 	pctx := &pipeline.Context{Ctx: baseCtx, Outcome: make(map[string]any)}
@@ -127,4 +90,65 @@ func RunAutoFixIssuesViaPipeline(
 		return nil, errfmt.Errorf("auto_fix: unexpected pipeline payload type %T", out)
 	}
 	return res.fixed, nil
+}
+
+func autoFixIssuesEnsureOutcome(pctx *pipeline.Context) {
+	if pctx.Outcome == nil {
+		pctx.Outcome = make(map[string]any)
+	}
+}
+
+func autoFixIssuesIngestStage(issues []Issue) pipeline.StageFunc {
+	return func(pctx *pipeline.Context, payload any) (any, error) {
+		in, ok := nildecode.DecodeNonNilPayload[*autoFixIssuesPipelinePayload](payload)
+		if !ok {
+			in = &autoFixIssuesPipelinePayload{}
+		}
+		autoFixIssuesEnsureOutcome(pctx)
+		// Pipeline observability only; actual auto-fix behavior remains in the core.
+		pctx.Outcome[autoFixIssuesOutcomeKeyIssuesCount] = len(issues)
+		pctx.Outcome[autoFixIssuesOutcomeKeyAutoFixRequested] = in != nil // placeholder; actual decision is inside core
+		return in, nil
+	}
+}
+
+func autoFixIssuesNormalizeStage(issues []Issue) pipeline.StageFunc {
+	return func(pctx *pipeline.Context, payload any) (any, error) {
+		autoFixIssuesEnsureOutcome(pctx)
+		pctx.Outcome[autoFixIssuesOutcomeKeyNormalizedInputCount] = len(issues)
+		return payload, nil
+	}
+}
+
+func autoFixIssuesCommitStage(
+	ctx *cli.Context,
+	cmd *cobra.Command,
+	obj *parser.ParsedObject,
+	filePath, kind string,
+	issues []Issue,
+	registry storage.HashRegistryProvider,
+	hashRegistryCache *HashRegistryCacheType,
+	objectIDCache *ObjectIDCache,
+	storageProvider storage.ObjectStorageProvider,
+) pipeline.StageFunc {
+	return func(pctx *pipeline.Context, payload any) (any, error) {
+		in, ok := nildecode.DecodeNonNilPayload[*autoFixIssuesPipelinePayload](payload)
+		if !ok {
+			return nil, errfmt.Errorf("COMMIT expected *autoFixIssuesPipelinePayload, got %T", payload)
+		}
+
+		fixed := executeAutoFixIssuesCore(ctx, cmd, obj, filePath, kind, issues, registry, hashRegistryCache, objectIDCache, storageProvider)
+		in.fixed = fixed
+		autoFixIssuesEnsureOutcome(pctx)
+		pctx.Outcome[autoFixIssuesOutcomeKeyFixedCount] = len(fixed)
+		return in, nil
+	}
+}
+
+func autoFixIssuesFinalizeStage() pipeline.StageFunc {
+	return func(pctx *pipeline.Context, payload any) (any, error) {
+		autoFixIssuesEnsureOutcome(pctx)
+		pctx.Outcome[autoFixIssuesOutcomeKeyFinalizeDone] = true
+		return payload, nil
+	}
 }
