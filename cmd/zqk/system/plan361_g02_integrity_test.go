@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -77,6 +78,12 @@ func TestPlan361G02FixCASIntegrityHashIssue_MismatchAndMissing(t *testing.T) {
 	fixed, msg, handled = fixCASIntegrityHashIssue(mismatchCtx, "criteria", true, false, nil)
 	if !handled {
 		t.Fatalf("hash mismatch must be handled, msg=%q", msg)
+	}
+	if !fixed {
+		t.Fatalf("hash mismatch on drifted ID file must succeed, msg=%q", msg)
+	}
+	if !strings.Contains(msg, "CRIT-INT-4") {
+		t.Fatalf("hash mismatch message must name the repaired object, msg=%q", msg)
 	}
 }
 
