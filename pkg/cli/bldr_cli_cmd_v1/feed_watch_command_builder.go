@@ -32,6 +32,7 @@ func NewFeedWatchCommandBuilder() *cobra.Command {
 	help.ExcludeFlag("ignore-scheduler-down")
 	help.ExcludeFlag("format")
 	help.ExcludeFlag("output")
+	help.ExcludeFlag("timeout")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("tcp", "", "127.0.0.1:8443", "MCP daemon TCP address (env: ZQK_MCP_TCP)")
@@ -42,7 +43,10 @@ func NewFeedWatchCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("persona-ref", "", "PER-DEFAULT-OPERATOR", "Kernel persona id (PER-*) used when auto-acking")
 	builder.AddBoolFlag("auto-ack", "", false, "Automatically peer-ack unacked inbox events")
 	builder.AddBoolFlag("no-daemon", "", false, "Follow the agent feed JSONL file directly without connecting to an MCP daemon")
-	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output"})
+	builder.AddBoolFlag("once", "", false, "Print the first matching inbox event(s) as JSONL to stdout and exit 0")
+	builder.AddDurationFlag("timeout", "", "0s", "Maximum duration to wait for a matching event (0 = no timeout)")
+	builder.AddStringFlag("exec", "", "", "Shell command to execute per matching inbox event (receives event JSON on stdin and ZQK_FEED_* env vars)")
+	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output", "timeout"})
 	cmd := builder.Build()
 	return cmd
 }
