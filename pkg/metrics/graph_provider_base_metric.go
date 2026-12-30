@@ -76,6 +76,10 @@ func BuildGraphProviderMetricsBaseMetricInstance(metricID string, jsonPayload []
 
 // PersistGraphProviderMetricsJSONAsync persists pre-encoded graph provider metrics JSON to base_metric.
 func PersistGraphProviderMetricsJSONAsync(sp storage.ObjectStorageProvider, jsonBytes []byte, logger logging.Logger, meta GraphProviderPersistMeta) {
+	persistGraphProviderMetricsWithID(sp, jsonBytes, logger, meta, fmt.Sprintf("BAS-%d", time.Now().UnixNano()))
+}
+
+func persistGraphProviderMetricsWithID(sp storage.ObjectStorageProvider, jsonBytes []byte, logger logging.Logger, meta GraphProviderPersistMeta, metricID string) {
 	if sp == nil {
 		return
 	}
@@ -87,7 +91,6 @@ func PersistGraphProviderMetricsJSONAsync(sp storage.ObjectStorageProvider, json
 		goroutinelabels.NewGoroutine("graph_provider_base_metric", "persist graph provider metrics to base_metric").
 			StartSimple(work)
 	}, func() {
-		metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
 		inst, err := BuildGraphProviderMetricsBaseMetricInstance(metricID, jsonBytes, meta)
 		if err != nil {
 			if logger != nil {
