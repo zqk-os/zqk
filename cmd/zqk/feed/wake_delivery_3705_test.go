@@ -9,17 +9,19 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/storage"
-	"github.com/zqk-os/zqk/pkg/testkit"
 )
+
+func setupWakeDeliveryTest(t *testing.T) (string, storage.ObjectStorageProvider, func()) {
+	t.Helper()
+	tempDir, provider, cleanup := setupFeedTestProjectWithStorage(t)
+	seedFeedSupportObjects(t, provider)
+	return tempDir, provider, cleanup
+}
 
 func TestFeedWake_ExplicitTCPAndRequireDeliveryBoundaries(t *testing.T) {
 	t.Run("explicit_tcp_unreachable_exits_nonzero_under_notify", func(t *testing.T) {
-		tempDir, cleanup := setupFeedTestProject(t)
+		tempDir, provider, cleanup := setupWakeDeliveryTest(t)
 		defer cleanup()
-		provider, err := storage.NewFileObjectStorageForTest(tempDir)
-		require.NoError(t, err)
-		testkit.RegisterStorageTestCleanup(t, tempDir, provider)
-		seedFeedSupportObjects(t, provider)
 
 		require.NoError(t, datacell.WriteAgentChatChannelConfig(tempDir, datacell.AgentChatChannelConfig{
 			SchemaVersion: datacell.AgentChatChannelSchemaVersion,
@@ -39,12 +41,8 @@ func TestFeedWake_ExplicitTCPAndRequireDeliveryBoundaries(t *testing.T) {
 	})
 
 	t.Run("explicit_tcp_under_log_delivery_mode_exits_nonzero", func(t *testing.T) {
-		tempDir, cleanup := setupFeedTestProject(t)
+		tempDir, provider, cleanup := setupWakeDeliveryTest(t)
 		defer cleanup()
-		provider, err := storage.NewFileObjectStorageForTest(tempDir)
-		require.NoError(t, err)
-		testkit.RegisterStorageTestCleanup(t, tempDir, provider)
-		seedFeedSupportObjects(t, provider)
 
 		_, execErr := executeFeedCommand(t, tempDir, provider, "wake", "--tcp", "127.0.0.1:8443", "--message", "probe")
 		require.Error(t, execErr)
@@ -53,12 +51,8 @@ func TestFeedWake_ExplicitTCPAndRequireDeliveryBoundaries(t *testing.T) {
 	})
 
 	t.Run("require_delivery_exits_nonzero_when_log_only_and_allows_no_wake", func(t *testing.T) {
-		tempDir, cleanup := setupFeedTestProject(t)
+		tempDir, provider, cleanup := setupWakeDeliveryTest(t)
 		defer cleanup()
-		provider, err := storage.NewFileObjectStorageForTest(tempDir)
-		require.NoError(t, err)
-		testkit.RegisterStorageTestCleanup(t, tempDir, provider)
-		seedFeedSupportObjects(t, provider)
 
 		_, execErr := executeFeedCommand(t, tempDir, provider, "wake", "--require-delivery", "--message", "probe")
 		require.Error(t, execErr)
