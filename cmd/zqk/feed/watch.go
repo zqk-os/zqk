@@ -27,6 +27,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 const (
@@ -172,15 +173,6 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 			}
 		}
 	})(cmd, nil)
-}
-
-func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, agentID, personaRef string, autoAck bool, onReady func()) error {
-	return runDaemonlessWatchLoopWithOptions(ctx, logger, root, watchOptions{
-		AgentID:    agentID,
-		PersonaRef: personaRef,
-		AutoAck:    autoAck,
-		Dir:        root,
-	}, onReady)
 }
 
 func runDaemonlessWatchLoopWithOptions(ctx context.Context, logger logging.Logger, root string, opts watchOptions, onReady func()) error {
@@ -423,12 +415,14 @@ func runSubscriberLoopWithOptions(ctx context.Context, logger logging.Logger, tc
 }
 
 func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAck bool) {
-	_, _ = processFeedWithOptions(context.Background(), logger, root, watchOptions{
+	if _, err := processFeedWithOptions(context.Background(), logger, root, watchOptions{
 		AgentID:    agentID,
 		PersonaRef: personaRef,
 		AutoAck:    autoAck,
 		Dir:        root,
-	})
+	}); err != nil {
+		logging.Fluent(logger).Warn("Failed to process feed").WithError(err).Log()
+	}
 }
 
 func processFeedWithOptions(ctx context.Context, logger logging.Logger, root string, opts watchOptions) (int, error) {
@@ -546,13 +540,11 @@ func runWatchExecCommand(ctx context.Context, root string, opts watchOptions, it
 	}
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(append(payload, '\n'))
-	if opts.Once {
-		cmd.Stdout = os.Stderr
-	} else if opts.Stdout != nil {
-		cmd.Stdout = opts.Stdout
-	} else {
-		cmd.Stdout = os.Stdout
-	}
+	cmd.Stdout = when.Result[io.Writer]().
+		When(func() bool { return opts.Once }).Then(func() io.Writer { return os.Stderr }).
+		OrElseWhen(func() bool { return opts.Stdout != nil }).Then(func() io.Writer { return opts.Stdout }).
+		OrElse(func() io.Writer { return os.Stdout }).
+		Run()
 	cmd.Stderr = os.Stderr
 	cmd.Env = append(os.Environ(),
 		"ZQK_FEED_EVENT_ID="+item.EventID,
