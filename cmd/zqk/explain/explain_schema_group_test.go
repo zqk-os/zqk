@@ -123,3 +123,68 @@ func TestExplainCmd_SchemaGroupedListFilter_CEFHomonyms(t *testing.T) {
 			strings.Contains(cefOut, "VOC-KERNEL-ARCHITECTURE"),
 		"CEF homonym lookup must surface both scheme-scoped meanings; got:\n%s", cefOut)
 }
+
+// TestExplainCmd_SameSchemePolysemousSenses_GH3696 proves zqk explain surfaces all
+// senses of a polysemous glossary term even within the same vocabulary scheme.
+func TestExplainCmd_SameSchemePolysemousSenses_GH3696(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
+	secCtx := pkgctx.NewSystemSecurityContext()
+	ctx := t.Context()
+
+	require.NoError(t, proj.FileStorage.Create(ctx, secCtx, map[string]any{
+		"id": acronyms.KernelAcronymsSchemeID, "kind": "vocabulary_scheme",
+		"title": "Kernel Acronym & Jargon Taxonomy", "status": "active",
+		"context_scope": "operational", "purpose": "mixed",
+		"summary": "Acronyms.", "namespace_id": "zqk:kernel",
+		"schema_version": "2.0.0", "source_type": "internal",
+	}))
+
+	s1 := acronyms.Acronym{
+		Code: "PORT", FullName: "Network Port",
+		SchemeRef: acronyms.KernelAcronymsSchemeID, Category: "net",
+		Definition: "TCP/UDP listener port.", Context: "operational",
+	}.ToGlossaryTerm()
+	s1["id"] = "GLS-PORT-NET"
+
+	s2 := acronyms.Acronym{
+		Code: "PORT", FullName: "Hexagonal Port",
+		SchemeRef: acronyms.KernelAcronymsSchemeID, Category: "arch",
+		Definition: "Interface boundary in hexagonal architecture.", Context: "operational",
+	}.ToGlossaryTerm()
+	s2["id"] = "GLS-PORT-ARCH"
+
+	require.NoError(t, proj.FileStorage.Create(ctx, secCtx, s1))
+	require.NoError(t, proj.FileStorage.Create(ctx, secCtx, s2))
+
+	var textBuf bytes.Buffer
+	textCmd := NewExplainCmd()
+	textCtx := pkgctx.WithCommandOutputWriter(context.Background(), &textBuf)
+	textCtx = pkgctx.WithSecurityContext(textCtx, secCtx)
+	textCmd.SetContext(cli.WithStorageProvider(textCtx, proj.FileStorage))
+	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
+	cctx, err := cli.GetContextFromCommand(textCmd, initCtx)
+	require.NoError(t, err)
+	cctx.ProjectRoot = proj.Root
+	cli.SetContext(textCmd, cctx)
+	textCmd.SetArgs([]string{"PORT"})
+	require.NoError(t, textCmd.Execute())
+
+	textOut := textBuf.String()
+	assert.Contains(t, textOut, "GLS-PORT-NET")
+	assert.Contains(t, textOut, "GLS-PORT-ARCH")
+	assert.Contains(t, textOut, "Network Port")
+	assert.Contains(t, textOut, "Hexagonal Port")
+
+	var jsonBuf bytes.Buffer
+	jsonCmd := NewExplainCmd()
+	jsonCtx := pkgctx.WithCommandOutputWriter(context.Background(), &jsonBuf)
+	jsonCtx = pkgctx.WithSecurityContext(jsonCtx, secCtx)
+	jsonCmd.SetContext(cli.WithStorageProvider(jsonCtx, proj.FileStorage))
+	cli.SetContext(jsonCmd, cctx)
+	jsonCmd.SetArgs([]string{"PORT", "--format", "json"})
+	require.NoError(t, jsonCmd.Execute())
+
+	jsonOut := jsonBuf.String()
+	assert.Contains(t, jsonOut, "GLS-PORT-NET")
+	assert.Contains(t, jsonOut, "GLS-PORT-ARCH")
+}

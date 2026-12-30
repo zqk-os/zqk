@@ -72,21 +72,15 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 	if vendor != VendorClaudeCode {
 		return nil, errfmt.Errorf("unsupported roster export vendor %q: currently supported: %s", opts.Vendor, VendorClaudeCode)
 	}
-	ctx, sec := ensureExportContext(ctx, opts.SecurityContext)
-
-	personas, skillsByID, err := loadApprovedPersonasAndSkills(ctx, opts.ProjectRoot, opts.Storage, sec)
+	res := &ExportAgentsResult{
+		Vendor: vendor,
+	}
+	personas, readyPersonas, skillsByID, err := loadReadyExportPersonas(ctx, opts.ProjectRoot, opts.Storage, opts.SecurityContext, res)
 	if err != nil {
 		return nil, err
 	}
-
-	res := &ExportAgentsResult{
-		Vendor:       vendor,
-		PersonaCount: len(personas),
-	}
-
-	warnPlaceholderSkills(skillsByID, personas, res)
-	readyPersonas := personasReadyForExport(personas, skillsByID, res)
 	res.PersonaCount = len(readyPersonas)
+	warnPlaceholderSkills(skillsByID, personas, res)
 	packPaths := ensureBoundSkillPacks(opts, readyPersonas, skillsByID, res)
 	activeRelFiles := exportPersonaAgents(opts, readyPersonas, skillsByID, packPaths, res)
 	pruneStaleGeneratedAgents(opts, activeRelFiles, res)
@@ -95,6 +89,24 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		return res, errfmt.Errorf("%s", strings.Join(res.Failed, "; "))
 	}
 	return res, nil
+}
+
+func loadReadyExportPersonas(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	secIn *pkgctx.SecurityContext,
+	res *ExportAgentsResult,
+) ([]map[string]any, []map[string]any, map[string]map[string]any, error) {
+	ctx, sec := ensureExportContext(ctx, secIn)
+	personas, skillsByID, err := loadApprovedPersonasAndSkills(ctx, projectRoot, sp, sec)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if res == nil {
+		res = &ExportAgentsResult{}
+	}
+	return personas, personasReadyForExport(personas, skillsByID, res), skillsByID, nil
 }
 
 func exportPersonaAgents(
