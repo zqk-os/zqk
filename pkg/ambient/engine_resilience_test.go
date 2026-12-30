@@ -273,3 +273,42 @@ func TestAmbientEngine_NegativeBoundaries(t *testing.T) {
 		}
 	})
 }
+
+type failingIntentPusher struct {
+	err error
+}
+
+func (f failingIntentPusher) Push(IntentEvent) error {
+	return f.err
+}
+
+func TestAmbientEngine_SubmitIntentPushFailure(t *testing.T) {
+	t.Parallel()
+
+	engine, err := DefaultAmbientEngine()
+	if err != nil {
+		t.Fatalf("failed to create default ambient engine: %v", err)
+	}
+	if err := engine.Transition(EngineStateStarting); err != nil {
+		t.Fatalf("failed transition to starting: %v", err)
+	}
+	if err := engine.Transition(EngineStateRunning); err != nil {
+		t.Fatalf("failed transition to running: %v", err)
+	}
+
+	pushErr := errors.New("stream write failed")
+	evt := IntentEvent{
+		ID:        "evt-push-fail",
+		AgentID:   "agent-1",
+		Intent:    "push.failure.test",
+		Timestamp: time.Now().UTC(),
+	}
+	if got := engine.submitIntent(evt, failingIntentPusher{err: pushErr}); !errors.Is(got, pushErr) {
+		t.Fatalf("expected %v, got %v", pushErr, got)
+	}
+
+	var nilEngine *AmbientEngine
+	if got := nilEngine.submitIntent(evt, nil); !errors.Is(got, ErrNilEngine) {
+		t.Fatalf("expected ErrNilEngine, got %v", got)
+	}
+}
