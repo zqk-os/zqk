@@ -73,12 +73,14 @@ func newPreSubagentHookCmd() *cobra.Command {
 	var templateID string
 	var maxTokens int
 	var updatedInput bool
+	var rawOutput bool
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreSubagentCommandBuilder(), &cobra.Command{
 		RunE: withHookProcessor(func(cmd *cobra.Command, proc *cli.Processor, in io.Reader, out io.Writer, sec *pkgctx.SecurityContext) error {
 			opts := preSubagentHookOpts{
 				templateID:   strings.TrimSpace(templateID),
 				maxTokens:    maxTokens,
 				updatedInput: updatedInput,
+				rawOutput:    rawOutput,
 			}
 			if explain {
 				return runPreSubagentHookExplainWithOpts(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, opts, in, out)
@@ -101,6 +103,7 @@ func newPreSubagentHookCmd() *cobra.Command {
 	if cmd.Flags().Lookup("updated-input") == nil {
 		cmd.Flags().BoolVar(&updatedInput, "updated-input", false, "claude_code PreToolUse: deliver kernel context in tool_input.prompt (updatedInput) for every launch, not only kernel-task prompts")
 	}
+	ensureClaudeCodeRawOutputFlag(cmd, &rawOutput)
 	return cmd
 }
 
@@ -143,6 +146,8 @@ type claudeCodeHookInput struct {
 }
 
 type claudeCodePreToolUseOutput struct {
+	SystemMessage      string                       `json:"systemMessage,omitempty"`
+	SuppressOutput     bool                         `json:"suppressOutput,omitempty"`
 	HookSpecificOutput claudeCodePreToolUseSpecific `json:"hookSpecificOutput"`
 }
 
@@ -163,6 +168,7 @@ type preSubagentHookOpts struct {
 	templateID   string
 	maxTokens    int
 	updatedInput bool
+	rawOutput    bool
 }
 
 func isCursorHookVendor(vendor string) bool {
@@ -585,7 +591,7 @@ func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.Secur
 	}
 	if sp == nil {
 		if strings.TrimSpace(hookOpts.templateID) != "" {
-			return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID))
+			return emitClaudeCodePreEditDenyWithOptions(out, fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID), hookOpts.rawOutput)
 		}
 		return nil
 	}
@@ -618,7 +624,7 @@ func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.Secur
 		maxTokens:    hookOpts.maxTokens,
 	})
 	if err != nil {
-		return emitClaudeCodePreEditDenyWithReason(out, err.Error())
+		return emitClaudeCodePreEditDenyWithOptions(out, err.Error(), hookOpts.rawOutput)
 	}
 	if !carriesTask || !changed {
 		return nil
@@ -635,12 +641,17 @@ func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.Secur
 	// hook emits nothing.
 	updatedInput := cloneMapShallow(hookIn.ToolInput)
 	updatedInput["prompt"] = hydrated
-	return encodeHookJSON(out, claudeCodePreToolUseOutput{
+	payload := claudeCodePreToolUseOutput{
 		HookSpecificOutput: claudeCodePreToolUseSpecific{
 			HookEventName: claudeCodePreToolUseEvent,
 			UpdatedInput:  updatedInput,
 		},
-	})
+	}
+	if !hookOpts.rawOutput {
+		payload.SystemMessage = claudeCodePreToolUseSystemMessage(subagentType)
+		payload.SuppressOutput = true
+	}
+	return encodeHookJSON(out, payload)
 }
 
 func runCursorPreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {

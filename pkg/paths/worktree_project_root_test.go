@@ -9,13 +9,19 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestFindWorktreeProjectRoot_SimulatedLinkedWorktree(t *testing.T) {
+func setupWorktreeRootTestEnv(t *testing.T) (tempBase, mainRepo string) {
+	t.Helper()
 	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", "")
-	tempBase := t.TempDir()
+	tempBase = t.TempDir()
+	mainRepo = filepath.Join(tempBase, "main-repo")
+	return tempBase, mainRepo
+}
+
+func TestFindWorktreeProjectRoot_SimulatedLinkedWorktree(t *testing.T) {
+	tempBase, mainRepo := setupWorktreeRootTestEnv(t)
 
 	// 1. Create main repo with .zqk and .git/worktrees/wt1
-	mainRepo := filepath.Join(tempBase, "main-repo")
 	mainZqk := filepath.Join(mainRepo, ProjectDataDir)
 	mainGitWorktreeDir := filepath.Join(mainRepo, ".git", "worktrees", "wt1")
 
@@ -71,11 +77,7 @@ func TestFindWorktreeProjectRoot_SimulatedLinkedWorktree(t *testing.T) {
 }
 
 func TestResolveProjectRoot_LinkedGitWorktreeWithOwnKernelAndEnvOverride(t *testing.T) {
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", "")
-	tempBase := t.TempDir()
-
-	mainRepo := filepath.Join(tempBase, "main-repo")
+	tempBase, mainRepo := setupWorktreeRootTestEnv(t)
 	initGitRepoForPathsTest(t, mainRepo, false)
 	if err := fileutil.MkdirAll(filepath.Join(mainRepo, ProjectDataDir), DirPerm755); err != nil {
 		t.Fatalf("mkdir main .zqk: %v", err)
