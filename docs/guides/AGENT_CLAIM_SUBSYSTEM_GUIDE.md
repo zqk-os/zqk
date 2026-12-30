@@ -86,7 +86,7 @@ flowchart TD
 - **GateKeeper (`gate.go`)**:
   Interprets incoming write requests from agent tools. Evaluates claimant seat credentials, resolves live claim indices from `.zqk/state/agent_claims/<claimant>.json`, checks write queue in-flight updates, and denies unauthorized writes before disk modification can occur.
 - **ClaimManager (`claim.go`, `ensure.go`)**:
-  Governs lifecycle transitions on `agent_task` objects (`approved` ➔ `in_progress`). Enforces pre-claim invariants (preventing preliminary or terminal claims and terminal parent backlog claims), performs optimistic concurrency updates, and detects lost races.
+  Governs lifecycle transitions on `agent_task` objects (`approved` ➔ `in_progress`). Enforces pre-claim invariants (preventing preliminary or terminal claims and terminal parent backlog claims), holds a per-task lock across the occupancy read and write, and compare-and-swaps `updated_at` so concurrent claims admit exactly one winner.
 - **CheckinCoordinator (`checkin.go`)**:
   Maintains check-in deadline timers stored at `.zqk/state/checkin_timers/<task-id>.json`. Computes expirations, tracks missed heartbeat counts, manages exponential backoff during agent silence, and facilitates forced eviction.
 - **CheckinWriteQueue (`write_queue.go`)**:
@@ -117,17 +117,19 @@ sequenceDiagram
     end
 
     Agent->>CM: TryClaim(ctx, sp, sec, taskID, claimant, opts)
+    CM->>CM: Acquire per-task claim lock
     CM->>Kernel: Read task & parent backlog item
     Note over CM: Verify Shovel-Ready status & Parent Non-Terminal
-    CM->>Kernel: Update(taskID, claimed_by, claimed_at, status="in_progress")
-    CM->>Kernel: Re-read task (Lost-Race Detection)
-    alt Race Lost
-        CM-->>Agent: Error (Claim Race Lost)
+    CM->>Kernel: Update(taskID, claimed_by, claimed_at, status="in_progress", expected_updated_at)
+    CM->>Kernel: Re-read task (confirm winner)
+    alt Already claimed by another worker
+        CM-->>Agent: Error (already claimed by holder)
     else Race Won
         CM->>CC: ArmCheckin(projectRoot, taskID, claimant, cadence)
         CC->>WQ: Enqueue(timer)
         CM-->>Agent: Result: Claimed = true
     end
+    CM->>CM: Release per-task claim lock
 
     loop Heartbeat Cadence Window
         Agent->>CC: RenewCheckin(projectRoot, taskID)
@@ -150,7 +152,8 @@ Before updating storage, `TryClaim` validates:
 2. **Preliminary Realign Prevention**: Tasks in `conceptual` or draft states cannot be claimed until approved.
 3. **Terminal Lockout**: Tasks in `implemented` or `archived` states cannot be re-claimed.
 4. **Parent Backlog Status**: If the task references a parent backlog item, that parent must not be in a terminal lifecycle role.
-5. **Trunk-Tip Freshness**: Unless explicit test bypass is activated, the claim first detects the trunk ref, trying `main`, `master`, `origin/HEAD`, `origin/main`, `origin/master`, then `init.defaultBranch`. The merge-base of `HEAD` and that trunk must equal either `HEAD` or the trunk tip. Every failure is fail-closed and names the trunk ref:
+5. **Exclusive occupancy**: `TryClaim` holds a per-task lock across the occupancy read and the `claimed_by` write, and sends `expected_updated_at` so a concurrent writer cannot overwrite the winner. Losers fail closed with `already claimed by`. The same holder may reclaim; that path stays idempotent.
+6. **Trunk-Tip Freshness**: Unless explicit test bypass is activated, the claim first detects the trunk ref, trying `main`, `master`, `origin/HEAD`, `origin/main`, `origin/master`, then `init.defaultBranch`. The merge-base of `HEAD` and that trunk must equal either `HEAD` or the trunk tip. Every failure is fail-closed and names the trunk ref:
    - A diverged branch fails with `claim requires branching from current trunk tip (master)` and suggests `git merge master`.
    - A branch with no shared history fails with `branch has no shared history with trunk; branch from master or run 'git merge master'`.
    - A repository with no commits, or with no recognizable trunk, fails and lists every ref it checked.
