@@ -46,9 +46,6 @@ func RunEnqueueValidationForObjectViaPipeline(projectRoot, objectID, kind, fileP
 		WithProfile(string(pkgctx.ProfileSystem)).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopMetricsSinkEnqueueValidation{}, Strategy: pipeline.NoopBucketing{}}).
 		AddStage("INGEST", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
 			pctx.Outcome[enqueueValOutcomeKeyObjectID] = objectID
 			pctx.Outcome[objects.FieldKeyKind] = kind
 			pctx.Outcome[objects.FieldKeyFilePath] = filePath
@@ -56,9 +53,6 @@ func RunEnqueueValidationForObjectViaPipeline(projectRoot, objectID, kind, fileP
 		}).
 		AddStage("NORMALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
 			// No normalization step needed yet; keep stage for contract uniformity.
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
 			pctx.Outcome[enqueueValOutcomeKeyNormalized] = true
 			return payload, nil
 		}).
@@ -68,16 +62,10 @@ func RunEnqueueValidationForObjectViaPipeline(projectRoot, objectID, kind, fileP
 				// propagate so the pipeline contract can surface it.
 				return nil, errfmt.Newf("enqueue_validation core failed").Wrap(err)
 			}
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
 			pctx.Outcome[enqueueValOutcomeKeyCommitted] = true
 			return payload, nil
 		}).
 		AddStage("FINALIZE", func(pctx *pipeline.Context, payload any) (any, error) {
-			if pctx.Outcome == nil {
-				pctx.Outcome = make(map[string]any)
-			}
 			pctx.Outcome[enqueueValOutcomeKeyFinalizeDone] = true
 			return payload, nil
 		}).
