@@ -37,34 +37,45 @@ func (f *FileObjectStorage) appendDeleteToWAL(kind, id string) error {
 	)
 }
 
-func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) error {
+func (f *FileObjectStorage) validateDeletePreCommit(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) (string, map[string]any, error) {
 	if !IsCLIOperation(ctx, secCtx) {
-		return errfmt.Errorf(ErrMsgDeleteRequiresCLI)
+		return "", nil, errfmt.Errorf(ErrMsgDeleteRequiresCLI)
 	}
 
-	existing, err := f.Read(ctx, secCtx, id)
+	existing, err := f.readWithDryRunOverlay(ctx, secCtx, id)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 
 	kind, ok := existing[objects.FieldKeyKind].(string)
 	if !ok {
-		return errfmt.Errorf(ErrMsgObjectNeedsKind)
+		return "", nil, errfmt.Errorf(ErrMsgObjectNeedsKind)
 	}
 
 	if err := f.checkForBlockingIssuesBeforeWrite(ctx, OpDelete, kind, id); err != nil {
-		return err
+		return "", nil, err
 	}
 	if err := f.checkPermission(secCtx, OpDelete, kind); err != nil {
-		return errfmt.Errorf(ErrMsgPermissionDeniedDelete, err)
+		return "", nil, errfmt.Errorf(ErrMsgPermissionDeniedDelete, err)
 	}
 	if kind == objects.KindSchedulerJob && id == "SCH-maintenance-wal" {
-		return errfmt.Errorf(ErrMsgProtectedDelete)
+		return "", nil, errfmt.Errorf(ErrMsgProtectedDelete)
 	}
 	if err := denyCoreKernelHardDelete(ctx, secCtx, kind, id); err != nil {
-		return err
+		return "", nil, err
 	}
 
+	if _, err := f.resolveDeleteDependents(ctx, secCtx, id, kind, cascade); err != nil {
+		return "", nil, err
+	}
+	return kind, existing, nil
+}
+
+func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) error {
+	kind, existing, err := f.validateDeletePreCommit(ctx, secCtx, id, cascade)
+	if err != nil {
+		return err
+	}
 	dependents, err := f.resolveDeleteDependents(ctx, secCtx, id, kind, cascade)
 	if err != nil {
 		return err
