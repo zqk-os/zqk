@@ -39,8 +39,27 @@ func (e *AmbientEngine) Recover() error {
 	return nil
 }
 
+type intentPusher interface {
+	Push(IntentEvent) error
+}
+
 // SubmitIntent validates, evaluates admission and circuit protection, and pushes an intent event.
 func (e *AmbientEngine) SubmitIntent(event IntentEvent) error {
+	if e == nil {
+		return ErrNilEngine
+	}
+	e.mu.RLock()
+	stream := e.intentStream
+	e.mu.RUnlock()
+
+	var pusher intentPusher
+	if stream != nil {
+		pusher = stream
+	}
+	return e.submitIntent(event, pusher)
+}
+
+func (e *AmbientEngine) submitIntent(event IntentEvent, pusher intentPusher) error {
 	if e == nil {
 		return ErrNilEngine
 	}
@@ -54,7 +73,6 @@ func (e *AmbientEngine) SubmitIntent(event IntentEvent) error {
 	e.mu.RLock()
 	iso := e.faultIsolator
 	reg := e.backpressureRegulator
-	stream := e.intentStream
 	e.mu.RUnlock()
 
 	if iso != nil {
@@ -77,8 +95,8 @@ func (e *AmbientEngine) SubmitIntent(event IntentEvent) error {
 		}
 	}
 
-	if stream != nil {
-		if err := stream.Push(event); err != nil {
+	if pusher != nil {
+		if err := pusher.Push(event); err != nil {
 			if iso != nil {
 				if failErr := iso.RecordFailure(); failErr != nil {
 					_ = failErr
