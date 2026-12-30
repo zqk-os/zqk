@@ -5,6 +5,7 @@
 package zqksession
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -15,7 +16,50 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+func clearConcurrentSessionEnv(t *testing.T, agentID string) {
+	t.Helper()
+	t.Setenv("ZQK_SESSION_ID", "")
+	t.Setenv("ZQK_AGENT_ID", agentID)
+	t.Setenv("ZQK_PARENT_SESSION_ID", "")
+	t.Setenv("ZQK_HOST_SESSION_ID", "")
+}
+
+func setupConcurrentSessionProject(t *testing.T, agentID string) (context.Context, string, storage.ObjectStorageProvider) {
+	t.Helper()
+	clearConcurrentSessionEnv(t, agentID)
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:                     "zqksession_concurrent",
+		SkipSetupTestEnvironment: true,
+	})
+	if err := storage.EnsurePathAliasCacheReady(proj.Root); err != nil {
+		t.Fatalf("EnsurePathAliasCacheReady: %v", err)
+	}
+	return pkgctx.NewSystemContext(), proj.Root, proj.FileStorage
+}
+
+func runParallelSessionWorkers(workers int, label string, fn func(idx int) string) []string {
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]string, workers)
+
+	for i := 0; i < workers; i++ {
+		idx := i
+		wg.Add(1)
+		goroutinelabels.NewGoroutine(label, fmt.Sprintf("worker-%d", idx)).StartSimple(func() {
+			defer wg.Done()
+			<-start
+			results[idx] = fn(idx)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return results
+}
 
 // Static Floor Invariant: session lock timeout accommodates high-concurrency swarms
 // and transient vs permanent create errors are classified accurately.
@@ -47,42 +91,20 @@ func TestConcurrentSession_StaticFloor_TimeoutsAndErrorClassification(t *testing
 // Operational Dynamic Proof: 32 concurrent CLI session establishments succeed
 // deterministically without empty session IDs or spurious refusals.
 func TestConcurrentSession_OperationalProof_ParallelSessionsEstablishWithoutRefusal(t *testing.T) {
-	t.Setenv("ZQK_SESSION_ID", "")
-	t.Setenv("ZQK_AGENT_ID", "")
-	t.Setenv("ZQK_PARENT_SESSION_ID", "")
-	t.Setenv("ZQK_HOST_SESSION_ID", "")
-
-	root := t.TempDir()
-	store, err := storage.NewFileObjectStorageForTesting(t, root)
-	if err != nil {
-		t.Fatalf("NewFileObjectStorageForTesting: %v", err)
-	}
-	ctx := pkgctx.NewSystemContext()
+	ctx, root, store := setupConcurrentSessionProject(t, "")
 
 	const workers = 32
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	results := make([]string, workers)
-
-	for i := 0; i < workers; i++ {
-		idx := i
-		wg.Add(1)
-		goroutinelabels.NewGoroutine("test_concurrent_cli_session", fmt.Sprintf("worker-%d", idx)).StartSimple(func() {
-			defer wg.Done()
-			<-start
-			title := fmt.Sprintf("zqk new goal lane-%d", idx)
-			sid, reused := TryReuse(ctx, root, title, pkgctx.SystemAccountID, store)
-			if !reused {
-				sid = StartCLISession(ctx, root, title, pkgctx.SystemAccountID, store)
-				if sid != EmptyValue && !IsAgentProcess(ctx) {
-					WritePersistedID(ctx, root, sid, pkgctx.SystemAccountID, store)
-				}
+	results := runParallelSessionWorkers(workers, "test_concurrent_cli_session", func(idx int) string {
+		title := fmt.Sprintf("zqk new goal lane-%d", idx)
+		sid, reused := TryReuse(ctx, root, title, pkgctx.SystemAccountID, store)
+		if !reused {
+			sid = StartCLISession(ctx, root, title, pkgctx.SystemAccountID, store)
+			if sid != EmptyValue && !IsAgentProcess(ctx) {
+				WritePersistedID(ctx, root, sid, pkgctx.SystemAccountID, store)
 			}
-			results[idx] = sid
-		})
-	}
-	close(start)
-	wg.Wait()
+		}
+		return sid
+	})
 
 	for i, sid := range results {
 		if sid == EmptyValue {
@@ -109,36 +131,16 @@ func TestConcurrentSession_OperationalProof_ParallelSessionsEstablishWithoutRefu
 // Operational Dynamic Proof (Agent Workers): 32 concurrent agent processes each
 // obtain their own distinct active zqk_session without ID collisions.
 func TestConcurrentSession_OperationalProof_ParallelAgentWorkersDistinctSessions(t *testing.T) {
-	t.Setenv("ZQK_SESSION_ID", "")
-	t.Setenv("ZQK_AGENT_ID", "plan378-worker")
-
-	root := t.TempDir()
-	store, err := storage.NewFileObjectStorageForTesting(t, root)
-	if err != nil {
-		t.Fatalf("NewFileObjectStorageForTesting: %v", err)
-	}
-	ctx := pkgctx.NewSystemContext()
+	ctx, root, store := setupConcurrentSessionProject(t, "plan378-worker")
 
 	const workers = 32
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	results := make([]string, workers)
-
-	for i := 0; i < workers; i++ {
-		idx := i
-		wg.Add(1)
-		goroutinelabels.NewGoroutine("test_concurrent_agent_session", fmt.Sprintf("worker-%d", idx)).StartSimple(func() {
-			defer wg.Done()
-			<-start
-			title := fmt.Sprintf("agent-lane-%d", idx)
-			if _, reused := TryReuse(ctx, root, title, pkgctx.SystemAccountID, store); reused {
-				return
-			}
-			results[idx] = StartCLISession(ctx, root, title, pkgctx.SystemAccountID, store)
-		})
-	}
-	close(start)
-	wg.Wait()
+	results := runParallelSessionWorkers(workers, "test_concurrent_agent_session", func(idx int) string {
+		title := fmt.Sprintf("agent-lane-%d", idx)
+		if _, reused := TryReuse(ctx, root, title, pkgctx.SystemAccountID, store); reused {
+			return EmptyValue
+		}
+		return StartCLISession(ctx, root, title, pkgctx.SystemAccountID, store)
+	})
 
 	seen := make(map[string]int, workers)
 	for i, sid := range results {
@@ -155,11 +157,7 @@ func TestConcurrentSession_OperationalProof_ParallelAgentWorkersDistinctSessions
 // Negative Adversarial Boundary: expired, tampered/missing, completed, and
 // cross-account sessions remain fail-closed.
 func TestConcurrentSession_NegativeBoundary_ExpiredTamperedAndOtherAccountRejected(t *testing.T) {
-	t.Setenv("ZQK_SESSION_ID", "")
-	t.Setenv("ZQK_AGENT_ID", "")
-	t.Setenv("ZQK_PARENT_SESSION_ID", "")
-	t.Setenv("ZQK_HOST_SESSION_ID", "")
-
+	clearConcurrentSessionEnv(t, "")
 	root := t.TempDir()
 	ctx := pkgctx.NewSystemContext()
 
