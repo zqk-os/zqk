@@ -33,23 +33,33 @@ func resolveTestProjectRoot(t *testing.T) string {
 	return root
 }
 
-// CRIT-1790914690287150000-63ea0c38: README Layer 2 identifiers match kinds.go constants
+// CRIT-1790914690287150000-63ea0c38: Architecture Layer 2 identifiers match kinds.go constants
+// (PR #3710 moved the 3-Tier Layering Model table from README.md to docs/architecture/ARCHITECTURE.md)
 func TestDocCoherency_CRIT_README_Identifiers(t *testing.T) {
 	root := resolveTestProjectRoot(t)
-	content, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
+	readmeContent, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatalf("failed to read README.md: %v", err)
 	}
-	text := string(content)
+	readmeText := string(readmeContent)
+	if !strings.Contains(readmeText, "docs/architecture/ARCHITECTURE.md") {
+		t.Errorf("README.md missing link to docs/architecture/ARCHITECTURE.md")
+	}
+
+	archContent, err := fileutil.ReadFile(filepath.Join(root, "docs", "architecture", "ARCHITECTURE.md"))
+	if err != nil {
+		t.Fatalf("failed to read docs/architecture/ARCHITECTURE.md: %v", err)
+	}
+	archText := string(archContent)
 
 	// In Layer 2 table, ensure valid kinds are used
 	layer2Pattern := regexp.MustCompile(`\|\s*\*\*Layer 2\*\*\s*\|[^\n]+`)
-	loc := layer2Pattern.FindString(text)
+	loc := layer2Pattern.FindString(archText)
 	if loc == "" {
-		t.Fatalf("could not find Layer 2 table row in README.md")
+		t.Fatalf("could not find Layer 2 table row in docs/architecture/ARCHITECTURE.md")
 	}
 
-	// Must contain Goal, BacklogItem, Decision
+	// Must contain Goal, BacklogItem, Decision, InvariantGate
 	expectedKinds := []string{"`Goal`", "`BacklogItem`", "`Decision`", "`InvariantGate`"}
 	for _, k := range expectedKinds {
 		if !strings.Contains(loc, k) {
@@ -57,35 +67,48 @@ func TestDocCoherency_CRIT_README_Identifiers(t *testing.T) {
 		}
 	}
 
-	// Must NOT contain phantom kinds Intent or LineageNode in Layer 2 row
+	// Must NOT contain phantom kinds Intent or LineageNode in README.md or Layer 2 row
 	forbiddenKinds := []string{"`Intent`", "`LineageNode`"}
 	for _, fk := range forbiddenKinds {
+		if strings.Contains(readmeText, fk) {
+			t.Errorf("README.md contains obsolete/phantom identifier: %s", fk)
+		}
 		if strings.Contains(loc, fk) {
 			t.Errorf("Layer 2 table row contains obsolete/phantom identifier: %s", fk)
 		}
 	}
 }
 
-// CRIT-1790914693702825000-55bed4ac: README state machine planes match lifecycle spec
+// CRIT-1790914693702825000-55bed4ac: State machine planes match lifecycle spec
+// (PR #3710 moved The Membrane / Draft -> Promoted section from README.md to docs/architecture/ARCHITECTURE.md)
 func TestDocCoherency_CRIT_README_Planes(t *testing.T) {
 	root := resolveTestProjectRoot(t)
-	content, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
+	readmeContent, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatalf("failed to read README.md: %v", err)
 	}
-	text := string(content)
+	readmeText := string(readmeContent)
 
-	// Ensure phantom plane names do not appear in README
+	archContent, err := fileutil.ReadFile(filepath.Join(root, "docs", "architecture", "ARCHITECTURE.md"))
+	if err != nil {
+		t.Fatalf("failed to read docs/architecture/ARCHITECTURE.md: %v", err)
+	}
+	archText := string(archContent)
+
+	// Ensure phantom plane names do not appear in README or ARCHITECTURE.md
 	phantomPlanes := []string{"PlaneDraft", "PlaneStaged", "PlanePromoted"}
 	for _, p := range phantomPlanes {
-		if strings.Contains(text, p) {
+		if strings.Contains(readmeText, p) {
 			t.Errorf("README.md contains obsolete plane constant: %s", p)
+		}
+		if strings.Contains(archText, p) {
+			t.Errorf("docs/architecture/ARCHITECTURE.md contains obsolete plane constant: %s", p)
 		}
 	}
 
-	// Ensure membrane description accurately references Draft -> Promoted
-	if !strings.Contains(text, "`Draft` → `Promoted`") && !strings.Contains(text, "Draft") {
-		t.Errorf("README.md membrane section does not reference Draft plane")
+	// Ensure membrane description in ARCHITECTURE.md accurately references Draft -> Promoted
+	if !strings.Contains(archText, "`Draft` → `Promoted`") && !strings.Contains(archText, "Draft") {
+		t.Errorf("docs/architecture/ARCHITECTURE.md membrane section does not reference Draft plane")
 	}
 }
 
