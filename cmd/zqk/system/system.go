@@ -78,6 +78,7 @@ func registerSystemCoreCommands(systemCmd *cobra.Command) {
 		NewMigrateCasCmd(),
 		NewCompactJournalCmd(),
 		NewCompactWALCmd(),
+		NewWALVerifyCmd(),
 		NewCleanupDuplicatesCmd(),
 		NewQuarantineReportCmd(),
 		NewCleanupQuarantineCmd(),

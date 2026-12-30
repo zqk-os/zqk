@@ -208,14 +208,27 @@ func runContinuationHookWithOptions(
 	normalizedVendor := normalizeContinuationVendor(opts.Vendor)
 
 	var (
-		sessionID    string
-		decision     string
-		reason       string
-		budgetReason string
-		signals      continuationSignals
+		sessionID        string
+		decision         string
+		reason           string
+		budgetReason     string
+		signals          continuationSignals
+		signalsCollected bool
+		gateLoaded       bool
+		operatorEngaged  bool
 	)
 	defer func() {
-		emitContinuationHookTelemetry(opts, normalizedVendor, sessionID, decision, reason, budgetReason, signals, start)
+		if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+			if !gateLoaded {
+				if g, ok := loadContinuationGateState(opts, normalizedVendor); ok {
+					operatorEngaged = g.OperatorEngaged
+				}
+			}
+			if !signalsCollected && sp != nil {
+				signals.planned, signals.inProgress, signals.exploring, signals.validated = loadBacklogStatusCounts(ctx, sec, sp)
+			}
+		}
+		emitContinuationHookTelemetry(opts, normalizedVendor, sessionID, decision, reason, budgetReason, signals, operatorEngaged, start)
 	}()
 
 	emit := func(dec, rsn, bReason string) error {
@@ -251,6 +264,8 @@ func runContinuationHookWithOptions(
 	}
 
 	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
+	gateLoaded = true
+	operatorEngaged = gatePresent && gate.OperatorEngaged
 	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", earlyReason)
@@ -258,6 +273,7 @@ func runContinuationHookWithOptions(
 
 	exe := brand.ExecutableName()
 	signals = collectContinuationSignals(ctx, sec, sp, opts, exe)
+	signalsCollected = true
 	drive := evaluateContinuationDrive(ctx, sec, sp, signals, exe)
 	if !drive.Continue {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonNoDrive, maxCont, normalizedVendor)
@@ -282,15 +298,19 @@ func emitContinuationHookTelemetry(
 	opts continuationHookOptions,
 	normalizedVendor, sessionID, decision, reason, budgetReason string,
 	signals continuationSignals,
+	operatorEngaged bool,
 	start time.Time,
 ) {
 	var meta map[string]any
 	if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+		readyWorkCount := signals.planned + signals.inProgress + signals.exploring + signals.validated
 		meta = map[string]any{
-			"agent_id":        strings.TrimSpace(opts.AgentID),
-			"cap_active":      signals.capActive,
-			"inbox_unacked":   signals.inboxN,
-			"outbox_awaiting": signals.outboxAwaitN,
+			"agent_id":         strings.TrimSpace(opts.AgentID),
+			"cap_active":       signals.capActive,
+			"operator_engaged": operatorEngaged,
+			"ready_work_count": readyWorkCount,
+			"inbox_unacked":    signals.inboxN,
+			"outbox_awaiting":  signals.outboxAwaitN,
 		}
 		if budgetReason != "" {
 			meta["budget_reason"] = budgetReason

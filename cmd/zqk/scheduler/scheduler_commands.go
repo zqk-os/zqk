@@ -29,6 +29,7 @@ func NewSchedulerCmd() *cobra.Command {
 	schedulerCmd.AddCommand(NewActivityCmd())
 	schedulerCmd.AddCommand(NewStateCmd())
 	schedulerCmd.AddCommand(NewHealthCheckCmd())
+	schedulerCmd.AddCommand(NewHeartbeatGapsCmd())
 	schedulerCmd.AddCommand(NewDumpCmd())
 	schedulerCmd.AddCommand(NewIssuesCmd())
 	schedulerCmd.AddCommand(NewClearIssuesCmd())

@@ -1,0 +1,27 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "heartbeat-gaps"
+short: "Report historical scheduler heartbeat gaps over a lookback window (read-only)"
+description: |
+  Inspect .zqk/scheduler/heartbeat_history.jsonl in read-only mode and report
+  any intervals where no heartbeat was recorded for longer than --min-gap within --window.
+
+flags:
+  - name: "window"
+    type: "string"
+    default: "14d"
+    description: "Lookback window (e.g. 14d, 336h, 24h)"
+  - name: "min-gap"
+    type: "string"
+    default: "1h"
+    description: "Minimum gap duration to report (e.g. 1h, 30m)"
+
+help:
+  examples:
+    - comment: "Check for >1h heartbeat gaps in the last 14 days"
+      command: "%s scheduler heartbeat-gaps"
+    - comment: "JSON output for automation"
+      command: "%s scheduler heartbeat-gaps --window 14d --min-gap 1h --format json"
+
+run_e: "runHeartbeatGaps"
+common_flags: true

@@ -11,6 +11,8 @@ import (
 // WAL aliases forwarding to pkg/storage/wal
 type WALRecord = wal.WALRecord
 type ObjectWAL = wal.ObjectWAL
+type WALSequenceAnomaly = wal.WALSequenceAnomaly
+type WALSequenceReport = wal.WALSequenceReport
 
 // Legacy and helper forwarders
 const (
@@ -70,6 +72,10 @@ func ReadLastSeqFromTail(projectRoot string) (int64, error) {
 
 func CompactWAL(projectRoot string) error {
 	return wal.CompactWAL(projectRoot)
+}
+
+func VerifyObjectWALSequences(projectRoot string) (*WALSequenceReport, error) {
+	return wal.VerifyObjectWALSequences(projectRoot)
 }
 
 func AcquireObjectWAL(projectRoot string) (*wal.ObjectWAL, error) {
