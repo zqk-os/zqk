@@ -202,7 +202,7 @@ func TestPlan361G03AgentIdentity_CheckErrorAndWarningPaths(t *testing.T) {
 	if results, err := checkAgentHostWriteStarAccountsWithContext(ctx, "", sp); err != nil || results != nil {
 		t.Fatalf("empty root: results=%v err=%v", results, err)
 	}
-	if results, err := checkAgentHostWriteStarAccountsWithContext(nil, root, sp); err != nil {
+	if results, err := checkAgentHostWriteStarAccountsWithContext(nil, root, sp); err != nil { //nolint:staticcheck // intentionally testing nil context handling
 		t.Fatalf("nil ctx: %v", err)
 	} else if len(results) == 0 {
 		t.Fatal("nil ctx with ACC-SYSTEM agent env should warn")
@@ -266,7 +266,7 @@ func TestPlan361G03AgentIdentity_AppendResultsFromCommand(t *testing.T) {
 
 	cmd := &cobra.Command{Use: "check"}
 	cmd.SetContext(cli.WithStorageProvider(context.Background(), sp))
-	got, err = appendAgentIdentityCheckResultsWithContext(nil, cmd, root, base)
+	got, err = appendAgentIdentityCheckResultsWithContext(nil, cmd, root, base) //nolint:staticcheck // intentionally testing nil context handling
 	if err != nil {
 		t.Fatal(err)
 	}

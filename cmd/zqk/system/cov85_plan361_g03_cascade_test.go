@@ -29,7 +29,7 @@ func TestPlan361G03Cascade_ShockwaveAndAgentNotify(t *testing.T) {
 	for _, kind := range []string{"validation_rule", "verification_matrix", "rule"} {
 		CascadeOnObjectChange(context.Background(), root, storage.OpUpdate, kind, "RULE-G03-"+kind, "SES-G03")
 	}
-	CascadeOnObjectChange(nil, root, storage.OpCreate, objects.KindGoal, "GOAL-G03-WAKE", "SES-G03")
+	CascadeOnObjectChange(nil, root, storage.OpCreate, objects.KindGoal, "GOAL-G03-WAKE", "SES-G03") //nolint:staticcheck // intentionally testing nil context handling
 	CascadeOnObjectChange(context.Background(), root, storage.OpDelete, objects.KindBacklogItem, "BLI-G03-WAKE", "")
 	notifyAgentsOfKernelChange(root, storage.OpCreate, objects.KindGoal, "GOAL-G03-WAKE", "SES-G03")
 	plan361G03JoinRoot(t, root)
@@ -42,7 +42,7 @@ func TestPlan361G03Cascade_ShockwaveAndAgentNotify(t *testing.T) {
 
 func TestPlan361G03Cascade_DefaultCacheModeAndRefreshGuards(t *testing.T) {
 	plan361G03Isolate(t)
-	if ctx := withDefaultCacheMode(nil); ctx == nil {
+	if ctx := withDefaultCacheMode(nil); ctx == nil { //nolint:staticcheck // intentionally testing nil context handling
 		t.Fatal("nil context should become a system context")
 	}
 	guardRoot := t.TempDir()

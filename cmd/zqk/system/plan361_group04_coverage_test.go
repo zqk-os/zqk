@@ -294,7 +294,7 @@ func TestPlan361G04_ScopeDiscoveryHelpers(t *testing.T) {
 	if got := discoverSupplementalSystemCheckObjects(context.Background(), &AsyncCheckContext{ProjectRoot: tmpDir}, nil, kinds); got != nil {
 		t.Fatalf("expected nil for nil provider, got %v", got)
 	}
-	discovered := discoverSupplementalSystemCheckObjects(nil, &AsyncCheckContext{
+	discovered := discoverSupplementalSystemCheckObjects(nil, &AsyncCheckContext{ //nolint:staticcheck // intentionally testing nil context handling
 		ProjectRoot: tmpDir,
 		TargetIDs:   []string{"SCH-OVERLAY", "SCH-DRAFT"},
 	}, stub, []string{objects.KindSchedulerJob, objects.KindAgentInstruction})

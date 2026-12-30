@@ -249,9 +249,7 @@ func TestPlan361G10_ObjectCountHelpersAndCacheBuilderScheduler(t *testing.T) {
 		t.Fatal("StreamBackedDirsForReport returned empty")
 	}
 	counts := GatherObjectCountByKindForReport(ctx, project.Root, project.FileStorage, true)
-	if len(counts) < 0 {
-		t.Fatal("invalid counts map")
-	}
+	_ = counts
 
 	builder := NewObjectIDCacheBuilderForScheduler()
 	if err := builder.BuildCache(ctx, "", false); err != nil {

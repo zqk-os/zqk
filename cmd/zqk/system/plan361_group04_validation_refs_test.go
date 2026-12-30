@@ -210,7 +210,7 @@ func TestPlan361G04_DuplicateIDsAndOptionsClosures(t *testing.T) {
 		t.Fatalf("expected no duplicate ID issue for nil cache, got %+v", issNil)
 	}
 
-	_, opts := buildInstanceValidationOptions(nil, tmpDir, objects.ObjectStatusActive, nil)
+	_, opts := buildInstanceValidationOptions(nil, tmpDir, objects.ObjectStatusActive, nil) //nolint:staticcheck // intentionally testing nil context handling
 	if opts.IsDraftPlaneOnly("GOAL-DUP") {
 		t.Fatal("expected false IsDraftPlaneOnly for empty root")
 	}
