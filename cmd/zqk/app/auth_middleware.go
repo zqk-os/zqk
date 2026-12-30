@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -149,6 +150,9 @@ func ensureKernelInitializedForAuth(projectRoot string) error {
 		if config.IsLiteProfileForRoot(projectRoot) {
 			return errfmt.Errorf("%w: this command needs the full kernel, which 'init --lite' does not seed; run '%s' to expand this workspace (lite search commands such as '%s' keep working)",
 				ErrLiteWorkspaceWithoutKernel, paths.CLIUsage("init --merge"), paths.CLIUsage("grep"))
+		}
+		if _, procErr := fileutil.Stat(filepath.Join(projectRoot, paths.ProcessDir)); procErr == nil {
+			return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel (failed to load account schema: %v; if CAS YAML files exist and .index/.hashes are missing, run '%s system reindex')", exe, specErr, exe)
 		}
 		return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel (failed to load account schema: %v)", exe, specErr)
 	}
