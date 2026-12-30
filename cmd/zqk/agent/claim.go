@@ -98,6 +98,16 @@ func runClaim(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	}
 
 	ctx, sec, sp := procStorageTuple(proc)
+	holder, conflict := agentclaim.CheckCheckoutOccupancy(proc.ProjectRoot(), who)
+	if conflict {
+		guidance := agentclaim.WorktreeIsolationGuidance(proc.ProjectRoot(), holder, who)
+		if strings.TrimSpace(os.Getenv("ZQK_STRICT_CHECKOUT_ISOLATION")) == "1" {
+			return errfmt.Errorf("%s", guidance)
+		}
+		cmd.PrintErrf("warning: %s\n", guidance)
+	} else if _, err := agentclaim.AcquireCheckoutLease(proc.ProjectRoot(), who, 0); err != nil {
+		cmd.PrintErrf("warning: acquire checkout lease: %v\n", err)
+	}
 	res, err := agentclaim.TryClaim(ctx, sp, sec, args[0], who, opts)
 	if err != nil {
 		return err
@@ -109,6 +119,9 @@ func runClaim(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		objects.FieldKeyClaimedAt: res.ClaimedAt,
 		objects.FieldKeyReason:    res.Reason,
 		"checkin_due":             checkinDue(proc.ProjectRoot(), args[0]),
+	}
+	if conflict {
+		payload["checkout_warning"] = agentclaim.WorktreeIsolationGuidance(proc.ProjectRoot(), holder, who)
 	}
 	return cli.FormatOutput(cmd, payload)
 }

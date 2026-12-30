@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -93,7 +95,34 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 	if wakeErr != nil {
 		return wakeErr
 	}
+	if reason := resolveWakeLogOnlyReason(p, res, wakePtr, mcpSubscribers); reason != "" {
+		if p.requireDelivery || (p.mcpTarget.explicit && (res.DeliveryMode == datacell.DeliveryModeLog || res.DeliveryMode == datacell.DeliveryModeOff)) {
+			return errfmt.Errorf("%s", reason)
+		}
+		if f, fmtErr := cmd.Flags().GetString("format"); fmtErr != nil || (f != "json" && f != "yaml") {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", reason)
+		}
+	}
 	return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
+}
+
+func resolveWakeLogOnlyReason(p peerEventFlags, res agentfeed.AppendEventResult, wakePtr *agentfeed.PeerWakeResult, mcpSubscribers int) string {
+	if p.noWake {
+		return ""
+	}
+	if res.DeliveryMode == datacell.DeliveryModeOff || res.DeliveryMode == datacell.DeliveryModeLog {
+		return fmt.Sprintf("feed wake appended to log only (delivery_mode=%s; set delivery_mode=notify or pass --no-wake for append-only)", res.DeliveryMode)
+	}
+	if wakePtr != nil && wakePtr.Live {
+		return ""
+	}
+	if mcpSubscribers > 0 {
+		return ""
+	}
+	if mcpSubscribers == 0 {
+		return fmt.Sprintf("feed wake appended to log only (0 active MCP subscribers on %s)", p.mcpTarget.tcpAddr)
+	}
+	return "feed wake appended to log only (no live peer wake transport available)"
 }
 
 // resolveFeedWakeRootAndProfile resolves project root and logging profile without

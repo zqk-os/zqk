@@ -113,9 +113,11 @@ func NewServeCmd() *cobra.Command {
 	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		var flags clipkg.FlagBag
 		tcpAddr = strings.TrimSpace(flags.String(cmd, "tcp"))
-		tlsCert = strings.TrimSpace(flags.String(cmd, "tls-cert"))
-		tlsKey = strings.TrimSpace(flags.String(cmd, "tls-key"))
-		tlsCA = strings.TrimSpace(flags.String(cmd, "tls-ca"))
+		applyServeTLSOptions(
+			strings.TrimSpace(flags.String(cmd, "tls-cert")),
+			strings.TrimSpace(flags.String(cmd, "tls-key")),
+			strings.TrimSpace(flags.String(cmd, "tls-ca")),
+		)
 		serveProfile = strings.TrimSpace(flags.String(cmd, "profile"))
 		if err := flags.Err(); err != nil {
 			return err
@@ -127,6 +129,13 @@ func NewServeCmd() *cobra.Command {
 	}
 	cmd.RunE = runServe
 	return cmd
+}
+
+func applyServeTLSOptions(certFlag, keyFlag, caFlag string) {
+	tlsOpts := mcp.ResolveClientTLSOptions(certFlag, keyFlag, caFlag)
+	tlsCert = tlsOpts.CertFile
+	tlsKey = tlsOpts.KeyFile
+	tlsCA = tlsOpts.CAFile
 }
 
 func prepareMCPServeServer(cmd *cobra.Command, initCtx *pkgctx.CliInitializationContext) (*mcp.Server, logging.Logger, error) {
@@ -345,6 +354,11 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		logging.Fluent(logger).Error("MCP server error", err).
 			String("project_root", initCtx.GetProjectRoot()).
 			Log()
+		errOut := cmd.ErrOrStderr()
+		if errOut == nil {
+			errOut = os.Stderr
+		}
+		fmt.Fprintf(errOut, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	return nil
