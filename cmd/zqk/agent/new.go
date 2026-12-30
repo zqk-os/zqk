@@ -59,27 +59,8 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 
 	skillID := fmt.Sprintf("ASK-%d", ts)
 
-	// 1. Create Persona
-	personaID := fmt.Sprintf("PER-%d", ts)
-	if len(strings.TrimSpace(description)) < 10 {
-		description = fmt.Sprintf("Operating agent persona for %s.", personaName)
-	}
-	personaObj := map[string]any{
-		objects.FieldKeyKind:           "persona",
-		objects.FieldKeySchemaVersion:  objects.DefaultSchemaVersion,
-		objects.FieldKeyID:             personaID,
-		objects.FieldKeyTitle:          personaName,
-		objects.FieldKeyName:           personaName,
-		objects.FieldKeyRole:           "agent",
-		objects.FieldKeyDescription:    description,
-		objects.FieldKeyStatus:         objects.ObjectStatusProposed,
-		objects.FieldKeyAgentSkillRefs: []any{skillID},
-	}
-	if err := tx.Create(ctx, secCtx, personaObj); err != nil {
-		return errfmt.Newf("failed to create persona").Wrap(err)
-	}
-
-	// 2. Create Agent Skill placeholder
+	// 1. Create Agent Skill placeholder before Persona so intra-transaction
+	// reference validation sees agent_skill_refs target ASK-<ts> on commit.
 	//
 	// This command used to also create an assessment_rating (ASR-<ts>) here. That kind's spec
 	// was dropped as non-kernel bleedthrough by 9e547bd8c4, so no spec or id-prefix entry
@@ -100,6 +81,26 @@ func runAgentNew(cmd *cobra.Command, personaName, description string) error {
 	}
 	if err := tx.Create(ctx, secCtx, skillObj); err != nil {
 		return errfmt.Newf("failed to create agent_skill").Wrap(err)
+	}
+
+	// 2. Create Persona
+	personaID := fmt.Sprintf("PER-%d", ts)
+	if len(strings.TrimSpace(description)) < 10 {
+		description = fmt.Sprintf("Operating agent persona for %s.", personaName)
+	}
+	personaObj := map[string]any{
+		objects.FieldKeyKind:           "persona",
+		objects.FieldKeySchemaVersion:  objects.DefaultSchemaVersion,
+		objects.FieldKeyID:             personaID,
+		objects.FieldKeyTitle:          personaName,
+		objects.FieldKeyName:           personaName,
+		objects.FieldKeyRole:           "agent",
+		objects.FieldKeyDescription:    description,
+		objects.FieldKeyStatus:         objects.ObjectStatusProposed,
+		objects.FieldKeyAgentSkillRefs: []any{skillID},
+	}
+	if err := tx.Create(ctx, secCtx, personaObj); err != nil {
+		return errfmt.Newf("failed to create persona").Wrap(err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
