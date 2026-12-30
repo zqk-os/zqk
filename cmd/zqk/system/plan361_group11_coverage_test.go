@@ -100,7 +100,8 @@ func TestPlan361Group11_OrphanCleanupFallback(t *testing.T) {
 	root := newSystemWave2TempRoot(t)
 	t.Setenv("ZQK_PROJECT_ROOT", root)
 
-	q := caspkg.GetGlobalOrphanCleanupQueue()
+	q := caspkg.NewCASOrphanCleanupQueueForTest(caspkg.GetObjectStorageMetrics())
+	t.Cleanup(q.Shutdown)
 	q.DisableBackgroundWorkerForTest()
 
 	orphanFile := filepath.Join(t.TempDir(), "orphan.yaml")
@@ -110,13 +111,13 @@ func TestPlan361Group11_OrphanCleanupFallback(t *testing.T) {
 
 	// Non-empty idle queue processes fallback batch
 	cmdOK := NewOrphanCleanupFallbackCmd()
-	if err := runOrphanCleanupFallback(cmdOK, nil); err != nil {
-		t.Fatalf("runOrphanCleanupFallback with queued item: %v", err)
+	if err := runOrphanCleanupFallbackWithQueue(cmdOK, q); err != nil {
+		t.Fatalf("runOrphanCleanupFallbackWithQueue with queued item: %v", err)
 	}
 
 	// Empty queue returns nil cleanly
-	if err := runOrphanCleanupFallback(cmdOK, nil); err != nil {
-		t.Fatalf("runOrphanCleanupFallback with empty queue: %v", err)
+	if err := runOrphanCleanupFallbackWithQueue(cmdOK, q); err != nil {
+		t.Fatalf("runOrphanCleanupFallbackWithQueue with empty queue: %v", err)
 	}
 }
 
