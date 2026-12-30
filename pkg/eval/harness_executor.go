@@ -1,0 +1,537 @@
+package eval
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	// ExecutorProviderHarness identifies the local headless CLI harness executor (no API keys required).
+	ExecutorProviderHarness = "harness"
+	// EvalArmWithSkill is an alias arm name normalized alongside EvalArmSkillText for skill-staged runs.
+	EvalArmWithSkill EvalArm = "with-skill"
+	// DefaultHarnessTimeout is the default per-arm command timeout when none is configured.
+	DefaultHarnessTimeout = 5 * time.Minute
+	// DefaultHarnessSkillTargetDir is the default relative directory in the arm workdir where skills are staged.
+	DefaultHarnessSkillTargetDir = ".claude/skills"
+	// DefaultHarnessTranscriptFile is the default transcript filename written per arm run.
+	DefaultHarnessTranscriptFile = "transcript.md"
+)
+
+// HarnessConfig configures a headless CLI harness executor for evaluation arms without API keys.
+type HarnessConfig struct {
+	Provider           string        `yaml:"provider,omitempty" json:"provider,omitempty"`
+	CommandTemplate    string        `yaml:"command_template" json:"command_template"`
+	WorkDir            string        `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	Timeout            time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	SkillTargetDir     string        `yaml:"skill_target_dir,omitempty" json:"skill_target_dir,omitempty"`
+	TranscriptFilename string        `yaml:"transcript_filename,omitempty" json:"transcript_filename,omitempty"`
+}
+
+// HarnessArmResult captures execution metadata and transcript location for one scenario arm run.
+type HarnessArmResult struct {
+	ScenarioID      string  `yaml:"scenario_id" json:"scenario_id"`
+	Arm             EvalArm `yaml:"arm" json:"arm"`
+	Repeat          int     `yaml:"repeat" json:"repeat"`
+	RunDir          string  `yaml:"run_dir" json:"run_dir"`
+	TranscriptPath  string  `yaml:"transcript_path" json:"transcript_path"`
+	SkillStaged     bool    `yaml:"skill_staged" json:"skill_staged"`
+	StagedSkillPath string  `yaml:"staged_skill_path,omitempty" json:"staged_skill_path,omitempty"`
+	ExitCode        int     `yaml:"exit_code" json:"exit_code"`
+	DurationMs      int64   `yaml:"duration_ms" json:"duration_ms"`
+}
+
+// HarnessExecutionReport summarizes a harness-backed multi-arm evaluation run written to --runs-dir.
+type HarnessExecutionReport struct {
+	Provider string             `yaml:"provider" json:"provider"`
+	SkillID  string             `yaml:"skill_id" json:"skill_id"`
+	RunsDir  string             `yaml:"runs_dir" json:"runs_dir"`
+	Arms     []EvalArm          `yaml:"arms" json:"arms"`
+	Results  []HarnessArmResult `yaml:"results" json:"results"`
+}
+
+// HarnessExecutor runs evaluation arms via a wrappable headless CLI command template.
+type HarnessExecutor struct {
+	cfg    HarnessConfig
+	tokens []string
+}
+
+// LoadHarnessConfig reads a HarnessConfig from a YAML or JSON file.
+func LoadHarnessConfig(path string) (HarnessConfig, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return HarnessConfig{}, errfmt.Errorf("harness config path is required")
+	}
+	data, err := fileutil.ReadFile(trimmed)
+	if err != nil {
+		return HarnessConfig{}, errfmt.Errorf("failed to read harness config %s: %w", trimmed, err)
+	}
+	var cfg HarnessConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return HarnessConfig{}, errfmt.Errorf("failed to parse harness config %s: %w", trimmed, err)
+	}
+	return cfg, nil
+}
+
+func validateHarnessProvider(raw string) (string, error) {
+	provider := strings.TrimSpace(raw)
+	if provider == "" || strings.EqualFold(provider, ExecutorProviderHarness) {
+		return ExecutorProviderHarness, nil
+	}
+	return "", errfmt.Errorf("unsupported harness provider %q (expected %q)", provider, ExecutorProviderHarness)
+}
+
+// Validate normalizes and validates HarnessConfig, failing closed on missing or unsafe fields.
+func (c *HarnessConfig) Validate() error {
+	provider, pErr := validateHarnessProvider(c.Provider)
+	if pErr != nil {
+		return pErr
+	}
+	c.Provider = provider
+
+	if strings.TrimSpace(c.CommandTemplate) == "" {
+		return errfmt.Errorf("harness command_template is required")
+	}
+	if c.Timeout < 0 {
+		return errfmt.Errorf("harness timeout must be non-negative")
+	}
+	if c.Timeout == 0 {
+		c.Timeout = DefaultHarnessTimeout
+	}
+
+	targetDir := strings.TrimSpace(c.SkillTargetDir)
+	if targetDir == "" {
+		targetDir = DefaultHarnessSkillTargetDir
+	}
+	cleanedTarget := filepath.ToSlash(filepath.Clean(targetDir))
+	if filepath.IsAbs(targetDir) || cleanedTarget == "." || cleanedTarget == ".." || strings.HasPrefix(cleanedTarget, "../") {
+		return errfmt.Errorf("harness skill_target_dir %q must be a safe relative path", c.SkillTargetDir)
+	}
+	c.SkillTargetDir = cleanedTarget
+
+	transcriptName := strings.TrimSpace(c.TranscriptFilename)
+	if transcriptName == "" {
+		transcriptName = DefaultHarnessTranscriptFile
+	}
+	if filepath.IsAbs(transcriptName) || strings.Contains(transcriptName, "/") || strings.Contains(transcriptName, "\\") || transcriptName == ".." {
+		return errfmt.Errorf("harness transcript_filename %q must be a plain filename", c.TranscriptFilename)
+	}
+	c.TranscriptFilename = transcriptName
+	return nil
+}
+
+// NewHarnessExecutor validates cfg and constructs a ready-to-run HarnessExecutor.
+func NewHarnessExecutor(cfg HarnessConfig) (*HarnessExecutor, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	tokens, err := splitCommandTemplate(cfg.CommandTemplate)
+	if err != nil {
+		return nil, errfmt.Errorf("invalid harness command_template: %w", err)
+	}
+	if len(tokens) == 0 {
+		return nil, errfmt.Errorf("harness command_template produced no executable tokens")
+	}
+	return &HarnessExecutor{
+		cfg:    cfg,
+		tokens: tokens,
+	}, nil
+}
+
+// Config returns a copy of the normalized HarnessConfig.
+func (e *HarnessExecutor) Config() HarnessConfig {
+	return e.cfg
+}
+
+// ShouldStageSkill reports whether the skill should be staged into the arm's working directory.
+// The baseline arm is always kept clean without skill staging.
+func ShouldStageSkill(arm EvalArm) bool {
+	trimmed := strings.TrimSpace(string(arm))
+	if trimmed == "" || strings.EqualFold(trimmed, string(EvalArmBaseline)) {
+		return false
+	}
+	return true
+}
+
+// ScenarioRunner adapts the HarnessExecutor into a ScenarioRunner for RunBaselineProbe and parity flows.
+func (e *HarnessExecutor) ScenarioRunner(skillText string) ScenarioRunner {
+	return func(ctx context.Context, req ScenarioRunRequest) error {
+		_, err := e.ExecuteArm(ctx, req, skillText)
+		return err
+	}
+}
+
+// ExecuteArm stages the skill (for non-baseline arms), runs the headless command template in req.RunDir,
+// writes the transcript output, and cleans up staged skill files so blind grading remains uncontaminated.
+func (e *HarnessExecutor) ExecuteArm(ctx context.Context, req ScenarioRunRequest, skillText string) (HarnessArmResult, error) {
+	workDir := strings.TrimSpace(req.RunDir)
+	if workDir == "" {
+		workDir = strings.TrimSpace(e.cfg.WorkDir)
+	}
+	if workDir == "" {
+		return HarnessArmResult{}, errfmt.Errorf("arm workdir is required")
+	}
+	if err := fileutil.MkdirAll(workDir, paths.DirPerm755); err != nil {
+		return HarnessArmResult{}, errfmt.Errorf("failed to ensure arm workdir %s: %w", workDir, err)
+	}
+
+	var stagedPath string
+	var cleanupSkill func()
+	if ShouldStageSkill(req.Arm) && strings.TrimSpace(skillText) != "" {
+		var stageErr error
+		stagedPath, cleanupSkill, stageErr = e.stageSkill(workDir, req.ObjectID, skillText)
+		if stageErr != nil {
+			return HarnessArmResult{}, stageErr
+		}
+		defer cleanupSkill()
+	}
+
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		prompt = strings.TrimSpace(req.Scenario.Task)
+	}
+
+	argv, usesPromptPlaceholder := expandCommandTokens(e.tokens, map[string]string{
+		"{prompt}":      prompt,
+		"{task}":        strings.TrimSpace(req.Scenario.Task),
+		"{scenario_id}": req.Scenario.ID,
+		"{arm}":         string(req.Arm),
+		"{skill_id}":    req.ObjectID,
+		"{workdir}":     workDir,
+		"{skill_path}":  stagedPath,
+	})
+
+	start := time.Now()
+	stdout, exitCode, runErr := e.runHeadless(ctx, workDir, argv, prompt, !usesPromptPlaceholder, req, stagedPath != "")
+	durMs := time.Since(start).Milliseconds()
+	if runErr != nil {
+		return HarnessArmResult{
+			ScenarioID:      req.Scenario.ID,
+			Arm:             req.Arm,
+			Repeat:          req.RepeatIdx,
+			RunDir:          workDir,
+			SkillStaged:     stagedPath != "",
+			StagedSkillPath: stagedPath,
+			ExitCode:        exitCode,
+			DurationMs:      durMs,
+		}, runErr
+	}
+
+	transcriptPath := filepath.Join(workDir, e.cfg.TranscriptFilename)
+	if writeErr := fileutil.WriteFile(transcriptPath, stdout, paths.FilePerm644); writeErr != nil {
+		return HarnessArmResult{}, errfmt.Errorf("failed to write transcript %s: %w", transcriptPath, writeErr)
+	}
+
+	return HarnessArmResult{
+		ScenarioID:      req.Scenario.ID,
+		Arm:             req.Arm,
+		Repeat:          req.RepeatIdx,
+		RunDir:          workDir,
+		TranscriptPath:  transcriptPath,
+		SkillStaged:     stagedPath != "",
+		StagedSkillPath: stagedPath,
+		ExitCode:        exitCode,
+		DurationMs:      durMs,
+	}, nil
+}
+
+// ExecuteToRunsDir runs baseline and skill_text (with-skill) arms across all scenarios in set
+// and atomically writes transcripts and run artifacts into runsDir using the layout consumed by
+// `zqk eval reduce --runs-dir`. Fails closed without leaving partial or corrupt arm state.
+func (e *HarnessExecutor) ExecuteToRunsDir(
+	ctx context.Context,
+	skillID, skillText string,
+	set *EvalScenarioSet,
+	runsDir string,
+	repeats int,
+) (*HarnessExecutionReport, error) {
+	if set == nil || len(set.Scenarios) == 0 {
+		return nil, errfmt.Errorf("scenario set with at least one scenario is required")
+	}
+	trimmedRunsDir := strings.TrimSpace(runsDir)
+	if trimmedRunsDir == "" {
+		return nil, errfmt.Errorf("runsDir is required")
+	}
+	if strings.TrimSpace(skillID) == "" {
+		skillID = "skill"
+	}
+	if repeats <= 0 {
+		repeats = 1
+	}
+
+	arms := []EvalArm{EvalArmBaseline, EvalArmSkillText}
+	report := &HarnessExecutionReport{
+		Provider: e.cfg.Provider,
+		SkillID:  skillID,
+		RunsDir:  trimmedRunsDir,
+		Arms:     arms,
+	}
+
+	for _, sc := range set.Scenarios {
+		fixturesDir := resolveScenarioFixturesDir(set, sc)
+		if strings.TrimSpace(fixturesDir) == "" {
+			fixturesDir = strings.TrimSpace(e.cfg.WorkDir)
+		}
+		for _, arm := range arms {
+			bundle, bErr := BuildArmBundle(arm, sc, skillText, "")
+			if bErr != nil {
+				return nil, bErr
+			}
+			prompt := bundle.Prompt
+			if arm == EvalArmSkillText {
+				// For harness-backed runs, the skill is staged on disk in the arm workdir;
+				// pass the scenario task prompt so the CLI reads the staged skill naturally.
+				prompt = fmt.Sprintf("## Task\n%s\n", strings.TrimSpace(sc.Task))
+			}
+
+			for rep := 1; rep <= repeats; rep++ {
+				destDir := filepath.Join(trimmedRunsDir, skillID, string(arm), sc.ID)
+				if repeats > 1 {
+					destDir = filepath.Join(destDir, fmt.Sprintf("run-%d", rep))
+				}
+
+				res, err := e.executeIsolatedArmToDest(ctx, sc, arm, rep, skillID, skillText, prompt, fixturesDir, destDir)
+				if err != nil {
+					return nil, err
+				}
+				report.Results = append(report.Results, res)
+			}
+		}
+	}
+
+	return report, nil
+}
+
+func (e *HarnessExecutor) executeIsolatedArmToDest(
+	ctx context.Context,
+	sc EvalScenario,
+	arm EvalArm,
+	rep int,
+	skillID, skillText, prompt, fixturesDir, destDir string,
+) (HarnessArmResult, error) {
+	tmpDir, err := fileutil.MkdirTemp("", "zqk-harness-run-*")
+	if err != nil {
+		return HarnessArmResult{}, errfmt.Errorf("failed to create temp arm dir: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			if rmErr := fileutil.RemoveAll(tmpDir); rmErr != nil {
+				logging.LogSwallowedError(rmErr)
+			}
+		}
+	}()
+
+	if _, prepErr := PrepareRunFolder(fixturesDir, tmpDir, sc.ProtectedFiles); prepErr != nil {
+		return HarnessArmResult{}, prepErr
+	}
+
+	res, runErr := e.ExecuteArm(ctx, ScenarioRunRequest{
+		Scenario:   sc,
+		Arm:        arm,
+		Prompt:     prompt,
+		RunDir:     tmpDir,
+		ObjectID:   skillID,
+		ObjectKind: "agent_skill",
+		RepeatIdx:  rep,
+	}, skillText)
+	if runErr != nil {
+		return HarnessArmResult{}, runErr
+	}
+
+	if err := commitDirAtomic(tmpDir, destDir); err != nil {
+		return HarnessArmResult{}, err
+	}
+	committed = true
+	res.RunDir = destDir
+	res.TranscriptPath = filepath.Join(destDir, e.cfg.TranscriptFilename)
+	return res, nil
+}
+
+func (e *HarnessExecutor) stageSkill(workDir, skillID, skillText string) (string, func(), error) {
+	safeID := sanitizeArtifactID(skillID)
+	if safeID == "" {
+		safeID = "skill"
+	}
+	skillDir := filepath.Join(workDir, filepath.FromSlash(e.cfg.SkillTargetDir), safeID)
+	if err := fileutil.MkdirAll(skillDir, paths.DirPerm755); err != nil {
+		return "", nil, errfmt.Errorf("failed to create skill staging dir %s: %w", skillDir, err)
+	}
+	stagedFile := filepath.Join(skillDir, "SKILL.md")
+	if err := fileutil.WriteFile(stagedFile, []byte(skillText), paths.FilePerm644); err != nil {
+		return "", nil, errfmt.Errorf("failed to stage skill file %s: %w", stagedFile, err)
+	}
+	cleanup := func() {
+		if rmErr := fileutil.Remove(stagedFile); rmErr != nil && !os.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
+	}
+	return stagedFile, cleanup, nil
+}
+
+func (e *HarnessExecutor) runHeadless(
+	ctx context.Context,
+	workDir string,
+	argv []string,
+	prompt string,
+	pipePromptStdin bool,
+	req ScenarioRunRequest,
+	skillStaged bool,
+) ([]byte, int, error) {
+	execCtx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(execCtx, argv[0], argv[1:]...)
+	cmd.Dir = workDir
+	cmd.Env = buildHarnessEnv(workDir, req, skillStaged)
+	if pipePromptStdin {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	if err == nil {
+		return stdout.Bytes(), 0, nil
+	}
+
+	if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+		return nil, -1, errfmt.Errorf("harness command timed out after %s for %s/%s", e.cfg.Timeout, req.Scenario.ID, req.Arm)
+	}
+
+	exitCode := -1
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		exitCode = exitErr.ExitCode()
+	}
+	errMsg := strings.TrimSpace(stderr.String())
+	if errMsg != "" {
+		return nil, exitCode, errfmt.Errorf("harness command failed (exit=%d) for %s/%s: %s", exitCode, req.Scenario.ID, req.Arm, errMsg)
+	}
+	return nil, exitCode, errfmt.Errorf("harness command failed (exit=%d) for %s/%s: %w", exitCode, req.Scenario.ID, req.Arm, err)
+}
+
+func buildHarnessEnv(workDir string, req ScenarioRunRequest, skillStaged bool) []string {
+	stagedVal := "false"
+	if skillStaged {
+		stagedVal = "true"
+	}
+	env := append([]string(nil), os.Environ()...)
+	env = append(env,
+		"ZQK_EVAL_ARM="+string(req.Arm),
+		"ZQK_EVAL_SCENARIO_ID="+req.Scenario.ID,
+		"ZQK_EVAL_SKILL_ID="+req.ObjectID,
+		"ZQK_EVAL_WORKDIR="+workDir,
+		"ZQK_EVAL_SKILL_STAGED="+stagedVal,
+	)
+	return env
+}
+
+func commitDirAtomic(srcDir, destDir string) error {
+	if err := fileutil.MkdirAll(filepath.Dir(destDir), paths.DirPerm755); err != nil {
+		return errfmt.Errorf("failed to create parent dir for %s: %w", destDir, err)
+	}
+	if err := fileutil.RemoveAll(destDir); err != nil {
+		return errfmt.Errorf("failed to clear existing destination %s: %w", destDir, err)
+	}
+	if err := fileutil.Rename(srcDir, destDir); err == nil {
+		return nil
+	}
+	// Cross-device fallback: copy contents into destDir, then remove srcDir.
+	if _, err := PrepareRunFolder(srcDir, destDir, nil); err != nil {
+		if rmErr := fileutil.RemoveAll(destDir); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
+		return errfmt.Errorf("failed to commit arm dir %s: %w", destDir, err)
+	}
+	if rmErr := fileutil.RemoveAll(srcDir); rmErr != nil {
+		logging.LogSwallowedError(rmErr)
+	}
+	return nil
+}
+
+func expandCommandTokens(tokens []string, vars map[string]string) ([]string, bool) {
+	out := make([]string, len(tokens))
+	usesPrompt := false
+	for i, tok := range tokens {
+		if strings.Contains(tok, "{prompt}") {
+			usesPrompt = true
+		}
+		replaced := tok
+		for k, v := range vars {
+			replaced = strings.ReplaceAll(replaced, k, v)
+		}
+		out[i] = replaced
+	}
+	return out, usesPrompt
+}
+
+func splitCommandTemplate(tmpl string) ([]string, error) {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	var quote byte
+
+	for i := 0; i < len(tmpl); i++ {
+		ch := tmpl[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(tmpl) {
+				i++
+				cur.WriteByte(tmpl[i])
+				continue
+			}
+			if ch == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+
+		switch ch {
+		case '\'', '"':
+			quote = ch
+			inToken = true
+		case '\\':
+			if i+1 < len(tmpl) {
+				i++
+				cur.WriteByte(tmpl[i])
+				inToken = true
+			} else {
+				return nil, errfmt.Errorf("dangling escape in command template")
+			}
+		case ' ', '\t', '\n', '\r':
+			if inToken {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		default:
+			cur.WriteByte(ch)
+			inToken = true
+		}
+	}
+
+	if quote != 0 {
+		return nil, errfmt.Errorf("unterminated quote in command template")
+	}
+	if inToken {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens, nil
+}

@@ -1,0 +1,76 @@
+$schema: ../_schemas/command_spec.schema.json
+name: harness
+short: Execute eval arms via a headless CLI harness without API keys and write --runs-dir transcripts
+description: |
+  Runs baseline (clean workdir) and with-skill (skill staged into arm workdir) evaluation arms
+  using a wrappable headless CLI command template (e.g. claude -p {prompt}), without requiring
+  API keys or hosted HTTP servers. Writes output transcripts in the --runs-dir folder layout
+  consumed by `zqk eval reduce --runs-dir`.
+flags:
+  - name: skill
+    type: string
+    default: ""
+    required: true
+    description: "Skill ID or path to skill markdown/YAML file"
+  - name: scenario-set
+    shorthand: s
+    type: string
+    default: ""
+    required: true
+    description: "Path to scenario set YAML file or directory"
+  - name: runs-dir
+    type: string
+    default: ""
+    required: true
+    description: "Output directory for --runs-dir compatible arm run folders and transcripts"
+  - name: command
+    type: string
+    default: ""
+    required: false
+    description: "Headless CLI command template (e.g. 'claude -p {prompt}')"
+  - name: config
+    type: string
+    default: ""
+    required: false
+    description: "Optional YAML/JSON harness config file"
+  - name: provider
+    type: string
+    default: harness
+    required: false
+    description: "Executor provider name (harness)"
+  - name: workdir
+    type: string
+    default: ""
+    required: false
+    description: "Optional base working directory fallback"
+  - name: timeout
+    type: string
+    default: 5m
+    required: false
+    description: "Per-arm execution timeout (e.g. 30s, 5m)"
+  - name: skill-target-dir
+    type: string
+    default: .claude/skills
+    required: false
+    description: "Relative directory inside arm workdir where the skill is staged for with-skill"
+  - name: repeats
+    type: int
+    default: 1
+    required: false
+    description: "Number of repeated runs per scenario"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    required: false
+    description: "Output format (table, json, yaml)"
+help:
+  examples:
+    - comment: Run headless harness arms and write --runs-dir output
+      command: "%s eval harness --skill SKILL-001 --scenario-set ./scenarios.yaml --runs-dir ./runs --command 'claude -p {prompt}'"
+    - comment: Run with a harness config file and reduce afterwards
+      command: "%s eval harness --skill SKILL-001 --scenario-set ./scenarios.yaml --runs-dir ./runs --config ./harness.yaml -f json"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
