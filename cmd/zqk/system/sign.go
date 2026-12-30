@@ -46,6 +46,10 @@ func NewSignCmd() *cobra.Command {
 	return cmd
 }
 
+var signUpdateEventStatus = func(proc *cli.Processor, eventID string, updates map[string]any) error {
+	return proc.Storage().Update(proc.OperationContext(), proc.SecurityContext(), eventID, updates)
+}
+
 func runSign(cmd *cobra.Command, eventID, signature string) error {
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
@@ -72,8 +76,12 @@ func runSign(cmd *cobra.Command, eventID, signature string) error {
 	}
 
 	// 2. Ensure we have graph storage to create the APPROVED edge
+	rawStorage := proc.Storage()
+	if dec, ok := rawStorage.(*cli.SemanticStorageDecorator); ok {
+		rawStorage = dec.ObjectStorageProvider
+	}
 	var graphStorage *storage.GraphObjectStorage
-	switch s := proc.Storage().(type) {
+	switch s := rawStorage.(type) {
 	case *storage.GraphObjectStorage:
 		graphStorage = s
 	case *storage.HybridObjectStorage:
@@ -99,7 +107,7 @@ func runSign(cmd *cobra.Command, eventID, signature string) error {
 	updates := map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusApproved,
 	}
-	if err := proc.Storage().Update(proc.OperationContext(), proc.SecurityContext(), eventID, updates); err != nil {
+	if err := signUpdateEventStatus(proc, eventID, updates); err != nil {
 		return errfmt.Newf("failed to update event status").Wrap(err)
 	}
 
