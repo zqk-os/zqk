@@ -19,7 +19,10 @@ func TestExportAndVerifyHostAgents_RefreshesStaleSkillPack_GH3701(t *testing.T) 
 	})
 
 	// 1. Initial export and verify -> OK
-	res1, _ := exportGH3624(t, root, false)
+	res1, agentMD1 := exportGH3624(t, root, false)
+	if !strings.Contains(agentMD1, gh3624PackRelPath) {
+		t.Fatalf("initial agent markdown missing %s", gh3624PackRelPath)
+	}
 	if !slices.Equal(res1.SkillPacksWritten, []string{gh3624PackRelPath}) {
 		t.Fatalf("initial SkillPacksWritten = %v, want [%s]", res1.SkillPacksWritten, gh3624PackRelPath)
 	}
@@ -59,7 +62,10 @@ func TestExportAndVerifyHostAgents_RefreshesStaleSkillPack_GH3701(t *testing.T) 
 	}
 
 	// 4. Re-run export (without --force) -> refreshes stale pack
-	res2, _ := exportGH3624(t, root, false)
+	res2, agentMD2 := exportGH3624(t, root, false)
+	if !strings.Contains(agentMD2, gh3624PackRelPath) {
+		t.Fatalf("refreshed agent markdown missing %s", gh3624PackRelPath)
+	}
 	if !slices.Equal(res2.SkillPacksWritten, []string{gh3624PackRelPath}) {
 		t.Fatalf("refresh SkillPacksWritten = %v, want [%s]", res2.SkillPacksWritten, gh3624PackRelPath)
 	}
@@ -107,7 +113,10 @@ func TestExportHostAgents_PreservesLocallyEditedSkillPackOnKernelUpdate_GH3701(t
 	}
 
 	// Export without --force must preserve local edits and warn
-	res, _ := exportGH3624(t, root, false)
+	res, agentMD := exportGH3624(t, root, false)
+	if agentMD == "" {
+		t.Fatal("expected non-empty exported agent markdown")
+	}
 	if len(res.SkillPacksWritten) != 0 {
 		t.Fatalf("expected hand-edited pack not to be overwritten without --force, wrote %v", res.SkillPacksWritten)
 	}
