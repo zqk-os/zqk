@@ -32,30 +32,49 @@ func ensureBoundSkillPacks(
 	skillsByID map[string]map[string]any,
 	res *ExportAgentsResult,
 ) map[string]string {
+	var w *boundSkillPackWriter
+	packPaths := forEachBoundSkillPack(personas, skillsByID, func(id string, skillObj map[string]any, personaIDs []string, slugOwners map[string]string, packPaths map[string]string) {
+		if w == nil {
+			w = &boundSkillPackWriter{
+				projectRoot: opts.ProjectRoot,
+				slugOwners:  slugOwners,
+				existingIdx: scanExistingKernelSkillDirs(filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.SkillsSubdir)),
+				matOpts:     MaterializeSkillsOptions{ProjectRoot: opts.ProjectRoot, DryRun: opts.DryRun},
+				matRes:      &MaterializeSkillsResult{},
+				res:         res,
+			}
+		}
+		if packPath, ok := w.resolve(id, skillObj, personaIDs); ok {
+			packPaths[id] = packPath
+		}
+	})
+	if w != nil {
+		res.SkillPacksWritten = append(res.SkillPacksWritten, w.matRes.Written...)
+		res.Warnings = append(res.Warnings, w.matRes.Warnings...)
+	}
+	return packPaths
+}
+
+// forEachBoundSkillPack walks each non-nil skill bound to personas in deterministic ID order,
+// returning the populated skill-ID-to-pack-path map.
+func forEachBoundSkillPack(
+	personas []map[string]any,
+	skillsByID map[string]map[string]any,
+	fn func(id string, skillObj map[string]any, personaIDs []string, slugOwners map[string]string, packPaths map[string]string),
+) map[string]string {
 	owners, ids := sortedBoundSkillOwners(personas)
 	packPaths := make(map[string]string, len(owners))
 	if len(owners) == 0 {
 		return packPaths
 	}
-	w := &boundSkillPackWriter{
-		projectRoot: opts.ProjectRoot,
-		slugOwners:  materializableSlugOwners(skillsByID),
-		existingIdx: scanExistingKernelSkillDirs(filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.SkillsSubdir)),
-		matOpts:     MaterializeSkillsOptions{ProjectRoot: opts.ProjectRoot, DryRun: opts.DryRun},
-		matRes:      &MaterializeSkillsResult{},
-		res:         res,
-	}
+	slugOwners := materializableSlugOwners(skillsByID)
 	for _, id := range ids {
 		skillObj := skillsByID[id]
 		if skillObj == nil {
 			continue
 		}
-		if packPath, ok := w.resolve(id, skillObj, owners[id]); ok {
-			packPaths[id] = packPath
-		}
+		fn(id, skillObj, owners[id], slugOwners, packPaths)
 	}
-	res.SkillPacksWritten = append(res.SkillPacksWritten, w.matRes.Written...)
-	res.Warnings = append(res.Warnings, w.matRes.Warnings...)
 	return packPaths
 }
 

@@ -68,22 +68,14 @@ func verifyBoundSkillPacks(
 	skillsByID map[string]map[string]any,
 	res *VerifyAgentsResult,
 ) map[string]string {
-	owners, ids := sortedBoundSkillOwners(personas)
-	packPaths := make(map[string]string, len(owners))
-	if len(owners) == 0 {
-		return packPaths
-	}
-	slugOwners := materializableSlugOwners(skillsByID)
-
-	for _, id := range ids {
-		skillObj := skillsByID[id]
-		if skillObj == nil || objects.IsPlaceholderSkillInstructions(skillObj) || !isActiveExportableSkill(skillObj) {
-			continue
+	return forEachBoundSkillPack(personas, skillsByID, func(id string, skillObj map[string]any, _ []string, slugOwners map[string]string, packPaths map[string]string) {
+		if objects.IsPlaceholderSkillInstructions(skillObj) || !isActiveExportableSkill(skillObj) {
+			return
 		}
 		res.CheckedSkills++
 		relSlash, slug, ok := resolveExpectedSkillPackRel(projectRoot, id, skillObj, slugOwners)
 		if !ok {
-			continue
+			return
 		}
 		packPaths[id] = relSlash
 		absPath := filepath.Join(projectRoot, filepath.FromSlash(relSlash))
@@ -91,13 +83,13 @@ func verifyBoundSkillPacks(
 		if readErr != nil {
 			res.StaleSkills = append(res.StaleSkills, relSlash)
 			res.Errors = append(res.Errors, fmt.Sprintf("missing skill pack %s for %s", relSlash, id))
-			continue
+			return
 		}
 		skillDirAbs := filepath.Dir(absPath)
 		if vres := skill.VerifySkillDir(skillDirAbs); !vres.Valid {
 			res.StaleSkills = append(res.StaleSkills, relSlash)
 			res.Errors = append(res.Errors, fmt.Sprintf("skill pack %s failed seal verification: %s", relSlash, vres.Error))
-			continue
+			return
 		}
 		rawContent := string(rawBytes)
 		body, hasFM := skill.ExtractBody(rawContent)
@@ -108,15 +100,14 @@ func verifyBoundSkillPacks(
 		if compErr != nil {
 			res.StaleSkills = append(res.StaleSkills, relSlash)
 			res.Errors = append(res.Errors, fmt.Sprintf("invalid companion_files on %s: %v", id, compErr))
-			continue
+			return
 		}
 		renderedBody := renderKernelSkillBody(slug, skillObj)
 		if isExportedSkillPackStale(rawContent, skill.ComputeBodyHash(body), slug, skillObj, renderedBody, companions) {
 			res.StaleSkills = append(res.StaleSkills, relSlash)
 			res.Errors = append(res.Errors, fmt.Sprintf("skill pack %s is stale relative to %s (run '%s' to refresh)", relSlash, id, paths.CLIUsage("agent", "roster", "export")))
 		}
-	}
-	return packPaths
+	})
 }
 
 func resolveExpectedSkillPackRel(projectRoot, id string, skillObj map[string]any, slugOwners map[string]string) (string, string, bool) {
