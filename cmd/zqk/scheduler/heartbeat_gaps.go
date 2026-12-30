@@ -15,11 +15,7 @@ import (
 
 // NewHeartbeatGapsCmd creates the read-only `zqk scheduler heartbeat-gaps` command.
 func NewHeartbeatGapsCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSchedulerHeartbeatGapsCommandBuilder()
-	cmd.RunE = runHeartbeatGaps
-	cli.RequireSchedulerCheck(cmd, false)
-	cli.RequireSession(cmd, false)
-	return cmd
+	return cli.ConfigureReadOnlyCommand(bldr_cli_cmd_v1.NewSchedulerHeartbeatGapsCommandBuilder(), runHeartbeatGaps)
 }
 
 func parseGapDuration(raw string) (time.Duration, error) {

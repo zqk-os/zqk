@@ -11,11 +11,7 @@ import (
 
 // NewWALVerifyCmd creates the read-only `zqk system wal-verify` command.
 func NewWALVerifyCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemWalVerifyCommandBuilder()
-	cmd.RunE = runWALVerify
-	cli.RequireSchedulerCheck(cmd, false)
-	cli.RequireSession(cmd, false)
-	return cmd
+	return cli.ConfigureReadOnlyCommand(bldr_cli_cmd_v1.NewSystemWalVerifyCommandBuilder(), runWALVerify)
 }
 
 func runWALVerify(cmd *cobra.Command, _ []string) error {
