@@ -1,0 +1,17 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "wal-verify"
+short: "Verify object WAL sequence monotonicity in read-only mode"
+description: |
+  Scan .zqk/wal/object.wal in read-only mode and report duplicate, backward,
+  or non-positive sequence numbers and malformed lines.
+
+help:
+  examples:
+    - comment: "Verify object WAL sequence monotonicity"
+      command: "%s system wal-verify"
+    - comment: "JSON output for automation"
+      command: "%s system wal-verify --format json"
+
+run_e: "runWALVerify"
+common_flags: true

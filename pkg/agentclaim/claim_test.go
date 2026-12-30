@@ -347,3 +347,69 @@ func TestTryClaim_EstimatedEffortDefaultAndOverride(t *testing.T) {
 		t.Fatalf("expected preserved estimated_effort 1d, got %v", task3[objects.FieldKeyEstimatedEffort])
 	}
 }
+
+func TestTryClaim_RefusesPausedAndBlockedPlan_GH3689(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	if err := objects.GetGlobalLifecycleLoader().EnsureReady(ctx); err != nil {
+		t.Fatalf("lifecycle loader: %v", err)
+	}
+	sec := pkgctx.NewSystemSecurityContext()
+
+	t.Run("direct_priority_plan_ref_paused_and_blocked", func(t *testing.T) {
+		for _, haltedStatus := range []string{objects.ObjectStatusPaused, objects.ObjectStatusBlocked} {
+			store := newClaimMemStore(
+				map[string]any{
+					objects.FieldKeyID:              "ATK-HALTD-" + haltedStatus,
+					objects.FieldKeyKind:            objects.KindAgentTask,
+					objects.FieldKeyStatus:          objects.ObjectStatusApproved,
+					objects.FieldKeyPriorityPlanRef: "PRI-HALTD-" + haltedStatus,
+				},
+				map[string]any{
+					objects.FieldKeyID:     "PRI-HALTD-" + haltedStatus,
+					objects.FieldKeyKind:   objects.KindPriorityPlan,
+					objects.FieldKeyStatus: haltedStatus,
+				},
+			)
+			res, err := TryClaim(ctx, store, sec, "ATK-HALTD-"+haltedStatus, "agent-a")
+			if err == nil || res.Claimed || res.Reason != "plan_halted" {
+				t.Fatalf("expected plan_halted refusal for %s plan, got res=%#v err=%v", haltedStatus, res, err)
+			}
+		}
+	})
+
+	t.Run("indirect_via_backlog_item_paused_refused_then_active_allowed", func(t *testing.T) {
+		store := newClaimMemStore(
+			map[string]any{
+				objects.FieldKeyID:             "ATK-INDIRECT",
+				objects.FieldKeyKind:           objects.KindAgentTask,
+				objects.FieldKeyStatus:         objects.ObjectStatusApproved,
+				objects.FieldKeyBacklogItemRef: "BLI-INDIRECT",
+			},
+			map[string]any{
+				objects.FieldKeyID:              "BLI-INDIRECT",
+				objects.FieldKeyKind:            objects.KindBacklogItem,
+				objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
+				objects.FieldKeyPriorityPlanRef: "PRI-INDIRECT",
+			},
+			map[string]any{
+				objects.FieldKeyID:     "PRI-INDIRECT",
+				objects.FieldKeyKind:   objects.KindPriorityPlan,
+				objects.FieldKeyStatus: objects.ObjectStatusPaused,
+			},
+		)
+		res, err := TryClaim(ctx, store, sec, "ATK-INDIRECT", "agent-a")
+		if err == nil || res.Claimed || res.Reason != "plan_halted" {
+			t.Fatalf("expected plan_halted refusal via backlog_item, got res=%#v err=%v", res, err)
+		}
+
+		// Resuming the plan to in_progress allows the claim to succeed.
+		if err := store.Update(ctx, sec, "PRI-INDIRECT", map[string]any{objects.FieldKeyStatus: objects.ObjectStatusInProgress}); err != nil {
+			t.Fatalf("resume plan: %v", err)
+		}
+		res, err = TryClaim(ctx, store, sec, "ATK-INDIRECT", "agent-a")
+		if err != nil || !res.Claimed {
+			t.Fatalf("expected claim to succeed when plan is in_progress, got res=%#v err=%v", res, err)
+		}
+	})
+}

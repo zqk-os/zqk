@@ -186,7 +186,8 @@ func ReachableDemoteTargets(lifecycle *Lifecycle, current string) []string {
 //
 // Explicit non-terminal halted targets (e.g. paused, blocked) are reachable when a
 // manual-eligible lifecycle edge enters them from current (or a demote-reachable
-// predecessor) with strictly lower progress percent.
+// predecessor) with equal or lower progress percent (e.g. active and paused both
+// reporting calculated/75%).
 func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 	if lifecycle == nil || current == "" || strings.TrimSpace(target) == "" {
 		return nil, false
@@ -215,7 +216,7 @@ func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 		}
 		if allowHaltedEdge {
 			curPercent := LifecycleProgressPercent(cur.status, lifecycle.PercentComplete)
-			if targetPercent < curPercent {
+			if targetPercent <= curPercent {
 				neighbors := PromoteTransitionTargets(lifecycle, cur.status)
 				if _, ok := neighbors[targetMeta.Value]; ok {
 					return append(slices.Clone(cur.path), targetMeta.Value), true
