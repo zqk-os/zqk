@@ -233,27 +233,27 @@ func LoadBrandSettingsFromFile(settingsPath string) (*BrandSettings, string, err
 func ResolveProjectRootFromSettings(startPath string) (projectRoot string, settings *BrandSettings, err error) {
 	hint := ResolveProjectRoot(startPath)
 	if hint == emptyValue {
-		if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsAgentWorktreePath(envRoot) {
+		if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsManagedAgentWorktreePath(envRoot) {
 			return "", nil, errfmt.Errorf("agent worktree %s cannot serve as project root without seated kernel in brand settings (paths.project_root; see POL-AGENT-KERNEL-ROOT-BINDING-001)", envRoot)
 		}
-		if paths.IsAgentWorktreePath(startPath) {
+		if paths.IsManagedAgentWorktreePath(startPath) {
 			return "", nil, errfmt.Errorf("agent worktree %s cannot serve as project root without seated kernel in brand settings (paths.project_root; see POL-AGENT-KERNEL-ROOT-BINDING-001)", startPath)
 		}
 		return "", nil, errfmt.Errorf("project root not found")
 	}
 	s, err := LoadBrandSettings(hint)
 	if err != nil {
-		if paths.IsAgentWorktreePath(hint) {
+		if paths.IsManagedAgentWorktreePath(hint) {
 			return "", nil, errfmt.Errorf("agent worktree %s cannot serve as project root without seated kernel in brand settings: %w (POL-AGENT-KERNEL-ROOT-BINDING-001)", hint, err)
 		}
 		return "", nil, err
 	}
 	projectRoot = s.ProjectRoot(hint)
-	if paths.IsAgentWorktreePath(hint) {
+	if paths.IsManagedAgentWorktreePath(hint) {
 		if strings.TrimSpace(s.Paths.ProjectRoot) == "" || projectRoot == hint {
 			return "", nil, errfmt.Errorf("agent worktree %s cannot serve as project root: brand settings does not define paths.project_root (POL-AGENT-KERNEL-ROOT-BINDING-001)", hint)
 		}
-		if paths.IsAgentWorktreePath(projectRoot) {
+		if paths.IsManagedAgentWorktreePath(projectRoot) {
 			return "", nil, errfmt.Errorf("agent worktree %s paths.project_root %s cannot point to an agent worktree (POL-AGENT-KERNEL-ROOT-BINDING-001)", hint, projectRoot)
 		}
 		if !paths.IsValidProjectRoot(projectRoot) {
