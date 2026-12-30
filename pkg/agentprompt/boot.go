@@ -26,7 +26,7 @@ const (
 type PromptTemplateResolution struct {
 	TemplateID string `json:"template_id" yaml:"template_id"`
 	Title      string `json:"title,omitempty" yaml:"title,omitempty"`
-	Body       string `json:"body" yaml:"body"`
+	Body       string `json:"body,omitempty" yaml:"body,omitempty"`
 	Source     string `json:"source" yaml:"source"`
 	Warning    string `json:"warning,omitempty" yaml:"warning,omitempty"`
 }

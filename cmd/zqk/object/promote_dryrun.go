@@ -219,11 +219,13 @@ func computeDryRunProbeOrder(target *loadedLifecycleTarget, currentStatus, toSta
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
+			meta := lifecycleStatusByValue(target.lifecycle, swp.value)
 			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(target.lifecycle, currentStatus), swp.value)
-			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
+			haltedHop := isExplicitHaltedPromoteCandidate(toStatus, swp.value, meta)
+			if isNonProgressLifecycleProbeCandidate(swp.value, meta) && !archiveHop && !haltedHop {
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, meta) && !archiveHop && !(haltedHop && swp.percent >= currentPercent) {
 				continue
 			}
 			probeOrder = append(probeOrder, swp.value)
