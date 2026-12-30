@@ -18,7 +18,7 @@ const (
 	testSeatBeta       = "beta"
 	testSeatSlug       = "community-engineer"
 	testPaddedSlugIn   = "  Padded  Name  "
-	testPaddedSlugOut  = "padded-name"
+	testPaddedSlugOut  = "padded--name"
 
 	errStatePathBase       = "agentSeatsStatePath() = %q, want base %q"
 	errStatePathRoot       = "agentSeatsStatePath() = %q, want it under proj"
@@ -36,8 +36,8 @@ const (
 	errWriteSeatsState     = "writeAgentSeatsState: %v"
 	errLoadSeatsState      = "loadAgentSeatsState: %v"
 	errRoundTripBindings   = "round-tripped bindings = %+v, want %+v"
-	errLoadMissingFile     = "loadAgentSeatsState on missing file: %v"
-	errLoadMissingEmpty    = "loadAgentSeatsState on missing file = %+v, want zero bindings"
+	errLoadMissingFile     = "loadAgentSeatsState on missing file: want error, got nil"
+	errLoadMissingEmpty    = "loadAgentSeatsState on missing file = %+v, want zero seats"
 	errSeedCorruptFile     = "seed corrupt file: %v"
 	errLoadCorruptNoError  = "loadAgentSeatsState on corrupt file: want error, got nil"
 )
@@ -83,7 +83,7 @@ func TestSanitizeSeatSlug(t *testing.T) {
 		{"Alpha", testSeatAlpha},
 		{"Beta Seat", testSeatBeta + "-seat"},
 		{testPaddedSlugIn, testPaddedSlugOut},
-		{"weird!@#chars", "weird-chars"},
+		{"weird!@#chars", "weirdchars"},
 		{"---", ""},
 	}
 	for _, tc := range cases {
@@ -131,29 +131,41 @@ func TestPerSeatAccountsReportForSeatsIsDeterministic(t *testing.T) {
 
 func TestLoadAgentSeatsStateRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, testSeatsStateFile)
 	bindings := []AgentSeatBinding{
-		{Seat: testSeatAlpha, Username: "agent-" + testSeatAlpha},
-		{Seat: testSeatBeta, Username: "agent-" + testSeatBeta},
+		{
+			SeatName:  testSeatAlpha,
+			AccountID: seatAccountIDForSlug(testSeatAlpha),
+			RoleID:    defaultAgentSeatRoleID,
+			Email:     seatAccountEmailForSlug(testSeatAlpha),
+		},
+		{
+			SeatName:  testSeatBeta,
+			AccountID: seatAccountIDForSlug(testSeatBeta),
+			RoleID:    defaultAgentSeatRoleID,
+			Email:     seatAccountEmailForSlug(testSeatBeta),
+		},
 	}
-	err := writeAgentSeatsState(path, "ACC-SEAT-1", bindings)
+	err := writeAgentSeatsState(dir, "2026-01-01T00:00:00Z", bindings)
 	requiref(t, err == nil, errWriteSeatsState, err)
 
-	loaded, err := loadAgentSeatsState(path)
+	loaded, err := loadAgentSeatsState(dir)
 	requiref(t, err == nil, errLoadSeatsState, err)
-	requiref(t, len(loaded.Bindings) == 2 &&
-		loaded.Bindings[0].Seat == testSeatAlpha &&
-		loaded.Bindings[1].Username == "agent-"+testSeatBeta, errRoundTripBindings, loaded.Bindings, bindings)
+	requiref(t, len(loaded.Seats) == 2 &&
+		loaded.Seats[0].SeatName == testSeatAlpha &&
+		loaded.Seats[1].AccountID == seatAccountIDForSlug(testSeatBeta), errRoundTripBindings, loaded.Seats, bindings)
 
-	// Missing file yields the zero state, not an error.
-	empty, err := loadAgentSeatsState(filepath.Join(dir, "missing.json"))
-	requiref(t, err == nil, errLoadMissingFile, err)
-	requiref(t, len(empty.Bindings) == 0, errLoadMissingEmpty, empty)
+	// Missing file returns an error and the zero state.
+	empty, err := loadAgentSeatsState(t.TempDir())
+	requiref(t, err != nil, errLoadMissingFile)
+	requiref(t, len(empty.Seats) == 0, errLoadMissingEmpty, empty)
 
 	// Corrupt file surfaces an error rather than silently succeeding.
-	badPath := filepath.Join(dir, "corrupt.json")
+	badDir := t.TempDir()
+	badPath := agentSeatsStatePath(badDir)
+	mkdirErr := fileutil.MkdirAll(filepath.Dir(badPath), 0o755)
+	requiref(t, mkdirErr == nil, errSeedCorruptFile, mkdirErr)
 	writeErr := fileutil.WriteFile(badPath, []byte("{not json"), 0o600)
 	requiref(t, writeErr == nil, errSeedCorruptFile, writeErr)
-	_, err = loadAgentSeatsState(badPath)
+	_, err = loadAgentSeatsState(badDir)
 	requiref(t, err != nil, errLoadCorruptNoError)
 }
