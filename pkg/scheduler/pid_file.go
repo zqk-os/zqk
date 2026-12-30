@@ -25,7 +25,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 const (
@@ -569,7 +568,8 @@ func writeKeepAlive(projectRoot string) error {
 	}
 
 	// Write current timestamp (RFC3339 format) atomically via temporary file
-	timestamp := zqktime.NowRFC3339UTC()
+	now := time.Now().UTC()
+	timestamp := now.Format(time.RFC3339)
 	tmpFile := fmt.Sprintf("%s.tmp.%d", keepAlivePath, os.Getpid())
 	if err := fileutil.WriteFile(tmpFile, []byte(timestamp), paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write keep-alive file").Wrap(err)
@@ -578,6 +578,7 @@ func writeKeepAlive(projectRoot string) error {
 		logging.LogSwallowedError(fileutil.Remove(tmpFile))
 		return errfmt.Newf("failed to update keep-alive file").Wrap(err)
 	}
+	logging.LogSwallowedError(appendHeartbeatHistory(projectRoot, now))
 
 	return nil
 }

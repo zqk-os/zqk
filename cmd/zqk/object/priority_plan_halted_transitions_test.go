@@ -124,4 +124,38 @@ func TestPriorityPlanHaltedTransitions_GH3712(t *testing.T) {
 
 		assert.Equal(t, objects.ObjectStatusInProgress, readStatus())
 	})
+
+	t.Run("active_to_paused_via_demote_GH3689", func(t *testing.T) {
+		planID := "PRI-3689-ACTIVE-DEMOTE"
+		tempDir, provider, readStatus := setupHaltedPlanTest(t, planID, objects.ObjectStatusActive)
+
+		out, err := executeObjectCommand(t, tempDir, provider, "requirements", planID, "--to", objects.ObjectStatusPaused)
+		require.NoError(t, err, "requirements --to paused failed: %s", out)
+
+		out, err = executeObjectCommand(t, tempDir, provider, "demote", planID, "--to", objects.ObjectStatusPaused)
+		require.NoError(t, err, "demote active -> paused failed: %s", out)
+		assert.Equal(t, objects.ObjectStatusPaused, readStatus())
+
+		out, err = executeObjectCommand(t, tempDir, provider, "promote", planID)
+		require.NoError(t, err, "promote paused -> in_progress failed: %s", out)
+		assert.Equal(t, objects.ObjectStatusInProgress, readStatus())
+	})
+
+	t.Run("active_to_paused_via_promote_GH3689", func(t *testing.T) {
+		planID := "PRI-3689-ACTIVE-PROMOTE"
+		tempDir, provider, readStatus := setupHaltedPlanTest(t, planID, objects.ObjectStatusActive)
+
+		out, err := executeObjectCommand(t, tempDir, provider, "promote", planID, "--to", objects.ObjectStatusPaused)
+		require.NoError(t, err, "promote active -> paused failed: %s", out)
+		assert.Equal(t, objects.ObjectStatusPaused, readStatus())
+	})
+
+	t.Run("active_to_blocked_via_demote_GH3689", func(t *testing.T) {
+		planID := "PRI-3689-ACTIVE-BLOCKED"
+		tempDir, provider, readStatus := setupHaltedPlanTest(t, planID, objects.ObjectStatusActive)
+
+		out, err := executeObjectCommand(t, tempDir, provider, "demote", planID, "--to", objects.ObjectStatusBlocked)
+		require.NoError(t, err, "demote active -> blocked failed: %s", out)
+		assert.Equal(t, objects.ObjectStatusBlocked, readStatus())
+	})
 }

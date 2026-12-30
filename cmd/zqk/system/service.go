@@ -162,7 +162,12 @@ type ServiceManager struct {
 	hostManager *service.Manager
 }
 
-var newHostServiceManager = service.NewManager
+var (
+	newHostServiceManager           = service.NewManager
+	serviceIsDockerAvailable        = testservices.IsDockerAvailable
+	serviceIsDockerContainerRunning = testservices.IsDockerContainerRunning
+	serviceExecCommand              = execwrap.Command
+)
 
 // NewServiceManager creates a new service manager with auto-detected or provided host service adapters
 func NewServiceManager(opts ...service.ManagerOption) *ServiceManager {
@@ -275,7 +280,7 @@ func (sm *ServiceManager) Start(ctx context.Context, serviceName string, auth *S
 	args := testservices.BuildDockerRunArgs(config.ContainerName, config.Image, config.Ports, config.Environment, extraArgs...)
 
 	// Execute docker run
-	cmd := execwrap.Command("docker", args...)
+	cmd := serviceExecCommand("docker", args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return errfmt.Newf("failed to start service; output: %s", string(output)).Wrap(err)
@@ -319,7 +324,7 @@ func (sm *ServiceManager) Stop(ctx context.Context, serviceName string) error {
 
 	// Stop container
 	//nolint:gosec // G204: Docker command with fixed arguments - container name is validated
-	cmd := execwrap.Command("docker", "stop", config.ContainerName)
+	cmd := serviceExecCommand("docker", "stop", config.ContainerName)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return errfmt.Newf("failed to stop service; output: %s", string(output)).Wrap(err)
@@ -371,12 +376,12 @@ func (sm *ServiceManager) Status(ctx context.Context, serviceName string) (bool,
 
 // isDockerAvailable checks if Docker is available
 func (sm *ServiceManager) isDockerAvailable() bool {
-	return testservices.IsDockerAvailable()
+	return serviceIsDockerAvailable()
 }
 
 // isServiceRunning checks if a service container is running
 func (sm *ServiceManager) isServiceRunning(containerName string) bool {
-	return testservices.IsDockerContainerRunning(containerName)
+	return serviceIsDockerContainerRunning(containerName)
 }
 
 // ListServices returns a list of available services
