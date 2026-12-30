@@ -160,11 +160,12 @@ type PercentCompleteConfig struct {
 // LifecycleLoader loads lifecycle definitions from YAML files.
 // Optional EnsureReady(ctx) uses the component loader pattern (pkg/loader) to warm base lifecycle once with timeout.
 type LifecycleLoader struct {
-	lifecyclesDir   atomic.Value                       // string
-	cache           stampmemo.Table[*Lifecycle]        // keyed by kind (closed lifecycle tree); stamp is the YAML file
-	yamlIndex       stampmemo.Table[map[string]string] // keyed by lifecyclesDir; basename → abs path
-	readyRunner     *loader.Runner
-	readyRunnerOnce sync.Once
+	lifecyclesDir         atomic.Value                       // string
+	explicitLifecyclesDir bool                               // caller supplied the directory; keep missing-dir errors
+	cache                 stampmemo.Table[*Lifecycle]        // keyed by kind (closed lifecycle tree); stamp is the YAML file
+	yamlIndex             stampmemo.Table[map[string]string] // keyed by lifecyclesDir; basename → abs path
+	readyRunner           *loader.Runner
+	readyRunnerOnce       sync.Once
 }
 
 // NewLifecycleLoader creates a new lifecycle loader
@@ -173,15 +174,25 @@ func NewLifecycleLoader(lifecyclesDir string) *LifecycleLoader {
 	if lifecyclesDir != emptyValue {
 		lifecyclesDir = normalizeLifecyclesDirIfProjectRoot(lifecyclesDir)
 		ll.lifecyclesDir.Store(lifecyclesDir)
+		ll.explicitLifecyclesDir = true
 	}
 	return ll
 }
 
 // getLifecyclesDir returns the lazily-loaded lifecycles directory.
+// A cached directory is reused only while it still exists, so a loader that
+// resolved against a temporary test root does not keep serving a deleted path
+// after the process cwd and ZQK_TEST_ROOT are restored.
 func (ll *LifecycleLoader) getLifecyclesDir() string {
-	v := ll.lifecyclesDir.Load()
-	if v != nil && v.(string) != emptyValue {
-		return v.(string)
+	if v := ll.lifecyclesDir.Load(); v != nil {
+		if dir := v.(string); dir != emptyValue {
+			if info, err := fileutil.Stat(dir); err == nil && info.IsDir() {
+				return dir
+			}
+			if ll.explicitLifecyclesDir {
+				return dir
+			}
+		}
 	}
 	if testRoot := zqkenv.TestRoot().Get(); testRoot != emptyValue {
 		return findLifecyclesDir()
