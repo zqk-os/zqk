@@ -49,12 +49,9 @@ Examples:
 		if filePath == emptyValue {
 			return cli.Guard(cmd).Require(false, "--file is required").Return()
 		}
-		projectRoot, err := resolveCommandProjectRoot(cmd)
+		projectRoot, err := resolveSystemCASProjectRoot(cmd)
 		if err != nil {
-			projectRoot = ProjectRootOrResolve("")
-		}
-		if projectRoot == emptyValue {
-			return cli.Guard(cmd).Require(false, "project root not found (run from repo root or set ZQK_PROJECT_ROOT)").Return()
+			return err
 		}
 		absPath, err := filepath.Abs(filePath)
 		if err != nil {
