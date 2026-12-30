@@ -162,3 +162,12 @@ func RequireGovernorApproval(cmd *cobra.Command, require bool) {
 		cmd.Annotations[AnnRequiresGovernorApproval] = "false"
 	}
 }
+
+// ConfigureReadOnlyCommand wires RunE and marks a read-only command as not requiring
+// a scheduler check or an active agent session.
+func ConfigureReadOnlyCommand(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
+	cmd.RunE = runE
+	RequireSchedulerCheck(cmd, false)
+	RequireSession(cmd, false)
+	return cmd
+}

@@ -855,6 +855,8 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 	s.mirrorRunningStateToLiveJob(job, true, execCtx, cancel)
 
 	executionID := s.registerJobExecutionStart(job, executionStart)
+	execCtx = pkgctx.WithJobID(execCtx, job.ID)
+	execCtx = pkgctx.WithRunID(execCtx, executionID)
 	var operationID string
 	var opCallback concurrency.OperationCallback
 	defer func() {

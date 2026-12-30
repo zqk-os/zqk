@@ -11,10 +11,18 @@ import (
 // FlushGraphProviderMetricsToStorage encodes the global graph provider metrics snapshot
 // and persists it asynchronously as a base_metric (metricsrecording-gated, best-effort).
 func FlushGraphProviderMetricsToStorage(sp storage.ObjectStorageProvider, logger logging.Logger) {
+	flushGraphProviderMetricsWith(sp, logger, provider.EncodeMetricsSnapshotForPersistence)
+}
+
+func flushGraphProviderMetricsWith(
+	sp storage.ObjectStorageProvider,
+	logger logging.Logger,
+	encodeFn func(provider.MetricsSnapshot) ([]byte, error),
+) {
 	FlushMetricsIfReady(sp, logger, func(l logging.Logger) {
 		c := provider.GetGlobalGraphProviderMetricsCollector()
 		snap := c.GetMetrics()
-		data, err := provider.EncodeMetricsSnapshotForPersistence(snap)
+		data, err := encodeFn(snap)
 		if err != nil {
 			logging.Fluent(l).Warn("Failed to encode graph provider metrics for persistence").
 				WithError(err).

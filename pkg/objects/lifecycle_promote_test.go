@@ -182,6 +182,8 @@ func TestDemotePath_PriorityPlanHaltedTargets_GH3712(t *testing.T) {
 		Transitions: []Transition{
 			{From: "grooming", To: "active", Manual: true},
 			{From: "active", To: "in_progress", Manual: true, Auto: true},
+			{From: "active", To: "paused", Manual: true},
+			{From: "active", To: "blocked", Manual: true},
 			{From: "in_progress", To: "paused", Manual: true},
 			{From: "in_progress", To: "blocked", Manual: true},
 			{From: "paused", To: "in_progress", Manual: true, Auto: true},
@@ -205,11 +207,13 @@ func TestDemotePath_PriorityPlanHaltedTargets_GH3712(t *testing.T) {
 		t.Fatalf("DemoteTransitionTargets(in_progress) = %v, want empty", got)
 	}
 
-	// Explicit --to paused and --to blocked are reachable from in_progress.
-	for _, target := range []string{"paused", "blocked"} {
-		path, ok := DemotePath(planLC, "in_progress", target)
-		if !ok || !reflect.DeepEqual(path, []string{target}) {
-			t.Fatalf("DemotePath(in_progress, %s) = (%v, %v), want ([%s], true)", target, path, ok, target)
+	// Explicit --to paused and --to blocked are reachable from both in_progress and active (GH #3689).
+	for _, from := range []string{"in_progress", "active"} {
+		for _, target := range []string{"paused", "blocked"} {
+			path, ok := DemotePath(planLC, from, target)
+			if !ok || !reflect.DeepEqual(path, []string{target}) {
+				t.Fatalf("DemotePath(%s, %s) = (%v, %v), want ([%s], true)", from, target, path, ok, target)
+			}
 		}
 	}
 

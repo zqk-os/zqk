@@ -48,6 +48,24 @@ func NewSamplerRegistry(storageProvider storage.ObjectStorageProvider) *SamplerR
 	}
 }
 
+func (sr *SamplerRegistry) withLock(lockName string, fn func()) {
+	if err := concurrency.RunInLockWithLogger(&sr.mu, lockName, sr.lockLog, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
+func (sr *SamplerRegistry) withRLock(lockName string, fn func()) {
+	if err := concurrency.RunInRLockWithLogger(&sr.mu, lockName, sr.lockLog, func() error {
+		fn()
+		return nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+	}
+}
+
 // registrySamplerIsSystemKind reports whether fieldName/metricType identify the registry's system sampler slot
 // (same convention as [SamplerRegistry.GetOrCreateSampler] with empty field name).
 func registrySamplerIsSystemKind(fieldName, metricType string) bool {
@@ -104,33 +122,19 @@ func (sr *SamplerRegistry) RegisterSampler(config *SamplerConfig) error {
 
 	var oldSampler *Sampler
 	var hadKey bool
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryRegisterCheck, sr.lockLog,
-		func() error {
-			var ok bool
-			oldSampler, ok = sr.samplers[key]
-			hadKey = ok
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+	sr.withLock(LockNameSamplerRegistryRegisterCheck, func() {
+		oldSampler, hadKey = sr.samplers[key]
+	})
 
 	if hadKey {
 		var toStop *Sampler
-		if err := concurrency.RunInLockWithLogger(
-			&sr.mu, LockNameSamplerRegistryRegisterStore, sr.lockLog,
-			func() error {
-				delete(sr.samplers, key)
-				delete(sr.configs, key)
-				if oldSampler != nil && sr.samplerRefCountLocked(oldSampler) == 0 {
-					toStop = oldSampler
-				}
-				return nil
-			},
-		); err != nil {
-			return err
-		}
+		sr.withLock(LockNameSamplerRegistryRegisterStore, func() {
+			delete(sr.samplers, key)
+			delete(sr.configs, key)
+			if oldSampler != nil && sr.samplerRefCountLocked(oldSampler) == 0 {
+				toStop = oldSampler
+			}
+		})
 		if toStop != nil {
 			if err := toStop.Stop(); err != nil {
 				logging.Fluent(sr.logger).Warn("Failed to stop replaced sampler").
@@ -142,15 +146,9 @@ func (sr *SamplerRegistry) RegisterSampler(config *SamplerConfig) error {
 	}
 
 	var atCap bool
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryRegisterCheck, sr.lockLog,
-		func() error {
-			atCap = sr.distinctSamplerCountLocked() >= maxSamplers
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+	sr.withLock(LockNameSamplerRegistryRegisterCheck, func() {
+		atCap = sr.distinctSamplerCountLocked() >= maxSamplers
+	})
 
 	var sampler *Sampler
 	var err error
@@ -170,16 +168,10 @@ func (sr *SamplerRegistry) RegisterSampler(config *SamplerConfig) error {
 		}
 	}
 
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryRegisterStore, sr.lockLog,
-		func() error {
-			sr.samplers[key] = sampler
-			sr.configs[key] = config
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+	sr.withLock(LockNameSamplerRegistryRegisterStore, func() {
+		sr.samplers[key] = sampler
+		sr.configs[key] = config
+	})
 
 	logging.Fluent(sr.logger).Info("Registered sampler").
 		String("key", key).
@@ -195,15 +187,9 @@ func (sr *SamplerRegistry) GetSampler(objectKind, fieldName, metricType string) 
 	key := sr.getSamplerKey(objectKind, fieldName, metricType)
 
 	var sampler *Sampler
-	if err := concurrency.RunInRLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryGet, sr.lockLog,
-		func() error {
-			sampler = sr.samplers[key]
-			return nil
-		},
-	); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	sr.withRLock(LockNameSamplerRegistryGet, func() {
+		sampler = sr.samplers[key]
+	})
 
 	return sampler
 }
@@ -219,16 +205,10 @@ func (sr *SamplerRegistry) GetOrCreateSampler(objectKind, fieldName, metricType 
 		exists  bool
 		atCap   bool
 	)
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryGetOrCreateCheck, sr.lockLog,
-		func() error {
-			sampler, exists = sr.samplers[key]
-			atCap = sr.distinctSamplerCountLocked() >= maxSamplers
-			return nil
-		},
-	); err != nil {
-		return nil, err
-	}
+	sr.withLock(LockNameSamplerRegistryGetOrCreateCheck, func() {
+		sampler, exists = sr.samplers[key]
+		atCap = sr.distinctSamplerCountLocked() >= maxSamplers
+	})
 
 	if exists {
 		return sampler, nil
@@ -255,28 +235,19 @@ func (sr *SamplerRegistry) GetOrCreateSampler(objectKind, fieldName, metricType 
 	}
 
 	var useFallback bool
-	if lockErr := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryGetOrCreateStore, sr.lockLog,
-		func() error {
-			if existing, ok := sr.samplers[key]; ok {
-				sampler = existing
-				return nil
-			}
-			if sr.distinctSamplerCountLocked() >= maxSamplers && registrySamplerIsSystemKind(fieldName, metricType) {
-				useFallback = true
-				return nil
-			}
-			sr.samplers[key] = newSampler
-			sr.configs[key] = config
-			sampler = newSampler
-			return nil
-		},
-	); lockErr != nil {
-		if stopErr := newSampler.Stop(); stopErr != nil {
-			logging.LogSwallowedError(stopErr)
+	sr.withLock(LockNameSamplerRegistryGetOrCreateStore, func() {
+		if existing, ok := sr.samplers[key]; ok {
+			sampler = existing
+			return
 		}
-		return nil, lockErr
-	}
+		if sr.distinctSamplerCountLocked() >= maxSamplers && registrySamplerIsSystemKind(fieldName, metricType) {
+			useFallback = true
+			return
+		}
+		sr.samplers[key] = newSampler
+		sr.configs[key] = config
+		sampler = newSampler
+	})
 
 	if sampler != nil {
 		return sampler, nil
@@ -293,51 +264,39 @@ func (sr *SamplerRegistry) GetOrCreateSampler(objectKind, fieldName, metricType 
 // getOrCreateFallbackSystemSampler returns the shared sampler for system metrics when at maxSamplers.
 func (sr *SamplerRegistry) getOrCreateFallbackSystemSampler() (*Sampler, error) {
 	var sampler *Sampler
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryFallbackCheck, sr.lockLog,
-		func() error {
-			if s, ok := sr.samplers[fallbackSamplerKey]; ok {
-				sampler = s
-			}
-			return nil
-		},
-	); err != nil {
-		return nil, err
-	}
+	sr.withLock(LockNameSamplerRegistryFallbackCheck, func() {
+		if s, ok := sr.samplers[fallbackSamplerKey]; ok {
+			sampler = s
+		}
+	})
 	if sampler != nil {
 		return sampler, nil
 	}
 
 	var shouldCreate bool
 	var aliasErr error
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryFallbackStore, sr.lockLog,
-		func() error {
-			if s, ok := sr.samplers[fallbackSamplerKey]; ok {
+	sr.withLock(LockNameSamplerRegistryFallbackStore, func() {
+		if s, ok := sr.samplers[fallbackSamplerKey]; ok {
+			sampler = s
+			return
+		}
+		if sr.distinctSamplerCountLocked() < maxSamplers {
+			shouldCreate = true
+			return
+		}
+		for k, s := range sr.samplers {
+			if k == fallbackSamplerKey {
+				continue
+			}
+			cfg := sr.configs[k]
+			if cfg != nil && registrySamplerIsSystemKind(cfg.FieldName, cfg.MetricType) {
+				sr.bindFallbackSamplerKeyLocked(s)
 				sampler = s
-				return nil
+				return
 			}
-			if sr.distinctSamplerCountLocked() < maxSamplers {
-				shouldCreate = true
-				return nil
-			}
-			for k, s := range sr.samplers {
-				if k == fallbackSamplerKey {
-					continue
-				}
-				cfg := sr.configs[k]
-				if cfg != nil && registrySamplerIsSystemKind(cfg.FieldName, cfg.MetricType) {
-					sr.bindFallbackSamplerKeyLocked(s)
-					sampler = s
-					return nil
-				}
-			}
-			aliasErr = errfmt.Errorf("sampler registry at capacity (%d): cannot create or alias fallback system sampler", maxSamplers)
-			return nil
-		},
-	); err != nil {
-		return nil, err
-	}
+		}
+		aliasErr = errfmt.Errorf("sampler registry at capacity (%d): cannot create or alias fallback system sampler", maxSamplers)
+	})
 	if sampler != nil {
 		return sampler, nil
 	}
@@ -362,24 +321,15 @@ func (sr *SamplerRegistry) getOrCreateFallbackSystemSampler() (*Sampler, error) 
 		return nil, errfmt.Newf("failed to create fallback system sampler").Wrap(err)
 	}
 
-	if lockErr := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryFallbackStore, sr.lockLog,
-		func() error {
-			if existing, ok := sr.samplers[fallbackSamplerKey]; ok {
-				sampler = existing
-				return nil
-			}
-			sr.samplers[fallbackSamplerKey] = newSampler
-			sr.configs[fallbackSamplerKey] = config
-			sampler = newSampler
-			return nil
-		},
-	); lockErr != nil {
-		if stopErr := newSampler.Stop(); stopErr != nil {
-			logging.LogSwallowedError(stopErr)
+	sr.withLock(LockNameSamplerRegistryFallbackStore, func() {
+		if existing, ok := sr.samplers[fallbackSamplerKey]; ok {
+			sampler = existing
+			return
 		}
-		return nil, lockErr
-	}
+		sr.samplers[fallbackSamplerKey] = newSampler
+		sr.configs[fallbackSamplerKey] = config
+		sampler = newSampler
+	})
 
 	if sampler != nil && sampler != newSampler {
 		if stopErr := newSampler.Stop(); stopErr != nil {
@@ -405,21 +355,15 @@ func (sr *SamplerRegistry) UnregisterSampler(objectKind, fieldName, metricType s
 		exists   bool
 		refsLeft int
 	)
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryUnregisterCopy, sr.lockLog,
-		func() error {
-			if sampler, exists = sr.samplers[key]; exists {
-				delete(sr.samplers, key)
-				delete(sr.configs, key)
-				if sampler != nil {
-					refsLeft = sr.samplerRefCountLocked(sampler)
-				}
+	sr.withLock(LockNameSamplerRegistryUnregisterCopy, func() {
+		if sampler, exists = sr.samplers[key]; exists {
+			delete(sr.samplers, key)
+			delete(sr.configs, key)
+			if sampler != nil {
+				refsLeft = sr.samplerRefCountLocked(sampler)
 			}
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+		}
+	})
 
 	if exists && refsLeft == 0 && sampler != nil {
 		if err := sampler.Stop(); err != nil {
@@ -453,15 +397,9 @@ func (sr *SamplerRegistry) distinctNonNilSamplersLocked() []*Sampler {
 // FlushAll flushes all samplers
 func (sr *SamplerRegistry) FlushAll() error {
 	var samplers []*Sampler
-	if err := concurrency.RunInRLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryFlushAllCopy, sr.lockLog,
-		func() error {
-			samplers = sr.distinctNonNilSamplersLocked()
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+	sr.withRLock(LockNameSamplerRegistryFlushAllCopy, func() {
+		samplers = sr.distinctNonNilSamplersLocked()
+	})
 
 	var errors []error
 	for _, sampler := range samplers {
@@ -480,19 +418,13 @@ func (sr *SamplerRegistry) FlushAll() error {
 // StopAll stops all samplers and flushes pending batches
 func (sr *SamplerRegistry) StopAll() error {
 	var samplersCopy map[string]*Sampler
-	if err := concurrency.RunInLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryStopAllCopy, sr.lockLog,
-		func() error {
-			samplersCopy = make(map[string]*Sampler, len(sr.samplers))
-			maps.Copy(samplersCopy, sr.samplers)
-			// Clear all samplers
-			sr.samplers = make(map[string]*Sampler)
-			sr.configs = make(map[string]*SamplerConfig)
-			return nil
-		},
-	); err != nil {
-		return err
-	}
+	sr.withLock(LockNameSamplerRegistryStopAllCopy, func() {
+		samplersCopy = make(map[string]*Sampler, len(sr.samplers))
+		maps.Copy(samplersCopy, sr.samplers)
+		// Clear all samplers
+		sr.samplers = make(map[string]*Sampler)
+		sr.configs = make(map[string]*SamplerConfig)
+	})
 
 	seen := make(map[*Sampler]struct{}, len(samplersCopy))
 	var errors []error
@@ -519,43 +451,37 @@ func (sr *SamplerRegistry) StopAll() error {
 // GetStats returns statistics about all samplers
 func (sr *SamplerRegistry) GetStats() map[string]any {
 	var stats map[string]any
-	if err := concurrency.RunInRLockWithLogger(
-		&sr.mu, LockNameSamplerRegistryGetStats, sr.lockLog,
-		func() error {
-			stats = make(map[string]any)
-			stats["sampler_count"] = len(sr.samplers)
-			stats["distinct_sampler_count"] = sr.distinctSamplerCountLocked()
-			stats["samplers"] = make(map[string]any)
+	sr.withRLock(LockNameSamplerRegistryGetStats, func() {
+		stats = make(map[string]any)
+		stats["sampler_count"] = len(sr.samplers)
+		stats["distinct_sampler_count"] = sr.distinctSamplerCountLocked()
+		stats["samplers"] = make(map[string]any)
 
-			totalPending := 0
-			seenPending := make(map[*Sampler]struct{})
-			for key, sampler := range sr.samplers {
-				pendingN := 0
-				batchN := 0
-				if sampler != nil {
-					pendingN = sampler.GetTotalPendingEvents()
-					batchN = sampler.GetBatchCount()
-				}
-				stats["samplers"].(map[string]any)[key] = map[string]any{
-					"batch_count":    batchN,
-					"pending_events": pendingN,
-					"config":         sr.configs[key],
-				}
-				if sampler == nil {
-					continue
-				}
-				if _, ok := seenPending[sampler]; ok {
-					continue
-				}
-				seenPending[sampler] = struct{}{}
-				totalPending += pendingN
+		totalPending := 0
+		seenPending := make(map[*Sampler]struct{})
+		for key, sampler := range sr.samplers {
+			pendingN := 0
+			batchN := 0
+			if sampler != nil {
+				pendingN = sampler.GetTotalPendingEvents()
+				batchN = sampler.GetBatchCount()
 			}
-			stats["total_pending_events"] = totalPending
-			return nil
-		},
-	); err != nil {
-		logging.LogSwallowedError(err)
-	}
+			stats["samplers"].(map[string]any)[key] = map[string]any{
+				"batch_count":    batchN,
+				"pending_events": pendingN,
+				"config":         sr.configs[key],
+			}
+			if sampler == nil {
+				continue
+			}
+			if _, ok := seenPending[sampler]; ok {
+				continue
+			}
+			seenPending[sampler] = struct{}{}
+			totalPending += pendingN
+		}
+		stats["total_pending_events"] = totalPending
+	})
 	return stats
 }
 

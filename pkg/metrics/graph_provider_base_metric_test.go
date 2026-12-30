@@ -1,9 +1,13 @@
 package metrics
 
 import (
+	"errors"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -32,5 +36,35 @@ func TestBuildGraphProviderMetricsBaseMetricInstance(t *testing.T) {
 	title, _ := inst[objects.FieldKeyTitle].(string)
 	if len(title) < 5 {
 		t.Fatalf("title length: %d %q", len(title), title)
+	}
+}
+
+func TestGraphProviderMetricTitle_ValidFormat(t *testing.T) {
+	t.Parallel()
+	title := graphProviderMetricTitle(1_000_000_000, 1_000_000_000, math.MaxInt64)
+	if len(title) < 5 || len(title) > 120 {
+		t.Fatalf("expected title length in [5, 120], got len=%d %q", len(title), title)
+	}
+}
+
+func TestFlushAndPersistGraphProviderMetrics_ErrorPaths(t *testing.T) {
+	enableMetricsAndAsync(t)
+	logger, logBuf := newTestCaptureLogger()
+	store := newBoundaryStorage(nil, nil, nil)
+
+	flushGraphProviderMetricsWith(store, logger, func(provider.MetricsSnapshot) ([]byte, error) {
+		return nil, errors.New("graph encode boom")
+	})
+	if !strings.Contains(logBuf.String(), "graph encode boom") {
+		t.Fatalf("expected encode error log, got %q", logBuf.String())
+	}
+
+	now := time.Now().UTC()
+	persistGraphProviderMetricsWithID(store, []byte(`{}`), logger, GraphProviderPersistMeta{WindowStart: now, WindowEnd: now}, "")
+	if len(store.created) != 0 {
+		t.Fatalf("expected no persisted metrics for empty metricID, got %d", len(store.created))
+	}
+	if !strings.Contains(logBuf.String(), "Failed to build graph provider base_metric") {
+		t.Fatalf("expected build failure log, got %q", logBuf.String())
 	}
 }
