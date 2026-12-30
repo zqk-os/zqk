@@ -96,6 +96,7 @@ func defaultIsFeedServeListening(pid int, cmdLine string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), feedServeLsofTimeout)
 	defer cancel()
+	// #nosec G204 -- fixed lsof invocation with validated positive integer PID
 	out, err := exec.CommandContext(ctx, "lsof", "-Pan", "-p", strconv.Itoa(pid), "-iTCP", "-sTCP:LISTEN").Output()
 	if err != nil {
 		return false
