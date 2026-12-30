@@ -17,6 +17,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/process"
 )
 
+var (
+	shutdownExecCommand   = execwrap.Command
+	shutdownStopAmbient   = ambient.StopDaemon
+	shutdownListProcesses = ps.Processes
+)
+
 func NewShutdownCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemShutdownCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
@@ -44,7 +50,7 @@ func NewShutdownCmd() *cobra.Command {
 			logging.FluentEvent(logger).Info("Stopping scheduler daemon (via host service manager)...").
 				String("root", absRoot).
 				Log()
-			execCmd := execwrap.Command(exe, "scheduler", "service", "stop", "--root", absRoot)
+			execCmd := shutdownExecCommand(exe, "scheduler", "service", "stop", "--root", absRoot)
 			out, err := execCmd.CombinedOutput()
 			if err != nil {
 				logging.FluentEvent(logger).Warn("Scheduler daemon service may not be running or failed to stop").
@@ -56,7 +62,7 @@ func NewShutdownCmd() *cobra.Command {
 			}
 
 			// Stop standalone scheduler daemon
-			stopCmd := execwrap.Command(exe, "scheduler", "stop", "--force")
+			stopCmd := shutdownExecCommand(exe, "scheduler", "stop", "--force")
 			stopCmd.Dir = absRoot
 			if stopErr := stopCmd.Run(); stopErr != nil {
 				logging.FluentEvent(logger).Debug("Standalone scheduler stop returned non-zero (may not be running)").
@@ -68,7 +74,7 @@ func NewShutdownCmd() *cobra.Command {
 			logging.FluentEvent(logger).Info("Stopping ambient filesystem daemon...").
 				String("root", absRoot).
 				Log()
-			if err := ambient.StopDaemon(absRoot); err != nil {
+			if err := shutdownStopAmbient(absRoot); err != nil {
 				logging.FluentEvent(logger).Warn("Ambient daemon failed to stop").
 					String("error", err.Error()).
 					Log()

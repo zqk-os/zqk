@@ -189,80 +189,94 @@ func attachValidationEventCallback(
 			emitBuilder = emitBuilder.WithBudget(emitBud)
 		}
 		emitBuilder.StartSimple(func() {
-			switch eventType {
-			case "semaphore_full":
-				emitSemaphoreFullWarningViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID,
-					validationFieldInt(fields, "queue_size", 0),
-					validationFieldInt(fields, "semaphore_capacity", 0),
-					ctx.Profile,
-				)
-			case "validation_timeout":
-				timeoutDuration := 30 * time.Second
-				if timeoutStr := validationFieldString(fields, "timeout_duration", ""); timeoutStr != emptyValue {
-					if parsed, err := time.ParseDuration(timeoutStr); err == nil {
-						timeoutDuration = parsed
-					}
-				}
-				emitValidationTimeoutViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID, timeoutDuration, ctx.Profile,
-				)
-			case "file_read_error":
-				filePath := validationFieldString(fields, "file_path", "")
-				errMsg := validationFieldString(fields, "error", "")
-				var err error
-				if errMsg != emptyValue {
-					err = errfmt.Errorf("%s", errMsg)
-				}
-				emitFileReadErrorViaCoordinator(
-					pkgctx.NewSystemContext(), projectRoot, storageProvider,
-					operationID, objectID, filePath, err, ctx.Profile,
-				)
-			}
+			dispatchValidationEvent(eventType, objectID, fields, ctx.Profile, projectRoot, storageProvider, operationID)
 		})
 	})
+}
+
+func dispatchValidationEvent(
+	eventType, objectID string,
+	fields map[string]any,
+	profile, projectRoot string,
+	storageProvider storage.ObjectStorageProvider,
+	operationID string,
+) {
+	switch eventType {
+	case "semaphore_full":
+		emitSemaphoreFullWarningViaCoordinator(
+			pkgctx.NewSystemContext(), projectRoot, storageProvider,
+			operationID, objectID,
+			validationFieldInt(fields, "queue_size", 0),
+			validationFieldInt(fields, "semaphore_capacity", 0),
+			profile,
+		)
+	case "validation_timeout":
+		timeoutDuration := 30 * time.Second
+		if timeoutStr := validationFieldString(fields, "timeout_duration", ""); timeoutStr != emptyValue {
+			if parsed, err := time.ParseDuration(timeoutStr); err == nil {
+				timeoutDuration = parsed
+			}
+		}
+		emitValidationTimeoutViaCoordinator(
+			pkgctx.NewSystemContext(), projectRoot, storageProvider,
+			operationID, objectID, timeoutDuration, profile,
+		)
+	case "file_read_error":
+		filePath := validationFieldString(fields, "file_path", "")
+		errMsg := validationFieldString(fields, "error", "")
+		var err error
+		if errMsg != emptyValue {
+			err = errfmt.Errorf("%s", errMsg)
+		}
+		emitFileReadErrorViaCoordinator(
+			pkgctx.NewSystemContext(), projectRoot, storageProvider,
+			operationID, objectID, filePath, err, profile,
+		)
+	}
 }
 
 func attachValidationQueueEmptyCallback(vpc *ValidationProgressContext) {
 	// Set up queue empty callback AFTER vpc is created (needs reference to vpc.QueueEmpty)
 	// This prevents hangs when queue becomes empty but completion isn't detected immediately
 	vpc.Validator.SetQueueEmptyCallback(func() {
-		select {
-		case vpc.QueueEmpty <- struct{}{}:
-		default:
-		}
-
-		// Emit an immediate progress event when the queue becomes empty.
-		if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
-			profile := systemProfileHuman
-			if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
-				profile = vpc.Ctx.Profile
-			}
-			vpc.Mu.RLock()
-			currentCompleted := vpc.Completed
-			currentFailed := vpc.Failed
-			progressReceivedCount := len(vpc.CompletedObjectIDs)
-			vpc.Mu.RUnlock()
-			_, _, _, queueSize := vpc.Validator.GetValidationStats()
-
-			emitCheckProgressEventViaCoordinator(
-				pkgctx.NewSystemContext(),
-				vpc.ProjectRoot,
-				vpc.StorageProvider,
-				vpc.OperationID,
-				"queue_empty",
-				progressReceivedCount,
-				vpc.TotalTasks,
-				currentCompleted,
-				currentFailed,
-				queueSize,
-				"Validation queue is empty (awaiting in-flight workers and finalization)",
-				profile,
-			)
-		}
+		handleValidationQueueEmpty(vpc)
 	})
+}
+
+func handleValidationQueueEmpty(vpc *ValidationProgressContext) {
+	select {
+	case vpc.QueueEmpty <- struct{}{}:
+	default:
+	}
+
+	// Emit an immediate progress event when the queue becomes empty.
+	if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
+		profile := systemProfileHuman
+		if vpc.Ctx != nil && vpc.Ctx.Profile != emptyValue {
+			profile = vpc.Ctx.Profile
+		}
+		vpc.Mu.RLock()
+		currentCompleted := vpc.Completed
+		currentFailed := vpc.Failed
+		progressReceivedCount := len(vpc.CompletedObjectIDs)
+		vpc.Mu.RUnlock()
+		_, _, _, queueSize := vpc.Validator.GetValidationStats()
+
+		emitCheckProgressEventViaCoordinator(
+			pkgctx.NewSystemContext(),
+			vpc.ProjectRoot,
+			vpc.StorageProvider,
+			vpc.OperationID,
+			"queue_empty",
+			progressReceivedCount,
+			vpc.TotalTasks,
+			currentCompleted,
+			currentFailed,
+			queueSize,
+			"Validation queue is empty (awaiting in-flight workers and finalization)",
+			profile,
+		)
+	}
 }
 
 // calculateValidationTimeout calculates the validation timeout

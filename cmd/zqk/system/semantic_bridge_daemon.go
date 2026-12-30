@@ -29,6 +29,11 @@ const (
 	ConstDefaultLocalhost              = "localhost"
 )
 
+// newSemanticBridgeGraphProvider allows tests to inject a mock graph provider.
+var newSemanticBridgeGraphProvider = func(cfg *memgraph.MemGraphConfig) provider.GraphProvider {
+	return memgraph.NewMemGraphProvider(cfg)
+}
+
 // NewSemanticBridgeDaemonCmd creates the semantic-bridge-daemon command
 func NewSemanticBridgeDaemonCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemSemanticBridgeDaemonCommandBuilder(), &cobra.Command{Use: "semantic-bridge-daemon"})
@@ -56,7 +61,7 @@ func runSemanticBridgeDaemon(cmd *cobra.Command, args []string) error {
 		Port:     7687,
 		PoolSize: 10,
 	}
-	mgProvider := memgraph.NewMemGraphProvider(mgConfig)
+	mgProvider := newSemanticBridgeGraphProvider(mgConfig)
 	pool, err := mgProvider.CreatePool(ctx, provider.ConnectionConfig{
 		Host:     ConstDefaultLocalhost,
 		Port:     7687,
