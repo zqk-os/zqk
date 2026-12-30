@@ -91,6 +91,13 @@ const (
 	agentPrepareContextCommandFragment     = "agent prepare-context"
 	agentPrepareContextDefaultTimeout      = 2 * time.Minute
 	agentPrepareContextDefaultIdleShutdown = 2 * time.Minute
+
+	// Stock autofix commands (`zqk system auto-fix-process-pending`, `zqk system auto-fix-batch`)
+	// must never fall back to the 3x-baseline metrics timeout or 2m childMaxTimeout cap
+	// when config/command_timeouts.yaml is absent or on busy hosts (#3707).
+	systemAutoFixProcessPendingFragment = "system auto-fix-process-pending"
+	systemAutoFixBatchFragment          = "system auto-fix-batch"
+	autofixMetricsBaselineMinFloor      = 10 * time.Minute
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -219,6 +226,34 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		timeout:      agentPrepareContextDefaultTimeout,
 		idleShutdown: agentPrepareContextDefaultIdleShutdown,
 	},
+	{
+		fragment:              systemAutoFixProcessPendingFragment,
+		timeout:               60 * time.Minute,
+		idleShutdown:          5 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              systemAutoFixBatchFragment,
+		timeout:               30 * time.Minute,
+		idleShutdown:          5 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+}
+
+func containsArg(args []string, target string) bool {
+	for _, arg := range args {
+		if arg == target {
+			return true
+		}
+	}
+	return false
+}
+
+func isAutoFixCommand(normalizedCmd string, args []string) bool {
+	return matchesCommandPrefix(normalizedCmd, systemAutoFixProcessPendingFragment) ||
+		matchesCommandPrefix(normalizedCmd, systemAutoFixBatchFragment) ||
+		hasCommandFlag(normalizedCmd, "--auto-fix") ||
+		containsArg(args, "--auto-fix")
 }
 
 func findBuiltinCommandTimeoutRule(normalizedCmd string) (builtinCommandTimeoutRule, bool) {
@@ -692,6 +727,20 @@ func (h *TimeoutHook) resolveTimeoutFromMetrics(normalizedCmd string, args []str
 		return h.resolveSystemCheckTimeout(normalizedCmd, args, maxTimeout, metrics.BaselineDuration)
 	}
 
+	if isAutoFixCommand(normalizedCmd, args) {
+		floor := autofixMetricsBaselineMinFloor
+		if maxTimeout > 0 && floor > maxTimeout {
+			floor = maxTimeout
+		}
+		if timeout < floor {
+			return timeoutResolution{
+				duration: floor,
+				source:   timeoutSourceMetricsBaseline,
+				detail:   fmt.Sprintf("autofix floor %v (3x baseline %v)", floor, metrics.BaselineDuration),
+			}
+		}
+	}
+
 	config := h.getTimeoutConfig()
 	if !matchesCommandPrefix(normalizedCmd, "mcp serve") {
 		maxReasonableTimeout := config.DefaultTimeoutBounds.MaxReasonableTimeout
@@ -746,11 +795,11 @@ func (h *TimeoutHook) resolveSystemCheckTimeout(normalizedCmd string, args []str
 		if baselineTimeout := baseline * 3; baselineTimeout > timeout {
 			timeout = baselineTimeout
 		}
-		if hasCommandFlag(normalizedCmd, "--auto-fix") {
-			minAutoFixTimeout := 2 * time.Minute
-			if timeout < minAutoFixTimeout {
-				timeout = minAutoFixTimeout
-			}
+	}
+	if hasCommandFlag(normalizedCmd, "--auto-fix") || containsArg(args, "--auto-fix") {
+		minAutoFixTimeout := 2 * time.Minute
+		if timeout < minAutoFixTimeout {
+			timeout = minAutoFixTimeout
 		}
 	}
 

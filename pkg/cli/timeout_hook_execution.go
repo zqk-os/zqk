@@ -768,7 +768,8 @@ func (h *TimeoutHook) applyChildMaxTimeoutCap(normalizedCmd string, args []strin
 		return res
 	}
 	exempt := h.isChildMaxTimeoutExempt(normalizedCmd, timeoutExplicitlySet) ||
-		schedulerStopWaitExemptFromChildCap(normalizedCmd, args)
+		schedulerStopWaitExemptFromChildCap(normalizedCmd, args) ||
+		isAutoFixCommand(normalizedCmd, args)
 	if exempt {
 		return res
 	}

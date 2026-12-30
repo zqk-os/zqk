@@ -21,11 +21,12 @@ const (
 
 // Recipe stage object keys (not all are FieldKeys).
 const (
-	stageKeyExecutor = "executor"
-	stageKeyOptional = "optional"
-	stageKeyOnFail   = "on_fail"
-	stageKeyConfig   = "config"
-	stageKeyPass     = "pass"
+	stageKeyExecutor  = "executor"
+	stageKeyOptional  = "optional"
+	stageKeyOnFail    = "on_fail"
+	stageKeyConfig    = "config"
+	stageKeyPass      = "pass"
+	stageKeyDependsOn = "depends_on"
 )
 
 // Registered executor ids (unknown id is fail-closed).
@@ -40,12 +41,13 @@ const (
 
 // Stage is one node in a swarm-init pipeline recipe.
 type Stage struct {
-	ID       string
-	Executor string
-	Optional bool
-	OnFail   string
-	Config   map[string]any
-	Pass     map[string]any
+	ID        string
+	Executor  string
+	Optional  bool
+	OnFail    string
+	DependsOn []string
+	Config    map[string]any
+	Pass      map[string]any
 }
 
 // Recipe is the parsed pipeline object used by the runner.
@@ -90,7 +92,85 @@ func ParseRecipe(obj map[string]any) (Recipe, error) {
 		seen[st.ID] = struct{}{}
 		r.Stages = append(r.Stages, st)
 	}
+	ordered, err := orderStagesByDependsOn(r.ID, r.Stages)
+	if err != nil {
+		return Recipe{}, err
+	}
+	r.Stages = ordered
 	return r, nil
+}
+
+func orderStagesByDependsOn(pipelineID string, stages []Stage) ([]Stage, error) {
+	if len(stages) == 0 {
+		return stages, nil
+	}
+	indexByID := make(map[string]int, len(stages))
+	for i, st := range stages {
+		indexByID[st.ID] = i
+	}
+	inDegree := make([]int, len(stages))
+	dependents := make([][]int, len(stages))
+	for i, st := range stages {
+		seenDep := make(map[string]struct{}, len(st.DependsOn))
+		for _, rawDep := range st.DependsOn {
+			dep := strings.TrimSpace(rawDep)
+			if dep == "" {
+				continue
+			}
+			if dep == st.ID {
+				return nil, errfmt.Errorf("pipeline %s: stage %s has dependency cycle on itself", pipelineID, st.ID)
+			}
+			depIdx, ok := indexByID[dep]
+			if !ok {
+				return nil, errfmt.Errorf("pipeline %s: stage %s has unknown depends_on reference %q", pipelineID, st.ID, dep)
+			}
+			if _, dup := seenDep[dep]; dup {
+				continue
+			}
+			seenDep[dep] = struct{}{}
+			inDegree[i]++
+			dependents[depIdx] = append(dependents[depIdx], i)
+		}
+	}
+
+	ready := make([]int, 0, len(stages))
+	for i, deg := range inDegree {
+		if deg == 0 {
+			ready = append(ready, i)
+		}
+	}
+	ordered := make([]Stage, 0, len(stages))
+	visited := make([]bool, len(stages))
+	for len(ready) > 0 {
+		cur := ready[0]
+		ready = ready[1:]
+		visited[cur] = true
+		ordered = append(ordered, stages[cur])
+		for _, next := range dependents[cur] {
+			inDegree[next]--
+			if inDegree[next] == 0 {
+				ready = append(ready, next)
+			}
+		}
+		// Keep declaration-order tie-breaking.
+		for a := 0; a < len(ready); a++ {
+			for b := a + 1; b < len(ready); b++ {
+				if ready[b] < ready[a] {
+					ready[a], ready[b] = ready[b], ready[a]
+				}
+			}
+		}
+	}
+	if len(ordered) != len(stages) {
+		var cycleIDs []string
+		for i, st := range stages {
+			if !visited[i] {
+				cycleIDs = append(cycleIDs, st.ID)
+			}
+		}
+		return nil, errfmt.Errorf("pipeline %s: dependency cycle detected among stages: %s", pipelineID, strings.Join(cycleIDs, ", "))
+	}
+	return ordered, nil
 }
 
 func parseStage(item any, idx int) (Stage, error) {
@@ -99,12 +179,13 @@ func parseStage(item any, idx int) (Stage, error) {
 		return Stage{}, errfmt.Errorf("must be an object")
 	}
 	st := Stage{
-		ID:       strings.TrimSpace(objects.GetString(m, objects.FieldKeyID)),
-		Executor: strings.TrimSpace(objects.GetString(m, stageKeyExecutor)),
-		Optional: boolFromAny(m[stageKeyOptional]),
-		OnFail:   strings.TrimSpace(objects.GetString(m, stageKeyOnFail)),
-		Config:   mapFromAny(m[stageKeyConfig]),
-		Pass:     mapFromAny(m[stageKeyPass]),
+		ID:        strings.TrimSpace(objects.GetString(m, objects.FieldKeyID)),
+		Executor:  strings.TrimSpace(objects.GetString(m, stageKeyExecutor)),
+		Optional:  boolFromAny(m[stageKeyOptional]),
+		OnFail:    strings.TrimSpace(objects.GetString(m, stageKeyOnFail)),
+		DependsOn: stringSliceFromAny(m[stageKeyDependsOn]),
+		Config:    mapFromAny(m[stageKeyConfig]),
+		Pass:      mapFromAny(m[stageKeyPass]),
 	}
 	if st.ID == "" {
 		st.ID = fmt.Sprintf("stage_%d", idx)
@@ -166,6 +247,34 @@ func mapFromAny(v any) map[string]any {
 		return m
 	}
 	return map[string]any{}
+}
+
+func stringSliceFromAny(v any) []string {
+	switch t := v.(type) {
+	case []string:
+		var out []string
+		for _, s := range t {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	case []any:
+		var out []string
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	case string:
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			return []string{trimmed}
+		}
+	}
+	return nil
 }
 
 func boolFromAny(v any) bool {
