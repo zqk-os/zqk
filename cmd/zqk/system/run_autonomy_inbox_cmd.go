@@ -22,13 +22,17 @@ func NewRunAutonomyInboxCmd() *cobra.Command {
 }
 
 func runAutonomyInbox(cmd *cobra.Command, args []string) error {
+	return runAutonomyInboxWithInterval(cmd, 30*time.Second)
+}
+
+func runAutonomyInboxWithInterval(cmd *cobra.Command, interval time.Duration) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 
 	logger := logging.GetLoggerFromContext(ctx)
 	logging.FluentEvent(logger).Info("Starting Autonomy Inbox Auto-Merge Daemon...").Log()
 
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
