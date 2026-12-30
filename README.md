@@ -60,11 +60,11 @@ cosign verify-blob \
 
 | Surface | License | Scope |
 | :--- | :--- | :--- |
-| **Community / open-core kernel** (this repository) | **[Apache License 2.0](LICENSE)** — see `NOTICE` | Single autonomous cell: CLI, local CAS/graph, MCP, scheduler, fail-closed gates |
+| **Community / open-core kernel** (this repository) | **[Apache License 2.0](LICENSE)** — see `NOTICE` | Single-repository local engine: CLI, local CAS/graph, MCP, scheduler, fail-closed gates |
 | **Enterprise** | **Separately licensed** (commercial; not Apache) | Multi-node fleet mesh, enterprise RBAC / IdP, cross-cell compliance & sealed fleet audit |
 
 - Evaluating or redistributing the community tree under Apache 2.0 does **not** grant Enterprise modules.
-- The [Open-Core Boundary](#open-core-boundary-single-cell-vs-organism-mesh) table below is the product split; this ACK is the licensing split.
+- The [Open-Core Boundary](#open-core-boundary-single-repo-engine-vs-enterprise-multi-repo-fleet) table below is the product split; this ACK is the licensing split.
 - Buyer proof in ~60s: [docs/demos/SIXTY_SECOND_CAPABILITY.md](docs/demos/SIXTY_SECOND_CAPABILITY.md). Launch narrative: [docs/demos/SHOW_HN.md](docs/demos/SHOW_HN.md).
 
 ### 1-Click Instant Cloud Sandbox (GitHub Codespaces)
@@ -186,34 +186,25 @@ ZQK provides the missing infrastructure layer between your LLMs and your code:
 
 ---
 
-## Architecture Deep-Dive: Biological Holonic Microkernel
+## Architecture Overview: Local Binary, Git-Backed Graph, Zero Cloud Lock-In
 
-For teams orchestrating complex multi-agent swarms, ZQK operates as a high-performance Go **Cellular Operating System (Cellular OS)**:
+ZQK compiles to a single zero-CGO Go binary (`zqk`) that sits between your coding agents (Cursor, Claude Code, Cline, Windsurf, Aider, Ollama) and your Git repository:
 
-1. **The Cell / Holon (Sovereign Node):** Each ZQK kernel is an autonomous holon—simultaneously a complete, self-governing whole and an organic participant in the wider mesh. It maintains authoritative stewardship over its local codebase, tests, and private knowledge graph without relying on bloated global vector lakes.
-2. **The Membrane (Deterministic Boundaries):** A strict multi-plane state machine (`Draft` → `Promoted` via CAS qualification) ensuring that zero unverified agent mutations ever pollute working code or canonical state.
-3. **The Nervous System (Active Operational Graph):** An active, real-time synaptic state bus driving task execution, causal provenance lineage, and dependency trees—not a passive secondary data lake.
-4. **The Organism (Inter-Cellular Mesh):** Domain-expert kernels communicating over a typed P2P wire protocol to achieve compound objectives without central micromanagement.
+1. **In-Process Trigram & 13-Language AST Index (`zqk prime` / `zqk grep`):** Indexes Go, TypeScript/JS, React, Vue, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, and Shell locally under `.zqk/` in seconds—without touching tracked source files—and enforces hard `--max-tokens` budgets so searches never blow out your context window.
+2. **Versioned Task & Requirement Graph (`.zqk/process/`):** Stores goals, requirements (`REQ-*`), verifiable acceptance criteria (`CRIT-*`), test cases (`TST-*`), and atomic backlog items (`BLI-*`) inside your repository. Switching from Claude Code to Cursor or a local Ollama model mid-refactor requires zero re-prompting: run `zqk workflow whats-next` or connect over local `stdio` MCP.
+3. **Fail-Closed Verification Gates (`zqk test run` / Pre-Commit Check-Valves):** Staging plane mutations cannot promote to `complete` from an LLM's self-reported chat summary. Linked automated test scripts and structural checks must exit `0` locally first.
 
-### The 3-Tier Layering Model
+For deep internal design notes on content-addressed storage (CAS), multi-plane state isolation, and multi-node enterprise fleet topology, see [Architecture Internals](docs/architecture/ARCHITECTURE.md).
 
-| Layer | System Tier | Responsibilities |
+### Open-Core Boundary: Single-Repo Engine vs. Enterprise Multi-Repo Fleet
+
+| Dimension | ZQK Core (Apache 2.0 — $0 Forever) | ZQK Enterprise & Team Pilots (Commercial) |
 | :--- | :--- | :--- |
-| **Layer 3** | **Domain Workflows & Applications** | Software Engineering Profile, Security Ops Enclaves, Custom Enterprise Swarms |
-| **Layer 2** | **The Kernel Standard Library (Core DNA)** | `Goal` (Objective), `BacklogItem` (BLI / WorkUnit), `InvariantGate` (Verification), `Decision` (ADR) |
-| **Layer 1** | **Microkernel Runtime Engine** | Graph State Bus, Multi-Plane Isolation (`Draft` vs `Promoted`), Deterministic Scheduler, IPC Protocol |
-
-### Open-Core Boundary: Single Cell vs. Organism Mesh
-
-ZQK follows the classical operating system boundary: **POSIX/Kernel primitives are 100% open-source; distributed multi-tenant mesh clustering and fleet governance are commercial.**
-
-| Dimension | ZQK Core (Open-Source Community) | Enterprise Fleet Mesh |
-| :--- | :--- | :--- |
-| **Scope** | Single Autonomous Cell (Local Kernel) | Multi-Node Mesh Orchestration & Fleet Governance |
-| **State & Engine** | Go microkernel, local hybrid file + graph store, local validation | Cross-cell routing, multi-tenant directory, global trust topology |
-| **Task Lifecycle** | Self-contained task loop, local self-healing, deterministic planes | Fleet-wide apoptotic quarantine, cross-cell task delegation |
-| **Codegen & Specs** | Core DNA schemas, public object parser, manual/template bindings | Fleet Spec-Driven Codegen Engine, automated AST synthesis |
-| **Governance & Ops** | Single-node CLI dashboard, Git CAS integrity gates | Enterprise RBAC, cross-cell compliance audit trails, global telemetry |
+| **Scope** | Single repository / local developer & CI runner | Multi-repository org governance & founder-led rollouts |
+| **Search & Context** | 13-language `--ast` + trigram search, `--max-tokens`, `--roi` | Cross-repository dependency & policy indexing |
+| **Agent Integration** | Local `stdio` / TCP MCP, Cursor/Claude/Cline/Ollama hooks | Centralized team policy packs, org-wide audit rollups |
+| **Verification** | Local `REQ -> CRIT -> TST` done-gates & Git pre-commit hooks | Enterprise RBAC, SSO/IdP, signed compliance scorecards |
+| **Support** | Community GitHub Discussions & Issues | [$1,500 30-Day Team Pilot](https://zqk.dev/pilot) (direct founder support) |
 
 ## Core Capabilities
 
@@ -230,7 +221,7 @@ ZQK follows the classical operating system boundary: **POSIX/Kernel primitives a
 - **[Community First-Run Guide](docs/onboarding/COMMUNITY_FIRST_RUN.md)** ([Web Portal](https://docs.zqk.dev/docs/onboarding/COMMUNITY_FIRST_RUN.html)) — Recommended starting point for humans and agents.
 - **[First-Run Object Tutorial](docs/onboarding/FIRST_RUN_OBJECT_TUTORIAL.md)** ([Web Portal](https://docs.zqk.dev/docs/onboarding/FIRST_RUN_OBJECT_TUTORIAL.html)) — Creating and managing kernel objects.
 - **[Quickstart & MCP Setup](docs/onboarding/QUICKSTART.md)** ([Web Portal](https://docs.zqk.dev/docs/onboarding/QUICKSTART.html)) — Connecting Cursor, Claude Code, and other LLMs.
-- **[Architecture Guide](docs/architecture/README.md)** ([Web Portal](https://docs.zqk.dev/docs/architecture/README.html)) — Deep dive into the cellular microkernel architecture.
+- **Architecture Guide:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) ([Web Portal](https://docs.zqk.dev/docs/architecture/ARCHITECTURE.html)) — Deep dive into storage design, multi-plane isolation, and enterprise topology.
 - **[Contributing](CONTRIBUTING.md)** — Development guidelines and PR policies.
 - **[Security Policy](SECURITY.md)** — Vulnerability reporting and fail-closed security guarantees.
 

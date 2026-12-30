@@ -673,15 +673,26 @@ def _validate_target_dir(repo_root: str, target_dir: str) -> str:
     return real_target
 
 
-def build_portal(repo_root: str, target_dir: str):
+PUBLIC_CURATED_ALLOWLIST = [
+    ("Start Here", "docs/onboarding/COMMUNITY_FIRST_RUN.md", "1. 60-Second Quickstart (zqk prime)"),
+    ("Core Workflow", "docs/guides/POLYGLOT_AST_GREP_GUIDE.md", "2. 13-Language Budgeted AST Search (zqk grep)"),
+    ("Core Workflow", "docs/onboarding/QUICKSTART.md", "3. IDE, MCP & Local Ollama Setup"),
+    ("Core Workflow", "docs/onboarding/FIRST_RUN_OBJECT_TUTORIAL.md", "4. Persistent Task Graph & Pre-Commit Gates"),
+    ("Team & CI", "docs/demos/SIXTY_SECOND_CAPABILITY.md", "5. Measuring Token ROI & CI Compliance"),
+    ("Reference", "docs/architecture/ARCHITECTURE.md", "6. Architecture, Security & Apache 2.0 Scope"),
+]
+
+
+def build_portal(repo_root: str, target_dir: str, curated_mode: bool = False):
     _validate_target_dir(repo_root, target_dir)
-    print(f"📚 Generating ZQK Core Documentation Portal into {target_dir}...")
+    mode_label = "curated 6-page public" if curated_mode else "full internal"
+    print(f"📚 Generating ZQK Core Documentation Portal ({mode_label}) into {target_dir}...")
     
     if os.path.exists(target_dir):
         shutil.rmtree(target_dir)
 
-    # Dynamically regenerate package indexes to ensure package catalog never goes stale
-    if generate_readme_index:
+    # Dynamically regenerate package indexes to ensure package catalog never goes stale (full mode only)
+    if not curated_mode and generate_readme_index:
         try:
             print("📦 Dynamically generating comprehensive package indexes (pkg/ and internal/)...")
             generate_readme_index(repo_root, "pkg")
@@ -703,51 +714,65 @@ def build_portal(repo_root: str, target_dir: str):
     with open(os.path.join(assets_dir, "zqk-logo.svg"), "w", encoding="utf-8") as f:
         f.write(ZQK_LOGO_SVG.strip() + "\n")
 
-    # Collect documentation files strictly from Core, excluding archive/internal dirs
-    raw_doc_files = sorted(glob.glob(os.path.join(repo_root, "docs", "**", "*.md"), recursive=True))
-    doc_files = []
-    exclude_parts = {"archive", "_archive", "_archive-cef-runs", "cef-runs", ".zqk", "audit", "templates", "package_skeleton", "testdata", "reports"}
-    for df in raw_doc_files:
-        rel = os.path.relpath(df, repo_root)
-        parts = set(rel.split(os.sep))
-        if parts.intersection(exclude_parts):
-            continue
-        doc_files.append(df)
+    if curated_mode:
+        curated_meta = {rel: (cat, title) for cat, rel, title in PUBLIC_CURATED_ALLOWLIST}
+        doc_files = []
+        missing_curated = []
+        for _, rel, _ in PUBLIC_CURATED_ALLOWLIST:
+            full_path = os.path.join(repo_root, rel)
+            if os.path.isfile(full_path):
+                doc_files.append(full_path)
+            else:
+                missing_curated.append(rel)
+        if missing_curated:
+            raise RuntimeError(f"Curated allowlist missing required file(s): {', '.join(missing_curated)}")
+    else:
+        curated_meta = {}
+        # Collect documentation files strictly from Core, excluding archive/internal dirs
+        raw_doc_files = sorted(glob.glob(os.path.join(repo_root, "docs", "**", "*.md"), recursive=True))
+        doc_files = []
+        exclude_parts = {"archive", "_archive", "_archive-cef-runs", "cef-runs", ".zqk", "audit", "templates", "package_skeleton", "testdata", "reports"}
+        for df in raw_doc_files:
+            rel = os.path.relpath(df, repo_root)
+            parts = set(rel.split(os.sep))
+            if parts.intersection(exclude_parts):
+                continue
+            doc_files.append(df)
 
-    for root_doc in ["README.md", "CONTRIBUTING.md", "SECURITY.md", "GOVERNANCE.md", "CODE_OF_CONDUCT.md", "PACK-COMPOSITION.md", "ZQK_GETTING_STARTED.md"]:
-        p = os.path.join(repo_root, root_doc)
-        if os.path.isfile(p):
-            doc_files.append(p)
+        for root_doc in ["README.md", "CONTRIBUTING.md", "SECURITY.md", "GOVERNANCE.md", "CODE_OF_CONDUCT.md", "PACK-COMPOSITION.md", "ZQK_GETTING_STARTED.md"]:
+            p = os.path.join(repo_root, root_doc)
+            if os.path.isfile(p):
+                doc_files.append(p)
 
-    agents_file = os.path.join(repo_root, ".agents", "AGENTS.md")
-    if os.path.isfile(agents_file):
-        doc_files.append(agents_file)
+        agents_file = os.path.join(repo_root, ".agents", "AGENTS.md")
+        if os.path.isfile(agents_file):
+            doc_files.append(agents_file)
 
-    raw_skill_files = sorted(glob.glob(os.path.join(repo_root, ".zqk", "skills", "**", "*.md"), recursive=True))
-    for sf in raw_skill_files:
-        doc_files.append(sf)
+        raw_skill_files = sorted(glob.glob(os.path.join(repo_root, ".zqk", "skills", "**", "*.md"), recursive=True))
+        for sf in raw_skill_files:
+            doc_files.append(sf)
 
-    # Subsystem and Go package documentation (pkg/, internal/, cmd/)
-    for sub_dir in ["pkg", "internal", "cmd"]:
-        sub_path = os.path.join(repo_root, sub_dir)
-        if not os.path.isdir(sub_path):
-            continue
-        for root, dirs, files in os.walk(sub_path):
-            dirs[:] = [d for d in dirs if d not in exclude_parts and not d.startswith(".")]
-            for f in files:
-                if f.endswith(".md") and not f.startswith("REFACTORING_PLAN_"):
-                    doc_files.append(os.path.join(root, f))
+        # Subsystem and Go package documentation (pkg/, internal/, cmd/)
+        for sub_dir in ["pkg", "internal", "cmd"]:
+            sub_path = os.path.join(repo_root, sub_dir)
+            if not os.path.isdir(sub_path):
+                continue
+            for root, dirs, files in os.walk(sub_path):
+                dirs[:] = [d for d in dirs if d not in exclude_parts and not d.startswith(".")]
+                for f in files:
+                    if f.endswith(".md") and not f.startswith("REFACTORING_PLAN_"):
+                        doc_files.append(os.path.join(root, f))
 
-    # Kernel DNA specs (.zqk/specs/)
-    spec_mds = sorted(glob.glob(os.path.join(repo_root, ".zqk", "specs", "**", "*.md"), recursive=True))
-    for sm in spec_mds:
-        doc_files.append(sm)
+        # Kernel DNA specs (.zqk/specs/)
+        spec_mds = sorted(glob.glob(os.path.join(repo_root, ".zqk", "specs", "**", "*.md"), recursive=True))
+        for sm in spec_mds:
+            doc_files.append(sm)
 
-    # Operational Guides in scripts/
-    for script_doc in ["scripts/onboarding_roadmap/README.md", "scripts/scheduler_jobs/README.md"]:
-        sp = os.path.join(repo_root, script_doc)
-        if os.path.isfile(sp):
-            doc_files.append(sp)
+        # Operational Guides in scripts/
+        for script_doc in ["scripts/onboarding_roadmap/README.md", "scripts/scheduler_jobs/README.md"]:
+            sp = os.path.join(repo_root, script_doc)
+            if os.path.isfile(sp):
+                doc_files.append(sp)
 
     # Scrutinizer filter: reject empty stubs, placeholder text, or template scaffolds
     FORBIDDEN_DOC_PATTERNS = [
@@ -783,17 +808,33 @@ def build_portal(repo_root: str, target_dir: str):
     # Deduplicate while preserving order and applying quality scrutiny
     doc_files = [df for df in sorted(list(dict.fromkeys(doc_files))) if is_substantive_doc(df)]
 
-    # Collect and mirror all static/non-markdown files in docs/ (YAML, JSON, images, etc.)
-    for root, dirs, files in os.walk(os.path.join(repo_root, "docs")):
-        dirs[:] = [d for d in dirs if d not in exclude_parts and not d.startswith(".")]
-        for f in files:
-            if f.endswith(".md") or f == "CNAME":
-                continue
-            src_path = os.path.join(root, f)
-            rel_path = os.path.relpath(src_path, repo_root)
-            dest_path = os.path.join(target_dir, rel_path)
-            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-            shutil.copy2(src_path, dest_path)
+    if curated_mode:
+        # Copy only image/SVG assets explicitly referenced by the 6 curated guides
+        asset_ref_re = re.compile(r'!\[[^\]]*\]\(([^)]+\.(?:png|jpg|jpeg|gif|svg|webp))\)', re.IGNORECASE)
+        for df in doc_files:
+            with open(df, "r", encoding="utf-8", errors="ignore") as f:
+                md_text = f.read()
+            for ref in asset_ref_re.findall(md_text):
+                if ref.startswith(("http://", "https://")):
+                    continue
+                src_asset = os.path.normpath(os.path.join(os.path.dirname(df), ref))
+                if src_asset.startswith(repo_root) and os.path.isfile(src_asset):
+                    rel_asset = os.path.relpath(src_asset, repo_root)
+                    dest_asset = os.path.join(target_dir, rel_asset)
+                    os.makedirs(os.path.dirname(dest_asset), exist_ok=True)
+                    shutil.copy2(src_asset, dest_asset)
+    else:
+        # Collect and mirror all static/non-markdown files in docs/ (YAML, JSON, images, etc.)
+        for root, dirs, files in os.walk(os.path.join(repo_root, "docs")):
+            dirs[:] = [d for d in dirs if d not in exclude_parts and not d.startswith(".")]
+            for f in files:
+                if f.endswith(".md") or f == "CNAME":
+                    continue
+                src_path = os.path.join(root, f)
+                rel_path = os.path.relpath(src_path, repo_root)
+                dest_path = os.path.join(target_dir, rel_path)
+                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                shutil.copy2(src_path, dest_path)
 
     # Also copy root project files like LICENSE and NOTICE
     for rf in ["LICENSE", "NOTICE"]:
@@ -918,7 +959,12 @@ def build_portal(repo_root: str, target_dir: str):
                 clean_content = banner_md + "\n\n" + clean_content
 
         snippet = " ".join(" ".join(lines[:15]).split())[:200]
-        cat_name, cat_key = get_category_info(rel_path)
+        if curated_mode and rel_path in curated_meta:
+            cat_name, curated_title = curated_meta[rel_path]
+            title = curated_title
+            cat_key = cat_name.lower().replace(" ", "-").replace("&", "").replace("--", "-")
+        else:
+            cat_name, cat_key = get_category_info(rel_path)
 
         doc_entries.append({
             "doc": doc,
@@ -1164,7 +1210,18 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
         """
 
     index_sidebar_html = get_sidebar_nav_html("", "index.html")
-    index_html = INDEX_TEMPLATE.replace("{{STYLE_HASH}}", style_hash) \
+    if curated_mode:
+        curated_footer = (
+            '\n      <footer class="portal-curated-footer" style="margin-top:2rem;padding-top:1rem;border-top:1px solid #30363d;font-size:0.9rem;">'
+            'Looking for internal contributor specs &amp; Go package docs? Browse source in '
+            '<a href="https://github.com/zqk-os/zqk/tree/main/docs">github.com/zqk-os/zqk/tree/main/docs</a>.'
+            '</footer>\n    </article>'
+        )
+        index_html = re.sub(r'<div class="quad-grid">.*?</div>\s*\n\s*<h2>Core Documentation Directory</h2>', '<h2>Curated Public Guides</h2>', INDEX_TEMPLATE, flags=re.DOTALL)
+        index_html = index_html.replace("</article>", curated_footer)
+    else:
+        index_html = INDEX_TEMPLATE
+    index_html = index_html.replace("{{STYLE_HASH}}", style_hash) \
         .replace("{{LOGO_HASH}}", logo_hash) \
         .replace("{{HEADER_LOGO_SVG}}", ZQK_HEADER_LOGO_SVG) \
         .replace("{{SIDEBAR_NAV_HTML}}", index_sidebar_html) \
@@ -1185,18 +1242,19 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
     with open(os.path.join(search_dir, "search-index.js"), "w", encoding="utf-8") as f:
         f.write(search_js)
 
-    # Generate clean root-level aliases and redirect stubs for all docs/* pages
-    # So that URLs like https://docs.zqk.dev/onboarding/COMMUNITY_FIRST_RUN or /specs/... work seamlessly
-    for item in doc_entries:
-        html_rel = item["html_rel"]
-        if html_rel.startswith("docs/"):
-            clean_alias_rel = html_rel[len("docs/"):]
-            alias_path = os.path.join(target_dir, clean_alias_rel)
-            if not os.path.exists(alias_path):
-                os.makedirs(os.path.dirname(alias_path), exist_ok=True)
-                alias_dir = os.path.dirname(clean_alias_rel)
-                rel_to_canonical = os.path.relpath(html_rel, alias_dir) if alias_dir else html_rel
-                redirect_html = f"""<!DOCTYPE html>
+    # Generate clean root-level aliases and redirect stubs for all docs/* pages (full mode only)
+    # In --public-curated mode, keep strictly <= 8 HTML files (index.html, 404.html, and 6 guides).
+    if not curated_mode:
+        for item in doc_entries:
+            html_rel = item["html_rel"]
+            if html_rel.startswith("docs/"):
+                clean_alias_rel = html_rel[len("docs/"):]
+                alias_path = os.path.join(target_dir, clean_alias_rel)
+                if not os.path.exists(alias_path):
+                    os.makedirs(os.path.dirname(alias_path), exist_ok=True)
+                    alias_dir = os.path.dirname(clean_alias_rel)
+                    rel_to_canonical = os.path.relpath(html_rel, alias_dir) if alias_dir else html_rel
+                    redirect_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -1210,8 +1268,8 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
 </body>
 </html>
 """
-                with open(alias_path, "w", encoding="utf-8") as f:
-                    f.write(redirect_html)
+                    with open(alias_path, "w", encoding="utf-8") as f:
+                        f.write(redirect_html)
 
     # Write custom 404.html for GitHub Pages with smart path resolution and branded fallback
     custom_404_html = CUSTOM_404_TEMPLATE.replace("{{STYLE_HASH}}", style_hash) \
@@ -1255,16 +1313,30 @@ def verify_tarball(tarball_path: str) -> bool:
         return False
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] in ("--help", "-h"):
-        print("Usage: generate_docs_portal.py [output_dir] | --verify <tarball>")
+    args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print("Usage: generate_docs_portal.py [--public-curated|--full-internal] [output_dir] | --verify <tarball>")
         sys.exit(0)
 
-    if len(sys.argv) > 1 and sys.argv[1] == "--verify":
-        if len(sys.argv) < 3:
+    if args and args[0] == "--verify":
+        if len(args) < 2:
             print("Error: --verify requires tarball path", file=sys.stderr)
             sys.exit(1)
-        ok = verify_tarball(sys.argv[2])
+        ok = verify_tarball(args[1])
         sys.exit(0 if ok else 1)
+
+    curated_mode = False
+    positional = []
+    for a in args:
+        if a == "--public-curated":
+            curated_mode = True
+        elif a == "--full-internal":
+            curated_mode = False
+        elif a.startswith("-"):
+            print(f"Error: unknown flag: {a}", file=sys.stderr)
+            sys.exit(1)
+        else:
+            positional.append(a)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     # Try git rev-parse first, fallback to ../../.. relative to this script
@@ -1276,7 +1348,7 @@ def main():
     except Exception:
         repo_root = os.path.abspath(os.path.join(script_dir, "../../.."))
 
-    output_dir = sys.argv[1] if len(sys.argv) > 1 else "dist-docs"
+    output_dir = positional[0] if positional else "dist-docs"
     
     if not os.path.isabs(output_dir):
         target_dir = os.path.join(repo_root, output_dir)
@@ -1284,7 +1356,7 @@ def main():
         target_dir = output_dir
 
     try:
-        build_portal(repo_root, target_dir)
+        build_portal(repo_root, target_dir, curated_mode=curated_mode)
     except Exception as e:
         print(f"Error generating documentation portal: {e}", file=sys.stderr)
         sys.exit(1)

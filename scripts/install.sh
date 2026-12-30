@@ -93,7 +93,7 @@ mkdir -p "$INSTALL_DIR" 2>/dev/null || true
 if [ -z "$MODE" ]; then
   if [ -t 0 ] && [ -t 1 ] && [ "$STANDALONE" != "1" ] && [ "$HEADLESS" != "1" ]; then
     echo "========================================================================"
-    echo "⚡ Welcome to ZQK (Zen Quantum Kernel) Installer"
+    echo "⚡ Welcome to ZQK Installer (Git-Backed Task Memory & 13-Language AST Search)"
     echo "========================================================================"
     echo "Choose your path:"
     echo "  1) Go Fast      — 98.8% agent token savings via zgrep in < 5 seconds"
@@ -629,9 +629,10 @@ if command -v zqk >/dev/null 2>&1 || [ -f "${INSTALL_DIR}/zqk" ]; then
     echo "========================================================================"
     echo "⚡ Go Fast — Drop into your agent rules (.cursorrules, CLAUDE.md, .clinerules):"
     echo "========================================================================"
-    echo "  • Search:  zgrep \"<query>\" --max-tokens 500 -f json"
-    echo "  • Go AST:  zgrep --ast --kind struct|func \"<name>\""
-    echo "  • Reindex: zgrep --reindex"
+    echo "  • Search:      zqk grep \"<query>\" --max-tokens 2000 -f compact"
+    echo "  • 13-Lang AST: zqk grep --ast --kind struct|func \"<name>\" --max-tokens 2000"
+    echo "  • Index:       zqk prime"
+    echo "  • Onboard:     zqk system agent-onboard --apply"
     echo ""
     echo "Ready to explore the kernel later? Run: zqk system start-here"
     echo "Docs: https://github.com/${REPO}#readme"
