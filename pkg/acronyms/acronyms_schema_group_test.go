@@ -56,11 +56,14 @@ func TestFormatTableGroupedByScheme_DisambiguatesHomonyms(t *testing.T) {
 	}
 }
 
+func newAcronymTestStore(t *testing.T) (context.Context, *pkgctx.SecurityContext, *mockStorageProvider) {
+	t.Helper()
+	return context.Background(), pkgctx.NewSystemSecurityContext(), newMockStorageProvider()
+}
+
 func seedCEFHomonymStore(t *testing.T) (context.Context, *pkgctx.SecurityContext, *mockStorageProvider) {
 	t.Helper()
-	store := newMockStorageProvider()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	ctx := context.Background()
+	ctx, secCtx, store := newAcronymTestStore(t)
 
 	require.NoError(t, store.Create(ctx, secCtx, Acronym{
 		Code: "CEF", FullName: "Community Evaluation Framework",
@@ -134,9 +137,7 @@ func TestLookupAllInStore_CEFHomonyms(t *testing.T) {
 // TestLookupAllInStore_SameSchemePolysemousSenses_GH3696 ensures two glossary_term
 // objects with the same code in the same vocabulary scheme are both returned.
 func TestLookupAllInStore_SameSchemePolysemousSenses_GH3696(t *testing.T) {
-	store := newMockStorageProvider()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	ctx := context.Background()
+	ctx, secCtx, store := newAcronymTestStore(t)
 
 	sense1 := Acronym{
 		Code:       "NODE",

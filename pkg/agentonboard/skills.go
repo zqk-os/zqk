@@ -346,12 +346,16 @@ func pruneStaleSkillCompanions(projectRoot, skillDirAbs string, companions map[s
 				}
 			}
 			if !hasPrefix {
-				_ = fileutil.RemoveAll(filepath.Join(skillDirAbs, name))
+				if err := fileutil.RemoveAll(filepath.Join(skillDirAbs, name)); err != nil {
+					return errfmt.Newf("remove stale companion dir %s", name).Wrap(err)
+				}
 			}
 			continue
 		}
 		if _, keep := companions[name]; !keep {
-			_ = fileutil.RemoveAll(filepath.Join(skillDirAbs, name))
+			if err := fileutil.RemoveAll(filepath.Join(skillDirAbs, name)); err != nil {
+				return errfmt.Newf("remove stale companion %s", name).Wrap(err)
+			}
 		}
 	}
 	return nil

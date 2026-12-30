@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/bootstrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -142,6 +143,25 @@ func lookupKernelSkillDoc(processDir, kernelID string) (kernelSkillDoc, bool) {
 				doc.Status = strings.TrimSpace(doc.Status)
 				return doc, true
 			}
+		}
+	}
+	return lookupEmbeddedKernelSkillDoc(kernelID)
+}
+
+func lookupEmbeddedKernelSkillDoc(kernelID string) (kernelSkillDoc, bool) {
+	files, err := bootstrap.ReadEmbeddedDir(embeddedDefaultSkillsDir)
+	if err != nil {
+		return kernelSkillDoc{}, false
+	}
+	for name, raw := range files {
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		var doc kernelSkillDoc
+		if yaml.Unmarshal(raw, &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.ID), kernelID) {
+			doc.Status = strings.TrimSpace(doc.Status)
+			return doc, true
 		}
 	}
 	return kernelSkillDoc{}, false
