@@ -7,16 +7,30 @@ description: |
   orchestrates work decoupled from IDE stdio streams.
   Pair with mcp proxy so IDE clients keep a stable stdio session while this
   process can be rebuilt or restarted.
+  Set --tls-cert, --tls-key, and --tls-ca (or ZQK_MCP_TLS_CERT, ZQK_MCP_TLS_KEY,
+  ZQK_MCP_TLS_CA) to serve TLS or mutual TLS (mTLS) for container-to-host wakes.
 
 flags:
   - name: "tcp"
     type: "string"
     default: "127.0.0.1:8443"
-    description: "TCP listen address for the MCP daemon (proxy default target)"
+    description: "TCP listen address for the MCP daemon (proxy default target; env: ZQK_MCP_TCP)"
   - name: "port"
     type: "int"
     default: 0
     description: "Optional TCP port shorthand (binds 127.0.0.1:<port>; overrides --tcp when > 0)"
+  - name: "tls-cert"
+    type: "string"
+    default: ""
+    description: "Path to TLS certificate PEM file (enables TLS if provided; env: ZQK_MCP_TLS_CERT)"
+  - name: "tls-key"
+    type: "string"
+    default: ""
+    description: "Path to TLS private key PEM file (env: ZQK_MCP_TLS_KEY)"
+  - name: "tls-ca"
+    type: "string"
+    default: ""
+    description: "Path to CA certificate PEM file for mutual TLS (mTLS) client verification (env: ZQK_MCP_TLS_CA)"
 
 args:
   type: "no_args"
@@ -27,6 +41,8 @@ help:
       command: "%s mcp daemon --tcp 127.0.0.1:8443"
     - comment: "Start daemon on a port shorthand"
       command: "%s mcp daemon --port 8443"
+    - comment: "Start mTLS daemon for container-to-host or remote clients"
+      command: "%s mcp daemon --tcp 0.0.0.0:8443 --tls-cert /path/to/server.crt --tls-key /path/to/server.key --tls-ca /path/to/ca.crt"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"

@@ -186,6 +186,9 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	if !isInitCommand {
+		if err := paths.ValidateProjectRootResolution(".", projectRoot); err != nil {
+			return err
+		}
 		if err := AuthMiddleware(cmd, projectRoot); err != nil {
 			return err
 		}
