@@ -173,6 +173,9 @@ func loadActiveAccounts(projectRoot string) []accountPersonaFields {
 	}
 	stamp := stampmemo.Of(paths.AccountIndexPath(projectRoot))
 	if stamp == 0 {
+		stamp = stampmemo.Of(paths.AccountsDirPath(projectRoot))
+	}
+	if stamp == 0 {
 		return nil
 	}
 	accs, err := activeAccounts.Load(projectRoot, stamp, func() ([]accountPersonaFields, error) {

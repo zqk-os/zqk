@@ -685,6 +685,7 @@
 ./cli_specs/system/quickstart_command.yaml
 ./cli_specs/system/rebuild_graph_projection_command.yaml
 ./cli_specs/system/recover_cas_command.yaml
+./cli_specs/system/reindex_command.yaml
 ./cli_specs/system/repair_cas_corruption_command.yaml
 ./cli_specs/system/reports/
 ./cli_specs/system/reports/blockers_command.yaml

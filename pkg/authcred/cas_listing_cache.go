@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
-
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 type listingFile struct {
@@ -41,6 +42,9 @@ var errListingIndex = errors.New("listing index missing or invalid")
 func loadListingIndex(indexPath string) (*listingValue, error) {
 	data, err := fileutil.ReadFile(indexPath)
 	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return scanListingIndexDir(filepath.Dir(indexPath))
+		}
 		return nil, err
 	}
 	var idx listingIndexFile
@@ -53,8 +57,54 @@ func loadListingIndex(indexPath string) (*listingValue, error) {
 	}, nil
 }
 
+func scanListingIndexDir(kindDir string) (*listingValue, error) {
+	entries, err := fileutil.ReadDir(kindDir)
+	if err != nil {
+		return nil, err
+	}
+	mappings := make(map[string]string)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, paths.YAMLExtension) || strings.HasPrefix(name, ".") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, paths.YAMLExtension)
+		if len(stem) != 64 {
+			continue
+		}
+		raw, readErr := fileutil.ReadFile(filepath.Join(kindDir, name))
+		if readErr != nil {
+			continue
+		}
+		var doc struct {
+			ID string `yaml:"id"`
+		}
+		if yaml.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		id := strings.TrimSpace(doc.ID)
+		if id != "" {
+			mappings[id] = stem
+		}
+	}
+	if len(mappings) == 0 {
+		return nil, errListingIndex
+	}
+	return &listingValue{
+		mappings: mappings,
+		files:    make(map[string]listingFile, len(mappings)),
+	}, nil
+}
+
 func listingFor(projectRoot, indexPath string) *listingValue {
-	v, err := listingIndexes.Load(projectRoot+"\x00"+indexPath, stampmemo.Of(indexPath), func() (*listingValue, error) {
+	stamp := stampmemo.Of(indexPath)
+	if stamp == 0 {
+		stamp = stampmemo.Of(filepath.Dir(indexPath))
+	}
+	v, err := listingIndexes.Load(projectRoot+"\x00"+indexPath, stamp, func() (*listingValue, error) {
 		return loadListingIndex(indexPath)
 	})
 	if err != nil {
