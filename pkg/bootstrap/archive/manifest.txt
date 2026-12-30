@@ -484,6 +484,7 @@
 ./cli_specs/scheduler/events/health_command.yaml
 ./cli_specs/scheduler/events_command.yaml
 ./cli_specs/scheduler/health_check_command.yaml
+./cli_specs/scheduler/heartbeat_gaps_command.yaml
 ./cli_specs/scheduler/history_command.yaml
 ./cli_specs/scheduler/issues_command.yaml
 ./cli_specs/scheduler/list_command.yaml
@@ -730,6 +731,7 @@
 ./cli_specs/system/validate_scenario_command.yaml
 ./cli_specs/system/vendor_purge_command.yaml
 ./cli_specs/system/verify_completion_command.yaml
+./cli_specs/system/wal_verify_command.yaml
 ./cli_specs/system/whoami_command.yaml
 ./cli_specs/system_command.yaml
 ./cli_specs/test/
