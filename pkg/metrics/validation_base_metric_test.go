@@ -75,3 +75,19 @@ func TestAsyncValidationMetricTitle(t *testing.T) {
 		t.Fatalf("title: %q", s)
 	}
 }
+
+func TestPersistAsyncValidationMetricsWithID_EmptyIDLogsWarning(t *testing.T) {
+	enableMetricsAndAsync(t)
+	logger, logBuf := newTestCaptureLogger()
+	store := newBoundaryStorage(nil, nil, nil)
+	vm := validation.NewValidationMetrics()
+	vm.Finalize()
+
+	persistAsyncValidationMetricsWithID(store, vm, "op-empty-id", logger, "")
+	if len(store.created) != 0 {
+		t.Fatalf("expected no persisted metrics for empty metricID, got %d", len(store.created))
+	}
+	if !strings.Contains(logBuf.String(), "Failed to build async validation base_metric") {
+		t.Fatalf("expected build failure log, got %q", logBuf.String())
+	}
+}
