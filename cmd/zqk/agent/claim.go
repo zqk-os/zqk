@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -105,9 +104,9 @@ func runClaim(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		if strings.TrimSpace(os.Getenv("ZQK_STRICT_CHECKOUT_ISOLATION")) == "1" {
 			return errfmt.Errorf("%s", guidance)
 		}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", guidance)
-	} else {
-		_, _ = agentclaim.AcquireCheckoutLease(proc.ProjectRoot(), who, 0)
+		cmd.PrintErrf("warning: %s\n", guidance)
+	} else if _, err := agentclaim.AcquireCheckoutLease(proc.ProjectRoot(), who, 0); err != nil {
+		cmd.PrintErrf("warning: acquire checkout lease: %v\n", err)
 	}
 	res, err := agentclaim.TryClaim(ctx, sp, sec, args[0], who, opts)
 	if err != nil {

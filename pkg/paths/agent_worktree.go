@@ -97,6 +97,10 @@ func pathUnderRoot(root, p string) bool {
 // worktrees created via `git worktree add` so ZQK_PROJECT_ROOT and CWD-based
 // root discovery honor them directly.
 func IsManagedAgentWorktreePath(p string) bool {
+	return matchAgentWorktreePath(p, true)
+}
+
+func matchAgentWorktreePath(p string, requireSeatedRoot bool) bool {
 	cleanP := filepath.Clean(strings.TrimSpace(p))
 	if cleanP == "" || cleanP == "." {
 		return false
@@ -104,12 +108,14 @@ func IsManagedAgentWorktreePath(p string) bool {
 	if isAgentWorktreeBucketPath(cleanP) {
 		return true
 	}
-	if isLinkedGitWorktreePath(cleanP) {
-		if seated := LoadBrandSettingsProjectRoot(cleanP); seated != "" && filepath.Clean(seated) != cleanP {
-			return true
-		}
+	if !isLinkedGitWorktreePath(cleanP) {
+		return false
 	}
-	return false
+	if !requireSeatedRoot {
+		return true
+	}
+	seated := LoadBrandSettingsProjectRoot(cleanP)
+	return seated != "" && filepath.Clean(seated) != cleanP
 }
 
 func isAgentWorktreeBucketPath(cleanP string) bool {
@@ -147,14 +153,7 @@ func isAgentWorktreeBucketPath(cleanP string) bool {
 // IsAgentWorktreePath reports whether path p is an isolated agent worktree directory
 // or a linked git worktree.
 func IsAgentWorktreePath(p string) bool {
-	cleanP := filepath.Clean(strings.TrimSpace(p))
-	if cleanP == "" || cleanP == "." {
-		return false
-	}
-	if isAgentWorktreeBucketPath(cleanP) {
-		return true
-	}
-	return isLinkedGitWorktreePath(cleanP)
+	return matchAgentWorktreePath(p, false)
 }
 
 const (
