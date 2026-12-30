@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/bootstrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -37,14 +38,55 @@ func CheckKernelSourceStatus(projectRoot, skillContent string) (string, error) {
 		return "", nil
 	}
 
-	status, found := lookupKernelSkillStatus(processDir, kernelID)
+	doc, found := lookupKernelSkillDoc(processDir, kernelID)
 	if !found {
 		return "", fmt.Errorf("kernel_source %s not found in kernel", kernelID)
 	}
-	if !isActiveKernelSkillStatus(status) {
-		return status, fmt.Errorf("kernel_source %s is inactive (status: %s)", kernelID, status)
+	if !isActiveKernelSkillStatus(doc.Status) {
+		return doc.Status, fmt.Errorf("kernel_source %s is inactive (status: %s)", kernelID, doc.Status)
 	}
-	return status, nil
+	if err := checkKernelSkillContentFreshness(kernelID, skillContent, doc); err != nil {
+		return doc.Status, err
+	}
+	return doc.Status, nil
+}
+
+type kernelSkillDoc struct {
+	ID                  string            `yaml:"id"`
+	Status              string            `yaml:"status"`
+	Title               string            `yaml:"title"`
+	Description         string            `yaml:"description"`
+	InstructionsSummary string            `yaml:"instructions_summary"`
+	Instructions        string            `yaml:"instructions"`
+	CompanionFiles      map[string]string `yaml:"companion_files"`
+}
+
+func checkKernelSkillContentFreshness(kernelID, skillContent string, doc kernelSkillDoc) error {
+	if strings.TrimSpace(ExtractFrontmatterField(skillContent, "seal_hash")) == "" {
+		return nil
+	}
+	if instructions := strings.TrimSpace(doc.Instructions); instructions != "" {
+		expectedBody := "\n\n" + paths.RewriteCanonicalCLIInvocations(instructions) + "\n"
+		body, hasFM := ExtractBody(skillContent)
+		if hasFM && ComputeBodyHash(body) != ComputeBodyHash(expectedBody) {
+			return fmt.Errorf("kernel_source %s content changed; skill pack is stale (run '%s' to refresh)",
+				kernelID, paths.CLIUsage("agent", "roster", "export"))
+		}
+	}
+	expectedCompHash := ""
+	if len(doc.CompanionFiles) > 0 {
+		h, herr := ComputeCompanionsManifestHash(CompanionBytesFromStrings(doc.CompanionFiles))
+		if herr != nil {
+			return fmt.Errorf("kernel_source %s invalid companion_files: %w", kernelID, herr)
+		}
+		expectedCompHash = h
+	}
+	actualCompHash := strings.TrimSpace(ExtractFrontmatterField(skillContent, "seal_companions_hash"))
+	if expectedCompHash != actualCompHash {
+		return fmt.Errorf("kernel_source %s companion_files changed; skill pack is stale (run '%s' to refresh)",
+			kernelID, paths.CLIUsage("agent", "roster", "export"))
+	}
+	return nil
 }
 
 func isActiveKernelSkillStatus(status string) bool {
@@ -56,7 +98,7 @@ func isActiveKernelSkillStatus(status string) bool {
 	}
 }
 
-func lookupKernelSkillStatus(processDir, kernelID string) (string, bool) {
+func lookupKernelSkillDoc(processDir, kernelID string) (kernelSkillDoc, bool) {
 	candidates := []struct {
 		dir       string
 		indexFile string
@@ -72,8 +114,8 @@ func lookupKernelSkillStatus(processDir, kernelID string) (string, bool) {
 		// 1. Prefer CAS index if present so stale historical hash files are ignored.
 		indexPath := filepath.Join(c.dir, c.indexFile)
 		if rawIdx, err := fileutil.ReadFile(indexPath); err == nil {
-			if status, ok := lookupStatusViaCASIndex(c.dir, rawIdx, kernelID); ok {
-				return status, true
+			if doc, ok := lookupDocViaCASIndex(c.dir, rawIdx, kernelID); ok {
+				return doc, true
 			}
 			// Index exists for this directory; if the ID is not in the index, check the other dir.
 			continue
@@ -96,19 +138,36 @@ func lookupKernelSkillStatus(processDir, kernelID string) (string, bool) {
 			if rerr != nil {
 				continue
 			}
-			var doc struct {
-				ID     string `yaml:"id"`
-				Status string `yaml:"status"`
-			}
+			var doc kernelSkillDoc
 			if yaml.Unmarshal(raw, &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.ID), kernelID) {
-				return strings.TrimSpace(doc.Status), true
+				doc.Status = strings.TrimSpace(doc.Status)
+				return doc, true
 			}
 		}
 	}
-	return "", false
+	return lookupEmbeddedKernelSkillDoc(kernelID)
 }
 
-func lookupStatusViaCASIndex(kindDir string, rawIdx []byte, kernelID string) (string, bool) {
+func lookupEmbeddedKernelSkillDoc(kernelID string) (kernelSkillDoc, bool) {
+	files, err := bootstrap.ReadEmbeddedDir(embeddedDefaultSkillsDir)
+	if err != nil {
+		return kernelSkillDoc{}, false
+	}
+	for name, raw := range files {
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		var doc kernelSkillDoc
+		if yaml.Unmarshal(raw, &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.ID), kernelID) {
+			doc.Status = strings.TrimSpace(doc.Status)
+			return doc, true
+		}
+	}
+	return kernelSkillDoc{}, false
+}
+
+func lookupDocViaCASIndex(kindDir string, rawIdx []byte, kernelID string) (kernelSkillDoc, bool) {
 	// Support both flat map[string]string and wrapped {"id_to_hash": map[string]string}.
 	var flat map[string]string
 	var hash string
@@ -130,7 +189,7 @@ func lookupStatusViaCASIndex(kindDir string, rawIdx []byte, kernelID string) (st
 		}
 	}
 	if hash == "" {
-		return "", false
+		return kernelSkillDoc{}, false
 	}
 
 	candidates := []string{
@@ -149,12 +208,11 @@ func lookupStatusViaCASIndex(kindDir string, rawIdx []byte, kernelID string) (st
 		if err != nil {
 			continue
 		}
-		var doc struct {
-			Status string `yaml:"status"`
-		}
+		var doc kernelSkillDoc
 		if yaml.Unmarshal(raw, &doc) == nil {
-			return strings.TrimSpace(doc.Status), true
+			doc.Status = strings.TrimSpace(doc.Status)
+			return doc, true
 		}
 	}
-	return "", false
+	return kernelSkillDoc{}, false
 }

@@ -120,6 +120,16 @@ func VerifyWorkspaceSkillSeals(projectRoot string) (*WorkspaceSkillSealSummary, 
 			summary.FailedNames = append(summary.FailedNames, name)
 			continue
 		}
+		if raw, rerr := fileutil.ReadFile(filepath.Join(skillDir, "SKILL.md")); rerr == nil {
+			if _, ksErr := CheckKernelSourceStatus(projectRoot, string(raw)); ksErr != nil {
+				summary.Failed = append(summary.Failed, WorkspaceSkillSealFailure{
+					Skill: name,
+					Error: ksErr.Error(),
+				})
+				summary.FailedNames = append(summary.FailedNames, name)
+				continue
+			}
+		}
 		summary.Verified++
 	}
 

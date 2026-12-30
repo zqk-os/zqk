@@ -150,6 +150,8 @@ type TaskPromptOptions struct {
 	PromptTemplateID string
 	// StrictTokenBudget fails closed when the assembled prompt's estimated tokens exceed TokenBudget (>0).
 	StrictTokenBudget bool
+	// GlossarySection is a pre-formatted "## Glossary Definitions" block for terms referenced by the target item.
+	GlossarySection string
 }
 
 // FormatModelRoutingLine formats the canonical Model Routing line emitted in prompts
@@ -497,6 +499,11 @@ func assemblePromptCandidates(
 		addCandidate("ambient", "kernel:observer", PrecedenceAdvisory, 0.7, false, "code search observer for coding work class", ambientSection+"\n")
 	} else {
 		addAttr("ambient", "kernel:observer", PrecedenceAdvisory, false, fmt.Sprintf("omitted for work_class=%s scope=%s", opts.WorkClass, scope), "")
+	}
+	if opts.GlossarySection != "" {
+		addCandidate("glossary", "kernel:glossary_terms", PrecedenceAdvisory, 0.75, false, "glossary definitions for terms referenced by target item", opts.GlossarySection+"\n")
+	} else {
+		addAttr("glossary", "kernel:glossary_terms", PrecedenceAdvisory, false, "no matching glossary terms in target item", "")
 	}
 	if opts.UpstreamDeliverables != "" {
 		addCandidate("upstream_deliverables", "kernel:dependencies", PrecedenceMerge, 0.95, false, "verified upstream task deliverables", opts.UpstreamDeliverables+"\n")

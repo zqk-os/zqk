@@ -59,21 +59,32 @@ func seedPriorityPlanForHaltedTest(t *testing.T, provider storage.ObjectStorageP
 	}, objects.ObjectStatusInProgress)
 }
 
+func setupHaltedPlanTest(t *testing.T, planID, status string) (string, storage.ObjectStorageProvider, func() string) {
+	t.Helper()
+
+	tempDir, provider := setupRequirementsTestStorage(t)
+	seedPriorityPlanForHaltedTest(t, provider, planID, status)
+
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	readStatus := func() string {
+		t.Helper()
+		got, err := provider.Read(ctx, secCtx, planID)
+		require.NoError(t, err)
+		return objects.GetString(got, objects.FieldKeyStatus)
+	}
+	return tempDir, provider, readStatus
+}
+
 func TestPriorityPlanHaltedTransitions_GH3712(t *testing.T) {
 	t.Run("in_progress_to_blocked_and_paused_and_back", func(t *testing.T) {
-		tempDir, provider := setupRequirementsTestStorage(t)
 		planID := "PRI-3712-INPROG"
-		seedPriorityPlanForHaltedTest(t, provider, planID, objects.ObjectStatusInProgress)
-
-		ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
-		secCtx := pkgctx.NewSystemSecurityContext()
+		tempDir, provider, readStatus := setupHaltedPlanTest(t, planID, objects.ObjectStatusInProgress)
 
 		// Operational Dynamic Proof: demote in_progress -> blocked
 		out, err := executeObjectCommand(t, tempDir, provider, "demote", planID, "--to", objects.ObjectStatusBlocked)
 		require.NoError(t, err, "demote to blocked failed: %s", out)
-		got, err := provider.Read(ctx, secCtx, planID)
-		require.NoError(t, err)
-		assert.Equal(t, objects.ObjectStatusBlocked, objects.GetString(got, objects.FieldKeyStatus))
+		assert.Equal(t, objects.ObjectStatusBlocked, readStatus())
 
 		// Dry-run promote blocked -> in_progress
 		out, err = executeObjectCommand(t, tempDir, provider, "promote", planID, "--dry-run", "--to", objects.ObjectStatusInProgress)
@@ -82,32 +93,22 @@ func TestPriorityPlanHaltedTransitions_GH3712(t *testing.T) {
 		// Promote blocked -> in_progress
 		out, err = executeObjectCommand(t, tempDir, provider, "promote", planID, "--to", objects.ObjectStatusInProgress)
 		require.NoError(t, err, "promote from blocked to in_progress failed: %s", out)
-		got, err = provider.Read(ctx, secCtx, planID)
-		require.NoError(t, err)
-		assert.Equal(t, objects.ObjectStatusInProgress, objects.GetString(got, objects.FieldKeyStatus))
+		assert.Equal(t, objects.ObjectStatusInProgress, readStatus())
 
 		// Demote in_progress -> paused
 		out, err = executeObjectCommand(t, tempDir, provider, "demote", planID, "--to", objects.ObjectStatusPaused)
 		require.NoError(t, err, "demote to paused failed: %s", out)
-		got, err = provider.Read(ctx, secCtx, planID)
-		require.NoError(t, err)
-		assert.Equal(t, objects.ObjectStatusPaused, objects.GetString(got, objects.FieldKeyStatus))
+		assert.Equal(t, objects.ObjectStatusPaused, readStatus())
 
 		// Promote paused -> in_progress
 		out, err = executeObjectCommand(t, tempDir, provider, "promote", planID)
 		require.NoError(t, err, "promote from paused failed: %s", out)
-		got, err = provider.Read(ctx, secCtx, planID)
-		require.NoError(t, err)
-		assert.Equal(t, objects.ObjectStatusInProgress, objects.GetString(got, objects.FieldKeyStatus))
+		assert.Equal(t, objects.ObjectStatusInProgress, readStatus())
 	})
 
 	t.Run("negative_adversarial_boundaries_from_in_progress", func(t *testing.T) {
-		tempDir, provider := setupRequirementsTestStorage(t)
 		planID := "PRI-3712-NEG"
-		seedPriorityPlanForHaltedTest(t, provider, planID, objects.ObjectStatusInProgress)
-
-		ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
-		secCtx := pkgctx.NewSystemSecurityContext()
+		tempDir, provider, readStatus := setupHaltedPlanTest(t, planID, objects.ObjectStatusInProgress)
 
 		// Cannot demote in_progress -> active (check valve)
 		_, err := executeObjectCommand(t, tempDir, provider, "demote", planID, "--to", objects.ObjectStatusActive)
@@ -121,8 +122,6 @@ func TestPriorityPlanHaltedTransitions_GH3712(t *testing.T) {
 		_, err = executeObjectCommand(t, tempDir, provider, "demote", planID)
 		require.Error(t, err)
 
-		got, readErr := provider.Read(ctx, secCtx, planID)
-		require.NoError(t, readErr)
-		assert.Equal(t, objects.ObjectStatusInProgress, objects.GetString(got, objects.FieldKeyStatus))
+		assert.Equal(t, objects.ObjectStatusInProgress, readStatus())
 	})
 }
