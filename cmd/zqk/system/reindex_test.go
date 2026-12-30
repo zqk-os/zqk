@@ -15,7 +15,7 @@ import (
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -51,15 +51,20 @@ func TestNewReindexCmd_StaticFloorInvariant(t *testing.T) {
 	assert.NotNil(t, cmd.Flags().Lookup("dry-run"))
 }
 
+func newReindexTempProject(t *testing.T) (tmpDir, backlogDir string) {
+	t.Helper()
+	tmpDir = t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, tmpDir, nil)
+	backlogDir = filepath.Join(tmpDir, paths.ProcessBacklogDir)
+	require.NoError(t, fileutil.MkdirAll(backlogDir, paths.DirPerm755))
+	return tmpDir, backlogDir
+}
+
 func TestReindexCmd_OperationalDynamicProof_RebuildsWithoutInit(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	testkit.RegisterTempProjectTeardown(t, tmpDir, nil)
-
-	backlogDir := filepath.Join(tmpDir, paths.ProcessBacklogDir)
+	tmpDir, backlogDir := newReindexTempProject(t)
 	goalsDir := filepath.Join(tmpDir, paths.ProcessDir, "goals")
-	require.NoError(t, fileutil.MkdirAll(backlogDir, paths.DirPerm755))
 	require.NoError(t, fileutil.MkdirAll(goalsDir, paths.DirPerm755))
 
 	writeObj := func(dir, id, kind string) string {
@@ -96,19 +101,20 @@ func TestReindexCmd_OperationalDynamicProof_RebuildsWithoutInit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, outAll, "Reindexed 2 kind(s)")
 
-	bliCAS := filecas.NewContentAddressableStorage(backlogDir, "backlog_item")
-	gotBLI, err := bliCAS.GetHashForID("BLI-REINDEX-1")
-	require.NoError(t, err)
-	assert.Equal(t, bliHash, gotBLI)
-
-	goalCAS := filecas.NewContentAddressableStorage(goalsDir, "goal")
-	gotGoal, err := goalCAS.GetHashForID("GOAL-REINDEX-1")
-	require.NoError(t, err)
-	assert.Equal(t, goalHash, gotGoal)
-
 	// Confirm no starter priority_plans or policies were seeded.
 	_, starterErr := fileutil.Stat(filepath.Join(tmpDir, paths.ProcessDir, "priority_plans"))
 	assert.True(t, fileutil.IsNotExist(starterErr), "reindex must not seed starter objects")
+
+	store, err := storage.GetFileObjectStorageForTest(tmpDir)
+	require.NoError(t, err)
+	testkit.RegisterStorageTestCleanup(t, tmpDir, store)
+	gotBLIPath, err := store.GetObjectFilePath("BLI-REINDEX-1", "backlog_item")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(backlogDir, bliHash+".yaml"), gotBLIPath)
+
+	gotGoalPath, err := store.GetObjectFilePath("GOAL-REINDEX-1", "goal")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(goalsDir, goalHash+".yaml"), gotGoalPath)
 }
 
 func TestReindexCmd_NegativeAdversarialBoundary(t *testing.T) {
@@ -122,10 +128,7 @@ func TestReindexCmd_NegativeAdversarialBoundary(t *testing.T) {
 	assert.Contains(t, err.Error(), "process directory")
 
 	// Unknown kind.
-	tmpDir := t.TempDir()
-	testkit.RegisterTempProjectTeardown(t, tmpDir, nil)
-	backlogDir := filepath.Join(tmpDir, paths.ProcessBacklogDir)
-	require.NoError(t, fileutil.MkdirAll(backlogDir, paths.DirPerm755))
+	tmpDir, backlogDir := newReindexTempProject(t)
 	_, errUnknown := executeReindexCmd(tmpDir, "--kind", "nonexistent_kind_xyz")
 	require.Error(t, errUnknown)
 	assert.Contains(t, errUnknown.Error(), "unknown object kind")
