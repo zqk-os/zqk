@@ -35,51 +35,13 @@ func runGeneratePipelineOutcomeKeys(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	registryPath := wave10OptionalFlagString(cmd, "registry")
-	output := wave10OptionalFlagString(cmd, "output")
-
-	if registryPath == emptyValue {
-		if projectRoot != emptyValue {
-			registryPath = filepath.Join(projectRoot, paths.ProcessInternalPipelineOutcomeKeysFile)
-		} else {
-			abs, err := filepath.Abs(paths.ProcessInternalPipelineOutcomeKeysFile)
-			if err != nil {
-				return errfmt.Newf("resolve registry path").Wrap(err)
-			}
-			registryPath = abs
-		}
-	} else if !filepath.IsAbs(registryPath) {
-		base := projectRoot
-		if base == emptyValue {
-			var err error
-			base, err = fileutil.Getwd()
-			if err != nil {
-				return errfmt.Newf("getwd").Wrap(err)
-			}
-		}
-		registryPath = filepath.Join(base, registryPath)
+	registryPath, err := resolveOutcomeKeyPath(wave10OptionalFlagString(cmd, "registry"), projectRoot, paths.ProcessInternalPipelineOutcomeKeysFile)
+	if err != nil {
+		return err
 	}
-
-	if output == emptyValue {
-		if projectRoot != emptyValue {
-			output = filepath.Join(projectRoot, "pkg", "pipeline", "outcome_keys.go")
-		} else {
-			abs, err := filepath.Abs(filepath.Join("pkg", "pipeline", "outcome_keys.go"))
-			if err != nil {
-				return errfmt.Newf("resolve output path").Wrap(err)
-			}
-			output = abs
-		}
-	} else if !filepath.IsAbs(output) {
-		base := projectRoot
-		if base == emptyValue {
-			var err error
-			base, err = fileutil.Getwd()
-			if err != nil {
-				return errfmt.Newf("getwd").Wrap(err)
-			}
-		}
-		output = filepath.Join(base, output)
+	output, err := resolveOutcomeKeyPath(wave10OptionalFlagString(cmd, "output"), projectRoot, filepath.Join("pkg", "pipeline", "outcome_keys.go"))
+	if err != nil {
+		return err
 	}
 
 	logging.Fluent(logger).Info("Generating pipeline outcome keys").
@@ -108,4 +70,28 @@ func runGeneratePipelineOutcomeKeys(cmd *cobra.Command, _ []string) error {
 		Log()
 
 	return nil
+}
+
+func resolveOutcomeKeyPath(flagVal, projectRoot, defaultRel string) (string, error) {
+	if flagVal == emptyValue {
+		if projectRoot != emptyValue {
+			return filepath.Join(projectRoot, defaultRel), nil
+		}
+		abs, err := filepath.Abs(defaultRel)
+		if err != nil {
+			return "", errfmt.Newf("resolve path").Wrap(err)
+		}
+		return abs, nil
+	}
+	if filepath.IsAbs(flagVal) {
+		return flagVal, nil
+	}
+	if projectRoot == emptyValue {
+		var err error
+		projectRoot, err = fileutil.Getwd()
+		if err != nil {
+			return "", errfmt.Newf("getwd").Wrap(err)
+		}
+	}
+	return filepath.Join(projectRoot, flagVal), nil
 }
