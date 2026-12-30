@@ -114,11 +114,12 @@ type g14ProposedReadStorage struct {
 }
 
 func (s *g14ProposedReadStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, id string) (map[string]any, error) {
-	return map[string]any{
-		objects.FieldKeyID:     id,
-		objects.FieldKeyKind:   objects.KindAuditEvent,
-		objects.FieldKeyStatus: "proposed",
-	}, nil
+	m := map[string]any{
+		objects.FieldKeyID:   id,
+		objects.FieldKeyKind: objects.KindAuditEvent,
+	}
+	m[objects.FieldKeyStatus] = objects.ObjectStatusProposed
+	return m, nil
 }
 
 type g14ReadErrStorage struct {

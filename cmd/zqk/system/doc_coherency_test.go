@@ -33,12 +33,13 @@ func resolveTestProjectRoot(t *testing.T) string {
 	return root
 }
 
-// CRIT-1790914690287150000-63ea0c38: README Layer 2 identifiers match kinds.go constants
+// CRIT-1790914690287150000-63ea0c38: Architecture Layer 2 identifiers match kinds.go constants
 func TestDocCoherency_CRIT_README_Identifiers(t *testing.T) {
 	root := resolveTestProjectRoot(t)
-	content, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
+	archPath := filepath.Join(root, "docs", "architecture", "ARCHITECTURE.md")
+	content, err := fileutil.ReadFile(archPath)
 	if err != nil {
-		t.Fatalf("failed to read README.md: %v", err)
+		t.Fatalf("failed to read docs/architecture/ARCHITECTURE.md: %v", err)
 	}
 	text := string(content)
 
@@ -46,7 +47,7 @@ func TestDocCoherency_CRIT_README_Identifiers(t *testing.T) {
 	layer2Pattern := regexp.MustCompile(`\|\s*\*\*Layer 2\*\*\s*\|[^\n]+`)
 	loc := layer2Pattern.FindString(text)
 	if loc == "" {
-		t.Fatalf("could not find Layer 2 table row in README.md")
+		t.Fatalf("could not find Layer 2 table row in docs/architecture/ARCHITECTURE.md")
 	}
 
 	// Must contain Goal, BacklogItem, Decision
@@ -66,26 +67,34 @@ func TestDocCoherency_CRIT_README_Identifiers(t *testing.T) {
 	}
 }
 
-// CRIT-1790914693702825000-55bed4ac: README state machine planes match lifecycle spec
+// CRIT-1790914693702825000-55bed4ac: Architecture state machine planes match lifecycle spec
 func TestDocCoherency_CRIT_README_Planes(t *testing.T) {
 	root := resolveTestProjectRoot(t)
-	content, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
+	readmeContent, err := fileutil.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
 		t.Fatalf("failed to read README.md: %v", err)
 	}
-	text := string(content)
+	archContent, err := fileutil.ReadFile(filepath.Join(root, "docs", "architecture", "ARCHITECTURE.md"))
+	if err != nil {
+		t.Fatalf("failed to read docs/architecture/ARCHITECTURE.md: %v", err)
+	}
+	readmeText := string(readmeContent)
+	archText := string(archContent)
 
-	// Ensure phantom plane names do not appear in README
+	// Ensure phantom plane names do not appear in README or ARCHITECTURE
 	phantomPlanes := []string{"PlaneDraft", "PlaneStaged", "PlanePromoted"}
 	for _, p := range phantomPlanes {
-		if strings.Contains(text, p) {
+		if strings.Contains(readmeText, p) {
 			t.Errorf("README.md contains obsolete plane constant: %s", p)
+		}
+		if strings.Contains(archText, p) {
+			t.Errorf("docs/architecture/ARCHITECTURE.md contains obsolete plane constant: %s", p)
 		}
 	}
 
 	// Ensure membrane description accurately references Draft -> Promoted
-	if !strings.Contains(text, "`Draft` → `Promoted`") && !strings.Contains(text, "Draft") {
-		t.Errorf("README.md membrane section does not reference Draft plane")
+	if !strings.Contains(archText, "`Draft` → `Promoted`") && !strings.Contains(archText, "Draft") {
+		t.Errorf("docs/architecture/ARCHITECTURE.md membrane section does not reference Draft plane")
 	}
 }
 

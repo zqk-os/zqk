@@ -87,7 +87,16 @@ func TestPlan361Group11_OrphanCleanupCoordination(t *testing.T) {
 	)
 }
 
+type g11ActiveShutdownCoordinator struct{}
+
+func (g11ActiveShutdownCoordinator) RegisterQueue(caspkg.QueueShutdownHandler) {}
+func (g11ActiveShutdownCoordinator) IsShutdownInitiated() bool                 { return false }
+
 func TestPlan361Group11_OrphanCleanupFallback(t *testing.T) {
+	prevCoord := caspkg.GlobalShutdownCoordinator
+	caspkg.GlobalShutdownCoordinator = g11ActiveShutdownCoordinator{}
+	t.Cleanup(func() { caspkg.GlobalShutdownCoordinator = prevCoord })
+
 	root := newSystemWave2TempRoot(t)
 	t.Setenv("ZQK_PROJECT_ROOT", root)
 

@@ -16,6 +16,7 @@ import (
 
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/projecttemp"
 	"github.com/zqk-os/zqk/pkg/scheduler"
@@ -181,9 +182,61 @@ func TestPlan361G13_SealSkill_DirectGuards(t *testing.T) {
 }
 
 func TestPlan361G13_SeedDefaultAgentSeating_ExecuteAndMissingRoot(t *testing.T) {
+	resetSchemaCaches := func() {
+		objects.ResetGlobalFieldRegistryForTesting()
+		objects.ResetGlobalKindMapperForTesting()
+		objects.ResetGlobalKindMappingsConfig()
+	}
+	resetSchemaCaches()
+	t.Cleanup(resetSchemaCaches)
+
 	project := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "cmd.system.seed.seating",
 		SeedSchemaPlane: true,
+		AppendStagesBeforeStorage: func(root string) []testkit.NamedTestStep {
+			return []testkit.NamedTestStep{
+				{
+					Name: "seed_agent_pack_specs",
+					Fn: func() error {
+						copies := []struct {
+							srcDir string
+							dstDir string
+						}{
+							{
+								srcDir: filepath.Join("..", "..", "..", "packs", "agent", "specs"),
+								dstDir: filepath.Join(root, ".zqk", "specs", "objects"),
+							},
+							{
+								srcDir: filepath.Join("..", "..", "..", "packs", "agent", "lifecycles"),
+								dstDir: filepath.Join(root, ".zqk", "specs", "lifecycles"),
+							},
+						}
+						for _, c := range copies {
+							if err := fileutil.MkdirAll(c.dstDir, paths.DirPerm755); err != nil {
+								return err
+							}
+							entries, err := os.ReadDir(c.srcDir)
+							if err != nil {
+								return err
+							}
+							for _, e := range entries {
+								if e.IsDir() || filepath.Ext(e.Name()) != ".yaml" {
+									continue
+								}
+								data, err := fileutil.ReadFile(filepath.Join(c.srcDir, e.Name()))
+								if err != nil {
+									return err
+								}
+								if err := fileutil.WriteFile(filepath.Join(c.dstDir, e.Name()), data, paths.FilePerm600); err != nil {
+									return err
+								}
+							}
+						}
+						return nil
+					},
+				},
+			}
+		},
 	})
 	t.Cleanup(func() {
 		teardownSystemWave2TempRoot(project.Root)

@@ -343,21 +343,25 @@ func TestPlan361G12_RepairYAMLPipeline(t *testing.T) {
 	if err := fileutil.MkdirAll(specsObjDir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir specs/objects: %v", err)
 	}
-	repoSpecsDir := filepath.Join("..", "..", "..", ".zqk", "specs", "objects")
-	if walkErr := filepath.WalkDir(repoSpecsDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for _, repoSpecsDir := range []string{
+		filepath.Join("..", "..", "..", ".zqk", "specs", "objects"),
+		filepath.Join("..", "..", "..", "packs", "work", "specs"),
+	} {
+		if walkErr := filepath.WalkDir(repoSpecsDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
+				return nil
+			}
+			data, readErr := fileutil.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			return fileutil.WriteFile(filepath.Join(specsObjDir, d.Name()), data, paths.FilePerm600)
+		}); walkErr != nil {
+			t.Fatalf("copy repo specs from %s: %v", repoSpecsDir, walkErr)
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".yaml") {
-			return nil
-		}
-		data, readErr := fileutil.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		return fileutil.WriteFile(filepath.Join(specsObjDir, d.Name()), data, paths.FilePerm600)
-	}); walkErr != nil {
-		t.Fatalf("copy repo specs: %v", walkErr)
 	}
 	cmd := &cobra.Command{Use: "repair-yaml"}
 	bindWave2SystemCmd(cmd, root, "table")
