@@ -10,10 +10,21 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 DRY_RUN=0
-if [[ "${1:-}" == "--dry-run" ]]; then
-  DRY_RUN=1
-  echo "🔍 [DRY RUN] Will generate and verify portal without pushing to remote."
-fi
+PORTAL_MODE="--public-curated"
+for arg in "$@"; do
+  case "${arg}" in
+    --dry-run)
+      DRY_RUN=1
+      echo "🔍 [DRY RUN] Will generate and verify portal without pushing to remote."
+      ;;
+    --full-internal)
+      PORTAL_MODE="--full-internal"
+      ;;
+    --public-curated)
+      PORTAL_MODE="--public-curated"
+      ;;
+  esac
+done
 
 if [[ "${DRY_RUN}" -eq 0 && "${GITHUB_ACTIONS:-}" == "true" && -z "${DOCS_PAT:-}" ]]; then
   echo "ERROR: DOCS_PAT is required to publish docs.zqk.dev from GitHub Actions. GITHUB_TOKEN cannot write zqk-os/zqk-docs. Configure RELEASE_PUBLISH_TOKEN or DOCS_DEPLOY_TOKEN." >&2
@@ -71,7 +82,7 @@ fi
 echo "🚀 [1/4] Generating static documentation portal into ${BUILD_DIR} from ZQK Core..."
 validate_build_dir "${BUILD_DIR}"
 rm -rf "${BUILD_DIR}"
-python3 "${SCRIPT_DIR}/generate_docs_portal.py" "${BUILD_DIR}"
+python3 "${SCRIPT_DIR}/generate_docs_portal.py" "${PORTAL_MODE}" "${BUILD_DIR}"
 
 echo "⚙️ [2/4] Injecting GitHub Pages CNAME and .nojekyll markers..."
 echo "${CUSTOM_DOMAIN}" > "${BUILD_DIR}/CNAME"
