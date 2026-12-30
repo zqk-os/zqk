@@ -89,12 +89,36 @@ func pathUnderRoot(root, p string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(fileutil.PathSeparator))
 }
 
-// IsAgentWorktreePath reports whether path p is an isolated agent worktree directory.
-func IsAgentWorktreePath(p string) bool {
+// IsManagedAgentWorktreePath reports whether path p is an orchestrator-managed
+// isolated agent-task worktree (under zqk-worktrees, .zqk/worktrees,
+// ZQK_AGENT_WORKTREE_ROOT, /tmp/ATK-*, or a linked git worktree explicitly
+// seated to a parent kernel via config/zqk-local.yaml).
+// Unlike IsAgentWorktreePath, this returns false for standalone linked git
+// worktrees created via `git worktree add` so ZQK_PROJECT_ROOT and CWD-based
+// root discovery honor them directly.
+func IsManagedAgentWorktreePath(p string) bool {
+	return matchAgentWorktreePath(p, true)
+}
+
+func matchAgentWorktreePath(p string, requireSeatedRoot bool) bool {
 	cleanP := filepath.Clean(strings.TrimSpace(p))
 	if cleanP == "" || cleanP == "." {
 		return false
 	}
+	if isAgentWorktreeBucketPath(cleanP) {
+		return true
+	}
+	if !isLinkedGitWorktreePath(cleanP) {
+		return false
+	}
+	if !requireSeatedRoot {
+		return true
+	}
+	seated := LoadBrandSettingsProjectRoot(cleanP)
+	return seated != "" && filepath.Clean(seated) != cleanP
+}
+
+func isAgentWorktreeBucketPath(cleanP string) bool {
 	sep := string(filepath.Separator)
 	if strings.Contains(cleanP, sep+agentWorktreeTempBucket+sep) || strings.HasSuffix(cleanP, sep+agentWorktreeTempBucket) {
 		return true
@@ -123,7 +147,13 @@ func IsAgentWorktreePath(p string) bool {
 			return true
 		}
 	}
-	return isLinkedGitWorktreePath(cleanP)
+	return false
+}
+
+// IsAgentWorktreePath reports whether path p is an isolated agent worktree directory
+// or a linked git worktree.
+func IsAgentWorktreePath(p string) bool {
+	return matchAgentWorktreePath(p, false)
 }
 
 const (
