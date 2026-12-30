@@ -8,6 +8,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+var (
+	newRestartShutdownCmd = NewShutdownCmd
+	newRestartStartCmd    = NewStartCmd
+)
+
 func NewRestartCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemRestartCommandBuilder(), &cobra.Command{
 		Run: func(cmd *cobra.Command, args []string) {
@@ -15,11 +20,11 @@ func NewRestartCmd() *cobra.Command {
 			logging.FluentEvent(logger).Info("Initiating system daemon restart...").Log()
 
 			// Shutdown system daemons cleanly
-			shutdownCmd := NewShutdownCmd()
+			shutdownCmd := newRestartShutdownCmd()
 			shutdownCmd.Run(shutdownCmd, args)
 
 			// Start system daemons
-			startCmd := NewStartCmd()
+			startCmd := newRestartStartCmd()
 			startCmd.Run(startCmd, args)
 		},
 	})
