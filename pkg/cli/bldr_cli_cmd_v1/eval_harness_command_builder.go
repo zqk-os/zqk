@@ -28,7 +28,7 @@ func NewEvalHarnessCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("provider", "", "harness", "Executor provider name (harness)")
 	builder.AddStringFlag("workdir", "", "", "Optional base working directory fallback")
 	builder.AddStringFlag("timeout", "", "5m", "Per-arm execution timeout (e.g. 30s, 5m)")
-	builder.AddStringFlag("skill-target-dir", "", ".claude/skills", "Relative directory inside arm workdir where the skill is staged for with-skill")
+	builder.AddStringFlag("skill-target-dir", "", "", "Relative directory inside arm workdir where the skill is staged for with-skill (required when staging a skill unless set in --config)")
 	builder.AddIntFlag("repeats", "", 1, "Number of repeated runs per scenario")
 	builder.AddStringFlag("format", "f", "table", "Output format (table, json, yaml)")
 	builder.WithCommonFlags(false, nil)

@@ -50,9 +50,9 @@ flags:
     description: "Per-arm execution timeout (e.g. 30s, 5m)"
   - name: skill-target-dir
     type: string
-    default: .claude/skills
+    default: ""
     required: false
-    description: "Relative directory inside arm workdir where the skill is staged for with-skill"
+    description: "Relative directory inside arm workdir where the skill is staged for with-skill (required when staging a skill unless set in --config)"
   - name: repeats
     type: int
     default: 1

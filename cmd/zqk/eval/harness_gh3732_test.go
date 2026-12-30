@@ -53,12 +53,12 @@ rubrics:
 	scriptBody := `#!/bin/sh
 set -eu
 if [ "$ZQK_EVAL_ARM" = "baseline" ]; then
-  if [ -e ".claude/skills/SKILL-CLI/SKILL.md" ]; then
+  if [ -e ".agents/skills/SKILL-CLI/SKILL.md" ]; then
     exit 9
   fi
   echo "Baseline commentary only."
 else
-  if [ ! -f ".claude/skills/SKILL-CLI/SKILL.md" ]; then
+  if [ ! -f ".agents/skills/SKILL-CLI/SKILL.md" ]; then
     exit 8
   fi
   echo "Finding: verified with staged skill."
@@ -89,6 +89,7 @@ func TestEvalHarnessCmd_EndToEndWithReduce(t *testing.T) {
 		"--scenario-set", scenarioPath,
 		"--runs-dir", runsDir,
 		"--command", scriptPath+" -p {prompt}",
+		"--skill-target-dir", ".agents/skills",
 		"--timeout", "10s",
 		"-f", "json",
 	)
@@ -130,4 +131,19 @@ func TestEvalHarnessCmd_FailClosedMissingCommand(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "command_template is required")
+}
+
+func TestEvalHarnessCmd_FailClosedMissingSkillTargetDir(t *testing.T) {
+	root, skillPath, scenarioPath, scriptPath := setupCLIHarnessFixture(t)
+	runsDir := filepath.Join(root, "runs-missing-target")
+
+	_, err := runEvalSubcommand(t,
+		"harness",
+		"--skill", skillPath,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--command", scriptPath+" -p {prompt}",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "skill_target_dir is required")
 }

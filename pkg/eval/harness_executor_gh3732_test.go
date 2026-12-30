@@ -122,7 +122,7 @@ func TestHarnessExecutor_SkillStagingIsolationAndRunsDirReduce(t *testing.T) {
 	set, root := buildHarnessTestScenarioSet(t)
 	script := writeMockHarnessScript(t, root, "mock-cli.sh", `#!/bin/sh
 set -eu
-SKILL_FILE=".claude/skills/SKILL-HARNESS/SKILL.md"
+SKILL_FILE=".agents/skills/SKILL-HARNESS/SKILL.md"
 if [ "$ZQK_EVAL_ARM" = "baseline" ]; then
   if [ -e "$SKILL_FILE" ]; then
     echo "ERROR: skill leaked into baseline arm" >&2
@@ -141,6 +141,7 @@ fi
 	exec, err := NewHarnessExecutor(HarnessConfig{
 		Provider:        "harness",
 		CommandTemplate: fmt.Sprintf("%s --prompt {prompt}", script),
+		SkillTargetDir:  ".agents/skills",
 		Timeout:         10 * time.Second,
 	})
 	require.NoError(t, err)
@@ -178,6 +179,7 @@ fi
 
 	exec, err := NewHarnessExecutor(HarnessConfig{
 		CommandTemplate: script,
+		SkillTargetDir:  ".agents/skills",
 		Timeout:         10 * time.Second,
 	})
 	require.NoError(t, err)
@@ -206,6 +208,7 @@ exit 7
 `)
 	failExec, err := NewHarnessExecutor(HarnessConfig{
 		CommandTemplate: failScript,
+		SkillTargetDir:  ".agents/skills",
 		Timeout:         5 * time.Second,
 	})
 	require.NoError(t, err)
@@ -224,6 +227,7 @@ echo "too late"
 `)
 	slowExec, err := NewHarnessExecutor(HarnessConfig{
 		CommandTemplate: slowScript,
+		SkillTargetDir:  ".agents/skills",
 		Timeout:         50 * time.Millisecond,
 	})
 	require.NoError(t, err)
@@ -234,4 +238,33 @@ echo "too late"
 	assert.Contains(t, err.Error(), "timed out")
 	_, statErr2 := os.Stat(filepath.Join(slowRunsDir, "SKILL-SLOW", "baseline", "SCN-1"))
 	assert.True(t, os.IsNotExist(statErr2), "timed-out arm must not leave partial state in runs-dir")
+}
+
+func TestHarnessExecutor_FailClosedWhenSkillTargetDirMissing(t *testing.T) {
+	set, root := buildHarnessTestScenarioSet(t)
+	script := writeMockHarnessScript(t, root, "ok.sh", `#!/bin/sh
+echo "ok"
+`)
+	exec, err := NewHarnessExecutor(HarnessConfig{
+		CommandTemplate: script,
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+
+	// Baseline arm without skill staging still succeeds.
+	baseDir := filepath.Join(root, "baseline-only")
+	res, err := exec.ExecuteArm(context.Background(), ScenarioRunRequest{
+		Scenario: set.Scenarios[0],
+		Arm:      EvalArmBaseline,
+		RunDir:   baseDir,
+		ObjectID: "SKILL-UNCONFIGURED",
+	}, "skill body")
+	require.NoError(t, err)
+	assert.False(t, res.SkillStaged)
+
+	// Staging a skill with empty SkillTargetDir must fail closed.
+	runsDir := filepath.Join(root, "runs-missing-target")
+	_, err = exec.ExecuteToRunsDir(context.Background(), "SKILL-UNCONFIGURED", "skill body", set, runsDir, 1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "skill_target_dir is required")
 }

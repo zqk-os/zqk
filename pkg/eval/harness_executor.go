@@ -25,8 +25,6 @@ const (
 	EvalArmWithSkill EvalArm = "with-skill"
 	// DefaultHarnessTimeout is the default per-arm command timeout when none is configured.
 	DefaultHarnessTimeout = 5 * time.Minute
-	// DefaultHarnessSkillTargetDir is the default relative directory in the arm workdir where skills are staged.
-	DefaultHarnessSkillTargetDir = ".claude/skills"
 	// DefaultHarnessTranscriptFile is the default transcript filename written per arm run.
 	DefaultHarnessTranscriptFile = "transcript.md"
 )
@@ -113,14 +111,15 @@ func (c *HarnessConfig) Validate() error {
 	}
 
 	targetDir := strings.TrimSpace(c.SkillTargetDir)
-	if targetDir == "" {
-		targetDir = DefaultHarnessSkillTargetDir
+	if targetDir != "" {
+		cleanedTarget := filepath.ToSlash(filepath.Clean(targetDir))
+		if filepath.IsAbs(targetDir) || cleanedTarget == "." || cleanedTarget == ".." || strings.HasPrefix(cleanedTarget, "../") {
+			return errfmt.Errorf("harness skill_target_dir %q must be a safe relative path", c.SkillTargetDir)
+		}
+		c.SkillTargetDir = cleanedTarget
+	} else {
+		c.SkillTargetDir = ""
 	}
-	cleanedTarget := filepath.ToSlash(filepath.Clean(targetDir))
-	if filepath.IsAbs(targetDir) || cleanedTarget == "." || cleanedTarget == ".." || strings.HasPrefix(cleanedTarget, "../") {
-		return errfmt.Errorf("harness skill_target_dir %q must be a safe relative path", c.SkillTargetDir)
-	}
-	c.SkillTargetDir = cleanedTarget
 
 	transcriptName := strings.TrimSpace(c.TranscriptFilename)
 	if transcriptName == "" {
@@ -362,6 +361,9 @@ func (e *HarnessExecutor) executeIsolatedArmToDest(
 }
 
 func (e *HarnessExecutor) stageSkill(workDir, skillID, skillText string) (string, func(), error) {
+	if strings.TrimSpace(e.cfg.SkillTargetDir) == "" {
+		return "", nil, errfmt.Errorf("harness skill_target_dir is required when staging a skill (configure skill_target_dir in --config or pass --skill-target-dir)")
+	}
 	safeID := sanitizeArtifactID(skillID)
 	if safeID == "" {
 		safeID = "skill"
