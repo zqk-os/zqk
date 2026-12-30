@@ -13,9 +13,10 @@ type Result struct {
 	Step    *Step  `json:"step,omitempty"`
 }
 
-// Evaluate returns the first catalog step for event that the persona is
-// allowed to receive. Empty persona (or no POL refs) uses catalog defaults
-// so ping-pong works before personas are bound.
+// Evaluate returns the catalog step for event, preferring any step whose
+// PolicyID is bound on the persona and falling back to the catalog default
+// when no bound policy matches (so binding custom policies never silences
+// default guiding-step guidance).
 func Evaluate(persona map[string]any, event string) Result {
 	event = strings.TrimSpace(event)
 	out := Result{Event: event}
@@ -27,23 +28,22 @@ func Evaluate(persona map[string]any, event string) Result {
 		return out
 	}
 	bound := objects.CollectPersonaInteractionPolicyRefs(persona)
-	if len(bound) == 0 {
-		s := candidates[0]
-		out.Matched = true
-		out.Step = &s
-		return out
-	}
-	allow := make(map[string]struct{}, len(bound))
-	for _, id := range bound {
-		allow[id] = struct{}{}
-	}
-	for _, s := range candidates {
-		if _, ok := allow[s.PolicyID]; ok {
-			cp := s
-			out.Matched = true
-			out.Step = &cp
-			return out
+	if len(bound) > 0 {
+		allow := make(map[string]struct{}, len(bound))
+		for _, id := range bound {
+			allow[id] = struct{}{}
+		}
+		for _, s := range candidates {
+			if _, ok := allow[s.PolicyID]; ok {
+				cp := s
+				out.Matched = true
+				out.Step = &cp
+				return out
+			}
 		}
 	}
+	s := candidates[0]
+	out.Matched = true
+	out.Step = &s
 	return out
 }
