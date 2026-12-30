@@ -112,6 +112,9 @@ func renderExplainList(
 
 func formatExplainItem(item acronyms.Acronym) string {
 	var sb strings.Builder
+	if item.ID != "" {
+		fmt.Fprintf(&sb, "ID         : %s\n", item.ID)
+	}
 	if item.SchemeRef != "" {
 		fmt.Fprintf(&sb, "SCHEME     : %s\n", item.SchemeRef)
 	}
@@ -169,7 +172,17 @@ func renderExplainItem(
 
 	var sb strings.Builder
 	if len(hits) > 1 {
-		fmt.Fprintf(&sb, "Homonym %q appears in %d vocabulary schemes:\n\n", hits[0].Code, len(hits))
+		schemes := make(map[string]struct{}, len(hits))
+		for _, h := range hits {
+			if h.SchemeRef != "" {
+				schemes[h.SchemeRef] = struct{}{}
+			}
+		}
+		if len(schemes) > 1 {
+			fmt.Fprintf(&sb, "Homonym %q appears in %d vocabulary schemes (%d senses):\n\n", hits[0].Code, len(schemes), len(hits))
+		} else {
+			fmt.Fprintf(&sb, "Term %q matched %d senses:\n\n", hits[0].Code, len(hits))
+		}
 	}
 	for i, item := range hits {
 		if i > 0 {
