@@ -128,7 +128,7 @@ func TestReleaseCoverageExtraFollowupDraftSession(t *testing.T) {
 		objects.FieldKeyRequirementRefs: []string{"REQ-1"},
 		objects.FieldKeyStakeholders:    nil,
 	}
-	obj := buildFollowupDraftConvergenceSessionObject("CVS-1-abcdef12", prior, &TestBundleConvergenceSnapshot{NextActionHint: "  Rerun failing bundles.  "})
+	obj := buildFollowupDraftConvergenceSessionObject("CVS-1-abcdef12", prior, &TestConvergenceSnapshot{NextActionHint: "  Rerun failing bundles.  "})
 	if obj[objects.FieldKeyKind] != objects.KindConvergenceSession {
 		t.Errorf("kind = %v", obj[objects.FieldKeyKind])
 	}

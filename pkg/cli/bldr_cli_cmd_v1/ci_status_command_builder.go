@@ -10,8 +10,8 @@ import (
 // NewCiStatusCommandBuilder creates a new ci_status command
 func NewCiStatusCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("status [flags]")
-	builder.WithShort("Show Local CI SOURCE_SHA and test-bundle health summary")
-	help := clipkg.DynamicHelpBuilder("Show Local CI SOURCE_SHA and test-bundle health summary")
+	builder.WithShort("Show Local CI SOURCE_SHA and test health summary")
+	help := clipkg.DynamicHelpBuilder("Show Local CI SOURCE_SHA and test health summary")
 	help.WithDescriptionLines("Prints pinned SOURCE_SHA / workdir and runs scheduler test-failures health")
 	help.WithDescriptionLines("against studio logs.")
 	help.AddExample("Local CI status", "%s ci status")

@@ -9,7 +9,7 @@ import (
 // ShouldSkipConvergencePersistForDuplicateWatermark returns true when applying the current
 // health snapshot would not advance last_measurement_at — the same rule as
 // convergence_session_tick (no duplicate writes for identical health.jsonl watermark).
-func ShouldSkipConvergencePersistForDuplicateWatermark(cvs map[string]any, snap *TestBundleConvergenceSnapshot) bool {
+func ShouldSkipConvergencePersistForDuplicateWatermark(cvs map[string]any, snap *TestConvergenceSnapshot) bool {
 	if snap == nil || snap.HealthWatermarkRFC3339 == "" {
 		return false
 	}
@@ -19,7 +19,7 @@ func ShouldSkipConvergencePersistForDuplicateWatermark(cvs map[string]any, snap 
 
 // ConvergenceDuplicateWatermarkAuditUpdate returns a minimal object update (activity_log append only)
 // so a measure run is recorded when the health tail watermark matches CVS last_measurement_at.
-func ConvergenceDuplicateWatermarkAuditUpdate(cvs map[string]any, snap *TestBundleConvergenceSnapshot, wallClock time.Time) map[string]any {
+func ConvergenceDuplicateWatermarkAuditUpdate(cvs map[string]any, snap *TestConvergenceSnapshot, wallClock time.Time) map[string]any {
 	phase := ""
 	if cvs != nil {
 		phase = FieldAsString(cvs[objects.FieldKeyCurrentPhase])

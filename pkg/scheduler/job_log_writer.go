@@ -36,13 +36,20 @@ func AppendTestBundleEvent(projectRoot, jobID string, entry map[string]any) {
 	appendTestBundleJSONL(TestBundlesEventsFilePath(projectRoot), jobID, entry)
 }
 
-// AppendTestBundleHealthEvent appends one line to test-bundles/health.jsonl (outcome, fingerprint, suggested reruns).
+// AppendTestHealthEvent appends one line to test-health/health.jsonl (outcome, fingerprint, suggested reruns).
 // Best-effort; errors ignored. Serialized with the same mutex as events.jsonl to avoid interleaving.
-func AppendTestBundleHealthEvent(projectRoot, jobID string, entry map[string]any) {
+func AppendTestHealthEvent(projectRoot, jobID string, entry map[string]any) {
 	if projectRoot == emptyValue {
 		return
 	}
-	appendTestBundleJSONL(TestBundlesHealthFilePath(projectRoot), jobID, entry)
+	appendTestBundleJSONL(TestHealthFilePath(projectRoot), jobID, entry)
+}
+
+// AppendTestBundleHealthEvent is a deprecated alias for AppendTestHealthEvent.
+//
+// Deprecated: Use AppendTestHealthEvent.
+func AppendTestBundleHealthEvent(projectRoot, jobID string, entry map[string]any) {
+	AppendTestHealthEvent(projectRoot, jobID, entry)
 }
 
 // AppendTestBundleProgressEvent appends one line to test-bundles/progress.jsonl.

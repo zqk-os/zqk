@@ -20,7 +20,7 @@ func testRunHealthCommand(tcID string) string {
 	return testRunHealthCommandPrefix + strings.TrimSpace(tcID)
 }
 
-// buildTestRunHealthEntry maps one executed test case onto the test-bundles/health.jsonl line shape that
+// buildTestRunHealthEntry maps one executed test case onto the test-health/health.jsonl line shape that
 // `zqk convergence measure` and `zqk scheduler test-failures health` read.
 func buildTestRunHealthEntry(tcID string, result *testrunner.TestRunResult) map[string]any {
 	rerun := testRunHealthCommand(tcID)
@@ -39,8 +39,8 @@ func buildTestRunHealthEntry(tcID string, result *testrunner.TestRunResult) map[
 	if failed < 0 {
 		failed = 0
 	}
-	entry := schedpkg.BuildTestBundleHealthEntry(tcID, event, outcome, failed,
-		schedpkg.FingerprintBundleCommand(rerun), suggested, "", "", failedCriteria)
+	entry := schedpkg.BuildTestHealthEntry(tcID, event, outcome, failed,
+		schedpkg.FingerprintTestCommand(rerun), suggested, "", "", failedCriteria)
 	entry["source"] = testRunHealthSource
 	entry["test_case_id"] = tcID
 	return entry
@@ -51,5 +51,5 @@ func recordTestRunHealth(projectRoot, tcID string, result *testrunner.TestRunRes
 	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(tcID) == "" || result == nil {
 		return
 	}
-	schedpkg.AppendTestBundleHealthEvent(projectRoot, tcID, buildTestRunHealthEntry(tcID, result))
+	schedpkg.AppendTestHealthEvent(projectRoot, tcID, buildTestRunHealthEntry(tcID, result))
 }

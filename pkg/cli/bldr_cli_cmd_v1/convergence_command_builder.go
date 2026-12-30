@@ -10,9 +10,9 @@ import (
 // NewConvergenceCommandBuilder creates a new convergence command
 func NewConvergenceCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("convergence")
-	builder.WithShort("Convergence measurement (test bundles, rollup, agent handoff)")
-	help := clipkg.DynamicHelpBuilder("Convergence measurement (test bundles, rollup, agent handoff)")
-	help.WithDescriptionLines("Test-bundle health timeline, rollup_status_core, coordinator overseer, and optional CVS/agent handoff.")
+	builder.WithShort("Convergence measurement (test health, rollup, agent handoff)")
+	help := clipkg.DynamicHelpBuilder("Convergence measurement (test health, rollup, agent handoff)")
+	help.WithDescriptionLines("Test health timeline, rollup_status_core, coordinator overseer, and optional CVS/agent handoff.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("measure              — Read health.jsonl and compute delta_assessment, rollup, suggested CVS fields (distinct from")
 	help.WithDescriptionLines("                       CVS object fields like before_state_snapshot / after_state_snapshot — those are persisted state).")

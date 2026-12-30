@@ -6,7 +6,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-var cov85DegradedSnap = &TestBundleConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
+var cov85DegradedSnap = &TestConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
 
 func TestCov85PreservePhaseOnDegradedSnapshot_LeavesBodyWhenNotApplicable(t *testing.T) {
 	t.Parallel()
@@ -14,7 +14,7 @@ func TestCov85PreservePhaseOnDegradedSnapshot_LeavesBodyWhenNotApplicable(t *tes
 		name     string
 		existing map[string]any
 		body     map[string]any
-		snap     *TestBundleConvergenceSnapshot
+		snap     *TestConvergenceSnapshot
 		want     any
 	}{
 		{"nil snapshot", map[string]any{objects.FieldKeyCurrentPhase: "c6_exit"}, map[string]any{objects.FieldKeyCurrentPhase: "c1_scope"}, nil, "c1_scope"},
