@@ -721,6 +721,9 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 		if errCmd != nil || strings.TrimSpace(cmdLine) == "" || !process.CmdLineBelongsToProjectRoot(cmdLine, "", cleanRoot) {
 			continue
 		}
+		if isProtectedFeedServeProcess(pid, cmdLine) {
+			continue
+		}
 
 		// Confirmed: orphaned zqk process parented by 1 belonging to this project root!
 		label := fmt.Sprintf("PID %d: %s", pid, base)

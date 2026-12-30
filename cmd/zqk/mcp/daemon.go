@@ -27,17 +27,25 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	var flags clipkg.FlagBag
 	addr := strings.TrimSpace(flags.String(cmd, "tcp"))
 	port := flags.Int(cmd, "port")
+	certFlag := strings.TrimSpace(flags.String(cmd, "tls-cert"))
+	keyFlag := strings.TrimSpace(flags.String(cmd, "tls-key"))
+	caFlag := strings.TrimSpace(flags.String(cmd, "tls-ca"))
 	if err := flags.Err(); err != nil {
 		return err
 	}
 	if port > 0 {
 		addr = fmt.Sprintf("127.0.0.1:%d", port)
+	} else if tcpFlag := cmd.Flag("tcp"); tcpFlag != nil && tcpFlag.Changed {
+		addr = resolveTCPFlag(addr)
+	} else if envAddr := strings.TrimSpace(zqkenv.MCPTCP().Get()); envAddr != "" {
+		addr = envAddr
 	} else {
 		addr = resolveTCPFlag(addr)
 	}
 
 	// Reuse serve path with TCP enabled so proxy↔daemon share one MCP server implementation.
 	tcpAddr = addr
+	applyServeTLSOptions(certFlag, keyFlag, caFlag)
 
 	logger := logging.GetLoggerFromProfile(cli.GetContext(cmd).Profile)
 	logging.Fluent(logger).Info("MCP daemon starting on TCP").Addr(addr).Log()

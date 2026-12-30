@@ -35,6 +35,10 @@ flags:
     type: "bool"
     default: false
     description: "Do not attempt MCP/script peer wake (append only)"
+  - name: "require-delivery"
+    type: "bool"
+    default: false
+    description: "Fail non-zero if wake only appends to log without live MCP/peer delivery"
   - name: "await-peer-ack"
     type: "bool"
     default: false

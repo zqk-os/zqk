@@ -34,6 +34,7 @@ func NewFeedWakeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("to-agent-id", "", "", "Peer agent id to wake")
 	builder.AddBoolFlag("no-ack", "", false, "Skip emitting kernel self-ACK receipt")
 	builder.AddBoolFlag("no-wake", "", false, "Do not attempt MCP/script peer wake (append only)")
+	builder.AddBoolFlag("require-delivery", "", false, "Fail non-zero if wake only appends to log without live MCP/peer delivery")
 	builder.AddBoolFlag("await-peer-ack", "", false, "Register callback to wake this seat when peer replies")
 	builder.AddStringFlag("feed-id", "", "", "Assert append to specific feed stream")
 	builder.AddStringFlag("tcp", "", "", "MCP daemon TCP address (env: ZQK_MCP_TCP; defaults to 127.0.0.1:8443)")

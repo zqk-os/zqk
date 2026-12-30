@@ -211,12 +211,12 @@ func probePeerWakeMCP(
 			Int("subscriber_count", probe.SubscriberCount).
 			Log()
 	}
-	if mcpTarget.strictRemoteOrTLS() {
+	if mcpTarget.explicit {
 		if probe.PublishErr != nil {
-			return probe, errfmt.Newf("feed %s: remote MCP wake publish failed", opName).Wrap(probe.PublishErr)
+			return probe, errfmt.Newf("feed %s: MCP wake publish to %s failed", opName, mcpTarget.tcpAddr).Wrap(probe.PublishErr)
 		}
 		if probe.QueryErr != nil {
-			return probe, errfmt.Newf("feed %s: remote MCP subscriber query failed", opName).Wrap(probe.QueryErr)
+			return probe, errfmt.Newf("feed %s: MCP subscriber query on %s failed", opName, mcpTarget.tcpAddr).Wrap(probe.QueryErr)
 		}
 	}
 	return probe, nil
@@ -346,6 +346,7 @@ type peerEventFlags struct {
 	feedID          string
 	noAck           bool
 	noWake          bool
+	requireDelivery bool
 	toAgentID       string
 	awaitPeerAck    bool
 	nonInterrupting bool
@@ -362,6 +363,9 @@ func parsePeerEventFlags(cmd *cobra.Command, flags *clipkg.FlagBag) (peerEventFl
 		noWake:       flags.Bool(cmd, "no-wake"),
 		toAgentID:    flags.String(cmd, "to-agent-id"),
 		awaitPeerAck: flags.Bool(cmd, "await-peer-ack"),
+	}
+	if cmd.Flags().Lookup("require-delivery") != nil {
+		p.requireDelivery = flags.Bool(cmd, "require-delivery")
 	}
 	if cmd.Flags().Lookup("non-interrupting") != nil {
 		p.nonInterrupting = flags.Bool(cmd, "non-interrupting")
