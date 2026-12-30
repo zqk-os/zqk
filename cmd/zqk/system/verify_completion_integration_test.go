@@ -58,6 +58,20 @@ func TestVerifyCompletionIntegration(t *testing.T) {
 	require.NoError(t, fs.Update(ctx, secCtx, acID, critObj))
 
 	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyID:     "PRI-1",
+		objects.FieldKeyTitle:  "Integration priority plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}, objects.ObjectStatusActive)
+
+	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
+		objects.FieldKeyKind:   objects.KindMilestone,
+		objects.FieldKeyID:     "MIL-1",
+		objects.FieldKeyTitle:  "Integration milestone",
+		objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+	}, objects.ObjectStatusInProgress)
+
+	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
 		objects.FieldKeyKind:            objects.KindBacklogItem,
 		objects.FieldKeyID:              bliID,
 		objects.FieldKeyTitle:           "Integration backlog",
@@ -65,7 +79,7 @@ func TestVerifyCompletionIntegration(t *testing.T) {
 		objects.FieldKeyGoalRefs:        []string{goalID},
 		objects.FieldKeyCriteriaRefs:    []string{acID},
 		objects.FieldKeyPriorityPlanRef: "PRI-1",
-		objects.FieldKeyMilestoneRefs:   []string{"MILE-1"},
+		objects.FieldKeyMilestoneRefs:   []string{"MIL-1"},
 		objects.FieldKeyPriorityTier:    "P1",
 		objects.FieldKeyEstimatedEffort: "4h",
 		objects.FieldKeyCommitHashes:    []any{productCommit},

@@ -29,6 +29,7 @@ func TestCreateWithForce(t *testing.T) {
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	// Create an initial object
 	testID := generateTestID(pplanKindBacklogItem)
@@ -276,6 +277,7 @@ func TestBulkUpdateWithForce(t *testing.T) {
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	testID1 := generateTestID(pplanKindBacklogItem)
 	existingObj := map[string]any{

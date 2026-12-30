@@ -119,16 +119,6 @@ func createCycle136CASPlanAndCrit(
 	}
 	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, crit, "awaiting_verification")
 
-	tc := map[string]any{
-		objects.FieldKeyKind:            objects.KindTestCase,
-		objects.FieldKeyID:              testID,
-		objects.FieldKeyTitle:           "Coverage Test Case",
-		objects.FieldKeyStatus:          objects.ObjectStatusActive,
-		objects.FieldKeyCriteriaRefs:    []any{critID},
-		objects.FieldKeyBacklogItemRefs: []any{bliID},
-	}
-	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, tc, objects.ObjectStatusActive)
-
 	bli := map[string]any{
 		objects.FieldKeyKind:         objects.KindBacklogItem,
 		objects.FieldKeyID:           bliID,
@@ -139,6 +129,16 @@ func createCycle136CASPlanAndCrit(
 		objects.FieldKeyCriteriaRefs: []any{critID},
 	}
 	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, bli, objects.ObjectStatusPlanned)
+
+	tc := map[string]any{
+		objects.FieldKeyKind:            objects.KindTestCase,
+		objects.FieldKeyID:              testID,
+		objects.FieldKeyTitle:           "Coverage Test Case",
+		objects.FieldKeyStatus:          objects.ObjectStatusActive,
+		objects.FieldKeyCriteriaRefs:    []any{critID},
+		objects.FieldKeyBacklogItemRefs: []any{bliID},
+	}
+	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, tc, objects.ObjectStatusActive)
 }
 
 func TestCycle136_CommandMetadataAndArgsValidation(t *testing.T) {

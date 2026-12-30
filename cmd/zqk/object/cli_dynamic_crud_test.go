@@ -59,9 +59,35 @@ func stripCLIOutputForParse(output []byte) []byte {
 	return []byte(s[bestStart:])
 }
 
+// seedGoalG123 seeds goal G-123 so Tier 2 reference validation passes when tests
+// create or update backlog items referencing goal_refs: ["G-123"].
+func seedGoalG123(t *testing.T, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) {
+	t.Helper()
+	goalObj := map[string]any{
+		objects.FieldKeyID:            "G-123",
+		objects.FieldKeyKind:          objects.KindGoal,
+		objects.FieldKeyTitle:         "Seeded Test Goal G-123",
+		objects.FieldKeyDescription:   "This is a long enough description for goal to pass validation checks",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyMetric:        "system-security-compliance",
+		objects.FieldKeyTarget:        "100",
+		objects.FieldKeySchemaVersion: objectSchemaV2,
+	}
+	storage.CreateCASVisible(t, storageProvider, pkgctx.NewSystemContext(), secCtx, goalObj, objects.ObjectStatusActive)
+	if err := caspkg.GetGlobalListingIndexWriteQueue().FlushKind(objects.KindGoal, 2*time.Second); err != nil {
+		t.Fatalf("failed to flush goal CAS index queue: %v", err)
+	}
+}
+
 func TestDynamicCLICreate(t *testing.T) {
 	// Not t.Parallel(): setupCLITestEnvironment sets process-global ZQK_TEST_ROOT.
 	tmpDir, cliBinary := setupCLITestEnvironment(t)
+	seedStorage, err := storage.NewFileObjectStorage(tmpDir)
+	if err != nil {
+		t.Fatalf("failed to create storage: %v", err)
+	}
+	seedGoalG123(t, seedStorage, pkgctx.NewSystemSecurityContext())
+	_ = seedStorage.Shutdown(pkgctx.NewSystemContext())
 	// Test a representative sample of object kinds
 	testKinds := []string{pplanKindBacklogItem, "goal", "criteria", "requirement"}
 
@@ -147,6 +173,7 @@ func TestDynamicCLIGet(t *testing.T) {
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	// Test a representative sample of object kinds
 	testKinds := []string{pplanKindBacklogItem, "goal", "criteria"}
@@ -224,6 +251,7 @@ func TestDynamicCLIUpdate(t *testing.T) {
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	// Test a representative sample of object kinds
 	testKinds := []string{pplanKindBacklogItem, "goal"}
@@ -301,6 +329,7 @@ func TestDynamicCLIUpdateToEmpty(t *testing.T) {
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	// Create a test object with non-empty fields
 	testID := "BLI-999"
@@ -367,6 +396,7 @@ func TestDynamicCLIList(t *testing.T) {
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedGoalG123(t, storageProvider, secCtx)
 
 	// Test a representative sample of object kinds
 	testKinds := []string{pplanKindBacklogItem, "goal"}
