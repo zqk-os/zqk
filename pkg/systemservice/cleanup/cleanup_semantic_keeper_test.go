@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -33,7 +32,7 @@ func TestSelectKeeperCASPath_SemanticPrecedenceOverMtimeAndGit_GH3713(t *testing
 		older := time.Now().Add(-1 * time.Hour)
 		require.NoError(t, fileutil.Chtimes(completePath, older, older))
 
-		cas := storage.NewContentAddressableStorage(dir, objects.KindBacklogItem)
+		cas := openCASForKind(dir, objects.KindBacklogItem)
 		require.NoError(t, cas.GetIndex().SetMapping("BLI-3713-1", strings.Repeat("a", 64)))
 
 		keeper := SelectKeeperCASPath([]string{stalePath, completePath}, "BLI-3713-1", cas, dir)
@@ -77,7 +76,7 @@ func TestSelectKeeperCASPath_SemanticPrecedenceOverMtimeAndGit_GH3713(t *testing
 		)))
 
 		casDir := t.TempDir()
-		cas := storage.NewContentAddressableStorage(casDir, objects.KindBacklogItem)
+		cas := openCASForKind(casDir, objects.KindBacklogItem)
 		require.NoError(t, cas.GetIndex().SetMapping("BLI-3713-3", strings.Repeat("f", 64)))
 
 		keeper := SelectKeeperCASPath([]string{mergedComplete, staleIndexed}, "BLI-3713-3", cas, repo)
