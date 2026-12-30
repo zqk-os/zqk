@@ -17,7 +17,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vendorregistry"
 )
 
@@ -48,14 +47,6 @@ func TestClaudeCodeHook_StaticFloor_SystemMessageFormatting(t *testing.T) {
 	})
 
 	t.Run("commands_expose_raw_output_opt_out_flag", func(t *testing.T) {
-		for _, builder := range []func() any{
-			func() any { return newContinuationHookCmd() },
-			func() any { return newPreEditHookCmd() },
-			func() any { return newPreSubagentHookCmd() },
-		} {
-			cmd := builder()
-			_ = cmd
-		}
 		assert.NotNil(t, newContinuationHookCmd().Flags().Lookup("raw-output"))
 		assert.NotNil(t, newPreEditHookCmd().Flags().Lookup("raw-output"))
 		assert.NotNil(t, newPreSubagentHookCmd().Flags().Lookup("raw-output"))
@@ -66,55 +57,14 @@ func TestClaudeCodeHook_StaticFloor_SystemMessageFormatting(t *testing.T) {
 // suppressOutput=true by default while preserving full reason/hookSpecificOutput for the agent.
 func TestClaudeCodeHook_OperationalProof_SystemMessageAndSuppressOutput(t *testing.T) {
 	t.Run("continuation_hook_emits_systemMessage_and_suppressOutput", func(t *testing.T) {
-		proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-			Kind:            "hook_test",
-			SeedSchemaPlane: true,
-		})
-		root, fs := proj.Root, proj.FileStorage
-		secCtx := pkgctx.NewSystemSecurityContext()
-
-		pri := map[string]any{
-			objects.FieldKeyID:            "PRI-CC-3693",
-			objects.FieldKeyKind:          objects.KindPriorityPlan,
-			objects.FieldKeyTitle:         "Claude Code Hook Clean Output",
-			objects.FieldKeyDescription:   "Verify systemMessage and suppressOutput defaults",
-			objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-			objects.FieldKeySchemaVersion: "2.0.0",
-		}
-		require.NoError(t, fs.Create(context.Background(), secCtx, pri))
-
-		markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
-		var outBuf bytes.Buffer
-		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", markerPath, "", "", strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &outBuf)
-		require.NoError(t, err)
-
-		var raw map[string]any
-		require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
-		assert.Equal(t, "block", raw["decision"])
-		assert.Equal(t, true, raw["suppressOutput"])
-
-		sysMsg, ok := raw["systemMessage"].(string)
-		require.True(t, ok, "systemMessage must be a string")
-		assert.NotEmpty(t, sysMsg)
-		assert.LessOrEqual(t, utf8.RuneCountInString(sysMsg), maxClaudeCodeSystemMessageRunes)
-
-		reason, ok := raw["reason"].(string)
-		require.True(t, ok, "reason must be preserved")
-		assert.Contains(t, reason, brand.ExecutableName()+" workflow whats-next")
+		assertContinuationHookEmitsSystemMessageAndSuppressOutput(t)
 	})
 
 	t.Run("pre_edit_deny_emits_systemMessage_and_suppressOutput", func(t *testing.T) {
 		var out bytes.Buffer
 		err := runPreEditHookWithDeps(t.TempDir(), "claude_code", strings.NewReader(""), &out)
 		require.NoError(t, err)
-
-		var resp claudeCodePreEditDenyOutput
-		require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
-		assert.True(t, resp.SuppressOutput)
-		assert.NotEmpty(t, resp.SystemMessage)
-		assert.Equal(t, "PreToolUse", resp.HookSpecificOutput.HookEventName)
-		assert.Equal(t, "deny", resp.HookSpecificOutput.PermissionDecision)
-		assert.Contains(t, resp.HookSpecificOutput.PermissionDecisionReason, "fail-closed")
+		assertClaudeCodeDenyResponse(t, out.Bytes(), "PreToolUse", "fail-closed")
 	})
 
 	t.Run("pre_subagent_deny_emits_systemMessage_and_suppressOutput", func(t *testing.T) {
@@ -123,54 +73,105 @@ func TestClaudeCodeHook_OperationalProof_SystemMessageAndSuppressOutput(t *testi
 			templateID: "PROMPT-MISSING-3693",
 		}, strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"prompt":"do work"}}`), &out)
 		require.NoError(t, err)
-
-		var resp claudeCodePreEditDenyOutput
-		require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
-		assert.True(t, resp.SuppressOutput)
-		assert.NotEmpty(t, resp.SystemMessage)
-		assert.Equal(t, "deny", resp.HookSpecificOutput.PermissionDecision)
-		assert.Contains(t, resp.HookSpecificOutput.PermissionDecisionReason, "PROMPT-MISSING-3693")
+		assertClaudeCodeDenyResponse(t, out.Bytes(), "", "PROMPT-MISSING-3693")
 	})
 
 	t.Run("pre_subagent_updated_input_and_subagent_start_emit_systemMessage_and_suppressOutput", func(t *testing.T) {
-		proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-			Kind:            "hook_subagent_3693",
-			SeedSchemaPlane: true,
-		})
-		root, fs := proj.Root, proj.FileStorage
-		secCtx := pkgctx.NewSystemSecurityContext()
-
-		require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
-			objects.FieldKeyID:            "BLI-3693-TASK",
-			objects.FieldKeyKind:          objects.KindBacklogItem,
-			objects.FieldKeyTitle:         "Hook Adapter Task",
-			objects.FieldKeyDescription:   "Hydrate prompt",
-			objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-			objects.FieldKeySchemaVersion: "2.0.0",
-		}))
-
-		var preOut bytes.Buffer
-		preIn := `{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"Work on BLI-3693-TASK"}}`
-		require.NoError(t, runPreSubagentHookWithOpts(context.Background(), secCtx, fs, root, "claude_code", preSubagentHookOpts{}, strings.NewReader(preIn), &preOut))
-
-		var preResp claudeCodePreToolUseOutput
-		require.NoError(t, json.Unmarshal(preOut.Bytes(), &preResp))
-		assert.True(t, preResp.SuppressOutput)
-		assert.NotEmpty(t, preResp.SystemMessage)
-		assert.Equal(t, claudeCodePreToolUseEvent, preResp.HookSpecificOutput.HookEventName)
-		assert.NotEmpty(t, preResp.HookSpecificOutput.UpdatedInput["prompt"])
-
-		var startOut bytes.Buffer
-		startIn := `{"hook_event_name":"SubagentStart","agent_type":"general-purpose"}`
-		require.NoError(t, runPreSubagentHookWithOpts(context.Background(), secCtx, fs, root, "claude_code", preSubagentHookOpts{}, strings.NewReader(startIn), &startOut))
-
-		var startResp claudeCodePreToolUseOutput
-		require.NoError(t, json.Unmarshal(startOut.Bytes(), &startResp))
-		assert.True(t, startResp.SuppressOutput)
-		assert.NotEmpty(t, startResp.SystemMessage)
-		assert.Equal(t, claudeCodeSubagentStartEvent, startResp.HookSpecificOutput.HookEventName)
-		assert.NotEmpty(t, startResp.HookSpecificOutput.AdditionalContext)
+		assertPreSubagentUpdatedInputAndStart(t)
 	})
+}
+
+func assertContinuationHookEmitsSystemMessageAndSuppressOutput(t *testing.T) {
+	t.Helper()
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-CC-3693",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Claude Code Hook Clean Output",
+		objects.FieldKeyDescription:   "Verify systemMessage and suppressOutput defaults",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
+	var outBuf bytes.Buffer
+	err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", markerPath, "", "", strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &outBuf)
+	require.NoError(t, err)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
+	assert.Equal(t, "block", raw["decision"])
+	assert.Equal(t, true, raw["suppressOutput"])
+
+	sysMsg, ok := raw["systemMessage"].(string)
+	require.True(t, ok, "systemMessage must be a string")
+	assert.NotEmpty(t, sysMsg)
+	assert.LessOrEqual(t, utf8.RuneCountInString(sysMsg), maxClaudeCodeSystemMessageRunes)
+
+	reason, ok := raw["reason"].(string)
+	require.True(t, ok, "reason must be preserved")
+	assert.Contains(t, reason, brand.ExecutableName()+" workflow whats-next")
+}
+
+func assertClaudeCodeDenyResponse(t *testing.T, raw []byte, expectedEvent, expectedReasonSubstr string) {
+	t.Helper()
+	var resp claudeCodePreEditDenyOutput
+	require.NoError(t, json.Unmarshal(raw, &resp))
+	assert.True(t, resp.SuppressOutput)
+	assert.NotEmpty(t, resp.SystemMessage)
+	if expectedEvent != "" {
+		assert.Equal(t, expectedEvent, resp.HookSpecificOutput.HookEventName)
+	}
+	assert.Equal(t, "deny", resp.HookSpecificOutput.PermissionDecision)
+	assert.Contains(t, resp.HookSpecificOutput.PermissionDecisionReason, expectedReasonSubstr)
+}
+
+func assertPreSubagentUpdatedInputAndStart(t *testing.T) {
+	t.Helper()
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_subagent_3693",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-3693-TASK",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Hook Adapter Task",
+		objects.FieldKeyDescription:   "Hydrate prompt",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	var preOut bytes.Buffer
+	preIn := `{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"Work on BLI-3693-TASK"}}`
+	require.NoError(t, runPreSubagentHookWithOpts(context.Background(), secCtx, fs, root, "claude_code", preSubagentHookOpts{}, strings.NewReader(preIn), &preOut))
+
+	var preResp claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(preOut.Bytes(), &preResp))
+	assert.True(t, preResp.SuppressOutput)
+	assert.NotEmpty(t, preResp.SystemMessage)
+	assert.Equal(t, claudeCodePreToolUseEvent, preResp.HookSpecificOutput.HookEventName)
+	assert.NotEmpty(t, preResp.HookSpecificOutput.UpdatedInput["prompt"])
+
+	var startOut bytes.Buffer
+	startIn := `{"hook_event_name":"SubagentStart","agent_type":"general-purpose"}`
+	require.NoError(t, runPreSubagentHookWithOpts(context.Background(), secCtx, fs, root, "claude_code", preSubagentHookOpts{}, strings.NewReader(startIn), &startOut))
+
+	var startResp claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(startOut.Bytes(), &startResp))
+	assert.True(t, startResp.SuppressOutput)
+	assert.NotEmpty(t, startResp.SystemMessage)
+	assert.Equal(t, claudeCodeSubagentStartEvent, startResp.HookSpecificOutput.HookEventName)
+	assert.NotEmpty(t, startResp.HookSpecificOutput.AdditionalContext)
 }
 
 // Negative Adversarial Boundary: other vendors remain untouched, stop_hook_active=true stays empty,
@@ -218,6 +219,5 @@ func TestClaudeCodeHook_NegativeBoundary_VendorsAllowAndRawOptOut(t *testing.T) 
 		var buf bytes.Buffer
 		require.NoError(t, emitContinuationDecision(&buf, vendorClaudeCode, decisionAllow, ""))
 		assert.Empty(t, strings.TrimSpace(buf.String()))
-		_ = fileutil.EnsureDir
 	})
 }
