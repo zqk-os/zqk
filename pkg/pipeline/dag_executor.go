@@ -66,6 +66,45 @@ func (d *DAG) AddNode(n *Node) {
 	d.nodes[n.ID] = n
 }
 
+// Validate checks that the DAG has no unknown dependencies or dependency cycles.
+func (d *DAG) Validate() error {
+	_, err := d.TopologicalOrder()
+	return err
+}
+
+// TopologicalOrder returns the DAG nodes in a deterministic topological order,
+// failing closed on unknown dependencies or cycles.
+func (d *DAG) TopologicalOrder() ([]*Node, error) {
+	if d == nil {
+		return nil, fmt.Errorf("dag cannot be nil")
+	}
+	d.mu.RLock()
+	ids := make([]string, 0, len(d.nodes))
+	for id := range d.nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	topoStages := make([]TopoStage, 0, len(ids))
+	for _, id := range ids {
+		n := d.nodes[id]
+		topoStages = append(topoStages, TopoStage{
+			ID:        n.ID,
+			DependsOn: n.Dependencies,
+		})
+	}
+	ordered, err := OrderStagesByDependsOn(topoStages)
+	if err != nil {
+		d.mu.RUnlock()
+		return nil, err
+	}
+	out := make([]*Node, 0, len(ordered))
+	for _, st := range ordered {
+		out = append(out, d.nodes[st.ID])
+	}
+	d.mu.RUnlock()
+	return out, nil
+}
+
 // isReady checks if a node's dependencies are met.
 func (d *DAG) isReady(nodeID string) bool {
 	n, exists := d.nodes[nodeID]

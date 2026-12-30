@@ -64,7 +64,7 @@ func VerifyObjectWALSequences(projectRoot string) (*WALSequenceReport, error) {
 		Anomalies:   []WALSequenceAnomaly{},
 	}
 
-	f, err := os.Open(walPath) //nolint:gosec // G304: path is derived from projectRoot + constant
+	f, err := fileutil.Open(walPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return report, nil

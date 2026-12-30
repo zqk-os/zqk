@@ -132,7 +132,7 @@ func AnalyzeHeartbeatGaps(projectRoot string, opts HeartbeatGapOptions) (*Heartb
 		Gaps:        []HeartbeatGap{},
 	}
 
-	f, err := os.Open(historyPath) //nolint:gosec // G304: path is derived from projectRoot + constant
+	f, err := fileutil.Open(historyPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return report, nil

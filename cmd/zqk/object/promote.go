@@ -93,7 +93,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		return err
 	}
 
-	probe := probeNextPromoteStatus(tc, proc, target, probeOrder, explicitArchiveTarget, &diag)
+	probe := probeNextPromoteStatus(tc, proc, target, probeOrder, toStatus, explicitArchiveTarget, &diag)
 	if probe.bestStatus == target.currentStatus {
 		if toStatus != "" {
 			if path, remaining := probeRemainingPathBlockers(tc, proc, target, toStatus, probe.rejectionByStatus); len(remaining) > 0 {
@@ -258,12 +258,14 @@ func buildPromoteProbeOrder(target *loadedLifecycleTarget, toStatus string, expl
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
+			meta := lifecycleStatusByValue(target.lifecycle, swp.value)
 			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(target.currentStatus, lifecycleStatusByValue(target.lifecycle, target.currentStatus), swp.value)
-			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
+			haltedHop := isExplicitHaltedPromoteCandidate(toStatus, swp.value, meta)
+			if isNonProgressLifecycleProbeCandidate(swp.value, meta) && !archiveHop && !haltedHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminalStatus(swp.value, meta) && !archiveHop && !(haltedHop && swp.percent >= currentPercent) {
 				diag.SkippedByPercent = append(diag.SkippedByPercent, fmt.Sprintf(
 					"%s (percent_complete %.0f <= current %.0f)", swp.value, swp.percent, currentPercent))
 				continue
@@ -306,6 +308,7 @@ func probeNextPromoteStatus(
 	proc *cli.Processor,
 	target *loadedLifecycleTarget,
 	probeOrder []string,
+	toStatus string,
 	explicitArchiveTarget bool,
 	diag *promoteStuckDiag,
 ) *candidateProbeState {
@@ -314,8 +317,10 @@ func probeNextPromoteStatus(
 		if candidate == target.currentStatus {
 			continue
 		}
+		meta := lifecycleStatusByValue(target.lifecycle, candidate)
 		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(target.currentStatus, lifecycleStatusByValue(target.lifecycle, target.currentStatus), candidate)
-		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(target.lifecycle, candidate)) && !archiveHop {
+		haltedHop := isExplicitHaltedPromoteCandidate(toStatus, candidate, meta)
+		if isNonProgressLifecycleProbeCandidate(candidate, meta) && !archiveHop && !haltedHop {
 			diag.SkippedNonProgress = append(diag.SkippedNonProgress, candidate)
 			continue
 		}

@@ -46,7 +46,7 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | `zqk agent claim-gate` | Fail-closed check that this seat holds a live occupiable claim. |
 | `zqk agent execute` | Execute an `agent_task`. |
 | `zqk agent feed` | Agent correspondence feed (`steer` / `status` onto `agent_feed` JSONL). |
-| `zqk agent guiding-step` | Emit the kernel pong (guiding step) for an activity event. |
+| `zqk agent guiding-step` | Emit the kernel pong (guiding step) for an activity event. Persona-bound `interaction_policy_refs` are preferred when they match a catalog event class, and unmatched events fall back to catalog defaults so binding custom `agent_guidance` policies never silences default guidance. |
 | `zqk agent install-seat-workers` | Install root-scoped LaunchAgent/systemd units for mesh seat-workers. |
 | `zqk agent learn` | Interactive curriculum mode. |
 | `zqk agent new` | Create a persona and `agent_skill` placeholder. Both stay `proposed` until real skill instructions are written and the objects are promoted. Roster export and `zqk system check` warn when a skill still has only the TODO scaffold. |
