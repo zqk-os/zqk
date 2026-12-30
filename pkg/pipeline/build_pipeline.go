@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 // Build stage status constants.
@@ -140,14 +141,7 @@ func (p *BuildPipeline) Run(ctx context.Context) (*BuildPipelineResult, error) {
 	}
 
 	started := time.Now().UTC()
-	res := &BuildPipelineResult{
-		OK:     true,
-		Order:  make([]string, 0, len(ordered)),
-		Stages: make(map[string]StageEvidence, len(ordered)),
-	}
-	for _, st := range ordered {
-		res.Order = append(res.Order, strings.TrimSpace(st.ID))
-	}
+	res := newBuildPipelineResult(ordered)
 	if len(ordered) == 0 {
 		res.Duration = time.Since(started)
 		return res, nil
@@ -169,84 +163,20 @@ func (p *BuildPipeline) Run(ctx context.Context) (*BuildPipelineResult, error) {
 			break
 		}
 
-		// Collect ready stages in topological declaration order.
-		var readyParallel []BuildStage
-		var readySeq *BuildStage
-		for i := range remaining {
-			st := remaining[i]
-			if !buildStageReady(st, completed) {
-				continue
-			}
-			if st.Parallel {
-				readyParallel = append(readyParallel, st)
-			} else if readySeq == nil && len(readyParallel) == 0 {
-				copySt := st
-				readySeq = &copySt
-				break
-			}
-		}
-
-		var batch []BuildStage
-		if len(readyParallel) > 0 {
-			batch = readyParallel
-		} else if readySeq != nil {
-			batch = []BuildStage{*readySeq}
-		} else {
-			firstErr = fmt.Errorf("build pipeline %q stalled with %d unsatisfied stage(s)", p.Name, len(remaining))
+		batch, batchSelectErr := selectNextStageBatch(p.Name, remaining, completed)
+		if batchSelectErr != nil {
+			firstErr = batchSelectErr
 			break
 		}
 
-		executedIDs := make(map[string]struct{}, len(batch))
-		for _, st := range batch {
-			executedIDs[strings.TrimSpace(st.ID)] = struct{}{}
-		}
-
-		var mu sync.Mutex
-		var wg sync.WaitGroup
-		batchResults := make([]StageEvidence, 0, len(batch))
-		batchErrs := make([]error, 0)
-
-		for _, st := range batch {
-			stage := st
-			inputs := collectStageInputs(stage, completed)
-			if len(batch) == 1 {
-				ev, stErr := p.executeStage(ctx, runner, stage, inputs)
-				batchResults = append(batchResults, ev)
-				if stErr != nil {
-					batchErrs = append(batchErrs, stErr)
-				}
-				continue
-			}
-			wg.Add(1)
-			goroutinelabels.NewGoroutine("pipeline.build_stage", "execute build stage "+stage.ID).
-				StartSimple(func() {
-					defer wg.Done()
-					ev, stErr := p.executeStage(ctx, runner, stage, inputs)
-					mu.Lock()
-					batchResults = append(batchResults, ev)
-					if stErr != nil {
-						batchErrs = append(batchErrs, stErr)
-					}
-					mu.Unlock()
-				})
-		}
-		wg.Wait()
-
+		batchResults, batchErrs := p.executeStageBatch(ctx, runner, batch, completed)
 		for _, ev := range batchResults {
 			res.Stages[ev.StageID] = ev
 			if ev.Status == BuildStageStatusPassed {
 				completed[ev.StageID] = ev
 			}
 		}
-
-		// Remove executed stages from remaining.
-		nextRemaining := remaining[:0]
-		for _, st := range remaining {
-			if _, done := executedIDs[strings.TrimSpace(st.ID)]; !done {
-				nextRemaining = append(nextRemaining, st)
-			}
-		}
-		remaining = nextRemaining
+		remaining = pruneExecutedStages(remaining, batch)
 
 		if len(batchErrs) > 0 {
 			sort.Slice(batchErrs, func(i, j int) bool {
@@ -257,6 +187,100 @@ func (p *BuildPipeline) Run(ctx context.Context) (*BuildPipelineResult, error) {
 		}
 	}
 
+	finalizeBuildPipelineResult(res, remaining, firstErr, started)
+	return res, firstErr
+}
+
+func newBuildPipelineResult(ordered []BuildStage) *BuildPipelineResult {
+	res := &BuildPipelineResult{
+		OK:     true,
+		Order:  make([]string, 0, len(ordered)),
+		Stages: make(map[string]StageEvidence, len(ordered)),
+	}
+	for _, st := range ordered {
+		res.Order = append(res.Order, strings.TrimSpace(st.ID))
+	}
+	return res
+}
+
+func selectNextStageBatch(pipelineName string, remaining []BuildStage, completed map[string]StageEvidence) ([]BuildStage, error) {
+	var readyParallel []BuildStage
+	var readySeq *BuildStage
+	for i := range remaining {
+		st := remaining[i]
+		if !buildStageReady(st, completed) {
+			continue
+		}
+		if st.Parallel {
+			readyParallel = append(readyParallel, st)
+			continue
+		}
+		if readySeq == nil && len(readyParallel) == 0 {
+			copySt := st
+			readySeq = &copySt
+			break
+		}
+	}
+
+	batch := when.Result[[]BuildStage]().
+		When(func() bool { return len(readyParallel) > 0 }).Then(func() []BuildStage { return readyParallel }).
+		OrElseWhen(func() bool { return readySeq != nil }).Then(func() []BuildStage { return []BuildStage{*readySeq} }).
+		Run()
+	if len(batch) == 0 {
+		return nil, fmt.Errorf("build pipeline %q stalled with %d unsatisfied stage(s)", pipelineName, len(remaining))
+	}
+	return batch, nil
+}
+
+func (p *BuildPipeline) executeStageBatch(ctx context.Context, runner BuildCommandRunner, batch []BuildStage, completed map[string]StageEvidence) ([]StageEvidence, []error) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	batchResults := make([]StageEvidence, 0, len(batch))
+	batchErrs := make([]error, 0)
+
+	for _, st := range batch {
+		stage := st
+		inputs := collectStageInputs(stage, completed)
+		if len(batch) == 1 {
+			ev, stErr := p.executeStage(ctx, runner, stage, inputs)
+			batchResults = append(batchResults, ev)
+			if stErr != nil {
+				batchErrs = append(batchErrs, stErr)
+			}
+			continue
+		}
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("pipeline.build_stage", "execute build stage "+stage.ID).
+			StartSimple(func() {
+				defer wg.Done()
+				ev, stErr := p.executeStage(ctx, runner, stage, inputs)
+				mu.Lock()
+				batchResults = append(batchResults, ev)
+				if stErr != nil {
+					batchErrs = append(batchErrs, stErr)
+				}
+				mu.Unlock()
+			})
+	}
+	wg.Wait()
+	return batchResults, batchErrs
+}
+
+func pruneExecutedStages(remaining []BuildStage, batch []BuildStage) []BuildStage {
+	executedIDs := make(map[string]struct{}, len(batch))
+	for _, st := range batch {
+		executedIDs[strings.TrimSpace(st.ID)] = struct{}{}
+	}
+	nextRemaining := remaining[:0]
+	for _, st := range remaining {
+		if _, done := executedIDs[strings.TrimSpace(st.ID)]; !done {
+			nextRemaining = append(nextRemaining, st)
+		}
+	}
+	return nextRemaining
+}
+
+func finalizeBuildPipelineResult(res *BuildPipelineResult, remaining []BuildStage, firstErr error, started time.Time) {
 	if firstErr != nil {
 		res.OK = false
 		now := time.Now().UTC()
@@ -282,7 +306,6 @@ func (p *BuildPipeline) Run(ctx context.Context) (*BuildPipelineResult, error) {
 		}
 	}
 	res.Duration = time.Since(started)
-	return res, firstErr
 }
 
 func (p *BuildPipeline) executeStage(ctx context.Context, runner BuildCommandRunner, st BuildStage, inputs map[string]StageEvidence) (StageEvidence, error) {
@@ -422,7 +445,9 @@ func stageTitle(st BuildStage) string {
 
 func computeEvidenceHash(ev StageEvidence) string {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s|%s|%d|%s|%s", ev.StageID, ev.Command, ev.ExitCode, ev.Stdout, ev.Stderr)
+	if _, err := fmt.Fprintf(h, "%s|%s|%d|%s|%s", ev.StageID, ev.Command, ev.ExitCode, ev.Stdout, ev.Stderr); err != nil {
+		return ""
+	}
 	if len(ev.Data) > 0 {
 		keys := make([]string, 0, len(ev.Data))
 		for k := range ev.Data {
@@ -430,7 +455,9 @@ func computeEvidenceHash(ev StageEvidence) string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			_, _ = fmt.Fprintf(h, "|%s=%v", k, ev.Data[k])
+			if _, err := fmt.Fprintf(h, "|%s=%v", k, ev.Data[k]); err != nil {
+				return ""
+			}
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
