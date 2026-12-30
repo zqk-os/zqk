@@ -38,6 +38,7 @@ func SeedDefaultAgentSeatingPack(projectRoot string, logger logging.Logger) (cre
 	if err != nil {
 		return 0, err
 	}
+	defer shutdownStorageProvider(sp)
 	releaseSkipWait := storage.AcquireSkipIndexUpdateWait()
 	defer releaseSkipWait()
 
@@ -154,7 +155,8 @@ func seedKindTemplates(
 			if _, ok := existingIDs[id]; ok {
 				continue
 			}
-		} else if existing, rerr := sp.Read(ctx, secCtx, id); rerr == nil && existing != nil {
+		}
+		if existing, rerr := sp.Read(ctx, secCtx, id); rerr == nil && existing != nil {
 			continue
 		}
 		if objects.GetString(obj, objects.FieldKeySchemaVersion) == emptyValue {
