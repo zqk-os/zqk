@@ -1,6 +1,7 @@
 package resourcehygiene
 
 import (
+	"errors"
 	"net"
 	"path/filepath"
 	"syscall"
@@ -78,7 +79,11 @@ func TestDefaultIsFeedServeListening_TCPProbe(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
-	defer func() { _ = ln.Close() }()
+	defer func() {
+		if closeErr := ln.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			t.Errorf("close listener: %v", closeErr)
+		}
+	}()
 
 	assert.True(t, defaultIsFeedServeListening(0, "zqk feed serve --listen "+addr))
 	assert.NoError(t, ln.Close())
