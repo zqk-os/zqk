@@ -88,7 +88,9 @@ func TestSequenceFile_NegativeBoundary_FlockTimeoutFailsClosed(t *testing.T) {
 		t.Fatalf("holder FileFlock: %v", err)
 	}
 	defer func() {
-		_ = syscallutil.FileFlock(holder, syscallutil.LockUn)
+		if unlockErr := syscallutil.FileFlock(holder, syscallutil.LockUn); unlockErr != nil {
+			t.Logf("unlock holder FileFlock: %v", unlockErr)
+		}
 	}()
 
 	origTimeout := sequenceFlockTimeout
