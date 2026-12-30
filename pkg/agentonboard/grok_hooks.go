@@ -79,16 +79,8 @@ func grokBuildStopHookCommand(projectRoot string) string {
 }
 
 func mergeGrokBuildStopHooksJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
-	return mergeJSONObjectWith(existing, DefaultGrokBuildStopHooksJSONForRoot(projectRoot), func(root map[string]any) (bool, error) {
-		hooksMap, ok := root["hooks"].(map[string]any)
-		if !ok || hooksMap == nil {
-			hooksMap = map[string]any{}
-		}
-		stopHooks, _ := hooksMap["Stop"].([]any)
-		stopHooks, changed := upsertManagedClaudeHookEntry(stopHooks, defaultGrokBuildStopEntry(projectRoot), grokBuildContinuationNeedle)
-		hooksMap["Stop"] = stopHooks
-		root["hooks"] = hooksMap
-		return changed, nil
+	return mergeManagedHookEntriesJSON(existing, DefaultGrokBuildStopHooksJSONForRoot(projectRoot), []managedHookEntrySpec{
+		{eventName: "Stop", entry: defaultGrokBuildStopEntry(projectRoot), needle: grokBuildContinuationNeedle},
 	})
 }
 
