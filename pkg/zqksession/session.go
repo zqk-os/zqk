@@ -52,7 +52,7 @@ const (
 	defaultIdleTimeout         = 24 * time.Hour
 )
 
-var sessionFileLockTimeout = 5 * time.Second
+var sessionFileLockTimeout = 30 * time.Second
 
 // sessionStorageSecCtx returns a SecurityContext authorized for zqk_session storage I/O.
 // always carry the permissions needed for session lifecycle writes.
@@ -340,6 +340,11 @@ func createSession(
 	for attempt := 0; attempt < maxCreateAttempts; attempt++ {
 		sessionID, err := gen.GenerateNextID()
 		if err != nil {
+			lastErr = err
+			if isTransientSessionCreateErr(err) && attempt+1 < maxCreateAttempts {
+				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				continue
+			}
 			return EmptyValue, fmt.Errorf("generate session ID: %w", err)
 		}
 
@@ -362,7 +367,10 @@ func createSession(
 		createCtx := pkgctx.WithPromoteOnCreate(ctx)
 		if err := sp.Create(createCtx, sessionStorageSecCtx(ctx), instance); err != nil {
 			lastErr = err
-			if strings.Contains(err.Error(), "already exists") {
+			if isTransientSessionCreateErr(err) && attempt+1 < maxCreateAttempts {
+				if !strings.Contains(err.Error(), "already exists") {
+					time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				}
 				continue
 			}
 			return EmptyValue, fmt.Errorf("create zqk_session: %w", err)
@@ -370,6 +378,17 @@ func createSession(
 		return sessionID, nil
 	}
 	return EmptyValue, fmt.Errorf("create zqk_session: %w", lastErr)
+}
+
+func isTransientSessionCreateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "already exists") ||
+		strings.Contains(msg, "retryable") ||
+		strings.Contains(msg, "timeout waiting for file lock") ||
+		strings.Contains(msg, "temporarily unavailable")
 }
 
 // End updates a session to the supplied lifecycle status.
@@ -608,21 +627,24 @@ func readSessionFileUnderLock(projectRoot string) string {
 	return id
 }
 
+func withSessionFileLock(projectRoot string, fn func() error) error {
+	dir := sessionStateDir(projectRoot)
+	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+		return err
+	}
+	fl, err := storage.NewFileLock(sessionLockPath(projectRoot))
+	if err != nil {
+		return err
+	}
+	defer closeFileLock(fl)
+	return fl.WithLockTimeout(sessionFileLockTimeout, fn)
+}
+
 func writeSessionFileUnderLock(projectRoot, sessionID string) bool {
 	if projectRoot == EmptyValue || sessionID == EmptyValue {
 		return false
 	}
-	dir := sessionStateDir(projectRoot)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		return false
-	}
-	fl, err := storage.NewFileLock(sessionLockPath(projectRoot))
-	if err != nil {
-		return false
-	}
-	defer closeFileLock(fl)
-
-	lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
+	lockErr := withSessionFileLock(projectRoot, func() error {
 		return fileutil.WriteSecureFile(sessionStatePath(projectRoot), []byte(sessionID+"\n"))
 	})
 	if lockErr == nil {
@@ -674,18 +696,38 @@ func WritePersistedID(
 	if projectRoot == EmptyValue || sessionID == EmptyValue || sp == nil {
 		return false
 	}
-	existingID := readSessionFileUnderLock(projectRoot)
-	if existingID != EmptyValue && existingID != sessionID {
-		existing, err := sp.Read(ctx, sessionStorageSecCtx(ctx), existingID)
-		if err == nil {
-			if status, _ := existing[objects.FieldKeyStatus].(string); status == StatusActive {
-				if ownerID, _ := existing[objects.FieldKeyAccountID].(string); ownerID != EmptyValue && ownerID != accountID {
-					return false
+	wrote := false
+	lockErr := withSessionFileLock(projectRoot, func() error {
+		data, readErr := fileutil.ReadFile(sessionStatePath(projectRoot))
+		if readErr == nil {
+			existingID := strings.TrimSpace(string(data))
+			if existingID != EmptyValue && existingID != sessionID {
+				existing, err := sp.Read(ctx, sessionStorageSecCtx(ctx), existingID)
+				if err == nil {
+					if status, _ := existing[objects.FieldKeyStatus].(string); status == StatusActive {
+						if ownerID, _ := existing[objects.FieldKeyAccountID].(string); ownerID != EmptyValue && ownerID != accountID {
+							return nil
+						}
+					}
 				}
 			}
+		} else if !fileutil.IsNotExist(readErr) {
+			return readErr
 		}
+		if writeErr := fileutil.WriteSecureFile(sessionStatePath(projectRoot), []byte(sessionID+"\n")); writeErr != nil {
+			return writeErr
+		}
+		wrote = true
+		return nil
+	})
+	if lockErr != nil {
+		logging.LogSwallowedError(lockErr)
+		return false
 	}
-	return writeSessionFileUnderLock(projectRoot, sessionID)
+	if wrote {
+		persistedIDs.Delete(projectRoot)
+	}
+	return wrote
 }
 
 // ClearPersisted removes the CLI reuse session state.
