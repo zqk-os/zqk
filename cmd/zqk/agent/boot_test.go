@@ -192,6 +192,13 @@ func TestBootCmd_SeededTemplatesAndLivePlanFanOut(t *testing.T) {
 	require.Equal(t, float64(3), resp["open_bli_count"], "boot json: %s", out)
 	require.Equal(t, float64(3), resp["fan_out_workers"])
 	assert.Contains(t, resp["boot_prompt"], "SEEDED_TPM_ORCHESTRATOR_BODY")
+	assert.Equal(t, 1, strings.Count(resp["boot_prompt"].(string), "SEEDED_TPM_ORCHESTRATOR_BODY"), "boot_prompt must emit template body once")
+	tplMeta, ok := resp["prompt_template"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, agentprompt.BootTPMOrchestratorTemplateID, tplMeta["template_id"])
+	assert.Equal(t, agentprompt.PromptTemplateSourceCAS, tplMeta["source"])
+	_, hasDupBody := tplMeta["body"]
+	assert.False(t, hasDupBody, "prompt_template must not duplicate boot_prompt body in serialized output")
 
 	liveState := resp["live_state"].(map[string]any)
 	feedPending := liveState["feed_pending"].(map[string]any)

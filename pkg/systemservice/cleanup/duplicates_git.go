@@ -3,15 +3,18 @@ package cleanup
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/git"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 // InspectGitStatusForPaths inspects git tracking status for filePaths relative to projectRoot.
@@ -93,6 +96,9 @@ func parsePorcelainStatus(raw string) map[string]string {
 }
 
 // SelectKeeperCASPath chooses the authoritative keeper path among duplicate CAS blobs.
+// It prefers the semantically newest/most-progressed existing blob (by updated_at,
+// terminal/work_done status, and percent_complete) before falling back to git state,
+// CAS index, and filesystem mtime so stale blobs never revert completed objects.
 func SelectKeeperCASPath(candidatePaths []string, objectID string, cas CASIndexProvider, projectRoot string) string {
 	if len(candidatePaths) == 0 {
 		return ""
@@ -101,14 +107,204 @@ func SelectKeeperCASPath(candidatePaths []string, objectID string, cas CASIndexP
 		return candidatePaths[0]
 	}
 
-	indexedPath := findIndexedCASPath(candidatePaths, objectID, cas)
-	if keeper := chooseKeeperByGit(candidatePaths, indexedPath, projectRoot); keeper != "" {
+	topPaths := filterSemanticallyNewestPaths(candidatePaths)
+	if len(topPaths) == 1 {
+		return topPaths[0]
+	}
+	if len(topPaths) == 0 {
+		topPaths = candidatePaths
+	}
+
+	indexedPath := findIndexedCASPath(topPaths, objectID, cas)
+	if keeper := chooseKeeperByGit(topPaths, indexedPath, projectRoot); keeper != "" {
 		return keeper
 	}
 	if indexedPath != "" {
 		return indexedPath
 	}
-	return chooseNewestPath(candidatePaths)
+	return chooseNewestPath(topPaths)
+}
+
+type casSemanticRank struct {
+	exists          bool
+	hasUpdatedAt    bool
+	updatedAt       time.Time
+	workDone        bool
+	terminal        bool
+	percentComplete float64
+	statusRank      int
+}
+
+func filterSemanticallyNewestPaths(candidatePaths []string) []string {
+	ranks := make([]casSemanticRank, len(candidatePaths))
+	var best casSemanticRank
+	hasBest := false
+
+	for i, p := range candidatePaths {
+		r := readCASSemanticRank(p)
+		ranks[i] = r
+		if !r.exists {
+			continue
+		}
+		if !hasBest || compareCASSemanticRank(r, best) > 0 {
+			best = r
+			hasBest = true
+		}
+	}
+	if !hasBest {
+		return nil
+	}
+
+	top := make([]string, 0, len(candidatePaths))
+	for i, p := range candidatePaths {
+		if ranks[i].exists && compareCASSemanticRank(ranks[i], best) == 0 {
+			top = append(top, p)
+		}
+	}
+	return top
+}
+
+func readCASSemanticRank(path string) casSemanticRank {
+	if _, err := fileutil.Stat(path); err != nil {
+		return casSemanticRank{}
+	}
+	rank := casSemanticRank{exists: true}
+	raw, err := fileutil.ReadFile(path)
+	if err != nil {
+		return rank
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return rank
+	}
+
+	if ts, ok := parseCASUpdatedAt(doc[objects.FieldKeyUpdatedAt]); ok {
+		rank.hasUpdatedAt = true
+		rank.updatedAt = ts
+	}
+	kind, _ := doc[objects.FieldKeyKind].(string)
+	status, _ := doc[objects.FieldKeyStatus].(string)
+	checker := objects.GetGlobalStatusChecker()
+	if checker != nil && status != "" {
+		rank.workDone = checker.IsWorkDone(kind, status)
+		rank.terminal = checker.IsTerminal(kind, status)
+	} else if status != "" {
+		rank.workDone = objects.IsSuccessLifecycleTerminal(status)
+		rank.terminal = rank.workDone
+	}
+	rank.percentComplete = parseCASPercentComplete(doc[objects.FieldKeyPercentComplete])
+	rank.statusRank = casStatusProgressRank(status, rank.workDone, rank.terminal)
+	return rank
+}
+
+func compareCASSemanticRank(a, b casSemanticRank) int {
+	if a.exists != b.exists {
+		if a.exists {
+			return 1
+		}
+		return -1
+	}
+	if a.hasUpdatedAt && b.hasUpdatedAt {
+		if a.updatedAt.After(b.updatedAt) {
+			return 1
+		}
+		if b.updatedAt.After(a.updatedAt) {
+			return -1
+		}
+	}
+	if a.workDone != b.workDone {
+		if a.workDone {
+			return 1
+		}
+		return -1
+	}
+	if a.terminal != b.terminal {
+		if a.terminal {
+			return 1
+		}
+		return -1
+	}
+	if a.percentComplete != b.percentComplete {
+		if a.percentComplete > b.percentComplete {
+			return 1
+		}
+		return -1
+	}
+	if a.statusRank != b.statusRank {
+		if a.statusRank > b.statusRank {
+			return 1
+		}
+		return -1
+	}
+	if a.hasUpdatedAt != b.hasUpdatedAt {
+		if a.hasUpdatedAt {
+			return 1
+		}
+		return -1
+	}
+	return 0
+}
+
+func parseCASUpdatedAt(raw any) (time.Time, bool) {
+	switch v := raw.(type) {
+	case time.Time:
+		if !v.IsZero() {
+			return v, true
+		}
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return time.Time{}, false
+		}
+		for _, layout := range []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02 15:04:05Z07:00",
+			"2006-01-02 15:04:05-07:00",
+			"2006-01-02 15:04:05",
+		} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return t, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+func parseCASPercentComplete(raw any) float64 {
+	switch v := raw.(type) {
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case float64:
+		return v
+	case string:
+		s := strings.TrimSpace(strings.TrimSuffix(v, "%"))
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return f
+		}
+	}
+	return 0
+}
+
+func casStatusProgressRank(status string, workDone, terminal bool) int {
+	if workDone {
+		return 5
+	}
+	if terminal {
+		return 4
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "testing", "review", "pending_verification":
+		return 3
+	case objects.ObjectStatusInProgress:
+		return 2
+	case objects.ObjectStatusPlanned, objects.ObjectStatusActive, "grooming", "approved", "validated":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func findIndexedCASPath(candidatePaths []string, objectID string, cas CASIndexProvider) string {
