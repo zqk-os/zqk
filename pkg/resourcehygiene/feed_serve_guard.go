@@ -83,7 +83,10 @@ func defaultIsFeedServeListening(pid int, cmdLine string) bool {
 		}
 		conn, dialErr := net.DialTimeout("tcp", addr, feedServeProbeTimeout)
 		if dialErr == nil {
-			_ = conn.Close()
+			if closeErr := conn.Close(); closeErr != nil {
+				// Probe already succeeded; ignore close error on best-effort teardown.
+				return true
+			}
 			return true
 		}
 	}

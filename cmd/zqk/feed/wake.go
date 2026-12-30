@@ -99,7 +99,7 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 		if p.requireDelivery || (p.mcpTarget.explicit && (res.DeliveryMode == datacell.DeliveryModeLog || res.DeliveryMode == datacell.DeliveryModeOff)) {
 			return errfmt.Errorf("%s", reason)
 		}
-		if f, _ := cmd.Flags().GetString("format"); f != "json" && f != "yaml" {
+		if f, fmtErr := cmd.Flags().GetString("format"); fmtErr != nil || (f != "json" && f != "yaml") {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", reason)
 		}
 	}
