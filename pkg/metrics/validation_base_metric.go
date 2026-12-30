@@ -111,6 +111,16 @@ func PersistAsyncValidationMetricsToStorageAsync(
 	operationID string,
 	logger logging.Logger,
 ) {
+	persistAsyncValidationMetricsWithID(sp, vm, operationID, logger, fmt.Sprintf("BAS-%d", time.Now().UnixNano()))
+}
+
+func persistAsyncValidationMetricsWithID(
+	sp storage.ObjectStorageProvider,
+	vm *validation.ValidationMetrics,
+	operationID string,
+	logger logging.Logger,
+	metricID string,
+) {
 	if sp == nil || vm == nil {
 		return
 	}
@@ -132,7 +142,6 @@ func PersistAsyncValidationMetricsToStorageAsync(
 			return
 		}
 
-		metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
 		instance, buildErr := BuildAsyncValidationBaseMetricInstance(vm, operationID, metricID, jsonBytes)
 		if buildErr != nil {
 			if logger != nil {

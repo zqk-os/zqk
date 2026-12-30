@@ -67,6 +67,10 @@ func BuildCacheValidationBaseMetricInstance(metricID string, jsonPayload []byte,
 
 // PersistCacheValidationMetricsJSONAsync persists pre-encoded CAS cache metrics to base_metric.
 func PersistCacheValidationMetricsJSONAsync(sp storage.ObjectStorageProvider, jsonBytes []byte, logger logging.Logger, meta storage.CacheMetricsEncodeMeta) {
+	persistCacheValidationMetricsWithID(sp, jsonBytes, logger, meta, fmt.Sprintf("BAS-%d", time.Now().UnixNano()))
+}
+
+func persistCacheValidationMetricsWithID(sp storage.ObjectStorageProvider, jsonBytes []byte, logger logging.Logger, meta storage.CacheMetricsEncodeMeta, metricID string) {
 	if sp == nil {
 		return
 	}
@@ -78,7 +82,6 @@ func PersistCacheValidationMetricsJSONAsync(sp storage.ObjectStorageProvider, js
 		goroutinelabels.NewGoroutine("cas_cache_validation_base_metric", "persist CAS cache metrics to base_metric").
 			StartSimple(work)
 	}, func() {
-		metricID := fmt.Sprintf("BAS-%d", time.Now().UnixNano())
 		inst, err := BuildCacheValidationBaseMetricInstance(metricID, jsonBytes, meta)
 		if err != nil {
 			if logger != nil {
