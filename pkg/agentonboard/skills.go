@@ -329,7 +329,7 @@ func pruneStaleSkillCompanions(projectRoot, skillDirAbs string, companions map[s
 	}
 	entries, err := fileutil.ReadDir(skillDirAbs)
 	if err != nil {
-		return nil
+		return errfmt.Newf("read skill dir %s", skillDirAbs).Wrap(err)
 	}
 	for _, ent := range entries {
 		name := ent.Name()
