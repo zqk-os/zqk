@@ -89,6 +89,7 @@ const _sfxHighVolumeCacheBuildWorkers = "HIGH_VOLUME_CACHE_BUILD_WORKERS"
 const _sfxInTest = "IN_TEST"
 const _sfxHighVolumeCacheKindParallelism = "HIGH_VOLUME_CACHE_KIND_PARALLELISM"
 const _sfxJobID = "JOB_ID"
+const _sfxRunID = "RUN_ID"
 
 // Historical alias set by run-tests-bg.sh / older scheduler wrappers (see agent_guard).
 const _sfxSchedulerJobID = "SCHEDULER_JOB_ID"
@@ -490,6 +491,9 @@ func IsInTest() bool {
 
 // JobID returns the environment variable name for JOB_ID (brand-prefixed).
 func JobID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxJobID)} }
+
+// RunID returns the environment variable name for RUN_ID (brand-prefixed).
+func RunID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxRunID)} }
 
 // SchedulerJobID returns the environment variable name for SCHEDULER_JOB_ID (brand-prefixed).
 // Legacy name used by run-tests-bg.sh; prefer JobID() for new code.
