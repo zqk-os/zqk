@@ -485,10 +485,6 @@ func canonicalizeHookPath(p string) string {
 	}
 }
 
-func emitClaudeCodePreEditDenyWithReason(out io.Writer, reason string) error {
-	return emitClaudeCodePreEditDenyWithOptions(out, reason, false)
-}
-
 func emitClaudeCodePreEditDenyWithOptions(out io.Writer, reason string, rawOutput bool) error {
 	payload := claudeCodePreEditDenyOutput{
 		HookSpecificOutput: claudeCodePreEditDenySpecific{
