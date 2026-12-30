@@ -98,14 +98,14 @@ type seatWorkerRunConfig struct {
 }
 
 func validateSeatWorkerStartupRoot() error {
-	if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsAgentWorktreePath(envRoot) {
+	if envRoot := zqkenv.ProjectRoot().Get(); envRoot != "" && paths.IsManagedAgentWorktreePath(envRoot) {
 		return errfmt.Errorf("seat-worker cannot run with ZQK_PROJECT_ROOT set to agent worktree %s without seated kernel configuration", envRoot)
 	}
 	resolvedRoot := paths.ResolveProjectRoot(".")
 	if resolvedRoot == "" {
 		return errfmt.Errorf("project root not found")
 	}
-	if paths.IsAgentWorktreePath(resolvedRoot) {
+	if paths.IsManagedAgentWorktreePath(resolvedRoot) {
 		return errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", resolvedRoot)
 	}
 	return nil
@@ -116,7 +116,7 @@ func parseSeatWorkerRunConfig(cmd *cobra.Command, proc *cli.Processor) (*seatWor
 	if root == "" {
 		return nil, "", errfmt.Errorf("project root not found")
 	}
-	if paths.IsAgentWorktreePath(root) {
+	if paths.IsManagedAgentWorktreePath(root) {
 		return nil, "", errfmt.Errorf("seat-worker cannot run with project root inside agent worktree %s", root)
 	}
 	var flags clipkg.FlagBag

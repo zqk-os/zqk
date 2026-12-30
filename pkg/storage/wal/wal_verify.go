@@ -44,6 +44,12 @@ type WALSequenceReport struct {
 	Anomalies        []WALSequenceAnomaly `json:"anomalies" yaml:"anomalies"`
 }
 
+type walSequenceState struct {
+	seen    map[int64]bool
+	prevSeq int64
+	hasPrev bool
+}
+
 // VerifyObjectWALSequences scans object.wal in read-only mode and reports any duplicate,
 // backward, non-positive sequence numbers, or malformed lines.
 func VerifyObjectWALSequences(projectRoot string) (*WALSequenceReport, error) {
@@ -70,12 +76,23 @@ func VerifyObjectWALSequences(projectRoot string) (*WALSequenceReport, error) {
 	}()
 	report.Exists = true
 
+	if err := scanWALSequenceFile(f, report); err != nil {
+		return nil, err
+	}
+
+	report.Healthy = report.DuplicateCount == 0 &&
+		report.BackwardCount == 0 &&
+		report.NonPositiveCount == 0 &&
+		report.MalformedLines == 0
+	return report, nil
+}
+
+// scanWALSequenceFile reads WAL lines from f and records sequence statistics and anomalies into report.
+func scanWALSequenceFile(f *os.File, report *WALSequenceReport) error {
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, DefaultWALScanBufferSize), MaxWALLineSize)
 
-	seen := make(map[int64]bool)
-	var prevSeq int64
-	hasPrev := false
+	state := &walSequenceState{seen: make(map[int64]bool)}
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -94,64 +111,53 @@ func VerifyObjectWALSequences(projectRoot string) (*WALSequenceReport, error) {
 			continue
 		}
 		for _, rec := range recs {
-			if rec == nil {
-				continue
-			}
-			report.TotalRecords++
-			if report.MinSeq == 0 || rec.Seq < report.MinSeq {
-				report.MinSeq = rec.Seq
-			}
-			if rec.Seq > report.MaxSeq {
-				report.MaxSeq = rec.Seq
-			}
-			if rec.Seq <= 0 {
-				report.NonPositiveCount++
-				report.Anomalies = append(report.Anomalies, WALSequenceAnomaly{
-					Line:    lineNum,
-					Type:    WALAnomalyNonPositive,
-					Seq:     rec.Seq,
-					PrevSeq: prevSeq,
-					Op:      rec.Op,
-					Kind:    rec.Kind,
-					ID:      rec.ID,
-				})
-			}
-			if seen[rec.Seq] {
-				report.DuplicateCount++
-				report.Anomalies = append(report.Anomalies, WALSequenceAnomaly{
-					Line:    lineNum,
-					Type:    WALAnomalyDuplicate,
-					Seq:     rec.Seq,
-					PrevSeq: prevSeq,
-					Op:      rec.Op,
-					Kind:    rec.Kind,
-					ID:      rec.ID,
-				})
-			}
-			if hasPrev && rec.Seq < prevSeq {
-				report.BackwardCount++
-				report.Anomalies = append(report.Anomalies, WALSequenceAnomaly{
-					Line:    lineNum,
-					Type:    WALAnomalyBackward,
-					Seq:     rec.Seq,
-					PrevSeq: prevSeq,
-					Op:      rec.Op,
-					Kind:    rec.Kind,
-					ID:      rec.ID,
-				})
-			}
-			seen[rec.Seq] = true
-			prevSeq = rec.Seq
-			hasPrev = true
+			recordWALSequenceEntry(rec, lineNum, state, report)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, errfmt.Newf("failed to scan object WAL").Wrap(err)
+		return errfmt.Newf("failed to scan object WAL").Wrap(err)
 	}
+	return nil
+}
 
-	report.Healthy = report.DuplicateCount == 0 &&
-		report.BackwardCount == 0 &&
-		report.NonPositiveCount == 0 &&
-		report.MalformedLines == 0
-	return report, nil
+// recordWALSequenceEntry updates sequence bounds and records any anomalies for a single WAL record.
+func recordWALSequenceEntry(rec *WALRecord, lineNum int, state *walSequenceState, report *WALSequenceReport) {
+	if rec == nil {
+		return
+	}
+	report.TotalRecords++
+	if report.MinSeq == 0 || rec.Seq < report.MinSeq {
+		report.MinSeq = rec.Seq
+	}
+	if rec.Seq > report.MaxSeq {
+		report.MaxSeq = rec.Seq
+	}
+	if rec.Seq <= 0 {
+		report.NonPositiveCount++
+		appendWALSequenceAnomaly(report, lineNum, WALAnomalyNonPositive, rec, state.prevSeq)
+	}
+	if state.seen[rec.Seq] {
+		report.DuplicateCount++
+		appendWALSequenceAnomaly(report, lineNum, WALAnomalyDuplicate, rec, state.prevSeq)
+	}
+	if state.hasPrev && rec.Seq < state.prevSeq {
+		report.BackwardCount++
+		appendWALSequenceAnomaly(report, lineNum, WALAnomalyBackward, rec, state.prevSeq)
+	}
+	state.seen[rec.Seq] = true
+	state.prevSeq = rec.Seq
+	state.hasPrev = true
+}
+
+// appendWALSequenceAnomaly appends a sequence anomaly entry for rec to report.
+func appendWALSequenceAnomaly(report *WALSequenceReport, lineNum int, anomalyType string, rec *WALRecord, prevSeq int64) {
+	report.Anomalies = append(report.Anomalies, WALSequenceAnomaly{
+		Line:    lineNum,
+		Type:    anomalyType,
+		Seq:     rec.Seq,
+		PrevSeq: prevSeq,
+		Op:      rec.Op,
+		Kind:    rec.Kind,
+		ID:      rec.ID,
+	})
 }
