@@ -127,6 +127,7 @@ func registerSystemMaintenanceCommands(systemCmd *cobra.Command) {
 		NewRecoverCASCmd(),
 		NewRepairCASCorruptionCmd(),
 		NewSyncCASIndexCmd(),
+		NewReindexCmd(),
 		NewFederateCmd(),
 		NewPromptBuilderCmd(),
 		NewTelemetryCmd(),
