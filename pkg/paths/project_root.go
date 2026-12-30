@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/gitconstants"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -22,38 +25,29 @@ import (
 //  4. FindNearestProjectRoot(startPath) — CWD-based discovery (walk up; nearest .zqk after filtering)
 //
 // When either env var is set, it is used and CWD/persisted are skipped for that process.
+func resolveExplicitRootEnv(v string) string {
+	abs := v
+	if a, err := filepath.Abs(v); err == nil {
+		abs = a
+	}
+	if IsManagedAgentWorktreePath(abs) {
+		if settingsRoot := LoadBrandSettingsProjectRoot(abs); settingsRoot != "" && !IsManagedAgentWorktreePath(settingsRoot) {
+			return settingsRoot
+		}
+		if main, err := AgentWorktreeMainRepo(abs); err == nil && IsValidProjectRoot(main) {
+			return main
+		}
+		return ""
+	}
+	return abs
+}
+
 func ResolveProjectRoot(startPath string) string {
 	if v := zqkenv.ProjectRoot().Get(); v != emptyValue {
-		abs := v
-		if a, err := filepath.Abs(v); err == nil {
-			abs = a
-		}
-		if IsAgentWorktreePath(abs) {
-			if settingsRoot := LoadBrandSettingsProjectRoot(abs); settingsRoot != "" && !IsAgentWorktreePath(settingsRoot) {
-				return settingsRoot
-			}
-			if main, err := AgentWorktreeMainRepo(abs); err == nil && IsValidProjectRoot(main) {
-				return main
-			}
-			return ""
-		}
-		return abs
+		return resolveExplicitRootEnv(v)
 	}
 	if v := zqkenv.TestRoot().Get(); v != emptyValue {
-		abs := v
-		if a, err := filepath.Abs(v); err == nil {
-			abs = a
-		}
-		if IsAgentWorktreePath(abs) {
-			if settingsRoot := LoadBrandSettingsProjectRoot(abs); settingsRoot != "" && !IsAgentWorktreePath(settingsRoot) {
-				return settingsRoot
-			}
-			if main, err := AgentWorktreeMainRepo(abs); err == nil && IsValidProjectRoot(main) {
-				return main
-			}
-			return ""
-		}
-		return abs
+		return resolveExplicitRootEnv(v)
 	}
 	if workspaceRoot := FindWorkspaceRoot(startPath); workspaceRoot != emptyValue {
 		if r := ReadPersistedCurrentRoot(workspaceRoot); r != emptyValue {
@@ -62,8 +56,8 @@ func ResolveProjectRoot(startPath string) string {
 		return workspaceRoot
 	}
 	root := FindNearestProjectRoot(startPath)
-	if root != "" && IsAgentWorktreePath(root) {
-		if settingsRoot := LoadBrandSettingsProjectRoot(root); settingsRoot != "" && !IsAgentWorktreePath(settingsRoot) {
+	if root != "" && IsManagedAgentWorktreePath(root) {
+		if settingsRoot := LoadBrandSettingsProjectRoot(root); settingsRoot != "" && !IsManagedAgentWorktreePath(settingsRoot) {
 			return settingsRoot
 		}
 		if main, err := AgentWorktreeMainRepo(root); err == nil && IsValidProjectRoot(main) {
@@ -89,16 +83,16 @@ func FindWorkspaceRoot(startPath string) string {
 	}
 	var topmost string
 	for {
-		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
-		st, gitErr := fileutil.Stat(gitEntry)
-		if gitErr == nil && !st.IsDir() {
-			if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
-				return wtRoot
-			}
-		}
 		if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err == nil {
 			if !isIgnoredNestedProjectRoot(dir) {
 				topmost = dir
+			}
+		}
+		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
+		st, gitErr := fileutil.Stat(gitEntry)
+		if gitErr == nil && !st.IsDir() && topmost == "" {
+			if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
+				return wtRoot
 			}
 		}
 		if gitBoundaryStopsWalk(dir, gitErr == nil, gitErr == nil && st.IsDir()) {
@@ -226,15 +220,15 @@ func FindNearestProjectRoot(startPath string) string {
 	}
 	var candidates []string
 	for {
+		if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err == nil {
+			candidates = append(candidates, dir)
+		}
 		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
 		st, gitErr := fileutil.Stat(gitEntry)
-		if gitErr == nil && !st.IsDir() {
+		if gitErr == nil && !st.IsDir() && len(candidates) == 0 {
 			if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
 				return wtRoot
 			}
-		}
-		if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err == nil {
-			candidates = append(candidates, dir)
 		}
 		if gitBoundaryStopsWalk(dir, gitErr == nil, gitErr == nil && st.IsDir()) {
 			break
@@ -349,4 +343,62 @@ func resolveGitWorktreeFile(worktreeDir, gitFilePath string) string {
 	}
 
 	return ""
+}
+
+// GitToplevel returns the top-level working tree directory for dir via
+// `git rev-parse --show-toplevel`, or "" if dir is not inside a git worktree.
+func GitToplevel(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	cmd := execwrap.Command(gitconstants.BinaryGit, gitconstants.SubcmdRevParse, "--show-toplevel")
+	cmd.Dir = abs
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	top := strings.TrimSpace(string(out))
+	if top == "" {
+		return ""
+	}
+	return filepath.Clean(top)
+}
+
+func sameCanonicalPath(a, b string) bool {
+	norm := func(p string) string {
+		abs, err := filepath.Abs(p)
+		if err == nil {
+			p = abs
+		}
+		if eval, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Clean(eval)
+		}
+		return filepath.Clean(p)
+	}
+	return norm(a) == norm(b)
+}
+
+// ValidateProjectRootResolution fails loudly when the resolved project root
+// contradicts an explicit ZQK_PROJECT_ROOT override or escapes a linked git
+// worktree that owns its own .zqk directory.
+func ValidateProjectRootResolution(startPath, resolvedRoot string) error {
+	if resolvedRoot == "" {
+		return nil
+	}
+	if envRoot := strings.TrimSpace(zqkenv.ProjectRoot().Get()); envRoot != "" {
+		if !IsManagedAgentWorktreePath(envRoot) && !sameCanonicalPath(envRoot, resolvedRoot) {
+			return errfmt.Errorf("resolved project root %q does not match ZQK_PROJECT_ROOT %q", resolvedRoot, envRoot)
+		}
+		return nil
+	}
+	if strings.TrimSpace(zqkenv.TestRoot().Get()) != "" {
+		return nil
+	}
+	if top := GitToplevel(startPath); top != "" && isLinkedGitWorktreePath(top) && IsValidProjectRoot(top) && !IsManagedAgentWorktreePath(top) {
+		if !sameCanonicalPath(top, resolvedRoot) {
+			return errfmt.Errorf("resolved project root %q escaped linked git worktree %q", resolvedRoot, top)
+		}
+	}
+	return nil
 }

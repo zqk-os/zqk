@@ -55,10 +55,6 @@ func resolveFeedMCPClientTarget(cmd *cobra.Command, flags *clipkg.FlagBag) (feed
 	}, nil
 }
 
-func (t feedMCPClientTarget) strictRemoteOrTLS() bool {
-	return t.tlsOpts.Enabled() || (t.tcpAddr != "" && !mcp.IsLoopbackAddr(t.tcpAddr))
-}
-
 func newFeedMCPProxyDaemon(tcpAddr string, tlsOpts mcp.ClientTLSOptions, projectRoot string, logger logging.Logger) *mcp.ProxyDaemon {
 	addr := resolveFeedMCPTCP(tcpAddr)
 	pd := mcp.NewProxyDaemon(addr, logger).WithTLS(tlsOpts)
