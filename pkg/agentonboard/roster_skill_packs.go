@@ -32,7 +32,7 @@ func ensureBoundSkillPacks(
 	skillsByID map[string]map[string]any,
 	res *ExportAgentsResult,
 ) map[string]string {
-	owners := boundSkillOwners(personas)
+	owners, ids := sortedBoundSkillOwners(personas)
 	packPaths := make(map[string]string, len(owners))
 	if len(owners) == 0 {
 		return packPaths
@@ -45,11 +45,6 @@ func ensureBoundSkillPacks(
 		matRes:      &MaterializeSkillsResult{},
 		res:         res,
 	}
-	ids := make([]string, 0, len(owners))
-	for id := range owners {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	for _, id := range ids {
 		skillObj := skillsByID[id]
 		if skillObj == nil {
@@ -60,6 +55,7 @@ func ensureBoundSkillPacks(
 		}
 	}
 	res.SkillPacksWritten = append(res.SkillPacksWritten, w.matRes.Written...)
+	res.Warnings = append(res.Warnings, w.matRes.Warnings...)
 	return packPaths
 }
 
@@ -177,6 +173,11 @@ func UnapprovedSkillPackNote(id, status string) string {
 	}
 	return fmt.Sprintf("is %q, not approved: no pack exported; promote it with: %s",
 		status, paths.CLIUsage("object", "promote", id, "--to", objects.ObjectStatusApproved))
+}
+
+func sortedBoundSkillOwners(personas []map[string]any) (map[string][]string, []string) {
+	owners := boundSkillOwners(personas)
+	return owners, sortedStringMapKeys(owners)
 }
 
 // boundSkillOwners maps each skill ID bound to an exported persona to the sorted persona IDs binding it.

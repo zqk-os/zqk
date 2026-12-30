@@ -225,14 +225,18 @@ func materializeSingleKernelSkill(
 		}
 	}
 
-	if pathExists(absPath) && !opts.Force && !shouldRefreshAdoptedKernelSkill(existingIdx, targetSlug, renderedBody, adopted) {
-		res.Skipped = append(res.Skipped, relSlash)
-		return targetSlug, nil
-	}
-
 	companions, compErr := objects.ExtractCompanionFiles(item.obj)
 	if compErr != nil {
 		return targetSlug, errfmt.Newf("invalid companion_files for %s", targetSlug).Wrap(compErr)
+	}
+
+	if pathExists(absPath) && !opts.Force {
+		refreshAdopted := shouldRefreshAdoptedKernelSkill(existingIdx, targetSlug, renderedBody, adopted)
+		refreshStale := !refreshAdopted && shouldRefreshStaleKernelSkill(opts.ProjectRoot, existingIdx, targetSlug, relSlash, item.obj, renderedBody, companions, res)
+		if !refreshAdopted && !refreshStale {
+			res.Skipped = append(res.Skipped, relSlash)
+			return targetSlug, nil
+		}
 	}
 
 	if opts.DryRun {
@@ -248,6 +252,9 @@ func materializeSingleKernelSkill(
 	if err := fileutil.EnsureDir(skillDirAbs); err != nil {
 		return targetSlug, errfmt.Newf("ensure skill dir for %s", targetSlug).Wrap(err)
 	}
+	if err := pruneStaleSkillCompanions(opts.ProjectRoot, skillDirAbs, companions); err != nil {
+		return targetSlug, errfmt.Newf("prune stale companions for %s", targetSlug).Wrap(err)
+	}
 	if err := fileutil.WriteSecureFile(absPath, []byte(content)); err != nil {
 		return targetSlug, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
 	}
@@ -256,6 +263,98 @@ func materializeSingleKernelSkill(
 	}
 	res.Written = append(res.Written, relSlash)
 	return targetSlug, nil
+}
+
+func shouldRefreshStaleKernelSkill(
+	projectRoot string,
+	existingIdx existingSkillDirIndex,
+	targetSlug, relSlash string,
+	skillObj map[string]any,
+	renderedBody string,
+	companions map[string]string,
+	res *MaterializeSkillsResult,
+) bool {
+	info, ok := existingIdx.bySlug[targetSlug]
+	if !ok {
+		return false
+	}
+	ks := strings.TrimSpace(skill.ExtractFrontmatterField(info.rawContent, skillFieldKernelSource))
+	if ks == "" {
+		return false
+	}
+	skillID := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID))
+	if skillID != "" && !strings.EqualFold(ks, skillID) {
+		return false
+	}
+	skillDirAbs := filepath.Join(projectRoot, filepath.Dir(filepath.FromSlash(relSlash)))
+	if !skill.VerifySkillDir(skillDirAbs).Valid {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and differs from the latest kernel skill; re-run with --force to refresh", relSlash))
+		return false
+	}
+	return isExportedSkillPackStale(info.rawContent, info.bodyHash, targetSlug, skillObj, renderedBody, companions)
+}
+
+func isExportedSkillPackStale(
+	rawContent, actualBodyHash, slug string,
+	skillObj map[string]any,
+	renderedBody string,
+	companions map[string]string,
+) bool {
+	if skill.ComputeBodyHash(renderedBody) != actualBodyHash {
+		return true
+	}
+	expectedCompHash := ""
+	if len(companions) > 0 {
+		h, herr := skill.ComputeCompanionsManifestHash(skill.CompanionBytesFromStrings(companions))
+		if herr != nil {
+			return true
+		}
+		expectedCompHash = h
+	}
+	actualCompHash := strings.TrimSpace(skill.ExtractFrontmatterField(rawContent, "seal_companions_hash"))
+	if expectedCompHash != actualCompHash {
+		return true
+	}
+	_, expectedDesc := resolveKernelSkillMeta(slug, skillObj)
+	actualDesc := strings.TrimSpace(skill.ExtractFrontmatterField(rawContent, "description"))
+	return actualDesc != "" && actualDesc != expectedDesc
+}
+
+func pruneStaleSkillCompanions(projectRoot, skillDirAbs string, companions map[string]string) error {
+	if !pathExists(skillDirAbs) {
+		return nil
+	}
+	if err := paths.MustNotDestroyProjectRoot(projectRoot, skillDirAbs); err != nil {
+		return err
+	}
+	entries, err := fileutil.ReadDir(skillDirAbs)
+	if err != nil {
+		return nil
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == skillFilename || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if ent.IsDir() {
+			hasPrefix := false
+			prefix := name + "/"
+			for rel := range companions {
+				if strings.HasPrefix(filepath.ToSlash(rel), prefix) {
+					hasPrefix = true
+					break
+				}
+			}
+			if !hasPrefix {
+				_ = fileutil.RemoveAll(filepath.Join(skillDirAbs, name))
+			}
+			continue
+		}
+		if _, keep := companions[name]; !keep {
+			_ = fileutil.RemoveAll(filepath.Join(skillDirAbs, name))
+		}
+	}
+	return nil
 }
 
 func shouldRefreshAdoptedKernelSkill(existingIdx existingSkillDirIndex, targetSlug, renderedBody string, adopted bool) bool {

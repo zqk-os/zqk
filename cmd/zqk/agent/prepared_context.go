@@ -266,6 +266,7 @@ func AssemblePreparedContext(
 	if in.IncludeProjectIntent {
 		projectIntent = agentprompt.LoadProjectIntentSection(ctx, sp, sec)
 	}
+	glossarySection := buildPreparedGlossarySection(ctx, sec, sp, in, out)
 
 	prompt, sizeReport, attributions, err := agentprompt.BuildTaskPromptWithStats(ctx, sp, sec, in.ProjectRoot, agentprompt.TaskPromptOptions{
 		TaskTitle:            out.Title,
@@ -278,6 +279,7 @@ func AssemblePreparedContext(
 		TaskSteps:            taskSteps,
 		UpstreamDeliverables: upstreamDeliverables,
 		ProjectIntent:        projectIntent,
+		GlossarySection:      glossarySection,
 		Host:                 resolvedHost,
 		WorkClass:            workClass,
 		RecommendedTier:      string(recommendedTier),
