@@ -124,13 +124,9 @@ func runAuditBufferStats(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(&buf, "Window Size: %v\n", stats["window_size"])
 		fmt.Fprintf(&buf, "Threshold: %v\n\n", stats["threshold"])
 
-		if groups, ok := stats["groups"].([]any); ok && len(groups) > 0 {
+		if groups := extractAuditBufferGroups(stats["groups"]); len(groups) > 0 {
 			buf.WriteString("Buffered Groups:\n")
-			for _, group := range groups {
-				g, ok := group.(map[string]any)
-				if !ok {
-					continue
-				}
+			for _, g := range groups {
 				fmt.Fprintf(&buf, "  - Key: %v\n", g["key"])
 				fmt.Fprintf(&buf, "    Event Type: %v\n", g[objects.FieldKeyEventType])
 				fmt.Fprintf(&buf, "    Target Kind: %v\n", g[objects.FieldKeyTargetKind])
@@ -144,6 +140,23 @@ func runAuditBufferStats(cmd *cobra.Command, args []string) error {
 		return cli.WriteOutput(cmd, buf.Bytes())
 	default:
 		return errfmt.Errorf("unsupported format: %s", cli.GetFormat(cmd))
+	}
+}
+
+func extractAuditBufferGroups(raw any) []map[string]any {
+	switch v := raw.(type) {
+	case []map[string]any:
+		return v
+	case []any:
+		out := make([]map[string]any, 0, len(v))
+		for _, item := range v {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }
 

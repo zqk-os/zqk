@@ -1,8 +1,10 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/audit"
@@ -26,21 +28,25 @@ func NewAuditStreamCmd() *cobra.Command {
 			ch := stream.Subscribe(ctx)
 
 			// A real CLI would connect to the daemon and receive events over IPC.
-			for {
-				select {
-				case <-ctx.Done():
-					return nil
-				case record, ok := <-ch:
-					if !ok {
-						return nil
-					}
-					b, err := json.Marshal(record)
-					if err == nil {
-						fmt.Fprintln(cmd.OutOrStdout(), string(b))
-					}
-				}
-			}
+			return streamAuditRecords(ctx, ch, cmd.OutOrStdout())
 		},
 	})
 	return cmd
+}
+
+func streamAuditRecords(ctx context.Context, ch <-chan audit.AuditRecord, out io.Writer) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case record, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			b, err := json.Marshal(record)
+			if err == nil {
+				fmt.Fprintln(out, string(b))
+			}
+		}
+	}
 }
