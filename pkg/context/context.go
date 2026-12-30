@@ -100,6 +100,8 @@ func ActorIDForAttribution(accountID string) string {
 type sessionIDContextKey struct{}
 type hostSessionIDContextKey struct{}
 type parentSessionIDContextKey struct{}
+type jobIDContextKey struct{}
+type runIDContextKey struct{}
 
 // WithSessionID attaches an active ZQK session ID to ctx.
 func WithSessionID(ctx stdcontext.Context, sessionID string) stdcontext.Context {
@@ -152,6 +154,40 @@ func GetParentSessionID(ctx stdcontext.Context) string {
 	return strings.TrimSpace(id)
 }
 
+// WithJobID attaches an active scheduler job ID to ctx.
+func WithJobID(ctx stdcontext.Context, jobID string) stdcontext.Context {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	return stdcontext.WithValue(ctx, jobIDContextKey{}, strings.TrimSpace(jobID))
+}
+
+// GetJobID returns the scheduler job ID attached to ctx, or "".
+func GetJobID(ctx stdcontext.Context) string {
+	if ctx == nil {
+		return emptyContextValue
+	}
+	id, _ := ctx.Value(jobIDContextKey{}).(string)
+	return strings.TrimSpace(id)
+}
+
+// WithRunID attaches an active scheduler execution/run ID to ctx.
+func WithRunID(ctx stdcontext.Context, runID string) stdcontext.Context {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	return stdcontext.WithValue(ctx, runIDContextKey{}, strings.TrimSpace(runID))
+}
+
+// GetRunID returns the scheduler execution/run ID attached to ctx, or "".
+func GetRunID(ctx stdcontext.Context) string {
+	if ctx == nil {
+		return emptyContextValue
+	}
+	id, _ := ctx.Value(runIDContextKey{}).(string)
+	return strings.TrimSpace(id)
+}
+
 // IdentityRecord captures the unified actor, role, persona, kernel session, host session,
 // and parent session identity stamped on mutations, journal entries, audit events, and git commits.
 type IdentityRecord struct {
@@ -162,6 +198,8 @@ type IdentityRecord struct {
 	SessionID       string   `json:"session_id,omitempty"`
 	HostSessionID   string   `json:"host_session_id,omitempty"`
 	ParentSessionID string   `json:"parent_session_id,omitempty"`
+	JobID           string   `json:"job_id,omitempty"`
+	RunID           string   `json:"run_id,omitempty"`
 	IsAgentSession  bool     `json:"is_agent_session"`
 }
 
@@ -192,6 +230,17 @@ func BuildIdentityRecord(ctx stdcontext.Context, secCtx *SecurityContext) Identi
 	rec.ParentSessionID = GetParentSessionID(ctx)
 	if rec.ParentSessionID == emptyContextValue {
 		rec.ParentSessionID = strings.TrimSpace(zqkenv.ParentSessionID().Get())
+	}
+	rec.JobID = GetJobID(ctx)
+	if rec.JobID == emptyContextValue {
+		rec.JobID = strings.TrimSpace(zqkenv.JobID().Get())
+	}
+	if rec.JobID == emptyContextValue {
+		rec.JobID = strings.TrimSpace(zqkenv.SchedulerJobID().Get())
+	}
+	rec.RunID = GetRunID(ctx)
+	if rec.RunID == emptyContextValue {
+		rec.RunID = strings.TrimSpace(zqkenv.RunID().Get())
 	}
 	rec.IsAgentSession = rec.AgentID != emptyContextValue || rec.HostSessionID != emptyContextValue || rec.ParentSessionID != emptyContextValue
 	return rec
