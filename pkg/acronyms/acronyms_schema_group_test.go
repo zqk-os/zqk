@@ -56,11 +56,14 @@ func TestFormatTableGroupedByScheme_DisambiguatesHomonyms(t *testing.T) {
 	}
 }
 
+func newAcronymTestStore(t *testing.T) (context.Context, *pkgctx.SecurityContext, *mockStorageProvider) {
+	t.Helper()
+	return context.Background(), pkgctx.NewSystemSecurityContext(), newMockStorageProvider()
+}
+
 func seedCEFHomonymStore(t *testing.T) (context.Context, *pkgctx.SecurityContext, *mockStorageProvider) {
 	t.Helper()
-	store := newMockStorageProvider()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	ctx := context.Background()
+	ctx, secCtx, store := newAcronymTestStore(t)
 
 	require.NoError(t, store.Create(ctx, secCtx, Acronym{
 		Code: "CEF", FullName: "Community Evaluation Framework",
@@ -129,4 +132,47 @@ func TestLookupAllInStore_CEFHomonyms(t *testing.T) {
 	hits, err := LookupAllInStore(ctx, secCtx, store, "CEF", "all")
 	require.NoError(t, err)
 	require.Len(t, hits, 2)
+}
+
+// TestLookupAllInStore_SameSchemePolysemousSenses_GH3696 ensures two glossary_term
+// objects with the same code in the same vocabulary scheme are both returned.
+func TestLookupAllInStore_SameSchemePolysemousSenses_GH3696(t *testing.T) {
+	ctx, secCtx, store := newAcronymTestStore(t)
+
+	sense1 := Acronym{
+		Code:       "NODE",
+		FullName:   "Graph Vertex",
+		SchemeRef:  KernelAcronymsSchemeID,
+		Category:   "graph",
+		Definition: "First sense: vertex in the knowledge graph.",
+	}.ToGlossaryTerm()
+	sense1["id"] = "GLS-NODE-GRAPH"
+
+	sense2 := Acronym{
+		Code:       "NODE",
+		FullName:   "Runtime Host",
+		SchemeRef:  KernelAcronymsSchemeID,
+		Category:   "runtime",
+		Definition: "Second sense: sovereign host machine.",
+	}.ToGlossaryTerm()
+	sense2["id"] = "GLS-NODE-HOST"
+
+	require.NoError(t, store.Create(ctx, secCtx, sense1))
+	require.NoError(t, store.Create(ctx, secCtx, sense2))
+
+	hits, err := LookupAllInStore(ctx, secCtx, store, "NODE", KernelAcronymsSchemeID)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	assert.Equal(t, "GLS-NODE-GRAPH", hits[0].ID)
+	assert.Equal(t, "GLS-NODE-HOST", hits[1].ID)
+
+	listed, err := ListAllSensesFromStore(ctx, secCtx, store, KernelAcronymsSchemeID)
+	require.NoError(t, err)
+	var nodeHits []Acronym
+	for _, item := range listed {
+		if item.Code == "NODE" {
+			nodeHits = append(nodeHits, item)
+		}
+	}
+	require.Len(t, nodeHits, 2)
 }

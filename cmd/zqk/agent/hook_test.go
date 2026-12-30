@@ -966,7 +966,9 @@ func TestPreEditHook_ClaudeCode_DeniesProcessCAS(t *testing.T) {
 
 			var resp map[string]any
 			require.NoError(t, json.Unmarshal(out.Bytes(), &resp), "raw output: %s", out.String())
-			assert.Len(t, resp, 1, "must emit ONLY hookSpecificOutput")
+			assert.Len(t, resp, 3, "must emit hookSpecificOutput, systemMessage, and suppressOutput")
+			assert.Equal(t, true, resp["suppressOutput"])
+			assert.NotEmpty(t, resp["systemMessage"])
 
 			hso, ok := resp["hookSpecificOutput"].(map[string]any)
 			require.True(t, ok, "expected hookSpecificOutput object")

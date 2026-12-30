@@ -32,34 +32,49 @@ func ensureBoundSkillPacks(
 	skillsByID map[string]map[string]any,
 	res *ExportAgentsResult,
 ) map[string]string {
-	owners := boundSkillOwners(personas)
+	var w *boundSkillPackWriter
+	packPaths := forEachBoundSkillPack(personas, skillsByID, func(id string, skillObj map[string]any, personaIDs []string, slugOwners map[string]string, packPaths map[string]string) {
+		if w == nil {
+			w = &boundSkillPackWriter{
+				projectRoot: opts.ProjectRoot,
+				slugOwners:  slugOwners,
+				existingIdx: scanExistingKernelSkillDirs(filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.SkillsSubdir)),
+				matOpts:     MaterializeSkillsOptions{ProjectRoot: opts.ProjectRoot, DryRun: opts.DryRun},
+				matRes:      &MaterializeSkillsResult{},
+				res:         res,
+			}
+		}
+		if packPath, ok := w.resolve(id, skillObj, personaIDs); ok {
+			packPaths[id] = packPath
+		}
+	})
+	if w != nil {
+		res.SkillPacksWritten = append(res.SkillPacksWritten, w.matRes.Written...)
+		res.Warnings = append(res.Warnings, w.matRes.Warnings...)
+	}
+	return packPaths
+}
+
+// forEachBoundSkillPack walks each non-nil skill bound to personas in deterministic ID order,
+// returning the populated skill-ID-to-pack-path map.
+func forEachBoundSkillPack(
+	personas []map[string]any,
+	skillsByID map[string]map[string]any,
+	fn func(id string, skillObj map[string]any, personaIDs []string, slugOwners map[string]string, packPaths map[string]string),
+) map[string]string {
+	owners, ids := sortedBoundSkillOwners(personas)
 	packPaths := make(map[string]string, len(owners))
 	if len(owners) == 0 {
 		return packPaths
 	}
-	w := &boundSkillPackWriter{
-		projectRoot: opts.ProjectRoot,
-		slugOwners:  materializableSlugOwners(skillsByID),
-		existingIdx: scanExistingKernelSkillDirs(filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.SkillsSubdir)),
-		matOpts:     MaterializeSkillsOptions{ProjectRoot: opts.ProjectRoot, DryRun: opts.DryRun},
-		matRes:      &MaterializeSkillsResult{},
-		res:         res,
-	}
-	ids := make([]string, 0, len(owners))
-	for id := range owners {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	slugOwners := materializableSlugOwners(skillsByID)
 	for _, id := range ids {
 		skillObj := skillsByID[id]
 		if skillObj == nil {
 			continue
 		}
-		if packPath, ok := w.resolve(id, skillObj, owners[id]); ok {
-			packPaths[id] = packPath
-		}
+		fn(id, skillObj, owners[id], slugOwners, packPaths)
 	}
-	res.SkillPacksWritten = append(res.SkillPacksWritten, w.matRes.Written...)
 	return packPaths
 }
 
@@ -177,6 +192,11 @@ func UnapprovedSkillPackNote(id, status string) string {
 	}
 	return fmt.Sprintf("is %q, not approved: no pack exported; promote it with: %s",
 		status, paths.CLIUsage("object", "promote", id, "--to", objects.ObjectStatusApproved))
+}
+
+func sortedBoundSkillOwners(personas []map[string]any) (map[string][]string, []string) {
+	owners := boundSkillOwners(personas)
+	return owners, sortedStringMapKeys(owners)
 }
 
 // boundSkillOwners maps each skill ID bound to an exported persona to the sorted persona IDs binding it.

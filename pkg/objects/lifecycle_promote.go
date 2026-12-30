@@ -183,6 +183,10 @@ func ReachableDemoteTargets(lifecycle *Lifecycle, current string) []string {
 // DemotePath finds the shortest valid downward transition path from current to target
 // (case-insensitive). Returns the slice of target hop statuses (excluding current) and
 // true when reachable, or nil and false otherwise.
+//
+// Explicit non-terminal halted targets (e.g. paused, blocked) are reachable when a
+// manual-eligible lifecycle edge enters them from current (or a demote-reachable
+// predecessor) with strictly lower progress percent.
 func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 	if lifecycle == nil || current == "" || strings.TrimSpace(target) == "" {
 		return nil, false
@@ -191,6 +195,11 @@ func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 	if strings.EqualFold(current, want) {
 		return nil, true
 	}
+	targetMeta := lifecycleStatusMetaByValueCI(lifecycle, want)
+	allowHaltedEdge := targetMeta.Value != "" && !targetMeta.Terminal && !targetMeta.System && !targetMeta.Archive &&
+		(targetMeta.Role == LifecycleRoleHalted || isExplicitNonProgressLifecycleStatus(targetMeta.Value))
+	targetPercent := LifecycleProgressPercent(targetMeta.Value, lifecycle.PercentComplete)
+
 	visited := map[string]bool{strings.ToLower(current): true}
 	type node struct {
 		status string
@@ -203,6 +212,15 @@ func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 		queue = queue[1:]
 		if len(cur.path) >= demoteMaxPathHops {
 			continue
+		}
+		if allowHaltedEdge {
+			curPercent := LifecycleProgressPercent(cur.status, lifecycle.PercentComplete)
+			if targetPercent < curPercent {
+				neighbors := PromoteTransitionTargets(lifecycle, cur.status)
+				if _, ok := neighbors[targetMeta.Value]; ok {
+					return append(slices.Clone(cur.path), targetMeta.Value), true
+				}
+			}
 		}
 		for _, next := range DemoteTransitionTargets(lifecycle, cur.status) {
 			key := strings.ToLower(next)
@@ -218,6 +236,18 @@ func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+func lifecycleStatusMetaByValueCI(lifecycle *Lifecycle, lowerValue string) Status {
+	if lifecycle == nil {
+		return Status{}
+	}
+	for _, s := range lifecycle.Statuses {
+		if strings.EqualFold(s.Value, lowerValue) {
+			return s
+		}
+	}
+	return Status{}
 }
 
 // ValidTerminalDemoteTargets returns non-terminal, non-preliminary progress statuses

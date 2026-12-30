@@ -66,12 +66,17 @@ func runClaudeCodeSubagentStartHook(ctx context.Context, sec *pkgctx.SecurityCon
 	if strings.TrimSpace(prepared.Prompt) == "" {
 		return nil
 	}
-	return encodeHookJSON(out, claudeCodePreToolUseOutput{
+	payload := claudeCodePreToolUseOutput{
 		HookSpecificOutput: claudeCodePreToolUseSpecific{
 			HookEventName:     claudeCodeSubagentStartEvent,
 			AdditionalContext: clipClaudeCodeAdditionalContext(prepared.Prompt),
 		},
-	})
+	}
+	if !hookOpts.rawOutput {
+		payload.SystemMessage = claudeCodeSystemMessage(standingContextDescription(agentType), "zqk: injected standing kernel context")
+		payload.SuppressOutput = true
+	}
+	return encodeHookJSON(out, payload)
 }
 
 func standingContextDescription(agentType string) string {

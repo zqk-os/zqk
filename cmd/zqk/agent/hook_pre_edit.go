@@ -26,6 +26,8 @@ import (
 )
 
 type claudeCodePreEditDenyOutput struct {
+	SystemMessage      string                        `json:"systemMessage,omitempty"`
+	SuppressOutput     bool                          `json:"suppressOutput,omitempty"`
 	HookSpecificOutput claudeCodePreEditDenySpecific `json:"hookSpecificOutput"`
 }
 
@@ -38,20 +40,26 @@ type claudeCodePreEditDenySpecific struct {
 func newPreEditHookCmd() *cobra.Command {
 	var vendor string
 	var projectRoot string
+	var rawOutput bool
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreEditCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer flushHookStreamTee()
 			in, out, v, pr := prepareHookVendorCommand(cmd, vendor, projectRoot)
-			return runPreEditHookWithDeps(pr, v, in, out)
+			return runPreEditHookWithOptions(pr, v, rawOutput, in, out)
 		},
 	})
 
 	ensureHookVendorAndProjectRootFlags(cmd, &vendor, &projectRoot, "claude_code")
+	ensureClaudeCodeRawOutputFlag(cmd, &rawOutput)
 	return cmd
 }
 
 func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Writer) error {
+	return runPreEditHookWithOptions(projectRoot, vendor, false, in, out)
+}
+
+func runPreEditHookWithOptions(projectRoot, vendor string, rawOutput bool, in io.Reader, out io.Writer) error {
 	start := time.Now()
 	var (
 		resolvedRoot string
@@ -92,7 +100,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 				Reason:   r,
 			})
 		}
-		return emitClaudeCodePreEditDenyWithReason(out, r)
+		return emitClaudeCodePreEditDenyWithOptions(out, r, rawOutput)
 	}
 	emitAllow := func() error {
 		decision = "allow"
@@ -477,13 +485,17 @@ func canonicalizeHookPath(p string) string {
 	}
 }
 
-func emitClaudeCodePreEditDenyWithReason(out io.Writer, reason string) error {
+func emitClaudeCodePreEditDenyWithOptions(out io.Writer, reason string, rawOutput bool) error {
 	payload := claudeCodePreEditDenyOutput{
 		HookSpecificOutput: claudeCodePreEditDenySpecific{
 			HookEventName:            "PreToolUse",
 			PermissionDecision:       "deny",
 			PermissionDecisionReason: reason,
 		},
+	}
+	if !rawOutput {
+		payload.SystemMessage = claudeCodeSystemMessage(reason, "zqk: tool call blocked by hook")
+		payload.SuppressOutput = true
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

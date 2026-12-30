@@ -6,8 +6,11 @@ package id_generation
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -112,9 +115,41 @@ func resolveSequenceFilePath(dir, prefix string) (string, error) {
 	return seqPath, nil
 }
 
+const (
+	initialSequenceFlockBackoff = 2 * time.Millisecond
+	maxSequenceFlockBackoff     = 50 * time.Millisecond
+)
+
+var sequenceFlockTimeout = 60 * time.Second
+
+func jitteredSequenceFlockBackoff(backoff, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	sleep := backoff
+	if half := backoff / 2; half > 0 {
+		var buf [8]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			logging.LogSwallowedError(err)
+			sleep = half
+		} else {
+			jitter := binary.LittleEndian.Uint64(buf[:]) % uint64(half+1)
+			if jitter <= math.MaxInt64 {
+				sleep = half + time.Duration(jitter)
+			} else {
+				sleep = half
+			}
+		}
+	}
+	if sleep > remaining {
+		return remaining
+	}
+	return sleep
+}
+
 func acquireSequenceFlock(file *fileutil.File) error {
-	deadline := time.Now().Add(5 * time.Second)
-	backoff := 5 * time.Millisecond
+	deadline := time.Now().Add(sequenceFlockTimeout)
+	backoff := initialSequenceFlockBackoff
 	for {
 		flockErr := syscallutil.FileFlock(file, syscallutil.LockEx|syscallutil.LockNB)
 		if flockErr == nil {
@@ -123,12 +158,16 @@ func acquireSequenceFlock(file *fileutil.File) error {
 		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
 			return errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
 		}
-		time.Sleep(backoff)
-		if backoff < 100*time.Millisecond {
+		time.Sleep(jitteredSequenceFlockBackoff(backoff, remaining))
+		if backoff < maxSequenceFlockBackoff {
 			backoff *= 2
+			if backoff > maxSequenceFlockBackoff {
+				backoff = maxSequenceFlockBackoff
+			}
 		}
 	}
 }

@@ -33,6 +33,18 @@ func isNonProgressLifecycleProbeCandidate(candidate string, meta objects.Status)
 	return objects.IsNonProgressLifecycleStatus(candidate, meta)
 }
 
+func isExplicitHaltedPromoteCandidate(toStatus, candidate string, meta objects.Status) bool {
+	if toStatus == "" || !strings.EqualFold(strings.TrimSpace(toStatus), candidate) {
+		return false
+	}
+	if meta.Terminal || meta.System || meta.Archive {
+		return false
+	}
+	return meta.Role == objects.LifecycleRoleHalted ||
+		strings.EqualFold(candidate, objects.ObjectStatusPaused) ||
+		strings.EqualFold(candidate, objects.ObjectStatusBlocked)
+}
+
 func isSuccessLifecycleTerminal(candidate string) bool {
 	return objects.IsSuccessLifecycleTerminal(candidate)
 }

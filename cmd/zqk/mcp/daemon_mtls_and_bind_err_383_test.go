@@ -162,26 +162,35 @@ func TestMCPDaemon_MTLSFromEnvVars(t *testing.T) {
 		if dErr != nil {
 			return false
 		}
-		_ = conn.Close()
+		if cErr := conn.Close(); cErr != nil {
+			t.Logf("mTLS probe conn close: %v", cErr)
+		}
 		return true
 	})
 
 	// Plaintext TCP dial must fail TLS handshake (proving daemon is NOT speaking plaintext).
 	plainConn, pErr := net.DialTimeout("tcp", freeAddr, time.Second)
 	require.NoError(t, pErr)
-	_, _ = plainConn.Write([]byte("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n"))
-	_ = plainConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, wErr := plainConn.Write([]byte("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")); wErr != nil {
+		t.Logf("plaintext write failed as expected during TLS handshake rejection: %v", wErr)
+	}
+	require.NoError(t, plainConn.SetReadDeadline(time.Now().Add(500*time.Millisecond)))
 	buf := make([]byte, 64)
-	n, _ := plainConn.Read(buf)
-	_ = plainConn.Close()
+	n, rErr := plainConn.Read(buf)
+	assert.Error(t, rErr)
+	if cErr := plainConn.Close(); cErr != nil {
+		t.Logf("plaintext conn close: %v", cErr)
+	}
 	assert.NotContains(t, string(buf[:n]), `"jsonrpc"`)
 
 	// Unauthenticated TLS client without client cert must also fail handshake.
 	noCertConn, ncErr := tls.Dial("tcp", freeAddr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
 	if ncErr == nil {
-		_ = noCertConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		require.NoError(t, noCertConn.SetReadDeadline(time.Now().Add(500*time.Millisecond)))
 		_, rErr := noCertConn.Read(buf)
-		_ = noCertConn.Close()
+		if cErr := noCertConn.Close(); cErr != nil {
+			t.Logf("unauthenticated TLS conn close: %v", cErr)
+		}
 		assert.Error(t, rErr)
 	}
 
@@ -214,7 +223,9 @@ func TestMCPDaemon_BindErrorDiagnosticsToStderr(t *testing.T) {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer func() { _ = ln.Close() }()
+	defer func() {
+		assert.NoError(t, ln.Close())
+	}()
 	occupiedAddr := ln.Addr().String()
 
 	exe, err := os.Executable()

@@ -131,6 +131,7 @@ func StripCLICommandTitlePrefixesInStore(ctx context.Context, secCtx *pkgctx.Sec
 // Acronym represents a typed projection of a glossary_term object
 // belonging to the "VOC-KERNEL-ACRONYMS" vocabulary scheme.
 type Acronym struct {
+	ID          string   `json:"id,omitempty" yaml:"id,omitempty"`
 	Code        string   `json:"code" yaml:"code"`
 	FullName    string   `json:"full_name" yaml:"full_name"`
 	SchemeRef   string   `json:"scheme_ref,omitempty" yaml:"scheme_ref,omitempty"`
@@ -267,6 +268,7 @@ func FromGlossaryTerm(obj map[string]any) (Acronym, bool) {
 	}
 
 	return Acronym{
+		ID:          id,
 		Code:        strings.ToUpper(strings.TrimSpace(code)),
 		FullName:    fullName,
 		SchemeRef:   scheme,
@@ -548,7 +550,19 @@ func LoadFromZQLSeed(script string) error {
 }
 
 // ListFromStore dynamically queries live glossary_term objects under the given schemeRef from storage.
+// Same-scheme code duplicates are collapsed; use ListAllSensesFromStore or LookupAllInStore to
+// retain all polysemous senses within a scheme.
 func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, schemeRef string) ([]Acronym, error) {
+	return listFromStore(ctx, secCtx, store, schemeRef, false)
+}
+
+// ListAllSensesFromStore queries live glossary_term objects under schemeRef without collapsing
+// distinct glossary_term IDs that share a code within the same vocabulary scheme.
+func ListAllSensesFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, schemeRef string) ([]Acronym, error) {
+	return listFromStore(ctx, secCtx, store, schemeRef, true)
+}
+
+func listFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, schemeRef string, preserveSameSchemeSenses bool) ([]Acronym, error) {
 	if store == nil {
 		return ListAll(), nil
 	}
@@ -587,8 +601,10 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 		}
 
 		if a, ok := FromGlossaryTerm(obj); ok {
-			// Homonyms across schemes must remain distinct (CEF in ACRONYMS vs ARCHITECTURE).
 			seenKey := a.SchemeRef + "\x00" + a.Code
+			if preserveSameSchemeSenses {
+				seenKey = acronymDedupeKey(a)
+			}
 			if !seen[seenKey] {
 				seen[seenKey] = true
 				items = append(items, a)
@@ -604,7 +620,10 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 		if items[i].SchemeRef != items[j].SchemeRef {
 			return items[i].SchemeRef < items[j].SchemeRef
 		}
-		return items[i].Code < items[j].Code
+		if items[i].Code != items[j].Code {
+			return items[i].Code < items[j].Code
+		}
+		return items[i].ID < items[j].ID
 	})
 
 	return items, nil
@@ -650,7 +669,7 @@ func LookupAllInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store
 	seen := make(map[string]bool)
 
 	appendHit := func(a Acronym) {
-		key := a.SchemeRef + "\x00" + a.Code
+		key := acronymDedupeKey(a)
 		if seen[key] {
 			return
 		}
@@ -676,12 +695,12 @@ func LookupAllInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store
 	if wildcard {
 		listScheme = "all"
 	}
-	all, err := ListFromStore(ctx, secCtx, store, listScheme)
+	all, err := ListAllSensesFromStore(ctx, secCtx, store, listScheme)
 	if err != nil {
 		return hits, err
 	}
 	for _, a := range all {
-		if strings.EqualFold(a.Code, upper) || strings.EqualFold(a.FullName, query) {
+		if strings.EqualFold(a.Code, upper) || strings.EqualFold(a.FullName, query) || (a.ID != "" && strings.EqualFold(a.ID, query)) {
 			appendHit(a)
 		}
 	}
@@ -690,9 +709,20 @@ func LookupAllInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store
 		if hits[i].SchemeRef != hits[j].SchemeRef {
 			return hits[i].SchemeRef < hits[j].SchemeRef
 		}
-		return hits[i].Code < hits[j].Code
+		if hits[i].Code != hits[j].Code {
+			return hits[i].Code < hits[j].Code
+		}
+		return hits[i].ID < hits[j].ID
 	})
 	return hits, nil
+}
+
+func acronymDedupeKey(a Acronym) string {
+	key := a.SchemeRef + "\x00" + a.Code
+	if a.ID != "" {
+		key += "\x00" + a.ID
+	}
+	return key
 }
 
 // FindClosestInStore suggests similar terms from live kernel storage.

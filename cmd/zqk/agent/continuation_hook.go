@@ -99,11 +99,13 @@ type continuationHookOptions struct {
 	MaxContinuations int
 	CooldownSeconds  int
 	RequireGate      bool
+	RawOutput        bool
 	Now              func() time.Time
 	Sleep            func(ctx context.Context, d time.Duration) error
 }
 
 func newContinuationHookCmd() *cobra.Command {
+	var rawOutput bool
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookContinuationCommandBuilder(), &cobra.Command{
 		RunE: withHookProcessor(func(cmd *cobra.Command, proc *cli.Processor, in io.Reader, out io.Writer, sec *pkgctx.SecurityContext) error {
 			defer flushHookStreamTee()
@@ -152,9 +154,11 @@ func newContinuationHookCmd() *cobra.Command {
 				MaxContinuations: maxContinuations,
 				CooldownSeconds:  cooldownSeconds,
 				RequireGate:      requireGate,
+				RawOutput:        rawOutput,
 			}, in, out)
 		}),
 	})
+	ensureClaudeCodeRawOutputFlag(cmd, &rawOutput)
 	return cmd
 }
 
@@ -222,7 +226,7 @@ func runContinuationHookWithOptions(
 		decision = dec
 		reason = rsn
 		budgetReason = bReason
-		return emitContinuationDecision(out, normalizedVendor, dec, rsn)
+		return emitContinuationDecisionWithOptions(out, normalizedVendor, dec, rsn, opts.RawOutput)
 	}
 
 	rawInput, err := safeDrainInput(in)
@@ -817,9 +821,26 @@ func resolveContinuationSeatID(projectRoot, agentID string) string {
 // Build emit {"decision":"block"} to continue and empty stdout to allow stopping.
 // Any other vendor uses the generic decision/reason response.
 func emitContinuationDecision(out io.Writer, vendor string, decision string, reason string) error {
+	return emitContinuationDecisionWithOptions(out, vendor, decision, reason, false)
+}
+
+func emitContinuationDecisionWithOptions(out io.Writer, vendor string, decision string, reason string, rawOutput bool) error {
 	v := normalizeContinuationVendor(vendor)
 	switch v {
-	case vendorClaudeCode, vendorregistry.VendorGrokBuild:
+	case vendorClaudeCode:
+		if decision != decisionContinue {
+			return nil
+		}
+		output := map[string]any{"decision": decisionBlock}
+		if reason != "" {
+			output["reason"] = reason
+		}
+		if !rawOutput {
+			output["suppressOutput"] = true
+			output["systemMessage"] = claudeCodeSystemMessage(reason, "zqk: continuing autonomous CAP loop")
+		}
+		return encodeJSON(out, output)
+	case vendorregistry.VendorGrokBuild:
 		if decision != decisionContinue {
 			return nil
 		}
