@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -46,7 +47,7 @@ func ValidateCriteriaBoundTestCasesPassing(
 				if isFailingTestCaseStatus(tcStatus) {
 					return &ValidationError{
 						Field:   objects.FieldKeyStatus,
-						Message: fmt.Sprintf("cannot promote criteria to 'validated': bound test_case %s is in failing status '%s'", tcID, tcStatus),
+						Message: fmt.Sprintf("cannot promote criteria to 'validated': bound test_case %q is in failing status %q", tcID, tcStatus),
 						Rule:    ruleCriteriaBoundTestCaseFailing,
 					}
 				}
@@ -55,7 +56,7 @@ func ValidateCriteriaBoundTestCasesPassing(
 		if outcome, ok := latestOutcomes[strings.ToUpper(tcID)]; ok && isFailingTestOutcome(outcome) {
 			return &ValidationError{
 				Field:   objects.FieldKeyStatus,
-				Message: fmt.Sprintf("cannot promote criteria to 'validated': bound test_case %s latest run outcome is '%s'", tcID, outcome),
+				Message: fmt.Sprintf("cannot promote criteria to 'validated': bound test_case %q latest run outcome is %q", tcID, outcome),
 				Rule:    ruleCriteriaBoundTestCaseFailing,
 			}
 		}
@@ -160,7 +161,11 @@ func loadLatestTestCaseHealthOutcomes(projectRoot string) map[string]string {
 	if err != nil {
 		return nil
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
 
 	outcomes := make(map[string]string)
 	scanner := bufio.NewScanner(f)
