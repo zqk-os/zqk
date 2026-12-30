@@ -152,6 +152,8 @@ func (n *coordinatorCacheProgressNotifier) NotifyCacheProgress(status string, me
 // background build and return immediately so the command stays snappy. Validation runs with
 // cache when available (or best-effort when background build is in progress).
 // When storageForWarm is non-nil and cache was loaded, warms that storage from cache.
+var tryLoadObjectIDCacheOnly = TryLoadObjectIDCacheOnly
+
 func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoot string, checkRefs, fastMode bool, operationID string, storageForWarm storage.ObjectStorageProvider, cancelCtx context.Context) *ObjectIDCache {
 	objectIDCache := GetGlobalObjectIDCache()
 	forceRebuild := flagutil.Bool(cmd, "refresh-cache")
@@ -169,7 +171,7 @@ func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoo
 	}
 
 	// Non-blocking path: use cache if already on disk; otherwise trigger background build and proceed.
-	if TryLoadObjectIDCacheOnly(projectRoot) {
+	if tryLoadObjectIDCacheOnly(projectRoot) {
 		if storageForWarm != nil {
 			loadCtx := resolveObjectIDCacheLoadCtx(cmd, cancelCtx)
 			// Surface warm progress on the same channel as "Loading object ID cache..."

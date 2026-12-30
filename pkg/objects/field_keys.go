@@ -508,6 +508,8 @@ const (
 	FieldKeyParentSessionID                 = "parent_session_id"
 	FieldKeyParentSessionRef                = "parent_session_ref"
 	FieldKeyHostSessionID                   = "host_session_id"
+	FieldKeyJobID                           = "job_id"
+	FieldKeyRunID                           = "run_id"
 	FieldKeyPersonaID                       = "persona_id"
 	FieldKeyOldPersonaID                    = "old_persona_id"
 	FieldKeyNewPersonaID                    = "new_persona_id"

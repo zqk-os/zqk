@@ -1,6 +1,9 @@
 package metrics
 
 import (
+	"errors"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,5 +37,35 @@ func TestBuildCacheValidationBaseMetricInstance(t *testing.T) {
 	title, _ := inst[objects.FieldKeyTitle].(string)
 	if len(title) < 5 {
 		t.Fatalf("title: %q", title)
+	}
+}
+
+func TestCacheValidationMetricTitle_ValidFormat(t *testing.T) {
+	t.Parallel()
+	title := cacheValidationMetricTitle(1_000_000_000, 1_000_000_000, math.MaxInt64)
+	if len(title) < 5 || len(title) > 120 {
+		t.Fatalf("expected title length in [5, 120], got len=%d %q", len(title), title)
+	}
+}
+
+func TestFlushAndPersistCacheValidationMetrics_ErrorPaths(t *testing.T) {
+	enableMetricsAndAsync(t)
+	logger, logBuf := newTestCaptureLogger()
+	store := newBoundaryStorage(nil, nil, nil)
+
+	flushCacheValidationMetricsWith(store, logger, func() ([]byte, storage.CacheMetricsEncodeMeta, error) {
+		return nil, storage.CacheMetricsEncodeMeta{}, errors.New("cache encode boom")
+	})
+	if !strings.Contains(logBuf.String(), "cache encode boom") {
+		t.Fatalf("expected encode error log, got %q", logBuf.String())
+	}
+
+	now := time.Now().UTC()
+	persistCacheValidationMetricsWithID(store, []byte(`{}`), logger, storage.CacheMetricsEncodeMeta{WindowStart: now, WindowEnd: now}, "")
+	if len(store.created) != 0 {
+		t.Fatalf("expected no persisted metrics for empty metricID, got %d", len(store.created))
+	}
+	if !strings.Contains(logBuf.String(), "Failed to build CAS cache validation base_metric") {
+		t.Fatalf("expected build failure log, got %q", logBuf.String())
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/gotestparse"
@@ -719,11 +720,11 @@ func (h *RunWrapperHandler) buildRunWrapperAttemptCmd(
 	} else if h.projectRoot != emptyValue {
 		cmd.SetDir(h.projectRoot)
 	}
-	cmd.SetEnv(h.configureRunWrapperCmdEnv(job, a.command, a.args, testRootsToClean))
+	cmd.SetEnv(h.configureRunWrapperCmdEnv(cmdCtx, job, a.command, a.args, testRootsToClean))
 	return cmd
 }
 
-func (h *RunWrapperHandler) configureRunWrapperCmdEnv(job *ScheduledJob, command string, args []string, testRootsToClean *[]string) []string {
+func (h *RunWrapperHandler) configureRunWrapperCmdEnv(cmdCtx context.Context, job *ScheduledJob, command string, args []string, testRootsToClean *[]string) []string {
 	// Set environment variables (POL-CODE-006: isolate test runs from project data)
 	env := os.Environ()
 	env = ensureEnvHasSchedulerTools(env)
@@ -750,6 +751,9 @@ func (h *RunWrapperHandler) configureRunWrapperCmdEnv(job *ScheduledJob, command
 		env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, key, value))
 	}
 	env = setEnvKeyValue(env, zqkenv.JobID().Name(), job.ID)
+	if runID := pkgctx.GetRunID(cmdCtx); runID != emptyValue {
+		env = setEnvKeyValue(env, zqkenv.RunID().Name(), runID)
+	}
 	env = ensureEnvHasZqkBin(env, job.EnvironmentVariables, h.projectRoot)
 	return dropBareAccountAPIKey(env)
 }

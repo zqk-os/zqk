@@ -41,6 +41,10 @@ func NewOrphanCleanupFallbackCmd() *cobra.Command {
 }
 
 func runOrphanCleanupFallback(cmd *cobra.Command, args []string) error {
+	return runOrphanCleanupFallbackWithQueue(cmd, caspkg.GetGlobalOrphanCleanupQueue())
+}
+
+func runOrphanCleanupFallbackWithQueue(cmd *cobra.Command, cleanupQueue *caspkg.CASOrphanCleanupQueue) error {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = pkgctx.NewSystemContext()
@@ -51,9 +55,6 @@ func runOrphanCleanupFallback(cmd *cobra.Command, args []string) error {
 	if projectRoot == emptyValue {
 		return errfmt.Errorf("project root not found")
 	}
-
-	// Get cleanup queue
-	cleanupQueue := caspkg.GetGlobalOrphanCleanupQueue()
 
 	// Configure queue if needed (for audit events)
 	queueSize := cleanupQueue.QueueSize()
