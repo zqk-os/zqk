@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -121,78 +122,98 @@ func runEvalParity(cmd *cobra.Command, args []string) error {
 	return renderParityReport(cmd.OutOrStdout(), formatFlag, report)
 }
 
-func runEvalReduce(cmd *cobra.Command, args []string) error {
-	skillFlag, err := cmd.Flags().GetString("skill")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --skill: %w", err)
-	}
-	scenarioSetPath, err := cmd.Flags().GetString("scenario-set")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --scenario-set: %w", err)
-	}
-	baselineProbeOnly, err := cmd.Flags().GetBool("baseline-probe")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --baseline-probe: %w", err)
-	}
-	candidateFile, err := cmd.Flags().GetString("candidate-file")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --candidate-file: %w", err)
-	}
-	runsDir, err := cmd.Flags().GetString("runs-dir")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --runs-dir: %w", err)
-	}
-	repeats, err := cmd.Flags().GetInt("repeats")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --repeats: %w", err)
-	}
-	importedFlag, err := cmd.Flags().GetBool("imported")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --imported: %w", err)
-	}
-	forceFlag, err := cmd.Flags().GetBool("force")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --force: %w", err)
-	}
-	saveSnapshot, err := cmd.Flags().GetBool("save-snapshot")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --save-snapshot: %w", err)
-	}
-	formatFlag, err := cmd.Flags().GetString("format")
-	if err != nil {
-		return errfmt.Errorf("failed to parse --format: %w", err)
-	}
+type evalReduceOptions struct {
+	skillFlag         string
+	scenarioSetPath   string
+	baselineProbeOnly bool
+	candidateFile     string
+	runsDir           string
+	repeats           int
+	importedFlag      bool
+	forceFlag         bool
+	saveSnapshot      bool
+	formatFlag        string
+}
 
-	if strings.TrimSpace(skillFlag) == "" {
-		return errfmt.Errorf("--skill is required")
+func parseEvalReduceOptions(cmd *cobra.Command) (evalReduceOptions, error) {
+	var opts evalReduceOptions
+	var err error
+	if opts.skillFlag, err = cmd.Flags().GetString("skill"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --skill: %w", err)
+	}
+	if opts.scenarioSetPath, err = cmd.Flags().GetString("scenario-set"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --scenario-set: %w", err)
+	}
+	if opts.baselineProbeOnly, err = cmd.Flags().GetBool("baseline-probe"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --baseline-probe: %w", err)
+	}
+	if opts.candidateFile, err = cmd.Flags().GetString("candidate-file"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --candidate-file: %w", err)
+	}
+	if opts.runsDir, err = cmd.Flags().GetString("runs-dir"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --runs-dir: %w", err)
+	}
+	if opts.repeats, err = cmd.Flags().GetInt("repeats"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --repeats: %w", err)
+	}
+	if opts.importedFlag, err = cmd.Flags().GetBool("imported"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --imported: %w", err)
+	}
+	if opts.forceFlag, err = cmd.Flags().GetBool("force"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --force: %w", err)
+	}
+	if opts.saveSnapshot, err = cmd.Flags().GetBool("save-snapshot"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --save-snapshot: %w", err)
+	}
+	if opts.formatFlag, err = cmd.Flags().GetString("format"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --format: %w", err)
+	}
+	if strings.TrimSpace(opts.skillFlag) == "" {
+		return opts, errfmt.Errorf("--skill is required")
+	}
+	return opts, nil
+}
+
+func runEvalReduce(cmd *cobra.Command, args []string) error {
+	opts, err := parseEvalReduceOptions(cmd)
+	if err != nil {
+		return err
 	}
 	cmd.SilenceUsage = true
-	set, _, err := loadEvalScenarioSet(cmd, scenarioSetPath)
+	set, _, err := loadEvalScenarioSet(cmd, opts.scenarioSetPath)
 	if err != nil {
 		return err
 	}
 	projectRoot := resolveOptionalProjectRoot(cmd)
-	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, projectRoot, skillFlag)
+	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, projectRoot, opts.skillFlag)
 	if err != nil {
 		return err
 	}
-	isImported := importedFlag || detectedImported
 
 	ctx := concurrency.ContextOrBackground(cmd.Context())
 
 	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
 	// and size/effect without mutating or reducing the skill.
-	if baselineProbeOnly && strings.TrimSpace(candidateFile) == "" {
-		if repeats > 1 {
-			return errfmt.Errorf("--baseline-probe grades a single run per arm and cannot be combined with --repeats %d (omit --repeats or set --repeats 1)", repeats)
-		}
-		probe, probeErr := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(runsDir), nil)
-		if probeErr != nil {
-			return probeErr
-		}
-		return renderBaselineProbeReport(cmd.OutOrStdout(), formatFlag, probe)
+	if opts.baselineProbeOnly && strings.TrimSpace(opts.candidateFile) == "" {
+		return runBaselineProbeMode(ctx, cmd.OutOrStdout(), opts, skillID, originalText, set)
 	}
 
+	return runSkillReductionMode(ctx, cmd, opts, projectRoot, skillID, originalText, opts.importedFlag || detectedImported, set)
+}
+
+func runBaselineProbeMode(ctx context.Context, out io.Writer, opts evalReduceOptions, skillID, originalText string, set *eval.EvalScenarioSet) error {
+	if opts.repeats > 1 {
+		return errfmt.Errorf("--baseline-probe grades a single run per arm and cannot be combined with --repeats %d (omit --repeats or set --repeats 1)", opts.repeats)
+	}
+	probe, err := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(opts.runsDir), nil)
+	if err != nil {
+		return err
+	}
+	return renderBaselineProbeReport(out, opts.formatFlag, probe)
+}
+
+func runSkillReductionMode(ctx context.Context, cmd *cobra.Command, opts evalReduceOptions, projectRoot, skillID, originalText string, isImported bool, set *eval.EvalScenarioSet) error {
+	saveSnapshot := opts.saveSnapshot
 	if projectRoot == "" {
 		if cmd.Flags().Changed("save-snapshot") && saveSnapshot {
 			return errfmt.Errorf("--save-snapshot requires a zqk project root (no .zqk directory found); pass --save-snapshot=false to evaluate without saving a snapshot")
@@ -201,10 +222,10 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	}
 
 	var candidateText string
-	if strings.TrimSpace(candidateFile) != "" {
-		data, readErr := fileutil.ReadFile(candidateFile)
+	if strings.TrimSpace(opts.candidateFile) != "" {
+		data, readErr := fileutil.ReadFile(opts.candidateFile)
 		if readErr != nil {
-			return errfmt.Errorf("failed to read --candidate-file %s: %w", candidateFile, readErr)
+			return errfmt.Errorf("failed to read --candidate-file %s: %w", opts.candidateFile, readErr)
 		}
 		candidateText = string(data)
 	}
@@ -215,20 +236,20 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 		OriginalText:  originalText,
 		CandidateText: candidateText,
 		Imported:      isImported,
-		Force:         forceFlag,
+		Force:         opts.forceFlag,
 		ScenarioSet:   set,
-		RunsDir:       strings.TrimSpace(runsDir),
-		Repeats:       repeats,
+		RunsDir:       strings.TrimSpace(opts.runsDir),
+		Repeats:       opts.repeats,
 		SaveSnapshot:  saveSnapshot,
 	})
 	if err != nil {
 		return err
 	}
 
-	if renderErr := renderReductionReport(cmd.OutOrStdout(), formatFlag, result); renderErr != nil {
+	if renderErr := renderReductionReport(cmd.OutOrStdout(), opts.formatFlag, result); renderErr != nil {
 		return renderErr
 	}
-	if strings.TrimSpace(candidateFile) != "" && !result.Accepted {
+	if strings.TrimSpace(opts.candidateFile) != "" && !result.Accepted {
 		return errfmt.Errorf("candidate reduction rejected (%s): %s", result.Recommendation, strings.Join(result.Reasons, "; "))
 	}
 	return nil
