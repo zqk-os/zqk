@@ -390,11 +390,17 @@ func (cas *ContentAddressableStorage) dropGhostIndexMapping(objectID string) {
 // ListIDs returns all object IDs in the index
 func (cas *ContentAddressableStorage) ListIDs() ([]string, error) {
 	cas.RefreshIfStale()
+	if cas.index.Len() == 0 {
+		logging.LogSwallowedError(cas.EnsureIndexPopulated())
+	}
 	return cas.index.ListIDs(), nil
 }
 
 // GetAllMappings returns a copy of all ID -> hash mappings
 func (cas *ContentAddressableStorage) GetAllMappings() (map[string]string, error) {
 	cas.RefreshIfStale()
+	if cas.index.Len() == 0 {
+		logging.LogSwallowedError(cas.EnsureIndexPopulated())
+	}
 	return cas.index.SnapshotMappings(), nil
 }

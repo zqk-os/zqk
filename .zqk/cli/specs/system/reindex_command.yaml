@@ -1,0 +1,15 @@
+$schema: ../_schemas/command_spec.schema.json
+name: reindex
+short: Rebuild .index and .hashes files from existing CAS YAML without re-init
+description: |-
+    Rebuild missing or stale .<kind>.index and .<kind>.hashes files by scanning
+    existing content-addressed YAML files under .zqk/process/.
+    Does not seed starter objects, install policies, or modify any CAS YAML files.
+
+    Examples:
+      # Rebuild .index and .hashes for all kinds under .zqk/process/
+      zqk system reindex
+      # Rebuild .index and .hashes for a single kind
+      zqk system reindex --kind backlog_item
+      # Preview without writing files
+      zqk system reindex --dry-run
