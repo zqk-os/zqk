@@ -54,15 +54,27 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 }
 
 func (f *FileObjectStorage) persistDraftPlaneUpdate(ctx context.Context, p *fileObjectUpdatePrep, onDraftPlane, stayOnDraftPlane bool) error {
+	targetID := p.id
+	if p.idUpdated && p.newID != emptyValue {
+		targetID = p.newID
+	}
 	if stayOnDraftPlane {
 		data, marshalErr := f.yamlMarshalForPersistence(p.existing)
 		if marshalErr != nil {
 			return errfmt.Newf(ErrMsgMarshalUpdatedObj).Wrap(marshalErr)
 		}
-		if err := f.WriteObjectToDraftPlane(p.id, p.kind, data); err != nil {
+		if err := f.WriteObjectToDraftPlane(targetID, p.kind, data); err != nil {
 			return err
 		}
-		if err := coupleObjectIDCacheLivePath(p.id, p.kind, f.objectDraftPlanePath(p.kind, p.id)); err != nil {
+		targetPath := f.objectDraftPlanePath(p.kind, targetID)
+		if p.idUpdated && targetID != p.id {
+			if err := f.deleteObjectDraftPlane(p.kind, p.id); err != nil {
+				return err
+			}
+			if err := executeCacheOperation(pkgctx.WithCacheIDChange(ctx, p.id, targetID, p.kind, targetPath), targetPath); err != nil {
+				return errfmt.Newf("couple object-id-cache on rename").Wrap(err)
+			}
+		} else if err := coupleObjectIDCacheLivePath(targetID, p.kind, targetPath); err != nil {
 			return err
 		}
 		if err := f.removeCASBlobIfDemotingToDraft(p.id, p.kind, onDraftPlane); err != nil {
@@ -76,8 +88,8 @@ func (f *FileObjectStorage) persistDraftPlaneUpdate(ctx context.Context, p *file
 
 	f.invalidateCachesAndReverseRefOnUpdate(p)
 
-	filePath := f.resolveObjectFilePathForAudit(p.id, p.kind)
-	f.emitUpdateAuditAndJournal(ctx, p.id, p.kind, filePath, p.secCtx, p.previousStateForJournal, p.effectiveUpdates)
+	filePath := f.resolveObjectFilePathForAudit(targetID, p.kind)
+	f.emitUpdateAuditAndJournal(ctx, targetID, p.kind, filePath, p.secCtx, p.previousStateForJournal, p.effectiveUpdates)
 	f.finalizeUpdateStateAndHooks(ctx, p, filePath)
 	return nil
 }
@@ -93,6 +105,10 @@ func (f *FileObjectStorage) resolveObjectFilePathForAudit(id, kind string) strin
 func (f *FileObjectStorage) invalidateCachesAndReverseRefOnUpdate(p *fileObjectUpdatePrep) {
 	f.InvalidateCachesForKind(p.kind)
 	f.InvalidateCASCacheForKind(p.kind)
+	if p.idUpdated && p.newID != emptyValue && p.newID != p.id {
+		updateReverseReferenceIndexOnIDChangeForProject(f.projectRoot, p.id, p.newID, p.existing)
+		return
+	}
 	updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, p.id, p.previousStateForJournal, p.existing)
 }
 
@@ -133,12 +149,16 @@ func (f *FileObjectStorage) materializeDraftPlaneUpdateToCAS(ctx context.Context
 			p.existing[objects.FieldKeyUpdatedBy] = explicitUpdatedBy
 		}
 	}
+	targetID := p.id
+	if p.idUpdated && p.newID != emptyValue {
+		targetID = p.newID
+	}
 	data, marshalErr := f.yamlMarshalForPersistence(p.existing)
 	if marshalErr != nil {
 		return errfmt.Newf(ErrMsgMarshalUpdatedObj).Wrap(marshalErr)
 	}
-	if err := f.writeCASThroughMembrane(ctx, p.id, p.kind, data, false, func() error {
-		return f.writeObjectToCAS(ctx, p.id, p.kind, "", data, p.secCtx)
+	if err := f.writeCASThroughMembrane(ctx, targetID, p.kind, data, false, func() error {
+		return f.writeObjectToCAS(ctx, targetID, p.kind, "", data, p.secCtx)
 	}); err != nil {
 		return errfmt.Newf("object draft plane: materialize to CAS").Wrap(err)
 	}
@@ -150,7 +170,7 @@ func (f *FileObjectStorage) materializeDraftPlaneUpdateToCAS(ctx context.Context
 			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Warn(LogEventStorageObjectCreateListingIndexFlushFailed).
 				Kind(p.kind).
-				ObjectID(p.id).
+				ObjectID(targetID).
 				WithError(flushErr).
 				Log()
 		}

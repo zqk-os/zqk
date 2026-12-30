@@ -117,6 +117,7 @@ func TestFileRename_DependentsForRename_CanceledScanFailsClosed(t *testing.T) {
 // which cannot be read is named in the error instead of being skipped with its reference intact.
 func TestFileRename_RewriteRenamedReferences_UnreadableDependentIsReported(t *testing.T) {
 	env := seedColdRenameProject(t)
+	require.NoError(t, env.fos.Rename(env.cliCtx, env.secCtx, coldRenameOldReq, coldRenameNewReq, false))
 	dependents := append([]string{"BLI-QA350-GONE"}, coldRenameBLIs...)
 
 	err := env.fos.rewriteRenamedReferences(env.cliCtx, env.secCtx, dependents, coldRenameOldReq, coldRenameNewReq, objects.KindRequirement)
