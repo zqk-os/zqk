@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -325,6 +326,8 @@ func InitCommandTracker(cmd *cobra.Command, args []string, ctx *cli.Context, sec
 	return tracker
 }
 
+const sessionBootstrapLockTimeout = 30 * time.Second
+
 // EstablishOrReuseSession ensures cmd executes within a managed ZQK session, failing closed
 // when storage or session lifecycle callbacks are missing.
 func EstablishOrReuseSession(cmd *cobra.Command, projectRoot string, secCtx *pkgctx.SecurityContext, ops SessionOps) error {
@@ -348,12 +351,37 @@ func EstablishOrReuseSession(cmd *cobra.Command, projectRoot string, secCtx *pkg
 
 	title := cmd.CommandPath()
 	accountID := secCtx.AccountID
-	sessionID, reused := ops.TryReuseSession(cmd.Context(), projectRoot, title, accountID, sp)
-	if !reused {
-		sessionID = ops.StartSession(cmd.Context(), projectRoot, title, accountID, sp)
-		if sessionID != "" && !zqksession.IsAgentProcess(cmd.Context()) && ops.WritePersistedSessionID != nil {
-			ops.WritePersistedSessionID(cmd.Context(), projectRoot, sessionID, accountID, sp)
+	var sessionID string
+	var reused bool
+	establish := func() {
+		sessionID, reused = ops.TryReuseSession(cmd.Context(), projectRoot, title, accountID, sp)
+		if !reused {
+			sessionID = ops.StartSession(cmd.Context(), projectRoot, title, accountID, sp)
+			if sessionID != "" && !zqksession.IsAgentProcess(cmd.Context()) && ops.WritePersistedSessionID != nil {
+				ops.WritePersistedSessionID(cmd.Context(), projectRoot, sessionID, accountID, sp)
+			}
 		}
+	}
+	if projectRoot != "" && !zqksession.IsAgentProcess(cmd.Context()) {
+		stateDir := paths.ResolvePathFromCacheOrConstant(projectRoot, "state", filepath.Join(paths.ProjectDataDir, paths.StateDir))
+		if fl, lockInitErr := storage.NewFileLock(filepath.Join(stateDir, "session_bootstrap.lock")); lockInitErr == nil {
+			defer func() {
+				if closeErr := fl.Close(); closeErr != nil {
+					logging.LogSwallowedError(closeErr)
+				}
+			}()
+			if lockErr := fl.WithLockTimeout(sessionBootstrapLockTimeout, func() error {
+				establish()
+				return nil
+			}); lockErr != nil {
+				logging.LogSwallowedError(lockErr)
+				establish()
+			}
+		} else {
+			establish()
+		}
+	} else {
+		establish()
 	}
 	if sessionID == "" {
 		return handslapper.Electrocute(cmd.Context(), "VALID ZQK SESSION REQUIRED", "Execution without a managed session is strictly forbidden")
