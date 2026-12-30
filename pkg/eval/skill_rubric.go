@@ -76,6 +76,18 @@ type BlindGradeReport struct {
 	Score            float64                `json:"score" yaml:"score"`
 }
 
+// SupportedCheckTypes returns the canonical ordered list of supported rubric check_type values.
+func SupportedCheckTypes() []string {
+	return []string{
+		CheckTypeTextPresent,
+		CheckTypeTextAbsent,
+		CheckTypeFileUnchanged,
+		CheckTypeNewFileMatching,
+		CheckTypeLineLimit,
+		CheckTypeWordLimit,
+	}
+}
+
 // IsValidCheckType reports whether checkType is a recognized prose/file-state check type.
 func IsValidCheckType(checkType string) bool {
 	switch strings.TrimSpace(checkType) {
@@ -122,7 +134,7 @@ func ValidateRubricItem(item RubricItem) error {
 	}
 	ct := strings.TrimSpace(item.CheckType)
 	if !IsValidCheckType(ct) {
-		return errfmt.Errorf("unsupported check_type %q", item.CheckType)
+		return errfmt.Errorf("unsupported check_type %q (supported: %s)", item.CheckType, strings.Join(SupportedCheckTypes(), ", "))
 	}
 	switch ct {
 	case CheckTypeTextPresent, CheckTypeTextAbsent:
@@ -249,7 +261,7 @@ func evaluateRubricItem(runDir, baselineDir string, baselineHashes map[string]st
 	case CheckTypeWordLimit:
 		return evalWordLimit(runDir, item)
 	default:
-		return false, fmt.Sprintf("unsupported check_type %q", item.CheckType)
+		return false, fmt.Sprintf("unsupported check_type %q (supported: %s)", item.CheckType, strings.Join(SupportedCheckTypes(), ", "))
 	}
 }
 

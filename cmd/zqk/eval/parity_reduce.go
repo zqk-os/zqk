@@ -162,6 +162,31 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return errfmt.Errorf("failed to parse --format: %w", err)
 	}
+	validateOnly, err := cmd.Flags().GetBool("validate-only")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --validate-only: %w", err)
+	}
+	printExample, err := cmd.Flags().GetBool("print-example")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --print-example: %w", err)
+	}
+
+	if printExample {
+		fmt.Fprint(cmd.OutOrStdout(), evalReduceExampleYAML)
+		return nil
+	}
+
+	if validateOnly {
+		set, _, loadErr := loadEvalScenarioSet(cmd, scenarioSetPath)
+		if loadErr != nil {
+			return loadErr
+		}
+		if valErr := eval.ValidateScenarioSet(set, runsDir); valErr != nil {
+			return valErr
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Scenario set %q is valid (%d scenario(s), %d inline rubric(s)).\n", set.ID, len(set.Scenarios), len(set.Rubrics))
+		return nil
+	}
 
 	if strings.TrimSpace(skillFlag) == "" {
 		return errfmt.Errorf("--skill is required")
@@ -474,6 +499,31 @@ func renderReductionReport(out io.Writer, formatFlag string, res *eval.SkillRedu
 		return nil
 	}
 }
+
+const evalReduceExampleYAML = `schema_version: 1
+id: SET-EXAMPLE-001
+title: Minimal Skill Reduction Scenario Set
+scenarios:
+  - id: SCN-001
+    title: Review Output Check
+    task: Write review.md summarizing findings.
+    held_out: true
+    rubric_id: RUBRIC-EXAMPLE
+rubrics:
+  - id: RUBRIC-EXAMPLE
+    title: Minimal Example Rubric
+    items:
+      - id: item-finding-present
+        description: Output includes a Finding marker
+        critical: true
+        check_type: text_present
+        target: review.md
+        pattern: "Finding:"
+# --runs-dir layout (optional pre-executed arm folders):
+#   <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)
+#   arms: baseline | skill_text | candidate_reduced
+#   with --repeats >= 2: .../run-1/, .../run-2/, ...
+`
 
 // loadEvalScenarioSet validates and loads the scenario set requested by an eval command.
 func loadEvalScenarioSet(cmd *cobra.Command, scenarioSetPath string) (*eval.EvalScenarioSet, string, error) {

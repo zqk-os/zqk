@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -413,27 +414,94 @@ func LoadScenarioSet(path string) (*EvalScenarioSet, error) {
 	return loadScenarioSetDir(cleanPath)
 }
 
+func decodeYAMLStrict(data []byte, dst any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	return dec.Decode(dst)
+}
+
 func loadScenarioSetFile(filePath string) (*EvalScenarioSet, error) {
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
 		return nil, errfmt.Errorf("failed to read scenario set file %s: %w", filePath, err)
 	}
-	var set EvalScenarioSet
-	if err := yaml.Unmarshal(data, &set); err != nil {
-		return nil, errfmt.Errorf("failed to parse scenario set YAML %s: %w", filePath, err)
-	}
-	set.BaseDir = filepath.Dir(filePath)
-	if len(set.Scenarios) == 0 {
-		// Try parsing as a single EvalScenario document.
-		var single EvalScenario
-		if err := yaml.Unmarshal(data, &single); err == nil && strings.TrimSpace(single.ID) != "" {
-			set.Scenarios = []EvalScenario{single}
-		}
-	}
-	if len(set.Scenarios) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errfmt.Errorf("scenario set %s contains no scenarios", filePath)
 	}
-	return &set, nil
+	var set EvalScenarioSet
+	setErr := decodeYAMLStrict(data, &set)
+	if setErr == nil {
+		set.BaseDir = filepath.Dir(filePath)
+		if len(set.Scenarios) > 0 {
+			return &set, nil
+		}
+	}
+	// Try parsing as a single EvalScenario document when scenarios list is empty or set decode failed on scenario-level keys.
+	var single EvalScenario
+	if singleErr := decodeYAMLStrict(data, &single); singleErr == nil && strings.TrimSpace(single.ID) != "" {
+		return &EvalScenarioSet{
+			BaseDir:   filepath.Dir(filePath),
+			Scenarios: []EvalScenario{single},
+		}, nil
+	}
+	if setErr != nil {
+		return nil, errfmt.Errorf("failed to parse scenario set YAML %s: %w", filePath, setErr)
+	}
+	return nil, errfmt.Errorf("scenario set %s contains no scenarios", filePath)
+}
+
+// ValidateScenarioSet validates scenario-set structure, rubrics, check_types, rubric_id references, and optional runsDir.
+func ValidateScenarioSet(set *EvalScenarioSet, runsDir string) error {
+	if set == nil || len(set.Scenarios) == 0 {
+		return errfmt.Errorf("scenario set must contain at least one scenario")
+	}
+	seenRubrics := make(map[string]bool, len(set.Rubrics))
+	for i := range set.Rubrics {
+		r := &set.Rubrics[i]
+		if err := ValidateRubric(r); err != nil {
+			return err
+		}
+		if seenRubrics[r.ID] {
+			return errfmt.Errorf("scenario set has duplicate rubric id %q", r.ID)
+		}
+		seenRubrics[r.ID] = true
+	}
+
+	rubricByID := indexScenarioRubrics(set)
+	seenScenarios := make(map[string]bool, len(set.Scenarios))
+	for i, sc := range set.Scenarios {
+		if strings.TrimSpace(sc.ID) == "" {
+			return errfmt.Errorf("scenario[%d] is missing required key \"id\"", i)
+		}
+		if seenScenarios[sc.ID] {
+			return errfmt.Errorf("scenario set has duplicate scenario id %q", sc.ID)
+		}
+		seenScenarios[sc.ID] = true
+		if _, ok := resolveScenarioRubric(sc, rubricByID); !ok {
+			return formatUnknownRubricError("scenario", sc.ID, sc.RubricID, rubricByID)
+		}
+		if strings.TrimSpace(sc.FixturesDir) != "" {
+			fixturesDir := resolveScenarioFixturesDir(set, sc)
+			info, err := fileutil.Stat(fixturesDir)
+			if err != nil {
+				return errfmt.Errorf("scenario %s fixtures_dir %q: %w", sc.ID, fixturesDir, err)
+			}
+			if !info.IsDir() {
+				return errfmt.Errorf("scenario %s fixtures_dir %q must be a directory", sc.ID, fixturesDir)
+			}
+		}
+	}
+
+	if trimmedRuns := strings.TrimSpace(runsDir); trimmedRuns != "" {
+		info, err := fileutil.Stat(trimmedRuns)
+		if err != nil {
+			return errfmt.Errorf("--runs-dir %q: %w", trimmedRuns, err)
+		}
+		if !info.IsDir() {
+			return errfmt.Errorf("--runs-dir %q must be a directory", trimmedRuns)
+		}
+	}
+	return nil
 }
 
 func loadScenarioSetDir(dirPath string) (*EvalScenarioSet, error) {
