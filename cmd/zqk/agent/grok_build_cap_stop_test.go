@@ -223,12 +223,14 @@ func TestGrokBuildCAPStop_ClaudeCodeAllowWhenStopHookActive(t *testing.T) {
 	}
 }
 
-func TestGrokBuildCAPStop_UnsupportedVendorFailsClosed(t *testing.T) {
+func TestGrokBuildCAPStop_UnknownVendorFallsBackToGeneric(t *testing.T) {
+	assert.Equal(t, "not_a_vendor", normalizeContinuationVendor("not_a_vendor"))
 	var outBuf bytes.Buffer
-	err := runContinuationHookWithDeps(context.Background(), nil, nil, t.TempDir(), "not_a_vendor", "", "", "", strings.NewReader(`{}`), &outBuf)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported continuation hook vendor")
-	assert.Empty(t, outBuf.String())
+	require.NoError(t, emitContinuationDecision(&outBuf, "not_a_vendor", decisionContinue, "keep going"))
+	var hookOut continuationHookOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
+	assert.Equal(t, decisionContinue, hookOut.Decision)
+	assert.Equal(t, "keep going", hookOut.Reason)
 }
 
 func TestGrokBuildCAPStop_SeatBudgetIsolation(t *testing.T) {
