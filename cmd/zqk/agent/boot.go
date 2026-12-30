@@ -147,6 +147,8 @@ func (b *BootOutput) ToOutputMap() map[string]any {
 	if b.LiveState.ActivePlan != nil {
 		activePlanID = b.LiveState.ActivePlan.ID
 	}
+	templateMeta := b.PromptTemplate
+	templateMeta.Body = ""
 	out := map[string]any{
 		"schema":            b.Schema,
 		"template_id":       b.PromptTemplate.TemplateID,
@@ -163,7 +165,7 @@ func (b *BootOutput) ToOutputMap() map[string]any {
 		"open_bli_count":    len(b.LiveState.OpenBLIs),
 		"fan_out_workers":   len(b.FanOutManifest.Workers),
 		"pre_subagent_hook": b.FanOutManifest.PreSubagentHookCommand,
-		"prompt_template":   b.PromptTemplate,
+		"prompt_template":   templateMeta,
 		"live_state":        b.LiveState,
 		"fan_out_manifest":  b.FanOutManifest,
 		"boot_prompt":       b.BootPrompt,

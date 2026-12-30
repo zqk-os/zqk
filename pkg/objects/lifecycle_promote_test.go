@@ -166,6 +166,61 @@ func TestDemoteTransitionTargetsAndPath(t *testing.T) {
 	}
 }
 
+func TestDemotePath_PriorityPlanHaltedTargets_GH3712(t *testing.T) {
+	t.Parallel()
+
+	planLC := &Lifecycle{
+		ObjectType: KindPriorityPlan,
+		Statuses: []Status{
+			{Value: "grooming", Role: LifecycleRoleGrooming},
+			{Value: "active", Role: LifecycleRoleShovelReady},
+			{Value: "in_progress", Role: LifecycleRoleExecutionLocked},
+			{Value: "paused", Role: LifecycleRoleHalted},
+			{Value: "blocked", Role: LifecycleRoleHalted},
+			{Value: "complete", Terminal: true, WorkDone: true, Role: LifecycleRoleTerminal},
+		},
+		Transitions: []Transition{
+			{From: "grooming", To: "active", Manual: true},
+			{From: "active", To: "in_progress", Manual: true, Auto: true},
+			{From: "in_progress", To: "paused", Manual: true},
+			{From: "in_progress", To: "blocked", Manual: true},
+			{From: "paused", To: "in_progress", Manual: true, Auto: true},
+			{From: "blocked", To: "in_progress", Manual: true, Auto: true},
+			{From: "in_progress", To: "complete", Manual: true, Auto: true},
+		},
+		PercentComplete: PercentCompleteConfig{
+			DefaultByStatus: map[string]any{
+				"grooming":    25,
+				"active":      "calculated",
+				"in_progress": 85,
+				"paused":      "calculated",
+				"blocked":     "calculated",
+				"complete":    100,
+			},
+		},
+	}
+
+	// Bare demote must not auto-pick halted statuses.
+	if got := DemoteTransitionTargets(planLC, "in_progress"); len(got) != 0 {
+		t.Fatalf("DemoteTransitionTargets(in_progress) = %v, want empty", got)
+	}
+
+	// Explicit --to paused and --to blocked are reachable from in_progress.
+	for _, target := range []string{"paused", "blocked"} {
+		path, ok := DemotePath(planLC, "in_progress", target)
+		if !ok || !reflect.DeepEqual(path, []string{target}) {
+			t.Fatalf("DemotePath(in_progress, %s) = (%v, %v), want ([%s], true)", target, path, ok, target)
+		}
+	}
+
+	// Negative boundary: cannot demote to active, complete, or unknown status.
+	for _, bad := range []string{"active", "complete", "nonexistent"} {
+		if path, ok := DemotePath(planLC, "in_progress", bad); ok || len(path) != 0 {
+			t.Fatalf("DemotePath(in_progress, %s) = (%v, %v), want (nil, false)", bad, path, ok)
+		}
+	}
+}
+
 func TestValidTerminalDemoteTargets(t *testing.T) {
 	reqLC := &Lifecycle{
 		ObjectType: KindRequirement,
