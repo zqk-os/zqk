@@ -394,7 +394,7 @@ func (e *HarnessExecutor) runHeadless(
 	execCtx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(execCtx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(execCtx, argv[0], argv[1:]...) //nolint:gosec // G204: intentionally executes configured headless harness CLI command template validated in NewHarnessExecutor without a shell
 	cmd.Dir = workDir
 	cmd.Env = buildHarnessEnv(workDir, req, skillStaged)
 	if pipePromptStdin {
