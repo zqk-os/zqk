@@ -818,23 +818,32 @@ func prepareArmRunDir(
 	cfg ParityEvalConfig,
 	repeatIdx int,
 ) (string, func(), error) {
-	// 1. Check pre-executed runs directory if provided: <runs_dir>/<object_id>/<arm>/<scenario_id> or <runs_dir>/<arm>/<scenario_id>.
+	// 1. Check pre-executed runs directory if provided; fail closed if expected folder is missing.
 	if strings.TrimSpace(cfg.RunsDir) != "" {
-		candidates := []string{
-			filepath.Join(cfg.RunsDir, objectID, string(arm), sc.ID),
-			filepath.Join(cfg.RunsDir, string(arm), sc.ID),
-		}
+		var candidates []string
 		if repeatIdx > 0 {
-			candidates = append([]string{
-				filepath.Join(cfg.RunsDir, objectID, string(arm), sc.ID, fmt.Sprintf("run-%d", repeatIdx)),
-				filepath.Join(cfg.RunsDir, string(arm), sc.ID, fmt.Sprintf("run-%d", repeatIdx)),
-			}, candidates...)
+			repeatSuffix := fmt.Sprintf("run-%d", repeatIdx)
+			candidates = []string{
+				filepath.Join(cfg.RunsDir, objectID, string(arm), sc.ID, repeatSuffix),
+				filepath.Join(cfg.RunsDir, string(arm), sc.ID, repeatSuffix),
+			}
+		} else {
+			candidates = []string{
+				filepath.Join(cfg.RunsDir, objectID, string(arm), sc.ID),
+				filepath.Join(cfg.RunsDir, string(arm), sc.ID),
+			}
 		}
 		for _, c := range candidates {
 			if info, err := fileutil.Stat(c); err == nil && info.IsDir() {
 				return c, nil, nil
 			}
 		}
+		if repeatIdx > 0 {
+			return "", nil, errfmt.Errorf("missing repeat run folder %q for %s/%s in --runs-dir %s (checked %s, %s)",
+				fmt.Sprintf("run-%d", repeatIdx), arm, sc.ID, cfg.RunsDir, candidates[0], candidates[1])
+		}
+		return "", nil, errfmt.Errorf("missing run folder for %s/%s in --runs-dir %s (checked %s, %s)",
+			arm, sc.ID, cfg.RunsDir, candidates[0], candidates[1])
 	}
 
 	// 2. If a runner is configured, prepare an isolated copy of fixturesDir and execute the runner.

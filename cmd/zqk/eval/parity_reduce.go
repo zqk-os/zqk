@@ -166,11 +166,13 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(skillFlag) == "" {
 		return errfmt.Errorf("--skill is required")
 	}
-	set, root, err := loadEvalScenarioSet(cmd, scenarioSetPath)
+	cmd.SilenceUsage = true
+	set, _, err := loadEvalScenarioSet(cmd, scenarioSetPath)
 	if err != nil {
 		return err
 	}
-	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, root, skillFlag)
+	projectRoot := resolveOptionalProjectRoot(cmd)
+	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, projectRoot, skillFlag)
 	if err != nil {
 		return err
 	}
@@ -181,11 +183,21 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
 	// and size/effect without mutating or reducing the skill.
 	if baselineProbeOnly && strings.TrimSpace(candidateFile) == "" {
+		if repeats > 1 {
+			return errfmt.Errorf("--baseline-probe grades a single run per arm and cannot be combined with --repeats %d (omit --repeats or set --repeats 1)", repeats)
+		}
 		probe, probeErr := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(runsDir), nil)
 		if probeErr != nil {
 			return probeErr
 		}
 		return renderBaselineProbeReport(cmd.OutOrStdout(), formatFlag, probe)
+	}
+
+	if projectRoot == "" {
+		if cmd.Flags().Changed("save-snapshot") && saveSnapshot {
+			return errfmt.Errorf("--save-snapshot requires a zqk project root (no .zqk directory found); pass --save-snapshot=false to evaluate without saving a snapshot")
+		}
+		saveSnapshot = false
 	}
 
 	var candidateText string
@@ -198,7 +210,7 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	}
 
 	result, err := eval.EvaluateSkillReduction(ctx, eval.SkillReductionInput{
-		ProjectRoot:   root,
+		ProjectRoot:   projectRoot,
 		SkillID:       skillID,
 		OriginalText:  originalText,
 		CandidateText: candidateText,
@@ -213,7 +225,13 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return renderReductionReport(cmd.OutOrStdout(), formatFlag, result)
+	if renderErr := renderReductionReport(cmd.OutOrStdout(), formatFlag, result); renderErr != nil {
+		return renderErr
+	}
+	if strings.TrimSpace(candidateFile) != "" && !result.Accepted {
+		return errfmt.Errorf("candidate reduction rejected (%s): %s", result.Recommendation, strings.Join(result.Reasons, "; "))
+	}
+	return nil
 }
 
 func splitCSVTargets(raw string) []string {
