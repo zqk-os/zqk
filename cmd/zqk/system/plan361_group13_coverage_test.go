@@ -25,6 +25,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+func bindNoProjectRootForG13Test(t *testing.T) {
+	t.Helper()
+	emptyDir := t.TempDir()
+	chdirForTest(t, emptyDir)
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv("ZQK_TEST_ROOT", "")
+}
+
 type errOutputWriter struct{}
 
 func (errOutputWriter) Write(_ []byte) (int, error) {
@@ -61,10 +69,7 @@ func TestPlan361G13_RetentionTolerance_EnvAggressiveAndErrors(t *testing.T) {
 	require.NoError(t, aggCmd.Execute())
 
 	// Missing project root error.
-	emptyDir := t.TempDir()
-	chdirForTest(t, emptyDir)
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv("ZQK_TEST_ROOT", "")
+	bindNoProjectRootForG13Test(t)
 	errCmd := NewRetentionToleranceCmd()
 	errCmd.SetContext(context.Background())
 	cli.SetContext(errCmd, cli.ContextForProjectRoot(""))
@@ -240,7 +245,7 @@ func TestPlan361G13_SeedDefaultAgentSeating_ExecuteAndMissingRoot(t *testing.T) 
 	})
 	t.Cleanup(func() {
 		teardownSystemWave2TempRoot(project.Root)
-		_ = projecttemp.RunIsolatedRootStrip(project.Root)
+		assert.NoError(t, projecttemp.RunIsolatedRootStrip(project.Root))
 	})
 	t.Setenv(zqkenv.ProjectRoot().Name(), project.Root)
 	t.Setenv("ZQK_TEST_ROOT", project.Root)
@@ -262,10 +267,7 @@ func TestPlan361G13_SeedDefaultAgentSeating_ExecuteAndMissingRoot(t *testing.T) 
 	assert.Equal(t, float64(0), res2["created"])
 
 	// Empty directory without .zqk/process triggers SeedDefaultAgentSeatingPack error wrapper.
-	emptyDir := t.TempDir()
-	chdirForTest(t, emptyDir)
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv("ZQK_TEST_ROOT", "")
+	bindNoProjectRootForG13Test(t)
 	errCmd := NewSeedDefaultAgentSeatingCmd()
 	errCmd.SetContext(context.Background())
 	cli.SetContext(errCmd, cli.ContextForProjectRoot(""))
@@ -294,10 +296,7 @@ func TestPlan361G13_SeedQuestions_ExecuteAndErrorPaths(t *testing.T) {
 	assert.Contains(t, err.Error(), "create seed questions dir")
 
 	// Missing project root on --generate.
-	emptyDir := t.TempDir()
-	chdirForTest(t, emptyDir)
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv("ZQK_TEST_ROOT", "")
+	bindNoProjectRootForG13Test(t)
 	noRootCmd := NewSeedQuestionsCmd()
 	noRootCmd.SetContext(context.Background())
 	cli.SetContext(noRootCmd, cli.ContextForProjectRoot(""))
@@ -308,10 +307,7 @@ func TestPlan361G13_SeedQuestions_ExecuteAndErrorPaths(t *testing.T) {
 
 func TestPlan361G13_SelfTest_MissingRootFlagsAndWriterErrors(t *testing.T) {
 	// Missing project root.
-	emptyDir := t.TempDir()
-	chdirForTest(t, emptyDir)
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv("ZQK_TEST_ROOT", "")
+	bindNoProjectRootForG13Test(t)
 	noRootCmd := NewSelfTestCmd()
 	noRootCmd.SetContext(context.Background())
 	cli.SetContext(noRootCmd, cli.ContextForProjectRoot(""))
