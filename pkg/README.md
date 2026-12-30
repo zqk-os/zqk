@@ -209,7 +209,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [stampmemo](./stampmemo/) | `github.com/zqk-os/zqk/pkg/stampmemo` | 6+3 | 3 | - | ❌ - | A stamp-invalidated memo: the key is a stable identity, the stamp is the generation. There is no size limit, LRU, or TTL. Maps... |
 | [steer](./steer/) | `github.com/zqk-os/zqk/pkg/steer` | 4+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [stewardbase](./stewardbase/) | `github.com/zqk-os/zqk/pkg/stewardbase` | 1+3 | 3 | - | ❌ - | Base interfaces and common abstractions for stream storage stewards. |
-| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 346+419 | 419 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
+| [storage](./storage/) | `github.com/zqk-os/zqk/pkg/storage` | 346+420 | 420 | audit, binary, +11 more | ✅ [README](./storage/README.md) | This package provides a unified storage abstraction layer for zqk, supporting both file-based and graph-based storage backends... |
 | [storagetesting](./storagetesting/) | `github.com/zqk-os/zqk/pkg/storagetesting` | 4+3 | 3 | - | ❌ - | Holds the minimal interfaces and option structs shared by [github.com/zqk-os/zqk/pkg/testing.SetupCompleteTestEnvironment] and... |
 | [strategicalign](./strategicalign/) | `github.com/zqk-os/zqk/pkg/strategicalign` | 2+2 | 2 | - | ❌ - | Classifies goal-work alignment over the active strategic set. |
 | [stringutil](./stringutil/) | `github.com/zqk-os/zqk/pkg/stringutil` | 1+2 | 2 | - | ❌ - | Stringutil component and domain abstractions for ZQK Core. |
@@ -245,7 +245,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [tray](./tray/) | `github.com/zqk-os/zqk/pkg/tray` | 3+6 | 6 | - | ❌ - | Loads named shortcuts ("Tray") that expand to zqk argv lists. Default entries are embedded; merge with .zqk/tray.yaml (see Load... |
 | [tui](./tui/) | `github.com/zqk-os/zqk/pkg/tui` | 11+11 | 11 | tds | ❌ - | Tui component and domain abstractions for ZQK Core. |
 | [utils](./utils/) | `github.com/zqk-os/zqk/pkg/utils` | 0+0 | 0 | chunking, fileutil, +3 more | ❌ - | Generic cross-cutting utility functions and data structures. |
-| [validation](./validation/) | `github.com/zqk-os/zqk/pkg/validation` | 71+128 | 128 | qa, scenario | ✅ [README](./validation/README.md) | This package provides object validation for zqk: instance validation (schema, lifecycle, semantic types), ID validation (prefix... |
+| [validation](./validation/) | `github.com/zqk-os/zqk/pkg/validation` | 72+129 | 129 | qa, scenario | ✅ [README](./validation/README.md) | This package provides object validation for zqk: instance validation (schema, lifecycle, semantic types), ID validation (prefix... |
 | [vds](./vds/) | `github.com/zqk-os/zqk/pkg/vds` | 11+12 | 12 | - | ❌ - | Verifiable Decomposition Spine (VDS) verification, traceability, and done-gates. |
 | [vector](./vector/) | `github.com/zqk-os/zqk/pkg/vector` | 4+5 | 5 | - | ❌ - | Vector component and domain abstractions for ZQK Core. |
 | [vendorregistry](./vendorregistry/) | `github.com/zqk-os/zqk/pkg/vendorregistry` | 2+2 | 2 | - | ❌ - | The unified, thread-safe leaf registry of canonical agent and host vendor identifiers, alias normalization, model-tier alias ma... |

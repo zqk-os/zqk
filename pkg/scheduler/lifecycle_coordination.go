@@ -792,22 +792,29 @@ func (s *Scheduler) lookupJobInCache(jobID string) (*ScheduledJob, bool) {
 // TriggerJob manually triggers a job execution (for manual, workflow, or event triggers).
 // If the job is not in cache, ReloadJobs is called once so newly created jobs (e.g. from another process) become visible.
 // A cached job is re-read by ID first so an `object update` since the last reload runs its stored definition.
-func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
-	// Check permission to execute jobs
+func (s *Scheduler) prepareTriggerJobForExecution(ctx context.Context, jobID string) (*ScheduledJob, JobHandler, error) {
 	if err := s.checkPermission("execute:scheduler_job"); err != nil {
-		return errfmt.Newf("permission denied").Wrap(err)
+		return nil, nil, errfmt.Newf("permission denied").Wrap(err)
 	}
 
 	job, resolveErr := s.resolveTriggerJob(ctx, jobID)
 	if resolveErr != nil {
-		return resolveErr
+		return nil, nil, resolveErr
 	}
 
 	if !job.Enabled || job.Status == StatusDisabled {
-		return errfmt.Errorf("job is disabled: %s", jobID)
+		return nil, nil, errfmt.Errorf("job is disabled: %s", jobID)
 	}
 	if job.Status == objects.ObjectStatusArchived {
-		return errfmt.Errorf("job is archived: %s", jobID)
+		return nil, nil, errfmt.Errorf("job is archived: %s", jobID)
+	}
+	return job, s.createJobHandler(job), nil
+}
+
+func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
+	job, handler, err := s.prepareTriggerJobForExecution(ctx, jobID)
+	if err != nil {
+		return err
 	}
 
 	// Validate trigger type allows manual/queue triggering
@@ -815,9 +822,6 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	if job.TriggerType != TriggerTypeManual && job.TriggerType != TriggerTypeWorkflow && job.TriggerType != TriggerTypeEvent && job.TriggerType != TriggerTypeLifecycle && job.TriggerType != TriggerTypeTimer && job.TriggerType != TriggerTypeImmediate {
 		return errfmt.Errorf("job trigger_type (%s) does not support manual triggering", job.TriggerType)
 	}
-
-	// Create job handler
-	handler := s.createJobHandler(job)
 
 	SchedulerLifecycleLog(s.logger).Info(LogEventSchedulerLifecycleManualTriggerJob).
 		JobID(jobID).
@@ -865,6 +869,41 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	// so Scheduler.Stop() deterministically drains it before storage/TempDir teardown.
 	s.startFallbackTriggeredJob(jobCtx, cancel, job, handler)
 	return nil
+}
+
+type runJobNowCallback struct {
+	concurrency.NoOpOperationCallback
+	err error
+}
+
+func (c *runJobNowCallback) OnError(_ string, err error) {
+	c.err = err
+}
+
+func (c *runJobNowCallback) OnCancel(_ string, reason string) {
+	c.err = errfmt.Errorf("job canceled: %s", reason)
+}
+
+// RunJobNow executes a scheduler job synchronously in-process on demand without
+// requiring a running scheduler daemon.
+func (s *Scheduler) RunJobNow(ctx context.Context, jobID string) error {
+	job, handler, err := s.prepareTriggerJobForExecution(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	jobCtx, cancel := dispatchContextForScheduledJob(job)
+	defer cancel()
+
+	cb := &runJobNowCallback{}
+	jobCtx = ContextWithOperationCallback(jobCtx, cb)
+	if origin := TriggerOriginFromContext(ctx); origin != emptyValue {
+		jobCtx = ContextWithTriggerOrigin(jobCtx, origin)
+	} else {
+		jobCtx = ContextWithTriggerOrigin(jobCtx, TriggerOriginCLISubmit)
+	}
+
+	s.executeJob(jobCtx, job, handler)
+	return cb.err
 }
 
 // resolveTriggerJob returns a dispatch snapshot of jobID carrying its stored definition,

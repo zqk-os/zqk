@@ -120,4 +120,17 @@ func TestOrchestrateCmd_NoExecute_MintsTaskEnvelopesWithoutExecution(t *testing.
 	assert.Equal(t, objects.KindAgentTask, taskObj[objects.FieldKeyKind])
 	assert.Equal(t, "PRI-NOEXEC-001", taskObj[objects.FieldKeyPriorityPlanRef])
 	assert.Contains(t, taskObj[objects.FieldKeyTitle], "Backlog Item for NoExecute")
+
+	// Verify the minted agent_task is also listed via ListFilter{Kind: agent_task}.
+	listed, listErr := provider.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindAgentTask})
+	require.NoError(t, listErr)
+	require.NotNil(t, listed)
+	foundListed := false
+	for _, o := range listed.Objects {
+		if o[objects.FieldKeyID] == taskID {
+			foundListed = true
+			break
+		}
+	}
+	assert.True(t, foundListed, "minted agent_task %s must be retrievable via List", taskID)
 }

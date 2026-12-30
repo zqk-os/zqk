@@ -107,6 +107,12 @@ func ensureSubmitFlags(cmd *cobra.Command) {
 	if f.Lookup("execution-mode") == nil {
 		f.String("execution-mode", submitExecutionModeOneTime, "Execution mode (one_time, reusable)")
 	}
+	if f.Lookup("run-now") == nil {
+		f.Bool("run-now", false, "Execute the submitted job synchronously on demand without requiring a running daemon")
+	}
+	if f.Lookup("local") == nil {
+		f.Bool("local", false, "Alias for --run-now: execute synchronously in-process without a daemon")
+	}
 }
 
 func runSubmit(cmd *cobra.Command, args []string) error {
@@ -172,6 +178,7 @@ type submitJobOptions struct {
 	callbackFailure    string
 	jobID              string
 	executionMode      string
+	runNow             bool
 }
 
 func parseSubmitJobOptions(cmd *cobra.Command, args []string, now time.Time) (*submitJobOptions, error) {
@@ -192,6 +199,7 @@ func parseSubmitJobOptions(cmd *cobra.Command, args []string, now time.Time) (*s
 	callbackFailure := f.String(cmd, "callback-failure")
 	jobID := f.String(cmd, "id")
 	executionMode := f.String(cmd, "execution-mode")
+	runNow := f.Bool(cmd, "run-now") || f.Bool(cmd, "local")
 	if err := f.Err(); err != nil {
 		return nil, err
 	}
@@ -251,6 +259,7 @@ func parseSubmitJobOptions(cmd *cobra.Command, args []string, now time.Time) (*s
 		callbackFailure:    callbackFailure,
 		jobID:              jobID,
 		executionMode:      executionMode,
+		runNow:             runNow,
 	}, nil
 }
 
@@ -356,6 +365,9 @@ func reuseExistingOneTimeJob(
 		return err
 	}
 
+	if opts.runNow {
+		return runSubmittedJobOnDemand(ctx, storageProvider, projectRoot, opts.jobID)
+	}
 	triggerQueue := schedulerpkg.NewJobTriggerQueue(projectRoot)
 	if err := triggerQueue.EnqueueTriggerRequestWithOrigin(opts.jobID, schedulerpkg.TriggerOriginCLISubmit); err != nil {
 		return errfmt.Newf("failed to enqueue trigger request").Wrap(err)
@@ -394,11 +406,17 @@ func createAndTriggerNewSubmitJob(
 	}
 	flushSubmittedSchedulerJob(storageProvider, projectRoot)
 
-	// Immediate jobs only run once the daemon receives a trigger request; without
-	// this the job object is created but never executes (no history, no metrics).
-	triggerQueue := schedulerpkg.NewJobTriggerQueue(projectRoot)
-	if err := triggerQueue.EnqueueTriggerRequestWithOrigin(jobID, schedulerpkg.TriggerOriginCLISubmit); err != nil {
-		return errfmt.Newf("failed to enqueue trigger request").Wrap(err)
+	if opts.runNow {
+		if err := runSubmittedJobOnDemand(ctx, storageProvider, projectRoot, jobID); err != nil {
+			return err
+		}
+	} else {
+		// Immediate jobs only run once the daemon receives a trigger request; without
+		// this the job object is created but never executes (no history, no metrics).
+		triggerQueue := schedulerpkg.NewJobTriggerQueue(projectRoot)
+		if err := triggerQueue.EnqueueTriggerRequestWithOrigin(jobID, schedulerpkg.TriggerOriginCLISubmit); err != nil {
+			return errfmt.Newf("failed to enqueue trigger request").Wrap(err)
+		}
 	}
 
 	// Output job ID (POL-CODE-007 / MCP: cli.WriteOutput for test capture)
@@ -460,6 +478,15 @@ func submitJob(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 	}
 
 	return createAndTriggerNewSubmitJob(ctx, secCtx, storageProvider, cmd, projectRoot, opts, jobData)
+}
+
+func runSubmittedJobOnDemand(ctx context.Context, storageProvider storage.ObjectStorageProvider, projectRoot, jobID string) error {
+	sched := schedulerpkg.NewSchedulerWithProjectRoot(storageProvider, objects.GetGlobalSpecLoader(), objects.GetGlobalLifecycleLoader(), projectRoot, nil).(*schedulerpkg.Scheduler)
+	runCtx := schedulerpkg.ContextWithTriggerOrigin(ctx, schedulerpkg.TriggerOriginCLISubmit)
+	if err := sched.RunJobNow(runCtx, jobID); err != nil {
+		return errfmt.Newf("failed to execute submitted job %s on demand", jobID).Wrap(err)
+	}
+	return nil
 }
 
 func newSubmitJobID(now time.Time) string {
