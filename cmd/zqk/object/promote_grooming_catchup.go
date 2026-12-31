@@ -18,7 +18,11 @@ import (
 )
 
 func shouldAttemptGroomingCatchUp(kind, currentStatus, toStatus string) bool {
-	if kind != objects.KindPriorityPlan || !strings.EqualFold(currentStatus, objects.ObjectStatusGrooming) {
+	if kind != objects.KindPriorityPlan {
+		return false
+	}
+	if !strings.EqualFold(currentStatus, objects.ObjectStatusGrooming) &&
+		!strings.EqualFold(currentStatus, objects.ObjectStatusOriginated) {
 		return false
 	}
 	return toStatus == "" || strings.EqualFold(toStatus, objects.ObjectStatusInProgress)

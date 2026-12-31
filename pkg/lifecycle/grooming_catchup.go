@@ -166,12 +166,18 @@ func ApplyGroomingCatchUpToInProgress(
 	if provider == nil {
 		return fmt.Errorf("storage provider is nil")
 	}
+	fromState := statusGrooming
+	if planObj, err := provider.Read(ctx, secCtx, planID); err == nil && planObj != nil {
+		if stored := strings.TrimSpace(objects.GetString(planObj, objects.FieldKeyStatus)); stored != "" {
+			fromState = stored
+		}
+	}
 	trustedCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.WithTrustedLifecycleEvent(ctx, pkgctx.TrustedLifecycleEvent{
 		EventID:   "grooming-catchup:" + planID + ":" + zqktime.NowRFC3339NanoUTC(),
 		Version:   zqktime.NowRFC3339NanoUTC(),
 		TargetID:  planID,
 		TriggerID: planID,
-		FromState: statusGrooming,
+		FromState: fromState,
 		ToState:   statusInProgress,
 	}), "grooming catch-up to in_progress after evidence gates passed")
 	updates := map[string]any{
