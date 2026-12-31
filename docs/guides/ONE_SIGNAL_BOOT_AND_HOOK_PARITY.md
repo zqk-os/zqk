@@ -86,17 +86,17 @@ All three supported agent hosts wire `PreToolUse` interception so subagent launc
 
 ### Host Hook Matrix
 
-| Capability | Antigravity | Claude Code | Cursor |
-| :--- | :--- | :--- | :--- |
-| **Config File** | `.agents/hooks.json` (and `.agent/hooks.json` when `.agent/` exists) | `.claude/settings.json` | `.cursor/hooks.json` (`version: 1`) |
-| **Provisioning Command** | `zqk system agent-onboard` | `zqk system agent-onboard --vendors claude_code` | `zqk system agent-onboard --vendors cursor` |
-| **Binary Resolution** | `./bin/zqk`, `../bin/zqk`, `~/.gemini/antigravity-cli/bin/zqk`, or `PATH` | `${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback | `${CURSOR_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback |
-| **`pre-subagent` (`PreToolUse`)** | Matcher: `invoke_subagent`<br>`agent hook pre-subagent --vendor antigravity` (45s) | Matcher: `Agent`<br>`agent hook pre-subagent --vendor claude_code` (30s)<br>`SubagentStart` (no matcher): same command (30s, fail-open) | Matcher: `Task\|Subagent\|Agent`<br>`agent hook pre-subagent --vendor cursor` (30s) |
-| **`pre-edit` (`PreToolUse`)** | — (kernel CLI-only CAS mandate) | Matcher: `Edit\|Write\|MultiEdit\|NotebookEdit`<br>`agent hook pre-edit --vendor claude_code` (**fail-closed exit 2**, 10s) | Matcher: `Write\|Edit\|MultiEdit\|StrReplace\|NotebookEdit`<br>`agent hook pre-edit --vendor cursor` (**fail-closed exit 2**, 10s) |
-| **`pre-command` (`PreToolUse`)** | — | Matcher: `Bash`<br>`agent hook pre-command --vendor claude_code` (10s) | Matcher: `Shell\|Bash`<br>`agent hook pre-command --vendor cursor` (10s) |
-| **`SessionStart` / `Stop`** | `Stop`: `agent hook stop --vendor antigravity` (15s) | `SessionStart`: `session-start` (10s)<br>`Stop`: `continuation --require-gate` (15s, inert until `zqk agent cap start`) | — |
+| Capability | Antigravity | Claude Code | Cursor | Grok Build |
+| :--- | :--- | :--- | :--- | :--- |
+| **Config File** | `.agents/hooks.json` (and `.agent/hooks.json` when `.agent/` exists) | `.claude/settings.json` | `.cursor/hooks.json` (`version: 1`) | `.grok/hooks/cap-stop.json` |
+| **Provisioning Command** | `zqk system agent-onboard` | `zqk system agent-onboard --vendors claude_code` | `zqk system agent-onboard --vendors cursor` | `zqk system agent-onboard --vendors grok_build` |
+| **Binary Resolution** | `./bin/zqk`, `../bin/zqk`, `~/.gemini/antigravity-cli/bin/zqk`, or `PATH` | `${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback | `${CURSOR_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback | `${GROK_WORKSPACE_ROOT:-${CLAUDE_PROJECT_DIR:-<absRoot>}}/bin/zqk` + git worktree `--git-common-dir` fallback |
+| **`pre-subagent` (`PreToolUse`)** | Matcher: `invoke_subagent`<br>`agent hook pre-subagent --vendor antigravity` (45s) | Matcher: `Agent`<br>`agent hook pre-subagent --vendor claude_code` (30s)<br>`SubagentStart` (no matcher): same command (30s, fail-open) | Matcher: `Task\|Subagent\|Agent`<br>`agent hook pre-subagent --vendor cursor` (30s) | — |
+| **`pre-edit` (`PreToolUse`)** | — (kernel CLI-only CAS mandate) | Matcher: `Edit\|Write\|MultiEdit\|NotebookEdit`<br>`agent hook pre-edit --vendor claude_code` (**fail-closed exit 2**, 10s) | Matcher: `Write\|Edit\|MultiEdit\|StrReplace\|NotebookEdit`<br>`agent hook pre-edit --vendor cursor` (**fail-closed exit 2**, 10s) | — |
+| **`pre-command` (`PreToolUse`)** | — | Matcher: `Bash`<br>`agent hook pre-command --vendor claude_code` (10s) | Matcher: `Shell\|Bash`<br>`agent hook pre-command --vendor cursor` (10s) | — |
+| **`SessionStart` / `Stop`** | `Stop`: `agent hook stop --vendor antigravity` (15s) | `SessionStart`: `session-start` (10s)<br>`Stop`: `continuation --require-gate` (15s, inert until `zqk agent cap start`) | — | `Stop`: `continuation --vendor grok_build --require-gate --agent-id <seat> --max-continuations 500` (45s). Continue replies use `{"decision":"block","reason":...}`. A new turn is required after the host follow-up cap. |
 
-### What Each Hook Preserves
+## What Each Hook Preserves
 
 - **`pre-subagent` (NEVER Bypass):**
   - Intercepts every subagent invocation, extracts any referenced kernel object ID (`ATK-*`, `BLI-*`, `PRI-*`, `REQ-*`, `TD-*`/`TDE-*`, `TST-*`, `GOAL-*`, `EPC-*`, `MS-*`, `CRIT-*`), and hydrates lean orchestration context via `prepare-context` (supporting `--template`, `--max-tokens`, and `--explain`).
@@ -106,7 +106,7 @@ All three supported agent hosts wire `PreToolUse` interception so subagent launc
   - **Non-Bypass Invariant:** `bypass_prohibited: true`. Never disable, strip, or pass bypass flags (`--no-pre-subagent`, `BYPASS_PRE_SUBAGENT`, `skip_pre_subagent`) to suppress `pre-subagent`.
 - **`pre-edit` (Fail-Closed Guard):** Exits with code `2` if the project binary is missing/unexecutable or if an edit violates protected kernel paths (such as hand-editing `.zqk/process` YAML) or worktree boundaries.
 - **`pre-command` (Search & Command Guard):** Inspects shell commands and enforces token-budgeted search discipline (e.g., rewriting unbudgeted searches to `zqk grep --max-tokens <N>`).
-- **`stop` / `continuation` (CAP Anti-Idle Preservation):** Prevents autonomous TPM loops from stalling at summary milestones (`agent hook stop` on Antigravity; gated `agent hook continuation --require-gate` on Claude Code, which stays inert until `zqk agent cap start` is active).
+- **`stop` / `continuation` (CAP Anti-Idle Preservation):** Prevents autonomous TPM loops from stalling at summary milestones (`agent hook stop` on Antigravity; gated `agent hook continuation --require-gate` on Claude Code, which stays inert until `zqk agent cap start` is active). Grok Build uses a native project Stop hook that emits a block decision and, while the CAP gate is armed, may continue across `stop_hook_active` within the seat continuation budget. Claude Code still allows stop when `stop_hook_active` is true. A new turn is required after the Grok Build host follow-up cap.
 
 ---
 

@@ -14,7 +14,7 @@ func (f *FileObjectStorage) authorizeDeleteAndGetKind(ctx context.Context, secCt
 	if !IsCLIOperation(ctx, secCtx) {
 		return "", errfmt.Errorf(ErrMsgDeleteRequiresCLI)
 	}
-	existing, err := f.Read(ctx, secCtx, id)
+	existing, err := f.readWithDryRunOverlay(ctx, secCtx, id)
 	if err != nil {
 		return "", err
 	}

@@ -56,7 +56,7 @@ flags:
   - name: "vendors"
     type: "string"
     default: ""
-    description: "Comma-separated vendor ids to prime (cursor,claude_code,cline,…)"
+    description: "Comma-separated vendor ids to prime (cursor,claude_code,grok_build,cline,…)"
   - name: "seats"
     type: "string"
     default: ""

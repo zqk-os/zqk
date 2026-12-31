@@ -54,7 +54,7 @@ The continuation hook is registered under the canonical `zqk agent hook` command
 zqk agent hook continuation [--vendor <name>] [--marker <path>]
 ```
 - **Aliases:** `anti-idle`, `stop`
-- **Vendor Support:** `antigravity` (default), `generic`
+- **Vendor Support:** `antigravity` (default), `generic`, `claude_code`, `cursor`, `grok_build` (aliases `grok`, `grok-build`)
 - **Stdin Resiliency:** Automatically detects interactive character devices (ttys) vs piped hook stdin streams, preventing terminal blocking on EOF.
 - **Fail-Safe Fallbacks:** If the Knowledge Kernel storage provider is unreachable or in-memory caches are unseeded, the hook returns safe fallback continuation reasons rather than crashing.
 

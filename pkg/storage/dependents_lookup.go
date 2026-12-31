@@ -332,6 +332,14 @@ func BindValidationLookups(opts *validation.ValidationOptions, ctx context.Conte
 		return
 	}
 	opts.ObjectLookup = func(targetID string) (map[string]any, error) {
+		if overlay := DryRunOverlayFromContext(ctx); overlay != nil {
+			if overlay.Deleted[targetID] {
+				return nil, ErrObjectNotFound
+			}
+			if obj, ok := overlay.Objects[targetID]; ok {
+				return cloneDryRunMap(obj), nil
+			}
+		}
 		return store.Read(ctx, secCtx, targetID)
 	}
 	opts.ObjectStatusLookup = func(targetID string) (string, error) {
