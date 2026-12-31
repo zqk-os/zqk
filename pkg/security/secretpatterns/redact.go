@@ -131,7 +131,7 @@ func isHighEntropySecretToken(tok string) bool {
 		}
 	}
 	hasAlpha := hasLower || hasUpper
-	if !(hasDigit && hasAlpha) && !(hasLower && hasUpper && hasSymbol && len(tok) >= 24) {
+	if (!hasDigit || !hasAlpha) && (!hasLower || !hasUpper || !hasSymbol || len(tok) < 24) {
 		return false
 	}
 	return shannonEntropy(tok) >= 3.5
