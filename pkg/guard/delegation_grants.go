@@ -213,7 +213,8 @@ func ParseEd25519PublicKey(raw string) (ed25519.PublicKey, error) {
 	if trimmed == emptyValue {
 		return nil, errfmt.Errorf("ed25519 public key is required")
 	}
-	if block, _ := pem.Decode([]byte(trimmed)); block != nil {
+	if block, rest := pem.Decode([]byte(trimmed)); block != nil {
+		_ = rest
 		pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
 			return nil, errfmt.Newf("parse PKIX ed25519 public key").Wrap(err)
@@ -793,6 +794,29 @@ func (g *DelegationGrant) AllowsInstructionClass(class string) (bool, string) {
 	return false, fmt.Sprintf("instruction class %q is not in allowed_instruction_classes of delegation %s", target, g.ID)
 }
 
+func (s *DelegationGrantStore) trustedKeysAndRevocation(grantID string) (map[string]ed25519.PublicKey, DelegationRevocation, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	trusted := make(map[string]ed25519.PublicKey, len(s.trustedKeys))
+	for k, v := range s.trustedKeys {
+		trusted[k] = v
+	}
+	rev, revoked := s.revocations[grantID]
+	return trusted, rev, revoked
+}
+
+func failDelegationVerification(res *DelegationVerificationResult, code int, status, reason string) (*DelegationVerificationResult, error) {
+	vErr := &DelegationVerificationError{
+		Code:   code,
+		Status: status,
+		Reason: reason,
+	}
+	res.ExitCode = vErr.Code
+	res.Status = vErr.Status
+	res.Reason = vErr.Reason
+	return res, vErr
+}
+
 // VerifyDelegationGrant verifies a delegation grant against the kernel's registered
 // trust anchors, revocation ledger, expiry, and optional seat/persona/instruction-class scope.
 func (s *DelegationGrantStore) VerifyDelegationGrant(req VerifyDelegationRequest) (*DelegationVerificationResult, error) {
@@ -806,90 +830,36 @@ func (s *DelegationGrantStore) VerifyDelegationGrant(req VerifyDelegationRequest
 
 	g, err := s.GetDelegationGrant(req.GrantID)
 	if err != nil {
-		vErr := &DelegationVerificationError{
-			Code:   DelegationExitInvalid,
-			Status: DelegationStatusInvalid,
-			Reason: err.Error(),
-		}
-		res.ExitCode = vErr.Code
-		res.Status = vErr.Status
-		res.Reason = vErr.Reason
-		return res, vErr
+		return failDelegationVerification(res, DelegationExitInvalid, DelegationStatusInvalid, err.Error())
 	}
 	res.Grant = g
 
-	s.mu.RLock()
-	trusted := make(map[string]ed25519.PublicKey, len(s.trustedKeys))
-	for k, v := range s.trustedKeys {
-		trusted[k] = v
-	}
-	rev, revoked := s.revocations[g.ID]
-	s.mu.RUnlock()
-
+	trusted, rev, revoked := s.trustedKeysAndRevocation(g.ID)
 	if sigErr := VerifyDelegationGrantSignature(g, trusted); sigErr != nil {
 		if vErr, ok := sigErr.(*DelegationVerificationError); ok {
-			res.ExitCode = vErr.Code
-			res.Status = vErr.Status
-			res.Reason = vErr.Reason
-			return res, vErr
+			return failDelegationVerification(res, vErr.Code, vErr.Status, vErr.Reason)
 		}
-		vErr := &DelegationVerificationError{Code: DelegationExitInvalid, Status: DelegationStatusInvalid, Reason: sigErr.Error()}
-		res.ExitCode = vErr.Code
-		res.Status = vErr.Status
-		res.Reason = vErr.Reason
-		return res, vErr
+		return failDelegationVerification(res, DelegationExitInvalid, DelegationStatusInvalid, sigErr.Error())
 	}
 
 	if revoked {
-		vErr := &DelegationVerificationError{
-			Code:   DelegationExitRevoked,
-			Status: DelegationStatusRevoked,
-			Reason: fmt.Sprintf("delegation grant %s was revoked by %s at %s", g.ID, rev.RevokedBy, rev.RevokedAt.UTC().Format(time.RFC3339)),
-		}
-		res.ExitCode = vErr.Code
-		res.Status = vErr.Status
-		res.Reason = vErr.Reason
 		res.Revocation = &rev
-		return res, vErr
+		return failDelegationVerification(res, DelegationExitRevoked, DelegationStatusRevoked, fmt.Sprintf("delegation grant %s was revoked by %s at %s", g.ID, rev.RevokedBy, rev.RevokedAt.UTC().Format(time.RFC3339)))
 	}
 
 	if g.ExpiresAt != nil && !g.ExpiresAt.IsZero() && !now.Before(g.ExpiresAt.UTC()) {
-		vErr := &DelegationVerificationError{
-			Code:   DelegationExitExpired,
-			Status: DelegationStatusExpired,
-			Reason: fmt.Sprintf("delegation grant %s expired at %s", g.ID, g.ExpiresAt.UTC().Format(time.RFC3339)),
-		}
-		res.ExitCode = vErr.Code
-		res.Status = vErr.Status
-		res.Reason = vErr.Reason
-		return res, vErr
+		return failDelegationVerification(res, DelegationExitExpired, DelegationStatusExpired, fmt.Sprintf("delegation grant %s expired at %s", g.ID, g.ExpiresAt.UTC().Format(time.RFC3339)))
 	}
 
 	if strings.TrimSpace(req.Seat) != emptyValue || strings.TrimSpace(req.Persona) != emptyValue {
 		if !g.MatchesDelegate(req.Seat, req.Persona) {
-			vErr := &DelegationVerificationError{
-				Code:   DelegationExitScopeMismatch,
-				Status: DelegationStatusInvalid,
-				Reason: fmt.Sprintf("delegation grant %s does not match delegate seat=%q persona=%q", g.ID, req.Seat, req.Persona),
-			}
-			res.ExitCode = vErr.Code
-			res.Status = vErr.Status
-			res.Reason = vErr.Reason
-			return res, vErr
+			return failDelegationVerification(res, DelegationExitScopeMismatch, DelegationStatusInvalid, fmt.Sprintf("delegation grant %s does not match delegate seat=%q persona=%q", g.ID, req.Seat, req.Persona))
 		}
 	}
 
 	if strings.TrimSpace(req.InstructionClass) != emptyValue {
 		if ok, reason := g.AllowsInstructionClass(req.InstructionClass); !ok {
-			vErr := &DelegationVerificationError{
-				Code:   DelegationExitScopeMismatch,
-				Status: DelegationStatusInvalid,
-				Reason: reason,
-			}
-			res.ExitCode = vErr.Code
-			res.Status = vErr.Status
-			res.Reason = vErr.Reason
-			return res, vErr
+			return failDelegationVerification(res, DelegationExitScopeMismatch, DelegationStatusInvalid, reason)
 		}
 	}
 
@@ -936,13 +906,7 @@ func (s *DelegationGrantStore) ImportDelegationBundle(bundle *DelegationBundle, 
 		return nil, errfmt.Errorf("delegation grant %s has no allowed_instruction_classes", g.ID)
 	}
 
-	s.mu.RLock()
-	trusted := make(map[string]ed25519.PublicKey, len(s.trustedKeys))
-	for k, v := range s.trustedKeys {
-		trusted[k] = v
-	}
-	_, revoked := s.revocations[g.ID]
-	s.mu.RUnlock()
+	trusted, _, revoked := s.trustedKeysAndRevocation(g.ID)
 
 	if sigErr := VerifyDelegationGrantSignature(g, trusted); sigErr != nil {
 		return nil, sigErr

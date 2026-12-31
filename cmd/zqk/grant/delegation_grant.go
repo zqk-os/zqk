@@ -100,25 +100,41 @@ func newDelegateCmd() *cobra.Command {
 		if jsonOut {
 			return cli.PrintJSON(cmd, issued)
 		}
-		cmd.Printf("Delegation grant issued: %s\n", issued.ID)
-		cmd.Printf("  Delegator:  %s\n", issued.Delegator)
-		if issued.DelegateSeat != emptyValue {
-			cmd.Printf("  Seat:       %s\n", issued.DelegateSeat)
-		}
-		if issued.DelegatePersona != emptyValue {
-			cmd.Printf("  Persona:    %s\n", issued.DelegatePersona)
-		}
-		cmd.Printf("  Allow:      %s\n", strings.Join(issued.AllowedInstructionClasses, ", "))
-		if len(issued.Exclusions) > 0 {
-			cmd.Printf("  Exclude:    %s\n", strings.Join(issued.Exclusions, ", "))
-		}
-		if issued.ExpiresAt != nil {
-			cmd.Printf("  Expires At: %s\n", issued.ExpiresAt.UTC().Format(time.RFC3339))
-		}
-		cmd.Printf("  Key ID:     %s\n", issued.KeyID)
+		printDelegationGrantSummary(cmd, "Delegation grant issued: "+issued.ID, issued)
 		return nil
 	}
 	return cmd
+}
+
+func resolveJSONStore(cmd *cobra.Command, flagErr error) (bool, *guard.DelegationGrantStore, error) {
+	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flagErr, resolveProjectRoot)
+	if err != nil {
+		return false, nil, err
+	}
+	store, err := guard.NewDelegationGrantStore(projectRoot)
+	if err != nil {
+		return false, nil, err
+	}
+	return jsonOut, store, nil
+}
+
+func printDelegationGrantSummary(cmd *cobra.Command, header string, g *guard.DelegationGrant) {
+	cmd.Printf("%s\n", header)
+	cmd.Printf("  Delegator:  %s\n", g.Delegator)
+	if g.DelegateSeat != emptyValue {
+		cmd.Printf("  Seat:       %s\n", g.DelegateSeat)
+	}
+	if g.DelegatePersona != emptyValue {
+		cmd.Printf("  Persona:    %s\n", g.DelegatePersona)
+	}
+	cmd.Printf("  Allow:      %s\n", strings.Join(g.AllowedInstructionClasses, ", "))
+	if len(g.Exclusions) > 0 {
+		cmd.Printf("  Exclude:    %s\n", strings.Join(g.Exclusions, ", "))
+	}
+	if g.ExpiresAt != nil {
+		cmd.Printf("  Expires At: %s\n", g.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	cmd.Printf("  Key ID:     %s\n", g.KeyID)
 }
 
 func newVerifyCmd() *cobra.Command {
@@ -128,12 +144,7 @@ func newVerifyCmd() *cobra.Command {
 		seat := flags.String(cmd, "seat")
 		persona := flags.String(cmd, "persona")
 		instructionClass := flags.String(cmd, "instruction-class")
-		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
-		if err != nil {
-			return err
-		}
-
-		store, err := guard.NewDelegationGrantStore(projectRoot)
+		jsonOut, store, err := resolveJSONStore(cmd, flags.Err())
 		if err != nil {
 			return err
 		}
@@ -154,19 +165,7 @@ func newVerifyCmd() *cobra.Command {
 			cmd.PrintErrf("Delegation verification failed (%s, exit=%d): %s\n", res.Status, res.ExitCode, res.Reason)
 			return verErr
 		}
-		cmd.Printf("Delegation grant verified: %s (status=%s)\n", res.Grant.ID, res.Status)
-		cmd.Printf("  Delegator: %s\n", res.Grant.Delegator)
-		if res.Grant.DelegateSeat != emptyValue {
-			cmd.Printf("  Seat:      %s\n", res.Grant.DelegateSeat)
-		}
-		if res.Grant.DelegatePersona != emptyValue {
-			cmd.Printf("  Persona:   %s\n", res.Grant.DelegatePersona)
-		}
-		cmd.Printf("  Allow:     %s\n", strings.Join(res.Grant.AllowedInstructionClasses, ", "))
-		if len(res.Grant.Exclusions) > 0 {
-			cmd.Printf("  Exclude:   %s\n", strings.Join(res.Grant.Exclusions, ", "))
-		}
-		cmd.Printf("  Key ID:    %s\n", res.Grant.KeyID)
+		printDelegationGrantSummary(cmd, "Delegation grant verified: "+res.Grant.ID+" (status="+res.Status+")", res.Grant)
 		return nil
 	}
 	return cmd
@@ -178,12 +177,7 @@ func newExportCmd() *cobra.Command {
 		var flags clipkg.FlagBag
 		outPath := flags.String(cmd, "out")
 		sourceKernel := flags.String(cmd, "source-kernel")
-		jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
-		if err != nil {
-			return err
-		}
-
-		store, err := guard.NewDelegationGrantStore(projectRoot)
+		jsonOut, store, err := resolveJSONStore(cmd, flags.Err())
 		if err != nil {
 			return err
 		}
@@ -377,7 +371,7 @@ func runListDelegationGrants(cmd *cobra.Command, projectRoot, seatFilter, status
 	normalizedStatus := strings.ToLower(strings.TrimSpace(statusFilter))
 	items := make([]DelegationGrantListItem, 0, len(grants))
 	for _, g := range grants {
-		res, _ := store.VerifyDelegationGrant(guard.VerifyDelegationRequest{
+		res, verErr := store.VerifyDelegationGrant(guard.VerifyDelegationRequest{
 			GrantID: g.ID,
 			Now:     now,
 		})
@@ -385,7 +379,7 @@ func runListDelegationGrants(cmd *cobra.Command, projectRoot, seatFilter, status
 		verified := false
 		if res != nil {
 			st = res.Status
-			verified = res.Valid
+			verified = verErr == nil && res.Valid
 		}
 		if normalizedStatus != emptyValue && st != normalizedStatus {
 			continue
