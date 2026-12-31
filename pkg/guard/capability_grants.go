@@ -5,8 +5,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -44,6 +47,9 @@ const (
 
 	capabilityGrantIDPrefix        = "CGR"
 	capabilityGrantsDirName        = "capability_grants"
+	capabilityTrustedKeysDirName   = "trusted_keys"
+	capabilityPubKeyFileExt        = ".pub"
+	capabilityEd25519PubKeyHexLen  = ed25519.PublicKeySize * 2
 	capabilityRevocationsFileName  = "revocations.json"
 	capabilityConsumptionsFileName = "consumptions.json"
 	capabilityGrantFileExt         = ".json"
@@ -73,6 +79,7 @@ func (l CapabilityGrantLifetime) IsValid() bool {
 type CapabilityGrant struct {
 	ID          string                  `json:"id"`
 	Version     int                     `json:"version"`
+	ProjectID   string                  `json:"project_id,omitempty"`
 	Capability  string                  `json:"capability"`
 	Principal   string                  `json:"principal,omitempty"`
 	PersonaRef  string                  `json:"persona_ref,omitempty"`
@@ -91,6 +98,7 @@ type CapabilityGrant struct {
 type capabilityGrantSignablePayload struct {
 	ID          string                  `json:"id"`
 	Version     int                     `json:"version"`
+	ProjectID   string                  `json:"project_id,omitempty"`
 	Capability  string                  `json:"capability"`
 	Principal   string                  `json:"principal,omitempty"`
 	PersonaRef  string                  `json:"persona_ref,omitempty"`
@@ -260,6 +268,79 @@ func CapabilityGrantsDir(projectRoot string) string {
 	return filepath.Join(GuardDir(projectRoot), capabilityGrantsDirName)
 }
 
+// TrustedKeysDir returns <projectRoot>/.zqk/guard/trusted_keys.
+func TrustedKeysDir(projectRoot string) string {
+	return filepath.Join(GuardDir(projectRoot), capabilityTrustedKeysDirName)
+}
+
+// LoadEd25519PublicKeyFile loads an Ed25519 public key from keyPath (PKIX PEM, 64-char hex, or raw 32-byte key).
+func LoadEd25519PublicKeyFile(keyPath string) (ed25519.PublicKey, error) {
+	data, err := fileutil.ReadFile(keyPath)
+	if err != nil {
+		return nil, errfmt.Newf("read ed25519 public key %s", keyPath).Wrap(err)
+	}
+	if block, _ := pem.Decode(data); block != nil {
+		parsed, parseErr := x509.ParsePKIXPublicKey(block.Bytes)
+		if parseErr != nil {
+			return nil, errfmt.Newf("parse PKIX ed25519 public key %s", keyPath).Wrap(parseErr)
+		}
+		pub, ok := parsed.(ed25519.PublicKey)
+		if !ok || len(pub) != ed25519.PublicKeySize {
+			return nil, errfmt.Errorf("key %s is not an Ed25519 public key", keyPath)
+		}
+		return pub, nil
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if len(trimmed) == capabilityEd25519PubKeyHexLen {
+		raw, decErr := hex.DecodeString(trimmed)
+		if decErr == nil && len(raw) == ed25519.PublicKeySize {
+			return ed25519.PublicKey(raw), nil
+		}
+	}
+	if len(data) == ed25519.PublicKeySize {
+		pubCopy := make(ed25519.PublicKey, ed25519.PublicKeySize)
+		copy(pubCopy, data)
+		return pubCopy, nil
+	}
+	return nil, errfmt.Errorf("unsupported ed25519 public key format in %s (expected PKIX PEM, 64-char hex, or raw 32-byte key)", keyPath)
+}
+
+// LoadTrustedEd25519Keys loads all registered Ed25519 public keys from
+// <projectRoot>/.zqk/guard/trusted_keys/*.pub plus any extraPaths.
+func LoadTrustedEd25519Keys(projectRoot string, extraPaths []string) (map[string]ed25519.PublicKey, error) {
+	keys := make(map[string]ed25519.PublicKey)
+
+	keysDir := TrustedKeysDir(projectRoot)
+	entries, err := fileutil.ReadDir(keysDir)
+	if err != nil && !fileutil.IsNotExist(err) {
+		return nil, errfmt.Newf("read trusted keys directory %s", keysDir).Wrap(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), capabilityPubKeyFileExt) {
+			continue
+		}
+		keyPath := filepath.Join(keysDir, entry.Name())
+		pub, loadErr := LoadEd25519PublicKeyFile(keyPath)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		keys[Ed25519KeyID(pub)] = pub
+	}
+
+	for _, rawPath := range extraPaths {
+		p := strings.TrimSpace(rawPath)
+		if p == emptyValue {
+			continue
+		}
+		pub, loadErr := LoadEd25519PublicKeyFile(p)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		keys[Ed25519KeyID(pub)] = pub
+	}
+	return keys, nil
+}
+
 func capabilityGrantFilePath(projectRoot, grantID string) string {
 	return filepath.Join(CapabilityGrantsDir(projectRoot), grantID+capabilityGrantFileExt)
 }
@@ -387,6 +468,7 @@ func (g *CapabilityGrant) signableBytes() ([]byte, error) {
 	payload := capabilityGrantSignablePayload{
 		ID:          g.ID,
 		Version:     g.Version,
+		ProjectID:   g.ProjectID,
 		Capability:  g.Capability,
 		Principal:   g.Principal,
 		PersonaRef:  g.PersonaRef,
@@ -456,6 +538,20 @@ func VerifyCapabilityGrantSignature(g *CapabilityGrant, trustedKeys map[string]e
 	}
 	if !ed25519.Verify(pub, payload, sigBytes) {
 		return errfmt.Errorf("capability grant %s failed ed25519 signature verification", g.ID)
+	}
+	return nil
+}
+
+// VerifyCapabilityGrant verifies g's Ed25519 signature against trustedKeys AND checks
+// kernel/project scope against projectRoot/.zqk/project_id when present.
+func VerifyCapabilityGrant(g *CapabilityGrant, projectRoot string, trustedKeys map[string]ed25519.PublicKey) error {
+	if err := VerifyCapabilityGrantSignature(g, trustedKeys); err != nil {
+		return err
+	}
+	if expectedProjectID := authcred.ReadProjectID(projectRoot); expectedProjectID != emptyValue {
+		if strings.TrimSpace(g.ProjectID) != expectedProjectID {
+			return errfmt.Errorf("capability grant %s project_id %q does not match kernel project_id %q", g.ID, g.ProjectID, expectedProjectID)
+		}
 	}
 	return nil
 }
@@ -547,6 +643,7 @@ func (s *CapabilityGrantStore) IssueCapabilityGrant(req IssueCapabilityGrantRequ
 	grant := &CapabilityGrant{
 		ID:          grantID,
 		Version:     CapabilityGrantVersion,
+		ProjectID:   authcred.ReadProjectID(s.projectRoot),
 		Capability:  capability,
 		Principal:   principal,
 		PersonaRef:  personaRef,
@@ -628,6 +725,9 @@ func (s *CapabilityGrantStore) evaluateCapabilityCandidateLocked(
 ) (string, *CapabilityConstraintError) {
 	if sigErr := VerifyCapabilityGrantSignature(g, s.trustedKeys); sigErr != nil {
 		return fmt.Sprintf("grant %s failed signature verification: %v", g.ID, sigErr), nil
+	}
+	if scopeErr := VerifyCapabilityGrant(g, s.projectRoot, s.trustedKeys); scopeErr != nil {
+		return fmt.Sprintf("grant %s failed verification: %v", g.ID, scopeErr), nil
 	}
 	if _, revoked := s.revocations[g.ID]; revoked {
 		return fmt.Sprintf("grant %s has been revoked", g.ID), nil

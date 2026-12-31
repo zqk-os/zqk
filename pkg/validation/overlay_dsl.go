@@ -229,6 +229,11 @@ func evalOverlayWorkflowStage(gv *GoValidator, obj map[string]any, options *Vali
 			return true, false
 		}
 		return true, true
+	case "criteria_passing_test_case":
+		if gv != nil && !gv.checkCriteriaLinkedToPassingTestCase(obj, options) {
+			return true, false
+		}
+		return true, true
 	case "criteria_active_test_case":
 		if gv != nil && !gv.checkCriteriaLinkedToActiveTestCase(obj, options) {
 			return true, false

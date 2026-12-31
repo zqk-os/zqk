@@ -192,6 +192,8 @@ transitions:
     description: Restore archived criterion to complete for recovery
     manual: true
     auto: false
+    preconditions:
+      - criteria has at least one active passing test_case linked
     postconditions:
       - role is terminal
     catalyst: Manual recovery

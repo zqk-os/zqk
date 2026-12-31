@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
@@ -14,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
@@ -24,18 +26,20 @@ type truthSentinelVerdict struct {
 }
 
 type truthSentinelOnceReport struct {
-	Audited  int                    `json:"audited" yaml:"audited"`
-	Issued   int                    `json:"issued" yaml:"issued"`
-	Withheld int                    `json:"withheld" yaml:"withheld"`
-	Verdicts []truthSentinelVerdict `json:"verdicts" yaml:"verdicts"`
+	Audited           int                    `json:"audited" yaml:"audited"`
+	Issued            int                    `json:"issued" yaml:"issued"`
+	Withheld          int                    `json:"withheld" yaml:"withheld"`
+	AuditorKeyCreated string                 `json:"auditor_key_created,omitempty" yaml:"auditor_key_created,omitempty"`
+	Verdicts          []truthSentinelVerdict `json:"verdicts" yaml:"verdicts"`
 }
 
 type truthSentinelRuntime struct {
-	proc        *cli.Processor
-	projectRoot string
-	svc         *qa.AuditorService
-	gate        *qa.AuditorGate
-	emitter     *qa.InterruptEmitter
+	proc           *cli.Processor
+	projectRoot    string
+	svc            *qa.AuditorService
+	gate           *qa.AuditorGate
+	emitter        *qa.InterruptEmitter
+	createdKeyPath string
 }
 
 // NewTruthSentinelCmd creates a new truth-sentinel command
@@ -63,6 +67,9 @@ func runTruthSentinel(cmd *cobra.Command, args []string) error {
 			return runTruthSentinelOnce(cmd, rt, ids)
 		}
 
+		if rt.createdKeyPath != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), "truth-sentinel: created auditor signing key at %s\n", rt.createdKeyPath)
+		}
 		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf(truthSentinelStatusMsgFmt, rt.projectRoot))); err != nil {
 			return err
 		}
@@ -84,9 +91,14 @@ func initTruthSentinelRuntime(proc *cli.Processor) (*truthSentinelRuntime, error
 
 	// Prefers ZQK_TRAY_SIGNING_KEY, then existing local or external ~/.config/zqk/auditor.priv.
 	privKeyPath := qa.ResolveAuditorPrivKeyPath(projectRoot)
+	existedBefore := privKeyPath != "" && fileutil.IsRegularFile(privKeyPath)
 	signer, err := qa.NewAuditorSigner(privKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf(truthSentinelErrSignerInit, err)
+	}
+	createdKeyPath := ""
+	if !existedBefore && privKeyPath != "" && fileutil.IsRegularFile(privKeyPath) {
+		createdKeyPath = privKeyPath
 	}
 
 	emitter := qa.NewInterruptEmitter(projectRoot)
@@ -95,25 +107,65 @@ func initTruthSentinelRuntime(proc *cli.Processor) (*truthSentinelRuntime, error
 	svc := qa.NewAuditorService(wal, proc.Storage(), signer, emitter, engine, gate)
 
 	return &truthSentinelRuntime{
-		proc:        proc,
-		projectRoot: projectRoot,
-		svc:         svc,
-		gate:        gate,
-		emitter:     emitter,
+		proc:           proc,
+		projectRoot:    projectRoot,
+		svc:            svc,
+		gate:           gate,
+		emitter:        emitter,
+		createdKeyPath: createdKeyPath,
 	}, nil
+}
+
+func resolveTruthSentinelAuditorID(rt *truthSentinelRuntime) string {
+	var auditorID string
+	if rt != nil && rt.proc != nil {
+		if callerSec := rt.proc.SecurityContext(); callerSec != nil {
+			auditorID = strings.TrimSpace(callerSec.AccountID)
+		}
+		if auditorID == "" || pkgctx.IsSystemAccount(auditorID) || auditorID == pkgctx.GuestAccountID || auditorID == pkgctx.TestHarnessAccountID {
+			if envAcct, ok := authcred.ResolveActiveAccountFromEnv(rt.projectRoot); ok && strings.TrimSpace(envAcct) != "" {
+				auditorID = strings.TrimSpace(envAcct)
+			}
+		}
+	}
+	return auditorID
+}
+
+func checkTruthSentinelSelfAttestation(auditorID string, obj map[string]any) (string, bool) {
+	if auditorID == "" || pkgctx.IsSystemAccount(auditorID) || obj == nil {
+		return "", false
+	}
+	createdBy := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyCreatedBy))
+	if createdBy != "" && strings.EqualFold(auditorID, createdBy) {
+		return fmt.Sprintf("self-attestation rejected: auditor %s matches item created_by %s", auditorID, createdBy), true
+	}
+	author := strings.TrimSpace(objects.GetString(obj, "author"))
+	if author != "" && strings.EqualFold(auditorID, author) {
+		return fmt.Sprintf("self-attestation rejected: auditor %s matches item author %s", auditorID, author), true
+	}
+	return "", false
 }
 
 func runTruthSentinelOnce(cmd *cobra.Command, rt *truthSentinelRuntime, ids []string) error {
 	if len(ids) == 0 {
 		return errors.New(truthSentinelErrOnceNeedsIDs)
 	}
+	if rt.createdKeyPath != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "truth-sentinel: created auditor signing key at %s\n", rt.createdKeyPath)
+	}
 	ctx := rt.proc.OperationContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
+	auditorID := resolveTruthSentinelAuditorID(rt)
+	selfAttestRejected := make(map[string]string)
 	for _, id := range ids {
 		kind := objects.KindBacklogItem
 		if obj, err := rt.proc.Storage().Read(ctx, secCtx, id); err == nil && obj != nil {
 			if k, _ := obj[objects.FieldKeyKind].(string); k != "" {
 				kind = k
+			}
+			if reason, rejected := checkTruthSentinelSelfAttestation(auditorID, obj); rejected {
+				selfAttestRejected[id] = reason
+				continue
 			}
 		}
 		rt.svc.AuditNow(ctx, id, kind)
@@ -124,8 +176,20 @@ func runTruthSentinelOnce(cmd *cobra.Command, rt *truthSentinelRuntime, ids []st
 		// Log visibility error but don't fail once audit
 		logging.LogSwallowedError(flushErr)
 	}
-	verify := func(id string) error { return rt.gate.VerifyQASuccess(ctx, id) }
-	report := buildOnceVerdictReport(ids, verify, rt.emitter.LastDisparity)
+	verify := func(id string) error {
+		if reason, rejected := selfAttestRejected[id]; rejected {
+			return errors.New(reason)
+		}
+		return rt.gate.VerifyQASuccess(ctx, id)
+	}
+	lastReason := func(id string) (string, bool) {
+		if reason, rejected := selfAttestRejected[id]; rejected {
+			return reason, true
+		}
+		return rt.emitter.LastDisparity(id)
+	}
+	report := buildOnceVerdictReport(ids, verify, lastReason)
+	report.AuditorKeyCreated = rt.createdKeyPath
 	return writeOnceVerdictOutput(cmd, report)
 }
 
@@ -192,7 +256,11 @@ func writeOnceVerdictOutput(cmd *cobra.Command, report truthSentinelOnceReport) 
 		}
 		return cli.FormatOutputAs(cmd, outFmt, report)
 	}
-	output := renderOnceVerdictsText(report) + fmt.Sprintf(truthSentinelOnceDoneFmt, report.Audited)
+	output := ""
+	if report.AuditorKeyCreated != "" {
+		output += fmt.Sprintf("truth-sentinel: created auditor signing key at %s\n", report.AuditorKeyCreated)
+	}
+	output += renderOnceVerdictsText(report) + fmt.Sprintf(truthSentinelOnceDoneFmt, report.Audited)
 	return cli.WriteOutput(cmd, []byte(output))
 }
 

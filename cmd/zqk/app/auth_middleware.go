@@ -127,6 +127,11 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 	if err != nil {
 		return err
 	}
+	if rawAuthInput == "" && strings.TrimSpace(zqkenv.AgentID().Get()) != "" {
+		if seatAccountID, ok := authcred.ResolveSeatAccountFromAgentEnv(projectRoot); ok {
+			resolvedAccountID = seatAccountID
+		}
+	}
 
 	secCtx, err := resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountID, rawAuthInput, credPath)
 	if err != nil {
