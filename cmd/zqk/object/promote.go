@@ -109,6 +109,9 @@ func promoteTargetToStatus(cmd *cobra.Command, proc *cli.Processor, tc *transiti
 
 	plannedHops, err := planAtomicPromoteHops(tc, proc, target, toStatus)
 	if err != nil {
+		if handled, catchUpErr := tryGroomingPlanCatchUpPromote(cmd, proc, tc, target, toStatus); handled {
+			return catchUpErr
+		}
 		return err
 	}
 	if len(plannedHops) == 0 {
@@ -416,16 +419,7 @@ func newPromoteValidationOptionsWithOverlay(
 		}
 		return sp.Read(ctx, secCtx, targetID)
 	}
-	valOptions.ObjectStatusLookup = func(targetID string) (string, error) {
-		if overlayObj != nil && overlayID != "" && targetID == overlayID {
-			return koi.Status(overlayObj), nil
-		}
-		obj, err := valOptions.ObjectLookup(targetID)
-		if err != nil {
-			return "", err
-		}
-		return koi.Status(obj), nil
-	}
+	bindObjectStatusLookup(valOptions)
 	valOptions.DependentsLookup = func(targetID string) []string {
 		return storage.DependentsForID(ctx, sp, targetID)
 	}

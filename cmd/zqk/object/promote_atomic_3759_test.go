@@ -78,16 +78,16 @@ func seedAtomicPromotePlanFixture(t *testing.T, provider storage.ObjectStoragePr
 	}, objects.ObjectStatusActive)
 
 	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
-		objects.FieldKeyID:                      bliID,
-		objects.FieldKeyKind:                    objects.KindBacklogItem,
-		objects.FieldKeyTitle:                   "Atomic Promote Test BLI",
-		objects.FieldKeyDescription:             "Planned backlog item blocking plan completion.",
-		objects.FieldKeyStatus:                  objects.ObjectStatusPlanned,
-		objects.FieldKeySchemaVersion:           objects.DefaultSchemaVersion,
-		objects.FieldKeyPriority:                "high",
-		objects.FieldKeyPriorityPlanRef:         planID,
-		objects.FieldKeyMilestoneRef:            msID,
-		objects.FieldKeyProblemStatement:        "Ensure promote --to is atomic across multi-hop transitions.",
+		objects.FieldKeyID:                       bliID,
+		objects.FieldKeyKind:                     objects.KindBacklogItem,
+		objects.FieldKeyTitle:                    "Atomic Promote Test BLI",
+		objects.FieldKeyDescription:              "Planned backlog item blocking plan completion.",
+		objects.FieldKeyStatus:                   objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion:            objects.DefaultSchemaVersion,
+		objects.FieldKeyPriority:                 "high",
+		objects.FieldKeyPriorityPlanRef:          planID,
+		objects.FieldKeyMilestoneRef:             msID,
+		objects.FieldKeyProblemStatement:         "Ensure promote --to is atomic across multi-hop transitions.",
 		objects.FieldKeyAcceptanceConsiderations: "Must not leave intermediate status when target is unreachable.",
 	}, objects.ObjectStatusPlanned)
 }
@@ -279,5 +279,3 @@ func TestObjectDemote_AuditedTransitionReversalAndReverseFlag_GH3759(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, objects.ObjectStatusActive, objects.GetString(planObj, objects.FieldKeyStatus))
 }
-
-
