@@ -360,7 +360,7 @@ func TestFeed_BridgeHandlersNotifyProbeAndIngestBoundaries(t *testing.T) {
 	}
 	require.NoError(t, datacell.WriteAgentChatChannelConfig(root, cfg))
 	ingestOut, err := executeFeedCommand(t, root, provider, "bridge-ingest",
-		"--channel", "generic", "--payload", `{"text":"notify test","from_user":"alice"}`, "--format", "json")
+		"--channel", "generic", "--payload", `{"text":"notify test","from_user":"alice"}`, "--allow-unverified", "--format", "json")
 	require.NoError(t, err)
 	assert.Contains(t, ingestOut, "generic")
 }

@@ -3,14 +3,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +56,27 @@ type Config struct {
 	ListenAddr string
 	// Token when non-empty requires Authorization: Bearer <token>.
 	Token string
+	// TokenAgentID optionally binds Token to a specific agent_id seat.
+	// When empty and AllowArbitraryAgentID is false, Token is bound to defaultAgentID ("http_api").
+	TokenAgentID string
+	// AllowArbitraryAgentID permits Token to act as any valid agent_id (admin/operator/test use only).
+	AllowArbitraryAgentID bool
+	// TokenIdentities maps per-seat bearer tokens to their bound TokenIdentity.
+	TokenIdentities map[string]TokenIdentity
+	// AllowedSenders restricts receiver-side sender stamps when non-empty.
+	AllowedSenders []string
+	// AllowedEventTypes restricts receiver-side event_type stamps when non-empty.
+	AllowedEventTypes []string
+	// MaxPayloadBytes bounds request body size (default 1 MiB).
+	MaxPayloadBytes int64
+	// RateLimitPerMinute bounds requests per client/token per minute (default 120).
+	RateLimitPerMinute int
+	// RateLimitBurst bounds burst capacity (default 40).
+	RateLimitBurst int
+	// DisableRateLimit disables rate limiting (tests only).
+	DisableRateLimit bool
+	// AllowedHosts restricts accepted HTTP Host headers on non-loopback listeners.
+	AllowedHosts []string
 	// TLSCertFile and TLSKeyFile when non-empty enable HTTPS/TLS.
 	TLSCertFile string
 	TLSKeyFile  string
@@ -121,9 +142,11 @@ func WithActionRouter(r *bridge.ActionRouter) ServerOption {
 
 // Server is a long-lived HTTP listener for feed operations.
 type Server struct {
-	cfg    Config
-	mux    *http.ServeMux
-	server *http.Server
+	cfg                Config
+	mux                *http.ServeMux
+	server             *http.Server
+	limiter            *rateLimiter
+	explicitListenPort string
 }
 
 // New builds a Server with routes registered (not listening yet).
@@ -133,6 +156,12 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 		return nil, errfmt.Errorf("httpapi: project root required")
 	}
 	cfg.ListenAddr = strings.TrimSpace(cfg.ListenAddr)
+	var explicitPort string
+	if cfg.ListenAddr != "" {
+		if _, p, err := splitHostPortStrict(cfg.ListenAddr); err == nil && p != "" && p != "0" {
+			explicitPort = p
+		}
+	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = "127.0.0.1:8787"
 	}
@@ -140,12 +169,24 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	hasTLS := strings.TrimSpace(cfg.TLSCertFile) != "" && strings.TrimSpace(cfg.TLSKeyFile) != ""
 	hasToken := strings.TrimSpace(cfg.Token) != ""
 	if !hasToken {
+		for tok := range cfg.TokenIdentities {
+			if strings.TrimSpace(tok) != "" {
+				hasToken = true
+				break
+			}
+		}
+	}
+	if !hasToken {
 		return nil, errfmt.Errorf("httpapi: bearer token required; refusing to start an unauthenticated feed server")
 	}
 	if !isLoopback && (!hasTLS || !hasToken) {
 		return nil, errfmt.Errorf("refusing to bind unauthenticated plain HTTP feed server to non-loopback address %q; both TLS and token authentication are required for network exposure (CRIT-CEF-R2-SEC-FEED-AUTH / F-SEC-005)", cfg.ListenAddr)
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	var rl *rateLimiter
+	if !cfg.DisableRateLimit {
+		rl = newRateLimiter(cfg.RateLimitPerMinute, cfg.RateLimitBurst)
+	}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), limiter: rl, explicitListenPort: explicitPort}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -265,6 +306,11 @@ type httpAuthVerifiedKey struct{}
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.limiter != nil && !s.limiter.allow(clientRateLimitKey(r)) {
+			w.Header().Set("Retry-After", "1")
+			writeErr(w, http.StatusTooManyRequests, "rate limit exceeded")
+			return
+		}
 		if err := s.validateCSRFAndHeaders(r); err != nil {
 			status := http.StatusForbidden
 			if strings.Contains(err.Error(), "Content-Type") {
@@ -273,17 +319,17 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, status, err.Error())
 			return
 		}
-		tok := strings.TrimSpace(s.cfg.Token)
-		if tok == "" {
+		if !s.hasConfiguredTokens() {
 			writeErr(w, http.StatusUnauthorized, "unauthorized: bearer token required")
 			return
 		}
-		got, ok := parseBearerToken(r.Header.Get("Authorization"))
-		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
+		id, _, ok := s.authenticateBearerToken(r.Header.Get("Authorization"))
+		if !ok {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		ctx := context.WithValue(r.Context(), httpAuthVerifiedKey{}, true)
+		ctx = context.WithValue(ctx, httpAuthIdentityKey{}, id)
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -311,16 +357,12 @@ func isHTTPAuthVerified(r *http.Request) bool {
 
 func (s *Server) validateCSRFAndHeaders(r *http.Request) error {
 	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || !mcp.IsLoopbackAddr(u.Host) {
-			return errfmt.Errorf("forbidden: cross-origin request rejected (%q)", origin)
+		if err := validateStrictOrigin(origin, s.cfg.ListenAddr, s.cfg.AllowedHosts); err != nil {
+			return err
 		}
 	}
-	if mcp.IsLoopbackAddr(s.cfg.ListenAddr) {
-		host := strings.TrimSpace(r.Host)
-		if host != "" && !mcp.IsLoopbackAddr(host) {
-			return errfmt.Errorf("forbidden: non-loopback Host header rejected (%q)", host)
-		}
+	if err := s.validateHostHeader(r.Host); err != nil {
+		return err
 	}
 	if r.Method == http.MethodPost {
 		ct := strings.TrimSpace(r.Header.Get("Content-Type"))
@@ -329,7 +371,7 @@ func (s *Server) validateCSRFAndHeaders(r *http.Request) error {
 			if err != nil || !strings.EqualFold(mediaType, "application/json") {
 				return errfmt.Errorf("unsupported Content-Type %q: application/json required", ct)
 			}
-		} else if strings.TrimSpace(s.cfg.Token) != "" {
+		} else if strings.TrimSpace(s.cfg.Token) != "" || len(s.cfg.TokenIdentities) > 0 {
 			// Require explicit application/json when authenticated (blocks simple CORS form/text POSTs).
 			// Allow missing Content-Type only when Authorization header is absent so unauthenticated callers still receive 401.
 			if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
@@ -478,13 +520,17 @@ func validateAgentPair(w http.ResponseWriter, agentID, toAgentID string) bool {
 	return true
 }
 
-func decodePostJSONWithAgentPair(w http.ResponseWriter, r *http.Request, dst any, rawAgentID, rawToAgentID *string) bool {
+func (s *Server) decodePostJSONWithAgentPair(w http.ResponseWriter, r *http.Request, dst any, rawAgentID, rawToAgentID *string) bool {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST required")
 		return false
 	}
-	if err := decodeJSON(r, dst); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if err := decodeJSONWithLimit(r, dst, s.maxPayloadBytes()); err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, errPayloadTooLarge) {
+			code = http.StatusRequestEntityTooLarge
+		}
+		writeErr(w, code, err.Error())
 		return false
 	}
 	return validateAgentPair(w, *rawAgentID, *rawToAgentID)
@@ -503,16 +549,33 @@ func normalizeAgentAndMessage(w http.ResponseWriter, rawAgentID, rawToAgentID, r
 	return agentID, strings.TrimSpace(rawToAgentID), msg, true
 }
 
+func (s *Server) resolveAndAuthorizeMeshPost(w http.ResponseWriter, r *http.Request, rawAgentID, rawToAgentID, rawMessage string) (agentID, toAgentID, msg string, ok bool) {
+	boundAgentID, status, errMsg := s.resolveRequestAgentID(r, rawAgentID)
+	if status != 0 {
+		writeErr(w, status, errMsg)
+		return "", "", "", false
+	}
+	agentID, toAgentID, msg, ok = normalizeAgentAndMessage(w, boundAgentID, rawToAgentID, rawMessage)
+	if !ok {
+		return "", "", "", false
+	}
+	if err := s.checkReceiverAllowList(agentfeed.FeedSenderHTTPAPI, agentfeed.FeedEventTypeMeshStatus); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return "", "", "", false
+	}
+	return agentID, toAgentID, msg, true
+}
+
 func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
 	var req steerRequest
-	if !decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
+	if !s.decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
 		return
 	}
 	if err := validateSafeField("feed_id", req.FeedID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	agentID, toAgentID, msg, ok := normalizeAgentAndMessage(w, req.AgentID, req.ToAgentID, req.Message)
+	agentID, toAgentID, msg, ok := s.resolveAndAuthorizeMeshPost(w, r, req.AgentID, req.ToAgentID, req.Message)
 	if !ok {
 		return
 	}
@@ -567,15 +630,15 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ackRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if err := decodeJSONWithLimit(r, &req, s.maxPayloadBytes()); err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, errPayloadTooLarge) {
+			code = http.StatusRequestEntityTooLarge
+		}
+		writeErr(w, code, err.Error())
 		return
 	}
 	if err := validateSafeField("in_reply_to", req.InReplyTo); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := validateSafeField("agent_id", req.AgentID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -584,10 +647,22 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inReplyTo := strings.TrimSpace(req.InReplyTo)
-	agentID := strings.TrimSpace(req.AgentID)
 	personaRef := strings.TrimSpace(req.PersonaRef)
-	if inReplyTo == "" || agentID == "" || personaRef == "" {
+	if inReplyTo == "" || personaRef == "" {
 		writeErr(w, http.StatusBadRequest, "in_reply_to, agent_id, and persona_ref are required")
+		return
+	}
+	agentID, status, errMsg := s.resolveRequestAgentID(r, req.AgentID)
+	if status != 0 {
+		writeErr(w, status, errMsg)
+		return
+	}
+	if agentID == "" {
+		writeErr(w, http.StatusBadRequest, "in_reply_to, agent_id, and persona_ref are required")
+		return
+	}
+	if err := s.checkReceiverAllowList(agentfeed.FeedSenderPeerAck, agentfeed.FeedEventTypePeerAck); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	res, err := agentfeed.AppendPeerAck(s.cfg.ProjectRoot, agentID, personaRef, inReplyTo, req.Summary)
@@ -621,17 +696,9 @@ func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	agentID := strings.TrimSpace(q.Get(agentfeed.JSONFieldAgentID))
-	if agentID == "" {
+	rawAgentID := strings.TrimSpace(q.Get(agentfeed.JSONFieldAgentID))
+	if rawAgentID == "" {
 		writeErr(w, http.StatusBadRequest, "agent_id query param is required")
-		return
-	}
-	if err := validateSafeField("agent_id", agentID); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if persona := strings.TrimSpace(q.Get(objects.FieldKeyPersonaRef)); persona != "" {
@@ -648,6 +715,11 @@ func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		limit = n
+	}
+	agentID, status, errMsg := s.resolveRequestAgentID(r, rawAgentID)
+	if status != 0 {
+		writeErr(w, status, errMsg)
+		return
 	}
 	snap, err := agentfeed.LoadCorrespondence(s.cfg.ProjectRoot, agentfeed.Seat{
 		AgentID:    agentID,
@@ -701,10 +773,10 @@ func (s *Server) appendMeshStatusWithResponse(message, agentID, toAgentID string
 
 func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 	var req wakeRequest
-	if !decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
+	if !s.decodePostJSONWithAgentPair(w, r, &req, &req.AgentID, &req.ToAgentID) {
 		return
 	}
-	agentID, toAgentID, msg, ok := normalizeAgentAndMessage(w, req.AgentID, req.ToAgentID, req.Message)
+	agentID, toAgentID, msg, ok := s.resolveAndAuthorizeMeshPost(w, r, req.AgentID, req.ToAgentID, req.Message)
 	if !ok {
 		return
 	}
@@ -752,9 +824,22 @@ func (s *Server) attachPeerWake(ctx context.Context, out map[string]any, message
 }
 
 func decodeJSON(r *http.Request, dst any) error {
+	return decodeJSONWithLimit(r, dst, maxBodyBytes)
+}
+
+func decodeJSONWithLimit(r *http.Request, dst any, maxBytes int64) error {
 	defer r.Body.Close()
-	body := io.LimitReader(r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
+	if maxBytes <= 0 {
+		maxBytes = maxBodyBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return errfmt.Newf("json body").Wrap(err)
+	}
+	if int64(len(data)) > maxBytes {
+		return errPayloadTooLarge
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return errfmt.Newf("json body").Wrap(err)

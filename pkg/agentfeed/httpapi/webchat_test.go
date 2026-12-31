@@ -253,11 +253,12 @@ func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
 	})
 
 	srv, err := New(Config{
-		ProjectRoot:    root,
-		Token:          bearerToken,
-		SkipMCPProbe:   true,
-		BridgeSecurity: gate,
-		EgressRouter:   router,
+		ProjectRoot:           root,
+		Token:                 bearerToken,
+		AllowArbitraryAgentID: true,
+		SkipMCPProbe:          true,
+		BridgeSecurity:        gate,
+		EgressRouter:          router,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

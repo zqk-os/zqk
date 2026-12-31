@@ -439,7 +439,7 @@ func TestInProcess_FeedBridgeIngest_Matrix(t *testing.T) {
 		t.Fatalf("failed to write payload file: %v", err)
 	}
 
-	out, err := executeFeedCommand(t, tempDir, provider, "bridge-ingest", "--channel", "generic", "--payload-file", payloadPath, "--agent-id", "SEAT-001")
+	out, err := executeFeedCommand(t, tempDir, provider, "bridge-ingest", "--channel", "generic", "--payload-file", payloadPath, "--agent-id", "SEAT-001", "--allow-unverified")
 	if err != nil {
 		t.Logf("bridge-ingest result (channel parsing): %v", err)
 	} else if !strings.Contains(out, "event_id") {
@@ -452,7 +452,7 @@ func TestInProcess_FeedBridgeIngest_Matrix(t *testing.T) {
 		t.Fatalf("failed to write payload file: %v", err)
 	}
 
-	outValid, err := executeFeedCommand(t, tempDir, provider, "bridge-ingest", "--channel", "generic", "--payload-file", payloadPathValid, "--agent-id", "SEAT-001", "--format", "json")
+	outValid, err := executeFeedCommand(t, tempDir, provider, "bridge-ingest", "--channel", "generic", "--payload-file", payloadPathValid, "--agent-id", "SEAT-001", "--allow-unverified", "--format", "json")
 	if err != nil {
 		t.Fatalf("bridge-ingest valid failed: %v", err)
 	}

@@ -68,7 +68,7 @@ func writeStubWakeScripts(t *testing.T, root string) {
 func newFeedTestHandler(t *testing.T, feedID, token string) http.Handler {
 	t.Helper()
 	root := setupFeedTestRoot(t, feedID)
-	srv, err := New(Config{ProjectRoot: root, Token: token, SkipMCPProbe: true})
+	srv, err := New(Config{ProjectRoot: root, Token: token, AllowArbitraryAgentID: true, SkipMCPProbe: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestServer_ConcurrentAckAndAwaitHookSwap(t *testing.T) {
 	const count = 8
 	steerIDs := seedRaceSteersAndAwaits(t, root, count)
 
-	srv, err := New(Config{ProjectRoot: root, Token: "race-secret", SkipMCPProbe: true})
+	srv, err := New(Config{ProjectRoot: root, Token: "race-secret", AllowArbitraryAgentID: true, SkipMCPProbe: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
