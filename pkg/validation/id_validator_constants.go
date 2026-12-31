@@ -21,8 +21,11 @@ var NamespaceLayerPattern = getNamespaceValidationPattern()
 // getNamespaceValidationPattern returns the namespace validation pattern from config
 // Falls back to spec file pattern, then to default
 func getNamespaceValidationPattern() string {
+	return namespaceValidationPatternFrom(GetGlobalNamespacesConfig(), objects.GetGlobalSpecLoader())
+}
+
+func namespaceValidationPatternFrom(config *NamespacesConfig, specLoader *objects.SpecLoader) string {
 	// First try to get from config
-	config := GetGlobalNamespacesConfig()
 	if config != nil {
 		pattern := config.GetNamespaceValidationPattern()
 		if pattern != emptyValue {
@@ -32,7 +35,6 @@ func getNamespaceValidationPattern() string {
 
 	// Fallback: try to read from spec file
 	// This ensures the spec file is the source of truth
-	specLoader := objects.GetGlobalSpecLoader()
 	if specLoader != nil {
 		spec, err := specLoader.LoadSpecWithInheritance("base_object.yaml")
 		if err == nil && spec != nil {
@@ -55,7 +57,10 @@ func getNamespaceValidationPattern() string {
 var ValidNamespaceLayers = getValidNamespaceLayers()
 
 func getValidNamespaceLayers() []string {
-	config := GetGlobalNamespacesConfig()
+	return validNamespaceLayersFrom(GetGlobalNamespacesConfig())
+}
+
+func validNamespaceLayersFrom(config *NamespacesConfig) []string {
 	if config != nil {
 		return config.GetNamespaceLayers()
 	}
@@ -72,26 +77,22 @@ var (
 	DefaultNamespaceOrganizational = getDefaultNamespaceOrganizational()
 )
 
-func getDefaultNamespaceKernel() string {
-	config := GetGlobalNamespacesConfig()
+func defaultNamespaceLayerRef(config *NamespacesConfig, idx int, suffix, fallback string) string {
 	if config != nil {
 		layers := config.GetNamespaceLayers()
-		if len(layers) > 0 {
-			return layers[0] + ":kernel"
+		if len(layers) > idx {
+			return layers[idx] + suffix
 		}
 	}
-	return "zqk:kernel" // Fallback
+	return fallback
+}
+
+func getDefaultNamespaceKernel() string {
+	return defaultNamespaceLayerRef(GetGlobalNamespacesConfig(), 0, ":kernel", "zqk:kernel")
 }
 
 func getDefaultNamespaceProjectMgmt() string {
-	config := GetGlobalNamespacesConfig()
-	if config != nil {
-		layers := config.GetNamespaceLayers()
-		if len(layers) > 0 {
-			return layers[0] + ":project_mgmt"
-		}
-	}
-	return "zqk:project_mgmt" // Fallback
+	return defaultNamespaceLayerRef(GetGlobalNamespacesConfig(), 0, ":project_mgmt", "zqk:project_mgmt")
 }
 
 func getDefaultNamespaceKernelCLI() string {
@@ -103,14 +104,7 @@ func getDefaultNamespaceKernelMetrics() string {
 }
 
 func getDefaultNamespaceOrganizational() string {
-	config := GetGlobalNamespacesConfig()
-	if config != nil {
-		layers := config.GetNamespaceLayers()
-		if len(layers) > 1 {
-			return layers[1] + ":organizational"
-		}
-	}
-	return "domain:organizational" // Fallback
+	return defaultNamespaceLayerRef(GetGlobalNamespacesConfig(), 1, ":organizational", "domain:organizational")
 }
 
 // System origin constants - DEPRECATED: Use NamespacesConfig instead
@@ -119,18 +113,20 @@ var (
 	DefaultOriginProject = getDefaultOriginProject()
 )
 
-func getDefaultOriginSystem() string {
-	config := GetGlobalNamespacesConfig()
+func defaultOriginFrom(config *NamespacesConfig, system bool) string {
 	if config != nil {
-		return config.GetSystemOrigin()
+		if system {
+			return config.GetSystemOrigin()
+		}
+		return config.GetProjectOrigin()
 	}
 	return "zqk" // Fallback
 }
 
+func getDefaultOriginSystem() string {
+	return defaultOriginFrom(GetGlobalNamespacesConfig(), true)
+}
+
 func getDefaultOriginProject() string {
-	config := GetGlobalNamespacesConfig()
-	if config != nil {
-		return config.GetProjectOrigin()
-	}
-	return "zqk" // Fallback
+	return defaultOriginFrom(GetGlobalNamespacesConfig(), false)
 }

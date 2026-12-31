@@ -11,7 +11,11 @@ import (
 // This is inlined here to avoid import cycle:
 // validation -> testing -> specbuilder/bldr_v2 -> validation
 func setupTestEnvironment(testRoot string) (string, error) {
-	absRoot, err := filepath.Abs(testRoot)
+	return setupTestEnvironmentWith(testRoot, filepath.Abs)
+}
+
+func setupTestEnvironmentWith(testRoot string, absFn func(string) (string, error)) (string, error) {
+	absRoot, err := absFn(testRoot)
 	if err != nil {
 		return "", errfmt.Newf("failed to resolve test root path").Wrap(err)
 	}
