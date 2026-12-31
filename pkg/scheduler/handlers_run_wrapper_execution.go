@@ -164,31 +164,6 @@ func (h *RunWrapperHandler) resolveRunWrapperTestTimeout(job *ScheduledJob, comm
 	return maxRuntimeSeconds
 }
 
-// warnIfTestBundleMetadataFingerprintMismatch logs when persisted metadata does not match the command
-// about to run (guards against stale in-memory jobs, manual edits, or loader drift).
-func (h *RunWrapperHandler) warnIfTestBundleMetadataFingerprintMismatch(job *ScheduledJob, cmdStr string) {
-	if job == nil || !IsTestBundleJob(job.ID) || job.Metadata == nil {
-		return
-	}
-	v, ok := job.Metadata[KeyBundleCommandFingerprint]
-	if !ok {
-		return
-	}
-	metaFP, ok := v.(string)
-	if !ok || metaFP == emptyValue {
-		return
-	}
-	actual := FingerprintTestCommand(cmdStr)
-	if actual == metaFP {
-		return
-	}
-	RunWrapperLog(h.logger).Warn(LogEventRunWrapperBundleCommandFingerprintMismatch).
-		JobID(job.ID).
-		String("metadata_bundle_command_fingerprint", metaFP).
-		String("command_bundle_command_fingerprint", actual).
-		Log()
-}
-
 func (h *RunWrapperHandler) logRunWrapperExecutionStart(job *ScheduledJob, prep runWrapperExecPrep) {
 	when.When(func() bool { return job.LogLevel == "debug" }).Then(func() {
 		envVarsStr := ""
@@ -224,24 +199,20 @@ type runWrapperLogStreams struct {
 	stdoutStreamFile *fileutil.File
 	stderrStreamFile *fileutil.File
 	streamedToFiles  bool
-	isTestBundle     bool
 	writeEventEntry  func(entry map[string]any)
 	cleanup          func(terminalEntryWritten *bool)
 }
 
 func (h *RunWrapperHandler) openRunWrapperLogStreams(job *ScheduledJob, cmdStr string) runWrapperLogStreams {
-	isTestBundle := IsTestBundleJob(job.ID)
-	s := runWrapperLogStreams{isTestBundle: isTestBundle}
+	var s runWrapperLogStreams
 	var hasLogDir bool
 
 	if h.projectRoot != emptyValue && job.ID != emptyValue {
 		logDir := JobLogDir(h.projectRoot, job.ID)
 		if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err == nil {
 			hasLogDir = true
-			if !isTestBundle {
-				if w, err := GetOrCreateJobLogWriter(h.projectRoot, job.ID); err == nil && w != nil {
-					s.eventsWriter = w
-				}
+			if w, err := GetOrCreateJobLogWriter(h.projectRoot, job.ID); err == nil && w != nil {
+				s.eventsWriter = w
 			}
 			// Open stdout/stderr files for streaming (append so recurring jobs accumulate output across runs)
 			if so, err := fileutil.OpenFile(JobStdoutFilePath(h.projectRoot, job.ID), fileutil.O_WRONLY|fileutil.O_CREATE|fileutil.O_APPEND, paths.FilePerm600); err == nil {
@@ -257,12 +228,6 @@ func (h *RunWrapperHandler) openRunWrapperLogStreams(job *ScheduledJob, cmdStr s
 	}
 
 	s.writeEventEntry = func(entry map[string]any) {
-		if isTestBundle {
-			AppendTestBundleEvent(h.projectRoot, job.ID, entry)
-			et, _ := entry[KeyEventType].(string)
-			TrackAndAppendTestBundleProgress(h.projectRoot, job.ID, et)
-			return
-		}
 		if s.eventsWriter == nil {
 			return
 		}
@@ -290,10 +255,6 @@ func (h *RunWrapperHandler) openRunWrapperLogStreams(job *ScheduledJob, cmdStr s
 			KeyCommand:   cmdStr,
 			KeySuccess:   false,
 			KeyError:     "handler returned without writing completed/failed/timeout; scheduler may have been interrupted or context cancelled",
-		}
-		if isTestBundle {
-			AppendTestBundleEvent(h.projectRoot, job.ID, entry)
-			return
 		}
 		if s.eventsWriter != nil {
 			if jsonData, marshalErr := json.Marshal(entry); marshalErr == nil {
@@ -435,7 +396,6 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 	}
 
 	prep := h.prepareRunWrapperExecution(job)
-	h.warnIfTestBundleMetadataFingerprintMismatch(job, prep.CmdStr)
 	h.logRunWrapperExecutionStart(job, prep)
 
 	terminalEntryWritten := false
@@ -484,7 +444,6 @@ func (h *RunWrapperHandler) executeRunWrapperCore(ctx context.Context, job *Sche
 			maxRuntimeSeconds:    prep.MaxRuntimeSeconds,
 			streamedToFiles:      streams.streamedToFiles,
 			writeEventEntry:      streams.writeEventEntry,
-			isTestBundle:         streams.isTestBundle,
 			stdoutStreamFile:     streams.stdoutStreamFile,
 			stderrStreamFile:     streams.stderrStreamFile,
 			testRootsToClean:     &testRootsToClean,
@@ -614,9 +573,6 @@ func stripShellOutputRedirect(script string) (string, string) {
 func copyStreamFilesToRedirectTarget(projectRoot, logDir, jobID, targetPath string) {
 	if logDir == emptyValue || jobID == emptyValue || targetPath == emptyValue {
 		return
-	}
-	if IsTestBundleJob(jobID) && projectRoot != emptyValue {
-		targetPath = NormalizeTestBundleRedirectLogPath(projectRoot, targetPath)
 	}
 	stem := JobLogFileStem(jobID)
 	stdoutPath := filepath.Join(logDir, stem+".stdout")

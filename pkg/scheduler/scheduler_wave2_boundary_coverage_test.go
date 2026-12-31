@@ -540,30 +540,25 @@ func TestBoundaryW2_CriticalPackagesHealthSlackAndThreadCount(t *testing.T) {
 	root, store, ctx, sec, logger := newBoundarySchedEnv(t)
 	now := time.Now().UTC()
 
-	// Seed recent run_wrapper jobs for pkg/scheduler and pkg/storage + health.jsonl outcomes.
-	for _, spec := range []struct{ id, pkg string }{
-		{"SCH-run-crit-sched", "./pkg/scheduler"},
-		{"SCH-run-crit-store", "./pkg/storage/file"},
+	// Seed test_case objects for pkg/scheduler and pkg/storage + zqk test run health.jsonl outcomes.
+	for _, spec := range []struct{ id, path string }{
+		{"TST-crit-sched", "pkg/scheduler/..."},
+		{"TST-crit-store", "pkg/storage/file/..."},
 	} {
 		require.NoError(t, store.Create(ctx, sec, map[string]any{
-			objects.FieldKeyID:             spec.id,
-			objects.FieldKeyKind:           objects.KindSchedulerJob,
-			objects.FieldKeyTitle:          spec.id,
-			objects.FieldKeyStatus:         objects.ObjectStatusActive,
-			objects.FieldKeyJobType:        JobTypeRunWrapper,
-			capHeartbeatFieldTriggerType:   TriggerTypeImmediate,
-			capHeartbeatFieldExecutionMode: ExecutionModeOneTime,
-			capHeartbeatFieldCategory:      CategoryTesting,
-			objects.FieldKeyLastRunAt:      now.Add(-5 * time.Minute).Format(time.RFC3339),
-			objects.FieldKeyMetadata:       map[string]any{KeyTestBundleMetaPackagePath: spec.pkg},
+			objects.FieldKeyID:       spec.id,
+			objects.FieldKeyKind:     objects.KindTestCase,
+			objects.FieldKeyTitle:    spec.id,
+			objects.FieldKeyStatus:   objects.ObjectStatusActive,
+			objects.FieldKeyPathOrID: spec.path,
 		}))
 	}
 	healthPath := TestHealthFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
-	hLines := fmt.Sprintf(`{"job_id":"SCH-run-crit-sched","test_outcome":"pass","source":"ghost","timestamp":%q}`+"\n", now.Format(time.RFC3339)) +
-		fmt.Sprintf(`{"job_id":"SCH-run-crit-sched","test_outcome":"pass","timestamp":%q}`+"\n", now.Add(-10*time.Minute).Format(time.RFC3339)) +
-		fmt.Sprintf(`{"job_id":"SCH-run-crit-sched","test_outcome":"pass","timestamp":%q}`+"\n", now.Format(time.RFC3339)) +
-		fmt.Sprintf(`{"job_id":"SCH-run-crit-store","test_outcome":"fail","timestamp":%q}`+"\n", now.Format(time.RFC3339))
+	hLines := fmt.Sprintf(`{"job_id":"TST-crit-sched","test_case_id":"TST-crit-sched","test_outcome":"pass","source":"ghost","timestamp":%q}`+"\n", now.Format(time.RFC3339)) +
+		fmt.Sprintf(`{"job_id":"TST-crit-sched","test_case_id":"TST-crit-sched","test_outcome":"pass","source":"zqk_test_run","timestamp":%q}`+"\n", now.Add(-10*time.Minute).Format(time.RFC3339)) +
+		fmt.Sprintf(`{"job_id":"TST-crit-sched","test_case_id":"TST-crit-sched","test_outcome":"pass","source":"zqk_test_run","timestamp":%q}`+"\n", now.Format(time.RFC3339)) +
+		fmt.Sprintf(`{"job_id":"TST-crit-store","test_case_id":"TST-crit-store","test_outcome":"test_fail","source":"zqk_test_run","timestamp":%q}`+"\n", now.Format(time.RFC3339))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(hLines)))
 
 	h := &CapOrchestratorHandler{storage: store, projectRoot: root, logger: logger}

@@ -90,12 +90,12 @@ func TestExtended_JobExecution_DeepLifecycle(t *testing.T) {
 	}
 	s.executeJob(ctx, job, mockErrHandler)
 
-	// 3. executeJob with TestBundleSuccessWithFailuresPrefix
+	// 3. executeJob with commandSuccessWithFailuresPrefix
 	job.Enabled = true
 	_ = sp.Update(ctx, secCtx, jobID, map[string]any{objects.FieldKeyEnabled: true})
 	mockWarnHandler := &mockExecHandler{
 		fn: func(ctx context.Context, j *ScheduledJob) error {
-			return fmt.Errorf("%s 2 tests failed", TestBundleSuccessWithFailuresPrefix)
+			return fmt.Errorf("%s 2 tests failed", commandSuccessWithFailuresPrefix)
 		},
 	}
 	s.executeJob(ctx, job, mockWarnHandler)

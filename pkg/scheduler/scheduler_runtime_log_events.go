@@ -147,9 +147,6 @@ const (
 	LogEventSchedulerTriggerQueueProcessing                    = schedulerTriggerQueueWirePrefix + "_processing"
 	LogEventSchedulerTriggerQueueReloadRetry                   = schedulerTriggerQueueWirePrefix + "_reload_retry"
 	LogEventSchedulerTriggerQueueFailedReloadBeforeRetry       = schedulerTriggerQueueWirePrefix + "_failed_reload_before_retry"
-	LogEventSchedulerTriggerQueueRequeuedTestBundleRetry       = schedulerTriggerQueueWirePrefix + "_requeued_test_bundle_retry"
-	LogEventSchedulerTriggerQueueFailedReenqueueTestBundle     = schedulerTriggerQueueWirePrefix + "_failed_reenqueue_test_bundle"
-	LogEventSchedulerTriggerQueueSkippedStaleTestBundle        = schedulerTriggerQueueWirePrefix + "_skipped_stale_test_bundle"
 	LogEventSchedulerTriggerQueueSkippedStaleMaintenance       = schedulerTriggerQueueWirePrefix + "_skipped_stale_maintenance"
 	LogEventSchedulerTriggerQueueSkippedNotInCache             = schedulerTriggerQueueWirePrefix + "_skipped_not_in_cache"
 	LogEventSchedulerTriggerQueueAdmittedFromStorage           = schedulerTriggerQueueWirePrefix + "_admitted_from_storage"
@@ -157,7 +154,6 @@ const (
 	LogEventSchedulerTriggerQueueFailedReenqueuePoolFull       = schedulerTriggerQueueWirePrefix + "_failed_reenqueue_pool_full"
 	LogEventSchedulerTriggerQueuePoolFullRequeuedForPoll       = schedulerTriggerQueueWirePrefix + "_pool_full_requeued_for_poll"
 	LogEventSchedulerTriggerQueueFailedTriggerFromQueue        = schedulerTriggerQueueWirePrefix + "_failed_trigger_from_queue"
-	LogEventSchedulerTriggerQueueExcessiveMissingTestBundles   = schedulerTriggerQueueWirePrefix + "_excessive_missing_test_bundles"
 	LogEventSchedulerTriggerQueueAdmissionFailed               = schedulerTriggerQueueWirePrefix + "_admission_failed"
 	LogEventSchedulerTriggerQueueStuckJobDrained               = schedulerTriggerQueueWirePrefix + "_stuck_job_drained"
 )
@@ -166,10 +162,9 @@ const (
 const schedulerDispatchWirePrefix = "scheduler_dispatch"
 
 const (
-	LogEventSchedulerDispatchReenqueueAfterDropFailed      = schedulerDispatchWirePrefix + "_reenqueue_after_drop_failed"
-	LogEventSchedulerDispatchReenqueuedAfterDrop           = schedulerDispatchWirePrefix + "_reenqueued_after_drop"
-	LogEventSchedulerDispatchTestBundleReenqueuedAfterDrop = schedulerDispatchWirePrefix + "_test_bundle_reenqueued_after_drop"
-	LogEventSchedulerDispatchMaxRetriesExceeded            = schedulerDispatchWirePrefix + "_max_retries_exceeded"
+	LogEventSchedulerDispatchReenqueueAfterDropFailed = schedulerDispatchWirePrefix + "_reenqueue_after_drop_failed"
+	LogEventSchedulerDispatchReenqueuedAfterDrop      = schedulerDispatchWirePrefix + "_reenqueued_after_drop"
+	LogEventSchedulerDispatchMaxRetriesExceeded       = schedulerDispatchWirePrefix + "_max_retries_exceeded"
 )
 
 // Maintenance WAL runner (maintenance_runner.go). Not JobTypeMaintenance job logs.

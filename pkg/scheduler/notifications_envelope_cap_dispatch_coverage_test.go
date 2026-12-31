@@ -191,7 +191,6 @@ func TestExtended_CapDispatchAndRunWrapperExecution(t *testing.T) {
 		t.Errorf("expected non-empty CmdStr in prep")
 	}
 
-	rwHandler.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{ID: "SCH-rw-prep"}, "echo test")
 	rwHandler.logRunWrapperExecutionStart(&ScheduledJob{ID: "SCH-rw-prep"}, prep)
 
 	panicErr := rwHandler.runWrapperHandlePanic(&ScheduledJob{ID: "SCH-rw-prep"}, "sample panic", []byte("stack trace"))

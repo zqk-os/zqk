@@ -303,13 +303,6 @@ func ResolveTestHealthReadPath(projectRoot string) string {
 	return newPath
 }
 
-// TestBundlesHealthFilePath is a deprecated alias for TestHealthFilePath.
-//
-// Deprecated: Use TestHealthFilePath.
-func TestBundlesHealthFilePath(projectRoot string) string {
-	return TestHealthFilePath(projectRoot)
-}
-
 // TestBundlesProgressFilePath returns the path to the live progress JSONL file for test-bundle runs.
 func TestBundlesProgressFilePath(projectRoot string) string {
 	return filepath.Join(JobLogsTestBundlesDir(projectRoot), "progress.jsonl")

@@ -140,9 +140,6 @@ func TestSchedulerRuntimeLogEvents_wirePrefixes(t *testing.T) {
 		LogEventSchedulerTriggerQueueProcessing,
 		LogEventSchedulerTriggerQueueReloadRetry,
 		LogEventSchedulerTriggerQueueFailedReloadBeforeRetry,
-		LogEventSchedulerTriggerQueueRequeuedTestBundleRetry,
-		LogEventSchedulerTriggerQueueFailedReenqueueTestBundle,
-		LogEventSchedulerTriggerQueueSkippedStaleTestBundle,
 		LogEventSchedulerTriggerQueueSkippedStaleMaintenance,
 		LogEventSchedulerTriggerQueueSkippedNotInCache,
 		LogEventSchedulerTriggerQueueAdmittedFromStorage,
@@ -151,13 +148,11 @@ func TestSchedulerRuntimeLogEvents_wirePrefixes(t *testing.T) {
 		LogEventSchedulerTriggerQueuePoolFullRequeuedForPoll,
 		LogEventSchedulerTriggerQueueStuckJobDrained,
 		LogEventSchedulerTriggerQueueFailedTriggerFromQueue,
-		LogEventSchedulerTriggerQueueExcessiveMissingTestBundles,
 		LogEventSchedulerTriggerQueueAdmissionFailed,
 	})
 	requireWirePrefix(t, schedulerDispatchWirePrefix, []string{
 		LogEventSchedulerDispatchReenqueueAfterDropFailed,
 		LogEventSchedulerDispatchReenqueuedAfterDrop,
-		LogEventSchedulerDispatchTestBundleReenqueuedAfterDrop,
 		LogEventSchedulerDispatchMaxRetriesExceeded,
 	})
 	requireWirePrefix(t, schedulerPolicyWirePrefix, []string{

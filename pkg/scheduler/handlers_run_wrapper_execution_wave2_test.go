@@ -102,26 +102,6 @@ func TestWave2_RunWrapper_PrepareExecutionAndCLIBinaryResolution(t *testing.T) {
 	if prepBundle.MaxRuntimeSeconds != 3600 {
 		t.Fatalf("expected bundle default suite timeout 3600, got %d", prepBundle.MaxRuntimeSeconds)
 	}
-
-	// 5. Fingerprint guard edge cases: non-string metadata, empty string, matching, and mismatching.
-	cmdStr := "go test ./pkg/scheduler"
-	matchingFP := FingerprintTestCommand(cmdStr)
-	hWithRoot.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{
-		ID:       "SCH-run-fp-missing",
-		Metadata: map[string]any{"other": "value"},
-	}, cmdStr)
-	hWithRoot.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{
-		ID:       "SCH-run-fp-nonstring",
-		Metadata: map[string]any{KeyBundleCommandFingerprint: 12345},
-	}, cmdStr)
-	hWithRoot.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{
-		ID:       "SCH-run-fp-match",
-		Metadata: map[string]any{KeyBundleCommandFingerprint: matchingFP},
-	}, cmdStr)
-	hWithRoot.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{
-		ID:       "SCH-run-fp-mismatch",
-		Metadata: map[string]any{KeyBundleCommandFingerprint: "different-fp"},
-	}, cmdStr)
 }
 
 func TestWave2_RunWrapper_ShellSyntaxValidationAndRedirectStripping(t *testing.T) {

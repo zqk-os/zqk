@@ -88,7 +88,6 @@ type runWrapperRetryArgs struct {
 	maxRuntimeSeconds    int
 	streamedToFiles      bool
 	writeEventEntry      func(map[string]any)
-	isTestBundle         bool
 	stdoutStreamFile     *fileutil.File
 	stderrStreamFile     *fileutil.File
 	testRootsToClean     *[]string
@@ -118,7 +117,7 @@ func (h *RunWrapperHandler) runWrapperRecordSuccessfulAttempt(
 	attempt int,
 	stdoutWriter, stderrWriter *streamingOutputWriter,
 	writeEventEntry func(map[string]any),
-	streamedToFiles, isTestBundle bool,
+	streamedToFiles bool,
 	lastErr error,
 	testFailures []string,
 	testSummary map[string]any,
@@ -138,11 +137,8 @@ func (h *RunWrapperHandler) runWrapperRecordSuccessfulAttempt(
 	if stdoutWriter.Len() > 0 && (job.LogLevel == runWrapperLogLevelVerbose || job.LogLevel == runWrapperLogLevelDebug) {
 		successEntry[KeyStdout] = stdoutWriter.Preview()
 	}
-	fp := FingerprintBundleCommand(cmdStr)
+	fp := FingerprintTestCommand(cmdStr)
 	successEntry[KeyBundleCommandFingerprint] = fp
-	if isTestBundle {
-		h.recordSuccessfulTestBundleAttempt(ctx, job, a, cmdStr, fp, stdoutWriter, stderrWriter, streamedToFiles, successEntry)
-	}
 	writeEventEntry(successEntry)
 	terminalEntryWritten := true
 	if !streamedToFiles {
@@ -210,56 +206,6 @@ func (h *RunWrapperHandler) runWrapperRecordSuccessfulAttempt(
 	return true
 }
 
-func (h *RunWrapperHandler) recordSuccessfulTestBundleAttempt(
-	ctx context.Context,
-	job *ScheduledJob,
-	a *runWrapperRetryArgs,
-	cmdStr, fp string,
-	stdoutWriter, stderrWriter *streamingOutputWriter,
-	streamedToFiles bool,
-	successEntry map[string]any,
-) {
-	healthOutcome := "ok"
-	testsFailed := 0
-	if h.isTestCommand(job.Command, job.CommandArgs) {
-		healthOutcome = runWrapperTestOutcomePass
-		testOut := gatherTestOutputForParsing(streamedToFiles, h.projectRoot, job.ID, stdoutWriter, stderrWriter)
-		if summary, parseErr := gotestparse.ParseGoTestOutput(testOut); parseErr == nil {
-			successEntry[KeyTestSummary] = map[string]any{
-				runWrapperFieldTotalTests:       summary.TotalTests,
-				runWrapperFieldPassedTests:      summary.PassedCount,
-				runWrapperFieldFailedTests:      summary.FailedCount,
-				runWrapperFieldSkippedTests:     summary.SkippedCount,
-				objects.FieldKeyDurationSeconds: summary.Duration.Seconds(),
-			}
-			testsFailed = summary.FailedCount
-			successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
-			if summary.FailedCount > 0 {
-				successEntry[KeyTestOutcome] = runWrapperTestOutcomeTF
-				healthOutcome = runWrapperTestOutcomeTF
-				names := summary.GetFailedTestNames()
-				successEntry[KeyTestFailures] = names
-				ts := effectiveRunWrapperTimeoutSeconds(a.maxRuntimeSeconds, job)
-				if sug := BuildSuggestedGoTestRerunCommands(cmdStr, job.Command, job.CommandArgs, names, ts); len(sug) > 0 {
-					successEntry[KeySuggestedRerunCommands] = sug
-				}
-				h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, names, false)
-			} else {
-				h.maybePersistCVSPerTestFailureLedger(ctx, job, fp, nil, true)
-			}
-		} else {
-			successEntry[KeyTestOutcome] = runWrapperTestOutcomePass
-		}
-	}
-	pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-	bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-	AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventCompleted, healthOutcome, testsFailed, fp, nil, pkgRel, bundleLog, nil))
-	h.emitBundleProgress(ctx, job, healthOutcome)
-	MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, healthOutcome, testsFailed, fp)
-	h.maybeAutoValidateCriteriaFromSatisfiedTestBundle(ctx, job, healthOutcome, testsFailed)
-	h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
-}
-
 // runWrapperLogFailedAttempt classifies failure (timeout vs exit), writes timeout events when applicable, and logs stderr preview.
 func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	ctx context.Context,
@@ -270,7 +216,7 @@ func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	duration time.Duration,
 	stdoutWriter, stderrWriter *streamingOutputWriter,
 	writeEventEntry func(map[string]any),
-	streamedToFiles, isTestBundle bool,
+	streamedToFiles bool,
 	workingDir string,
 	maxRuntimeSeconds, exitCode int,
 	stderrPreviewForReason string,
@@ -281,7 +227,7 @@ func (h *RunWrapperHandler) runWrapperLogFailedAttempt(
 	if cmdCtx.Err() == context.DeadlineExceeded {
 		failureKind, failureReason, lastErr = h.recordRunWrapperTimeoutFailure(
 			ctx, job, cmdStr, attempt, duration, stdoutWriter, stderrWriter,
-			writeEventEntry, streamedToFiles, isTestBundle, workingDir,
+			writeEventEntry, streamedToFiles, workingDir,
 			maxRuntimeSeconds, stderrPreviewForReason, waitErr,
 		)
 		terminalEntryWritten = true
@@ -334,7 +280,7 @@ func (h *RunWrapperHandler) recordRunWrapperTimeoutFailure(
 	duration time.Duration,
 	stdoutWriter, stderrWriter *streamingOutputWriter,
 	writeEventEntry func(map[string]any),
-	streamedToFiles, isTestBundle bool,
+	streamedToFiles bool,
 	workingDir string,
 	maxRuntimeSeconds int,
 	stderrPreviewForReason string,
@@ -396,15 +342,9 @@ func (h *RunWrapperHandler) recordRunWrapperTimeoutFailure(
 	if stderrWriter.Len() > 0 {
 		timeoutEntry[KeyStderr] = stderrWriter.Preview()
 	}
-	tfp := FingerprintBundleCommand(cmdStr)
+	tfp := FingerprintTestCommand(cmdStr)
 	timeoutEntry[KeyBundleCommandFingerprint] = tfp
 	timeoutEntry[KeyTestOutcome] = runWrapperEventTimeout
-	if isTestBundle {
-		pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-		bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-		AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventTimeout, runWrapperEventTimeout, 0, tfp, nil, pkgRel, bundleLog, nil))
-		h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
-	}
 	writeEventEntry(timeoutEntry)
 	if !streamedToFiles {
 		writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
@@ -523,7 +463,7 @@ func (h *RunWrapperHandler) runWrapperNotifyExhaustedFailure(
 		errorPayload[KeyTestFailures] = testFailures
 		errorPayload[KeyTestSummary] = testSummary
 	}
-	errorPayload[KeyBundleCommandFingerprint] = FingerprintBundleCommand(cmdStr)
+	errorPayload[KeyBundleCommandFingerprint] = FingerprintTestCommand(cmdStr)
 	if len(testFailures) > 0 {
 		if sug := BuildSuggestedGoTestRerunCommands(cmdStr, job.Command, job.CommandArgs, testFailures, cmdTimeoutSeconds); len(sug) > 0 {
 			errorPayload[KeySuggestedRerunCommands] = sug
@@ -598,7 +538,7 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 		if waitErr == nil {
 			return h.runWrapperRecordSuccessfulAttempt(
 				ctx, job, a, a.cmdStr, duration, attempt, stdoutWriter, stderrWriter,
-				a.writeEventEntry, a.streamedToFiles, a.isTestBundle, lastErr,
+				a.writeEventEntry, a.streamedToFiles, lastErr,
 				testFailures, testSummary, testRootsToClean, cancel,
 			)
 		}
@@ -613,7 +553,7 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 		var failureKind, failureReason string
 		terminalEntryWritten, failureKind, failureReason, lastErr = h.runWrapperLogFailedAttempt(
 			ctx, cmdCtx, job, a.cmdStr, attempt, duration, stdoutWriter, stderrWriter,
-			a.writeEventEntry, a.streamedToFiles, a.isTestBundle, a.workingDir,
+			a.writeEventEntry, a.streamedToFiles, a.workingDir,
 			a.maxRuntimeSeconds, exitCode, stderrWriter.Preview(), waitErr, lastErr, terminalEntryWritten,
 		)
 
@@ -785,9 +725,6 @@ func (h *RunWrapperHandler) recordRunWrapperAttemptStart(ctx context.Context, jo
 		KeyAttempt:     attempt + 1,
 		KeyMaxAttempts: a.retryCount + 1,
 	})
-	if a.isTestBundle && attempt == 0 {
-		h.emitBundleProgress(ctx, job, "started")
-	}
 	if job.CallbackOnStatus != emptyValue && attempt == 0 {
 		h.executeCallback(ctx, job, "status", map[string]any{
 			KeyJobID:               job.ID,
@@ -970,7 +907,7 @@ func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
 		failureEntry[KeyTestFailures] = testFailures
 		failureEntry[KeyTestSummary] = testSummary
 	}
-	failFP := FingerprintBundleCommand(a.cmdStr)
+	failFP := FingerprintTestCommand(a.cmdStr)
 	failureEntry[KeyBundleCommandFingerprint] = failFP
 	var suggested []string
 	if len(testFailures) > 0 {
@@ -982,9 +919,6 @@ func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
 	} else {
 		failureEntry[KeyTestOutcome] = runWrapperTestOutcomeFail
 	}
-	if a.isTestBundle {
-		h.recordFailedTestBundleHealth(ctx, job, a.cmdStr, failFP, suggested, testFailures, testSummary)
-	}
 	a.writeEventEntry(failureEntry)
 	if !a.streamedToFiles {
 		writeSeparateJobLogsIfConfigured(h.projectRoot, job.ID, stdoutWriter.Preview(), stderrWriter.Preview())
@@ -992,154 +926,6 @@ func (h *RunWrapperHandler) recordExhaustedRunWrapperFailure(
 
 	h.runWrapperNotifyExhaustedFailure(ctx, job, a.cmdStr, attempt, a.retryCount, duration, errorStderr, lastErr, failureKind, failureReason, exitCode, cmdTimeoutSeconds, testFailures, testSummary)
 	return testFailures, testSummary
-}
-
-func (h *RunWrapperHandler) recordFailedTestBundleHealth(
-	ctx context.Context,
-	job *ScheduledJob,
-	cmdStr, failFP string,
-	suggested, testFailures []string,
-	testSummary map[string]any,
-) {
-	if len(testFailures) > 0 {
-		h.maybePersistCVSPerTestFailureLedger(ctx, job, failFP, testFailures, false)
-	}
-	healthFailCount := len(testFailures)
-	if testSummary != nil {
-		if v, ok := testSummary[runWrapperFieldFailedTests]; ok {
-			switch n := v.(type) {
-			case float64:
-				if int(n) > healthFailCount {
-					healthFailCount = int(n)
-				}
-			case int:
-				if n > healthFailCount {
-					healthFailCount = n
-				}
-			case int64:
-				if int(n) > healthFailCount {
-					healthFailCount = int(n)
-				}
-			}
-		}
-	}
-	ho := runWrapperTestOutcomeFail
-	if healthFailCount > 0 {
-		ho = runWrapperTestOutcomeTF
-	}
-	pkgRel := extractGoTestPackageArg(job.Command, job.CommandArgs)
-	bundleLog := ResolveBundleLogPath(h.projectRoot, job.ID, cmdStr)
-	AppendTestBundleHealthEvent(h.projectRoot, job.ID, BuildTestBundleHealthEntry(job.ID, JobLogEventFailed, ho, healthFailCount, failFP, suggested, pkgRel, bundleLog, testFailures))
-	h.emitBundleProgress(ctx, job, ho)
-	MaybeAppendTestBundleCriteriaVerificationEvidence(h.projectRoot, job, ho, healthFailCount, failFP)
-	h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, job)
-}
-
-func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *ScheduledJob, eventType string) {
-	if !IsTestBundleJob(job.ID) {
-		return
-	}
-
-	var bundleJobs []*ScheduledJob
-	runningIDs := map[string]bool{}
-	if h.scheduler != nil {
-		for _, j := range h.scheduler.ListJobs() {
-			if strings.HasPrefix(j.ID, "SCH-run-bundle-") {
-				bundleJobs = append(bundleJobs, j)
-			}
-		}
-		for _, id := range h.scheduler.GetRunningJobIDs() {
-			runningIDs[id] = true
-		}
-	}
-
-	latestOutcome := map[string]string{}
-	if lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, 200); err == nil {
-		for _, m := range lines {
-			jID := objects.GetString(m, KeyJobID)
-			if jID == "" {
-				continue
-			}
-			latestOutcome[jID] = objects.GetString(m, KeyTestOutcome)
-		}
-	}
-
-	// Override/inject the current transition
-	switch eventType {
-	case "started":
-		runningIDs[job.ID] = true
-		delete(latestOutcome, job.ID)
-	case "pass", "passed", "ok":
-		delete(runningIDs, job.ID)
-		latestOutcome[job.ID] = "pass"
-	case "skipped":
-		delete(runningIDs, job.ID)
-		latestOutcome[job.ID] = "skipped"
-	default:
-		delete(runningIDs, job.ID)
-		latestOutcome[job.ID] = "fail"
-	}
-
-	completedCount, passCount, failCount, totalCount := tallyBundleProgressCounts(bundleJobs, latestOutcome, runningIDs)
-	progressEntry := map[string]any{
-		"timestamp":                  zqktime.NowRFC3339UTC(),
-		"job_id":                     job.ID,
-		objects.FieldKeyEventType:    eventType,
-		"completed_count":            completedCount,
-		"total_count":                totalCount,
-		"pass_count":                 passCount,
-		"fail_count":                 failCount,
-		"bundle_command_fingerprint": resolveBundleJobFingerprint(job),
-	}
-	AppendTestBundleProgressEvent(h.projectRoot, job.ID, progressEntry)
-}
-
-func tallyBundleProgressCounts(bundleJobs []*ScheduledJob, latestOutcome map[string]string, runningIDs map[string]bool) (completedCount, passCount, failCount, totalCount int) {
-	classifyOutcome := func(outcome string) {
-		completedCount++
-		switch outcome {
-		case "pass", "ok":
-			passCount++
-		case "skipped":
-			// skipped is completed but not pass or fail
-		default:
-			failCount++
-		}
-	}
-	if len(bundleJobs) > 0 {
-		totalCount = len(bundleJobs)
-		for _, j := range bundleJobs {
-			if outcome := latestOutcome[j.ID]; outcome != "" {
-				classifyOutcome(outcome)
-			}
-		}
-		return completedCount, passCount, failCount, totalCount
-	}
-	for jID, outcome := range latestOutcome {
-		if strings.HasPrefix(jID, "SCH-run-bundle-") {
-			classifyOutcome(outcome)
-		}
-	}
-	totalCount = completedCount
-	for rID := range runningIDs {
-		if strings.HasPrefix(rID, "SCH-run-bundle-") {
-			totalCount++
-		}
-	}
-	return completedCount, passCount, failCount, totalCount
-}
-
-func resolveBundleJobFingerprint(job *ScheduledJob) string {
-	if job.Metadata != nil {
-		if fp := objects.GetString(job.Metadata, KeyBundleCommandFingerprint); fp != "" {
-			return fp
-		}
-	}
-	cmdStr := job.Command
-	if len(job.CommandArgs) > 0 {
-		cmdStr += " " + strings.Join(job.CommandArgs, " ")
-	}
-	return FingerprintBundleCommand(cmdStr)
 }
 
 // startProcessGroupKiller watches cmdCtx and SIGKILLs processGroupID on cancel unless disarmed.

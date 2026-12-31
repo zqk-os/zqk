@@ -148,9 +148,6 @@ func TestExtended_RunWrapper_RetryHelpers(t *testing.T) {
 	if fNone != nil || sNone != nil {
 		t.Errorf("expected nil for non test job")
 	}
-
-	// 4. emitBundleProgress
-	rwh.emitBundleProgress(ctx, &ScheduledJob{ID: TestBundleJobIDPrefix + "sample"}, "started")
 }
 
 func TestExtended_Notifications_TierFormattingAndDisplay(t *testing.T) {

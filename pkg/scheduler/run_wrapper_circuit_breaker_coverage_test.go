@@ -87,7 +87,6 @@ func TestExtended_RunWrapperRetry_CircuitBreakerAndFailures(t *testing.T) {
 		stderrWriter,
 		writeEvent,
 		false, // streamedToFiles
-		true,  // isTestBundle
 		tmpDir,
 		5,
 		0,
@@ -113,7 +112,6 @@ func TestExtended_RunWrapperRetry_CircuitBreakerAndFailures(t *testing.T) {
 		stdoutWriter,
 		stderrWriter,
 		writeEvent,
-		false,
 		false,
 		tmpDir,
 		5,

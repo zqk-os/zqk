@@ -583,22 +583,9 @@ const TriggerQueuePollInterval = 1 * time.Second
 // without waiting for the ticker.
 var watchTriggerQueuePollInterval = TriggerQueuePollInterval
 
-// ExcessiveMissingTestBundleThreshold defines when missing SCH-run-* jobs in one dequeue batch
-// should emit an explicit "excessive" alert event.
-const ExcessiveMissingTestBundleThreshold = 10
-
-// maxTestBundleTriggerRetries is how many times we re-enqueue a missing SCH-run-* trigger
+// maxCacheMissTriggerRetries is how many times we re-enqueue a missing trigger
 // (after CAS reconcile + reload) before treating the ID as stale. Covers residual races without infinite loops.
-const maxTestBundleTriggerRetries = 3
-
-func batchContainsTestBundleJobID(requests []JobTriggerRequest) bool {
-	for _, r := range requests {
-		if strings.HasPrefix(r.JobID, TestBundleJobIDPrefix) {
-			return true
-		}
-	}
-	return false
-}
+const maxCacheMissTriggerRetries = 3
 
 // jobIDLooksLikeCrossProcessTimestampTestRunner matches scripts/test-runner.sh ids (SCH-<unix seconds>).
 // Exactly 10 digits: unix seconds through year 2286.
@@ -631,9 +618,6 @@ func jobIDAllDigitSuffixLen(jobID string, minLen, maxLen int) bool {
 }
 
 func triggerWarrantsCacheMissRetry(r JobTriggerRequest) bool {
-	if strings.HasPrefix(r.JobID, TestBundleJobIDPrefix) {
-		return true
-	}
 	if jobIDLooksLikeCASInstanceSchedulerJobID(r.JobID) {
 		return true
 	}
@@ -707,9 +691,6 @@ func prioritizeCachePrewarmTriggers(requests []JobTriggerRequest) []JobTriggerRe
 }
 
 func batchNeedsCASReconcileBeforeTriggerReload(requests []JobTriggerRequest) bool {
-	if batchContainsTestBundleJobID(requests) {
-		return true
-	}
 	for _, r := range requests {
 		if jobIDLooksLikeCrossProcessTimestampTestRunner(r.JobID) {
 			return true
@@ -821,7 +802,7 @@ func (q *JobTriggerQueue) ensureTriggerJobInCache(ctx context.Context, scheduler
 		// Daemon is shutting down. Requeue the remainder of the batch to prevent dropped triggers.
 		remainder := append([]JobTriggerRequest{request}, requests[idx+1:]...)
 		if err := q.EnqueueTriggerRequestStructs(remainder); err != nil {
-			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
+			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueNotFoundRetry).
 				WithError(err).
 				Log()
 		}
@@ -848,12 +829,12 @@ func (q *JobTriggerQueue) ensureTriggerJobInCache(ctx context.Context, scheduler
 	return false, false
 }
 
-func (q *JobTriggerQueue) handleMissingTriggerJob(ctx context.Context, scheduler *Scheduler, request JobTriggerRequest, didReloadForBatch bool, missingTestBundleJobs map[string]bool) {
+func (q *JobTriggerQueue) handleMissingTriggerJob(ctx context.Context, scheduler *Scheduler, request JobTriggerRequest, didReloadForBatch bool) {
 	errMsg := "job not found: " + request.JobID
 	if triggerWarrantsCacheMissRetry(request) {
 		// Re-enqueue so transient CAS/list lag after cross-process bulk create does not drop
 		// triggers (queue is dequeue-and-clear; without re-queue work is lost).
-		if request.ReloadRetries < maxTestBundleTriggerRetries {
+		if request.ReloadRetries < maxCacheMissTriggerRetries {
 			reEnqErr := q.EnqueueTriggerRequestStructs([]JobTriggerRequest{{
 				JobID:         request.JobID,
 				RequestedAt:   time.Now(),
@@ -863,19 +844,19 @@ func (q *JobTriggerQueue) handleMissingTriggerJob(ctx context.Context, scheduler
 			}})
 			if reEnqErr == nil {
 				scheduler.EmitTriggerQueueEvent(map[string]any{
-					objects.FieldKeyEventType: "trigger_queue_test_bundle_requeued",
+					objects.FieldKeyEventType: "trigger_queue_reload_retry",
 					"message":                 "Re-queued trigger; job not in cache yet (retry after CAS/reload)",
 					triggerQueueKeyJobID:      request.JobID,
 					"reload_retries":          request.ReloadRetries + 1,
-					"max_retries":             maxTestBundleTriggerRetries,
+					"max_retries":             maxCacheMissTriggerRetries,
 				})
-				SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueRequeuedTestBundleRetry).
+				SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueReloadRetry).
 					JobID(request.JobID).
 					Int("reload_retries", request.ReloadRetries+1).
 					Log()
 				return
 			}
-			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueTestBundle).
+			SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueFailedReenqueueNotFoundRetry).
 				JobID(request.JobID).
 				WithError(reEnqErr).
 				Log()
@@ -883,8 +864,7 @@ func (q *JobTriggerQueue) handleMissingTriggerJob(ctx context.Context, scheduler
 		if triggerIsCLIOneShot(request) {
 			scheduler.FailJobAdmission(ctx, request.JobID, admissionReasonNotInCache)
 		} else {
-			missingTestBundleJobs[request.JobID] = true
-			SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueSkippedStaleTestBundle).
+			SchedulerTriggerQueueLog(q.logger).Info(LogEventSchedulerTriggerQueueSkippedNotInCache).
 				JobID(request.JobID).
 				Int("reload_retries", request.ReloadRetries).
 				Log()
@@ -993,36 +973,6 @@ func classifyDeferralError(err error) (eventType, reason string) {
 	}
 }
 
-func (q *JobTriggerQueue) reportMissingTestBundleJobs(scheduler *Scheduler, missingTestBundleJobs map[string]bool) {
-	if len(missingTestBundleJobs) == 0 {
-		return
-	}
-	missingIDs := make([]string, 0, len(missingTestBundleJobs))
-	for jobID := range missingTestBundleJobs {
-		missingIDs = append(missingIDs, jobID)
-	}
-	scheduler.EmitTriggerQueueEvent(map[string]any{
-		objects.FieldKeyEventType: "trigger_queue_test_bundle_jobs_missing",
-		triggerQueueKeyMessage:    "Missing expected test-bundle jobs from trigger queue batch",
-		triggerQueueKeyCount:      len(missingIDs),
-		triggerQueueKeyJobIDs:     missingIDs,
-		"hint":                    paths.RewriteCanonicalCLIInvocations("Run `zqk test discover` then `zqk test run` to refresh kernel test_case objects."),
-	})
-	if len(missingIDs) >= ExcessiveMissingTestBundleThreshold {
-		scheduler.EmitTriggerQueueEvent(map[string]any{
-			objects.FieldKeyEventType: "trigger_queue_excessive_missing_test_bundles",
-			triggerQueueKeyMessage:    "Excessive missing test-bundle jobs detected in one trigger batch",
-			triggerQueueKeyCount:      len(missingIDs),
-			"threshold":               ExcessiveMissingTestBundleThreshold,
-			triggerQueueKeyJobIDs:     missingIDs,
-		})
-		SchedulerTriggerQueueLog(q.logger).Warn(LogEventSchedulerTriggerQueueExcessiveMissingTestBundles).
-			Int("missing_count", len(missingIDs)).
-			Int("threshold", ExcessiveMissingTestBundleThreshold).
-			Log()
-	}
-}
-
 // drainAndProcessTriggerBatch dequeues one batch from the trigger queue and invokes TriggerJob for each request.
 // Shared by WatchTriggerQueue so the first drain runs without waiting for the poll ticker (daemon must enqueue SCH-cache-prewarm before starting this watcher).
 func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, scheduler *Scheduler) {
@@ -1037,7 +987,6 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 
 	requests, didReloadForBatch := q.prepareTriggerBatch(ctx, scheduler, requests)
 	triggeredThisBatch := make(map[string]bool)
-	missingTestBundleJobs := make(map[string]bool)
 
 	// Process each request. Trigger each job_id at most once per batch to avoid duplicate heavy work.
 	for i, request := range requests {
@@ -1082,7 +1031,7 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 			return
 		}
 		if !inCache {
-			q.handleMissingTriggerJob(ctx, scheduler, request, didReloadForBatch, missingTestBundleJobs)
+			q.handleMissingTriggerJob(ctx, scheduler, request, didReloadForBatch)
 			continue
 		}
 
@@ -1094,7 +1043,6 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 		}
 		triggeredThisBatch[request.JobID] = true
 	}
-	q.reportMissingTestBundleJobs(scheduler, missingTestBundleJobs)
 }
 
 // WatchTriggerQueue watches for new trigger requests and processes them.

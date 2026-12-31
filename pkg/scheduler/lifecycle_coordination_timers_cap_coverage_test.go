@@ -164,8 +164,6 @@ func TestExtended_RunWrapperRetryHelpers(t *testing.T) {
 	if exec := rwh.getExecutor(); exec == nil {
 		t.Fatal("expected non-nil executor")
 	}
-
-	rwh.emitBundleProgress(context.Background(), job, "running")
 }
 
 func TestExtended_HourglassTimers(t *testing.T) {
@@ -370,13 +368,6 @@ func TestExtended_JobTriggerQueue(t *testing.T) {
 	ids := extractJobIDs(reqs)
 	if len(ids) != 2 || ids[0] != "j1" || ids[1] != "j2" {
 		t.Fatalf("unexpected ids: %v", ids)
-	}
-
-	if !batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: "SCH-run-bundle-1"}}) {
-		t.Fatal("expected true for bundle job")
-	}
-	if batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: "regular-job"}}) {
-		t.Fatal("expected false for regular job")
 	}
 
 	if !jobIDLooksLikeCrossProcessTimestampTestRunner("SCH-1700000000") {

@@ -154,10 +154,6 @@ func TestSchedulerLifecycle_TriggerQueueHelpers(t *testing.T) {
 	ids := extractJobIDs(reqs)
 	assert.Equal(t, []string{"SCH-1", "SCH-2", "SCH-3"}, ids)
 
-	// 2. batchContainsTestBundleJobID
-	assert.True(t, batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: TestBundleJobIDPrefix + "sample"}}))
-	assert.False(t, batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: "regular_job"}}))
-
 	// 3. jobIDLooksLikeCrossProcessTimestampTestRunner
 	assert.True(t, jobIDLooksLikeCrossProcessTimestampTestRunner("SCH-1234567890"))
 	assert.False(t, jobIDLooksLikeCrossProcessTimestampTestRunner("SCH-short"))
@@ -172,7 +168,7 @@ func TestSchedulerLifecycle_TriggerQueueHelpers(t *testing.T) {
 	assert.False(t, jobIDAllDigitSuffixLen("SCH-12", 3, 6))
 
 	// 6. triggerWarrantsCacheMissRetry
-	assert.True(t, triggerWarrantsCacheMissRetry(JobTriggerRequest{JobID: TestBundleJobIDPrefix + "testbundle"}))
+	assert.False(t, triggerWarrantsCacheMissRetry(JobTriggerRequest{JobID: TestBundleJobIDPrefix + "testbundle"}))
 	assert.True(t, triggerWarrantsCacheMissRetry(JobTriggerRequest{TriggerOrigin: TriggerOriginCLISubmit}))
 	assert.False(t, triggerWarrantsCacheMissRetry(JobTriggerRequest{JobID: "standard_background_timer"}))
 

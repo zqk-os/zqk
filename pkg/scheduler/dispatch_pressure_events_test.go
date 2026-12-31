@@ -34,7 +34,7 @@ func TestShouldReenqueueTriggerAfterDispatchDrop(t *testing.T) {
 				ConcurrentAllowed: true,
 			},
 			prior:    jobExecReasonPackageConcurrencyLimit,
-			wantReen: true,
+			wantReen: false,
 		},
 		{
 			name: "maintenance_conflict",
@@ -64,7 +64,7 @@ func TestShouldReenqueueTriggerAfterDispatchDrop(t *testing.T) {
 				ConcurrentAllowed: true,
 			},
 			prior:    jobExecReasonConflict,
-			wantReen: true,
+			wantReen: false,
 		},
 	}
 	for _, tc := range cases {
@@ -311,32 +311,17 @@ func TestReenqueueTriggerAfterDispatchDrop_ConcurrencyRetryLimit(t *testing.T) {
 
 	queue := NewJobTriggerQueue(dir)
 
-	// Attempts 1 to 3 should succeed and re-enqueue
-	for attempt := 1; attempt <= maxDispatchDropReenqueueRetries; attempt++ {
-		s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonPackageConcurrencyLimit)
-		if count := s.getDispatchDropRetryCount(job.ID); count != attempt {
-			t.Fatalf("attempt %d: got retry count %d, want %d", attempt, count, attempt)
-		}
-		reqs, err := queue.DequeueTriggerRequests(10)
-		if err != nil {
-			t.Fatalf("dequeue attempt %d: %v", attempt, err)
-		}
-		if len(reqs) != 1 || reqs[0].JobID != job.ID {
-			t.Fatalf("attempt %d: expected 1 request for %s, got %v", attempt, job.ID, reqs)
-		}
-	}
-
-	// Attempt 4 should exceed maxDispatchDropReenqueueRetries and NOT re-enqueue
+	// Legacy SCH-run-* jobs are no longer special-cased for re-enqueue on dispatch drop.
 	s.reenqueueTriggerAfterDispatchDrop(job, jobExecReasonPackageConcurrencyLimit)
-	if count := s.getDispatchDropRetryCount(job.ID); count != maxDispatchDropReenqueueRetries+1 {
-		t.Fatalf("attempt 4: got retry count %d, want %d", count, maxDispatchDropReenqueueRetries+1)
+	if count := s.getDispatchDropRetryCount(job.ID); count != 0 {
+		t.Fatalf("got retry count %d, want 0", count)
 	}
 	reqs, err := queue.DequeueTriggerRequests(10)
 	if err != nil {
-		t.Fatalf("dequeue attempt 4: %v", err)
+		t.Fatalf("dequeue: %v", err)
 	}
 	if len(reqs) != 0 {
-		t.Fatalf("attempt 4 should not re-enqueue, got %d requests", len(reqs))
+		t.Fatalf("expected 0 requests for legacy SCH-run-* job, got %v", reqs)
 	}
 
 	// Clearing retry count resets state

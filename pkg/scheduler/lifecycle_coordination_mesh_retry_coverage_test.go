@@ -243,12 +243,4 @@ func TestExtended_RunWrapperRetry_MeshCoordination(t *testing.T) {
 	if exe == nil {
 		t.Errorf("expected non-nil executor")
 	}
-
-	// 4. emitBundleProgress
-	ctx := context.Background()
-	bundleJob := &ScheduledJob{
-		ID:      "SCH-run-bundle-123",
-		JobType: JobTypeRunWrapper,
-	}
-	handler.emitBundleProgress(ctx, bundleJob, "bundle_running")
 }

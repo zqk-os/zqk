@@ -87,7 +87,7 @@ func TestSchedulerWave2ZeroQAAST_OperationalDynamicProof(t *testing.T) {
 
 	repoRoot := filepath.Join("..", "..", "..")
 	expectedHelpers := map[string][]string{
-		"pkg/scheduler/handlers_cap_orchestrator.go": {"resolveCAPStageInstruction", "executeActivePlanDispatches", "collectRecentCriticalTestJobs"},
+		"pkg/scheduler/handlers_cap_orchestrator.go": {"resolveCAPStageInstruction", "executeActivePlanDispatches", "collectCriticalTestCasePackages"},
 		"pkg/scheduler/hourglass.go":                 {"loadValidCheckinTimer", "processExpiredHourglassTimer", "ensureMissedDeadlineEscalation"},
 		"pkg/scheduler/job_trigger_queue.go":         {"acquireDequeueLock", "prepareTriggerBatch", "handleMissingTriggerJob"},
 		"pkg/scheduler/lifecycle_coordination.go":    {"buildMissedJobCompletionMap", "reconcileOneStaleTimerJob", "buildHealthMetricData"},

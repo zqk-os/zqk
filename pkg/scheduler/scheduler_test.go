@@ -583,10 +583,10 @@ func (s *safeTriggerQueueBuffer) Bytes() []byte {
 	return copied
 }
 
-// TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun verifies trigger-queue behavior when the batch
-// has a missing SCH-run-* ID first, then a real job (SCH-cache-prewarm). The batch includes SCH-run-* so CAS reconcile
-// + ReloadJobs run; SCH-cache-prewarm (in cache from initial load) should still be processed; stale SCH-run ID is summarized.
-func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
+// TestTriggerQueue_ProcessesValidJobsAlongsideMissingJob verifies trigger-queue behavior when the batch
+// has a missing job ID first, then a real job (SCH-cache-prewarm). SCH-cache-prewarm (in cache from initial load)
+// should still be processed, and the missing job emits trigger_queue_trigger_failed.
+func TestTriggerQueue_ProcessesValidJobsAlongsideMissingJob(t *testing.T) {
 	// No t.Parallel(): uses storage and global state
 	sched, testRoot, cleanup := setupTestScheduler(t)
 	t.Cleanup(cleanup)
@@ -598,8 +598,7 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 	sched.SetTriggerQueueEventWriter(&eventBuf)
 
 	queue := NewJobTriggerQueue(testRoot)
-	// Enqueue missing test-bundle ID first, then SCH-cache-prewarm. Stale SCH-run ID has no storage object; SCH-cache-prewarm should still be processed.
-	if err := queue.EnqueueTriggerRequests([]string{"SCH-run-pkg-scheduler-0", "SCH-cache-prewarm"}, ""); err != nil {
+	if err := queue.EnqueueTriggerRequests([]string{"SCH-missing-0", "SCH-cache-prewarm"}, ""); err != nil {
 		t.Fatalf("EnqueueTriggerRequests: %v", err)
 	}
 
@@ -611,9 +610,9 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 		queue.WatchTriggerQueue(ctx, sched)
 	})
 
-	// Poll deterministically until SCH-cache-prewarm is processed and missing bundle is summarized
+	// Poll deterministically until SCH-cache-prewarm is processed and missing job failure is recorded.
 	require.Eventually(t, func() bool {
-		var processedPrewarm, summarizedMissing bool
+		var processedPrewarm, sawMissingFail bool
 		scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
 		for scanner.Scan() {
 			line := bytes.TrimSpace(scanner.Bytes())
@@ -629,17 +628,19 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 				if evt["job_id"] == "SCH-cache-prewarm" {
 					processedPrewarm = true
 				}
-			case "trigger_queue_test_bundle_jobs_missing":
-				summarizedMissing = true
+			case "trigger_queue_trigger_failed":
+				if evt["job_id"] == "SCH-missing-0" {
+					sawMissingFail = true
+				}
 			}
 		}
-		return processedPrewarm && summarizedMissing
-	}, 6*time.Second, 15*time.Millisecond, "timed out waiting for trigger queue to process SCH-cache-prewarm and summarize missing test bundle")
+		return processedPrewarm && sawMissingFail
+	}, 6*time.Second, 15*time.Millisecond, "timed out waiting for trigger queue to process SCH-cache-prewarm and fail missing job")
 	cancel()
 	<-watchDone
 
-	var sawReloadFailed, sawSCH007Processing, sawMissingBundleSummary bool
-	schRunMissingCount := 0
+	var sawReloadFailed, sawSCH007Processing bool
+	missingFailCount := 0
 	scanner := bufio.NewScanner(bytes.NewReader(eventBuf.Bytes()))
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
@@ -658,11 +659,9 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 				sawSCH007Processing = true
 			}
 		case "trigger_queue_trigger_failed":
-			if evt["job_id"] == "SCH-run-pkg-scheduler-0" {
-				schRunMissingCount++
+			if evt["job_id"] == "SCH-missing-0" {
+				missingFailCount++
 			}
-		case "trigger_queue_test_bundle_jobs_missing":
-			sawMissingBundleSummary = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -671,16 +670,11 @@ func TestTriggerQueue_ReloadsForMissingJobSoNewTestBundlesRun(t *testing.T) {
 	if sawReloadFailed {
 		t.Error("expected no trigger_queue_reload_failed")
 	}
-	// SCH-cache-prewarm is in cache from initial load; it should still be processed.
 	if !sawSCH007Processing {
 		t.Error("expected trigger_queue_processing for SCH-cache-prewarm (real job in cache should be processed)")
 	}
-	// Stale SCH-run-* IDs should be summarized without per-ID trigger_failed noise.
-	if schRunMissingCount != 0 {
-		t.Errorf("expected zero per-id trigger failures for stale SCH-run-* id, got %d", schRunMissingCount)
-	}
-	if !sawMissingBundleSummary {
-		t.Error("expected trigger_queue_test_bundle_jobs_missing summary event for missing SCH-run-* jobs")
+	if missingFailCount != 1 {
+		t.Errorf("expected 1 trigger failure for missing job id, got %d", missingFailCount)
 	}
 }
 

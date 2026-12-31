@@ -51,7 +51,6 @@ const _sfxIDEPastePrefixSteps = "CURSOR_PASTE_PREFIX_STEPS"
 const _sfxIDEPasteApp = "IDE_PASTE_APP"
 const _sfxCVSPerTestLedgerMaxFailures = "CVS_LEDGER_MAX_FAILURES"
 const _sfxCRUDBaselineCount = "CRUD_BASELINE_COUNT"
-const _sfxDisableCriteriaAutoValidate = "DISABLE_CRITERIA_AUTO_VALIDATE"
 const _sfxDisableDesktopNotifications = "DISABLE_DESKTOP_NOTIFICATIONS"
 const _sfxTelemetryOptIn = "TELEMETRY_OPT_IN"
 const _sfxHostloadDisable = "HOSTLOAD_DISABLE"
@@ -295,13 +294,6 @@ func CVSPerTestLedgerMaxFailures() EnvVar {
 
 // CRUDBaselineCount returns the environment variable name for CRUD_BASELINE_COUNT (brand-prefixed).
 func CRUDBaselineCount() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxCRUDBaselineCount)} }
-
-// DisableCriteriaAutoValidate returns the environment variable name for DISABLE_CRITERIA_AUTO_VALIDATE (brand-prefixed).
-// When set to 1/true, the scheduler does not apply criteria status=validated from green SCH-run-* test bundles
-// (criteria_verification_satisfied). Unset: allow auto-apply (opt-out).
-func DisableCriteriaAutoValidate() EnvVar {
-	return EnvVar{Key: brand.EnvVar(_sfxDisableCriteriaAutoValidate)}
-}
 
 // DisableDesktopNotifications returns the environment variable name for DISABLE_DESKTOP_NOTIFICATIONS (brand-prefixed).
 // When set to any non-empty value, scheduler and agent-feed OS banners (osascript, notify-send,
