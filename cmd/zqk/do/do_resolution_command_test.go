@@ -119,16 +119,6 @@ func createCycle136CASPlanAndCrit(
 	}
 	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, crit, "awaiting_verification")
 
-	tc := map[string]any{
-		objects.FieldKeyKind:            objects.KindTestCase,
-		objects.FieldKeyID:              testID,
-		objects.FieldKeyTitle:           "Coverage Test Case",
-		objects.FieldKeyStatus:          objects.ObjectStatusActive,
-		objects.FieldKeyCriteriaRefs:    []any{critID},
-		objects.FieldKeyBacklogItemRefs: []any{bliID},
-	}
-	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, tc, objects.ObjectStatusActive)
-
 	plan := map[string]any{
 		objects.FieldKeyKind:   objects.KindPriorityPlan,
 		objects.FieldKeyID:     "PRI-LIVE-001",

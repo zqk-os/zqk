@@ -3,9 +3,6 @@ package broker
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,15 +27,11 @@ const (
 	serveStatusListening     = "listening"
 	serveSocketModeLabel     = "0600"
 	serveDefaultDrainTimeout = 5 * time.Second
-	serveTrustedKeysDirName  = "trusted_keys"
-	servePubKeyFileExt       = ".pub"
 
 	outputFormatJSON  = "json"
 	outputFormatYAML  = "yaml"
 	outputFormatTable = "table"
 	outputFormatText  = "text"
-
-	ed25519PubKeyHexLen = ed25519.PublicKeySize * 2
 )
 
 // ServeOptions configures the local privileged capability broker Unix-socket listener.
@@ -250,71 +243,11 @@ func validateServeSocketOverride(sockPath string) error {
 }
 
 func loadTrustedEd25519Keys(projectRoot string, extraPaths []string) (map[string]ed25519.PublicKey, error) {
-	keys := make(map[string]ed25519.PublicKey)
-
-	keysDir := filepath.Join(guard.GuardDir(projectRoot), serveTrustedKeysDirName)
-	entries, err := fileutil.ReadDir(keysDir)
-	if err != nil && !fileutil.IsNotExist(err) {
-		return nil, errfmt.Newf("broker serve: read trusted keys directory %s", keysDir).Wrap(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), servePubKeyFileExt) {
-			continue
-		}
-		keyPath := filepath.Join(keysDir, entry.Name())
-		pub, loadErr := loadEd25519PublicKey(keyPath)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		keys[guard.Ed25519KeyID(pub)] = pub
-	}
-
-	for _, rawPath := range extraPaths {
-		p := strings.TrimSpace(rawPath)
-		if p == emptyValue {
-			continue
-		}
-		pub, loadErr := loadEd25519PublicKey(p)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		keys[guard.Ed25519KeyID(pub)] = pub
-	}
-	return keys, nil
+	return guard.LoadTrustedEd25519Keys(projectRoot, extraPaths)
 }
 
 func loadEd25519PublicKey(keyPath string) (ed25519.PublicKey, error) {
-	data, err := fileutil.ReadFile(keyPath)
-	if err != nil {
-		return nil, errfmt.Newf("read ed25519 public key %s", keyPath).Wrap(err)
-	}
-
-	if block, rest := pem.Decode(data); block != nil && len(rest) >= 0 {
-		parsed, parseErr := x509.ParsePKIXPublicKey(block.Bytes)
-		if parseErr != nil {
-			return nil, errfmt.Newf("parse PKIX ed25519 public key %s", keyPath).Wrap(parseErr)
-		}
-		pub, ok := parsed.(ed25519.PublicKey)
-		if !ok || len(pub) != ed25519.PublicKeySize {
-			return nil, errfmt.Errorf("key %s is not an Ed25519 public key", keyPath)
-		}
-		return pub, nil
-	}
-
-	trimmed := strings.TrimSpace(string(data))
-	if len(trimmed) == ed25519PubKeyHexLen {
-		raw, decErr := hex.DecodeString(trimmed)
-		if decErr == nil && len(raw) == ed25519.PublicKeySize {
-			return ed25519.PublicKey(raw), nil
-		}
-	}
-	if len(data) == ed25519.PublicKeySize {
-		pubCopy := make(ed25519.PublicKey, ed25519.PublicKeySize)
-		copy(pubCopy, data)
-		return pubCopy, nil
-	}
-
-	return nil, errfmt.Errorf("unsupported ed25519 public key format in %s (expected PKIX PEM, 64-char hex, or raw 32-byte key)", keyPath)
+	return guard.LoadEd25519PublicKeyFile(keyPath)
 }
 
 func printServeReadyHuman(cmd *cobra.Command, r ServeReadyReport) {

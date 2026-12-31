@@ -65,13 +65,6 @@ func TestVerifyCompletionIntegration(t *testing.T) {
 	require.NoError(t, fs.Update(ctx, secCtx, acID, critObj))
 
 	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
-		objects.FieldKeyKind:   objects.KindPriorityPlan,
-		objects.FieldKeyID:     "PRI-1",
-		objects.FieldKeyTitle:  "Integration priority plan",
-		objects.FieldKeyStatus: objects.ObjectStatusActive,
-	}, objects.ObjectStatusActive)
-
-	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
 		objects.FieldKeyKind:   objects.KindMilestone,
 		objects.FieldKeyID:     "MIL-1",
 		objects.FieldKeyTitle:  "Integration milestone",
