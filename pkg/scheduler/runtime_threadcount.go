@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"io"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,7 +23,11 @@ func GetRuntimeThreadCount() int {
 		return 0
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
+	return parseRuntimeThreadCount(f)
+}
+
+func parseRuntimeThreadCount(r io.Reader) int {
+	scanner := bufio.NewScanner(r)
 	prefix := "Threads:"
 	for scanner.Scan() {
 		line := scanner.Text()
