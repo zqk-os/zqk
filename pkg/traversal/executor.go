@@ -1778,7 +1778,8 @@ func (e *QueryExecutor) aggregateRow(bindings []map[string]string, returns []Pro
 		case "MAX":
 			row[hdr] = e.extremeValue(bindings, ret, 1)
 		case "SUM":
-			sum, _ := e.numericAggregateStats(bindings, ret)
+			sum, count := e.numericAggregateStats(bindings, ret)
+			_ = count
 			row[hdr] = sum
 		case "AVG":
 			sum, count := e.numericAggregateStats(bindings, ret)
