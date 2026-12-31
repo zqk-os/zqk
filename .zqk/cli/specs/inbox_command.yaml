@@ -18,3 +18,13 @@ requires_scheduler_check: false
 subcommands:
   - name: list
     spec_ref: inbox/list_command.yaml
+  - name: lookup
+    spec_ref: inbox/lookup_command.yaml
+  - name: ask
+    spec_ref: inbox/ask_command.yaml
+  - name: answer
+    spec_ref: inbox/answer_command.yaml
+  - name: revoke
+    spec_ref: inbox/revoke_command.yaml
+  - name: apply-defaults
+    spec_ref: inbox/apply_defaults_command.yaml

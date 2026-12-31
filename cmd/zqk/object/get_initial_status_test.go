@@ -5,7 +5,9 @@ package object
 import (
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"gopkg.in/yaml.v3"
@@ -70,6 +72,12 @@ func TestBacklogItemCreate_UsesStatusConceptual(t *testing.T) {
 	}
 
 	obj := createTestObject(pplanKindBacklogItem, "BLI-001", kindFields, 0)
+	if fs, fsErr := storage.NewFileObjectStorage(testEnv.GetTestRoot()); fsErr != nil {
+		t.Fatalf("open storage: %v", fsErr)
+	} else {
+		seedGoalG123(t, fs, pkgctx.NewSystemSecurityContext())
+		_ = fs.Shutdown(pkgctx.NewSystemContext())
+	}
 	status, _ := obj[objects.FieldKeyStatus].(string)
 	if status != objects.ObjectStatusConceptual {
 		t.Fatalf("expected createTestObject status=%s, got %q", objects.ObjectStatusConceptual, status)

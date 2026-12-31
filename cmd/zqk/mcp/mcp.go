@@ -3,6 +3,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +31,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -122,6 +125,9 @@ func NewServeCmd() *cobra.Command {
 		if err := flags.Err(); err != nil {
 			return err
 		}
+		if err := validateServeTLSOptions(); err != nil {
+			return err
+		}
 		if _, err := mcp.ResolveToolProfile(serveProfile, nil); err != nil {
 			return err
 		}
@@ -136,6 +142,31 @@ func applyServeTLSOptions(certFlag, keyFlag, caFlag string) {
 	tlsCert = tlsOpts.CertFile
 	tlsKey = tlsOpts.KeyFile
 	tlsCA = tlsOpts.CAFile
+}
+
+func validateServeTLSOptions() error {
+	if tlsCA != "" && (tlsCert == "" || tlsKey == "") {
+		return errfmt.Errorf("--tls-ca requires both --tls-cert and --tls-key for mTLS")
+	}
+	if (tlsCert != "" && tlsKey == "") || (tlsCert == "" && tlsKey != "") {
+		return errfmt.Errorf("both --tls-cert and --tls-key are required for TLS")
+	}
+	if tlsCert != "" && tlsKey != "" {
+		if _, err := tls.LoadX509KeyPair(tlsCert, tlsKey); err != nil {
+			return errfmt.Newf("invalid TLS certificate/key pair").Wrap(err)
+		}
+	}
+	if tlsCA != "" {
+		caBytes, err := fileutil.ReadFile(tlsCA)
+		if err != nil {
+			return errfmt.Newf("failed to read TLS CA certificate").Wrap(err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caBytes) {
+			return errfmt.Errorf("failed to parse TLS CA certificate PEM from %s", tlsCA)
+		}
+	}
+	return nil
 }
 
 func prepareMCPServeServer(cmd *cobra.Command, initCtx *pkgctx.CliInitializationContext) (*mcp.Server, logging.Logger, error) {

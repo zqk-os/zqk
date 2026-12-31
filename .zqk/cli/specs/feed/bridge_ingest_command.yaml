@@ -42,6 +42,18 @@ flags:
     type: "bool"
     default: false
     description: "Do not wake the peer (stamp the feed only)"
+  - name: "signature"
+    type: "string"
+    default: ""
+    description: "Webhook HMAC signature header value for payload verification"
+  - name: "timestamp"
+    type: "string"
+    default: ""
+    description: "Webhook replay-protection timestamp header value"
+  - name: "allow-unverified"
+    type: "bool"
+    default: false
+    description: "Allow unverified CLI ingest (tagged untrusted, not recorded as trusted steering)"
 
 args:
   type: "no_args"

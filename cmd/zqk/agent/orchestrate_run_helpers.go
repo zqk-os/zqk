@@ -447,7 +447,8 @@ func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState,
 			"run_id": state.opts.SessionID,
 			"item":   title,
 		})
-		if createErr := state.sp.Create(pkgctx.WithPromoteOnCreate(ctx), state.secCtx, agentTask); createErr != nil {
+		createCtx := storage.WithCLIOperation(storage.WithSkipWriteBehind(pkgctx.WithPromoteOnCreate(ctx)))
+		if createErr := state.sp.Create(createCtx, state.secCtx, agentTask); createErr != nil {
 			recordOrchestratedAuditEvent(ctx, state, string(audit_event.EventTypePromptRunError), fmt.Sprintf("Prompt Run Error: %s", title), map[string]any{
 				"run_id": state.opts.SessionID,
 				"item":   title,
@@ -460,6 +461,11 @@ func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState,
 			return "", errfmt.Errorf("created agent task has no id")
 		}
 		taskID = createdID
+		if state.proc != nil && state.proc.ProjectRoot() != "" {
+			if syncErr := storage.SyncCASIndexMapping(state.proc.ProjectRoot(), objects.KindAgentTask, taskID); syncErr != nil {
+				logging.LogSwallowedError(syncErr)
+			}
+		}
 	}
 
 	if taskID != "" {

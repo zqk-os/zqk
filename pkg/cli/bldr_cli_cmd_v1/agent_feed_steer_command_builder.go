@@ -24,7 +24,7 @@ func NewAgentFeedSteerCommandBuilder() *cobra.Command {
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("message", "m", "", "Steering message body")
-	builder.AddStringFlag("agent-id", "", "human", "Caller agent id stamp")
+	builder.AddStringFlag("agent-id", "", "", "Caller agent id stamp (required for agent/non-interactive seats)")
 	builder.AddStringFlag("feed-id", "", "", "Fail if the lite feed_id differs from this value")
 	builder.AddBoolFlag("no-ack", "", false, "Do not append a kernel self-ACK line")
 	builder.AddBoolFlag("no-wake", "", false, "Do not wake the peer (stamp the feed only)")

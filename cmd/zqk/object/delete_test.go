@@ -20,6 +20,16 @@ func seedDeleteTargetObject(t *testing.T, provider storage.ObjectStorageProvider
 	ctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 
+	if exists, err := provider.Exists(ctx, secCtx, "PRI-DEL-001"); err == nil && !exists {
+		plan := map[string]any{
+			objects.FieldKeyID:     "PRI-DEL-001",
+			objects.FieldKeyKind:   objects.KindPriorityPlan,
+			objects.FieldKeyTitle:  "Delete Test Priority Plan",
+			objects.FieldKeyStatus: objects.ObjectStatusActive,
+		}
+		storage.CreateCASVisible(t, provider, ctx, secCtx, plan, objects.ObjectStatusActive)
+	}
+
 	obj := map[string]any{
 		objects.FieldKeyID:                       id,
 		objects.FieldKeyKind:                     objects.KindBacklogItem,

@@ -68,6 +68,9 @@ const ObjectStatusOpen = "open"
 // ObjectStatusBlocked is the normalized lifecycle status for blocked objects.
 const ObjectStatusBlocked = "blocked"
 
+// ObjectStatusWaiting is the normalized lifecycle status for objects in a first-class waiting state.
+const ObjectStatusWaiting = "waiting"
+
 // ObjectStatusCompleted is the normalized lifecycle status for completed objects.
 const ObjectStatusCompleted = "completed"
 

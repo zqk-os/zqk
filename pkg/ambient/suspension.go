@@ -10,27 +10,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-type snapshotOps struct {
-	create func(objects []map[string]any, timestamp time.Time, logger logging.Logger) (*storage.CompressedSnapshot, error)
-	write  func(cs *storage.CompressedSnapshot, filePath string) error
-	read   func(filePath string) (*storage.CompressedSnapshot, error)
-	expand func(cs *storage.CompressedSnapshot) ([]map[string]any, error)
-}
-
-var defaultSnapshotOps = snapshotOps{
-	create: storage.CreateCompressedSnapshot,
-	write:  storage.WriteCompressedSnapshot,
-	read:   storage.ReadCompressedSnapshot,
-	expand: func(cs *storage.CompressedSnapshot) ([]map[string]any, error) { return cs.Expand() },
-}
-
 // SuspendContext packages an agent's state into a .csnap file for later resumption.
 // Returns the file path of the saved snapshot.
 func SuspendContext(projectRoot, agentID string, state map[string]any, logger logging.Logger) (string, error) {
-	return suspendContextWithOps(projectRoot, agentID, state, logger, defaultSnapshotOps)
-}
-
-func suspendContextWithOps(projectRoot, agentID string, state map[string]any, logger logging.Logger, ops snapshotOps) (string, error) {
 	if projectRoot == "" {
 		return "", errfmt.Errorf("project root is required")
 	}
@@ -42,7 +24,7 @@ func suspendContextWithOps(projectRoot, agentID string, state map[string]any, lo
 	}
 
 	timestamp := time.Now()
-	cs, err := ops.create([]map[string]any{state}, timestamp, logger)
+	cs, err := storage.CreateCompressedSnapshot([]map[string]any{state}, timestamp, logger)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to create compressed snapshot", err).
 			String("agent_id", agentID).
@@ -53,7 +35,7 @@ func suspendContextWithOps(projectRoot, agentID string, state map[string]any, lo
 	filename := agentID + storage.CompressedSnapshotFileExtension
 	filePath := filepath.Join(projectRoot, paths.ProjectStateDir, "suspended_agents", filename)
 
-	if err := ops.write(cs, filePath); err != nil {
+	if err := storage.WriteCompressedSnapshot(cs, filePath); err != nil {
 		logging.Fluent(logger).Error("Failed to write compressed snapshot", err).
 			String("agent_id", agentID).
 			String("file_path", filePath).
@@ -71,10 +53,6 @@ func suspendContextWithOps(projectRoot, agentID string, state map[string]any, lo
 
 // WakeContext re-hydrates an agent's state from a .csnap file.
 func WakeContext(projectRoot, agentID string, logger logging.Logger) (map[string]any, error) {
-	return wakeContextWithOps(projectRoot, agentID, logger, defaultSnapshotOps)
-}
-
-func wakeContextWithOps(projectRoot, agentID string, logger logging.Logger, ops snapshotOps) (map[string]any, error) {
 	if projectRoot == "" {
 		return nil, errfmt.Errorf("project root is required")
 	}
@@ -85,7 +63,7 @@ func wakeContextWithOps(projectRoot, agentID string, logger logging.Logger, ops 
 	filename := agentID + storage.CompressedSnapshotFileExtension
 	filePath := filepath.Join(projectRoot, paths.ProjectStateDir, "suspended_agents", filename)
 
-	cs, err := ops.read(filePath)
+	cs, err := storage.ReadCompressedSnapshot(filePath)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to read compressed snapshot", err).
 			String("agent_id", agentID).
@@ -94,7 +72,7 @@ func wakeContextWithOps(projectRoot, agentID string, logger logging.Logger, ops 
 		return nil, errfmt.Errorf("failed to read compressed snapshot from %s: %w", filePath, err)
 	}
 
-	objects, err := ops.expand(cs)
+	objects, err := cs.Expand()
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to expand compressed snapshot", err).
 			String("agent_id", agentID).

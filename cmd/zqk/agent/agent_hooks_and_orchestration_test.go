@@ -434,6 +434,18 @@ func TestElevation_Cycle92_Orchestrate_Reuse_Comprehensive(t *testing.T) {
 	}
 	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), sec, taskPri))
 
+	bliBeta := map[string]any{
+		objects.FieldKeyID:                 "BLI-DISTINCT-BETA-02",
+		objects.FieldKeyKind:               objects.KindBacklogItem,
+		objects.FieldKeyTitle:              "Deliver Feature Beta",
+		objects.FieldKeyStatus:             objects.ObjectStatusPlanned,
+		objects.FieldKeyPriorityPlanRef:    planID,
+		objects.FieldKeyAssigneePersonaRef: "PER-INPROCESS-ENGINEER",
+		objects.FieldKeyDescription:        "Backlog item for reuse pipeline task test",
+		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+	}
+	require.NoError(t, provider.Create(ctx, sec, bliBeta))
+
 	taskPipeID := "ATK-PIPE-REUSE-002"
 	taskPipe := map[string]any{
 		objects.FieldKeyID:                 taskPipeID,

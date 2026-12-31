@@ -71,10 +71,13 @@ func TestWave1_FileRename_SuccessAndReferenceRewrite(t *testing.T) {
 		objects.FieldKeyTitle:         "Different Kind Prefix Dependent",
 		objects.FieldKeyDescription:   "References milestone:GOAL-REN-SRC so goal rename produces empty updates",
 		objects.FieldKeyStatus:        "originated",
-		"parent_ref":                  "milestone:GOAL-REN-SRC",
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
 	require.NoError(t, env.fos.Create(env.cliCtx, env.secCtx, noOpObj))
+	noOpObj["parent_ref"] = "milestone:GOAL-REN-SRC"
+	noOpYAML, marshalErr := env.fos.yamlMarshalForPersistence(noOpObj)
+	require.NoError(t, marshalErr)
+	require.NoError(t, env.fos.WriteObjectToDraftPlane("REQ-REN-NOOP", objects.KindRequirement, noOpYAML))
 
 	require.NoError(t, env.fos.Rename(env.cliCtx, env.secCtx, "GOAL-REN-SRC", "GOAL-REN-DST", true))
 
@@ -82,11 +85,9 @@ func TestWave1_FileRename_SuccessAndReferenceRewrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Source Goal", objects.GetString(renamed, objects.FieldKeyTitle))
 
-	// Add self-reference on renamed object so findDependents returns GOAL-REN-DST (exercises dependentID == newID skip)
-	allowCoreCtx := pkgctx.WithAllowCoreObjectDelete(env.cliCtx)
-	require.NoError(t, env.fos.Update(allowCoreCtx, env.secCtx, "GOAL-REN-DST", map[string]any{"parent_ref": "GOAL-REN-SRC"}))
-
 	// Exercise updateReferencesForRenamedObject directly across string, []any, no-op, and self-skip paths
+	// (Adding GOAL-REN-DST -> GOAL-REN-SRC in revIdx exercises the dependentID == newID skip.)
+	allowCoreCtx := pkgctx.WithAllowCoreObjectDelete(env.cliCtx)
 	revIdx := GetGlobalReverseReferenceIndex()
 	revIdx.AddReference("REQ-REN-DEP1", "GOAL-REN-SRC")
 	revIdx.AddReference("BLI-REN-DEP2", "GOAL-REN-SRC")

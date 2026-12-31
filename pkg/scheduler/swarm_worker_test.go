@@ -58,13 +58,17 @@ func writePeerSeatsForSwarm(t *testing.T, root string, seats map[string]agentfee
 // MockStorage just for this test
 type mockSwarmStorage struct {
 	storage.ObjectStorageProvider
-	mu   sync.RWMutex
-	task map[string]any
+	mu       sync.RWMutex
+	task     map[string]any
+	profiles []map[string]any
 }
 
 func (m *mockSwarmStorage) List(ctx context.Context, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if filter.Kind == objects.KindProviderProfile {
+		return &storage.QueryResult{Objects: m.profiles}, nil
+	}
 	if filter.Kind != objects.KindAgentTask {
 		return &storage.QueryResult{Objects: []map[string]any{}}, nil
 	}
@@ -143,6 +147,17 @@ func TestPollAndSpawnSwarmTasks(t *testing.T) {
 
 	mockStorage := &mockSwarmStorage{
 		task: task,
+		profiles: []map[string]any{
+			{
+				objects.FieldKeyID:           "PPRV-SWARM-TEST",
+				objects.FieldKeyKind:         objects.KindProviderProfile,
+				objects.FieldKeyTitle:        "Test Standard Profile",
+				objects.FieldKeyModelTier:    "standard",
+				objects.FieldKeyModelID:      "test-model",
+				objects.FieldKeyEndpointType: "openai_compatible",
+				objects.FieldKeyBaseURL:      "http://127.0.0.1:11434/v1",
+			},
+		},
 	}
 
 	s := &Scheduler{
@@ -296,6 +311,17 @@ func TestSwarmWorkerRunLoop(t *testing.T) {
 
 	mockStorage := &mockSwarmStorage{
 		task: task,
+		profiles: []map[string]any{
+			{
+				objects.FieldKeyID:           "PPRV-SWARM-TEST",
+				objects.FieldKeyKind:         objects.KindProviderProfile,
+				objects.FieldKeyTitle:        "Test Standard Profile",
+				objects.FieldKeyModelTier:    "standard",
+				objects.FieldKeyModelID:      "test-model",
+				objects.FieldKeyEndpointType: "openai_compatible",
+				objects.FieldKeyBaseURL:      "http://127.0.0.1:11434/v1",
+			},
+		},
 	}
 
 	s := &Scheduler{

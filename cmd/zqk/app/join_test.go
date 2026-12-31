@@ -3,6 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -141,4 +146,59 @@ func TestJoinCommand_WithMockTransport_Accepted(t *testing.T) {
 
 	// Execute again to trigger update path (Upsert) without alias (auto-alias)
 	assert.NoError(t, executeJoinWithIsolatedStorage(env, "http://mock-peer.mesh/mcp"))
+}
+
+func TestJoinCommand_RealPeerVerification_FailsClosedAndConnectsOverHTTP(t *testing.T) {
+	env := setupJoinIsolatedProject(t)
+	federation.SetDefaultTransport(nil)
+
+	// 1. Closed port must fail closed (never claim Peer identified / Trust Level: Verified).
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	closedAddr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+
+	cmd := NewJoinCmd()
+	var outBuf strings.Builder
+	cmd.SetOut(&outBuf)
+	cmd.SetContext(cli.WithStorageProvider(context.Background(), env.FileStorage))
+	cmd.SetArgs([]string{"http://" + closedAddr, "--interactive=false"})
+	err = cmd.Execute()
+	require.Error(t, err)
+	assert.NotContains(t, outBuf.String(), "Peer identified")
+	assert.NotContains(t, outBuf.String(), "Trust Level: Verified")
+
+	// 2. Real HTTP peer handshake succeeds and stores peer's public key.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/federation/handshake", r.URL.Path)
+		require.Equal(t, http.MethodPost, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(federation.HandshakeResponse{
+			Accepted:  true,
+			KernelID:  "KER-REAL-PEER-01",
+			PublicKey: "PUB-ED25519-REALPEERKEY",
+			Capabilities: []federation.Capability{
+				{Kind: "skill", ID: "storage", Name: "Object Storage"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cmdOK := NewJoinCmd()
+	var outOK strings.Builder
+	cmdOK.SetOut(&outOK)
+	cmdOK.SetContext(cli.WithStorageProvider(context.Background(), env.FileStorage))
+	cmdOK.SetArgs([]string{srv.URL, "--interactive=false", "--alias", "realpeer"})
+	require.NoError(t, cmdOK.Execute())
+	assert.Contains(t, outOK.String(), "Peer identified: KER-REAL-PEER-01")
+	assert.Contains(t, outOK.String(), "Trust Level:")
+
+	// Verify local IdentityManager does not use hostname placeholder.
+	localPub, pubErr := federation.NewIdentityManager(env.Root).GetPublicKey()
+	require.NoError(t, pubErr)
+	hostname, _ := os.Hostname()
+	if hostname != "" {
+		assert.NotContains(t, localPub, strings.ToUpper(strings.ReplaceAll(hostname, ".", "-")))
+	}
+	assert.True(t, strings.HasPrefix(localPub, "PUB-ED25519-"))
 }

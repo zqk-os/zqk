@@ -372,7 +372,6 @@ func synthesizeTaskObjects(manifest *pack.SwarmPackage, cleanName, goalID, miles
 			objects.FieldKeyMilestoneRefs:   []string{milestoneID},
 			objects.FieldKeyRequirementRefs: []string{reqID},
 			objects.FieldKeyCriteriaRefs:    []string{critInvID, critDynID, critAdvID},
-			objects.FieldKeyTestCaseRefs:    []string{tstID},
 			objects.FieldKeyPriority:        "p1",
 			objects.FieldKeyEstimatedEffort: "medium",
 			objects.FieldKeyPriorityPlanRef: planID,

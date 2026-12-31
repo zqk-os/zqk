@@ -49,7 +49,7 @@ func TestTryClaimConcurrentClaimHelperProcess(t *testing.T) {
 		t.Fatal("claim race helper missing required environment")
 	}
 
-	store, err := storage.GetFileObjectStorage(root)
+	store, err := storage.NewFileObjectStorage(root)
 	if err != nil {
 		t.Fatalf("open storage: %v", err)
 	}
@@ -115,9 +115,9 @@ func TestTryClaim_ConcurrentProcessesExactlyOneWinner(t *testing.T) {
 	root := t.TempDir()
 	storage.MustEnsureProcessSpecsLayoutForTest(t, root)
 
-	store, err := storage.GetFileObjectStorageForTest(root)
+	store, err := storage.NewFileObjectStorageForTest(root)
 	if err != nil {
-		t.Fatalf("GetFileObjectStorageForTest: %v", err)
+		t.Fatalf("NewFileObjectStorageForTest: %v", err)
 	}
 	t.Cleanup(func() {
 		if tearErr := storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, store)); tearErr != nil {

@@ -25,7 +25,7 @@ type sseFrame struct {
 func newGH3613Server(t *testing.T, pollInterval time.Duration) (*Server, string) {
 	t.Helper()
 	root := setupFeedTestRoot(t, "AGF-gh3613")
-	srv, err := New(Config{ProjectRoot: root, Token: "gh3613", SkipMCPProbe: true, StreamPollInterval: pollInterval})
+	srv, err := New(Config{ProjectRoot: root, Token: "gh3613", AllowArbitraryAgentID: true, SkipMCPProbe: true, StreamPollInterval: pollInterval})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -42,7 +42,7 @@ func afeRow(id string) string {
 
 // kernelChangeRow mirrors the id-less row cascade_on_object_change.go appends.
 func kernelChangeRow(n int) string {
-	return fmt.Sprintf(`{"type":"kernel_change","project_root":"/p","kernel_name":"p","operation":"update","kind":"backlog_item","object_id":"BLI-%d","timestamp":"2026-12-27T00:00:00Z","message":"[KERNEL_CHANGE] BLI-%d"}`, n, n)
+	return fmt.Sprintf(`{"type":"kernel_change","kernel_name":"p","operation":"update","kind":"backlog_item","object_id":"BLI-%d","timestamp":"2026-12-27T00:00:00Z","message":"[KERNEL_CHANGE] BLI-%d"}`, n, n)
 }
 
 func writeGH3613Rows(t *testing.T, path string, rows ...string) {

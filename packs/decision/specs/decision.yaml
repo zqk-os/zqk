@@ -6,6 +6,87 @@ description: 'Decisions capture governance choices, linking goals, requirements,
 traits:
   - base_object_traits
 fields:
+  action_class:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: used for decision inbox lookup by action class.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: immutable
+      purpose: Action class governed by this standing decision.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - lookup
+      validation: Optional string.
+    field_profile_code: DEC-009
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
+  answer:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: records the chosen answer for standing decisions.
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: The recorded answer or approval choice for this decision.
+      security: non-sensitive
+      system_usage:
+        - display
+        - decision inbox
+      validation: Optional text.
+    field_profile_code: DEC-010
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: text
+    validation:
+      required: false
+  decided_by:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: records who made the decision.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Seat or account ID that recorded this decision.
+      security: non-sensitive
+      system_usage:
+        - attribution
+        - audit
+      validation: Optional string.
+    field_profile_code: DEC-011
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
   decision_refs:
     access:
       requires:
@@ -32,6 +113,87 @@ fields:
       - field_mutable_group
       - field_reference_group
     type: list
+    validation:
+      required: false
+  delegated_to:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: lists seats receiving delegated authority from this decision.
+      cardinality: many
+      criticality: association
+      default: []
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Seat or persona IDs granted delegated authority by this decision.
+      security: non-sensitive
+      system_usage:
+        - whats-next
+        - delegation
+      validation: List of seat/persona IDs.
+    field_profile_code: DEC-012
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: list
+    validation:
+      required: false
+  delegation:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: marks whether this decision establishes a standing delegation.
+      cardinality: zero_or_one
+      criticality: association
+      default: false
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: True if this standing decision delegates authority to seats.
+      security: non-sensitive
+      system_usage:
+        - whats-next
+        - delegation
+      validation: Boolean.
+    field_profile_code: DEC-013
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: boolean
+    validation:
+      required: false
+  expires_at:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: expires standing decisions automatically after TTL.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: RFC3339 timestamp when this standing decision expires.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - expiry
+      validation: RFC3339 timestamp.
+    field_profile_code: DEC-014
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
     validation:
       required: false
   goal_refs:
@@ -154,6 +316,61 @@ fields:
     type: list
     validation:
       required: false
+  project_scope:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: scopes standing decisions to a project or '*'.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Project scope for this standing decision.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - filtering
+      validation: Optional string.
+    field_profile_code: DEC-015
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
+  question_ref:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: links the decision back to the question it answered.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: question registry.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Reference to the question ID answered by this decision.
+      security: non-sensitive
+      system_usage:
+        - traceability
+        - decision inbox
+      validation: Optional question ID.
+    field_profile_code: DEC-016
+    permissions: r-x
+    semantic_type: reference
+    traits:
+      - field_mutable_group
+      - field_reference_group
+    type: string
+    validation:
+      required: false
   requirement_refs:
     access:
       requires:
@@ -179,6 +396,114 @@ fields:
       - field_mutable_group
       - field_reference_group
     type: list
+    validation:
+      required: false
+  revoke_reason:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: records why a standing decision was revoked.
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Reason provided when revoking this decision.
+      security: non-sensitive
+      system_usage:
+        - audit
+        - decision inbox
+      validation: Optional text.
+    field_profile_code: DEC-017
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: text
+    validation:
+      required: false
+  revoked:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: excludes revoked decisions from lookup and whats-next.
+      cardinality: zero_or_one
+      criticality: association
+      default: false
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: True if this standing decision has been revoked.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - revocation
+      validation: Boolean.
+    field_profile_code: DEC-018
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: boolean
+    validation:
+      required: false
+  revoked_at:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: records when the decision was revoked.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: RFC3339 timestamp when this decision was revoked.
+      security: non-sensitive
+      system_usage:
+        - audit
+        - decision inbox
+      validation: RFC3339 timestamp.
+    field_profile_code: DEC-019
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
+  revoked_by:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: records who revoked the decision.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Seat or account ID that revoked this decision.
+      security: non-sensitive
+      system_usage:
+        - audit
+        - decision inbox
+      validation: Optional string.
+    field_profile_code: DEC-020
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
     validation:
       required: false
   revisit:
@@ -210,6 +535,33 @@ fields:
     type: string
     validation:
       pattern: ^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$
+      required: false
+  seat_scope:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/executive.
+      automation_hooks: scopes standing decisions to specific seats or all seats.
+      cardinality: many
+      criticality: association
+      default: []
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Seat or persona IDs to which this standing decision applies (empty or ['*'] means all).
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - whats-next
+      validation: List of seat/persona IDs.
+    field_profile_code: DEC-021
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: list
+    validation:
       required: false
   workstream_refs:
     access:

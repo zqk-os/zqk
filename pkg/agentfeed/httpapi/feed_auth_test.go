@@ -44,7 +44,7 @@ func TestFeedAuth_HTTPStrictBearerAndFailClosedRoutes(t *testing.T) {
 	_, err := New(Config{ProjectRoot: root, Token: "", SkipMCPProbe: true})
 	require.Error(t, err)
 
-	srv, err := New(Config{ProjectRoot: root, Token: "super-secret-token", SkipMCPProbe: true})
+	srv, err := New(Config{ProjectRoot: root, Token: "super-secret-token", TokenAgentID: "worker-a", SkipMCPProbe: true})
 	require.NoError(t, err)
 	h := srv.Handler()
 
@@ -145,7 +145,7 @@ func TestHandleAck_ReturnsCompletedAwaits(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	srv, err := New(Config{ProjectRoot: root, Token: "ack-secret", SkipMCPProbe: true})
+	srv, err := New(Config{ProjectRoot: root, Token: "ack-secret", TokenAgentID: "worker-a", SkipMCPProbe: true})
 	require.NoError(t, err)
 	body, err := json.Marshal(map[string]any{
 		"in_reply_to": steer.EventID,

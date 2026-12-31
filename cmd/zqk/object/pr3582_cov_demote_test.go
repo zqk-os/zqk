@@ -102,9 +102,14 @@ func TestRunDemote_ReportsUnreadableFlags(t *testing.T) {
 		demoteFlagReason: func(c *cobra.Command) {
 			c.Flags().String(demoteFlagTo, "", "")
 		},
+		demoteFlagReverse: func(c *cobra.Command) {
+			c.Flags().String(demoteFlagTo, "", "")
+			c.Flags().String(demoteFlagReason, "", "")
+		},
 		demoteFlagDryRun: func(c *cobra.Command) {
 			c.Flags().String(demoteFlagTo, "", "")
 			c.Flags().String(demoteFlagReason, "", "")
+			c.Flags().Bool(demoteFlagReverse, false, "")
 		},
 	} {
 		cmd := &cobra.Command{Use: "demote"}

@@ -142,6 +142,7 @@ func TestCycle135_BridgeIngestEdgeCases(t *testing.T) {
 			"--channel", "generic",
 			"--payload-file", payloadPath,
 			"--agent-id", "SEAT-BRIDGE-FILE",
+			"--allow-unverified",
 			"--format", "json")
 		require.NoError(t, err)
 		require.Contains(t, out, "success")
@@ -171,7 +172,8 @@ func TestCycle135_BridgeIngestEdgeCases(t *testing.T) {
 		_, err := executeFeedCommand(t, tempDir, provider, "bridge-ingest",
 			"--channel", "generic",
 			"--payload", `{"text":"test mismatch"}`,
-			"--feed-id", "FEED-MISMATCH-456")
+			"--feed-id", "FEED-MISMATCH-456",
+			"--allow-unverified")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "does not match --feed-id")
 	})
@@ -184,6 +186,7 @@ func TestCycle135_BridgeIngestEdgeCases(t *testing.T) {
 			"--to-agent-id", "SEAT-DEST",
 			"--no-ack",
 			"--no-wake",
+			"--allow-unverified",
 			"--format", "json")
 		require.NoError(t, err)
 		require.Contains(t, out, "success")
@@ -363,6 +366,7 @@ func TestCycle135_SteerAndWakeEdgeCases(t *testing.T) {
 
 	t.Run("steer non-interrupting and reprime flags", func(t *testing.T) {
 		out, err := executeFeedCommand(t, tempDir, provider, "steer",
+			"--agent-id", "SEAT-001",
 			"--message", "Background task update",
 			"--non-interrupting",
 			"--reprime",

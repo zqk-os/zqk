@@ -178,7 +178,9 @@ const (
 	// PeerSeatsFile is the local mesh seat→transport map under MeshStateSubdir.
 	PeerSeatsFile = "peer_seats.json"
 	// PeerAckAwaitsFile is the peer-ack await registry under MeshStateSubdir.
-	PeerAckAwaitsFile       = "peer_ack_awaits.json"
+	PeerAckAwaitsFile = "peer_ack_awaits.json"
+	// WaitsFile is the first-class wait state registry under MeshStateSubdir.
+	WaitsFile               = "waits.json"
 	BlockingCheckConfigFile = "blocking_check_config.yaml"
 	// HighVolumeKindsConfigFile is the canonical list of stream-backed kinds.
 	// Located under ProcessInternalConfigsDir. Drives streamStorageEnabledKinds in pkg/storage.
