@@ -256,6 +256,16 @@ func TestEvalParityCmd_RejectsMissingOriginalDirAndMissingTarget_GH2812(t *testi
 	assert.NoFileExists(t, filepath.Join(tmp, ".zqk", "eval", "parity", "ASK-NOPE.yaml"))
 }
 
+func runEvalReduceCmd(args ...string) (string, error) {
+	cmd := NewEvalCmd()
+	var outBuf, errBuf bytes.Buffer
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs(append([]string{"reduce"}, args...))
+	err := cmd.Execute()
+	return outBuf.String(), err
+}
+
 func TestEvalReduceCmd_FailClosedBoundaries_GH3741(t *testing.T) {
 	root, skillsDir, scenarioPath, runsDir := setupParityReduceFixture(t)
 	skillFile := filepath.Join(skillsDir, "SKILL-DEMO.md")
@@ -263,101 +273,41 @@ func TestEvalReduceCmd_FailClosedBoundaries_GH3741(t *testing.T) {
 
 	// 1. --baseline-probe with --repeats > 1 fails closed.
 	t.Chdir(root)
-	cmdProbeRep := NewEvalCmd()
-	var buf bytes.Buffer
-	cmdProbeRep.SetOut(&buf)
-	cmdProbeRep.SetErr(&buf)
-	cmdProbeRep.SetArgs([]string{
-		"reduce",
-		"--skill", skillFile,
-		"--scenario-set", scenarioPath,
-		"--runs-dir", runsDir,
-		"--baseline-probe",
-		"--repeats", "2",
-	})
-	err := cmdProbeRep.Execute()
+	_, err := runEvalReduceCmd("--skill", skillFile, "--scenario-set", scenarioPath, "--runs-dir", runsDir, "--baseline-probe", "--repeats", "2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--baseline-probe")
 	assert.Contains(t, err.Error(), "--repeats")
 
 	// 2. Missing run-3 under --repeats 3 fails closed.
-	cmdMissingRep := NewEvalCmd()
-	buf.Reset()
-	cmdMissingRep.SetOut(&buf)
-	cmdMissingRep.SetErr(&buf)
-	cmdMissingRep.SetArgs([]string{
-		"reduce",
-		"--skill", skillFile,
-		"--scenario-set", scenarioPath,
-		"--runs-dir", runsDir,
-		"--candidate-file", candFile,
-		"--repeats", "3",
-	})
-	err = cmdMissingRep.Execute()
+	_, err = runEvalReduceCmd("--skill", skillFile, "--scenario-set", scenarioPath, "--runs-dir", runsDir, "--candidate-file", candFile, "--repeats", "3")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "run-3")
 
 	// 3. Rejected candidate exits non-zero while still emitting structured output.
-	require.NoError(t, fileutil.WriteFile(filepath.Join(runsDir, "SKILL-DEMO", "candidate_reduced", "SCN-1", "run-1", "review.md"), []byte("Missing marker\n"), paths.FilePerm644))
-	cmdRejected := NewEvalCmd()
-	var outBuf, errBuf bytes.Buffer
-	cmdRejected.SetOut(&outBuf)
-	cmdRejected.SetErr(&errBuf)
-	cmdRejected.SetArgs([]string{
-		"reduce",
-		"--skill", skillFile,
-		"--scenario-set", scenarioPath,
-		"--runs-dir", runsDir,
-		"--candidate-file", candFile,
-		"--repeats", "1",
-		"-f", "json",
-	})
-	err = cmdRejected.Execute()
+	run1Review := filepath.Join(runsDir, "SKILL-DEMO", "candidate_reduced", "SCN-1", "run-1", "review.md")
+	require.NoError(t, fileutil.WriteFile(run1Review, []byte("Missing marker\n"), paths.FilePerm644))
+	out, err := runEvalReduceCmd("--skill", skillFile, "--scenario-set", scenarioPath, "--runs-dir", runsDir, "--candidate-file", candFile, "--repeats", "1", "-f", "json")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rejected")
 	var rejOut pkgeval.SkillReductionResult
-	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &rejOut))
+	require.NoError(t, json.Unmarshal([]byte(out), &rejOut))
 	assert.False(t, rejOut.Accepted)
 
 	// Restore run-1 review.md for subsequent checks.
-	require.NoError(t, fileutil.WriteFile(filepath.Join(runsDir, "SKILL-DEMO", "candidate_reduced", "SCN-1", "run-1", "review.md"), []byte("Finding: verified issue.\n"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(run1Review, []byte("Finding: verified issue.\n"), paths.FilePerm644))
 
 	// 4. Outside a zqk project: default --save-snapshot does not create .zqk, explicit --save-snapshot=true refuses.
 	nonProj := t.TempDir()
 	t.Chdir(nonProj)
-	cmdOutsideDefault := NewEvalCmd()
-	buf.Reset()
-	cmdOutsideDefault.SetOut(&buf)
-	cmdOutsideDefault.SetErr(&buf)
-	cmdOutsideDefault.SetArgs([]string{
-		"reduce",
-		"--skill", skillFile,
-		"--scenario-set", scenarioPath,
-		"--runs-dir", runsDir,
-		"--candidate-file", candFile,
-		"--repeats", "1",
-		"-f", "json",
-	})
-	require.NoError(t, cmdOutsideDefault.Execute())
+	out, err = runEvalReduceCmd("--skill", skillFile, "--scenario-set", scenarioPath, "--runs-dir", runsDir, "--candidate-file", candFile, "--repeats", "1", "-f", "json")
+	require.NoError(t, err)
 	var outsideRes pkgeval.SkillReductionResult
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &outsideRes))
+	require.NoError(t, json.Unmarshal([]byte(out), &outsideRes))
 	assert.True(t, outsideRes.Accepted)
 	assert.Nil(t, outsideRes.PreservedSnapshot)
 	assert.NoDirExists(t, filepath.Join(nonProj, paths.ProjectDataDir))
 
-	cmdOutsideExplicit := NewEvalCmd()
-	buf.Reset()
-	cmdOutsideExplicit.SetOut(&buf)
-	cmdOutsideExplicit.SetErr(&buf)
-	cmdOutsideExplicit.SetArgs([]string{
-		"reduce",
-		"--skill", skillFile,
-		"--scenario-set", scenarioPath,
-		"--runs-dir", runsDir,
-		"--candidate-file", candFile,
-		"--save-snapshot=true",
-	})
-	err = cmdOutsideExplicit.Execute()
+	_, err = runEvalReduceCmd("--skill", skillFile, "--scenario-set", scenarioPath, "--runs-dir", runsDir, "--candidate-file", candFile, "--save-snapshot=true")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--save-snapshot")
 }
