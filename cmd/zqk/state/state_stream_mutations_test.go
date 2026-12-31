@@ -60,6 +60,10 @@ func seedStateTreeHierarchy(t *testing.T, testRoot string) {
 	if err := sp.Create(sCtx, sec, req); err != nil {
 		t.Fatalf("create req failed: %v", err)
 	}
+	unmatchedReq := map[string]any{objects.FieldKeyID: "REQ-UNMATCHED-001", objects.FieldKeyKind: objects.KindRequirement, objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion, objects.FieldKeyTitle: "Unmatched Requirement", objects.FieldKeyDescription: "Unmatched Req Description", objects.FieldKeyStatus: objects.ObjectStatusActive}
+	if err := sp.Create(sCtx, sec, unmatchedReq); err != nil {
+		t.Fatalf("create unmatched req failed: %v", err)
+	}
 	plan := map[string]any{objects.FieldKeyID: "PRI-STATE-001", objects.FieldKeyKind: objects.KindPriorityPlan, objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion, objects.FieldKeyTitle: "State Plan", objects.FieldKeyDescription: "State Plan Description", objects.FieldKeyStatus: objects.ObjectStatusActive, objects.FieldKeyWorkstreamRefs: []any{"WS-STATE-001"}}
 	if err := sp.Create(sCtx, sec, plan); err != nil {
 		t.Fatalf("create plan failed: %v", err)

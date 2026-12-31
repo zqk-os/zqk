@@ -276,7 +276,9 @@ func TestCycle139_ListActivityHistory_Scenarios(t *testing.T) {
 	require.NoError(t, errActTable)
 	assert.Contains(t, outActTable, "Activity")
 
-	// 3. History formats
+	// 3. History formats: seed an empty activity cache file so LoadCache clears any
+	// in-memory entries left in GetGlobalActivityCache() by earlier tests in this package.
+	writeWaitActivityCache(t, proj.Root, nil)
 	outHistJSON, errHistJSON := runCycle139Cmd(t, NewHistoryCmd(), []string{"--format", "json"}, proj.Root)
 	require.NoError(t, errHistJSON)
 	assert.Contains(t, outHistJSON, "No execution history found")

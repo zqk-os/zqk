@@ -13,8 +13,22 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+func seedGoalG123ForTestEnv(t *testing.T, testEnv *TestEnvironment) {
+	t.Helper()
+	fs, err := storage.NewFileObjectStorage(testEnv.GetTestRoot())
+	if err != nil {
+		t.Fatalf("failed to open storage to seed G-123: %v", err)
+	}
+	seedGoalG123(t, fs, pkgctx.NewSystemSecurityContext())
+	if err := fs.Shutdown(pkgctx.NewSystemContext()); err != nil {
+		t.Fatalf("failed to shutdown storage after seeding G-123: %v", err)
+	}
+}
 
 // templateYAMLPrefixForParse returns the subset of template output that is valid YAML.
 // Optional fields are emitted as commented fragments (field: # placeholder), so the full
@@ -153,6 +167,7 @@ func TestTemplateGeneration(t *testing.T) {
 func TestFileCleanupAfterCreate(t *testing.T) {
 	// Not t.Parallel(): SetupTestEnvironment uses process-global ZQK_TEST_ROOT.
 	testEnv := SetupTestEnvironment(t)
+	seedGoalG123ForTestEnv(t, testEnv)
 
 	t.Run("Cleanup temp file with tmp- prefix", func(t *testing.T) {
 		// Create a temp file with tmp- prefix
@@ -285,6 +300,7 @@ schema_version: "%s"`, pplanKindBacklogItem, objectSchemaV2)
 func TestTemplateToCreateWorkflow(t *testing.T) {
 	// Not t.Parallel(): SetupTestEnvironment uses process-global ZQK_TEST_ROOT.
 	testEnv := SetupTestEnvironment(t)
+	seedGoalG123ForTestEnv(t, testEnv)
 
 	t.Run("Complete template workflow with cleanup", func(t *testing.T) {
 		// Step 1: Generate template to temp file
@@ -351,6 +367,7 @@ func TestTemplateToCreateWorkflow(t *testing.T) {
 func TestTemplateCleanupEdgeCases(t *testing.T) {
 	// Not t.Parallel(): SetupTestEnvironment uses process-global ZQK_TEST_ROOT.
 	testEnv := SetupTestEnvironment(t)
+	seedGoalG123ForTestEnv(t, testEnv)
 
 	t.Run("Cleanup file with tmp- prefix in subdirectory", func(t *testing.T) {
 		subDir := filepath.Join(testEnv.GetTestRoot(), "subdir")

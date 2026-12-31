@@ -307,6 +307,17 @@ func seedSubprocessPlanAndBLIFixtures(t *testing.T, root string) {
 			},
 			status: objects.ObjectStatusGrooming,
 		},
+		{
+			obj: map[string]any{
+				objects.FieldKeyID:            bulkFixtureMilestoneRef,
+				objects.FieldKeyKind:          objects.KindMilestone,
+				objects.FieldKeyTitle:         "Bulk Fixture Milestone",
+				objects.FieldKeyDescription:   "Milestone fixture for subprocess reverse-ref persistence test.",
+				objects.FieldKeyStatus:        objects.ObjectStatusNotStarted,
+				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			},
+			status: objects.ObjectStatusNotStarted,
+		},
 	}
 	for _, f := range fixtures {
 		storage.CreateCASVisible(t, fs, cliCtx, secCtx, f.obj, f.status)
