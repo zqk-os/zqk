@@ -28,3 +28,5 @@ subcommands:
     spec_ref: eval/parity_command.yaml
   - name: reduce
     spec_ref: eval/reduce_command.yaml
+  - name: harness
+    spec_ref: eval/harness_command.yaml

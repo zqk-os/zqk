@@ -232,7 +232,7 @@ func RunBaselineProbe(
 	for _, sc := range set.Scenarios {
 		rubric, ok := resolveScenarioRubric(sc, rubricByID)
 		if !ok {
-			return nil, errfmt.Errorf("scenario %s references unknown rubric %q", sc.ID, sc.RubricID)
+			return nil, formatUnknownRubricError("scenario", sc.ID, sc.RubricID, rubricByID)
 		}
 		fixturesDir := resolveScenarioFixturesDir(set, sc)
 		baselineHashes, err := ComputeDirectoryHashes(fixturesDir, sc.ProtectedFiles)
@@ -544,7 +544,7 @@ func runHeldOutComparison(
 	for _, sc := range heldOut {
 		rubric, ok := resolveScenarioRubric(sc, rubricByID)
 		if !ok {
-			return nil, nil, errfmt.Errorf("held-out scenario %s references unknown rubric %q", sc.ID, sc.RubricID)
+			return nil, nil, formatUnknownRubricError("held-out scenario", sc.ID, sc.RubricID, rubricByID)
 		}
 		fixturesDir := resolveScenarioFixturesDir(input.ScenarioSet, sc)
 		baselineHashes, err := ComputeDirectoryHashes(fixturesDir, sc.ProtectedFiles)

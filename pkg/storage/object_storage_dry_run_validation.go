@@ -138,14 +138,21 @@ func (f *FileObjectStorage) DryRunValidateCreate(ctx context.Context, secCtx *Se
 	})
 }
 
-// DryRunValidateUpdate executes all commit-time Update validation checks (RBAC,
-// lifecycle transition, field restrictions, spec, lifecycle preconditions, and references)
-// without writing to disk.
-func (f *FileObjectStorage) DryRunValidateUpdate(ctx context.Context, secCtx *SecurityContext, id string, updates map[string]any) error {
+func (f *FileObjectStorage) checkDryRunWritePreconditions() error {
 	if f.closed.Load() {
 		return ErrStorageClosed
 	}
 	if err := f.CheckTestRepoWriteGuard(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DryRunValidateUpdate executes all commit-time Update validation checks (RBAC,
+// lifecycle transition, field restrictions, spec, lifecycle preconditions, and references)
+// without writing to disk.
+func (f *FileObjectStorage) DryRunValidateUpdate(ctx context.Context, secCtx *SecurityContext, id string, updates map[string]any) error {
+	if err := f.checkDryRunWritePreconditions(); err != nil {
 		return err
 	}
 	clonedUpdates := cloneDryRunMap(updates)
@@ -187,10 +194,7 @@ func (f *FileObjectStorage) DryRunValidateUpdate(ctx context.Context, secCtx *Se
 // DryRunValidateDelete executes all commit-time Delete validation checks (CLI guard,
 // existence, RBAC, core-kernel protection, and dependent checks) without deleting on disk.
 func (f *FileObjectStorage) DryRunValidateDelete(ctx context.Context, secCtx *SecurityContext, id string, cascade bool) error {
-	if f.closed.Load() {
-		return ErrStorageClosed
-	}
-	if err := f.CheckTestRepoWriteGuard(); err != nil {
+	if err := f.checkDryRunWritePreconditions(); err != nil {
 		return err
 	}
 	kind, err := f.authorizeDeleteAndGetKind(ctx, secCtx, id)
