@@ -1,15 +1,19 @@
 package federation
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -54,22 +58,39 @@ func (m *IdentityManager) GetKernelID() (string, error) {
 		strings.ToUpper(shortHash)), nil
 }
 
-// GetPublicKey returns the public key for the local kernel.
+// GetPublicKey returns the Ed25519 public key for the local kernel.
+// When projectRoot is set, it loads or generates and persists an Ed25519 keypair
+// under .zqk/keys/ rather than synthesizing a placeholder from the hostname.
 func (m *IdentityManager) GetPublicKey() (string, error) {
-	// Future: Load from pkg/keystore or secure vault.
-	// For now, derive from hostname for uniqueness in local mesh tests.
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = "unknown"
+	if strings.TrimSpace(m.projectRoot) != "" {
+		absRoot, err := filepath.Abs(m.projectRoot)
+		if err != nil {
+			return "", errfmt.Newf("failed to resolve project root for public key").Wrap(err)
+		}
+		pubPath := filepath.Join(absRoot, paths.ProjectDataDir, "keys", "federation_ed25519.pub")
+		if raw, readErr := fileutil.ReadFile(pubPath); readErr == nil {
+			if trimmed := strings.TrimSpace(string(raw)); strings.HasPrefix(trimmed, PublicKeyPrefix+"-") {
+				return trimmed, nil
+			}
+		}
+		pub, priv, genErr := ed25519.GenerateKey(rand.Reader)
+		if genErr != nil {
+			return "", errfmt.Newf("failed to generate federation Ed25519 keypair").Wrap(genErr)
+		}
+		encodedPub := fmt.Sprintf("%s-ED25519-%s", PublicKeyPrefix, base64.RawURLEncoding.EncodeToString(pub))
+		privPath := filepath.Join(absRoot, paths.ProjectDataDir, "keys", "federation_ed25519.key")
+		if mkErr := fileutil.MkdirAll(filepath.Dir(pubPath), paths.DirPerm700); mkErr == nil {
+			_ = fileutil.WriteSecureFile(privPath, []byte(base64.RawURLEncoding.EncodeToString(priv)+"\n"))
+			_ = fileutil.WriteFile(pubPath, []byte(encodedPub+"\n"), paths.FilePerm644)
+		}
+		return encodedPub, nil
 	}
 
-	// Normalize hostname for key format
-	hostname = strings.ReplaceAll(hostname, ".", "-")
-
-	return fmt.Sprintf("%s-%s-%s",
-		PublicKeyPrefix,
-		strings.ToUpper(brand.NamespacePrefix()),
-		strings.ToUpper(hostname)), nil
+	pub, _, genErr := ed25519.GenerateKey(rand.Reader)
+	if genErr != nil {
+		return "", errfmt.Newf("failed to generate ephemeral federation Ed25519 key").Wrap(genErr)
+	}
+	return fmt.Sprintf("%s-ED25519-%s", PublicKeyPrefix, base64.RawURLEncoding.EncodeToString(pub)), nil
 }
 
 // Global provider for dependency injection

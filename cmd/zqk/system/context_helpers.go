@@ -505,24 +505,29 @@ func writeGoroutineProfile(filename string, debugLevel ...int) error {
 
 // loadAndExpandSnapshot loads and expands a compressed snapshot from the specified input path flag.
 func loadAndExpandSnapshot(cmd *cobra.Command, projectRoot string) ([]map[string]any, error) {
+	_, expanded, err := loadAndExpandSnapshotWithHeader(cmd, projectRoot)
+	return expanded, err
+}
+
+func loadAndExpandSnapshotWithHeader(cmd *cobra.Command, projectRoot string) (*storage.CompressedSnapshot, []map[string]any, error) {
 	inputPath := flagutil.String(cmd, "input")
 	if !filepath.IsAbs(inputPath) {
 		inputPath = filepath.Join(projectRoot, inputPath)
 	}
 
 	if _, err := fileutil.Stat(inputPath); fileutil.IsNotExist(err) {
-		return nil, errfmt.Errorf("state file %s does not exist", inputPath)
+		return nil, nil, errfmt.Errorf("state file %s does not exist", inputPath)
 	}
 
 	cmd.Printf("Reading compressed snapshot from %s...\n", inputPath)
 	cs, expanded, err := snapshot.ReadAndExpandSnapshotWithHeader(inputPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	cmd.Printf("Snapshot Checksum: %s\n", cs.Header.Checksum)
 	cmd.Printf("Expanding %d objects...\n", cs.Header.ObjectCount)
-	return expanded, nil
+	return cs, expanded, nil
 }
 
 // expandedObjectProcessorConfig configures parallel processing of expanded snapshot objects.

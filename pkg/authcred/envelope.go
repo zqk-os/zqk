@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -252,10 +253,29 @@ func InspectCredentialEnvelopeUnverified(raw string) (CredentialEnvelope, error)
 
 // RecoveryHintForCredentialError returns an actionable CLI recovery hint when err represents
 // a credential project/root mismatch, missing signing key, or signature verification failure.
+// Inside a container or shared mount, it suppresses destructive host-wide rebind/reissue commands
+// and directs the operator to per-seat API key authentication.
 func RecoveryHintForCredentialError(err error) string {
+	return RecoveryHintForCredentialErrorInContext(err, isContainerEnvironment())
+}
+
+// RecoveryHintForCredentialErrorInContext formats the recovery hint for either a container/shared-mount
+// context (suppressing destructive host-wide rebind/reissue commands) or a local host context.
+func RecoveryHintForCredentialErrorInContext(err error, inContainerOrShared bool) string {
 	if err == nil {
 		return ""
 	}
+	if inContainerOrShared {
+		switch {
+		case errors.Is(err, ErrProjectRootMismatch), errors.Is(err, ErrProjectIdentityMismatch):
+			return secondHostSeatCredentialHint + "; do not run host-wide auth rebind from inside a container or shared mount"
+		case errors.Is(err, ErrSigningKeyUnavailable), errors.Is(err, ErrCredentialSignatureInvalid):
+			return secondHostSeatCredentialHint + "; do not run host-wide auth rebind or keystore reissue from inside a container or shared mount, as that would invalidate the host kernel credentials"
+		default:
+			return ""
+		}
+	}
+
 	dryRunCmd := paths.CLIUsage("auth", "rebind", "--dry-run")
 	confirmCmd := paths.CLIUsage("auth", "rebind", "--confirm")
 	reissueCmd := paths.CLIUsage("auth", "rebind", "--reissue-keystore", "--confirm")
@@ -265,12 +285,26 @@ func RecoveryHintForCredentialError(err error) string {
 	case errors.Is(err, ErrProjectIdentityMismatch):
 		return fmt.Sprintf("if you intentionally cloned or relocated this repository and are authorized for this workspace, run '%s' to inspect and '%s' to rebind credentials", dryRunCmd, confirmCmd)
 	case errors.Is(err, ErrSigningKeyUnavailable):
-		return fmt.Sprintf("%s; if the out-of-tree signing key was lost, run '%s' to inspect and '%s' to rebind, or '%s' for keystore disaster recovery. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, reissueCmd, rebindInvalidatesOtherHoldersHint)
+		return fmt.Sprintf("%s; WARNING: only on the host that owns the kernel if the out-of-tree signing key was lost, run '%s' to inspect and '%s' to rebind, or '%s' for keystore disaster recovery. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, reissueCmd, rebindInvalidatesOtherHoldersHint)
 	case errors.Is(err, ErrCredentialSignatureInvalid):
-		return fmt.Sprintf("%s; if this repository was cloned from another host or the keystore was rotated, run '%s' to inspect and '%s' to rebind credentials. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, rebindInvalidatesOtherHoldersHint)
+		return fmt.Sprintf("%s; WARNING: only on the host that owns the kernel if this repository was cloned from another host or the keystore was rotated, run '%s' to inspect and '%s' to rebind credentials. %s", secondHostSeatCredentialHint, dryRunCmd, confirmCmd, rebindInvalidatesOtherHoldersHint)
 	default:
 		return ""
 	}
+}
+
+func isContainerEnvironment() bool {
+	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := fileutil.Stat(marker); err == nil {
+			return true
+		}
+	}
+	for _, envKey := range []string{"container", "ZQK_CONTAINER", "REMOTE_CONTAINERS", "KUBERNETES_SERVICE_HOST", "CODESPACES"} {
+		if strings.TrimSpace(os.Getenv(envKey)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // secondHostSeatCredentialHint points a host that cannot verify the shared project

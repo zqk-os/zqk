@@ -42,6 +42,12 @@ func TestRedactText_Comprehensive(t *testing.T) {
 		{name: "query_param", input: "https://example.com/cb?token=" + queryTok + "&ok=1", secret: queryTok},
 		{name: "inline_kv", input: "GITHUB_TOKEN=" + envSecret + " git push", secret: envSecret},
 		{name: "quoted_kv", input: `password: "my secret pass" && echo ok`, secret: "my secret pass"},
+		{name: "json_client_secret", input: `{"client_id":"cid-1","client_secret":"json-secret-value-99"}`, secret: "json-secret-value-99"},
+		{name: "short_p_flag", input: "mysql -u root -p cli-short-pass-77 mydb", secret: "cli-short-pass-77"},
+		{name: "password_flag", input: "zqk login --password=long-flag-pass-88", secret: "long-flag-pass-88"},
+		{name: "token_flag", input: "zqk auth --token bare-flag-token-66", secret: "bare-flag-token-66"},
+		{name: "bare_high_entropy_hex", input: "curl -d 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b https://example.com", secret: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"},
+		{name: "bare_high_entropy_alnum", input: "token value x8Kp2mQ9vL4nR7wZ3jB6cY1fT5hD0eA sent", secret: "x8Kp2mQ9vL4nR7wZ3jB6cY1fT5hD0eA"},
 	}
 
 	for _, tc := range cases {
@@ -54,9 +60,15 @@ func TestRedactText_Comprehensive(t *testing.T) {
 		})
 	}
 
-	// Non-secret text remains untouched.
-	safe := `search "password" pkg/observer --session session_id=sess-123 author=alice`
-	assert.Equal(t, safe, RedactText(safe))
+	// Non-secret text, paths, UUIDs, object IDs, and port mappings remain untouched.
+	for _, safe := range []string{
+		`search "password" pkg/observer --session session_id=sess-123 author=alice`,
+		`docker run -p 8080:80 mkdir -p /tmp/work`,
+		`zqk object get BLI-179867728824228000-d7fb3e03 --session 3add46a1-118e-485e-a2fb-e5c19e789b88`,
+		`cat pkg/security/secretpatterns/coverage_elevation_boundary_test.go`,
+	} {
+		assert.Equal(t, safe, RedactText(safe))
+	}
 }
 
 func TestIsSensitiveKeyAndRedactMap(t *testing.T) {

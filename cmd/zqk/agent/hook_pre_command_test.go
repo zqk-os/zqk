@@ -790,3 +790,60 @@ func TestPreCommandHook_ClaudeCode_DeniesProtectedPathShellWrites_GH2815(t *test
 		})
 	}
 }
+
+func TestRunPreCommandHook_ReadOnlyProtectedPathAllowed_F009(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_readonly_f009",
+	})
+
+	readOnlyNoWriteTargets := []string{
+		`python3 -c "print(open('.zqk/process/foo.yaml').read())"`,
+		`python3 -c "import json; print(json.load(open('.claude/settings.json')))"`,
+		`rg '\.agents|\.zqk/hooks' docs/`,
+		`grep -rn "foo>.zqk/hooks" pkg/`,
+		`cp .claude/settings.json /tmp/settings-copy.json`,
+	}
+	for _, cmdLine := range readOnlyNoWriteTargets {
+		if targets := extractShellWriteTargets(cmdLine); len(targets) > 0 {
+			for _, target := range targets {
+				if strings.Contains(target, ".zqk") || strings.Contains(target, ".claude") || strings.Contains(target, ".agents") {
+					t.Fatalf("read-only command %q extracted protected write target %q (targets=%v)", cmdLine, target, targets)
+				}
+			}
+		}
+	}
+
+	allowedHookCommands := []string{
+		`python3 -c "print(open('.zqk/process/foo.yaml').read())"`,
+		`python3 -c "import json; print(json.load(open('.claude/settings.json')))"`,
+		`zqk grep '\.agents|\.zqk/hooks' docs/`,
+		`cp .claude/settings.json /tmp/settings-copy.json`,
+	}
+	for _, cmdLine := range allowedHookCommands {
+		cmd := NewPreCommandHookCmd()
+		payloadBytes, err := json.Marshal(map[string]any{
+			"session_id":      "s1",
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": cmdLine},
+			"cwd":             proj.Root,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var errBuf bytes.Buffer
+		cmd.SetIn(bytes.NewReader(payloadBytes))
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("read-only command %q unexpectedly denied: err=%v stderr=%q", cmdLine, err, errBuf.String())
+		}
+	}
+
+	// Negative boundary: mutating python3 -c MUST still be denied.
+	mutatingCmd := `python3 -c "open('.zqk/process/evil.yaml', 'w').write('x')"`
+	targets := extractShellWriteTargets(mutatingCmd)
+	if len(targets) == 0 {
+		t.Fatalf("mutating python3 command %q returned no write targets", mutatingCmd)
+	}
+}

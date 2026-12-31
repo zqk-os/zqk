@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -408,6 +409,10 @@ func RecordComplianceEvent(projectRoot string, ev ComplianceEvent) error {
 	if ev.Timestamp == "" {
 		ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
+	ev.Tool = secretpatterns.RedactText(ev.Tool)
+	ev.CommandLine = secretpatterns.RedactText(ev.CommandLine)
+	ev.RewrittenCommand = secretpatterns.RedactText(ev.RewrittenCommand)
+	ev.SteeringNudge = secretpatterns.RedactText(ev.SteeringNudge)
 	logPath := ComplianceLogPath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
 		return err
@@ -424,9 +429,13 @@ func RecordComplianceEvent(projectRoot string, ev ComplianceEvent) error {
 }
 
 func appendLineToFile(path string, line []byte) error {
-	f, err := fileutil.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
+	f, err := fileutil.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm600)
 	if err != nil {
 		return err
+	}
+	if chmodErr := f.Chmod(paths.FilePerm600); chmodErr != nil {
+		_ = f.Close()
+		return chmodErr
 	}
 	return fileutil.WriteAndClose(f, line)
 }
