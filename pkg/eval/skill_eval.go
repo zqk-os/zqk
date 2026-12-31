@@ -500,8 +500,76 @@ func ValidateScenarioSet(set *EvalScenarioSet, runsDir string) error {
 		if !info.IsDir() {
 			return errfmt.Errorf("--runs-dir %q must be a directory", trimmedRuns)
 		}
+		if err := validateRunsDirCompleteness(set, trimmedRuns); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func validateRunsDirCompleteness(set *EvalScenarioSet, runsDir string) error {
+	roots := []string{runsDir}
+	entries, err := fileutil.ReadDir(runsDir)
+	if err != nil {
+		return errfmt.Errorf("failed to inspect --runs-dir %q: %w", runsDir, err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if isKnownEvalArmDir(name) {
+			continue
+		}
+		roots = append(roots, filepath.Join(runsDir, name))
+	}
+
+	var firstMissing string
+	for _, root := range roots {
+		missing := findMissingArmScenario(root, set.Scenarios)
+		if missing == "" {
+			return nil
+		}
+		if firstMissing == "" {
+			firstMissing = missing
+		}
+	}
+	return errfmt.Errorf("--runs-dir %q is incomplete or empty (%s)", runsDir, firstMissing)
+}
+
+func isKnownEvalArmDir(name string) bool {
+	switch EvalArm(name) {
+	case EvalArmBaseline, EvalArmSkillText, EvalArmCandidateReduced,
+		EvalArmOriginalPrompt, EvalArmPersonaSeated, EvalArmKernelGraph, EvalArmWithSkill:
+		return true
+	default:
+		return false
+	}
+}
+
+func findMissingArmScenario(root string, scenarios []EvalScenario) string {
+	for _, sc := range scenarios {
+		for _, arm := range []EvalArm{EvalArmBaseline, EvalArmSkillText} {
+			if !hasValidArmRunFolder(root, arm, sc.ID) {
+				return fmt.Sprintf("missing %s/%s (expected run-1/ or populated folder)", arm, sc.ID)
+			}
+		}
+	}
+	return ""
+}
+
+func hasValidArmRunFolder(root string, arm EvalArm, scenarioID string) bool {
+	base := filepath.Join(root, string(arm), scenarioID)
+	run1 := filepath.Join(base, "run-1")
+	if info, err := fileutil.Stat(run1); err == nil && info.IsDir() {
+		return true
+	}
+	info, err := fileutil.Stat(base)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	files, listErr := listRelativeFiles(base)
+	return listErr == nil && len(files) > 0
 }
 
 func loadScenarioSetDir(dirPath string) (*EvalScenarioSet, error) {

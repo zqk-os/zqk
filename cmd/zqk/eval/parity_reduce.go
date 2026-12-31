@@ -191,6 +191,9 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	if opts.validateOnly {
 		return validateEvalReduceScenarioSet(cmd, opts.scenarioSetPath, opts.runsDir)
 	}
+	if opts.repeats < 1 {
+		return errfmt.Errorf("--repeats must be >= 1 (got %d)", opts.repeats)
+	}
 	if strings.TrimSpace(opts.skillFlag) == "" {
 		return errfmt.Errorf("--skill is required")
 	}
@@ -363,17 +366,23 @@ func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, prepar
 
 func loadSkillForReduction(cmd *cobra.Command, root, skillRef string) (string, string, bool, error) {
 	trimmed := strings.TrimSpace(skillRef)
-	// 1. Direct file on disk.
-	if info, err := fileutil.Stat(trimmed); err == nil && !info.IsDir() {
-		data, readErr := fileutil.ReadFile(trimmed)
-		if readErr != nil {
-			return "", "", false, errfmt.Errorf("failed to read skill file %s: %w", trimmed, readErr)
+	// 1. Direct file or skill directory containing SKILL.md on disk.
+	if info, err := fileutil.Stat(trimmed); err == nil {
+		targetFile := trimmed
+		if info.IsDir() {
+			targetFile = filepath.Join(trimmed, "SKILL.md")
 		}
-		id := strings.TrimSuffix(filepath.Base(trimmed), filepath.Ext(trimmed))
-		if strings.EqualFold(id, "SKILL") {
-			id = filepath.Base(filepath.Dir(trimmed))
+		if fi, fErr := fileutil.Stat(targetFile); fErr == nil && !fi.IsDir() {
+			data, readErr := fileutil.ReadFile(targetFile)
+			if readErr != nil {
+				return "", "", false, errfmt.Errorf("failed to read skill file %s: %w", targetFile, readErr)
+			}
+			id := strings.TrimSuffix(filepath.Base(targetFile), filepath.Ext(targetFile))
+			if strings.EqualFold(id, "SKILL") {
+				id = filepath.Base(filepath.Dir(targetFile))
+			}
+			return id, string(data), false, nil
 		}
-		return id, string(data), false, nil
 	}
 
 	// 2. Kernel object from storage.

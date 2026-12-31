@@ -247,7 +247,16 @@ func RunBaselineProbe(
 				prompt = skillText
 				hash = skillHash
 			}
-			runDir, cleanup, runErr := prepareArmRunDir(ctx, arm, sc, fixturesDir, skillID, "agent_skill", prompt, cfg, 0)
+			var (
+				runDir  string
+				cleanup func()
+				runErr  error
+			)
+			if strings.TrimSpace(runsDir) != "" {
+				runDir, cleanup, runErr = prepareBaselineProbeRunsDir(ctx, arm, sc, fixturesDir, skillID, prompt, cfg)
+			} else {
+				runDir, cleanup, runErr = prepareArmRunDir(ctx, arm, sc, fixturesDir, skillID, "agent_skill", prompt, cfg, 0)
+			}
 			if runErr != nil {
 				return nil, runErr
 			}
@@ -275,6 +284,33 @@ func RunBaselineProbe(
 
 	report := AnalyzeBaselineProbe(skillID, skillText, baseRows, skillRows)
 	return &report, nil
+}
+
+// prepareBaselineProbeRunsDir resolves pre-executed --runs-dir folders for RunBaselineProbe,
+// preferring the 1-based run-1 layout produced by `eval harness` and falling back to a flat
+// base folder only when it contains actual run artifacts (failing closed on empty/partial dirs).
+func prepareBaselineProbeRunsDir(
+	ctx context.Context,
+	arm EvalArm,
+	sc EvalScenario,
+	fixturesDir, skillID, prompt string,
+	cfg ParityEvalConfig,
+) (string, func(), error) {
+	if runDir, cleanup, err := prepareArmRunDir(ctx, arm, sc, fixturesDir, skillID, "agent_skill", prompt, cfg, 1); err == nil {
+		return runDir, cleanup, nil
+	}
+	baseDir, cleanup, baseErr := prepareArmRunDir(ctx, arm, sc, fixturesDir, skillID, "agent_skill", prompt, cfg, 0)
+	if baseErr != nil {
+		return "", nil, errfmt.Errorf("missing run-1 or base folder for %s/%s in --runs-dir %s", arm, sc.ID, cfg.RunsDir)
+	}
+	files, listErr := listRelativeFiles(baseDir)
+	if listErr != nil {
+		return "", nil, errfmt.Errorf("failed to inspect run folder %s: %w", baseDir, listErr)
+	}
+	if len(files) == 0 {
+		return "", nil, errfmt.Errorf("empty run folder %s for %s/%s (missing run-1 or run artifacts)", baseDir, arm, sc.ID)
+	}
+	return baseDir, cleanup, nil
 }
 
 // CheckRunAmbiguity measures run-to-run item disagreement and Bernoulli variance across repeated runs

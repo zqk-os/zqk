@@ -23,6 +23,8 @@ const (
 	ExecutorProviderHarness = "harness"
 	// EvalArmWithSkill is an alias arm name normalized alongside EvalArmSkillText for skill-staged runs.
 	EvalArmWithSkill EvalArm = "with-skill"
+	// EvalArmCandidateReduced identifies the reduced candidate skill arm for `eval reduce --candidate-file`.
+	EvalArmCandidateReduced EvalArm = "candidate_reduced"
 	// DefaultHarnessTimeout is the default per-arm command timeout when none is configured.
 	DefaultHarnessTimeout = 5 * time.Minute
 	// DefaultHarnessTranscriptFile is the default transcript filename written per arm run.
@@ -36,6 +38,7 @@ type HarnessConfig struct {
 	WorkDir            string        `yaml:"workdir,omitempty" json:"workdir,omitempty"`
 	Timeout            time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	SkillTargetDir     string        `yaml:"skill_target_dir,omitempty" json:"skill_target_dir,omitempty"`
+	SkillSourceDir     string        `yaml:"skill_source_dir,omitempty" json:"skill_source_dir,omitempty"`
 	TranscriptFilename string        `yaml:"transcript_filename,omitempty" json:"transcript_filename,omitempty"`
 }
 
@@ -248,11 +251,23 @@ func (e *HarnessExecutor) ExecuteArm(ctx context.Context, req ScenarioRunRequest
 }
 
 // ExecuteToRunsDir runs baseline and skill_text (with-skill) arms across all scenarios in set
-// and atomically writes transcripts and run artifacts into runsDir using the layout consumed by
-// `zqk eval reduce --runs-dir`. Fails closed without leaving partial or corrupt arm state.
+// and atomically writes transcripts and run artifacts into runsDir using the 1-based run-N layout
+// consumed by `zqk eval reduce --runs-dir`. Fails closed without leaving partial or corrupt arm state.
 func (e *HarnessExecutor) ExecuteToRunsDir(
 	ctx context.Context,
 	skillID, skillText string,
+	set *EvalScenarioSet,
+	runsDir string,
+	repeats int,
+) (*HarnessExecutionReport, error) {
+	return e.ExecuteToRunsDirWithCandidate(ctx, skillID, skillText, "", set, runsDir, repeats)
+}
+
+// ExecuteToRunsDirWithCandidate runs baseline, skill_text, and (when candidateText is non-empty)
+// candidate_reduced arms across all scenarios in set, writing 1-based run-1..run-N folders under runsDir.
+func (e *HarnessExecutor) ExecuteToRunsDirWithCandidate(
+	ctx context.Context,
+	skillID, skillText, candidateText string,
 	set *EvalScenarioSet,
 	runsDir string,
 	repeats int,
@@ -272,6 +287,9 @@ func (e *HarnessExecutor) ExecuteToRunsDir(
 	}
 
 	arms := []EvalArm{EvalArmBaseline, EvalArmSkillText}
+	if strings.TrimSpace(candidateText) != "" {
+		arms = append(arms, EvalArmCandidateReduced)
+	}
 	report := &HarnessExecutionReport{
 		Provider: e.cfg.Provider,
 		SkillID:  skillID,
@@ -285,24 +303,27 @@ func (e *HarnessExecutor) ExecuteToRunsDir(
 			fixturesDir = strings.TrimSpace(e.cfg.WorkDir)
 		}
 		for _, arm := range arms {
-			bundle, bErr := BuildArmBundle(arm, sc, skillText, "")
+			armSkillText := skillText
+			bundleArm := arm
+			if arm == EvalArmCandidateReduced {
+				armSkillText = candidateText
+				bundleArm = EvalArmSkillText
+			}
+			bundle, bErr := BuildArmBundle(bundleArm, sc, armSkillText, "")
 			if bErr != nil {
 				return nil, bErr
 			}
 			prompt := bundle.Prompt
-			if arm == EvalArmSkillText {
+			if arm == EvalArmSkillText || arm == EvalArmCandidateReduced {
 				// For harness-backed runs, the skill is staged on disk in the arm workdir;
 				// pass the scenario task prompt so the CLI reads the staged skill naturally.
 				prompt = fmt.Sprintf("## Task\n%s\n", strings.TrimSpace(sc.Task))
 			}
 
 			for rep := 1; rep <= repeats; rep++ {
-				destDir := filepath.Join(trimmedRunsDir, skillID, string(arm), sc.ID)
-				if repeats > 1 {
-					destDir = filepath.Join(destDir, fmt.Sprintf("run-%d", rep))
-				}
+				destDir := filepath.Join(trimmedRunsDir, skillID, string(arm), sc.ID, fmt.Sprintf("run-%d", rep))
 
-				res, err := e.executeIsolatedArmToDest(ctx, sc, arm, rep, skillID, skillText, prompt, fixturesDir, destDir)
+				res, err := e.executeIsolatedArmToDest(ctx, sc, arm, rep, skillID, armSkillText, prompt, fixturesDir, destDir)
 				if err != nil {
 					return nil, err
 				}
@@ -372,16 +393,47 @@ func (e *HarnessExecutor) stageSkill(workDir, skillID, skillText string) (string
 	if err := fileutil.MkdirAll(skillDir, paths.DirPerm755); err != nil {
 		return "", nil, errfmt.Errorf("failed to create skill staging dir %s: %w", skillDir, err)
 	}
+	if srcDir := strings.TrimSpace(e.cfg.SkillSourceDir); srcDir != "" {
+		if _, prepErr := PrepareRunFolder(srcDir, skillDir, nil); prepErr != nil {
+			if rmErr := fileutil.RemoveAll(skillDir); rmErr != nil && !os.IsNotExist(rmErr) {
+				logging.LogSwallowedError(rmErr)
+			}
+			return "", nil, fmt.Errorf("failed to stage skill directory %s: %w", srcDir, prepErr)
+		}
+	}
 	stagedFile := filepath.Join(skillDir, "SKILL.md")
 	if err := fileutil.WriteFile(stagedFile, []byte(skillText), paths.FilePerm644); err != nil {
+		if rmErr := fileutil.RemoveAll(skillDir); rmErr != nil && !os.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
 		return "", nil, errfmt.Errorf("failed to stage skill file %s: %w", stagedFile, err)
 	}
 	cleanup := func() {
-		if rmErr := fileutil.Remove(stagedFile); rmErr != nil && !os.IsNotExist(rmErr) {
+		if rmErr := fileutil.RemoveAll(skillDir); rmErr != nil && !os.IsNotExist(rmErr) {
 			logging.LogSwallowedError(rmErr)
 		}
+		pruneEmptyParentDirs(filepath.Dir(skillDir), workDir)
 	}
 	return stagedFile, cleanup, nil
+}
+
+func pruneEmptyParentDirs(dir, stopAt string) {
+	cleanStop := filepath.Clean(stopAt)
+	cur := filepath.Clean(dir)
+	for cur != "" && cur != "." && cur != string(filepath.Separator) && cur != cleanStop {
+		entries, err := fileutil.ReadDir(cur)
+		if err != nil || len(entries) > 0 {
+			break
+		}
+		if rmErr := fileutil.Remove(cur); rmErr != nil {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
 }
 
 func (e *HarnessExecutor) runHeadless(
@@ -397,6 +449,7 @@ func (e *HarnessExecutor) runHeadless(
 	defer cancel()
 
 	cmd := exec.CommandContext(execCtx, argv[0], argv[1:]...) //nolint:gosec // G204: intentionally executes configured headless harness CLI command template validated in NewHarnessExecutor without a shell
+	configureHarnessProcessGroup(cmd)
 	cmd.Dir = workDir
 	cmd.Env = buildHarnessEnv(workDir, req, skillStaged)
 	if pipePromptStdin {

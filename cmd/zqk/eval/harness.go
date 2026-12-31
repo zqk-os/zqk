@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,7 +25,7 @@ func newHarnessCmd() *cobra.Command {
 }
 
 func runEvalHarness(cmd *cobra.Command, _ []string) error {
-	var skillFlag, scenarioSetPath, runsDir, formatFlag string
+	var skillFlag, scenarioSetPath, runsDir, formatFlag, candidateFile string
 	for _, spec := range []struct {
 		name string
 		dest *string
@@ -32,6 +34,7 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 		{"scenario-set", &scenarioSetPath},
 		{"runs-dir", &runsDir},
 		{"format", &formatFlag},
+		{"candidate-file", &candidateFile},
 	} {
 		val, err := cmd.Flags().GetString(spec.name)
 		if err != nil {
@@ -43,6 +46,9 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return errfmt.Errorf("failed to parse --repeats: %w", err)
 	}
+	if repeats < 1 {
+		return errfmt.Errorf("--repeats must be >= 1 (got %d)", repeats)
+	}
 
 	if skillFlag == "" {
 		return errfmt.Errorf("--skill is required")
@@ -51,9 +57,27 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("--runs-dir is required")
 	}
 
+	var candidateText string
+	if candidateFile != "" {
+		data, readErr := fileutil.ReadFile(candidateFile)
+		if readErr != nil {
+			return errfmt.Errorf("failed to read --candidate-file %s: %w", candidateFile, readErr)
+		}
+		candidateText = string(data)
+		if strings.TrimSpace(candidateText) == "" {
+			return errfmt.Errorf("--candidate-file %s is empty", candidateFile)
+		}
+	}
+
 	cfg, err := buildHarnessConfigFromFlags(cmd)
 	if err != nil {
 		return err
+	}
+	if cfg.SkillSourceDir == "" {
+		cfg.SkillSourceDir = resolveHarnessSkillSourceDir(skillFlag)
+	}
+	if !strings.Contains(cfg.CommandTemplate, "{prompt}") {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: harness command template %q does not contain {prompt}; prompt will be piped via stdin\n", cfg.CommandTemplate)
 	}
 	executor, err := eval.NewHarnessExecutor(cfg)
 	if err != nil {
@@ -70,12 +94,33 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 	}
 
 	ctx := concurrency.ContextOrBackground(cmd.Context())
-	report, err := executor.ExecuteToRunsDir(ctx, skillID, skillText, set, strings.TrimSpace(runsDir), repeats)
+	report, err := executor.ExecuteToRunsDirWithCandidate(ctx, skillID, skillText, candidateText, set, strings.TrimSpace(runsDir), repeats)
 	if err != nil {
 		return err
 	}
 
 	return renderHarnessReport(cmd.OutOrStdout(), formatFlag, report)
+}
+
+func resolveHarnessSkillSourceDir(skillRef string) string {
+	trimmed := strings.TrimSpace(skillRef)
+	if trimmed == "" {
+		return ""
+	}
+	info, err := fileutil.Stat(trimmed)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		if fi, sErr := fileutil.Stat(filepath.Join(trimmed, "SKILL.md")); sErr == nil && !fi.IsDir() {
+			return trimmed
+		}
+		return ""
+	}
+	if strings.EqualFold(filepath.Base(trimmed), "SKILL.md") {
+		return filepath.Dir(trimmed)
+	}
+	return ""
 }
 
 func buildHarnessConfigFromFlags(cmd *cobra.Command) (eval.HarnessConfig, error) {
@@ -111,12 +156,18 @@ func buildHarnessConfigFromFlags(cmd *cobra.Command) (eval.HarnessConfig, error)
 		if tErr != nil {
 			return eval.HarnessConfig{}, errfmt.Errorf("failed to parse --timeout: %w", tErr)
 		}
-		if strings.TrimSpace(timeoutStr) != "" {
-			dur, pErr := time.ParseDuration(strings.TrimSpace(timeoutStr))
+		trimmedTimeout := strings.TrimSpace(timeoutStr)
+		if trimmedTimeout != "" {
+			dur, pErr := time.ParseDuration(trimmedTimeout)
 			if pErr != nil {
 				return eval.HarnessConfig{}, errfmt.Errorf("invalid --timeout %q: %w", timeoutStr, pErr)
 			}
+			if dur <= 0 {
+				return eval.HarnessConfig{}, errfmt.Errorf("invalid --timeout %q: must be > 0", timeoutStr)
+			}
 			cfg.Timeout = dur
+		} else if cmd.Flags().Changed("timeout") {
+			return eval.HarnessConfig{}, errfmt.Errorf("invalid --timeout %q: must be > 0", timeoutStr)
 		}
 	}
 

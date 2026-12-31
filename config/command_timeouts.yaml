@@ -345,6 +345,13 @@ rules:
     timeout: 3m
     idle_shutdown_duration: 2m
 
+  # Headless CLI eval harness (eval harness): runs multiple scenarios x arms x repeats,
+  # where --timeout bounds each individual arm (default 5m) rather than the whole pass.
+  - pattern: "eval harness"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+
   # Multi-surface release preflight (ci release-preflight): validates git, docman, Homebrew tap,
   # docs portal, and marketing website parity; allow 3m under cold network/disk conditions.
   - pattern: "ci release-preflight"
