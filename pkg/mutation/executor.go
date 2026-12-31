@@ -5,11 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/traversal"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -60,6 +64,25 @@ type CreateGate func(ctx context.Context, kind string, fields map[string]any) er
 // is reported.
 type DryRunGate func(ctx context.Context, mut *Mutation) error
 
+// MatchTarget identifies a single object matched by a MATCH ... WHERE ... clause.
+type MatchTarget struct {
+	ID   string
+	Kind string
+}
+
+// MatchResolver evaluates a ZPARQL MATCH ... [WHERE ...] clause and returns matched targets.
+type MatchResolver func(ctx context.Context, matchWhere, targetVar string) ([]MatchTarget, error)
+
+// PromoteHop describes one planned lifecycle hop from From to To.
+type PromoteHop struct {
+	From        string
+	To          string
+	ClearFields []string
+}
+
+// PromotePlanner plans multi-hop lifecycle transitions and checks per-hop preconditions.
+type PromotePlanner func(ctx context.Context, kind, id, currentStatus, targetStatus string, currentObj map[string]any) ([]PromoteHop, error)
+
 // ZQLExecutor compiles and executes a parsed ZQLProgram against a TransactionEngine or store.
 type ZQLExecutor struct {
 	engine         *TransactionEngine
@@ -67,6 +90,8 @@ type ZQLExecutor struct {
 	objectResolver ExistingObjectResolver
 	createGate     CreateGate
 	dryRunGate     DryRunGate
+	matchResolver  MatchResolver
+	promotePlanner PromotePlanner
 }
 
 // NewZQLExecutor creates a new ZQL executor.
@@ -133,6 +158,24 @@ func (e *ZQLExecutor) WithDryRunGate(gate DryRunGate) *ZQLExecutor {
 		return nil
 	}
 	e.dryRunGate = gate
+	return e
+}
+
+// WithMatchResolver attaches a custom ZPARQL MATCH resolver (e.g. backed by persisted storage).
+func (e *ZQLExecutor) WithMatchResolver(resolver MatchResolver) *ZQLExecutor {
+	if e == nil {
+		return nil
+	}
+	e.matchResolver = resolver
+	return e
+}
+
+// WithPromotePlanner attaches a custom lifecycle hop planner (e.g. backed by object promote).
+func (e *ZQLExecutor) WithPromotePlanner(planner PromotePlanner) *ZQLExecutor {
+	if e == nil {
+		return nil
+	}
+	e.promotePlanner = planner
 	return e
 }
 
@@ -216,6 +259,11 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 		return failExecution(ctx, tx, receipt, err)
 	}
 	if rolledBack {
+		return receipt, nil
+	}
+	if len(tx.StagedMutations()) == 0 {
+		receipt.Receipts = tx.Receipts()
+		receipt.Committed = true
 		return receipt, nil
 	}
 
@@ -305,6 +353,26 @@ func (e *ZQLExecutor) executeStatements(
 			if err := e.execDeleteStatement(stmt, tx, bindings); err != nil {
 				return false, err
 			}
+
+		case StmtAppend:
+			if err := e.execRefPatchStatement(ctx, stmt, tx, bindings, true); err != nil {
+				return false, err
+			}
+
+		case StmtRemove:
+			if err := e.execRefPatchStatement(ctx, stmt, tx, bindings, false); err != nil {
+				return false, err
+			}
+
+		case StmtMatchSet:
+			if err := e.execMatchSetStatement(ctx, stmt, tx, bindings); err != nil {
+				return false, err
+			}
+
+		case StmtPromote:
+			if err := e.execPromoteStatement(ctx, stmt, tx, bindings); err != nil {
+				return false, err
+			}
 		}
 	}
 
@@ -373,6 +441,516 @@ func (e *ZQLExecutor) execDeleteStatement(stmt Statement, tx *Transaction, bindi
 		SafetyClass: SafetyDestructive,
 	}
 	return tx.Stage(mut)
+}
+
+func (e *ZQLExecutor) resolveExistingObject(ctx context.Context, tx *Transaction, id string) (map[string]any, bool) {
+	var base map[string]any
+	var found bool
+	if obj, ok := e.engine.Get(ctx, id); ok {
+		base = obj
+		found = true
+	} else if e.objectResolver != nil {
+		if obj, ok, err := e.objectResolver(ctx, id); err == nil && ok && obj != nil {
+			base = deepCopyMap(obj)
+			e.engine.Seed(id, base)
+			found = true
+		}
+	}
+	if tx != nil {
+		for _, staged := range tx.StagedMutations() {
+			if staged.TargetID != id {
+				continue
+			}
+			switch staged.Action {
+			case ActionCreateNode:
+				base = deepCopyMap(staged.Fields)
+				if base == nil {
+					base = map[string]any{}
+				}
+				base["id"] = id
+				base["kind"] = staged.TargetKind
+				found = true
+			case ActionUpdateNode:
+				if !found || base == nil {
+					base = map[string]any{"id": id, "kind": staged.TargetKind}
+					found = true
+				}
+				for k, v := range staged.Fields {
+					base[k] = v
+				}
+				for _, cf := range staged.ClearFields {
+					delete(base, cf)
+				}
+				for k, v := range staged.AppendFields {
+					base[k] = MergeAppendRefs(base[k], v)
+				}
+				for k, v := range staged.RemoveFields {
+					base[k] = MergeRemoveRefs(base[k], v)
+				}
+			case ActionRemoveEdge:
+				found = false
+				base = nil
+			}
+		}
+	}
+	return base, found
+}
+
+func (e *ZQLExecutor) execRefPatchStatement(ctx context.Context, stmt Statement, tx *Transaction, bindings map[string]any, isAppend bool) error {
+	opName := "REMOVE"
+	if isAppend {
+		opName = "APPEND"
+	}
+	if stmt.RefPatch == nil {
+		return fmt.Errorf("nil %s statement payload", opName)
+	}
+	var targetID string
+	if stmt.RefPatch.ID != nil {
+		idVal, err := e.resolveExpression(stmt.RefPatch.ID, bindings)
+		if err != nil {
+			return err
+		}
+		if idVal != nil {
+			targetID = strings.TrimSpace(fmt.Sprintf("%v", idVal))
+		}
+	} else if idExpr, ok := stmt.RefPatch.Payload.Fields["id"]; ok {
+		idVal, err := e.resolveExpression(idExpr, bindings)
+		if err != nil {
+			return err
+		}
+		if idVal != nil {
+			targetID = strings.TrimSpace(fmt.Sprintf("%v", idVal))
+		}
+	}
+	if targetID == "" {
+		return fmt.Errorf("target_id is required for %s", opName)
+	}
+
+	existing, exists := e.resolveExistingObject(ctx, tx, targetID)
+	if !exists {
+		return fmt.Errorf("node %s not found for %s", targetID, opName)
+	}
+
+	kind := stmt.RefPatch.Kind
+	if kind == "" {
+		kind = objects.GetString(existing, objects.FieldKeyKind)
+	}
+
+	patchFields := make(map[string]any, len(stmt.RefPatch.Payload.Fields))
+	for k, fExpr := range stmt.RefPatch.Payload.Fields {
+		if k == "id" || k == "kind" {
+			continue
+		}
+		val, err := e.resolveExpression(fExpr, bindings)
+		if err != nil {
+			return err
+		}
+		if s, ok := val.(string); ok {
+			val = []any{s}
+		}
+		patchFields[k] = val
+	}
+	if len(patchFields) == 0 {
+		return fmt.Errorf("no reference fields provided for %s on %s", opName, targetID)
+	}
+
+	mut := Mutation{
+		Action:      ActionUpdateNode,
+		TargetKind:  kind,
+		TargetID:    targetID,
+		SafetyClass: SafetyWrite,
+	}
+	if isAppend {
+		mut.AppendFields = patchFields
+	} else {
+		mut.RemoveFields = patchFields
+	}
+	return tx.Stage(mut)
+}
+
+func (e *ZQLExecutor) execMatchSetStatement(ctx context.Context, stmt Statement, tx *Transaction, bindings map[string]any) error {
+	if stmt.MatchSet == nil {
+		return fmt.Errorf("nil MATCH ... SET statement")
+	}
+	setFields := make(map[string]any, len(stmt.MatchSet.Payload.Fields))
+	for k, fExpr := range stmt.MatchSet.Payload.Fields {
+		if k == "id" || k == "kind" {
+			continue
+		}
+		val, err := e.resolveExpression(fExpr, bindings)
+		if err != nil {
+			return err
+		}
+		setFields[k] = val
+	}
+	if len(setFields) == 0 {
+		return fmt.Errorf("empty SET payload in MATCH statement")
+	}
+
+	resolvedMatchWhere, err := e.substituteBindingsInMatchWhere(stmt.MatchSet.MatchWhere, bindings)
+	if err != nil {
+		return err
+	}
+
+	var targets []MatchTarget
+	if e.matchResolver != nil {
+		targets, err = e.matchResolver(ctx, resolvedMatchWhere, stmt.MatchSet.TargetVar)
+	} else {
+		targets, err = e.defaultMatchTargets(ctx, tx, resolvedMatchWhere, stmt.MatchSet.TargetVar)
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, t := range targets {
+		if t.ID == "" {
+			continue
+		}
+		// Ensure existing object is seeded in engine for update
+		e.resolveExistingObject(ctx, nil, t.ID)
+		if err := tx.Stage(Mutation{
+			Action:      ActionUpdateNode,
+			TargetKind:  t.Kind,
+			TargetID:    t.ID,
+			Fields:      maps.Clone(setFields),
+			SafetyClass: SafetyWrite,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *ZQLExecutor) substituteBindingsInMatchWhere(matchWhere string, bindings map[string]any) (string, error) {
+	if !strings.Contains(matchWhere, "$") {
+		return matchWhere, nil
+	}
+	var sb strings.Builder
+	runes := []rune(matchWhere)
+	for i := 0; i < len(runes); i++ {
+		ch := runes[i]
+		if ch == '"' || ch == '\'' {
+			quote := ch
+			sb.WriteRune(quote)
+			i++
+			for i < len(runes) {
+				sb.WriteRune(runes[i])
+				if runes[i] == '\\' && i+1 < len(runes) {
+					i++
+					sb.WriteRune(runes[i])
+				} else if runes[i] == quote {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if ch == '$' && i+1 < len(runes) && (unicode.IsLetter(runes[i+1]) || runes[i+1] == '_') {
+			i++
+			var nameBuf strings.Builder
+			for i < len(runes) && isZQLIdentRune(runes[i]) {
+				nameBuf.WriteRune(runes[i])
+				i++
+			}
+			var path []string
+			for i < len(runes) && runes[i] == '.' {
+				i++
+				var segBuf strings.Builder
+				for i < len(runes) && isZQLIdentRune(runes[i]) {
+					segBuf.WriteRune(runes[i])
+					i++
+				}
+				if segBuf.Len() > 0 {
+					path = append(path, segBuf.String())
+				}
+			}
+			i--
+			val, err := e.resolveExpression(VariableRefExpr{VariableName: nameBuf.String(), Path: path}, bindings)
+			if err != nil {
+				return "", err
+			}
+			sb.WriteString(formatZPARQLLiteral(val))
+			continue
+		}
+		sb.WriteRune(ch)
+	}
+	return sb.String(), nil
+}
+
+func formatZPARQLLiteral(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return fmt.Sprintf("%q", x)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case int, int64, float64:
+		return fmt.Sprintf("%v", x)
+	case []string:
+		parts := make([]string, len(x))
+		for i, s := range x {
+			parts[i] = fmt.Sprintf("%q", s)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case []any:
+		parts := make([]string, len(x))
+		for i, item := range x {
+			parts[i] = formatZPARQLLiteral(item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	default:
+		return fmt.Sprintf("%q", fmt.Sprintf("%v", x))
+	}
+}
+
+// PrepareMatchQuery parses a ZPARQL MATCH ... [WHERE ...] clause, resolves the target
+// variable if omitted, and returns the compiled QueryAST plus referenced node kinds.
+func PrepareMatchQuery(matchWhere, targetVar string) (*traversal.QueryAST, []string, error) {
+	probeAST, err := traversal.ParseZPARQL(matchWhere + " RETURN 1;")
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: invalid MATCH predicate: %w", ErrCodeZQLSyntaxError, err)
+	}
+	if targetVar == "" {
+		if len(probeAST.Patterns) == 0 || len(probeAST.Patterns[0].Nodes) == 0 || probeAST.Patterns[0].Nodes[0].Variable == "" {
+			return nil, nil, fmt.Errorf("%s: MATCH clause must bind a node variable", ErrCodeZQLSyntaxError)
+		}
+		targetVar = probeAST.Patterns[0].Nodes[0].Variable
+	}
+	queryStr := fmt.Sprintf("%s RETURN %s.id AS id, %s.kind AS kind;", matchWhere, targetVar, targetVar)
+	ast, err := traversal.ParseZPARQL(queryStr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: invalid MATCH predicate: %w", ErrCodeZQLSyntaxError, err)
+	}
+	kindSet := make(map[string]bool)
+	for _, p := range ast.Patterns {
+		for _, n := range p.Nodes {
+			if n.Kind != "" {
+				kindSet[n.Kind] = true
+			}
+		}
+	}
+	kinds := make([]string, 0, len(kindSet))
+	for k := range kindSet {
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+	return ast, kinds, nil
+}
+
+// ExecuteMatchQuery runs a compiled MATCH QueryAST against idx and returns deduplicated targets.
+func ExecuteMatchQuery(ctx context.Context, idx *traversal.GraphIndex, ast *traversal.QueryAST) ([]MatchTarget, error) {
+	res, err := traversal.NewQueryExecutor(idx).Execute(ctx, ast)
+	if err != nil {
+		return nil, fmt.Errorf("MATCH execution failed: %w", err)
+	}
+	seen := make(map[string]bool, len(res.Rows))
+	targets := make([]MatchTarget, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		id, _ := row["id"].(string)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		kind, _ := row["kind"].(string)
+		targets = append(targets, MatchTarget{ID: id, Kind: kind})
+	}
+	return targets, nil
+}
+
+func (e *ZQLExecutor) defaultMatchTargets(ctx context.Context, tx *Transaction, matchWhere, targetVar string) ([]MatchTarget, error) {
+	ast, _, err := PrepareMatchQuery(matchWhere, targetVar)
+	if err != nil {
+		return nil, err
+	}
+
+	idx := traversal.NewGraphIndex()
+	snap := e.engine.Snapshot(ctx)
+	byID := make(map[string]map[string]any, len(snap))
+	for _, obj := range snap {
+		if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
+			byID[id] = obj
+		}
+	}
+	if tx != nil {
+		for _, staged := range tx.StagedMutations() {
+			if staged.TargetID == "" {
+				continue
+			}
+			switch staged.Action {
+			case ActionCreateNode:
+				obj := deepCopyMap(staged.Fields)
+				if obj == nil {
+					obj = map[string]any{}
+				}
+				obj["id"] = staged.TargetID
+				obj["kind"] = staged.TargetKind
+				byID[staged.TargetID] = obj
+			case ActionUpdateNode:
+				if obj, ok := byID[staged.TargetID]; ok {
+					for k, v := range staged.Fields {
+						obj[k] = v
+					}
+					for _, cf := range staged.ClearFields {
+						delete(obj, cf)
+					}
+					for k, v := range staged.AppendFields {
+						obj[k] = MergeAppendRefs(obj[k], v)
+					}
+					for k, v := range staged.RemoveFields {
+						obj[k] = MergeRemoveRefs(obj[k], v)
+					}
+				}
+			case ActionRemoveEdge:
+				delete(byID, staged.TargetID)
+			}
+		}
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		obj := byID[id]
+		kind := objects.GetString(obj, objects.FieldKeyKind)
+		traversal.AddQueryObject(idx, kind, obj)
+		traversal.AddQueryObjectEdges(idx, id, obj)
+	}
+
+	targets, err := ExecuteMatchQuery(ctx, idx, ast)
+	if err != nil {
+		return nil, err
+	}
+	for i := range targets {
+		if targets[i].Kind == "" {
+			if obj, ok := byID[targets[i].ID]; ok {
+				targets[i].Kind = objects.GetString(obj, objects.FieldKeyKind)
+			}
+		}
+	}
+	return targets, nil
+}
+
+func (e *ZQLExecutor) execPromoteStatement(ctx context.Context, stmt Statement, tx *Transaction, bindings map[string]any) error {
+	if stmt.Promote == nil {
+		return fmt.Errorf("nil PROMOTE statement")
+	}
+	idVal, err := e.resolveExpression(stmt.Promote.ID, bindings)
+	if err != nil {
+		return err
+	}
+	if idVal == nil {
+		return fmt.Errorf("target_id is required for PROMOTE")
+	}
+	targetID := strings.TrimSpace(fmt.Sprintf("%v", idVal))
+	if targetID == "" {
+		return fmt.Errorf("target_id is required for PROMOTE")
+	}
+
+	statusVal, err := e.resolveExpression(stmt.Promote.TargetStatus, bindings)
+	if err != nil {
+		return err
+	}
+	if statusVal == nil {
+		return fmt.Errorf("target status is required for PROMOTE")
+	}
+	targetStatus := strings.TrimSpace(fmt.Sprintf("%v", statusVal))
+	if targetStatus == "" {
+		return fmt.Errorf("target status is required for PROMOTE")
+	}
+
+	existing, exists := e.resolveExistingObject(ctx, tx, targetID)
+	if !exists {
+		return fmt.Errorf("node %s not found for PROMOTE", targetID)
+	}
+
+	kind := stmt.Promote.Kind
+	if kind == "" {
+		kind = objects.GetString(existing, objects.FieldKeyKind)
+	}
+	currentStatus := objects.GetString(existing, objects.FieldKeyStatus)
+	if strings.EqualFold(currentStatus, targetStatus) {
+		return nil
+	}
+
+	var hops []PromoteHop
+	if e.promotePlanner != nil {
+		hops, err = e.promotePlanner(ctx, kind, targetID, currentStatus, targetStatus, existing)
+	} else {
+		hops, err = DefaultPlanPromoteHops(kind, targetID, currentStatus, targetStatus)
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, hop := range hops {
+		if err := tx.Stage(Mutation{
+			Action:           ActionUpdateNode,
+			TargetKind:       kind,
+			TargetID:         targetID,
+			Fields:           map[string]any{objects.FieldKeyStatus: hop.To},
+			ClearFields:      hop.ClearFields,
+			StatusTransition: fmt.Sprintf("%s -> %s", hop.From, hop.To),
+			SafetyClass:      SafetyWrite,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DefaultPlanPromoteHops plans shortest-path lifecycle hops using the global LifecycleLoader.
+func DefaultPlanPromoteHops(kind, id, currentStatus, targetStatus string) ([]PromoteHop, error) {
+	loader := objects.GetGlobalLifecycleLoader()
+	if loader == nil {
+		return nil, fmt.Errorf("lifecycle loader unavailable for %s (%s)", id, kind)
+	}
+	lc, err := loader.LoadLifecycle(kind)
+	if err != nil || lc == nil {
+		return nil, fmt.Errorf("lifecycle not found for kind %s (%s): %v", kind, id, err)
+	}
+	validTarget, err := loader.IsValidStatus(kind, targetStatus)
+	if err != nil || !validTarget {
+		return nil, fmt.Errorf("%s (%s): invalid target status %q", id, kind, targetStatus)
+	}
+	if strings.EqualFold(currentStatus, targetStatus) {
+		return nil, nil
+	}
+
+	type queueItem struct {
+		status string
+		path   []PromoteHop
+	}
+	visited := map[string]bool{strings.ToLower(currentStatus): true}
+	queue := []queueItem{{status: currentStatus}}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+
+		allowed, err := loader.GetAllowedTransitions(kind, cur.status)
+		if err != nil {
+			continue
+		}
+		for _, next := range allowed {
+			key := strings.ToLower(next)
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			hop := PromoteHop{
+				From:        cur.status,
+				To:          next,
+				ClearFields: objects.TransitionClearFields(lc, cur.status, next),
+			}
+			nextPath := append(append([]PromoteHop(nil), cur.path...), hop)
+			if strings.EqualFold(next, targetStatus) {
+				return nextPath, nil
+			}
+			queue = append(queue, queueItem{status: next, path: nextPath})
+		}
+	}
+
+	return nil, fmt.Errorf("%s (%s): no valid lifecycle transition path from %q to %q", id, kind, currentStatus, targetStatus)
 }
 
 func (e *ZQLExecutor) resolveUpsertTargetID(u *UpsertExpr, bindings map[string]any) (string, error) {

@@ -10,6 +10,10 @@ const (
 	StmtLet                 StatementType = "Let"
 	StmtUpsert              StatementType = "Upsert"
 	StmtDelete              StatementType = "Delete"
+	StmtAppend              StatementType = "Append"
+	StmtRemove              StatementType = "Remove"
+	StmtMatchSet            StatementType = "MatchSet"
+	StmtPromote             StatementType = "Promote"
 )
 
 // ZQLExpression marks any expression in a ZQL AST.
@@ -57,6 +61,33 @@ type UpsertExpr struct {
 
 func (UpsertExpr) isZQLExpr() {}
 
+// RefPatchExpr represents an APPEND or REMOVE mutation on ref array fields.
+type RefPatchExpr struct {
+	Kind    string            `json:"kind,omitempty"`
+	ID      ZQLExpression     `json:"id,omitempty"`
+	Payload ObjectLiteralExpr `json:"payload"`
+}
+
+func (RefPatchExpr) isZQLExpr() {}
+
+// MatchSetExpr represents a MATCH ... [WHERE ...] SET ... bulk mutation statement.
+type MatchSetExpr struct {
+	MatchWhere string            `json:"match_where"`
+	TargetVar  string            `json:"target_var,omitempty"`
+	Payload    ObjectLiteralExpr `json:"payload"`
+}
+
+func (MatchSetExpr) isZQLExpr() {}
+
+// PromoteExpr represents a PROMOTE <id> TO <status> lifecycle promotion statement.
+type PromoteExpr struct {
+	Kind         string        `json:"kind,omitempty"`
+	ID           ZQLExpression `json:"id"`
+	TargetStatus ZQLExpression `json:"target_status"`
+}
+
+func (PromoteExpr) isZQLExpr() {}
+
 // Statement represents an individual executable ZQL statement conforming to Draft 2020-12 AST.
 type Statement struct {
 	NodeType       StatementType `json:"node_type"`
@@ -69,6 +100,9 @@ type Statement struct {
 	DeleteKind     string        `json:"kind,omitempty"`          // For DELETE
 	DeleteID       ZQLExpression `json:"id,omitempty"`            // For DELETE
 	CascadeMode    string        `json:"cascade_mode,omitempty"`  // CASCADE or RESTRICT
+	RefPatch       *RefPatchExpr `json:"ref_patch,omitempty"`     // For APPEND / REMOVE
+	MatchSet       *MatchSetExpr `json:"match_set,omitempty"`     // For MATCH ... SET
+	Promote        *PromoteExpr  `json:"promote,omitempty"`       // For PROMOTE
 }
 
 // ZQLProgram represents the top-level parsed AST.

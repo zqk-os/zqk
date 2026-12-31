@@ -60,6 +60,13 @@ const (
 	ZQLTokenCascade
 	ZQLTokenRestrict
 	ZQLTokenAs
+	ZQLTokenAppend
+	ZQLTokenRemove
+	ZQLTokenMatch
+	ZQLTokenMatchClause
+	ZQLTokenSet
+	ZQLTokenPromote
+	ZQLTokenTo
 )
 
 // ZQLToken is a lexical token with source position.
@@ -72,19 +79,21 @@ type ZQLToken struct {
 
 // ZQLLexer scans ZQL source text into tokens.
 type ZQLLexer struct {
-	input []rune
-	pos   int
-	line  int
-	col   int
+	input       []rune
+	pos         int
+	line        int
+	col         int
+	atStmtStart bool
 }
 
 // NewZQLLexer creates a new lexer.
 func NewZQLLexer(input string) *ZQLLexer {
 	return &ZQLLexer{
-		input: []rune(input),
-		pos:   0,
-		line:  1,
-		col:   1,
+		input:       []rune(input),
+		pos:         0,
+		line:        1,
+		col:         1,
+		atStmtStart: true,
 	}
 }
 
@@ -152,6 +161,19 @@ func (l *ZQLLexer) skipWhitespaceAndComments() {
 
 // NextToken scans the next ZQL token.
 func (l *ZQLLexer) NextToken() (ZQLToken, error) {
+	tok, err := l.nextTokenInternal()
+	if err != nil {
+		return tok, err
+	}
+	if tok.Type == ZQLTokenSemicolon {
+		l.atStmtStart = true
+	} else if tok.Type != ZQLTokenEOF {
+		l.atStmtStart = false
+	}
+	return tok, nil
+}
+
+func (l *ZQLLexer) nextTokenInternal() (ZQLToken, error) {
 	l.skipWhitespaceAndComments()
 
 	if l.pos >= len(l.input) {
@@ -321,6 +343,20 @@ func (l *ZQLLexer) scanIdent() (ZQLToken, error) {
 		tokenType = ZQLTokenRestrict
 	case "AS":
 		tokenType = ZQLTokenAs
+	case "APPEND":
+		tokenType = ZQLTokenAppend
+	case "REMOVE":
+		tokenType = ZQLTokenRemove
+	case "MATCH":
+		if l.atStmtStart {
+			tokenType = ZQLTokenMatch
+		}
+	case "SET":
+		tokenType = ZQLTokenSet
+	case "PROMOTE":
+		tokenType = ZQLTokenPromote
+	case "TO":
+		tokenType = ZQLTokenTo
 	case "TRUE", "FALSE":
 		tokenType = ZQLTokenBool
 	case "NULL":
@@ -347,6 +383,13 @@ func NewZQLParser(input string) (*ZQLParser, error) {
 			return nil, err
 		}
 		tokens = append(tokens, tok)
+		if tok.Type == ZQLTokenMatch {
+			clauseTok, err := lexer.scanMatchClause(tok.Line, tok.Column)
+			if err != nil {
+				return nil, err
+			}
+			tokens = append(tokens, clauseTok)
+		}
 		if tok.Type == ZQLTokenEOF {
 			break
 		}
@@ -355,6 +398,129 @@ func NewZQLParser(input string) (*ZQLParser, error) {
 		tokens: tokens,
 		pos:    0,
 	}, nil
+}
+
+func isZQLIdentRune(ch rune) bool {
+	return unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '-'
+}
+
+func (l *ZQLLexer) copyQuotedStringInMatch(sb *strings.Builder, startLine, startCol int) error {
+	quote := l.advance()
+	sb.WriteRune(quote)
+	for l.pos < len(l.input) {
+		c := l.advance()
+		sb.WriteRune(c)
+		if c == '\\' && l.pos < len(l.input) {
+			sb.WriteRune(l.advance())
+			continue
+		}
+		if c == quote {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: unclosed string literal in MATCH clause at line %d, column %d",
+		ErrCodeZQLSyntaxError, startLine, startCol)
+}
+
+func (l *ZQLLexer) skipCommentInMatch(sb *strings.Builder) bool {
+	ch := l.current()
+	if (ch == '/' && l.peek(1) == '/') || (ch == '-' && l.peek(1) == '-') {
+		for l.pos < len(l.input) && l.current() != '\n' {
+			l.advance()
+		}
+		sb.WriteRune(' ')
+		return true
+	}
+	if ch == '/' && l.peek(1) == '*' {
+		l.advance()
+		l.advance()
+		for l.pos < len(l.input) {
+			if l.current() == '*' && l.peek(1) == '/' {
+				l.advance()
+				l.advance()
+				break
+			}
+			l.advance()
+		}
+		sb.WriteRune(' ')
+		return true
+	}
+	return false
+}
+
+func (l *ZQLLexer) isAtStandaloneSET() bool {
+	ch := l.current()
+	if ch != 'S' && ch != 's' {
+		return false
+	}
+	if l.pos > 0 && isZQLIdentRune(l.input[l.pos-1]) {
+		return false
+	}
+	if l.pos+3 > len(l.input) || !strings.EqualFold(string(l.input[l.pos:l.pos+3]), "SET") {
+		return false
+	}
+	return l.pos+3 == len(l.input) || !isZQLIdentRune(l.input[l.pos+3])
+}
+
+func updateMatchNestingDepth(ch rune, paren, bracket, brace *int) {
+	switch ch {
+	case '(':
+		*paren++
+	case ')':
+		if *paren > 0 {
+			*paren--
+		}
+	case '[':
+		*bracket++
+	case ']':
+		if *bracket > 0 {
+			*bracket--
+		}
+	case '{':
+		*brace++
+	case '}':
+		if *brace > 0 {
+			*brace--
+		}
+	}
+}
+
+// scanMatchClause scans the raw ZPARQL MATCH ... [WHERE ...] clause up to the standalone SET keyword.
+func (l *ZQLLexer) scanMatchClause(startLine, startCol int) (ZQLToken, error) {
+	var sb strings.Builder
+	sb.WriteString("MATCH")
+	parenDepth, bracketDepth, braceDepth := 0, 0, 0
+
+	for l.pos < len(l.input) {
+		ch := l.current()
+		if ch == '"' || ch == '\'' {
+			if err := l.copyQuotedStringInMatch(&sb, startLine, startCol); err != nil {
+				return ZQLToken{}, err
+			}
+			continue
+		}
+		if l.skipCommentInMatch(&sb) {
+			continue
+		}
+		updateMatchNestingDepth(ch, &parenDepth, &bracketDepth, &braceDepth)
+		atTop := parenDepth == 0 && bracketDepth == 0 && braceDepth == 0
+		if atTop && ch == ';' {
+			return ZQLToken{}, fmt.Errorf("%s: line %d, column %d: expected SET clause before ';' in MATCH statement",
+				ErrCodeZQLSyntaxError, l.line, l.col)
+		}
+		if atTop && l.isAtStandaloneSET() {
+			return ZQLToken{
+				Type:   ZQLTokenMatchClause,
+				Value:  strings.TrimSpace(sb.String()),
+				Line:   startLine,
+				Column: startCol,
+			}, nil
+		}
+		sb.WriteRune(l.advance())
+	}
+
+	return ZQLToken{}, fmt.Errorf("%s: line %d, column %d: expected SET clause after MATCH",
+		ErrCodeZQLSyntaxError, startLine, startCol)
 }
 
 func (p *ZQLParser) current() ZQLToken {
@@ -425,6 +591,14 @@ func (p *ZQLParser) parseStatement() (Statement, error) {
 		return p.parseUpsertStatement("")
 	case ZQLTokenDelete:
 		return p.parseDeleteStatement()
+	case ZQLTokenAppend:
+		return p.parseRefPatchStatement(StmtAppend)
+	case ZQLTokenRemove:
+		return p.parseRefPatchStatement(StmtRemove)
+	case ZQLTokenMatch:
+		return p.parseMatchSetStatement()
+	case ZQLTokenPromote:
+		return p.parsePromoteStatement()
 	default:
 		return Statement{}, fmt.Errorf("%s: line %d, column %d: unexpected statement token %q",
 			ErrCodeZQLSyntaxError, cur.Line, cur.Column, cur.Value)
@@ -657,6 +831,203 @@ func (p *ZQLParser) parseDeleteStatement() (Statement, error) {
 	}
 
 	return stmt, nil
+}
+
+func (p *ZQLParser) parseRefPatchStatement(stmtType StatementType) (Statement, error) {
+	tok := p.advance() // consume APPEND or REMOVE
+	patch := &RefPatchExpr{}
+
+	if p.current().Type == ZQLTokenIdent {
+		ident := p.advance()
+		// If next token is '{', WITH, or ID, then ident is Kind; if next token is '{' and ident looks like an ID?
+		// Standard form: APPEND <kind> ID <id> { ... } or APPEND <kind> { id: ... }
+		patch.Kind = ident.Value
+	}
+
+	if p.current().Type == ZQLTokenID {
+		p.advance() // consume ID
+		idExpr, err := p.parseExpression()
+		if err != nil {
+			return Statement{}, err
+		}
+		patch.ID = idExpr
+	} else if p.current().Type == ZQLTokenString || p.current().Type == ZQLTokenVariable {
+		idExpr, err := p.parseExpression()
+		if err != nil {
+			return Statement{}, err
+		}
+		patch.ID = idExpr
+	}
+
+	if p.current().Type == ZQLTokenWith {
+		p.advance()
+	}
+
+	payload, err := p.parseObjectLiteral()
+	if err != nil {
+		return Statement{}, err
+	}
+	patch.Payload = payload
+
+	_, err = p.expect(ZQLTokenSemicolon, fmt.Sprintf("';' at end of %s statement", strings.ToUpper(string(stmtType))))
+	if err != nil {
+		return Statement{}, err
+	}
+
+	return Statement{
+		NodeType: stmtType,
+		Line:     tok.Line,
+		Column:   tok.Column,
+		RefPatch: patch,
+	}, nil
+}
+
+func (p *ZQLParser) parseMatchSetStatement() (Statement, error) {
+	matchTok := p.advance() // consume MATCH
+	clauseTok, err := p.expect(ZQLTokenMatchClause, "MATCH pattern/WHERE clause")
+	if err != nil {
+		return Statement{}, err
+	}
+	_, err = p.expect(ZQLTokenSet, "SET keyword after MATCH clause")
+	if err != nil {
+		return Statement{}, err
+	}
+
+	ms := &MatchSetExpr{
+		MatchWhere: clauseTok.Value,
+		Payload: ObjectLiteralExpr{
+			Fields: make(map[string]ZQLExpression),
+		},
+	}
+
+	switch p.current().Type {
+	case ZQLTokenLBrace:
+		payload, err := p.parseObjectLiteral()
+		if err != nil {
+			return Statement{}, err
+		}
+		ms.Payload = payload
+	case ZQLTokenIdent:
+		varTok := p.advance()
+		ms.TargetVar = varTok.Value
+		if p.current().Type == ZQLTokenLBrace {
+			payload, err := p.parseObjectLiteral()
+			if err != nil {
+				return Statement{}, err
+			}
+			ms.Payload = payload
+		} else {
+			// SET var.field = expr [, var.field2 = expr2 ...]
+			if err := p.parseMatchSetAssignments(ms, varTok.Value); err != nil {
+				return Statement{}, err
+			}
+		}
+	default:
+		return Statement{}, fmt.Errorf("%s: line %d, column %d: expected '{' or target variable after SET, found %q",
+			ErrCodeZQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
+	}
+
+	_, err = p.expect(ZQLTokenSemicolon, "';' at end of MATCH ... SET statement")
+	if err != nil {
+		return Statement{}, err
+	}
+
+	return Statement{
+		NodeType: StmtMatchSet,
+		Line:     matchTok.Line,
+		Column:   matchTok.Column,
+		MatchSet: ms,
+	}, nil
+}
+
+func (p *ZQLParser) parseMatchSetAssignments(ms *MatchSetExpr, firstVar string) error {
+	for i := 0; ; i++ {
+		if i > 0 {
+			varTok, err := p.expect(ZQLTokenIdent, "target variable in SET assignment")
+			if err != nil {
+				return err
+			}
+			if varTok.Value != firstVar {
+				return fmt.Errorf("%s: line %d, column %d: SET assignments must target the same variable %q, found %q",
+					ErrCodeZQLSyntaxError, varTok.Line, varTok.Column, firstVar, varTok.Value)
+			}
+		}
+		if _, err := p.expect(ZQLTokenDot, "'.' after target variable in SET"); err != nil {
+			return err
+		}
+		fieldTok := p.advance()
+		if fieldTok.Type != ZQLTokenIdent && fieldTok.Type != ZQLTokenID {
+			return fmt.Errorf("%s: line %d, column %d: expected field name in SET, found %q",
+				ErrCodeZQLSyntaxError, fieldTok.Line, fieldTok.Column, fieldTok.Value)
+		}
+		if _, err := p.expect(ZQLTokenEqual, "'=' in SET assignment"); err != nil {
+			return err
+		}
+		valExpr, err := p.parseExpression()
+		if err != nil {
+			return err
+		}
+		ms.Payload.Fields[fieldTok.Value] = valExpr
+		if p.current().Type == ZQLTokenComma {
+			p.advance()
+			continue
+		}
+		break
+	}
+	return nil
+}
+
+func (p *ZQLParser) parsePromoteStatement() (Statement, error) {
+	promTok := p.advance() // consume PROMOTE
+	prom := &PromoteExpr{}
+
+	if p.current().Type == ZQLTokenIdent {
+		first := p.advance()
+		if p.current().Type == ZQLTokenTo {
+			// PROMOTE <id_ident> TO <status>
+			prom.ID = LiteralExpr{Value: first.Value}
+		} else {
+			// PROMOTE <kind> <id_expr> TO <status>
+			prom.Kind = first.Value
+			idExpr, err := p.parseExpression()
+			if err != nil {
+				return Statement{}, err
+			}
+			prom.ID = idExpr
+		}
+	} else {
+		idExpr, err := p.parseExpression()
+		if err != nil {
+			return Statement{}, err
+		}
+		prom.ID = idExpr
+	}
+
+	if _, err := p.expect(ZQLTokenTo, "TO keyword in PROMOTE statement"); err != nil {
+		return Statement{}, err
+	}
+
+	if p.current().Type == ZQLTokenIdent {
+		statusTok := p.advance()
+		prom.TargetStatus = LiteralExpr{Value: statusTok.Value}
+	} else {
+		statusExpr, err := p.parseExpression()
+		if err != nil {
+			return Statement{}, err
+		}
+		prom.TargetStatus = statusExpr
+	}
+
+	if _, err := p.expect(ZQLTokenSemicolon, "';' at end of PROMOTE statement"); err != nil {
+		return Statement{}, err
+	}
+
+	return Statement{
+		NodeType: StmtPromote,
+		Line:     promTok.Line,
+		Column:   promTok.Column,
+		Promote:  prom,
+	}, nil
 }
 
 func (p *ZQLParser) parseExpression() (ZQLExpression, error) {
@@ -930,8 +1301,61 @@ func extractReferencedVariables(s Statement) []string {
 		walkExpr(s.Upsert.Payload)
 	}
 	walkExpr(s.DeleteID)
+	if s.RefPatch != nil {
+		walkExpr(s.RefPatch.ID)
+		walkExpr(s.RefPatch.Payload)
+	}
+	if s.MatchSet != nil {
+		walkExpr(s.MatchSet.Payload)
+		for _, vName := range scanDollarVarsInText(s.MatchSet.MatchWhere) {
+			if !seen[vName] {
+				seen[vName] = true
+				refs = append(refs, vName)
+			}
+		}
+	}
+	if s.Promote != nil {
+		walkExpr(s.Promote.ID)
+		walkExpr(s.Promote.TargetStatus)
+	}
 
 	return refs
+}
+
+func scanDollarVarsInText(text string) []string {
+	var vars []string
+	runes := []rune(text)
+	for i := 0; i < len(runes); i++ {
+		ch := runes[i]
+		if ch == '"' || ch == '\'' {
+			quote := ch
+			i++
+			for i < len(runes) {
+				if runes[i] == '\\' {
+					i += 2
+					continue
+				}
+				if runes[i] == quote {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if ch == '$' && i+1 < len(runes) && (unicode.IsLetter(runes[i+1]) || runes[i+1] == '_') {
+			i++
+			var sb strings.Builder
+			for i < len(runes) && isZQLIdentRune(runes[i]) {
+				sb.WriteRune(runes[i])
+				i++
+			}
+			i--
+			if sb.Len() > 0 {
+				vars = append(vars, sb.String())
+			}
+		}
+	}
+	return vars
 }
 
 // ParseZQL parses a ZQL mutation script into a validated, topologically resolved AST.

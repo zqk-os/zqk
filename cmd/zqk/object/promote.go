@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	zqklifecycle "github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -95,6 +96,59 @@ func checkPromoteParkOnlyOrNonTerminalArchive(target *loadedLifecycleTarget, toS
 		}
 	}
 	return nil
+}
+
+// PlanPromoteHopsForZQL plans multi-hop lifecycle promotion for ZQL PROMOTE using the
+// exact same hop-planning and precondition checks as `zqk object promote --to <status>`.
+func PlanPromoteHopsForZQL(ctx context.Context, proc *cli.Processor, id, toStatus string) ([]mutation.PromoteHop, error) {
+	if proc == nil || proc.Storage() == nil {
+		return nil, fmt.Errorf("storage processor unavailable for PROMOTE")
+	}
+	targetStatus := strings.TrimSpace(strings.ToLower(toStatus))
+	if targetStatus == "" {
+		return nil, fmt.Errorf("target status is required for PROMOTE")
+	}
+	opCtx := ctx
+	if pCtx := proc.OperationContext(); pCtx != nil {
+		opCtx = pCtx
+	} else if opCtx == nil {
+		opCtx = context.Background()
+	}
+	secCtx := proc.SecurityContext()
+	env, err := initObjectTransitionEnv(opCtx, proc.ProjectRoot())
+	if err != nil {
+		return nil, err
+	}
+	target, err := resolveAndLoadLifecycleTarget(opCtx, secCtx, proc, env.lifecycleLoader, id)
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(target.currentStatus, targetStatus) {
+		return nil, nil
+	}
+	if err := checkPromoteParkOnlyOrNonTerminalArchive(target, targetStatus); err != nil {
+		return nil, err
+	}
+	tc := &transitionContext{
+		args:         []string{id},
+		ctx:          opCtx,
+		secCtx:       secCtx,
+		env:          env,
+		flushTracker: newFlushKindTracker(1),
+	}
+	planned, err := planAtomicPromoteHops(tc, proc, target, targetStatus)
+	if err != nil {
+		return nil, err
+	}
+	hops := make([]mutation.PromoteHop, 0, len(planned))
+	for _, h := range planned {
+		hops = append(hops, mutation.PromoteHop{
+			From:        h.from,
+			To:          h.to,
+			ClearFields: h.clearFields,
+		})
+	}
+	return hops, nil
 }
 
 // promoteTargetToStatus atomically advances target across valid intermediate hops to toStatus.

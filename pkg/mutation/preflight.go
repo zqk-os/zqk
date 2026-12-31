@@ -200,6 +200,12 @@ func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation)
 	if mut.Fields != nil {
 		v.validateFields(ctx, mut, receipt)
 	}
+	if len(mut.AppendFields) > 0 {
+		v.validateRefPatchFields(ctx, "append_fields", mut.AppendFields, receipt)
+	}
+	if len(mut.RemoveFields) > 0 {
+		v.validateRefPatchFields(ctx, "remove_fields", mut.RemoveFields, receipt)
+	}
 
 	// Fail-closed disposition logic
 	if len(receipt.Violations) > 0 {
@@ -273,16 +279,38 @@ func (v *DefaultPreflightValidator) validateFields(ctx context.Context, mut *Mut
 	v.validateFieldSizesAndRefs(mut.Fields, receipt)
 }
 
+func sortedFieldKeys(fields map[string]any) []string {
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func (v *DefaultPreflightValidator) validateRefPatchFields(ctx context.Context, prefix string, fields map[string]any, receipt *PreflightDiagnosticReceipt) {
+	v.validateSystemFields(ctx, fields, receipt)
+	for _, fName := range sortedFieldKeys(fields) {
+		fVal := fields[fName]
+		if !strings.HasSuffix(fName, "_refs") {
+			receipt.Violations = append(receipt.Violations, SchemaViolation{
+				FieldPath:         prefix + "." + fName,
+				FailingConstraint: "invalid_field_target",
+				Expected:          "array reference field ending in _refs",
+				Actual:            fName,
+				Remediation:       fmt.Sprintf("APPEND/REMOVE only supports reference array fields (*_refs), got %q", fName),
+			})
+			continue
+		}
+		v.validateArrayRefField(fName, fVal, receipt)
+	}
+}
+
 func (v *DefaultPreflightValidator) validateSystemFields(ctx context.Context, fields map[string]any, receipt *PreflightDiagnosticReceipt) {
 	if pkgctx.IsLifecycleBreakGlass(ctx) {
 		return
 	}
-	fieldNames := make([]string, 0, len(fields))
-	for fName := range fields {
-		fieldNames = append(fieldNames, fName)
-	}
-	slices.Sort(fieldNames)
-	for _, fName := range fieldNames {
+	for _, fName := range sortedFieldKeys(fields) {
 		fVal := fields[fName]
 		if fName == "id" || fName == "kind" {
 			continue
@@ -380,19 +408,45 @@ func (v *DefaultPreflightValidator) validateStatusAndTransition(ctx context.Cont
 	v.validateStatusLifecycleTransition(ctx, mut, statusStr, receipt)
 }
 
+type txStatusOverlayContextKey struct{}
+
+func withTxStatusOverlay(ctx context.Context, overlay map[string]string) context.Context {
+	return context.WithValue(ctx, txStatusOverlayContextKey{}, overlay)
+}
+
+func txStatusOverlayFromContext(ctx context.Context) map[string]string {
+	if ctx == nil {
+		return nil
+	}
+	overlay, _ := ctx.Value(txStatusOverlayContextKey{}).(map[string]string)
+	return overlay
+}
+
 func (v *DefaultPreflightValidator) validateStatusLifecycleTransition(ctx context.Context, mut *Mutation, statusStr string, receipt *PreflightDiagnosticReceipt) {
 	if mut.Action == ActionUpdateNode && mut.TargetID != "" {
+		overlay := txStatusOverlayFromContext(ctx)
 		var oldStatus string
-		if v.statusResolver != nil {
+		if overlay != nil {
+			if s, ok := overlay[mut.TargetID]; ok {
+				oldStatus = s
+			}
+		}
+		if oldStatus == "" && v.statusResolver != nil {
 			if s, found := v.statusResolver(ctx, mut.TargetID); found {
 				oldStatus = s
 			}
 		}
 		if oldStatus == "" || oldStatus == statusStr || v.lifecycleLoader == nil {
+			if overlay != nil {
+				overlay[mut.TargetID] = statusStr
+			}
 			return
 		}
 		validTrans, transErr := v.lifecycleLoader.IsValidTransition(mut.TargetKind, oldStatus, statusStr)
 		if transErr == nil && validTrans {
+			if overlay != nil {
+				overlay[mut.TargetID] = statusStr
+			}
 			return
 		}
 		allowedTargets, err := v.lifecycleLoader.GetAllowedTransitions(mut.TargetKind, oldStatus)
