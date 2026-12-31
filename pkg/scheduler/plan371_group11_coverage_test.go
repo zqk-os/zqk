@@ -465,7 +465,9 @@ func TestPlan371Group11_SkipWindowSaveLoadClear(t *testing.T) {
 	}
 
 	// Directory at skip_window.yaml path triggers ReadFile non-NotExist error in Load and Remove error in Clear.
-	_ = fileutil.Remove(schedulerSkipWindowPath(dir))
+	if err := fileutil.Remove(schedulerSkipWindowPath(dir)); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
 	if err := fileutil.MkdirAll(filepath.Join(schedulerSkipWindowPath(dir), "child"), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -542,17 +544,7 @@ func TestPlan371Group11_CleanStaleLocksByAge(t *testing.T) {
 			t.Fatalf("chtimes %s: %v", name, err)
 		}
 	}
-	held, err := storagepkg.NewFileLock(filepath.Join(dir, "held.lock"))
-	if err != nil {
-		t.Fatalf("NewFileLock: %v", err)
-	}
-	if err := held.Lock(); err != nil {
-		t.Fatalf("Lock: %v", err)
-	}
-	defer func() {
-		_ = held.Unlock()
-		_ = held.Close()
-	}()
+	defer mustLockFileForGroup11Test(t, filepath.Join(dir, "held.lock"))()
 
 	removed, err := CleanStaleLocksByAge(dir, time.Hour)
 	if err != nil || removed != 1 {
@@ -566,15 +558,40 @@ func TestPlan371Group11_CleanStaleLocksByAge(t *testing.T) {
 	}
 }
 
-func TestPlan371Group11_ReconcileStaleLock(t *testing.T) {
-	if _, err := ReconcileStaleLock("  ", time.Minute); err == nil {
-		t.Fatal("expected error for blank lock path")
+func mustLockFileForGroup11Test(t *testing.T, lockPath string) func() {
+	t.Helper()
+	fl, err := storagepkg.NewFileLock(lockPath)
+	if err != nil {
+		t.Fatalf("NewFileLock(%s): %v", lockPath, err)
 	}
+	if err := fl.Lock(); err != nil {
+		t.Fatalf("Lock(%s): %v", lockPath, err)
+	}
+	return func() {
+		if err := fl.Unlock(); err != nil {
+			t.Errorf("Unlock(%s): %v", lockPath, err)
+		}
+		if err := fl.Close(); err != nil {
+			t.Errorf("Close(%s): %v", lockPath, err)
+		}
+	}
+}
+
+func mustWriteNotADirForGroup11Test(t *testing.T) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
 	fileAsDir := filepath.Join(dir, "notadir")
 	if err := fileutil.WriteFile(fileAsDir, []byte("x"), paths.FilePerm644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	return dir, fileAsDir
+}
+
+func TestPlan371Group11_ReconcileStaleLock(t *testing.T) {
+	if _, err := ReconcileStaleLock("  ", time.Minute); err == nil {
+		t.Fatal("expected error for blank lock path")
+	}
+	dir, fileAsDir := mustWriteNotADirForGroup11Test(t)
 	if _, err := ReconcileStaleLock(filepath.Join(fileAsDir, "child.lock"), time.Minute); err == nil {
 		t.Fatal("expected stat error when parent is a file")
 	}
@@ -583,17 +600,7 @@ func TestPlan371Group11_ReconcileStaleLock(t *testing.T) {
 	if err := WriteLockMetadata(heldPath, &LockMetadata{PID: 999999, CreatedAt: time.Now()}); err != nil {
 		t.Fatalf("WriteLockMetadata: %v", err)
 	}
-	held, err := storagepkg.NewFileLock(heldPath)
-	if err != nil {
-		t.Fatalf("NewFileLock: %v", err)
-	}
-	if err := held.Lock(); err != nil {
-		t.Fatalf("Lock: %v", err)
-	}
-	defer func() {
-		_ = held.Unlock()
-		_ = held.Close()
-	}()
+	defer mustLockFileForGroup11Test(t, heldPath)()
 	if cleaned, err := ReconcileStaleLock(heldPath, 0); err != nil || cleaned {
 		t.Fatalf("expected (false, nil) for held lock, got (%v, %v)", cleaned, err)
 	}
@@ -614,11 +621,7 @@ func TestPlan371Group11_CleanStaleLocksWithPID(t *testing.T) {
 	if n, err := CleanStaleLocksWithPID(filepath.Join(t.TempDir(), "missing"), time.Minute); err != nil || n != 0 {
 		t.Fatalf("expected (0, nil) for missing dir, got (%d, %v)", n, err)
 	}
-	dir := t.TempDir()
-	fileAsDir := filepath.Join(dir, "notadir")
-	if err := fileutil.WriteFile(fileAsDir, []byte("x"), paths.FilePerm644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	dir, fileAsDir := mustWriteNotADirForGroup11Test(t)
 	if _, err := CleanStaleLocksWithPID(fileAsDir, time.Minute); err == nil {
 		t.Fatal("expected error when dir is a file")
 	}
@@ -668,8 +671,12 @@ func TestPlan371Group11_AcquireSelfHealingLock(t *testing.T) {
 	if _, err := AcquireSelfHealingLock(lockPath, 15*time.Millisecond, time.Hour); err == nil {
 		t.Fatal("expected timeout error while lock is held")
 	}
-	_ = fl.Unlock()
-	_ = fl.Close()
+	if err := fl.Unlock(); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
+	if err := fl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 
 	// Regular file as parent directory triggers NewFileLock error.
 	fileAsDir := filepath.Join(dir, "notadir")
@@ -687,6 +694,10 @@ func TestPlan371Group11_AcquireSelfHealingLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireSelfHealingLock timeout=0: %v", err)
 	}
-	_ = fl2.Unlock()
-	_ = fl2.Close()
+	if err := fl2.Unlock(); err != nil {
+		t.Fatalf("Unlock2: %v", err)
+	}
+	if err := fl2.Close(); err != nil {
+		t.Fatalf("Close2: %v", err)
+	}
 }
