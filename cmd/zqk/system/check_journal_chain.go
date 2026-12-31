@@ -32,8 +32,8 @@ func checkJournalChainIntegrity(projectRoot string) []CheckResult {
 	if res == nil || res.Valid {
 		return nil
 	}
-	msg := fmt.Sprintf("journal chain verification failed (%d violation(s) across %d file(s)). Inspect with: %s",
-		len(res.Violations), res.FilesChecked, paths.CLIUsage("state", "journal", "--verify"))
+	msg := fmt.Sprintf("journal chain verification failed (%d violation(s) across %d file(s)). Inspect with: %s (or acknowledge pre-upgrade breaks with: %s)",
+		len(res.Violations), res.FilesChecked, paths.CLIUsage("state", "journal", "--verify"), paths.CLIUsage("state", "journal", "--acknowledge-break", "--reason", "<reason>"))
 	return []CheckResult{journalChainCheckResult(projectRoot, msg)}
 }
 

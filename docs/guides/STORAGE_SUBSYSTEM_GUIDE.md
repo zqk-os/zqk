@@ -119,6 +119,7 @@ When stream-backed items are deleted, the system appends their identifiers to `s
 - The corresponding `stream_deleted` journal is safely truncated.
 - Daily consolidation (`MergeDailySegmentsForKind`) merges `YYYY-MM-DD_pid<PID>_stream.json` shards into `YYYY-MM-DD_stream.json` and re-chains `prev_hash`/`entry_hash` so the unified file is one continuous chain (GH #3675).
 - `zqk state journal --verify` never rewrites stream files. Daily files consolidated before re-chaining may still contain per-shard genesis `prev_hash` values; verification accepts that documented segment-boundary pattern when each record's `entry_hash` remains valid. Per-process PID shards keep a strict chain that starts at genesis only on the first record.
+- For pre-upgrade `prev_hash` or `.tip` breaks that still fail `zqk system check` after upgrading from v0.15.5 or earlier, operators can record a signed, audited checkpoint without rewriting history via `zqk state journal --acknowledge-break --reason "<reason>"`. The checkpoint hashes the acknowledged prefix (`prefix_sha256` + `last_hash` + `checkpoint_hash`) and emits a high-severity `audit_event`; tampered `entry_hash` records are refused, and any subsequent post-checkpoint break still fails verification.
 
 ### 2. Stream Segment Garbage Collection (`GCOrphanedStreamSegmentsForKind`)
 - **Orphan Detection**: A segment file is considered orphaned when no active entry in the registry references its path and offset.

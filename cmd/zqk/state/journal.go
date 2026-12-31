@@ -9,6 +9,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -20,6 +21,8 @@ func newJournalCmd() *cobra.Command {
 		var flags clipkg.FlagBag
 		limit := flags.Int(cmd, "limit")
 		verify := flags.Bool(cmd, "verify")
+		acknowledgeBreak := flags.Bool(cmd, "acknowledge-break")
+		reason := flags.String(cmd, "reason")
 		accountFilter := flags.String(cmd, "account")
 		personaFilter := flags.String(cmd, "persona")
 		sessionFilter := flags.String(cmd, "session")
@@ -28,11 +31,17 @@ func newJournalCmd() *cobra.Command {
 		if err := flags.Err(); err != nil {
 			return err
 		}
+		if verify && acknowledgeBreak {
+			return errfmt.Errorf("--verify and --acknowledge-break cannot be used together")
+		}
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 			projectRoot := resolveStateProjectRoot(proc)
 
 			if verify {
 				return runStateJournalVerify(cmd, projectRoot, format)
+			}
+			if acknowledgeBreak {
+				return runStateJournalAcknowledgeBreak(cmd, projectRoot, reason, format)
 			}
 
 			hasFilter := accountFilter != "" || personaFilter != "" || sessionFilter != "" || hostSessionFilter != ""
@@ -171,4 +180,37 @@ func runStateJournalVerify(cmd *cobra.Command, projectRoot, format string) error
 		return wErr
 	}
 	return errfmt.Errorf("journal chain verification failed (%d violation(s))", len(res.Violations))
+}
+
+func runStateJournalAcknowledgeBreak(cmd *cobra.Command, projectRoot, reason, format string) error {
+	secCtx := pkgctx.GetSecurityContext(cmd.Context())
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	res, err := storage.AcknowledgeStreamChainBreaks(cmd.Context(), secCtx, storage.StreamChainAcknowledgeOptions{
+		ProjectRoot: projectRoot,
+		StreamKinds: trackedStreamKinds,
+		Reason:      reason,
+	})
+	if outFmt, ok := parseStateStructuredFormat(format); ok && res != nil {
+		if fmtErr := cli.FormatOutputAs(cmd, outFmt, res); fmtErr != nil {
+			return fmtErr
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+
+	var buf strings.Builder
+	if res.CheckpointsCreated == 0 {
+		fmt.Fprintf(&buf, "No journal chain breaks found to acknowledge (%d valid file(s) checked).\n", res.SkippedValidFiles)
+		return cli.WriteOutput(cmd, []byte(buf.String()))
+	}
+	fmt.Fprintf(&buf, "Acknowledged %d journal file(s) with audited checkpoint(s) (audit_event=%v):\n",
+		res.CheckpointsCreated, res.AuditEventRecorded)
+	for _, f := range res.FilesAcknowledged {
+		fmt.Fprintf(&buf, "  - %s\n", f)
+	}
+	return cli.WriteOutput(cmd, []byte(buf.String()))
 }

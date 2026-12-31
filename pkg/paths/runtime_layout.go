@@ -121,6 +121,18 @@ func ObserverStreamEventsPath(projectRoot string) string {
 // <dataDir>/state/stream_chain_tips/<kind>/<file>.tip.
 // Returns ("", false) if segmentPath does not reside under a canonical StreamsDir/<kind>/ layout.
 func StreamChainTipPathForSegment(segmentPath string) (string, bool) {
+	return streamChainSidecarPathForSegment(segmentPath, StreamChainTipsSubdir, StreamChainTipSuffix)
+}
+
+// StreamChainCheckpointPathForSegment maps a canonical stream segment path
+// (<dataDir>/streams/<kind>/<file>) to its audited checkpoint sidecar path under
+// <dataDir>/state/stream_chain_checkpoints/<kind>/<file>.checkpoint.json.
+// Returns ("", false) if segmentPath does not reside under a canonical StreamsDir/<kind>/ layout.
+func StreamChainCheckpointPathForSegment(segmentPath string) (string, bool) {
+	return streamChainSidecarPathForSegment(segmentPath, StreamChainCheckpointsSubdir, StreamChainCheckpointSuffix)
+}
+
+func streamChainSidecarPathForSegment(segmentPath, subdir, suffix string) (string, bool) {
 	if strings.TrimSpace(segmentPath) == "" {
 		return "", false
 	}
@@ -136,7 +148,7 @@ func StreamChainTipPathForSegment(segmentPath string) (string, bool) {
 		return "", false
 	}
 	dataDir := filepath.Dir(streamsDir)
-	return filepath.Join(dataDir, StateDir, StreamChainTipsSubdir, kindName, segName+StreamChainTipSuffix), true
+	return filepath.Join(dataDir, StateDir, subdir, kindName, segName+suffix), true
 }
 
 // IsSafeStreamPathToken reports whether part is a single non-empty path token

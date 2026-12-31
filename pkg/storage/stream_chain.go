@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"path/filepath"
 	"sort"
@@ -184,7 +185,7 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 	if data, err := json.Marshal(tip); err == nil {
 		tipPath := streamChainTipPath(segmentPath)
 		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
-			if writeErr := writeStreamChainTipAtomic(tipPath, data); writeErr != nil {
+			if writeErr := writeStreamSidecarAtomic(tipPath, data); writeErr != nil {
 				logging.LogSwallowedError(writeErr)
 			}
 		}
@@ -192,8 +193,12 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 }
 
 func writeStreamChainTipAtomic(tipPath string, data []byte) error {
-	dir := filepath.Dir(tipPath)
-	tmp, err := fileutil.CreateTemp(dir, "."+filepath.Base(tipPath)+".*.tmp")
+	return writeStreamSidecarAtomic(tipPath, data)
+}
+
+func writeStreamSidecarAtomic(sidecarPath string, data []byte) error {
+	dir := filepath.Dir(sidecarPath)
+	tmp, err := fileutil.CreateTemp(dir, "."+filepath.Base(sidecarPath)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -220,7 +225,7 @@ func writeStreamChainTipAtomic(tipPath string, data []byte) error {
 		return err
 	}
 	closed = true
-	if err := fileutil.Rename(tmpPath, tipPath); err != nil {
+	if err := fileutil.Rename(tmpPath, sidecarPath); err != nil {
 		return err
 	}
 	renamed = true
@@ -228,7 +233,7 @@ func writeStreamChainTipAtomic(tipPath string, data []byte) error {
 }
 
 // removeStreamChainTip evicts the cached chain tip and best-effort unlinks the
-// persisted .tip sidecar for a removed stream segment.
+// persisted .tip and .checkpoint.json sidecars for a removed stream segment.
 func removeStreamChainTip(segmentPath string) {
 	if strings.TrimSpace(segmentPath) == emptyValue {
 		return
@@ -243,9 +248,14 @@ func removeStreamChainTip(segmentPath string) {
 	if rmErr := fileutil.RemoveFile(tipPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 		logging.LogSwallowedError(rmErr)
 	}
+	if cpPath, ok := paths.StreamChainCheckpointPathForSegment(clean); ok {
+		if rmErr := fileutil.RemoveFile(cpPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			logging.LogSwallowedError(rmErr)
+		}
+	}
 }
 
-func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, expectedPrev string, allowGenesisBoundary bool) (string, []StreamChainViolation, bool) {
+func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, expectedPrev string, allowGenesisBoundary, waivePrevHashMismatch bool) (string, []StreamChainViolation, bool) {
 	var record map[string]any
 	dec := json.NewDecoder(bytes.NewReader([]byte(line)))
 	dec.UseNumber()
@@ -278,7 +288,7 @@ func verifyStreamChainRecord(streamKind, segmentPath string, lineNum int, line, 
 		// source PID segment's genesis prev_hash. Accept that boundary when the record's
 		// own entry_hash is still valid. Verify never rewrites the file.
 		genesisBoundary := allowGenesisBoundary && prevHash == StreamChainGenesisHash
-		if !genesisBoundary {
+		if !genesisBoundary && !waivePrevHashMismatch {
 			violations = append(violations, StreamChainViolation{
 				StreamKind: streamKind,
 				File:       segmentPath,
@@ -377,10 +387,17 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 	}
 	defer closeCloserOrLog(f)
 
+	cp, cpViolations := loadAndVerifyStreamChainCheckpoint(streamKind, segmentPath)
+	violations = append(violations, cpViolations...)
+
 	scanner := newStreamSegmentScanner(f)
 	expectedPrev := StreamChainGenesisHash
 	lastHash := StreamChainGenesisHash
 	var hashesByCount []string
+	var prefixHasher hash.Hash
+	if cp != nil {
+		prefixHasher = sha256.New()
+	}
 	lineNum := 0
 	allowGenesisBoundary := isConsolidatedDailyStreamFile(segmentPath)
 
@@ -391,7 +408,13 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 			continue
 		}
 		entries++
-		entryHash, recViolations, ok := verifyStreamChainRecord(streamKind, segmentPath, lineNum, line, expectedPrev, allowGenesisBoundary)
+		waivePrev := cp != nil && entries <= cp.EntryCount
+		if waivePrev && prefixHasher != nil {
+			if wErr := writeStreamPrefixLine(prefixHasher, line); wErr != nil {
+				return entries, violations, errfmt.Newf("hash stream segment %s", segmentPath).Wrap(wErr)
+			}
+		}
+		entryHash, recViolations, ok := verifyStreamChainRecord(streamKind, segmentPath, lineNum, line, expectedPrev, allowGenesisBoundary, waivePrev)
 		violations = append(violations, recViolations...)
 		if !ok {
 			continue
@@ -399,9 +422,35 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 		expectedPrev = entryHash
 		lastHash = entryHash
 		hashesByCount = append(hashesByCount, entryHash)
+		if cp != nil && entries == cp.EntryCount {
+			gotPrefix := hex.EncodeToString(prefixHasher.Sum(nil))
+			if gotPrefix != cp.PrefixSHA256 {
+				violations = append(violations, StreamChainViolation{
+					StreamKind: streamKind,
+					File:       segmentPath,
+					Line:       lineNum,
+					Reason:     fmt.Sprintf("checkpoint prefix_sha256 mismatch: entries 1..%d were modified after acknowledgement", cp.EntryCount),
+				})
+			}
+			if lastHash != cp.LastHash {
+				violations = append(violations, StreamChainViolation{
+					StreamKind: streamKind,
+					File:       segmentPath,
+					Line:       lineNum,
+					Reason:     fmt.Sprintf("checkpoint last_hash mismatch: entry %d is %q, checkpoint expects %q", cp.EntryCount, lastHash, cp.LastHash),
+				})
+			}
+		}
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
 		return entries, violations, errfmt.Newf("scan stream segment %s", segmentPath).Wrap(scanErr)
+	}
+	if cp != nil && entries < cp.EntryCount {
+		violations = append(violations, StreamChainViolation{
+			StreamKind: streamKind,
+			File:       segmentPath,
+			Reason:     fmt.Sprintf("checkpoint entry count mismatch: segment has %d entries, checkpoint requires at least %d (entry removed or truncated)", entries, cp.EntryCount),
+		})
 	}
 
 	violations = append(violations, verifyStreamChainTip(streamKind, segmentPath, entries, lastHash, hashesByCount)...)
