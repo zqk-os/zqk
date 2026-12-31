@@ -123,7 +123,7 @@ func parseHealthFileMissingSkipBudget(job *ScheduledJob) int {
 // HEALTH_FILE_MISSING (fail | skip | empty_baseline). Returns (lines, done, err): when done is true,
 // the handler should return err (which may be nil for successful skip).
 func (h *ConvergenceSessionTickHandler) resolveTestBundleHealthLinesForTick(ctx context.Context, job *ScheduledJob, limit int) ([]map[string]any, bool, error) {
-	path := TestBundlesHealthFilePath(h.projectRoot)
+	path := TestHealthFilePath(h.projectRoot)
 	if _, err := fileutil.Stat(path); err != nil {
 		if !fileutil.IsNotExist(err) {
 			return nil, false, errfmt.Newf("convergence_session_tick: stat health").Wrap(err)
@@ -159,7 +159,7 @@ func (h *ConvergenceSessionTickHandler) resolveTestBundleHealthLinesForTick(ctx 
 
 	resetHealthMissingStreakForJob(h.projectRoot, job.ID)
 
-	lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, limit)
+	lines, err := ReadTestHealthTailLines(ctx, h.projectRoot, limit)
 	if err != nil {
 		return nil, false, errfmt.Newf("convergence_session_tick: read health").Wrap(err)
 	}

@@ -23,8 +23,8 @@ type Blocker struct {
 	Detail string `json:"detail"`
 }
 
-// TestBundleInput is the test-bundle slice of surfaces used for status computation.
-type TestBundleInput struct {
+// TestHealthInput is the test-health slice of surfaces used for status computation.
+type TestHealthInput struct {
 	ReadyForSessionCompletion bool
 	FailingFingerprintsNow    []string
 	DeltaAssessment           string
@@ -41,33 +41,33 @@ type ChildSessionInput struct {
 // from measured surfaces. MatrixPending nil means “not evaluated” (no matrix_rows_pending blocker).
 // MatrixErr non-empty marks a hard failure (vetting matrix unreadable).
 func ComputeRollupStatus(
-	tb TestBundleInput,
+	th TestHealthInput,
 	fieldKeyGateExit, zqkEnvGateExit int,
 	matrixPending *int,
 	matrixErr string,
 	children []ChildSessionInput,
 ) (status RollupStatus, blockers []Blocker, readyForParentCompletion bool, recommendedNext string) {
-	readyBundles := tb.ReadyForSessionCompletion
-	blockers, hard := collectRollupBlockers(tb, fieldKeyGateExit, zqkEnvGateExit, matrixPending, matrixErr, children)
-	status, blockers = classifyRollupStatus(hard, readyBundles, blockers)
-	readyForParentCompletion = status == RollupStatusSatisfied && readyBundles
-	recommendedNext = BuildRecommendedNextAction(status, blockers, tb, readyBundles)
+	readyHealth := th.ReadyForSessionCompletion
+	blockers, hard := collectRollupBlockers(th, fieldKeyGateExit, zqkEnvGateExit, matrixPending, matrixErr, children)
+	status, blockers = classifyRollupStatus(hard, readyHealth, blockers)
+	readyForParentCompletion = status == RollupStatusSatisfied && readyHealth
+	recommendedNext = BuildRecommendedNextAction(status, blockers, th, readyHealth)
 	return status, blockers, readyForParentCompletion, recommendedNext
 }
 
 func collectRollupBlockers(
-	tb TestBundleInput,
+	th TestHealthInput,
 	fieldKeyGateExit, zqkEnvGateExit int,
 	matrixPending *int,
 	matrixErr string,
 	children []ChildSessionInput,
 ) (blockers []Blocker, hard bool) {
-	delta := strings.TrimSpace(tb.DeltaAssessment)
-	if len(tb.FailingFingerprintsNow) > 0 {
+	delta := strings.TrimSpace(th.DeltaAssessment)
+	if len(th.FailingFingerprintsNow) > 0 {
 		hard = true
 		blockers = append(blockers, Blocker{
 			Code:   "test_bundles_failing",
-			Detail: fmt.Sprintf("%d fingerprint(s) latest bad", len(tb.FailingFingerprintsNow)),
+			Detail: fmt.Sprintf("%d fingerprint(s) latest bad", len(th.FailingFingerprintsNow)),
 		})
 	}
 	if delta == "trending_away" {

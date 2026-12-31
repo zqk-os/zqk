@@ -48,7 +48,7 @@ func TestExtended_ConvergenceTestBundle_StageGates(t *testing.T) {
 		t.Errorf("expected 0 pending triggers for empty dir, got %d", p)
 	}
 
-	// 4. BuildTestBundleConvergenceSnapshot & applySessionCompletionGates
+	// 4. BuildTestConvergenceSnapshot & applySessionCompletionGates
 	lines := []map[string]any{
 		{
 			"package_path": "pkg/scheduler",
@@ -66,7 +66,7 @@ func TestExtended_ConvergenceTestBundle_StageGates(t *testing.T) {
 			"failed_test_names": []any{"TestFail1"},
 		},
 	}
-	snap := BuildTestBundleConvergenceSnapshot(tmpDir, lines)
+	snap := BuildTestConvergenceSnapshot(tmpDir, lines)
 	if snap == nil {
 		t.Fatalf("expected non-nil snapshot")
 	}
@@ -79,7 +79,7 @@ func TestExtended_ConvergenceTestBundle_StageGates(t *testing.T) {
 
 	// 6. Tail reading helpers
 	ctx := context.Background()
-	_, _ = ReadTestBundleHealthTailLines(ctx, tmpDir, 5)
+	_, _ = ReadTestHealthTailLines(ctx, tmpDir, 5)
 	_, _ = ReadTestBundleProgressTailLines(ctx, tmpDir, 5)
 }
 

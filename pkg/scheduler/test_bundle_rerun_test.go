@@ -8,18 +8,18 @@ import (
 )
 
 func TestFingerprintBundleCommand_stripsLogPaths(t *testing.T) {
-	a := FingerprintBundleCommand("/bin/sh -c go test ./pkg/foo -run X > /Users/x/.zqk/logs/scheduler/cvs/test-bundles/bundle-1.log 2>&1")
-	b := FingerprintBundleCommand("/bin/sh -c go test ./pkg/foo -run X > /other/.zqk/logs/scheduler/cvs/test-bundles/bundle-2.log 2>&1")
+	a := FingerprintTestCommand("/bin/sh -c go test ./pkg/foo -run X > /Users/x/.zqk/logs/scheduler/cvs/test-bundles/bundle-1.log 2>&1")
+	b := FingerprintTestCommand("/bin/sh -c go test ./pkg/foo -run X > /other/.zqk/logs/scheduler/cvs/test-bundles/bundle-2.log 2>&1")
 	if a != b {
 		t.Fatalf("expected same fingerprint after normalizing log paths, got %q vs %q", a, b)
 	}
 }
 
 func TestFormatRunWrapperCommandString(t *testing.T) {
-	// Log paths under .zqk/logs/ are normalized by FingerprintBundleCommand (same as run_wrapper cmdStr).
+	// Log paths under .zqk/logs/ are normalized by FingerprintTestCommand (same as run_wrapper cmdStr).
 	a := FormatRunWrapperCommandString("/bin/sh", []string{"-c", "go test ./pkg/foo -run X > /x/.zqk/logs/scheduler/cvs/test-bundles/a.log 2>&1"})
 	b := FormatRunWrapperCommandString("/bin/sh", []string{"-c", "go test ./pkg/foo -run X > /y/.zqk/logs/scheduler/cvs/test-bundles/b.log 2>&1"})
-	if FingerprintBundleCommand(a) != FingerprintBundleCommand(b) {
+	if FingerprintTestCommand(a) != FingerprintTestCommand(b) {
 		t.Fatalf("fingerprints should match when only .zqk/logs path differs")
 	}
 	if !strings.Contains(a, "/bin/sh") || !strings.Contains(a, "-c") {

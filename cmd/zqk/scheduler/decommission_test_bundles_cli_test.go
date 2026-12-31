@@ -19,7 +19,7 @@ func TestClearIssuesCmd_LeavesHealthJSONLIntact(t *testing.T) {
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
 
 	schedpkg.ReportIssue(proj.Root, "SCH-run-decom-cli", schedpkg.JobTypeRunWrapper, "test_fail")
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	healthLine := `{"timestamp":"2026-12-27T10:00:00Z","job_id":"SCH-run-decom-cli","test_outcome":"test_fail","bundle_command_fingerprint":"fp-cli"}` + "\n"
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(healthLine)))

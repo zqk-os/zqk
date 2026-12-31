@@ -13,7 +13,7 @@ import (
 
 func writeRawHealthFile(t *testing.T, root, content string) {
 	t.Helper()
-	healthPath := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
+	healthPath := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestHealthSubdir, "health.jsonl")
 	if err := fileutil.MkdirAll(filepath.Dir(healthPath), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ func healthLine(ts, fingerprint, outcome string) map[string]any {
 }
 
 func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
-	empty := BuildTestBundleConvergenceSnapshot("", nil)
+	empty := BuildTestConvergenceSnapshot("", nil)
 	if empty.DeltaAssessment != "unknown" || empty.ReadyForSessionCompletion || empty.TriggerQueuePending != -1 {
 		t.Fatalf("empty snapshot = %+v", empty)
 	}
@@ -31,7 +31,7 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	passing := BuildTestBundleConvergenceSnapshot("", []map[string]any{
+	passing := BuildTestConvergenceSnapshot("", []map[string]any{
 		healthLine(now, "fp-pass", "pass"),
 		{KeyTimestamp: now},
 		healthLine(now, "fp-ok", "ok"),
@@ -46,7 +46,7 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 		t.Errorf("primary measurement = %q schema %q", passing.PrimaryMeasurementOutcome, passing.MeasurementOutcomeSchemaVersion)
 	}
 
-	failing := BuildTestBundleConvergenceSnapshot("", []map[string]any{
+	failing := BuildTestConvergenceSnapshot("", []map[string]any{
 		healthLine(now, "fp-fail", "test_fail"),
 		healthLine(now, "fp-build", "build_fail"),
 		healthLine(now, "fp-flake", "flake"),
@@ -65,7 +65,7 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 		t.Errorf("flake hint = %q", failing.NextActionHint)
 	}
 
-	recovered := BuildTestBundleConvergenceSnapshot("", []map[string]any{
+	recovered := BuildTestConvergenceSnapshot("", []map[string]any{
 		healthLine(now, "fp-recovered", "fail"),
 		healthLine(now, "fp-recovered", "pass"),
 	})
@@ -73,7 +73,7 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 		t.Errorf("recovered snapshot = %+v", recovered)
 	}
 
-	ambiguous := BuildTestBundleConvergenceSnapshot("", []map[string]any{
+	ambiguous := BuildTestConvergenceSnapshot("", []map[string]any{
 		healthLine(now, "fp-ambiguous", "fail"),
 		healthLine(now, "fp-ambiguous", "running"),
 	})
@@ -81,12 +81,12 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 		t.Errorf("ambiguous snapshot = assessment %q, failure in window %v", ambiguous.DeltaAssessment, ambiguous.HadFailureInWindow)
 	}
 
-	buildOnly := BuildTestBundleConvergenceSnapshot("", []map[string]any{healthLine(now, "fp-build", "compile_fail")})
+	buildOnly := BuildTestConvergenceSnapshot("", []map[string]any{healthLine(now, "fp-build", "compile_fail")})
 	if !strings.Contains(buildOnly.NextActionHint, "still failing") {
 		t.Errorf("build failure hint = %q", buildOnly.NextActionHint)
 	}
 
-	stale := BuildTestBundleConvergenceSnapshot("", []map[string]any{
+	stale := BuildTestConvergenceSnapshot("", []map[string]any{
 		healthLine("2020-01-01T00:00:00Z", "fp-old", "pass"),
 	})
 	if stale.Heartbeat == nil || !stale.Heartbeat.Stale {
@@ -97,7 +97,7 @@ func TestReleaseCoverageExtraConvergenceSnapshot(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	live := BuildTestBundleConvergenceSnapshot(root, []map[string]any{
+	live := BuildTestConvergenceSnapshot(root, []map[string]any{
 		healthLine(now, "fp-live", "pass"),
 		{
 			objects.FieldKeyEventType: "verification_signal",
@@ -117,7 +117,7 @@ func TestReleaseCoverageExtraFingerprintForPattern(t *testing.T) {
 	if got := findFingerprintForPattern("", direct); got != direct {
 		t.Errorf("direct fingerprint = %q", got)
 	}
-	if got := findFingerprintForPattern("", "go test ./pkg/example"); got != FingerprintBundleCommand("go test ./pkg/example") {
+	if got := findFingerprintForPattern("", "go test ./pkg/example"); got != FingerprintTestCommand("go test ./pkg/example") {
 		t.Errorf("computed fingerprint = %q", got)
 	}
 
@@ -140,7 +140,7 @@ func TestReleaseCoverageExtraFingerprintForPattern(t *testing.T) {
 	if got := findFingerprintForPattern(root, "go test ./pkg/plain"); got != "plain-fingerprint" {
 		t.Errorf("plain job fingerprint = %q", got)
 	}
-	if got := findFingerprintForPattern(root, "go test ./pkg/absent"); got != FingerprintBundleCommand("go test ./pkg/absent") {
+	if got := findFingerprintForPattern(root, "go test ./pkg/absent"); got != FingerprintTestCommand("go test ./pkg/absent") {
 		t.Errorf("absent job fingerprint = %q", got)
 	}
 }

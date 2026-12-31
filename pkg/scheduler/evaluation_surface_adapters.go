@@ -50,7 +50,7 @@ func (testBundleEvaluationAdapter) Measure(ctx context.Context, job *ScheduledJo
 	if stop {
 		return &ConvergenceMeasureResult{Skip: true}, nil
 	}
-	snap := BuildTestBundleConvergenceSnapshot(h.projectRoot, lines)
+	snap := BuildTestConvergenceSnapshot(h.projectRoot, lines)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

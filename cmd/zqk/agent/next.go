@@ -109,7 +109,7 @@ func emitVerificationSignal(projectRoot, id string, task map[string]any) {
 		objects.FieldKeyStatus:    objects.ObjectStatusPendingVerification,
 		"result":                  objects.ObjectStatusPendingVerification,
 	}
-	schedulerpkg.AppendTestBundleHealthEvent(projectRoot, id, verificationEvent)
+	schedulerpkg.AppendTestHealthEvent(projectRoot, id, verificationEvent)
 }
 
 func registerValidationFailureCallback(

@@ -70,7 +70,7 @@ func mergeCompletionGateObservabilityIntoPhaseRouter(pm map[string]any, sessionT
 
 // BuildSuggestedConvergenceSessionFields maps health snapshot → convergence_session field shapes (for zqk object update).
 // sessionThresholds is the CVS thresholds map when known (same read as routing); nil skips completion_gate observability lines in phase_router.notes.
-func BuildSuggestedConvergenceSessionFields(snap *TestBundleConvergenceSnapshot, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any) (map[string]any, error) {
+func BuildSuggestedConvergenceSessionFields(snap *TestConvergenceSnapshot, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any) (map[string]any, error) {
 	next := BuildNextActionText(snap)
 	afterMap := BuildAfterStateSnapshotMap(snap)
 	out := map[string]any{
@@ -117,7 +117,7 @@ func BuildSuggestedConvergenceSessionFields(snap *TestBundleConvergenceSnapshot,
 }
 
 // BuildConvergenceObjectUpdateBody returns top-level convergence_session fields suitable for object update --file.
-func BuildConvergenceObjectUpdateBody(suggested map[string]any, stampTombstone bool, snap *TestBundleConvergenceSnapshot, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string) map[string]any {
+func BuildConvergenceObjectUpdateBody(suggested map[string]any, stampTombstone bool, snap *TestConvergenceSnapshot, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string) map[string]any {
 	keys := []string{
 		objects.FieldKeyDeltaAssessment,
 		objects.FieldKeyLastMeasurementAt,
@@ -149,7 +149,7 @@ func BuildConvergenceObjectUpdateBody(suggested map[string]any, stampTombstone b
 // BuildConvergenceActivityLogEntryNoNewWatermark records a measurement attempt when the health tail watermark
 // matches CVS last_measurement_at. Timestamp is wall-clock (when the operator or tick ran measure); health
 // tail time remains in health_watermark_rfc3339 and CVS last_measurement_at.
-func BuildConvergenceActivityLogEntryNoNewWatermark(phase string, snap *TestBundleConvergenceSnapshot, wallClock time.Time) map[string]any {
+func BuildConvergenceActivityLogEntryNoNewWatermark(phase string, snap *TestConvergenceSnapshot, wallClock time.Time) map[string]any {
 	wm := ""
 	if snap != nil {
 		wm = snap.HealthWatermarkRFC3339
@@ -171,7 +171,7 @@ func BuildConvergenceActivityLogEntryNoNewWatermark(phase string, snap *TestBund
 }
 
 // BuildConvergenceActivityLogEntry produces one activity_log entry matching convergence_session conventions.
-func BuildConvergenceActivityLogEntry(suggested map[string]any, snap *TestBundleConvergenceSnapshot) map[string]any {
+func BuildConvergenceActivityLogEntry(suggested map[string]any, snap *TestConvergenceSnapshot) map[string]any {
 	phase := ""
 	if p, ok := suggested[objects.FieldKeyCurrentPhase].(string); ok {
 		phase = p
@@ -196,7 +196,7 @@ func BuildConvergenceActivityLogEntry(suggested map[string]any, snap *TestBundle
 }
 
 // BuildAfterStateSnapshotMap maps snapshot fields for after_state_snapshot persistence.
-func BuildAfterStateSnapshotMap(snap *TestBundleConvergenceSnapshot) map[string]any {
+func BuildAfterStateSnapshotMap(snap *TestConvergenceSnapshot) map[string]any {
 	m := map[string]any{
 		convSugKeyEvaluationSurface:               EvaluationSurfaceSchedulerTestBundleHealthJSONL,
 		convSugKeyHealthWatermarkRFC3339:          snap.HealthWatermarkRFC3339,
@@ -240,7 +240,7 @@ func BuildAfterStateSnapshotMap(snap *TestBundleConvergenceSnapshot) map[string]
 }
 
 // BuildNextActionText formats next_action for persistence.
-func BuildNextActionText(snap *TestBundleConvergenceSnapshot) string {
+func BuildNextActionText(snap *TestConvergenceSnapshot) string {
 	var b strings.Builder
 	b.WriteString(snap.NextActionHint)
 	if len(snap.SuggestedRerunByFingerprint) == 0 {
