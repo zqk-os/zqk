@@ -11,6 +11,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -103,4 +104,39 @@ func TestCov85Ensure_StdioTokenFailureStillAdoptsListeningDaemon(t *testing.T) {
 	pid, ok := readPIDFile(mcpDaemonPIDPath(r.root, r.port))
 	require.True(t, ok, "listening daemon PID should be recorded")
 	assert.Equal(t, os.Getpid(), pid)
+}
+
+func TestCov85Ensure_InvalidTCPAndSymlinkWarnWithPIDWriteErr(t *testing.T) {
+	r := newCov85EnsureRun(t)
+
+	badCmd := NewEnsureCmd()
+	badCmd.SetArgs([]string{"--tcp", "not-a-host-port"})
+	require.ErrorContains(t, badCmd.Execute(), "invalid --tcp address")
+
+	// Block the role symlink directory with a regular file so EnsureMCPIDERoleSymlinks logs a warning,
+	// and block the daemon PID file with a directory so writePIDFile logs a warning.
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Dir(mcppkg.MCPRoleBinPath(r.root, mcppkg.MCPRoleIDEAdapter)), []byte("not-a-dir")))
+	require.NoError(t, fileutil.EnsureDir(mcpDaemonPIDPath(r.root, r.port)))
+	require.NoError(t, r.execute())
+}
+
+func TestCov85StartMCPDaemonProcess_RoleSymlinkAndReadyListener(t *testing.T) {
+	r := newCov85EnsureRun(t)
+	rolePath := mcppkg.MCPRoleBinPath(r.root, mcppkg.MCPRoleDaemon)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(rolePath)))
+	require.NoError(t, fileutil.WriteExecutableFile(rolePath, []byte("#!/bin/sh\nexit 0\n")))
+
+	// Block PID file with a directory to exercise the post-start writePIDFile warning path.
+	pidFile := mcpDaemonPIDPath(r.root, r.port)
+	require.NoError(t, fileutil.EnsureDir(pidFile))
+
+	err := startMCPDaemonProcess(mcpDaemonTarget{
+		addr:        r.addr,
+		port:        r.port,
+		projectRoot: r.root,
+		pidFile:     pidFile,
+		logger:      logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP)),
+	}, filepath.Join(r.root, "unused-bin"))
+	require.NoError(t, err)
+	assert.True(t, fileutil.Exists(mcpDaemonLogPath(r.root, r.port)))
 }
