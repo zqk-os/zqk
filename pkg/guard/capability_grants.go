@@ -279,7 +279,7 @@ func LoadEd25519PublicKeyFile(keyPath string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, errfmt.Newf("read ed25519 public key %s", keyPath).Wrap(err)
 	}
-	if block, _ := pem.Decode(data); block != nil {
+	if block, rest := pem.Decode(data); block != nil && len(rest) < len(data) {
 		parsed, parseErr := x509.ParsePKIXPublicKey(block.Bytes)
 		if parseErr != nil {
 			return nil, errfmt.Newf("parse PKIX ed25519 public key %s", keyPath).Wrap(parseErr)

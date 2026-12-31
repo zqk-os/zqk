@@ -133,6 +133,8 @@ type evalReduceOptions struct {
 	forceFlag         bool
 	saveSnapshot      bool
 	formatFlag        string
+	validateOnly      bool
+	printExample      bool
 }
 
 func parseEvalReduceOptions(cmd *cobra.Command) (evalReduceOptions, error) {
@@ -168,8 +170,11 @@ func parseEvalReduceOptions(cmd *cobra.Command) (evalReduceOptions, error) {
 	if opts.formatFlag, err = cmd.Flags().GetString("format"); err != nil {
 		return opts, errfmt.Errorf("failed to parse --format: %w", err)
 	}
-	if strings.TrimSpace(opts.skillFlag) == "" {
-		return opts, errfmt.Errorf("--skill is required")
+	if opts.validateOnly, err = cmd.Flags().GetBool("validate-only"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --validate-only: %w", err)
+	}
+	if opts.printExample, err = cmd.Flags().GetBool("print-example"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --print-example: %w", err)
 	}
 	return opts, nil
 }
@@ -178,6 +183,16 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	opts, err := parseEvalReduceOptions(cmd)
 	if err != nil {
 		return err
+	}
+	if opts.printExample {
+		fmt.Fprint(cmd.OutOrStdout(), evalReduceExampleYAML)
+		return nil
+	}
+	if opts.validateOnly {
+		return validateEvalReduceScenarioSet(cmd, opts.scenarioSetPath, opts.runsDir)
+	}
+	if strings.TrimSpace(opts.skillFlag) == "" {
+		return errfmt.Errorf("--skill is required")
 	}
 	cmd.SilenceUsage = true
 	set, _, err := loadEvalScenarioSet(cmd, opts.scenarioSetPath)
@@ -199,6 +214,18 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	}
 
 	return runSkillReductionMode(ctx, cmd, opts, projectRoot, skillID, originalText, opts.importedFlag || detectedImported, set)
+}
+
+func validateEvalReduceScenarioSet(cmd *cobra.Command, scenarioSetPath, runsDir string) error {
+	set, _, err := loadEvalScenarioSet(cmd, scenarioSetPath)
+	if err != nil {
+		return err
+	}
+	if valErr := eval.ValidateScenarioSet(set, runsDir); valErr != nil {
+		return valErr
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Scenario set %q is valid (%d scenario(s), %d inline rubric(s)).\n", set.ID, len(set.Scenarios), len(set.Rubrics))
+	return nil
 }
 
 func runBaselineProbeMode(ctx context.Context, out io.Writer, opts evalReduceOptions, skillID, originalText string, set *eval.EvalScenarioSet) error {
@@ -513,6 +540,31 @@ func renderReductionReport(out io.Writer, formatFlag string, res *eval.SkillRedu
 		return nil
 	}
 }
+
+const evalReduceExampleYAML = `schema_version: 1
+id: SET-EXAMPLE-001
+title: Minimal Skill Reduction Scenario Set
+scenarios:
+  - id: SCN-001
+    title: Review Output Check
+    task: Write review.md summarizing findings.
+    held_out: true
+    rubric_id: RUBRIC-EXAMPLE
+rubrics:
+  - id: RUBRIC-EXAMPLE
+    title: Minimal Example Rubric
+    items:
+      - id: item-finding-present
+        description: Output includes a Finding marker
+        critical: true
+        check_type: text_present
+        target: review.md
+        pattern: "Finding:"
+# --runs-dir layout (optional pre-executed arm folders):
+#   <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)
+#   arms: baseline | skill_text | candidate_reduced
+#   with --repeats >= 2: .../run-1/, .../run-2/, ...
+`
 
 // loadEvalScenarioSet validates and loads the scenario set requested by an eval command.
 func loadEvalScenarioSet(cmd *cobra.Command, scenarioSetPath string) (*eval.EvalScenarioSet, string, error) {

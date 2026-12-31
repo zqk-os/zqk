@@ -43,6 +43,7 @@ const (
 	OpGte        ComparisonOp = ">="
 	OpContains   ComparisonOp = "CONTAINS"
 	OpIn         ComparisonOp = "IN"
+	OpNotIn      ComparisonOp = "NOT IN"
 	OpStartsWith ComparisonOp = "STARTS WITH"
 	OpEndsWith   ComparisonOp = "ENDS WITH"
 	OpIsNull     ComparisonOp = "IS NULL"
@@ -63,11 +64,50 @@ type Expr interface {
 	isExpr()
 }
 
+// ScalarFuncArg represents an argument to a scalar function or list predicate.
+type ScalarFuncArg struct {
+	Variable  string          `json:"variable,omitempty"`
+	Property  string          `json:"property,omitempty"`
+	Literal   any             `json:"literal,omitempty"`
+	IsLiteral bool            `json:"is_literal,omitempty"`
+	Nested    *ScalarFuncExpr `json:"nested,omitempty"`
+}
+
+// ScalarFuncExpr evaluates toLower, toUpper, trim, or size.
+type ScalarFuncExpr struct {
+	Name string        `json:"name"`
+	Arg  ScalarFuncArg `json:"arg"`
+}
+
+// ListPredicateExpr evaluates any/all/none/single(var IN list WHERE predicate).
+type ListPredicateExpr struct {
+	Kind     string        `json:"kind"` // "ANY", "ALL", "NONE", "SINGLE"
+	Variable string        `json:"variable"`
+	List     ScalarFuncArg `json:"list"`
+	Where    Expr          `json:"where"`
+}
+
+func (ListPredicateExpr) isExpr() {}
+
+// BetweenExpr evaluates prop (or scalar) BETWEEN low AND high (inclusive).
+type BetweenExpr struct {
+	Property PropertyRef     `json:"property"`
+	Scalar   *ScalarFuncExpr `json:"scalar,omitempty"`
+	Low      any             `json:"low,omitempty"`
+	LowRef   *PropertyRef    `json:"low_ref,omitempty"`
+	High     any             `json:"high,omitempty"`
+	HighRef  *PropertyRef    `json:"high_ref,omitempty"`
+	Negated  bool            `json:"negated,omitempty"`
+}
+
+func (BetweenExpr) isExpr() {}
+
 // ComparisonExpr evaluates property op literal, or property op right-hand reference.
 type ComparisonExpr struct {
-	Property PropertyRef  `json:"property"`
-	Op       ComparisonOp `json:"op"`
-	Value    any          `json:"value"`
+	Property PropertyRef     `json:"property"`
+	Scalar   *ScalarFuncExpr `json:"scalar,omitempty"`
+	Op       ComparisonOp    `json:"op"`
+	Value    any             `json:"value"`
 	// RightRef is set when the right-hand side is a bound variable or a property
 	// reference. An empty Field means the operand is the bare variable.
 	RightRef *PropertyRef `json:"right_ref,omitempty"`
@@ -120,16 +160,18 @@ type CoalesceExpr struct {
 
 // ProjectionItem represents an element in the RETURN clause.
 type ProjectionItem struct {
-	Expression string        `json:"expression"`
-	Alias      string        `json:"alias,omitempty"`
-	Distinct   bool          `json:"distinct,omitempty"`
-	Aggregate  string        `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX
-	Variable   string        `json:"variable,omitempty"`
-	Property   string        `json:"property,omitempty"`
-	Case       *CaseExpr     `json:"case,omitempty"`
-	Coalesce   *CoalesceExpr `json:"coalesce,omitempty"`
-	Literal    any           `json:"literal,omitempty"`
-	IsLiteral  bool          `json:"is_literal,omitempty"`
+	Expression    string             `json:"expression"`
+	Alias         string             `json:"alias,omitempty"`
+	Distinct      bool               `json:"distinct,omitempty"`
+	Aggregate     string             `json:"aggregate,omitempty"` // COUNT, COLLECT, MIN, MAX, SUM, AVG
+	Variable      string             `json:"variable,omitempty"`
+	Property      string             `json:"property,omitempty"`
+	Case          *CaseExpr          `json:"case,omitempty"`
+	Coalesce      *CoalesceExpr      `json:"coalesce,omitempty"`
+	Scalar        *ScalarFuncExpr    `json:"scalar,omitempty"`
+	ListPredicate *ListPredicateExpr `json:"list_predicate,omitempty"`
+	Literal       any                `json:"literal,omitempty"`
+	IsLiteral     bool               `json:"is_literal,omitempty"`
 }
 
 // OrderByItem represents an ordering specification.

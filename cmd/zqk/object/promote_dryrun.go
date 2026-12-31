@@ -346,6 +346,11 @@ func probeNextPromoteStatusDryRun(
 		rejectionByStatus[candidate] = strings.TrimSpace(strings.TrimPrefix(blocker, candidate+":"))
 		collectedValErrs = append(collectedValErrs, valErrs...)
 	}
+	if ok, catchUpBlockers := evaluateGroomingCatchUpDryRun(ctx, secCtx, proc, gv, target, currentStatus, toStatus, simulatedStatus); ok {
+		return objects.ObjectStatusInProgress, nil, nil, nil
+	} else if len(catchUpBlockers) > 0 {
+		blockers = append(blockers, catchUpBlockers...)
+	}
 	hints := buildPromoteFixHints(target.id, target.kind, currentStatus, blockers, collectedValErrs)
 	return "", blockers, hints, rejectionByStatus
 }
@@ -485,6 +490,10 @@ func buildFixHintFromBlockerText(id, blocker string) string {
 			paths.CLIUsage("system", "truth-sentinel", "--once", "--ids", id))
 	case strings.Contains(lower, "cross-plane") || strings.Contains(lower, "draft plane"):
 		return fmt.Sprintf("promote referenced draft objects first or re-run '%s'", paths.CLIUsage("object", "promote", id, "--family"))
+	case strings.Contains(lower, strings.ToLower(validation.PrecondPriorityPlanRefExecutionFacing)) ||
+		strings.Contains(lower, "priority_plan_ref target must be in active") ||
+		strings.Contains(lower, "promote the plan first"):
+		return "promote the referenced priority_plan to active or in_progress first via '" + paths.CLIUsage("object", "promote", "<plan-id>") + "'"
 	case strings.Contains(lower, "not found"):
 		return fmt.Sprintf("verify object ID '%s' exists via '%s' or create it via '%s'", id, paths.CLIUsage("object", "list"), paths.CLIUsage("new", "<kind>"))
 	case strings.Contains(lower, "missing required field"):

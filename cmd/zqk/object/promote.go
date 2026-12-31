@@ -95,6 +95,9 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 
 	probe := probeNextPromoteStatus(tc, proc, target, probeOrder, toStatus, explicitArchiveTarget, &diag)
 	if probe.bestStatus == target.currentStatus {
+		if handled, catchUpErr := tryGroomingPlanCatchUpPromote(cmd, proc, tc, target, toStatus); handled {
+			return catchUpErr
+		}
 		if toStatus != "" {
 			if path, remaining := probeRemainingPathBlockers(tc, proc, target, toStatus, probe.rejectionByStatus); len(remaining) > 0 {
 				diag.TargetStatus = toStatus

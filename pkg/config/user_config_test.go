@@ -66,3 +66,20 @@ func TestUserConfig_GuardBlocksHostWriteDuringTest(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refusing to write host user config")
 }
+
+func TestUserConfig_BlankHomeAndDotConfigDir(t *testing.T) {
+	t.Setenv(envZQKConfigDir, "")
+	t.Setenv(envXDGConfigHome, "")
+	t.Setenv("HOME", "   ")
+
+	_, err := UserConfigPath()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty user home directory")
+
+	// ZQK_CONFIG_DIR="." cleans to "." and is skipped by userConfigReadPaths.
+	t.Setenv(envZQKConfigDir, ".")
+	paths := userConfigReadPaths()
+	for _, p := range paths {
+		assert.NotEqual(t, ".", p)
+	}
+}

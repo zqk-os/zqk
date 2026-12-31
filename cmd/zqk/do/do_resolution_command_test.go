@@ -129,14 +129,23 @@ func createCycle136CASPlanAndCrit(
 	}
 	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, tc, objects.ObjectStatusActive)
 
+	plan := map[string]any{
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyID:     "PRI-LIVE-001",
+		objects.FieldKeyTitle:  "Coverage Elevation Live Plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}
+	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, plan, objects.ObjectStatusActive)
+
 	bli := map[string]any{
-		objects.FieldKeyKind:         objects.KindBacklogItem,
-		objects.FieldKeyID:           bliID,
-		objects.FieldKeyTitle:        "Coverage Elevation Live BLI",
-		objects.FieldKeyDescription:  "BLI for testing live transition to in_progress",
-		objects.FieldKeyStatus:       objects.ObjectStatusPlanned,
-		objects.FieldKeyPriority:     "high",
-		objects.FieldKeyCriteriaRefs: []any{critID},
+		objects.FieldKeyKind:            objects.KindBacklogItem,
+		objects.FieldKeyID:              bliID,
+		objects.FieldKeyTitle:           "Coverage Elevation Live BLI",
+		objects.FieldKeyDescription:     "BLI for testing live transition to in_progress",
+		objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
+		objects.FieldKeyPriority:        "high",
+		objects.FieldKeyPriorityPlanRef: "PRI-LIVE-001",
+		objects.FieldKeyCriteriaRefs:    []any{critID},
 	}
 	storage.CreateCASVisible(t, p.FileStorage, context.Background(), secCtx, bli, objects.ObjectStatusPlanned)
 }
