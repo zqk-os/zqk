@@ -67,6 +67,9 @@ const (
 	TokenCollect
 	TokenMin
 	TokenMax
+	TokenSum
+	TokenAvg
+	TokenBetween
 	TokenAs
 	TokenCase
 	TokenWhen
@@ -215,6 +218,11 @@ func (l *Lexer) scanOperatorToken(ch rune, startLine, startCol int) (Token, bool
 			l.advance()
 			l.advance()
 			return Token{Type: TokenLte, Value: "<=", Line: startLine, Column: startCol}, true
+		}
+		if l.peek(1) == '>' {
+			l.advance()
+			l.advance()
+			return Token{Type: TokenNotEq, Value: "<>", Line: startLine, Column: startCol}, true
 		}
 		l.advance()
 		return Token{Type: TokenLt, Value: "<", Line: startLine, Column: startCol}, true
@@ -414,6 +422,12 @@ func (l *Lexer) scanIdent() (Token, error) {
 		tokenType = TokenMin
 	case "MAX":
 		tokenType = TokenMax
+	case "SUM":
+		tokenType = TokenSum
+	case "AVG":
+		tokenType = TokenAvg
+	case "BETWEEN":
+		tokenType = TokenBetween
 	case "AS":
 		tokenType = TokenAs
 	case keywordCase:

@@ -1,6 +1,9 @@
 package traversal
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 // validateWhereReferences rejects WHERE comparisons whose right-hand variable
 // was never introduced by a MATCH or OPTIONAL MATCH pattern in the same query arm.
@@ -39,6 +42,27 @@ func validateExprReferences(expr Expr, bound map[string]bool) error {
 			return fmt.Errorf("%s: variable %q on the right-hand side of WHERE was never bound in MATCH",
 				ErrCodeZPARQLUndefinedProjection, x.RightRef.Variable)
 		}
+		if x.Scalar != nil {
+			return validateScalarArgReferences(x.Scalar.Arg, bound)
+		}
+	case BetweenExpr:
+		if x.LowRef != nil && !bound[x.LowRef.Variable] {
+			return fmt.Errorf("%s: variable %q on the right-hand side of WHERE was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, x.LowRef.Variable)
+		}
+		if x.HighRef != nil && !bound[x.HighRef.Variable] {
+			return fmt.Errorf("%s: variable %q on the right-hand side of WHERE was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, x.HighRef.Variable)
+		}
+		if x.Scalar != nil {
+			return validateScalarArgReferences(x.Scalar.Arg, bound)
+		}
+	case *ListPredicateExpr:
+		if x != nil {
+			return validateListPredicateReferences(x, bound)
+		}
+	case ListPredicateExpr:
+		return validateListPredicateReferences(&x, bound)
 	case LogicalExpr:
 		if err := validateExprReferences(x.Left, bound); err != nil {
 			return err
@@ -48,6 +72,29 @@ func validateExprReferences(expr Expr, bound map[string]bool) error {
 		return validateExprReferences(x.Inner, bound)
 	}
 	return nil
+}
+
+func validateScalarArgReferences(arg ScalarFuncArg, bound map[string]bool) error {
+	if arg.Nested != nil {
+		return validateScalarArgReferences(arg.Nested.Arg, bound)
+	}
+	if !arg.IsLiteral && arg.Variable != "" && !bound[arg.Variable] {
+		return fmt.Errorf("%s: variable %q in WHERE was never bound in MATCH",
+			ErrCodeZPARQLUndefinedProjection, arg.Variable)
+	}
+	return nil
+}
+
+func validateListPredicateReferences(lp *ListPredicateExpr, bound map[string]bool) error {
+	if err := validateScalarArgReferences(lp.List, bound); err != nil {
+		return err
+	}
+	innerBound := maps.Clone(bound)
+	if innerBound == nil {
+		innerBound = make(map[string]bool)
+	}
+	innerBound[lp.Variable] = true
+	return validateExprReferences(lp.Where, innerBound)
 }
 
 // resolveRightHandReference returns the value named by a WHERE right-hand reference.
