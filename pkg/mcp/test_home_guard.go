@@ -14,13 +14,25 @@ import (
 // isMCPTestProcess reports whether the current process is executing under go test
 // or was explicitly spawned by a test harness (ZQK_TESTING=1 / ZQK_TEST_ROOT).
 func isMCPTestProcess() bool {
-	if testing.Testing() || zqkenv.IsInTest() || strings.TrimSpace(zqkenv.TestRoot().Get()) != "" {
+	arg0 := ""
+	if len(os.Args) > 0 {
+		arg0 = os.Args[0]
+	}
+	return isMCPTestProcessWith(
+		testing.Testing() || zqkenv.IsInTest() || strings.TrimSpace(zqkenv.TestRoot().Get()) != "",
+		arg0,
+		os.Getenv("ZQK_TESTING"),
+	)
+}
+
+func isMCPTestProcessWith(inTestEnv bool, arg0, zqkTesting string) bool {
+	if inTestEnv {
 		return true
 	}
-	if strings.TrimSpace(os.Getenv("ZQK_TESTING")) == "1" {
+	if strings.TrimSpace(zqkTesting) == "1" {
 		return true
 	}
-	if len(os.Args) > 0 && strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+	if arg0 != "" && strings.HasSuffix(filepath.Base(arg0), ".test") {
 		return true
 	}
 	return false
@@ -31,7 +43,11 @@ func isMCPTestProcess() bool {
 // os.TempDir(). This prevents test runs from mutating real developer host-global
 // MCP configs (Claude Code, Claude Desktop, Cursor, Aider, Gemini).
 func GuardHostGlobalConfigWrite(projectRoot, targetPath string) error {
-	if !isMCPTestProcess() {
+	return guardHostGlobalConfigWrite(isMCPTestProcess(), projectRoot, targetPath)
+}
+
+func guardHostGlobalConfigWrite(inTest bool, projectRoot, targetPath string) error {
+	if !inTest {
 		return nil
 	}
 	if strings.TrimSpace(targetPath) == "" {

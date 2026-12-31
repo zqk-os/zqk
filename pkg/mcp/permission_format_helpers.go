@@ -21,40 +21,44 @@ func (s *Server) getPermissionOperations() []string {
 // getObjectKindsForExamples returns a sample of object kinds for permission examples
 // Uses system discovery to get actual object kinds, not hardcoded values
 func (s *Server) getObjectKindsForExamples() []string {
-	// Try to get from field registry (most reliable)
-	registry := objects.GetGlobalFieldRegistry()
-	if err := registry.LoadFields(); err == nil {
-		if kinds, err := registry.GetAllKinds(); err == nil && len(kinds) > 0 {
-			// Return first few common kinds for examples
-			// Return first few kinds for examples (prioritize by discovery order)
-			// TODO: Load priority/common kinds from config if available
-			maxKinds := 5
-			if len(kinds) > maxKinds {
-				return kinds[:maxKinds]
+	return getObjectKindsFrom(
+		func() ([]string, error) {
+			registry := objects.GetGlobalFieldRegistry()
+			if err := registry.LoadFields(); err != nil {
+				return nil, err
 			}
-			return kinds
-		}
-	}
+			return registry.GetAllKinds()
+		},
+		func() []string {
+			return objects.GetGlobalKindMapper().GetAllKinds()
+		},
+	)
+}
 
-	// Fallback: try kind mapper
-	mapper := objects.GetGlobalKindMapper()
-	if kinds := mapper.GetAllKinds(); len(kinds) > 0 {
-		// Return first 5 kinds
-		if len(kinds) > 5 {
-			return kinds[:5]
+func getObjectKindsFrom(loadRegistry func() ([]string, error), loadMapper func() []string) []string {
+	const maxKinds = 5
+	if kinds, err := loadRegistry(); err == nil && len(kinds) > 0 {
+		if len(kinds) > maxKinds {
+			return kinds[:maxKinds]
 		}
 		return kinds
 	}
-
-	// Last resort: return empty (will be handled by caller)
+	if kinds := loadMapper(); len(kinds) > 0 {
+		if len(kinds) > maxKinds {
+			return kinds[:maxKinds]
+		}
+		return kinds
+	}
 	return []string{}
 }
 
 // generatePermissionFormatExamples generates permission format examples dynamically
 // Returns formatted text with operations and resources from system/config
 func (s *Server) generatePermissionFormatExamples() string {
-	operations := s.getPermissionOperations()
-	objectKinds := s.getObjectKindsForExamples()
+	return generatePermissionFormatExamplesWith(s.getPermissionOperations(), s.getObjectKindsForExamples())
+}
+
+func generatePermissionFormatExamplesWith(operations, objectKinds []string) string {
 
 	var examples []string
 

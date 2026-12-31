@@ -13,16 +13,24 @@ const hostloadValidationYield = 50 * time.Millisecond
 // while *foreign* host CPU (AV, other tenants) is over budget. Held slots are never
 // released because this check heated the machine — that was self-throttle (~23/s).
 func (av *AsyncValidator) holdHostAwareValidationSlot(objectID string) (held, timedOut bool) {
+	return av.holdHostAwareValidationSlotWith(objectID, semaphoreFullWaitTimeout, hostloadValidationYield, hostload.OverBudgetExcludingSelf)
+}
+
+func (av *AsyncValidator) holdHostAwareValidationSlotWith(
+	objectID string,
+	timeout, yieldInterval time.Duration,
+	overBudgetFn func(inUse, capN int) bool,
+) (held, timedOut bool) {
 	start := time.Now()
-	deadline := start.Add(semaphoreFullWaitTimeout)
+	deadline := start.Add(timeout)
 	for {
 		if time.Now().After(deadline) {
 			return false, true
 		}
 		inUse := len(av.validationSemaphore)
 		capN := cap(av.validationSemaphore)
-		if hostload.OverBudgetExcludingSelf(inUse+1, capN) {
-			yield := time.NewTimer(hostloadValidationYield)
+		if overBudgetFn(inUse+1, capN) {
+			yield := time.NewTimer(yieldInterval)
 			select {
 			case <-yield.C:
 				continue

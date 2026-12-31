@@ -35,17 +35,27 @@ func resetDiscoveredPaths() {
 }
 
 func rememberDiscoveredPath(relativePath string, isDir bool, loadFn func() string) string {
-	wd, err := fileutil.Getwd()
+	return rememberDiscoveredPathWith(relativePath, isDir, fileutil.Getwd, func() (string, error) {
+		return loadFn(), nil
+	}, loadFn)
+}
+
+func rememberDiscoveredPathWith(
+	relativePath string,
+	isDir bool,
+	getwd func() (string, error),
+	memoLoadFn func() (string, error),
+	fallbackFn func() string,
+) string {
+	wd, err := getwd()
 	if err != nil {
-		return loadFn()
+		return fallbackFn()
 	}
 	key := wd + "\x00" + relativePath + "\x00" + strconv.FormatBool(isDir)
-	path, loadErr := discoveredPaths.Load(key, stampmemo.Of(wd), func() (string, error) {
-		return loadFn(), nil
-	})
+	path, loadErr := discoveredPaths.Load(key, stampmemo.Of(wd), memoLoadFn)
 	if loadErr != nil {
 		logging.LogSwallowedError(loadErr)
-		return loadFn()
+		return fallbackFn()
 	}
 	return path
 }
