@@ -126,8 +126,12 @@ func TestPlan370Group08_OperationExecutorForTest(t *testing.T) {
 		t.Fatal("expected nil executor fortest helpers to return 0")
 	}
 
-	_, fos, _ := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	exec, _, _ := newGroup08TestExec(t, fos, nil)
+	_, fos, scUnused := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+	if scUnused == nil {
+		t.Fatal("nil secCtx")
+	}
+	exec, qUnused, cUnused := newGroup08TestExec(t, fos, nil)
+	_, _ = qUnused, cUnused
 	if exec.MaxWorkersForTest() != 2 {
 		t.Fatalf("MaxWorkersForTest=%d, want 2", exec.MaxWorkersForTest())
 	}
@@ -219,7 +223,10 @@ func TestPlan370Group08_QueueShutdownCoordinatorForTest(t *testing.T) {
 
 func TestPlan370Group08_OperationExecutorShutdown(t *testing.T) {
 	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	exec, queue, _ := newGroup08TestExec(t, fos, nil)
+	exec, queue, cUnused := newGroup08TestExec(t, fos, nil)
+	if cUnused == nil {
+		t.Fatal("nil cache")
+	}
 
 	if exec.GetName() != ConstMiscOperationExecutor || !exec.IsCritical() {
 		t.Fatalf("unexpected GetName=%q or IsCritical=%v", exec.GetName(), exec.IsCritical())
@@ -293,7 +300,8 @@ func TestPlan370Group08_OperationExecutorCreateLegacy(t *testing.T) {
 	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	fault := &group08FaultStorage{FileObjectStorage: fos}
 	resolver := &group08ConflictResolver{}
-	exec, _, _ := newGroup08TestExec(t, fault, resolver)
+	exec, qUnused, cUnused := newGroup08TestExec(t, fault, resolver)
+	_, _ = qUnused, cUnused
 
 	op := newGroup08Op(OperationCreate, "BLI-CL-1", objects.KindBacklogItem, secCtx)
 	if err := exec.executeCreate(op); err != nil {
@@ -332,18 +340,27 @@ func TestPlan370Group08_OperationExecutorCreateLegacy(t *testing.T) {
 	}
 }
 
-func TestPlan370Group08_OperationExecutorUpdateWithCache(t *testing.T) {
+func newGroup08FaultExec(t *testing.T, resolver ConflictResolver) (*OperationExecutor, *group08FaultStorage, *pkgctx.SecurityContext) {
+	t.Helper()
 	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	ctx := pkgctx.NewSystemContext()
 	fault := &group08FaultStorage{FileObjectStorage: fos}
-	exec, _, _ := newGroup08TestExec(t, fault, nil)
+	exec, qUnused, cUnused := newGroup08TestExec(t, fault, resolver)
+	_, _ = qUnused, cUnused
+	return exec, fault, secCtx
+}
+
+func TestPlan370Group08_OperationExecutorUpdateWithCache(t *testing.T) {
+	exec, fault, secCtx := newGroup08FaultExec(t, nil)
+	fos := fault.FileObjectStorage
+	_ = fos
+	ctx := pkgctx.NewSystemContext()
 
 	op := newGroup08Op(OperationUpdate, "BLI-UWC-1", objects.KindBacklogItem, secCtx)
 	if err := exec.executeUpdateWithCache(ctx, op); err == nil {
 		t.Fatal("expected read error for missing object")
 	}
 
-	if err := fos.Create(ctx, secCtx, op.Data); err != nil {
+	if err := fault.Create(ctx, secCtx, op.Data); err != nil {
 		t.Fatal(err)
 	}
 	op.Metadata[opMetadataExpectedUpdated] = "stale-ts"
@@ -364,17 +381,20 @@ func TestPlan370Group08_OperationExecutorUpdateWithCache(t *testing.T) {
 }
 
 func TestPlan370Group08_OperationExecutorUpdateLegacy(t *testing.T) {
-	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
-	ctx := pkgctx.NewSystemContext()
-	fault := &group08FaultStorage{FileObjectStorage: fos}
 	resolver := &group08ConflictResolver{}
-	exec, _, _ := newGroup08TestExec(t, fault, resolver)
+	exec, fault, secCtx := newGroup08FaultExec(t, resolver)
+	_ = secCtx
+	_ = fault
+	ctx := pkgctx.NewSystemContext()
+	if ctx == nil {
+		t.Fatal("nil ctx")
+	}
 
 	op := newGroup08Op(OperationUpdate, "BLI-UL-1", objects.KindBacklogItem, secCtx)
 	if err := exec.executeUpdate(op); err == nil {
 		t.Fatal("expected read error")
 	}
-	if err := fos.Create(ctx, secCtx, op.Data); err != nil {
+	if err := fault.Create(ctx, secCtx, op.Data); err != nil {
 		t.Fatal(err)
 	}
 
@@ -416,7 +436,8 @@ func TestPlan370Group08_OperationExecutorDeletePaths(t *testing.T) {
 	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	ctx := WithCLIOperation(WithCLIOperation(pkgctx.WithAllowCoreObjectDelete(pkgctx.NewSystemContext())))
 	fault := &group08FaultStorage{FileObjectStorage: fos}
-	exec, _, _ := newGroup08TestExec(t, fault, nil)
+	exec, qUnused, cUnused := newGroup08TestExec(t, fault, nil)
+	_, _ = qUnused, cUnused
 
 	missing := newGroup08Op(OperationDelete, "BLI-DEL-MISS", objects.KindBacklogItem, secCtx)
 	if err := exec.executeDeleteWithCache(ctx, missing); err != nil {
