@@ -101,7 +101,28 @@ func (gv *GoValidator) formatUnmetPreconditionDetailForOptions(precondition stri
 			return fmt.Sprintf("%s (%v)", precondition, evErr)
 		}
 	}
+	if strings.Contains(strings.ToLower(strings.TrimSpace(precondition)), strings.ToLower(PrecondPriorityPlanRefExecutionFacing)) {
+		return formatPriorityPlanRefExecutionFacingExplanation(precondition, obj, options)
+	}
 	return formatUnmetPreconditionDetailWithReason(precondition, obj, reason)
+}
+
+func formatPriorityPlanRefExecutionFacingExplanation(precondition string, obj map[string]any, options *ValidationOptions) string {
+	planRef := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPriorityPlanRef))
+	if planRef == "" {
+		return fmt.Sprintf("%s (set priority_plan_ref and promote the priority_plan to active or in_progress first)", precondition)
+	}
+	planStatus := ""
+	if options != nil && options.ObjectStatusLookup != nil {
+		if st, err := options.ObjectStatusLookup(planRef); err == nil {
+			planStatus = strings.TrimSpace(st)
+		}
+	}
+	promoteCmd := paths.CLIUsage("object", "promote", planRef)
+	if planStatus != "" {
+		return fmt.Sprintf("%s (priority_plan %s is '%s'; promote the plan first: %s)", precondition, planRef, planStatus, promoteCmd)
+	}
+	return fmt.Sprintf("%s (promote priority_plan %s first: %s)", precondition, planRef, promoteCmd)
 }
 
 // IsGitMutationEvidencePrecondition reports whether a lifecycle precondition is the git mutation evidence gate.

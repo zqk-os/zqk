@@ -171,6 +171,9 @@ func checkPostValidationInvariants(obj *parser.ParsedObject, kind, currentState 
 	if issue := checkPriorityPlanAllBLIsTerminal(obj.ID, kind, currentState, options); issue != nil {
 		issues = append(issues, *issue)
 	}
+	if issue := checkGroomingPlanWithAdvancedBLIs(obj.ID, kind, currentState, options); issue != nil {
+		issues = append(issues, *issue)
+	}
 	if issue := checkCriteriaTestCaseBinding(obj.ID, kind, currentState, objMap, options); issue != nil {
 		issues = append(issues, *issue)
 	}
@@ -305,6 +308,32 @@ func checkPriorityPlanAllBLIsTerminal(objID, kind, currentState string, options 
 		Message:     fmt.Sprintf("Priority plan %s is in_progress but all linked backlog items are terminal (%d complete/archived); plan should be transitioned to complete", objID, totalBLIs),
 		AutoFixable: false,
 		FixCommand:  paths.CLIUsage("object", "promote", objID),
+	}
+}
+
+func checkGroomingPlanWithAdvancedBLIs(objID, kind, currentState string, options *validation.ValidationOptions) *Issue {
+	if kind != objects.KindPriorityPlan || options == nil || options.DependentsLookup == nil || options.ObjectLookup == nil {
+		return nil
+	}
+	drift := lifecycle.InspectGroomingPlanDriftWithLookup(objID, currentState, options.DependentsLookup(objID), options.ObjectLookup)
+	if !drift.HasDrift {
+		return nil
+	}
+	if drift.AllTerminal {
+		return &Issue{
+			Tier:        1,
+			Category:    "lifecycle",
+			Message:     fmt.Sprintf("Priority plan %s is %s (lifecycle drift) while all %d linked backlog item(s) are already terminal (%s); advance to complete or park", objID, currentState, drift.TotalBLIs, strings.Join(drift.PastPlannedIDs, ", ")),
+			AutoFixable: false,
+			FixCommand:  paths.CLIUsage("object", "promote", objID, "--to", objects.ObjectStatusComplete),
+		}
+	}
+	return &Issue{
+		Tier:        1,
+		Category:    "lifecycle",
+		Message:     fmt.Sprintf("Priority plan %s is %s (lifecycle drift) while %d linked backlog item(s) are already past planned (%s); advance with promote --to in_progress or park with object park --to archived", objID, currentState, len(drift.PastPlannedIDs), strings.Join(drift.PastPlannedIDs, ", ")),
+		AutoFixable: false,
+		FixCommand:  paths.CLIUsage("object", "promote", objID, "--to", objects.ObjectStatusInProgress),
 	}
 }
 

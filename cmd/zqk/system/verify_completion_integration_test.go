@@ -42,6 +42,13 @@ func TestVerifyCompletionIntegration(t *testing.T) {
 		objects.FieldKeyStatus: objects.ObjectStatusProposed,
 	}, objects.ObjectStatusActive)
 
+	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyID:     "PRI-1",
+		objects.FieldKeyTitle:  "Integration plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}, objects.ObjectStatusActive)
+
 	acID := "CRIT-1"
 	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
 		objects.FieldKeyKind:     objects.KindCriteria,
