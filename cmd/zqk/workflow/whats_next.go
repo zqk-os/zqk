@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/gitevidence"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
@@ -56,6 +57,7 @@ type whatsNextOut struct {
 	SearchCompliance               *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
 	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
+	OffMainEvidenceAdvisories      []gitevidence.OffMainEvidenceItem     `json:"off_main_evidence_advisories,omitempty" yaml:"off_main_evidence_advisories,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -178,6 +180,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, lite)
+	applyOffMainEvidenceAdvisories(ctx, sp, &out, projectRoot)
 	applyLiteMeasureState(projectRoot, strings.TrimSpace(cvsFlag), skipMeasure, &out)
 
 	return renderWhatsNextOutput(cmd, projectRoot, out)
@@ -506,6 +509,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	// Evaluate Strategic Readiness and Anticipatory Runway Watermark (delta_runway <= 1)
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, nil)
+	applyOffMainEvidenceAdvisories(ctx, sp, &out, projectRoot)
 
 	// Materialized View: Synchronously rebuild and persist zero-cost projection
 	syncWhatsNextMaterializedView(ctx, sp, secCtx, proc, projectRoot, &out)

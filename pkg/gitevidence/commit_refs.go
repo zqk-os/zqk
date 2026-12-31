@@ -114,9 +114,15 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 	}
 	in := newItemTies(bli, plan, form, []string{branchRef, planBranch}, ev.RecordedText)
 
+	type pendingMainlineCheck struct {
+		entryRoot string
+		full      string
+		hash      string
+	}
 	var last error
 	var matches []Match
 	var mainline []string
+	var pendingMainline []pendingMainlineCheck
 	for _, raw := range hashes {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
@@ -127,18 +133,29 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 		if err := validateGitRefToken("commit_hashes entry", hash); err != nil {
 			return nil, err
 		}
-		m, err := validateOne(entryRoot, in, branchRef, hash)
+		m, full, err := validateOneWithFull(entryRoot, in, branchRef, hash)
 		if err != nil {
 			return nil, err
 		}
 		matches = append(matches, m)
-		if entryRoot == root && m.Rule != RuleCommitNamesItem {
+		if m.Rule == RuleCommitNamesItem {
+			pendingMainline = append(pendingMainline, pendingMainlineCheck{
+				entryRoot: entryRoot,
+				full:      full,
+				hash:      hash,
+			})
+		} else if entryRoot == root {
 			mainline = append(mainline, m.Commit)
 		}
 	}
 
 	if err := rejectDuplicateImplementations(root, bli, branchRef, mainline); err != nil {
 		return nil, err
+	}
+	for _, c := range pendingMainline {
+		if err := requireOnDefaultOrMergedPR(c.entryRoot, in, c.full, c.hash); err != nil {
+			return nil, err
+		}
 	}
 	if last != nil {
 		return nil, last
@@ -147,9 +164,14 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 }
 
 func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, error) {
+	m, _, err := validateOneWithFull(repoRoot, in, branchRef, hash)
+	return m, err
+}
+
+func validateOneWithFull(repoRoot string, in itemTies, branchRef, hash string) (Match, string, error) {
 	full, err := gitOutput(repoRoot, "rev-parse", "--verify", hash+"^{commit}")
 	if err != nil {
-		return Match{}, &RejectionError{
+		return Match{}, "", &RejectionError{
 			Commit:  hash,
 			Reason:  RejectUnresolvable,
 			Message: fmt.Sprintf("commit_hashes %q is not a resolvable git commit in %s (for cross-repo work, set code_location on the backlog_item or use \"<repo_path>:<sha>\" in commit_hashes): %v", hash, repoRoot, err),
@@ -160,17 +182,18 @@ func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, e
 
 	parentsOut, err := gitOutput(repoRoot, "rev-list", "--parents", "-n", "1", full)
 	if err != nil {
-		return Match{}, &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read parents: %v", hash, err), Err: err}
+		return Match{}, "", &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read parents: %v", hash, err), Err: err}
 	}
 	// "sha p1 p2..." — more than one parent ⇒ merge commit
 	parents := strings.Fields(strings.TrimSpace(parentsOut))[1:]
 	if len(parents) > 1 {
-		return validateMerge(repoRoot, in, full, hash, parents)
+		m, err := validateMerge(repoRoot, in, full, hash, parents)
+		return m, full, err
 	}
 
 	msg, err := gitOutput(repoRoot, "log", "-1", "--format=%B", full)
 	if err != nil {
-		return Match{}, &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read message: %v", hash, err), Err: err}
+		return Match{}, "", &RejectionError{Commit: short(full), Reason: RejectGitRead, Message: fmt.Sprintf("commit_hashes %q: cannot read message: %v", hash, err), Err: err}
 	}
 	named := in.namedID(msg)
 	if named == "" && in.plan != "" && in.form.CitesIDs() {
@@ -180,27 +203,45 @@ func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, e
 	}
 	if named == "" {
 		if pr := squashPullRequestNumber(msg); pr > 0 && in.form.TiesPullRequests() {
-			return validateSquash(repoRoot, in, full, hash, parents, msg, pr)
+			m, err := validateSquash(repoRoot, in, full, hash, parents, msg, pr)
+			return m, full, err
 		}
 		if !in.form.CitesIDs() {
-			return Match{}, reject(short(full), RejectNotPullRequest, "commit_hashes %q is neither a mainline pull request merge nor a pull request squash \"subject (#N)\"; completion evidence form %s accepts only those for %s", short(full), in.form, in.bli)
+			return Match{}, "", reject(short(full), RejectNotPullRequest, "commit_hashes %q is neither a mainline pull request merge nor a pull request squash \"subject (#N)\"; completion evidence form %s accepts only those for %s", short(full), in.form, in.bli)
 		}
 	}
 	if err := requireOnBranch(repoRoot, full, branchRef); err != nil {
-		return Match{}, err
+		return Match{}, "", err
 	}
 	if named == "" {
-		return Match{}, reject(short(full), RejectMessageNotTied, "commit_hashes %q message does not mention %s (refuse unrelated SHA cites)", short(full), in.bli)
+		return Match{}, "", reject(short(full), RejectMessageNotTied, "commit_hashes %q message does not mention %s (refuse unrelated SHA cites)", short(full), in.bli)
 	}
 	if err := requireProductChange(repoRoot, full, hash, in.bli); err != nil {
-		return Match{}, err
+		return Match{}, "", err
 	}
-	return Match{Commit: short(full), Rule: RuleCommitNamesItem, Detail: "commit message names " + named}, nil
+	return Match{Commit: short(full), Rule: RuleCommitNamesItem, Detail: "commit message names " + named}, full, nil
+}
+
+func requireOnDefaultOrMergedPR(repoRoot string, in itemTies, full, hash string) error {
+	def, err := defaultBranch(repoRoot)
+	if err != nil {
+		return reject(short(full), RejectNotOnDefaultBranch, "commit_hashes %q: %v; cannot verify completion evidence for %s", hash, err, in.bli)
+	}
+	if isAncestor(repoRoot, full, def) {
+		return nil
+	}
+	if cov := loadMainlineCoverageWithTies(repoRoot, in, nil); cov != nil && cov.covers(full) {
+		return nil
+	}
+	return reject(short(full), RejectNotOnDefaultBranch, "commit_hashes %q is not reachable from %s or a merged PR on %s (local-only or unmerged branch commits are not completion evidence for %s)", short(full), def, def, in.bli)
 }
 
 func requireOnBranch(repoRoot, full, branchRef string) error {
 	targetRef := branchRef
 	if targetRef == "" {
+		return nil
+	}
+	if def, defErr := defaultBranch(repoRoot); defErr == nil && isAncestor(repoRoot, full, def) {
 		return nil
 	}
 	if _, err := gitOutput(repoRoot, "rev-parse", "--verify", targetRef+"^{commit}"); err != nil {
@@ -281,7 +322,10 @@ func ValidateBranchAncestorOfTrunk(repoRoot, branchName string) error {
 		return fmt.Errorf("git repo root is required to check ancestor of trunk")
 	}
 
-	trunk := "main"
+	trunk, err := defaultBranch(root)
+	if err != nil {
+		return fmt.Errorf("plan cannot complete until its branch is an ancestor of trunk: %w", err)
+	}
 
 	// Fast check if branchName resolves
 	if _, err := gitOutput(root, "rev-parse", "--verify", branchName); err != nil {
