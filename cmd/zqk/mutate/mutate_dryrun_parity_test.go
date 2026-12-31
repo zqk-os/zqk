@@ -17,6 +17,23 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+func assertDryRunRejected(t *testing.T, args []string, msg string) (string, error) {
+	t.Helper()
+	dryOut, dryErr := executeMutateScript(t, "", args...)
+	require.Error(t, dryErr, "%s; out=%s", msg, dryOut)
+	assert.NotContains(t, dryOut, "dry_run_validated", "dry-run must never report dry_run_validated on rejected write")
+	assert.NotContains(t, dryOut, "DRY-RUN VALIDATED", "dry-run must never report DRY-RUN VALIDATED on rejected write")
+	return dryOut, dryErr
+}
+
+func newMutateTestProcessor(t *testing.T) *cli.Processor {
+	t.Helper()
+	cmd := mutate.NewMutateCmd()
+	proc, err := cli.NewProcessor(cmd)
+	require.NoError(t, err)
+	return proc
+}
+
 func TestMutateCmd_DryRunCommitParity_NegativeBoundary(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -67,16 +84,11 @@ func TestMutateCmd_DryRunCommitParity_NegativeBoundary(t *testing.T) {
 			if tc.dryRunFlag {
 				args = append(args, "--dry-run")
 			}
-			dryOut, dryErr := executeMutateScript(t, "", args...)
-			require.Error(t, dryErr, "dry-run must fail when commit-time storage validation rejects; out=%s", dryOut)
-			assert.NotContains(t, dryOut, "dry_run_validated", "dry-run must never report dry_run_validated on rejected write")
-			assert.NotContains(t, dryOut, "DRY-RUN VALIDATED", "dry-run must never report DRY-RUN VALIDATED on rejected write")
+			_, dryErr := assertDryRunRejected(t, args, "dry-run must fail when commit-time storage validation rejects")
 			assert.Contains(t, strings.ToLower(dryErr.Error()), strings.ToLower(tc.wantErrSubstr))
 
 			// Verify nothing was written to storage in dry-run (before running commit mode).
-			cmd := mutate.NewMutateCmd()
-			proc, err := cli.NewProcessor(cmd)
-			require.NoError(t, err)
+			proc := newMutateTestProcessor(t)
 			ctx := context.Background()
 			if tc.absentGoalID != "" {
 				_, readErr := proc.Storage().Read(ctx, proc.SecurityContext(), tc.absentGoalID)
@@ -125,12 +137,15 @@ func TestMutateCmd_DryRunLifecyclePreconditionParityWithPromoteDryRun(t *testing
 	rPipe, wPipe, pipeErr := os.Pipe()
 	require.NoError(t, pipeErr)
 	os.Stdout = wPipe
-	_ = promoteCmd.Execute()
-	_ = wPipe.Close()
+	execErr := promoteCmd.Execute()
+	require.NoError(t, wPipe.Close())
 	os.Stdout = origStdout
 	promoteBytes, readPipeErr := io.ReadAll(rPipe)
-	_ = rPipe.Close()
+	require.NoError(t, rPipe.Close())
 	require.NoError(t, readPipeErr)
+	if execErr != nil {
+		t.Logf("promote --dry-run returned error alongside JSON report: %v", execErr)
+	}
 
 	var promoteReport object.PromoteDryRunReport
 	require.NoError(t, json.Unmarshal(promoteBytes, &promoteReport), "promote dry-run output: %s", string(promoteBytes))
@@ -141,19 +156,14 @@ func TestMutateCmd_DryRunLifecyclePreconditionParityWithPromoteDryRun(t *testing
 
 	// 2. Run `zqk mutate --dry-run` attempting the same transition to complete.
 	promoteScript := "BEGIN; UPSERT backlog_item { id: '" + bliID + "', status: 'complete' }; COMMIT;"
-	dryOut, dryErr := executeMutateScript(t, "", promoteScript, "--dry-run", "-f", "json")
-	require.Error(t, dryErr, "mutate --dry-run must reject blocked lifecycle transition; out=%s", dryOut)
-	assert.NotContains(t, dryOut, "dry_run_validated")
-	assert.NotContains(t, dryOut, "DRY-RUN VALIDATED")
+	_, dryErr := assertDryRunRejected(t, []string{promoteScript, "--dry-run", "-f", "json"}, "mutate --dry-run must reject blocked lifecycle transition")
 	assert.Contains(t, dryErr.Error(), "criteria", "mutate --dry-run must report the criteria precondition blocker (promote blockers: %v)", promoteReport.Steps[0].Blockers)
 
 	// 3. Verify commit mode also fails and storage status remains in_progress.
 	_, commitErr := executeMutateScript(t, "", promoteScript, "-f", "json")
 	require.Error(t, commitErr)
 
-	cmd := mutate.NewMutateCmd()
-	proc, err := cli.NewProcessor(cmd)
-	require.NoError(t, err)
+	proc := newMutateTestProcessor(t)
 	t.Cleanup(func() { assert.NoError(t, proc.Close()) })
 	obj, err := proc.Storage().Read(context.Background(), proc.SecurityContext(), bliID)
 	require.NoError(t, err)
