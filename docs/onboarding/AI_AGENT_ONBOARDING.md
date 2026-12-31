@@ -22,7 +22,7 @@ zqk system agent-onboard --headless --format json      # Headless / CI (Vector B
 
 | Command | Role | When You Need It |
 | :--- | :--- | :--- |
-| **`zqk system agent-onboard`** | **Primary host setup** | Always run first. Auto-detects Cursor, Claude Code, Cline, Windsurf, Gemini/Antigravity, and Ollama; seeds default seating; writes missing vendor directives (`.agents/AGENTS.md`, `.cursorrules`, `CLAUDE.md`); and writes `.zqk/agent-runtime/agent_workspace_sync.json`. |
+| **`zqk system agent-onboard`** | **Primary host setup** | Always run first. Auto-detects Cursor, Claude Code, Grok Build, Cline, Windsurf, Gemini/Antigravity, and Ollama; seeds default seating; writes missing vendor directives (`.agents/AGENTS.md`, `.cursorrules`, `CLAUDE.md`); projects a native Grok Build Stop hook under `.grok/hooks/` when Grok Build is detected; and writes `.zqk/agent-runtime/agent_workspace_sync.json`. |
 | **`zqk mcp install`** | **Native IDE MCP JSON writer** | Run when you need to generate or refresh native IDE MCP config files (`.cursor/mcp.json`, `.mcp.json`, Claude Desktop, Windsurf, Cline/Roo Code). Supports `--dry-run`, `--host <ids>`, `--global`, and `--all`. Restart your IDE afterward. |
 | **`zqk mcp ensure`** | **Persistent TCP MCP daemon** | Run when you want a background TCP MCP daemon (`--tcp 127.0.0.1:8443`) for studio hot-reload or persistent adapters (`zqk mcp cursor-adapter` / `zqk mcp ide-adapter`) that survive `bin/zqk` rebuilds. Run `zqk mcp doctor` to verify handshakes. |
 
@@ -79,6 +79,13 @@ After running `zqk system agent-onboard`, see the [Per-Vendor Onboarding Asset L
 ### 5. Gemini CLI / Antigravity / Google Agents
 - **Directives:** Direct native integration via `.agents/AGENTS.md`.
 - **Execution:** Run `zqk` CLI commands directly or connect via MCP standard I/O (`zqk mcp serve`).
+
+### 5b. Grok Build
+- **Detection:** `zqk system agent-onboard` detects Grok Build from a project `.grok` marker, or from a live Grok Build host session when that marker is absent.
+- **Native Stop hook:** Onboard projects `.grok/hooks/cap-stop.json` with an explicit timeout. The hook calls `zqk agent hook continuation --vendor grok_build --require-gate --agent-id <seat> --max-continuations 500` so continuation budgets stay seat-isolated and the seat does not stop at Grok Build's host follow-up cap of 8.
+- **Continue contract:** A continue decision is JSON `{"decision":"block","reason":...}`. While the CAP gate is armed, Grok Build may continue when the host reports `stop_hook_active`. Cursor `followup_message` replies are not used. Claude Code still allows stop when `stop_hook_active` is true.
+- **Host follow-up cap:** Grok Build ends the turn after its host follow-up cap. A new turn is required after that cap.
+- **Compatibility:** Native Grok hooks do not require Cursor hook entries and do not edit user-global Grok config.
 
 ### 6. Hermes, OpenClaw & Headless Swarms
 - **Direct CLI Execution:** Grant the agent bash permissions. The agent interacts via:
