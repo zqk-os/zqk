@@ -259,16 +259,26 @@ func backlogItemTransitionOverlay() []Rule {
 				"message":                "CRI-SHOVEL-READY: in_progress backlog items need requirement_refs|technical_spec_refs, criteria_refs, estimated_effort|scope, and persona|stakeholders (and must not be blocked)",
 			},
 		},
-		// Plan immutability / execution gate: in_progress BLI requires shovel-ready or locked plan.
+		// Plan immutability / execution gate: execution-locked BLI (testing/in_progress) requires shovel-ready or locked plan.
 		// TRACK: follow-up in kernel backlog
 		{
 			ID: "bli_in_progress_requires_execution_facing_plan",
 			Op: OpRefusePlanStatus,
 			Config: map[string]any{
 				"plan_field":          objects.FieldKeyPriorityPlanRef,
-				"when_object_status":  []any{objects.ObjectStatusInProgress},
+				"when_object_status":  []any{"testing", objects.ObjectStatusInProgress},
 				"require_plan_status": []any{objects.ObjectStatusActive, objects.ObjectStatusInProgress},
-				"message_fmt":         "backlog_item cannot be in_progress because priority_plan %s is in '%s' status (must be 'active' or 'in_progress')",
+				"message_fmt":         paths.RewriteCanonicalCLIInvocations("backlog_item cannot advance past planned because priority_plan %s is in '%s' status (must be 'active' or 'in_progress'); promote the plan first: zqk object promote %[1]s"),
+			},
+		},
+		{
+			ID: "bli_complete_refuses_unsealed_plan",
+			Op: OpRefusePlanStatus,
+			Config: map[string]any{
+				"plan_field":         objects.FieldKeyPriorityPlanRef,
+				"when_object_status": []any{objects.ObjectStatusComplete},
+				"refuse_when":        []any{objects.ObjectStatusGrooming, objects.ObjectStatusOriginated, objects.ObjectStatusConceptual},
+				"message_fmt":        paths.RewriteCanonicalCLIInvocations("backlog_item cannot complete while priority_plan %s is in '%s' status; promote the plan first: zqk object promote %[1]s"),
 			},
 		},
 	}

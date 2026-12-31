@@ -79,7 +79,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [entitlements](./entitlements/) | `github.com/zqk-os/zqk/pkg/entitlements` | 1+5 | 5 | - | ❌ - | Role-based feature access control, license entitlement gates, and tier verification. |
 | [envelope](./envelope/) | `github.com/zqk-os/zqk/pkg/envelope` | 1+3 | 3 | - | ❌ - | Standardized message envelope format for inter-process and network communication. |
 | [errfmt](./errfmt/) | `github.com/zqk-os/zqk/pkg/errfmt` | 1+5 | 5 | - | ❌ - | Structured error formatting, actionable error reporting, and troubleshooting suggestions. |
-| [eval](./eval/) | `github.com/zqk-os/zqk/pkg/eval` | 25+27 | 27 | - | ❌ - | Eval component and domain abstractions for ZQK Core. |
+| [eval](./eval/) | `github.com/zqk-os/zqk/pkg/eval` | 25+28 | 28 | - | ❌ - | Eval component and domain abstractions for ZQK Core. |
 | [events](./events/) | `github.com/zqk-os/zqk/pkg/events` | 2+6 | 6 | - | ❌ - | Event bus, overlay event streams, and asynchronous event pub/sub routing. |
 | [evolution](./evolution/) | `github.com/zqk-os/zqk/pkg/evolution` | 5+8 | 8 | - | ❌ - | Schema migration, data model version evolution, and compatibility adapters. |
 | [evolutionpack](./evolutionpack/) | `github.com/zqk-os/zqk/pkg/evolutionpack` | 1+1 | 1 | - | ❌ - | Model evolution pack managing version upgrade chains and deprecation schedules. |
@@ -121,7 +121,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [kindsynonyms](./kindsynonyms/) | `github.com/zqk-os/zqk/pkg/kindsynonyms` | 2+3 | 3 | - | ❌ - | Synonym mapping, alias resolution, and plural-to-singular kind translation. |
 | [librarypack](./librarypack/) | `github.com/zqk-os/zqk/pkg/librarypack` | 1+1 | 1 | - | ❌ - | Reusable component library pack registering shared traits and behaviors. |
 | [license](./license/) | `github.com/zqk-os/zqk/pkg/license` | 1+3 | 3 | - | ❌ - | Open-source license compliance, copyright header verification, and SPDX tracking. |
-| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 17+35 | 35 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
+| [lifecycle](./lifecycle/) | `github.com/zqk-os/zqk/pkg/lifecycle` | 18+36 | 36 | - | ❌ - | Kernel object lifecycle state machine, phase transitions, and validation rules. |
 | [liveness](./liveness/) | `github.com/zqk-os/zqk/pkg/liveness` | 3+5 | 5 | - | ❌ - | Liveness component and domain abstractions for ZQK Core. |
 | [llm](./llm/) | `github.com/zqk-os/zqk/pkg/llm` | 23+28 | 28 | semanticcache | ❌ - | LLM client abstractions, prompt completion handlers, and model provider routing. |
 | [loader](./loader/) | `github.com/zqk-os/zqk/pkg/loader` | 3+4 | 4 | - | ✅ [README](./loader/README.md) | Abstract **component loader** pattern: shared state as atomics, callback on state change, configurable timeouts (default config... |

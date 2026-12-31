@@ -7,6 +7,38 @@ description: |
   preserves recoverable snapshots of earlier text, and enforces import parity ordering for imported skills.
   Under --runs-dir, repeat folders use 1-based numbering (run-1..run-N, even at --repeats 1; base folder is not repeat 0).
   text_present/text_absent regexes match against the whole file, so per-line ^/$ anchors require (?m).
+
+  Scenario-Set YAML Schema (--scenario-set):
+    Top-level keys: schema_version, kind, id, title, scenarios (required), rubrics (optional)
+    scenarios[]:
+      id, title, task, fixtures_dir, protected_files, held_out,
+      rubric_id (required; matches rubrics[].id or starter: review, reporting_from_sources, owner_constraint)
+    rubrics[]:
+      id, title, skill_type, description, items[]
+    rubrics[].items[]:
+      id, description, critical, check_type, target, pattern, max_lines, max_words
+    Supported check_type values:
+      text_present, text_absent, file_unchanged, new_file_matching, line_limit, word_limit
+
+  Pre-Executed Runs Layout (--runs-dir):
+    <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)
+    Arms: baseline, skill_text, candidate_reduced (add run-1/, run-2/, ... when --repeats >= 2)
+
+  Minimal Scenario-Set Example:
+    id: SET-DEMO
+    scenarios:
+      - id: SCN-1
+        task: Write review.md
+        held_out: true
+        rubric_id: RUBRIC-DEMO
+    rubrics:
+      - id: RUBRIC-DEMO
+        items:
+          - id: i-finding
+            critical: true
+            check_type: text_present
+            target: review.md
+            pattern: "Finding:"
 flags:
   - name: skill
     type: string
@@ -54,6 +86,16 @@ flags:
     default: true
     required: false
     description: "Preserve versioned recoverable snapshot of earlier skill text when reduction is accepted"
+  - name: validate-only
+    type: bool
+    default: false
+    required: false
+    description: "Validate --scenario-set (and --runs-dir if provided) without grading and exit 0 on valid"
+  - name: print-example
+    type: bool
+    default: false
+    required: false
+    description: "Print a minimal working scenario-set YAML example (and --runs-dir layout note) that passes --validate-only"
   - name: format
     shorthand: f
     type: string
@@ -66,6 +108,10 @@ help:
       command: "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --baseline-probe"
     - comment: Evaluate a shorter candidate skill text with ambiguity checking
       command: "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --candidate-file ./candidate.md --repeats 3 -f json"
+    - comment: Validate a scenario-set YAML file without running grading
+      command: "%s eval reduce --scenario-set ./scenarios.yaml --validate-only"
+    - comment: Print a minimal working scenario-set YAML example
+      command: "%s eval reduce --print-example"
 common_flags: false
 requires_storage: false
 requires_session: false

@@ -88,6 +88,13 @@ func TestVerifyCompletionIntegration(t *testing.T) {
 
 	// draft-plane create / promote membrane.
 	storage.CreateCASVisible(t, fs, ctx, secCtx, goalObj, objects.ObjectStatusActive)
+	storage.CreateCASVisible(t, fs, ctx, secCtx, map[string]any{
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyID:            "PRI-1",
+		objects.FieldKeyTitle:         "Integration plan",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, objects.ObjectStatusActive)
 	storage.CreateCASVisible(t, fs, ctx, secCtx, critObj, objects.ObjectStatusInProgress)
 	critRead, err := fs.Read(ctx, secCtx, acID)
 	require.NoError(t, err)
