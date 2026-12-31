@@ -59,6 +59,8 @@ func TestPlan370Group10_SignificantCacheChange_EdgePaths(t *testing.T) {
 	}
 }
 
+type plan370G10StorageCtx = pkgctx.StorageContext
+
 type plan370FailingStorage struct {
 	ObjectStorageProvider
 	failCreate bool
@@ -81,7 +83,7 @@ func (f *plan370FailingStorage) Read(ctx context.Context, secCtx *pkgctx.Securit
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (f *plan370FailingStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (f *plan370FailingStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *plan370G10StorageCtx, filter ListFilter) (*QueryResult, error) {
 	if f.failList {
 		return nil, errors.New("injected list error")
 	}
@@ -142,7 +144,11 @@ func TestPlan370Group10_SnapshotManager_CaptureMetadataWithFileStorage(t *testin
 	if err != nil {
 		t.Fatalf("NewFileObjectStorageForTest: %v", err)
 	}
-	t.Cleanup(func() { _ = RunProjectTestTeardown(TempProjectTeardown(root, fs)) })
+	t.Cleanup(func() {
+		if tdErr := RunProjectTestTeardown(TempProjectTeardown(root, fs)); tdErr != nil {
+			t.Log(tdErr)
+		}
+	})
 	secCtx := pkgctx.NewSystemSecurityContext()
 	obj := map[string]any{
 		objects.FieldKeyID:        "GOAL-100",
@@ -177,12 +183,18 @@ func TestPlan370Group10_SnapshotManager_CaptureMetadataWithFileStorage(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			kindDir := filepath.Join(datacell.ProcessPrimaryDir(root), objects.GetDirectoryFromKind(objects.KindGoal))
-			_ = fileutil.Remove(filepath.Join(kindDir, ".hashes.yaml"))
+			if rmErr := fileutil.Remove(filepath.Join(kindDir, ".hashes.yaml")); rmErr != nil {
+				t.Log(rmErr)
+			}
 			seedRegistryForSnapshotTest(t, root, objects.KindGoal, tc.regKey, tc.regHash)
 			if _, err := sm.BeginSnapshot(); err != nil {
 				t.Fatalf("BeginSnapshot: %v", err)
 			}
-			defer func() { _ = sm.EndSnapshot(context.Background()) }()
+			defer func() {
+				if endErr := sm.EndSnapshot(context.Background()); endErr != nil {
+					t.Log(endErr)
+				}
+			}()
 			meta, err := sm.CaptureMetadata(context.Background(), []string{"GOAL-100", "GOAL-MISSING"})
 			if err != nil {
 				t.Fatalf("CaptureMetadata: %v", err)
@@ -420,7 +432,10 @@ func TestPlan370Group10_StorageCommon_NamespaceAndIDValidation(t *testing.T) {
 	}
 	v := validation.NewIDValidator(t.TempDir())
 	adapter := &IDValidatorAdapter{IDValidator: v}
-	_ = adapter.InferKindFromID("GOAL-1")
+	infKind := adapter.InferKindFromID("GOAL-1")
+	if infKind == "" {
+		t.Fatal("empty infKind")
+	}
 	if err := ValidateIDFormatStrict(v, "bad-id", objects.KindGoal); err == nil {
 		t.Fatal("expected error for invalid goal ID")
 	}
@@ -635,6 +650,6 @@ type plan370DocListStorage struct {
 }
 
 //nolint:gocritic // Interface requires value semantics for ListFilter
-func (d *plan370DocListStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter ListFilter) (*QueryResult, error) {
+func (d *plan370DocListStorage) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *plan370G10StorageCtx, filter ListFilter) (*QueryResult, error) {
 	return &QueryResult{Objects: d.docs}, nil
 }
