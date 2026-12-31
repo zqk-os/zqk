@@ -18,7 +18,7 @@ func runTestFailuresHealth(_ *cli.Context, cmd *cobra.Command) error {
 		return err
 	}
 
-	path := schedpkg.TestBundlesHealthFilePath(projectRoot)
+	path := schedpkg.ResolveTestHealthReadPath(projectRoot)
 	recent, err := readTestBundleHealthTailForCLI(cmd, projectRoot, limit)
 	if err != nil {
 		if errors.Is(err, errTestBundleHealthFileHandled) {

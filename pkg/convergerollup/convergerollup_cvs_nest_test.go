@@ -273,7 +273,7 @@ func TestRollupStatus_ElevationEdgeCases(t *testing.T) {
 	t.Parallel()
 
 	// 1. delta trending away
-	tbDelta := TestBundleInput{
+	tbDelta := TestHealthInput{
 		ReadyForSessionCompletion: true,
 		DeltaAssessment:           "trending_away",
 	}
@@ -292,7 +292,7 @@ func TestRollupStatus_ElevationEdgeCases(t *testing.T) {
 	}
 
 	// 2. zqkEnvGateExit != 0
-	tbNormal := TestBundleInput{ReadyForSessionCompletion: true}
+	tbNormal := TestHealthInput{ReadyForSessionCompletion: true}
 	status, blockers, ready, _ = ComputeRollupStatus(tbNormal, 0, 1, nil, "", nil)
 	if status != RollupStatusBlocked || ready {
 		t.Fatalf("expected RollupStatusBlocked, got %v", status)
@@ -428,7 +428,7 @@ func TestOverseerAndRollup_ConcurrencyAndRace(t *testing.T) {
 
 		goroutinelabels.NewGoroutine("test_compute_rollup", "compute rollup status concurrently").StartSimple(func() {
 			defer wg.Done()
-			tb := TestBundleInput{ReadyForSessionCompletion: true}
+			tb := TestHealthInput{ReadyForSessionCompletion: true}
 			st, _, _, _ := ComputeRollupStatus(tb, 0, 0, nil, "", nil)
 			if st != RollupStatusSatisfied {
 				t.Errorf("unexpected status: %s", st)

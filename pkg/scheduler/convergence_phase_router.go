@@ -41,7 +41,7 @@ var convergencePhaseSet = func() map[ConvergencePhase]struct{} {
 type phaseRoutingProfile struct {
 	ID string
 	// ExtraNotes are appended for operator context (e.g. fast-track hint).
-	ExtraNotes func(snap *TestBundleConvergenceSnapshot) []string
+	ExtraNotes func(snap *TestConvergenceSnapshot) []string
 }
 
 var phaseRoutingProfiles = map[string]phaseRoutingProfile{
@@ -50,7 +50,7 @@ var phaseRoutingProfiles = map[string]phaseRoutingProfile{
 	"scheduler_fast": {ID: "scheduler_fast", ExtraNotes: schedulerFastNotes},
 	"coordinator_async": {
 		ID: "coordinator_async",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{
 				"Profile coordinator_async: heavy cross-checks may be queued to scheduler/coordinator workers; do not block CLI on full evaluation.",
 			}
@@ -59,20 +59,20 @@ var phaseRoutingProfiles = map[string]phaseRoutingProfile{
 	// Code-quality sessions (convergence_session.flow_variant); same measurement-implied phase rules as default, distinct notes for prompts/ops.
 	"code_quality_go_matrix": {
 		ID: "code_quality_go_matrix",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{paths.RewriteCanonicalCLIInvocations("Profile code_quality_go_matrix: matrix rows, FieldKey/ZQK-env repo gates, zqk test run; use matrix report for surfaces beyond CLI rollup.")}
 		},
 	},
 	"code_quality_drift_and_standardization": {
 		ID: "code_quality_drift_and_standardization",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{paths.RewriteCanonicalCLIInvocations("Profile code_quality_drift_and_standardization: triage drift/hardcoded-literal baselines (map keys are not necessarily FieldKey debt); targeted zqk test run; agent-prompt + rollup; prefer AST fixers and path-scoped refactors.")}
 		},
 	},
 	// Nested / matrix-only C6: matrix fully vetted per rubric; bundles are secondary.
 	"vetting_matrix_c6": {
 		ID: "vetting_matrix_c6",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{
 				"Profile vetting_matrix_c6: checklist for matrix rows; use matrix report for pending rows; test-bundle rollup alone does not prove matrix completion.",
 			}
@@ -81,14 +81,14 @@ var phaseRoutingProfiles = map[string]phaseRoutingProfile{
 	// Docs + planning + scoped bundles (assessment artifacts, index, PRI/backlog linkage, archive cleanup).
 	"expertise_docs_and_alpha_prep": {
 		ID: "expertise_docs_and_alpha_prep",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{paths.RewriteCanonicalCLIInvocations("Profile expertise_docs_and_alpha_prep: land docs under docs/architecture/ with a single index; link PRI/backlog; archive redundant reports to docs/archive/; use targeted zqk test run so test_case evidence advances — full matrix only when blast radius warrants it.")}
 		},
 	},
 	// Backlog-scoped delivery (tutorial/docs/hands-on); session thresholds may disable bundle-health as completion gate.
 	"bli_documentation_delivery": {
 		ID: "bli_documentation_delivery",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{
 				"Profile bli_documentation_delivery: progress against BLI acceptance + activity_log / manual CLI verification; health.jsonl and rollup blockers are supporting signals only when thresholds.completion_gate.require_ready_for_session_completion is false.",
 			}
@@ -97,13 +97,13 @@ var phaseRoutingProfiles = map[string]phaseRoutingProfile{
 	// Data cell program (registry, profile contracts, envelope, adapters, migration); REQ-DATACELL-001 / DATA_CELL_MODEL.
 	"product_delivery_datacell": {
 		ID: "product_delivery_datacell",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			return []string{paths.RewriteCanonicalCLIInvocations("Profile product_delivery_datacell: phased BLIs for cell identity, profile contracts, operational envelope, membrane adapters, admin/discovery, migration; pkg/datacell + spec cell integration + targeted zqk test run; do not treat green bundles alone as proof of desired_end_state.")}
 		},
 	},
 }
 
-func schedulerFastNotes(snap *TestBundleConvergenceSnapshot) []string {
+func schedulerFastNotes(snap *TestConvergenceSnapshot) []string {
 	if snap == nil {
 		return nil
 	}
@@ -123,7 +123,7 @@ func resolvePhaseRoutingProfile(flowVariant string) phaseRoutingProfile {
 	// Arbitrary flow_variant values are valid; built-in map entries are optional prompt hints only.
 	return phaseRoutingProfile{
 		ID: "custom",
-		ExtraNotes: func(*TestBundleConvergenceSnapshot) []string {
+		ExtraNotes: func(*TestConvergenceSnapshot) []string {
 			fv := strings.TrimSpace(flowVariant)
 			return []string{fmt.Sprintf(
 				"Custom flow_variant %q: no built-in prompt-hint registry entry in this binary; measurement-implied phase uses the same rules as the default profile. Define the workflow on the CVS (hypothesis, desired_end_state, context, iteration_process, thresholds, glossary_term_ref).",
@@ -134,7 +134,7 @@ func resolvePhaseRoutingProfile(flowVariant string) phaseRoutingProfile {
 }
 
 // PhaseRouterResult is structured output for convergence_session updates and CLI suggested fields.
-// It is derived from TestBundleConvergenceSnapshot plus optional session context (current phase, flow variant).
+// It is derived from TestConvergenceSnapshot plus optional session context (current phase, flow variant).
 type PhaseRouterResult struct {
 	RoutingProfileID string `json:"routing_profile"`
 
@@ -158,7 +158,7 @@ type PhaseRouterResult struct {
 
 // RouteConvergencePhase computes phase routing hints from a test-bundle health snapshot.
 // currentPhase may be empty (measurement-only); flowVariant selects routing profile (convergence_session.flow_variant).
-func RouteConvergencePhase(snap *TestBundleConvergenceSnapshot, currentPhase string, flowVariant string) *PhaseRouterResult {
+func RouteConvergencePhase(snap *TestConvergenceSnapshot, currentPhase string, flowVariant string) *PhaseRouterResult {
 	if snap == nil {
 		return &PhaseRouterResult{
 			RoutingProfileID:        resolvePhaseRoutingProfile(flowVariant).ID,
@@ -198,7 +198,7 @@ func RouteConvergencePhase(snap *TestBundleConvergenceSnapshot, currentPhase str
 	return out
 }
 
-func measurementImpliedPhase(snap *TestBundleConvergenceSnapshot, _ phaseRoutingProfile) ConvergencePhase {
+func measurementImpliedPhase(snap *TestConvergenceSnapshot, _ phaseRoutingProfile) ConvergencePhase {
 	switch snap.DeltaAssessment {
 	case "unknown":
 		return PhaseC1Scope

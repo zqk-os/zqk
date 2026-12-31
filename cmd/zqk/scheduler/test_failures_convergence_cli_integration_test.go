@@ -31,7 +31,7 @@ func TestCLI_TestFailuresConvergence_JSON_Integration(t *testing.T) {
 	te := object.SetupTestEnvironment(t)
 	root := te.GetTestRoot()
 
-	healthPath := schedpkg.TestBundlesHealthFilePath(root)
+	healthPath := schedpkg.TestHealthFilePath(root)
 	if err := fileutil.EnsureDir(filepath.Dir(healthPath)); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestCLI_TestFailuresConvergence_JSON_Integration_FailingHealthYieldsDiverge
 	te := object.SetupTestEnvironment(t)
 	root := te.GetTestRoot()
 
-	healthPath := schedpkg.TestBundlesHealthFilePath(root)
+	healthPath := schedpkg.TestHealthFilePath(root)
 	if err := fileutil.EnsureDir(filepath.Dir(healthPath)); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}

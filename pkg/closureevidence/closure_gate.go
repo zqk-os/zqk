@@ -22,7 +22,7 @@ type Evidence struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// HealthRecord represents a single entry in .zqk/logs/scheduler/cvs/test-bundles/health.jsonl.
+// HealthRecord represents a single entry in .zqk/logs/scheduler/cvs/test-health/health.jsonl.
 type HealthRecord struct {
 	BundleCommandFingerprint string `json:"bundle_command_fingerprint"`
 	EventType                string `json:"event_type"`
@@ -140,7 +140,13 @@ func validateBundleLogPath(repoRoot, logPath string) error {
 }
 
 func verifyGreenHealthRecord(repoRoot, jobID, fingerprint string) error {
-	healthPath := filepath.Join(repoRoot, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
+	healthPath := filepath.Join(repoRoot, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestHealthSubdir, "health.jsonl")
+	if _, err := fileutil.Stat(healthPath); err != nil {
+		legacyPath := filepath.Join(repoRoot, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
+		if _, lerr := fileutil.Stat(legacyPath); lerr == nil {
+			healthPath = legacyPath
+		}
+	}
 	healthFile, err := fileutil.Open(healthPath)
 	if err != nil {
 		return fmt.Errorf("cannot read health.jsonl at %s: %w", healthPath, err)

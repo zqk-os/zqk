@@ -18,10 +18,10 @@ import (
 
 const goModulePathPrefix = "github.com/zqk-os/zqk/"
 
-// testBundleRunDelimiter is written before each scheduler retry of the same job stdout/stderr (see handlers_run_wrapper_execution).
+// testRunDelimiter is written before each scheduler retry of the same job stdout/stderr (see handlers_run_wrapper_execution).
 // When the same file accumulates multiple runs, ParseGoTestOutput must see only the last run — otherwise --- FAIL lines from
 // earlier runs make health.jsonl report test_fail even when the latest go test passed.
-const testBundleRunDelimiter = "\n--- run "
+const testRunDelimiter = "\n--- run "
 
 var (
 	goTestTimeoutRe = regexp.MustCompile(`-timeout\s+(\d+)s`)
@@ -29,17 +29,17 @@ var (
 	logPathStripRe = regexp.MustCompile(`[^\s]*/\.zqk/logs/[^\s]+`)
 )
 
-// ExtractBundleLogPath returns the log path from the command string, or empty string.
-func ExtractBundleLogPath(cmdStr string) string {
+// ExtractTestLogPath returns the log path from the command string, or empty string.
+func ExtractTestLogPath(cmdStr string) string {
 	if m := logPathStripRe.FindString(cmdStr); m != "" {
 		return m
 	}
 	return ""
 }
 
-// ResolveBundleLogPath returns the log path from the command string, or falls back to standard scheduler test-bundles log layout for the job.
-func ResolveBundleLogPath(projectRoot, jobID, cmdStr string) string {
-	if m := ExtractBundleLogPath(cmdStr); m != "" {
+// ResolveTestLogPath returns the log path from the command string, or falls back to standard scheduler test-bundles log layout for the job.
+func ResolveTestLogPath(projectRoot, jobID, cmdStr string) string {
+	if m := ExtractTestLogPath(cmdStr); m != "" {
 		return m
 	}
 	if projectRoot != "" && strings.HasPrefix(jobID, "SCH-run-") {
@@ -58,12 +58,26 @@ func ResolveBundleLogPath(projectRoot, jobID, cmdStr string) string {
 	return ""
 }
 
-// FingerprintBundleCommand returns a short hex id for the bundle command line (paths to log files normalized).
-func FingerprintBundleCommand(cmdStr string) string {
+// ResolveBundleLogPath is a deprecated alias for ResolveTestLogPath.
+//
+// Deprecated: Use ResolveTestLogPath.
+func ResolveBundleLogPath(projectRoot, jobID, cmdStr string) string {
+	return ResolveTestLogPath(projectRoot, jobID, cmdStr)
+}
+
+// FingerprintTestCommand returns a short hex id for the test command line (paths to log files normalized).
+func FingerprintTestCommand(cmdStr string) string {
 	norm := strings.TrimSpace(cmdStr)
 	norm = logPathStripRe.ReplaceAllString(norm, "<log>")
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:12])
+}
+
+// FingerprintBundleCommand is a deprecated alias for FingerprintTestCommand.
+//
+// Deprecated: Use FingerprintTestCommand.
+func FingerprintBundleCommand(cmdStr string) string {
+	return FingerprintTestCommand(cmdStr)
 }
 
 // FormatRunWrapperCommandString builds the same command string run_wrapper uses for logging and fingerprints
@@ -180,8 +194,8 @@ func BuildSuggestedGoTestRerunCommands(cmdStr string, command string, commandArg
 	return out
 }
 
-// BuildTestBundleHealthEntry returns one JSON object for health.jsonl (best-effort; never nil keys for required fields).
-func BuildTestBundleHealthEntry(jobID, lineEventType, outcome string, testsFailed int, fingerprint string, suggested []string, packageDir string, logPath string, failedTestNames []string) map[string]any {
+// BuildTestHealthEntry returns one JSON object for health.jsonl (best-effort; never nil keys for required fields).
+func BuildTestHealthEntry(jobID, lineEventType, outcome string, testsFailed int, fingerprint string, suggested []string, packageDir string, logPath string, failedTestNames []string) map[string]any {
 	e := map[string]any{
 		KeyTimestamp:                zqktime.NowRFC3339UTC(),
 		KeyJobID:                    jobID,
@@ -205,8 +219,15 @@ func BuildTestBundleHealthEntry(jobID, lineEventType, outcome string, testsFaile
 	return e
 }
 
+// BuildTestBundleHealthEntry is a deprecated alias for BuildTestHealthEntry.
+//
+// Deprecated: Use BuildTestHealthEntry.
+func BuildTestBundleHealthEntry(jobID, lineEventType, outcome string, testsFailed int, fingerprint string, suggested []string, packageDir string, logPath string, failedTestNames []string) map[string]any {
+	return BuildTestHealthEntry(jobID, lineEventType, outcome, testsFailed, fingerprint, suggested, packageDir, logPath, failedTestNames)
+}
+
 // substantiveGoTestRunBlockAfterDelimiter reports whether a slice that begins with "--- run ... ---"
-// (same shape as s[idx+1:] after splitting on testBundleRunDelimiter) contains real go test output.
+// (same shape as s[idx+1:] after splitting on testRunDelimiter) contains real go test output.
 // Appended bundle logs sometimes end with duplicate empty "--- run RFC3339 ---" trailers; the last
 // such marker must not win over the previous block that actually contains FAIL/PASS lines, or
 // health.jsonl will show tests_failed=0 while go test exited 1.
@@ -236,7 +257,7 @@ func trimToLastSchedulerTestRunForParsing(s string) string {
 	if s == emptyValue {
 		return s
 	}
-	parts := strings.Split(s, testBundleRunDelimiter)
+	parts := strings.Split(s, testRunDelimiter)
 	if len(parts) <= 1 {
 		return s
 	}

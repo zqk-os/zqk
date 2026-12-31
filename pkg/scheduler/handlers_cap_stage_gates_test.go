@@ -530,7 +530,7 @@ func TestVerifyCriticalPackagesHealth_UsesRecentRunsNotNewestCreatedJob(t *testi
 	mStorage := &mockCapStorage{listed: map[string][]map[string]any{
 		objects.KindSchedulerJob: jobs,
 	}}
-	healthPath := TestBundlesHealthFilePath(root)
+	healthPath := TestHealthFilePath(root)
 	if err := fileutil.MkdirAll(filepath.Dir(healthPath), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}

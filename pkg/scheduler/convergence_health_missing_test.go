@@ -70,11 +70,10 @@ func TestResolveTestBundleHealthLinesForTick_MissingSkipBudget(t *testing.T) {
 func TestResolveTestBundleHealthLinesForTick_ResetsStreakWhenHealthExists(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	logDir := JobLogsTestBundlesDir(root)
-	if err := fileutil.EnsureDir(logDir); err != nil {
+	healthPath := TestHealthFilePath(root)
+	if err := fileutil.EnsureDir(filepath.Dir(healthPath)); err != nil {
 		t.Fatal(err)
 	}
-	healthPath := filepath.Join(logDir, "health.jsonl")
 	if err := fileutil.WriteSecureFile(healthPath, []byte(`{"ts":"2026-01-01T00:00:00Z"}`+"\n")); err != nil {
 		t.Fatal(err)
 	}

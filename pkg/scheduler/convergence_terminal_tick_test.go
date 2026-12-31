@@ -16,7 +16,7 @@ func TestConvergenceTerminalFollowUpNeeded(t *testing.T) {
 	if ok, r := convergenceTerminalFollowUpNeeded(nil); ok || len(r) != 0 {
 		t.Fatalf("nil snap: got ok=%v reasons=%v", ok, r)
 	}
-	green := &TestBundleConvergenceSnapshot{
+	green := &TestConvergenceSnapshot{
 		DeltaAssessment:                 "neutral",
 		PrimaryMeasurementOutcome:       string(convergerollup.MeasurementYieldsConvergence),
 		ReadyForSessionCompletion:       true,
@@ -28,7 +28,7 @@ func TestConvergenceTerminalFollowUpNeeded(t *testing.T) {
 	if ok, r := convergenceTerminalFollowUpNeeded(green); ok || len(r) != 0 {
 		t.Fatalf("green snap: got ok=%v reasons=%v", ok, r)
 	}
-	bad := &TestBundleConvergenceSnapshot{
+	bad := &TestConvergenceSnapshot{
 		HadFailureInWindow:        true,
 		PrimaryMeasurementOutcome: string(convergerollup.MeasurementYieldsConvergence),
 	}
@@ -44,7 +44,7 @@ func TestBuildFollowupDraftConvergenceSessionObject(t *testing.T) {
 		objects.FieldKeyHypothesis:  "hyp",
 		objects.FieldKeyFlowVariant: "fv",
 	}
-	snap := &TestBundleConvergenceSnapshot{NextActionHint: "run tests"}
+	snap := &TestConvergenceSnapshot{NextActionHint: "run tests"}
 	out := buildFollowupDraftConvergenceSessionObject("CVS-prior-1", prior, snap)
 	if got, _ := out[objects.FieldKeyKind].(string); got != objects.KindConvergenceSession {
 		t.Fatalf("kind: %q", got)
@@ -96,7 +96,7 @@ func TestMaybeSpawnTerminalFollowupDraft_CreateIntegration(t *testing.T) {
 		projectRoot: env.TestRoot,
 		logger:      logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)),
 	}
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339: "2026-08-02T12:00:01Z",
 		HadFailureInWindow:     true,
 		FailingFingerprintsNow: []string{"tick-spawn-fp"},

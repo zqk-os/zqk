@@ -279,7 +279,7 @@ func TestBoundary_ConvergencePersistNextActionAndPredicates(t *testing.T) {
 		objects.FieldKeyNextAction:   "No failing outcomes in this window.\n\nSuggested reruns: none",
 		objects.FieldKeyActivityLog:  []any{map[string]any{convSugKeyActivityPhase: "c1_scope"}},
 	}
-	degraded := &TestBundleConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
+	degraded := &TestConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
 	MergeConvergencePersistObjectUpdateBody(existing, body, degraded)
 	assert.Equal(t, "c5_verify", body[objects.FieldKeyCurrentPhase])
 	assert.Equal(t, existing[objects.FieldKeyNextAction], body[objects.FieldKeyNextAction])
@@ -301,13 +301,13 @@ func TestBoundary_ConvergencePersistNextActionAndPredicates(t *testing.T) {
 	assert.True(t, startOK)
 	assert.True(t, compOK)
 
-	startOK, compOK = EvaluateConvergencePredicateReadiness("draft", nil, &TestBundleConvergenceSnapshot{LinesInWindow: 3, ReadyForSessionCompletion: true})
+	startOK, compOK = EvaluateConvergencePredicateReadiness("draft", nil, &TestConvergenceSnapshot{LinesInWindow: 3, ReadyForSessionCompletion: true})
 	assert.False(t, startOK)
 	assert.True(t, compOK)
 
 	for _, minVal := range []any{2, int64(2), float64(2)} {
 		th := map[string]any{"start_gate": map[string]any{"min_lines_in_window": minVal}}
-		sOK, cOK := EvaluateConvergencePredicateReadiness("draft", th, &TestBundleConvergenceSnapshot{LinesInWindow: 2})
+		sOK, cOK := EvaluateConvergencePredicateReadiness("draft", th, &TestConvergenceSnapshot{LinesInWindow: 2})
 		assert.True(t, sOK)
 		assert.False(t, cOK)
 	}

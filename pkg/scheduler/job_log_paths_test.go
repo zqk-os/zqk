@@ -216,3 +216,32 @@ func TestJobLogDir_RegularRunWrapperJob(t *testing.T) {
 		t.Fatalf("JobLogDir(%q) = %q; want %q", nonBundleID, gotNonBundle, wantNonBundle)
 	}
 }
+
+func TestTestHealthFilePath_MigratesLegacyFile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	legacy := LegacyTestHealthFilePath(root)
+	if err := fileutil.EnsureDir(filepath.Dir(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	const wantLine = `{"test_outcome":"pass"}` + "\n"
+	if err := fileutil.WriteSecureFile(legacy, []byte(wantLine)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := TestHealthFilePath(root)
+	want := filepath.Join(JobLogsTestHealthDir(root), "health.jsonl")
+	if got != want {
+		t.Fatalf("TestHealthFilePath = %q; want %q", got, want)
+	}
+	b, err := fileutil.ReadFile(got)
+	if err != nil {
+		t.Fatalf("read migrated health.jsonl: %v", err)
+	}
+	if string(b) != wantLine {
+		t.Fatalf("migrated content = %q; want %q", string(b), wantLine)
+	}
+	if _, err := fileutil.Stat(legacy); err == nil {
+		t.Fatalf("expected legacy %s to be moved", legacy)
+	}
+}

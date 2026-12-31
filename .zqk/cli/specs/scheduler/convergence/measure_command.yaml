@@ -1,6 +1,6 @@
 $schema: ../../schemas/command_spec.schema.json
 name: measure
-short: Convergence measure from test-bundle health
+short: Convergence measure from test health
 description: "Reads the rolling health timeline and computes delta_assessment, failing bundle fingerprints,\nsuggested go\
   \ test reruns, heartbeat staleness, trigger queue depth, and ready_for_session_completion.\nThis is a fresh measure from\
   \ health.jsonl — not a persisted CVS state snapshot (see object fields\nbefore_state_snapshot / after_state_snapshot for\
@@ -26,8 +26,8 @@ description: "Reads the rolling health timeline and computes delta_assessment, f
   \ as you want.\nOmit --persist-session when you only need the markdown (file/chat). Use --persist-session after health.jsonl\
   \ advances\n(new bundle completions) so the watermark differs from last_measurement_at; otherwise persist is skipped by\
   \ design.\nOrchestration uses the data pipeline (INGEST → COMMIT → FINALIZE) with kind scheduler.convergence_agent_prompt\
-  \ for metrics and Outcome hooks.\nIf cvs/test-bundles/health.jsonl is missing, agent-prompt still emits markdown (measurement\
-  \ section reflects an empty window); table prints which commands record health lines; json/yaml report an empty window whose next_action_hint names them.\nHealth lines come from `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test case; --dry-run records nothing)\nand from scheduler test-bundle jobs (`zqk scheduler start`).\nAgent chat\
+  \ for metrics and Outcome hooks.\nIf cvs/test-health/health.jsonl is missing, agent-prompt still emits markdown (measurement\
+  \ section reflects an empty window); table prints which commands record health lines; json/yaml report an empty window whose next_action_hint names them.\nHealth lines come from `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test case; --dry-run records nothing)\nand from scheduler test runs (`zqk scheduler start`).\nAgent chat\
   \ is not automatic: -o / stdout only writes text; add --copy (macOS pbcopy) to put the same markdown on the clipboard for\
   \ the chat, or --paste-cursor to paste+submit in Cursor (default AppleScript: ⌘Y, ⌘V+Return\
   \ — focuses agent chat; override prefix with the value of ZQK_CURSOR_PASTE_PREFIX_STEPS, see pkg/zqkenv).\nOptional --copy (macOS) copies the markdown to the clipboard via pbcopy.\nOptional --paste-cursor\

@@ -274,7 +274,7 @@ func TestExtended_ContextRefreshAndTickDeep(t *testing.T) {
 }
 
 func TestExtended_ConvergenceSuggestedFieldsDeep(t *testing.T) {
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		PassCount: 1,
 	}
 

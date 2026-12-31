@@ -12,9 +12,9 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// mergeTestBundleEventFailures appends failures from .zqk/logs/scheduler/cvs/test-bundles/health.jsonl
+// mergeTestBundleEventFailures appends failures from .zqk/logs/scheduler/cvs/test-health/health.jsonl
 func mergeTestBundleEventFailures(projectRoot string, cutoffTime time.Time, packageFilter string, failuresByPackage map[string][]string, totalFailures *int) error {
-	path := schedpkg.TestBundlesHealthFilePath(projectRoot)
+	path := schedpkg.ResolveTestHealthReadPath(projectRoot)
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		if fileutil.IsNotExist(err) {

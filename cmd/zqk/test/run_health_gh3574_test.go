@@ -71,9 +71,9 @@ func runGH3574TestRun(t *testing.T, args ...string) error {
 
 func readGH3574HealthLines(t *testing.T, root string) []map[string]any {
 	t.Helper()
-	lines, err := schedpkg.ReadTestBundleHealthTailLines(context.Background(), root, 500)
+	lines, err := schedpkg.ReadTestHealthTailLines(context.Background(), root, 500)
 	if err != nil {
-		t.Fatalf("expected zqk test run to write %s: %v", schedpkg.TestBundlesHealthFilePath(root), err)
+		t.Fatalf("expected zqk test run to write %s: %v", schedpkg.TestHealthFilePath(root), err)
 	}
 	return lines
 }
@@ -88,7 +88,7 @@ func TestRunCmd_RecordsHealthLinesForConvergenceMeasure_GH3574(t *testing.T) {
 	if err := runGH3574TestRun(t, "TST-GH3574-PASS", "--dry-run"); err != nil {
 		t.Fatalf("dry-run: %v", err)
 	}
-	if _, err := fileutil.Stat(schedpkg.TestBundlesHealthFilePath(root)); err == nil {
+	if _, err := fileutil.Stat(schedpkg.TestHealthFilePath(root)); err == nil {
 		t.Fatalf("--dry-run must not record health lines")
 	}
 
@@ -100,7 +100,7 @@ func TestRunCmd_RecordsHealthLinesForConvergenceMeasure_GH3574(t *testing.T) {
 		t.Fatalf("expected 1 health line after one executed test case, got %d: %#v", len(lines), lines)
 	}
 	passLine := lines[0]
-	wantFP := schedpkg.FingerprintBundleCommand("zqk test run TST-GH3574-PASS")
+	wantFP := schedpkg.FingerprintTestCommand("zqk test run TST-GH3574-PASS")
 	if got := objects.GetString(passLine, schedpkg.KeyBundleCommandFingerprint); got != wantFP {
 		t.Errorf("fingerprint = %q, want %q", got, wantFP)
 	}
@@ -111,7 +111,7 @@ func TestRunCmd_RecordsHealthLinesForConvergenceMeasure_GH3574(t *testing.T) {
 		t.Errorf("source = %q, want zqk_test_run", got)
 	}
 
-	snap := schedpkg.BuildTestBundleConvergenceSnapshot(root, lines)
+	snap := schedpkg.BuildTestConvergenceSnapshot(root, lines)
 	if snap.LinesInWindow != 1 || snap.DeltaAssessment != "neutral" || !snap.ReadyForSessionCompletion {
 		t.Fatalf("measure over test-run lines: lines=%d delta=%q ready=%v blocked=%v",
 			snap.LinesInWindow, snap.DeltaAssessment, snap.ReadyForSessionCompletion, snap.SessionCompletionBlockedReasons)
@@ -128,11 +128,11 @@ func TestRunCmd_RecordsHealthLinesForConvergenceMeasure_GH3574(t *testing.T) {
 	if got := objects.GetString(failLine, schedpkg.KeyTestOutcome); got != "test_fail" {
 		t.Errorf("failing test_outcome = %q, want test_fail", got)
 	}
-	snap = schedpkg.BuildTestBundleConvergenceSnapshot(root, lines)
+	snap = schedpkg.BuildTestConvergenceSnapshot(root, lines)
 	if snap.ReadyForSessionCompletion || len(snap.FailingFingerprintsNow) != 1 {
 		t.Fatalf("failing test case must block readiness: ready=%v failing=%v", snap.ReadyForSessionCompletion, snap.FailingFingerprintsNow)
 	}
-	failFP := schedpkg.FingerprintBundleCommand("zqk test run TST-GH3574-FAIL")
+	failFP := schedpkg.FingerprintTestCommand("zqk test run TST-GH3574-FAIL")
 	if rerun := snap.SuggestedRerunByFingerprint[failFP]; len(rerun) != 1 || rerun[0] != "zqk test run TST-GH3574-FAIL" {
 		t.Errorf("suggested rerun = %v, want [zqk test run TST-GH3574-FAIL]", rerun)
 	}
