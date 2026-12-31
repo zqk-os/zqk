@@ -38,7 +38,7 @@ Flags:
       --skip-seat[=true|false]         Skip default seating seed, peer-seat refresh, and default per-seat accounts. Per-seat accounts from --seats are still provisioned
       --skip-specs-sync[=true|false]   Skip built-in spec synchronization and built-in policy, prompt template, and scheduler job backfill, so apply leaves tracked built-in files unchanged
       --timeout duration               Timeout for command execution (0 = auto-calculate)
-      --vendors string                 Comma-separated vendor ids to prime (cursor,claude_code,cline,…)
+      --vendors string                 Comma-separated vendor ids to prime (cursor,claude_code,grok_build,cline,…)
   -v, --verbose[=true|false]           Verbose output
 
 Global Flags:

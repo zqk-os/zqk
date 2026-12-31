@@ -398,53 +398,40 @@ func mergeJSONObjectWith(existing []byte, defaultJSON string, mergeFn func(root 
 	return merged, changed, nil
 }
 
-func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
-	return mergeJSONObjectWith(existing, DefaultClaudeCodeSettingsJSONForRoot(projectRoot), func(root map[string]any) (bool, error) {
+type managedHookEntrySpec struct {
+	eventName string
+	entry     map[string]any
+	needle    string
+}
+
+func mergeManagedHookEntriesJSON(existing []byte, defaultJSON string, specs []managedHookEntrySpec) ([]byte, bool, error) {
+	return mergeJSONObjectWith(existing, defaultJSON, func(root map[string]any) (bool, error) {
 		hooksMap, ok := root["hooks"].(map[string]any)
 		if !ok || hooksMap == nil {
 			hooksMap = map[string]any{}
 		}
-
 		changed := false
-
-		sessionStart, _ := hooksMap["SessionStart"].([]any)
-		sessionStart, sessionChanged := upsertManagedClaudeHookEntry(sessionStart, defaultClaudeCodeSessionStartEntry(projectRoot), "agent hook session-start")
-		if sessionChanged {
-			changed = true
+		for _, spec := range specs {
+			entries, _ := hooksMap[spec.eventName].([]any)
+			entries, entryChanged := upsertManagedClaudeHookEntry(entries, spec.entry, spec.needle)
+			if entryChanged {
+				changed = true
+			}
+			hooksMap[spec.eventName] = entries
 		}
-		hooksMap["SessionStart"] = sessionStart
-
-		preToolUse, _ := hooksMap["PreToolUse"].([]any)
-		preToolUse, preSubagentChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreToolUseEntry(projectRoot), "agent hook pre-subagent")
-		if preSubagentChanged {
-			changed = true
-		}
-		preToolUse, preEditChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreEditEntry(projectRoot), "agent hook pre-edit")
-		if preEditChanged {
-			changed = true
-		}
-		preToolUse, preCommandChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreCommandEntry(projectRoot), "agent hook pre-command")
-		if preCommandChanged {
-			changed = true
-		}
-		hooksMap["PreToolUse"] = preToolUse
-
-		subagentStart, _ := hooksMap["SubagentStart"].([]any)
-		subagentStart, subagentStartChanged := upsertManagedClaudeHookEntry(subagentStart, defaultClaudeCodeSubagentStartEntry(projectRoot), "agent hook pre-subagent")
-		if subagentStartChanged {
-			changed = true
-		}
-		hooksMap["SubagentStart"] = subagentStart
-
-		stopHooks, _ := hooksMap["Stop"].([]any)
-		stopHooks, stopChanged := upsertManagedClaudeHookEntry(stopHooks, defaultClaudeCodeStopEntry(projectRoot), "agent hook continuation")
-		if stopChanged {
-			changed = true
-		}
-		hooksMap["Stop"] = stopHooks
-
 		root["hooks"] = hooksMap
 		return changed, nil
+	})
+}
+
+func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
+	return mergeManagedHookEntriesJSON(existing, DefaultClaudeCodeSettingsJSONForRoot(projectRoot), []managedHookEntrySpec{
+		{eventName: "SessionStart", entry: defaultClaudeCodeSessionStartEntry(projectRoot), needle: "agent hook session-start"},
+		{eventName: "PreToolUse", entry: defaultClaudeCodePreToolUseEntry(projectRoot), needle: "agent hook pre-subagent"},
+		{eventName: "PreToolUse", entry: defaultClaudeCodePreEditEntry(projectRoot), needle: "agent hook pre-edit"},
+		{eventName: "PreToolUse", entry: defaultClaudeCodePreCommandEntry(projectRoot), needle: "agent hook pre-command"},
+		{eventName: "SubagentStart", entry: defaultClaudeCodeSubagentStartEntry(projectRoot), needle: "agent hook pre-subagent"},
+		{eventName: "Stop", entry: defaultClaudeCodeStopEntry(projectRoot), needle: "agent hook continuation"},
 	})
 }
 
@@ -604,7 +591,7 @@ func mergeAgentHooksJSON(existing []byte) ([]byte, bool, error) {
 // WriteVendorConfigs writes BootPayloadFor each vendor's config paths.
 // Existing hand-edited or legacy files are preserved unless force is true; unmodified
 // generated files with freshness markers are auto-refreshed when the template changes.
-// JSON hook files (.claude/settings.json, .agents/hooks.json) are always merged non-destructively.
+// JSON hook files (.claude/settings.json, .agents/hooks.json, .grok/hooks/cap-stop.json) are always merged non-destructively.
 func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool) (WriteResult, error) {
 	var out WriteResult
 	writeVendorBaseConfigs(projectRoot, vendors, dryRun, force, &out)
@@ -629,6 +616,12 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 		)
 		if err != nil {
 			return out, err
+		}
+	}
+
+	if hasVendorID(vendors, VendorGrokBuild) {
+		if grokErr := writeGrokBuildStopHook(projectRoot, dryRun, force, &out); grokErr != nil {
+			return out, grokErr
 		}
 	}
 

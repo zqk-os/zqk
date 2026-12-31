@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vendorregistry"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -31,6 +32,7 @@ const (
 	VendorAgent      VendorID = "agent"
 	VendorOpenClaw   VendorID = "openclaw"
 	VendorOllama     VendorID = "ollama"
+	VendorGrokBuild  VendorID = "grok_build"
 )
 
 // Vendor describes detection markers and regenerable workspace directive paths.
@@ -131,6 +133,12 @@ func KnownVendors() []Vendor {
 			MarkerRelPaths: []string{".ollama", "OLLAMA.md"},
 			ConfigRelPaths: []string{"OLLAMA.md"},
 		},
+		{
+			ID:             VendorGrokBuild,
+			DisplayName:    "Grok Build",
+			MarkerRelPaths: []string{".grok", ".grok/hooks"},
+			ConfigRelPaths: []string{},
+		},
 	}
 }
 
@@ -158,6 +166,11 @@ func DetectVendors(projectRoot string) []DetectedVendor {
 				hit = append(hit, "env:CLAUDECODE")
 			}
 		}
+		if v.ID == VendorGrokBuild && len(hit) == 0 {
+			if isGrokBuildHostEnv() {
+				hit = append(hit, "env:GROK_SESSION_ID")
+			}
+		}
 		if v.ID == VendorOllama && len(hit) == 0 {
 			if isOllamaRunningOrConfigured() {
 				hit = append(hit, "local:11434")
@@ -181,6 +194,13 @@ func isClaudeCodeHostEnv() bool {
 		return false
 	}
 	return strings.TrimSpace(os.Getenv("CLAUDECODE")) != "" || strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT")) != ""
+}
+
+func isGrokBuildHostEnv() bool {
+	if zqkenv.IsInTest() && strings.TrimSpace(os.Getenv("ZQK_TEST_ALLOW_HOST_ENV")) == "" {
+		return false
+	}
+	return strings.TrimSpace(os.Getenv("GROK_SESSION_ID")) != "" || strings.TrimSpace(os.Getenv("GROK_AGENT")) != ""
 }
 
 func isOllamaRunningOrConfigured() bool {
@@ -259,12 +279,32 @@ func NormalizeVendorFilter(raw string) map[VendorID]struct{} {
 		if id == "" {
 			continue
 		}
+		id = canonicalizeOnboardVendorFilterID(id)
 		out[id] = struct{}{}
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// canonicalizeOnboardVendorFilterID rewrites a registry alias only when the
+// canonical id is itself an onboard KnownVendors ID. Registry-only ids such as
+// antigravity must not replace onboard ids such as agent.
+func canonicalizeOnboardVendorFilterID(id VendorID) VendorID {
+	if _, ok := vendorregistry.Lookup(string(id)); !ok {
+		return id
+	}
+	canonical := VendorID(vendorregistry.Normalize(string(id)))
+	if canonical == "" || canonical == id {
+		return id
+	}
+	for _, vendor := range KnownVendors() {
+		if vendor.ID == canonical {
+			return canonical
+		}
+	}
+	return id
 }
 
 // FilterVendors keeps only vendors whose ID is in allow (nil allow = keep all).
