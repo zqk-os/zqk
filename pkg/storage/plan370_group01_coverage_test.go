@@ -200,7 +200,7 @@ func TestPlan370Group01_DarwinCASVisibility_FilesAndLargeIndex(t *testing.T) {
 	if err := fileutil.WriteStandardFile(filepath.Join(kindDir, "."+kind+".index"), []byte(`{"mappings":{"BLI-2":"missinghash"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); err == nil {
+	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); runtime.GOOS == "darwin" && err == nil {
 		t.Fatal("expected timeout for missing CAS hash file")
 	}
 	pCtx, pCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
