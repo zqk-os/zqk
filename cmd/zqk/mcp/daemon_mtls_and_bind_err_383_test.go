@@ -251,3 +251,42 @@ func TestMCPDaemon_BindErrorDiagnosticsToStderr(t *testing.T) {
 	assert.True(t, strings.Contains(errOutput, "address already in use") || strings.Contains(errOutput, "bind"),
 		"stderr must surface bind error, got: %q", errOutput)
 }
+
+func TestMCPDaemon_PartialOrInvalidTLSEnvFailsClosed(t *testing.T) {
+	tempDir, cleanup := setupMCPTestProject(t)
+	defer cleanup()
+
+	certDir := t.TempDir()
+	caFile, srvCert, srvKey, _, _ := issueTestMTLSBundle383(t, certDir)
+	badFile := filepath.Join(certDir, "not-a-pem.txt")
+	require.NoError(t, fileutil.WriteFile(badFile, []byte("not pem"), paths.FilePerm600))
+
+	cases := []struct {
+		name string
+		cert string
+		key  string
+		ca   string
+		want string
+	}{
+		{name: "cert only", cert: srvCert, want: "both --tls-cert and --tls-key are required"},
+		{name: "key only", key: srvKey, want: "both --tls-cert and --tls-key are required"},
+		{name: "ca without cert/key", ca: caFile, want: "--tls-ca requires both --tls-cert and --tls-key"},
+		{name: "invalid cert/key", cert: badFile, key: srvKey, want: "invalid TLS certificate/key pair"},
+		{name: "invalid ca", cert: srvCert, key: srvKey, ca: badFile, want: "failed to parse TLS CA certificate"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(zqkenv.MCPTLSCert().Key, tc.cert)
+			t.Setenv(zqkenv.MCPTLSKey().Key, tc.key)
+			t.Setenv(zqkenv.MCPTLSCA().Key, tc.ca)
+
+			cmd := NewDaemonCmd()
+			cmd.SetArgs([]string{"--tcp", "127.0.0.1:0"})
+			setMCPCLIContext(t, cmd, tempDir, nil)
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}

@@ -2,8 +2,10 @@
 package storage
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -370,6 +372,65 @@ func ReadCompressedSnapshot(filePath string) (*CompressedSnapshot, error) {
 	}
 
 	return &cs, nil
+}
+
+const snapshotSignaturePrefix = "hmac-sha256:"
+
+func computeSnapshotSignatureMAC(cs *CompressedSnapshot, key []byte) (string, error) {
+	if cs == nil || cs.Header == nil {
+		return "", errfmt.Errorf("compressed snapshot or header is nil")
+	}
+	if len(key) == 0 {
+		return "", errfmt.Errorf("snapshot signing key is empty")
+	}
+	checksum := cs.Header.Checksum
+	if checksum == "" {
+		var err error
+		checksum, err = CalculateChecksum(cs)
+		if err != nil {
+			return "", err
+		}
+		cs.Header.Checksum = checksum
+	}
+	dictJSON, err := json.Marshal(cs.Dictionary)
+	if err != nil {
+		return "", errfmt.Newf("failed to marshal snapshot dictionary for signing").Wrap(err)
+	}
+	dictSum := sha256.Sum256(dictJSON)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(checksum))
+	mac.Write([]byte("|"))
+	mac.Write([]byte(hex.EncodeToString(dictSum[:])))
+	return snapshotSignaturePrefix + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// SignCompressedSnapshot computes and sets Header.Signature using HMAC-SHA256.
+func SignCompressedSnapshot(cs *CompressedSnapshot, key []byte) error {
+	sig, err := computeSnapshotSignatureMAC(cs, key)
+	if err != nil {
+		return err
+	}
+	cs.Header.Signature = sig
+	return nil
+}
+
+// VerifyCompressedSnapshotSignature verifies Header.Signature against key.
+func VerifyCompressedSnapshotSignature(cs *CompressedSnapshot, key []byte) error {
+	if cs == nil || cs.Header == nil {
+		return errfmt.Errorf("compressed snapshot or header is nil")
+	}
+	sig := strings.TrimSpace(cs.Header.Signature)
+	if sig == "" {
+		return errfmt.Errorf("snapshot is unsigned")
+	}
+	expected, err := computeSnapshotSignatureMAC(cs, key)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) != 1 {
+		return errfmt.Errorf("snapshot signature verification failed (untrusted or tampered snapshot)")
+	}
+	return nil
 }
 
 // CreateCompressedSnapshot creates a compressed snapshot from objects

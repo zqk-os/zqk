@@ -151,3 +151,21 @@ func TestRecoveryHint_SigningKeyErrorsPointToSeatCredential_GH3120(t *testing.T)
 		t.Fatalf("shared credential without signing key must fail closed, got %v", verifyErr)
 	}
 }
+
+func TestRecoveryHint_ContainerSuppressesDestructiveRebindAndReissue(t *testing.T) {
+	t.Setenv("ZQK_CONTAINER", "1")
+	for _, sentinel := range []error{
+		ErrSigningKeyUnavailable,
+		ErrCredentialSignatureInvalid,
+		ErrProjectRootMismatch,
+		ErrProjectIdentityMismatch,
+	} {
+		hint := RecoveryHintForCredentialError(sentinel)
+		if strings.Contains(hint, "--confirm") || strings.Contains(hint, "--reissue-keystore") {
+			t.Errorf("container hint for %v must not suggest destructive flags: %s", sentinel, hint)
+		}
+		if !strings.Contains(hint, "per-seat API key") {
+			t.Errorf("container hint for %v must suggest per-seat API key: %s", sentinel, hint)
+		}
+	}
+}

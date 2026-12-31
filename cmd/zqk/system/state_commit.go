@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
@@ -134,6 +135,11 @@ func runStateCommit(cmd *cobra.Command, args []string) error {
 		cs, err := storage.CreateCompressedSnapshot(allObjects, time.Now(), logger.Logger())
 		if err != nil {
 			return errfmt.Newf("failed to create compressed snapshot").Wrap(err)
+		}
+		if key, keyErr := authcred.EnsureCredentialSigningKey(); keyErr == nil {
+			if signErr := storage.SignCompressedSnapshot(cs, key); signErr != nil {
+				return errfmt.Newf("failed to sign compressed snapshot").Wrap(signErr)
+			}
 		}
 
 		if err := storage.WriteCompressedSnapshot(cs, outputPath); err != nil {
