@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/decisioninbox"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -132,6 +134,10 @@ type WhatsNextOut struct {
 	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	// StreamAdvisories surfaces active non-policy-covered recommendations from zqk-stream-interpreter.
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
+	// StandingDecisions lists active, non-expired, non-revoked decisions applicable to this seat.
+	StandingDecisions []decisioninbox.StandingDecision `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
+	// Delegations lists active standing delegations applicable to this seat.
+	Delegations []decisioninbox.StandingDecision `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -879,6 +885,7 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	populateConvergenceMeasure(projectRoot, req, rows, &out)
 	populateTelemetryAndTips(projectRoot, &out)
 	populateAmbienceAndReadiness(ctx, sp, projectRoot, req, planID, activePlans, &out)
+	populateStandingDecisions(ctx, sp, projectRoot, req.AgentID, personaIDs, &out)
 
 	return &out, nil
 }
@@ -968,4 +975,28 @@ func populateAmbienceAndReadiness(ctx context.Context, sp storage.ObjectStorageP
 		out.PipelineFeedback = feedback
 		out.PipelineConvergenceCue = EvaluatePipelineConvergenceCue(feedback)
 	}
+}
+
+// LoadStandingDecisions returns active standing decisions and delegations applicable to the seat/project.
+func LoadStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, agentID string, personaIDs []string) ([]decisioninbox.StandingDecision, []decisioninbox.StandingDecision) {
+	if sp == nil {
+		return nil, nil
+	}
+	projectScope := ""
+	if trimmed := strings.TrimSpace(projectRoot); trimmed != "" {
+		projectScope = filepath.Base(trimmed)
+	}
+	decisions, delegations, err := decisioninbox.ListStandingForSeat(ctx, sp, projectScope, agentID, personaIDs, time.Now().UTC())
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil, nil
+	}
+	return decisions, delegations
+}
+
+func populateStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, agentID string, personaIDs []string, out *WhatsNextOut) {
+	if out == nil {
+		return
+	}
+	out.StandingDecisions, out.Delegations = LoadStandingDecisions(ctx, sp, projectRoot, agentID, personaIDs)
 }

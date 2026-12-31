@@ -65,6 +65,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [daemon](./daemon/) | `github.com/zqk-os/zqk/pkg/daemon` | 0+0 | 0 | overseer, singleton | ❌ - | Background daemon supervisor, process lifecycle management, and health monitoring. |
 | [datacell](./datacell/) | `github.com/zqk-os/zqk/pkg/datacell` | 22+26 | 26 | - | ❌ - | Data cell coordinator membrane around stream storage and content-addressable storage nuclei. |
 | [datacellregistry](./datacellregistry/) | `github.com/zqk-os/zqk/pkg/datacellregistry` | 2+4 | 4 | - | ❌ - | Registry and discovery catalog for active project data cells. |
+| [decisioninbox](./decisioninbox/) | `github.com/zqk-os/zqk/pkg/decisioninbox` | 1+1 | 1 | - | ❌ - | The scoped, expiring, revocable decision inbox for approval questions so answered questions are not asked again across seats. |
 | [decisionpack](./decisionpack/) | `github.com/zqk-os/zqk/pkg/decisionpack` | 1+1 | 1 | - | ❌ - | Decision domain pack registering decision object lifecycles, options, and rationale. |
 | [demo](./demo/) | `github.com/zqk-os/zqk/pkg/demo` | 3+2 | 2 | - | ❌ - | Demo component and domain abstractions for ZQK Core. |
 | [diagnostics](./diagnostics/) | `github.com/zqk-os/zqk/pkg/diagnostics` | 11+11 | 11 | - | ❌ - | Runtime diagnostics, stack dumps, memory profiling, and system health checks. |
@@ -245,7 +246,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [tray](./tray/) | `github.com/zqk-os/zqk/pkg/tray` | 3+6 | 6 | - | ❌ - | Loads named shortcuts ("Tray") that expand to zqk argv lists. Default entries are embedded; merge with .zqk/tray.yaml (see Load... |
 | [tui](./tui/) | `github.com/zqk-os/zqk/pkg/tui` | 11+11 | 11 | tds | ❌ - | Tui component and domain abstractions for ZQK Core. |
 | [utils](./utils/) | `github.com/zqk-os/zqk/pkg/utils` | 0+0 | 0 | chunking, fileutil, +3 more | ❌ - | Generic cross-cutting utility functions and data structures. |
-| [validation](./validation/) | `github.com/zqk-os/zqk/pkg/validation` | 71+129 | 129 | qa, scenario | ✅ [README](./validation/README.md) | This package provides object validation for zqk: instance validation (schema, lifecycle, semantic types), ID validation (prefix... |
+| [validation](./validation/) | `github.com/zqk-os/zqk/pkg/validation` | 71+130 | 130 | qa, scenario | ✅ [README](./validation/README.md) | This package provides object validation for zqk: instance validation (schema, lifecycle, semantic types), ID validation (prefix... |
 | [vds](./vds/) | `github.com/zqk-os/zqk/pkg/vds` | 11+12 | 12 | - | ❌ - | Verifiable Decomposition Spine (VDS) verification, traceability, and done-gates. |
 | [vector](./vector/) | `github.com/zqk-os/zqk/pkg/vector` | 4+5 | 5 | - | ❌ - | Vector component and domain abstractions for ZQK Core. |
 | [vendorregistry](./vendorregistry/) | `github.com/zqk-os/zqk/pkg/vendorregistry` | 2+2 | 2 | - | ❌ - | The unified, thread-safe leaf registry of canonical agent and host vendor identifiers, alias normalization, model-tier alias ma... |
@@ -349,6 +350,7 @@ pkg/
 │   └── singleton/
 ├── datacell/          # Data cell coordinator membrane around stream storage and con
 ├── datacellregistry/          # Registry and discovery catalog for active project data cells
+├── decisioninbox/          # The scoped, expiring, revocable decision inbox for approval 
 ├── decisionpack/          # Decision domain pack registering decision object lifecycles,
 ├── demo/          # Demo component and domain abstractions for ZQK Core.
 ├── diagnostics/          # Runtime diagnostics, stack dumps, memory profiling, and syst

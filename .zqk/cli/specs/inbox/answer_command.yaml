@@ -1,0 +1,39 @@
+$schema: ../_schemas/command_spec.schema.json
+name: answer
+short: Answer an open question and mint a scoped, expiring, revocable decision
+description: |
+  Records an answer to an open question and mints an active standing decision
+  scoped to the project and optionally specific seats, with an expiration TTL.
+flags:
+  - name: id
+    type: string
+    description: "Question ID to answer"
+  - name: answer
+    type: string
+    description: "Chosen answer or approval value"
+  - name: decided-by
+    type: string
+    description: "Seat or operator ID recording the answer"
+  - name: project
+    type: string
+    description: "Project scope override for the minted decision"
+  - name: seat-scope
+    type: string_array
+    description: "Seat or persona IDs this decision applies to (empty means all)"
+  - name: ttl
+    type: string
+    default: "24h"
+    description: "Duration until decision expires (e.g. 12h, 24h)"
+  - name: expires-at
+    type: string
+    description: "Explicit RFC3339 expiration timestamp (overrides --ttl)"
+  - name: delegation
+    type: bool
+    description: "Mark this decision as a standing delegation"
+  - name: delegated-to
+    type: string_array
+    description: "Seat or persona IDs granted delegated authority"
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

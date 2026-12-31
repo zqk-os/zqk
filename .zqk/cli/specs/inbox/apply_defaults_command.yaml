@@ -1,0 +1,11 @@
+$schema: ../_schemas/command_spec.schema.json
+name: apply-defaults
+short: Apply default options for expired reversible questions
+description: |
+  Resolves open reversible questions whose default deadline has passed.
+  Never applies defaults to destructive, permission, credential, publishing,
+  or scope_change questions.
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

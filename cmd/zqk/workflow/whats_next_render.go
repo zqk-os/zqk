@@ -207,6 +207,13 @@ func applyOffMainEvidenceAdvisories(ctx context.Context, sp storage.ObjectStorag
 	}
 }
 
+func applyWhatsNextStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, out *whatsNextOut, projectRoot, agentID string, personaIDs []string) {
+	if out == nil {
+		return
+	}
+	out.StandingDecisions, out.Delegations = whatsnext.LoadStandingDecisions(ctx, sp, projectRoot, agentID, personaIDs)
+}
+
 func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
 	if out == nil {
 		return
@@ -372,6 +379,22 @@ func writeWhatsNextTableSignals(b *strings.Builder, out whatsNextOut) {
 		b.WriteString("\nKernel steward (ambience):\n  ")
 		b.WriteString(out.KernelAmbience.StewardFocus)
 		b.WriteString("\n")
+	}
+	if len(out.StandingDecisions) > 0 {
+		b.WriteString("\nStanding Decisions:\n")
+		for _, d := range out.StandingDecisions {
+			exp := d.ExpiresAt
+			if exp == "" {
+				exp = "no-expiry"
+			}
+			fmt.Fprintf(b, "  * %s [%s] -> %s (expires: %s)\n", d.ID, d.ActionClass, d.Answer, exp)
+		}
+	}
+	if len(out.Delegations) > 0 {
+		b.WriteString("\nDelegations:\n")
+		for _, d := range out.Delegations {
+			fmt.Fprintf(b, "  * %s [%s] -> %s (to: %s)\n", d.ID, d.ActionClass, d.Answer, strings.Join(d.DelegatedTo, ", "))
+		}
 	}
 }
 
