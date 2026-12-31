@@ -492,19 +492,27 @@ func SignCapabilityGrant(g *CapabilityGrant, signer *CapabilityGrantSigner) erro
 	if signer == nil {
 		return errfmt.Errorf("capability grant signer is required")
 	}
+	return signEd25519PayloadInto(signer, "capability grant", g.ID, g.signableBytes, &g.KeyID, &g.Signature)
+}
+
+func signEd25519PayloadInto(signer *CapabilityGrantSigner, kindLabel, id string, marshalFn func() ([]byte, error), keyIDOut, sigOut *string) error {
+	if signer == nil {
+		return errfmt.Errorf("%s signer is required", kindLabel)
+	}
 	if len(signer.PrivateKey) != ed25519.PrivateKeySize {
 		return errfmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(signer.PrivateKey), ed25519.PrivateKeySize)
 	}
-	if strings.TrimSpace(signer.KeyID) == emptyValue {
+	keyID := strings.TrimSpace(signer.KeyID)
+	if keyID == emptyValue {
 		return errfmt.Errorf("signer key_id is required")
 	}
-	g.KeyID = strings.TrimSpace(signer.KeyID)
-	payload, err := g.signableBytes()
+	*keyIDOut = keyID
+	payload, err := marshalFn()
 	if err != nil {
-		return errfmt.Newf("marshal signable capability grant %s", g.ID).Wrap(err)
+		return errfmt.Newf("marshal signable %s %s", kindLabel, id).Wrap(err)
 	}
 	sig := ed25519.Sign(signer.PrivateKey, payload)
-	g.Signature = hex.EncodeToString(sig)
+	*sigOut = hex.EncodeToString(sig)
 	return nil
 }
 

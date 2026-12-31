@@ -1,0 +1,22 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "verify-delegation <event-id>"
+short: "Verify the delegation grant on a feed event and confirm it came from the delegate"
+description: |
+  Looks up a feed event by event_id (AFE-...), verifies its delegation_id against
+  operator-registered trust anchors in this kernel, checks expiry and revocation,
+  and confirms the feed sender seat/persona matches the authorized delegate.
+args:
+  type: "exact"
+  count: 1
+flags:
+  - name: "json"
+    type: "bool"
+    default: false
+    description: "Output verification result in JSON format"
+help:
+  examples:
+    - comment: "Verify a feed message's delegation authority"
+      command: "%s feed verify-delegation AFE-1730000000-abcd1234"
+run_e: "runFeedVerifyDelegation"
+common_flags: true

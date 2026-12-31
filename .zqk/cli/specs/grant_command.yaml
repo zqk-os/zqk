@@ -33,3 +33,13 @@ subcommands:
     spec_ref: grant/list_command.yaml
   - name: revoke
     spec_ref: grant/revoke_command.yaml
+  - name: delegate
+    spec_ref: grant/delegate_command.yaml
+  - name: verify
+    spec_ref: grant/verify_command.yaml
+  - name: export
+    spec_ref: grant/export_command.yaml
+  - name: import
+    spec_ref: grant/import_command.yaml
+  - name: trust-anchor
+    spec_ref: grant/trust_anchor_command.yaml

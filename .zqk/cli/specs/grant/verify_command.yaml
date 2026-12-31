@@ -1,0 +1,35 @@
+$schema: ../_schemas/command_spec.schema.json
+name: verify <id>
+short: Verify a delegation grant (DGR-...) against registered trust anchors
+description: |
+  Verifies a signed delegation grant (DGR-...) against operator-registered trust
+  anchors in this kernel, checking signature validity, revocation status, expiry,
+  and optional seat/persona/instruction-class scope.
+  Returns exit code 0 if valid, 1 if invalid/untrusted, 2 if expired, 3 if revoked,
+  and 4 if scope mismatches or instruction class is excluded.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: seat
+    type: string
+    description: "Verify the delegation applies to this seat ID"
+  - name: persona
+    type: string
+    description: "Verify the delegation applies to this persona ref"
+  - name: instruction-class
+    type: string
+    description: "Verify the delegation allows (and does not exclude) this instruction class"
+  - name: json
+    type: bool
+    description: "Output verification result in JSON format"
+help:
+  examples:
+    - comment: "Verify a delegation grant against kernel trust anchors"
+      command: "%s grant verify DGR-1730000000-abcd1234"
+    - comment: "Verify a delegation grant for a specific seat and instruction class"
+      command: "%s grant verify DGR-1730000000-abcd1234 --seat peer-coord-1 --instruction-class steering"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

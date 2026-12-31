@@ -25,6 +25,8 @@ func NewGrantListCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("status", "", "", "Filter grants by status (active, spent/consumed, revoked, expired)")
 	builder.AddBoolFlag("capability", "", false, "List signed broker capability grants (CGR-...) instead of write grants")
 	builder.AddStringFlag("capability-filter", "", "", "Filter capability grants by exact capability name (implies --capability)")
+	builder.AddBoolFlag("delegation", "", false, "List operator-signed delegation grants (DGR-...) instead of write grants")
+	builder.AddStringFlag("seat", "", "", "Filter delegation grants by delegate seat (implies --delegation)")
 	builder.AddBoolFlag("json", "", false, "Output result in JSON format")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()

@@ -241,6 +241,7 @@
 ./cli_specs/feed/serve_command.yaml
 ./cli_specs/feed/steer_command.yaml
 ./cli_specs/feed/tail_command.yaml
+./cli_specs/feed/verify_delegation_command.yaml
 ./cli_specs/feed/wake_command.yaml
 ./cli_specs/feed/watch_command.yaml
 ./cli_specs/feed_command.yaml
@@ -254,10 +255,19 @@
 ./cli_specs/go_command.yaml
 ./cli_specs/grant/
 ./cli_specs/grant/approve_command.yaml
+./cli_specs/grant/delegate_command.yaml
+./cli_specs/grant/export_command.yaml
+./cli_specs/grant/import_command.yaml
 ./cli_specs/grant/issue_command.yaml
 ./cli_specs/grant/list_command.yaml
 ./cli_specs/grant/request_command.yaml
 ./cli_specs/grant/revoke_command.yaml
+./cli_specs/grant/trust_anchor/
+./cli_specs/grant/trust_anchor/add_command.yaml
+./cli_specs/grant/trust_anchor/list_command.yaml
+./cli_specs/grant/trust_anchor/remove_command.yaml
+./cli_specs/grant/trust_anchor_command.yaml
+./cli_specs/grant/verify_command.yaml
 ./cli_specs/grant_command.yaml
 ./cli_specs/graph/
 ./cli_specs/graph/discover_command.yaml

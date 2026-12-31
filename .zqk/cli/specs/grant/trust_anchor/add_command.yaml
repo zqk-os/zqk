@@ -1,0 +1,30 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: add
+short: Register an operator Ed25519 public key trust anchor
+description: |
+  Registers an operator Ed25519 public key (64-char hex or PKIX PEM, inline or
+  via file path) as a trust anchor in this kernel for verifying delegation grants.
+args:
+  type: no_args
+flags:
+  - name: public-key
+    type: string
+    required: true
+    description: "Ed25519 public key (64-char hex, PKIX PEM string, or path to public key file)"
+  - name: key-id
+    type: string
+    description: "Optional key identifier (defaults to SHA-256 fingerprint prefix)"
+  - name: label
+    type: string
+    description: "Optional human-readable label for this trust anchor"
+  - name: json
+    type: bool
+    description: "Output registered trust anchor in JSON format"
+help:
+  examples:
+    - comment: "Register an operator public key file as a trust anchor"
+      command: "%s grant trust-anchor add --public-key ~/.zqk/operator.ed25519.pub --label primary-operator"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

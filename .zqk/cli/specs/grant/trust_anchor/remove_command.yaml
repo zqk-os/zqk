@@ -1,0 +1,20 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: remove <key-id>
+short: Remove a registered operator trust anchor
+description: |
+  Removes an operator Ed25519 trust anchor by key ID from this kernel.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Remove a trust anchor by key ID"
+      command: "%s grant trust-anchor remove 0123456789abcdef"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

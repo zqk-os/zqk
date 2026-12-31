@@ -46,6 +46,14 @@ flags:
     type: "bool"
     default: false
     description: "Tag steering guidance for in-flight agent context re-priming"
+  - name: "delegation-id"
+    type: "string"
+    default: ""
+    description: "Signed delegation grant ID (DGR-...) authorizing this steering instruction"
+  - name: "instruction-class"
+    type: "string"
+    default: ""
+    description: "Instruction class checked against the delegation grant (defaults to steering when --delegation-id is set)"
 
 args:
   type: "no_args"

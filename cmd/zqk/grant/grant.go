@@ -22,6 +22,11 @@ func NewGrantCmd() *cobra.Command {
 	cmd.AddCommand(newApproveCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newRevokeCmd())
+	cmd.AddCommand(newDelegateCmd())
+	cmd.AddCommand(newVerifyCmd())
+	cmd.AddCommand(newExportCmd())
+	cmd.AddCommand(newImportCmd())
+	cmd.AddCommand(newTrustAnchorCmd())
 	return cmd
 }
 
@@ -44,9 +49,8 @@ func runIssueGrantCmd(cmd *cobra.Command, _ []string) error {
 	expiresInStr := flags.String(cmd, "expires-in")
 	reason := flags.String(cmd, "reason")
 	requiresSlice := flags.StringSlice(cmd, "requires")
-	keyPath := flags.String(cmd, "key")
-	jsonOut := flags.Bool(cmd, "json")
-	if err := flags.Err(); err != nil {
+	keyPath, jsonOut, err := parseGrantKeyJSONFlags(&flags, cmd)
+	if err != nil {
 		return err
 	}
 
@@ -98,9 +102,14 @@ func runListGrantCmd(cmd *cobra.Command, _ []string) error {
 	statusFilter := flags.String(cmd, "status")
 	listCap := flags.Bool(cmd, "capability")
 	capFilter := flags.String(cmd, "capability-filter")
+	listDelegation := flags.Bool(cmd, "delegation")
+	seatFilter := flags.String(cmd, "seat")
 	jsonOut, projectRoot, err := cli.JSONOutputAndProjectRootAfterFlags(cmd, flags.Err(), resolveProjectRoot)
 	if err != nil {
 		return err
+	}
+	if listDelegation || strings.TrimSpace(seatFilter) != emptyValue {
+		return runListDelegationGrants(cmd, projectRoot, seatFilter, statusFilter, jsonOut)
 	}
 	if listCap || strings.TrimSpace(capFilter) != emptyValue {
 		return runListCapabilityGrants(cmd, projectRoot, capFilter, statusFilter, jsonOut)
@@ -147,6 +156,9 @@ func runRevokeGrantCmd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	actor := resolveGrantActor()
+	if strings.HasPrefix(strings.TrimSpace(args[0]), delegationGrantIDPrefix) {
+		return runRevokeDelegationGrant(cmd, projectRoot, args[0], actor, reason, jsonOut)
+	}
 	if strings.HasPrefix(strings.TrimSpace(args[0]), capabilityGrantIDPrefix) {
 		return runRevokeCapabilityGrant(cmd, projectRoot, args[0], actor, reason, jsonOut)
 	}

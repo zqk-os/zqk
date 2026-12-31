@@ -219,6 +219,39 @@ func newRequestCmd() *cobra.Command {
 	return cmd
 }
 
+func parseGrantKeyJSONFlags(flags *clipkg.FlagBag, cmd *cobra.Command) (string, bool, error) {
+	keyPath := flags.String(cmd, "key")
+	jsonOut := flags.Bool(cmd, "json")
+	if err := flags.Err(); err != nil {
+		return emptyValue, false, err
+	}
+	return keyPath, jsonOut, nil
+}
+
+func resolveApproverSigner(cmd *cobra.Command, keyPath string) (string, string, *guard.CapabilityGrantSigner, ed25519.PrivateKey, error) {
+	projectRoot, err := resolveProjectRoot(cmd)
+	if err != nil {
+		return emptyValue, emptyValue, nil, nil, err
+	}
+	resolvedKey := guard.ResolveApproverKeyPath(keyPath)
+	if resolvedKey == emptyValue {
+		return emptyValue, emptyValue, nil, nil, errfmt.Errorf("ed25519 signing key is required (pass --key or set %s)", zqkenv.ApproverKey().Name())
+	}
+	if err := guard.EnsureExternalKeyPath(projectRoot, resolvedKey); err != nil {
+		return emptyValue, emptyValue, nil, nil, err
+	}
+	privKey, err := guard.LoadEd25519PrivateKeyFile(resolvedKey)
+	if err != nil {
+		return emptyValue, emptyValue, nil, nil, err
+	}
+	actor := resolveGrantActor()
+	signer, err := guard.NewCapabilityGrantSigner(emptyValue, actor, privKey)
+	if err != nil {
+		return emptyValue, emptyValue, nil, nil, err
+	}
+	return projectRoot, actor, signer, privKey, nil
+}
+
 func newApproveCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantApproveCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -231,26 +264,7 @@ func newApproveCmd() *cobra.Command {
 			return err
 		}
 
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
-			return err
-		}
-
-		resolvedKey := guard.ResolveApproverKeyPath(keyPath)
-		if resolvedKey == emptyValue {
-			return errfmt.Errorf("ed25519 signing key is required (pass --key or set %s)", zqkenv.ApproverKey().Name())
-		}
-		if err := guard.EnsureExternalKeyPath(projectRoot, resolvedKey); err != nil {
-			return err
-		}
-
-		privKey, err := guard.LoadEd25519PrivateKeyFile(resolvedKey)
-		if err != nil {
-			return err
-		}
-
-		actor := resolveGrantActor()
-		signer, err := guard.NewCapabilityGrantSigner(emptyValue, actor, privKey)
+		projectRoot, _, signer, privKey, err := resolveApproverSigner(cmd, keyPath)
 		if err != nil {
 			return err
 		}

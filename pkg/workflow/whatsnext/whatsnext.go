@@ -134,6 +134,8 @@ type WhatsNextOut struct {
 	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	// StreamAdvisories surfaces active non-policy-covered recommendations from zqk-stream-interpreter.
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
+	// SignedDelegations surfaces operator-signed delegation grants applicable to the querying seat/persona.
+	SignedDelegations []WhatsNextDelegation `json:"signed_delegations,omitempty" yaml:"signed_delegations,omitempty"`
 	// SampleReachability surfaces sample-target deadline reachability signals for metrics and criteria.
 	SampleReachability []SampleReachabilitySignal `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 	// StandingDecisions lists active, non-expired, non-revoked decisions applicable to this seat.
@@ -891,6 +893,7 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	populateConvergenceMeasure(projectRoot, req, rows, &out)
 	populateTelemetryAndTips(projectRoot, &out)
 	populateAmbienceAndReadiness(ctx, sp, projectRoot, req, planID, activePlans, &out)
+	out.SignedDelegations = LoadSeatDelegations(projectRoot, req.AgentID, personaIDs)
 	populateStandingDecisions(ctx, sp, projectRoot, req.AgentID, personaIDs, &out)
 
 	return &out, nil

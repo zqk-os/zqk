@@ -1,0 +1,47 @@
+$schema: ../_schemas/command_spec.schema.json
+name: delegate
+short: Issue an operator-signed delegation grant (DGR-...)
+description: |
+  Issues an Ed25519-signed delegation grant (DGR-...) authorizing a delegate seat
+  or persona to issue instructions within allowed instruction classes and explicit
+  exclusions, optionally bounded by expiry.
+args:
+  type: no_args
+flags:
+  - name: delegator
+    type: string
+    description: "Delegator identity (defaults to actor/account ID)"
+  - name: delegate-seat
+    type: string
+    description: "Target delegate seat ID (e.g. peer-coord-1)"
+  - name: delegate-persona
+    type: string
+    description: "Target delegate persona reference (e.g. PER-TPM)"
+  - name: allow
+    type: string_slice
+    required: true
+    description: "Allowed instruction class (repeatable, e.g. steering, handoff, review, or *)"
+  - name: exclude
+    type: string_slice
+    description: "Explicitly excluded instruction class (repeatable; overrides --allow)"
+  - name: expires-in
+    type: string
+    description: "Optional expiry duration (e.g. 1h, 24h)"
+  - name: reason
+    type: string
+    required: true
+    description: "Justification for issuing this delegation grant"
+  - name: key
+    type: string
+    description: "Path to external Ed25519 private signing key (or set ZQK_APPROVER_KEY)"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Delegate steering and handoff authority to a coordinator seat"
+      command: "%s grant delegate --delegate-seat peer-coord-1 --allow steering --allow handoff --exclude deploy --expires-in 4h --reason \"Sprint coordination\" --key ~/.zqk/operator.ed25519"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

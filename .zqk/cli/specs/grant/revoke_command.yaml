@@ -1,10 +1,11 @@
 $schema: ../_schemas/command_spec.schema.json
 name: revoke <id>
-short: Revoke a write grant (GRT-...) or capability grant (CGR-...)
+short: Revoke a write grant (GRT-...), capability grant (CGR-...), or delegation grant (DGR-...)
 description: |
-  Marks a protected-path write grant (GRT-...) or signed broker capability grant
-  (CGR-...) as revoked so future operations using it are denied immediately, and
-  appends a revocation entry to the hash-chained guard journal.
+  Marks a protected-path write grant (GRT-...), signed broker capability grant
+  (CGR-...), or signed delegation grant (DGR-...) as revoked so future operations
+  using it are denied immediately, and appends a revocation entry to the
+  hash-chained guard journal.
 args:
   type: exact
   count: 1
