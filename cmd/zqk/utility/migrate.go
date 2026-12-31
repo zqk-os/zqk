@@ -51,6 +51,10 @@ func NewMigrateCmd() *cobra.Command {
 	return migrateCmd
 }
 
+var verifyMigrateBinaryAvailable = func(d *detector.BinaryDetector) bool {
+	return d.IsAvailable()
+}
+
 func runMigrate(cmd *cobra.Command, args []string) error {
 	// Create detector with default settings
 	d := detector.NewBinaryDetector()
@@ -74,7 +78,7 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check if binary is available and verified
-	if !d.IsAvailable() {
+	if !verifyMigrateBinaryAvailable(d) {
 		path, err := d.GetPath()
 		if err != nil {
 			return errfmt.Errorf(`❌ Migration tool not available.
