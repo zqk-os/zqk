@@ -26,8 +26,8 @@ func handleLoadDataFile(cmd any, builder *ScenarioBuilder, flags *ScenarioBuilde
 				}
 			}
 		}
-		// If still not found, try current working directory
-		if _, err := fileutil.Stat(dataFilePath); fileutil.IsNotExist(err) {
+		// If still not found under project root, try current working directory
+		if !filepath.IsAbs(dataFilePath) {
 			if wd, err := fileutil.Getwd(); err == nil {
 				if safePath, sErr := safepath.JoinUnderRoot(wd, dataFilePath); sErr == nil {
 					if _, err := fileutil.Stat(safePath); err == nil {

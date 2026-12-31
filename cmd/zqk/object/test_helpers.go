@@ -52,32 +52,46 @@ func prewarmGlobalsOnce(projectRoot string) {
 	})
 }
 
+func lookupSharedTestBinFromEnv() string {
+	if envBin := zqkenv.SharedTestBin().Get(); envBin != "" {
+		if _, err := fileutil.Stat(envBin); err == nil {
+			return envBin
+		}
+	}
+	return ""
+}
+
+func buildSharedCLIBinary(projectRoot string) (string, string, error) {
+	tmpBinDir, err := fileutil.MkdirTemp("", "zqk-shared-bin-*")
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create global temp dir: %w", err)
+	}
+	binPath := filepath.Join(tmpBinDir, "zqk-admin")
+	buildCmd := execwrap.Command("go", "build", "-o", binPath, "./cmd/zqk")
+	buildCmd.Dir = projectRoot
+	buildCmd.Env = os.Environ()
+	output, err := buildCmd.CombinedOutput()
+	if err != nil {
+		if rmErr := fileutil.RemoveAll(tmpBinDir); rmErr != nil {
+			logging.LogSwallowedError(rmErr)
+		}
+		return "", "", fmt.Errorf("failed to build CLI: %v\n%s", err, string(output))
+	}
+	return binPath, tmpBinDir, nil
+}
+
 func getSharedCLIBinary(t *testing.T, projectRoot string) string {
 	sharedCLIOnce.Do(func() {
-		if envBin := zqkenv.SharedTestBin().Get(); envBin != "" {
-			if _, err := fileutil.Stat(envBin); err == nil {
-				sharedCLIBinary = envBin
-				return
-			}
-		}
-		tmpBinDir, err := fileutil.MkdirTemp("", "zqk-shared-bin-*")
-		if err != nil {
-			sharedCLIBuildErr = fmt.Errorf("failed to create global temp dir: %w", err)
+		if envBin := lookupSharedTestBinFromEnv(); envBin != "" {
+			sharedCLIBinary = envBin
 			return
 		}
-		sharedCLIBinary = filepath.Join(tmpBinDir, "zqk-admin")
-		buildCmd := execwrap.Command("go", "build", "-o", sharedCLIBinary, "./cmd/zqk")
-		buildCmd.Dir = projectRoot
-		buildCmd.Env = os.Environ()
-		output, err := buildCmd.CombinedOutput()
+		binPath, tmpBinDir, err := buildSharedCLIBinary(projectRoot)
 		if err != nil {
-			if rmErr := fileutil.RemoveAll(tmpBinDir); rmErr != nil {
-				logging.LogSwallowedError(rmErr)
-			}
-			sharedCLIBinary = ""
-			sharedCLIBuildErr = fmt.Errorf("failed to build CLI: %v\n%s", err, string(output))
+			sharedCLIBuildErr = err
 			return
 		}
+		sharedCLIBinary = binPath
 		sharedCLIBinDir = tmpBinDir
 	})
 	if sharedCLIBuildErr != nil {
@@ -298,6 +312,12 @@ func ensureTestEnvironmentKindDirs(t *testing.T, tmpDir string) {
 		return
 	}
 
+	if err := createLegacyKindDirs(tmpDir); err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func createLegacyKindDirs(tmpDir string) error {
 	legacyDirs := []string{
 		"backlog", "goals", "milestones", "workstreams", "priority_plans",
 		objects.KindCriteria, "requirements", "components", "accounts", "decisions",
@@ -311,9 +331,10 @@ func ensureTestEnvironmentKindDirs(t *testing.T, tmpDir string) {
 	for _, dirName := range legacyDirs {
 		kindDir := datacell.CellCASPrimaryDir(tmpDir, dirName)
 		if err := fileutil.EnsureDir(kindDir); err != nil {
-			t.Fatalf("failed to create legacy kind dir %s: %v", kindDir, err)
+			return fmt.Errorf("failed to create legacy kind dir %s: %w", kindDir, err)
 		}
 	}
+	return nil
 }
 
 // GetTestRoot returns the test root directory, ensuring it's set
