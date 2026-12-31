@@ -379,10 +379,14 @@ func evalNewFileMatching(runDir, baselineDir string, baselineHashes map[string]s
 		}
 	}
 
+	explicitTranscript := isExplicitTranscriptRef(pattern)
 	var matched []string
 	for _, rel := range allRunFiles {
 		norm := filepath.ToSlash(filepath.Clean(rel))
 		if baselineFiles[norm] {
+			continue
+		}
+		if !explicitTranscript && isHarnessTranscriptRel(norm) {
 			continue
 		}
 		if matchesFilePattern(norm, pattern) {
@@ -500,7 +504,11 @@ func lookupBaselineHash(target, baselineDir string, baselineHashes map[string]st
 func resolveRunFiles(runDir, target string) ([]string, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
-		return listRelativeFiles(runDir)
+		all, err := listRelativeFiles(runDir)
+		if err != nil {
+			return nil, err
+		}
+		return filterOutTranscriptFiles(all), nil
 	}
 	if isNestedRepeatPath(trimmed) {
 		return nil, nil
@@ -515,14 +523,42 @@ func resolveRunFiles(runDir, target string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	explicitTranscript := isExplicitTranscriptRef(trimmed)
 	var out []string
 	for _, rel := range all {
+		if !explicitTranscript && isHarnessTranscriptRel(rel) {
+			continue
+		}
 		if matchesFilePattern(rel, trimmed) {
 			out = append(out, rel)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func isHarnessTranscriptRel(rel string) bool {
+	return strings.EqualFold(filepath.Base(filepath.ToSlash(filepath.Clean(rel))), DefaultHarnessTranscriptFile)
+}
+
+func isExplicitTranscriptRef(patternOrTarget string) bool {
+	norm := strings.TrimSpace(filepath.ToSlash(filepath.Clean(patternOrTarget)))
+	if strings.EqualFold(norm, DefaultHarnessTranscriptFile) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(norm), strings.ToLower(DefaultHarnessTranscriptFile)) &&
+		!strings.ContainsAny(norm, "*?[")
+}
+
+func filterOutTranscriptFiles(files []string) []string {
+	out := make([]string, 0, len(files))
+	for _, rel := range files {
+		if isHarnessTranscriptRel(rel) {
+			continue
+		}
+		out = append(out, rel)
+	}
+	return out
 }
 
 func listRelativeFiles(root string) ([]string, error) {

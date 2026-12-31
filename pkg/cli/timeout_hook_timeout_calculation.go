@@ -98,6 +98,12 @@ const (
 	systemAutoFixProcessPendingFragment = "system auto-fix-process-pending"
 	systemAutoFixBatchFragment          = "system auto-fix-batch"
 	autofixMetricsBaselineMinFloor      = 10 * time.Minute
+
+	// evalHarnessCommandFragment identifies `zqk eval harness`, where --timeout bounds each
+	// individual arm (default 5m) rather than the entire multi-arm evaluation pass (#3785).
+	evalHarnessCommandFragment     = "eval harness"
+	evalHarnessDefaultTimeout      = 4 * time.Hour
+	evalHarnessDefaultIdleShutdown = 4 * time.Hour
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -137,6 +143,12 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		fragment:              "eval llm-scrutiny",
 		timeout:               3 * time.Minute,
 		idleShutdown:          2 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              evalHarnessCommandFragment,
+		timeout:               evalHarnessDefaultTimeout,
+		idleShutdown:          evalHarnessDefaultIdleShutdown,
 		childMaxTimeoutExempt: true,
 	},
 	{

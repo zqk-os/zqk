@@ -2,10 +2,18 @@ $schema: ../_schemas/command_spec.schema.json
 name: harness
 short: Execute eval arms via a headless CLI harness without API keys and write --runs-dir transcripts
 description: |
-  Runs baseline (clean workdir) and with-skill (skill staged into arm workdir) evaluation arms
-  using a wrappable headless CLI command template (e.g. claude -p {prompt}), without requiring
-  API keys or hosted HTTP servers. Writes output transcripts in the --runs-dir folder layout
-  consumed by `zqk eval reduce --runs-dir`.
+  Runs baseline (clean workdir), with-skill (skill staged into arm workdir), and optional
+  candidate_reduced (--candidate-file) evaluation arms using a wrappable headless CLI command
+  template (e.g. claude -p {prompt}), without requiring API keys or hosted HTTP servers.
+  Writes output transcripts in the 1-based run-1..run-N --runs-dir folder layout consumed by
+  `zqk eval reduce --runs-dir`. --timeout bounds each arm individually (default 5m).
+
+  Environment Variables Passed to Harness Command:
+    ZQK_EVAL_ARM           Current arm name (baseline, skill_text, candidate_reduced)
+    ZQK_EVAL_SCENARIO_ID   Scenario ID being executed
+    ZQK_EVAL_SKILL_ID      Skill ID being evaluated
+    ZQK_EVAL_WORKDIR       Isolated working directory for the arm run
+    ZQK_EVAL_SKILL_STAGED  "true" when the skill is staged on disk, "false" for baseline
 flags:
   - name: skill
     type: string
@@ -53,6 +61,11 @@ flags:
     default: ""
     required: false
     description: "Relative directory inside arm workdir where the skill is staged for with-skill (required when staging a skill unless set in --config)"
+  - name: candidate-file
+    type: string
+    default: ""
+    required: false
+    description: "Optional path to reduced candidate skill text file to also execute as the candidate_reduced arm"
   - name: repeats
     type: int
     default: 1

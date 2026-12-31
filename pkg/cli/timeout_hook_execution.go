@@ -745,7 +745,12 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 func (h *TimeoutHook) resolveWrapCommandTimeout(normalizedCmd string, args []string, cmdCtx *CommandContext) (timeoutResolution, bool) {
 	userTimeout, timeoutExplicitlySet, fromEnv := h.parseTimeoutFlagWithSource(cmdCtx, args)
 	res := h.resolveTimeoutForCommand(normalizedCmd, args)
-	res = h.applyUserTimeoutOverrideWithResolution(res, userTimeout, timeoutExplicitlySet, fromEnv, normalizedCmd)
+	// For `eval harness`, --timeout bounds each arm individually (per-arm timeout), not the whole pass.
+	if matchesCommandPrefix(normalizedCmd, evalHarnessCommandFragment) && !fromEnv {
+		timeoutExplicitlySet = false
+	} else {
+		res = h.applyUserTimeoutOverrideWithResolution(res, userTimeout, timeoutExplicitlySet, fromEnv, normalizedCmd)
+	}
 
 	if isAggressiveRetentionTolerance(normalizedCmd, args) && (res.duration <= 0 || res.duration < 2*time.Hour) {
 		res = timeoutResolution{

@@ -63,8 +63,16 @@ func TestEvalReducePrintExampleAndValidateOnly_GH3731(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "is valid")
 
+	emptyRunsDir := filepath.Join(root, "empty-runs")
+	require.NoError(t, fileutil.MkdirAll(emptyRunsDir, paths.DirPerm755))
+	_, err = runEvalSubcmd(t, "reduce", "--scenario-set", examplePath, "--runs-dir", emptyRunsDir, "--validate-only")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--runs-dir")
+
 	runsDir := filepath.Join(root, "runs")
-	require.NoError(t, fileutil.MkdirAll(runsDir, paths.DirPerm755))
+	for _, arm := range []string{"baseline", "skill_text"} {
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(runsDir, arm, "SCN-001", "run-1"), paths.DirPerm755))
+	}
 	out, err = runEvalSubcmd(t, "reduce", "--scenario-set", examplePath, "--runs-dir", runsDir, "--validate-only")
 	require.NoError(t, err)
 	assert.Contains(t, out, "is valid")
