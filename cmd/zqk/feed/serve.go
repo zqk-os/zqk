@@ -16,14 +16,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
 	feedServeAutoTokenBytes     = 32
 	feedServeFlagAlertRulesFile = "alert-rules-file"
 	feedServeFlagTokenFile      = "token-file"
-	envFeedToken                = "ZQK_FEED_TOKEN"
-	envFeedTokens               = "ZQK_FEED_TOKENS"
+	envFeedToken                = "ZQK_FEED_TOKEN"  //nolint:gosec // env var name, not a credential
+	envFeedTokens               = "ZQK_FEED_TOKENS" //nolint:gosec // env var name, not a credential
 	maxFeedTokenFileBytes       = 4096
 
 	errCtxFeedServeBridgeCommands      = "feed serve bridge commands"
@@ -191,7 +192,7 @@ func readFeedTokenFile(path string) (string, error) {
 	if perm := info.Mode().Perm(); perm&0o077 != 0 {
 		return "", errfmt.Errorf("--token-file %q has overly permissive mode %04o (require 0600 or 0400)", path, perm)
 	}
-	f, err := os.Open(path)
+	f, err := fileutil.OpenRead(path)
 	if err != nil {
 		return "", errfmt.Newf("open --token-file").Wrap(err)
 	}

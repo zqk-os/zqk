@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -737,7 +738,7 @@ func evaluateSingleObjectParity(
 	for _, sc := range set.Scenarios {
 		rubric, ok := resolveScenarioRubric(sc, rubricByID)
 		if !ok {
-			return ObjectParityResult{}, errfmt.Errorf("scenario %s references unknown rubric %q", sc.ID, sc.RubricID)
+			return ObjectParityResult{}, formatUnknownRubricError("scenario", sc.ID, sc.RubricID, rubricByID)
 		}
 		fixturesDir := resolveScenarioFixturesDir(set, sc)
 		baselineHashes, hashErr := ComputeDirectoryHashes(fixturesDir, sc.ProtectedFiles)
@@ -894,6 +895,33 @@ func resolveScenarioRubric(sc EvalScenario, rubricByID map[string]EvalRubric) (E
 		return r, true
 	}
 	return GetStarterRubric(sc.RubricID)
+}
+
+func formatUnknownRubricError(scope, scenarioID, rubricID string, rubricByID map[string]EvalRubric) error {
+	available := listAvailableRubricIDs(rubricByID)
+	if strings.TrimSpace(rubricID) == "" {
+		return errfmt.Errorf("%s %s is missing required key \"rubric_id\" (available rubrics: %s)", scope, scenarioID, strings.Join(available, ", "))
+	}
+	return errfmt.Errorf("%s %s references unknown rubric_id %q (expected key \"rubric_id\"; available rubrics: %s)", scope, scenarioID, rubricID, strings.Join(available, ", "))
+}
+
+func listAvailableRubricIDs(rubricByID map[string]EvalRubric) []string {
+	seen := make(map[string]bool)
+	var ids []string
+	for id := range rubricByID {
+		if trimmed := strings.TrimSpace(id); trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			ids = append(ids, trimmed)
+		}
+	}
+	for _, starter := range ListStarterRubricTypes() {
+		if !seen[starter] {
+			seen[starter] = true
+			ids = append(ids, starter)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func resolveScenarioFixturesDir(set *EvalScenarioSet, sc EvalScenario) string {

@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestPriorityPlanSecurityGate_CompleteRefusesNonTerminalChildren(t *testing.T) {
+	t.Setenv(zqkenv.TestBypassGitevidence().Name(), "1")
 	_, fos, secCtx := SetupTestingFactoryCompleteTestEnvironmentForTest(t)
 	ctx := context.Background()
 

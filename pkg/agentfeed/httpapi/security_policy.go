@@ -194,7 +194,10 @@ func (s *Server) validateHostHeader(rawHost string) error {
 		return nil
 	}
 
-	listenHost, listenPort, _ := splitHostPortStrict(s.cfg.ListenAddr)
+	listenHost, listenPort, err := splitHostPortStrict(s.cfg.ListenAddr)
+	if err != nil {
+		return errfmt.Errorf("forbidden: invalid listener address (%q)", s.cfg.ListenAddr)
+	}
 	if listenHost != "" && listenHost != "0.0.0.0" && listenHost != "::" {
 		if !strings.EqualFold(reqHost, listenHost) {
 			return errfmt.Errorf("forbidden: Host header %q does not match listener host", hostHeader)

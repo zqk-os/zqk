@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -259,7 +260,7 @@ func (e *QueryExecutor) filterBindings(ctx context.Context, bindings []map[strin
 	return filtered, nil
 }
 
-func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
+func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) ([]map[string]any, error) {
 	hasAggregates := false
 	for _, ret := range returns {
 		if ret.Aggregate != "" {
@@ -274,11 +275,15 @@ func (e *QueryExecutor) projectRows(filtered []map[string]string, returns []Proj
 	for _, b := range filtered {
 		row := make(map[string]any, len(returns))
 		for i, ret := range returns {
-			row[headers[i]] = e.resolveReturnValue(b, ret, with)
+			val, err := e.resolveReturnValue(b, ret, with)
+			if err != nil {
+				return nil, err
+			}
+			row[headers[i]] = val
 		}
 		outputRows = append(outputRows, row)
 	}
-	return outputRows
+	return outputRows, nil
 }
 
 func sliceRows(outputRows []map[string]any, offset, limit int) []map[string]any {
@@ -359,7 +364,10 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
-	outputRows := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
+	outputRows, err := e.projectRows(filteredBindings, ast.Returns, headers, ast.With)
+	if err != nil {
+		return nil, err
+	}
 	projectedRows := len(outputRows)
 	sliced := e.applyPostProjectionStages(ast, headers, outputRows, projectedRows, projectStart)
 
@@ -907,13 +915,26 @@ func truthFromBool(value bool) truthValue {
 }
 
 func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr) (truthValue, error) {
+	return e.evaluateExprTruthWithScope(bindings, nil, expr)
+}
+
+func (e *QueryExecutor) evaluateExprTruthWithScope(bindings map[string]string, scope map[string]any, expr Expr) (truthValue, error) {
 	switch x := expr.(type) {
 	case ComparisonExpr:
-		return e.evaluateComparisonTruth(bindings, x)
+		return e.evaluateComparisonTruthWithScope(bindings, scope, x)
+	case BetweenExpr:
+		return e.evaluateBetweenTruthWithScope(bindings, scope, x)
+	case *ListPredicateExpr:
+		if x == nil {
+			return truthUnknown, nil
+		}
+		return e.evaluateListPredicateTruth(bindings, scope, x)
+	case ListPredicateExpr:
+		return e.evaluateListPredicateTruth(bindings, scope, &x)
 	case LogicalExpr:
-		return e.evaluateLogicalTruth(bindings, x)
+		return e.evaluateLogicalTruthWithScope(bindings, scope, x)
 	case NotExpr:
-		return e.evaluateNotTruth(bindings, x)
+		return e.evaluateNotTruthWithScope(bindings, scope, x)
 	case ExistsExpr:
 		subBindings, err := e.matchPathPattern(context.Background(), x.Pattern)
 		if err != nil {
@@ -926,54 +947,176 @@ func (e *QueryExecutor) evaluateExprTruth(bindings map[string]string, expr Expr)
 	return truthFalse, fmt.Errorf("unsupported expression type %T", expr)
 }
 
-func (e *QueryExecutor) evaluateComparisonTruth(bindings map[string]string, x ComparisonExpr) (truthValue, error) {
-	unresolved := truthFalse
-	if x.RightRef != nil || isOrderingOp(x.Op) {
-		unresolved = truthUnknown
+func (e *QueryExecutor) resolveOperandWithScope(bindings map[string]string, scope map[string]any, prop PropertyRef, sf *ScalarFuncExpr) (any, bool, error) {
+	if sf != nil {
+		val, err := e.evaluateScalarFunc(bindings, scope, sf)
+		return val, true, err
 	}
-	nodeID, ok := bindings[x.Property.Variable]
-	if !ok || (x.RightRef != nil && nodeID == "") {
-		return unresolved, nil
+	if scope != nil {
+		if val, inScope := scope[prop.Variable]; inScope {
+			if prop.Field == "" {
+				return val, true, nil
+			}
+			if m, ok := val.(map[string]any); ok {
+				return m[prop.Field], true, nil
+			}
+			if idStr, ok := val.(string); ok {
+				if node, exists := e.index.GetNode(idStr); exists {
+					return node[prop.Field], true, nil
+				}
+			}
+			return nil, false, nil
+		}
+	}
+	nodeID, ok := bindings[prop.Variable]
+	if !ok || nodeID == "" {
+		return nil, false, nil
 	}
 	node, ok := e.index.GetNode(nodeID)
 	if !ok {
+		return nil, false, nil
+	}
+	if prop.Field == "" {
+		return node, true, nil
+	}
+	return node[prop.Field], true, nil
+}
+
+func (e *QueryExecutor) resolveRightRefWithScope(bindings map[string]string, scope map[string]any, ref PropertyRef) (any, bool) {
+	if scope != nil {
+		if val, inScope := scope[ref.Variable]; inScope {
+			if ref.Field == "" {
+				return val, true
+			}
+			if m, ok := val.(map[string]any); ok {
+				return m[ref.Field], true
+			}
+			if idStr, ok := val.(string); ok {
+				if node, exists := e.index.GetNode(idStr); exists {
+					return node[ref.Field], true
+				}
+			}
+			return nil, false
+		}
+	}
+	return e.resolveRightHandReference(bindings, ref)
+}
+
+func (e *QueryExecutor) evaluateComparisonTruthWithScope(bindings map[string]string, scope map[string]any, x ComparisonExpr) (truthValue, error) {
+	unresolved := truthFalse
+	if x.RightRef != nil || isOrderingOp(x.Op) || x.Op == OpNotIn {
+		unresolved = truthUnknown
+	}
+	if x.Scalar == nil && x.RightRef != nil && bindings[x.Property.Variable] == "" {
+		if scope == nil {
+			return unresolved, nil
+		}
+		if _, inScope := scope[x.Property.Variable]; !inScope {
+			return unresolved, nil
+		}
+	}
+	actualVal, bound, err := e.resolveOperandWithScope(bindings, scope, x.Property, x.Scalar)
+	if err != nil {
+		return truthFalse, err
+	}
+	if !bound {
 		return unresolved, nil
 	}
-	actualVal := node[x.Property.Field]
 	expected := x.Value
 	if x.RightRef != nil {
-		resolved, bound := e.resolveRightHandReference(bindings, *x.RightRef)
-		if !bound {
+		resolved, refBound := e.resolveRightRefWithScope(bindings, scope, *x.RightRef)
+		if !refBound {
 			return truthUnknown, nil
 		}
 		expected = resolved
 	}
+	if x.Op == OpNotIn {
+		if actualVal == nil {
+			return truthUnknown, nil
+		}
+		matched, err := compareValues(actualVal, OpNotIn, expected)
+		if err != nil {
+			return truthFalse, err
+		}
+		return truthFromBool(matched), nil
+	}
 	if isOrderingOp(x.Op) {
 		return orderingTruth(actualVal, x.Op, expected), nil
+	}
+	if (actualVal == nil || expected == nil) && requiresStringOperand(x.Op) {
+		return truthUnknown, nil
 	}
 	matched, err := compareValues(actualVal, x.Op, expected)
 	return truthFromBool(matched), err
 }
 
-func (e *QueryExecutor) evaluateLogicalTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
+func (e *QueryExecutor) evaluateBetweenTruthWithScope(bindings map[string]string, scope map[string]any, x BetweenExpr) (truthValue, error) {
+	actualVal, bound, err := e.resolveOperandWithScope(bindings, scope, x.Property, x.Scalar)
+	if err != nil {
+		return truthFalse, err
+	}
+	if !bound || actualVal == nil {
+		return truthUnknown, nil
+	}
+	lowVal := x.Low
+	if x.LowRef != nil {
+		resolved, refBound := e.resolveRightRefWithScope(bindings, scope, *x.LowRef)
+		if !refBound {
+			return truthUnknown, nil
+		}
+		lowVal = resolved
+	}
+	highVal := x.High
+	if x.HighRef != nil {
+		resolved, refBound := e.resolveRightRefWithScope(bindings, scope, *x.HighRef)
+		if !refBound {
+			return truthUnknown, nil
+		}
+		highVal = resolved
+	}
+	lowTruth := orderingTruth(actualVal, OpGte, lowVal)
+	highTruth := orderingTruth(actualVal, OpLte, highVal)
+	var res truthValue
+	switch {
+	case lowTruth == truthFalse || highTruth == truthFalse:
+		res = truthFalse
+	case lowTruth == truthUnknown || highTruth == truthUnknown:
+		res = truthUnknown
+	default:
+		res = truthTrue
+	}
+	if x.Negated {
+		switch res {
+		case truthTrue:
+			return truthFalse, nil
+		case truthFalse:
+			return truthTrue, nil
+		default:
+			return truthUnknown, nil
+		}
+	}
+	return res, nil
+}
+
+func (e *QueryExecutor) evaluateLogicalTruthWithScope(bindings map[string]string, scope map[string]any, x LogicalExpr) (truthValue, error) {
 	switch strings.ToUpper(x.Op) {
 	case "AND":
-		return e.evaluateAndTruth(bindings, x)
+		return e.evaluateAndTruthWithScope(bindings, scope, x)
 	case "OR":
-		return e.evaluateOrTruth(bindings, x)
+		return e.evaluateOrTruthWithScope(bindings, scope, x)
 	case "XOR":
-		return e.evaluateXorTruth(bindings, x)
+		return e.evaluateXorTruthWithScope(bindings, scope, x)
 	default:
 		return truthFalse, fmt.Errorf("unknown logical operator %s", x.Op)
 	}
 }
 
-func (e *QueryExecutor) evaluateAndTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
-	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+func (e *QueryExecutor) evaluateAndTruthWithScope(bindings map[string]string, scope map[string]any, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Left)
 	if err != nil || leftMatch == truthFalse {
 		return truthFalse, err
 	}
-	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	rightMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Right)
 	if err != nil {
 		return truthFalse, err
 	}
@@ -986,15 +1129,15 @@ func (e *QueryExecutor) evaluateAndTruth(bindings map[string]string, x LogicalEx
 	return truthTrue, nil
 }
 
-func (e *QueryExecutor) evaluateOrTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
-	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+func (e *QueryExecutor) evaluateOrTruthWithScope(bindings map[string]string, scope map[string]any, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Left)
 	if err != nil {
 		return truthFalse, err
 	}
 	if leftMatch == truthTrue {
 		return truthTrue, nil
 	}
-	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	rightMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Right)
 	if err != nil {
 		return truthFalse, err
 	}
@@ -1007,12 +1150,12 @@ func (e *QueryExecutor) evaluateOrTruth(bindings map[string]string, x LogicalExp
 	return truthFalse, nil
 }
 
-func (e *QueryExecutor) evaluateXorTruth(bindings map[string]string, x LogicalExpr) (truthValue, error) {
-	leftMatch, err := e.evaluateExprTruth(bindings, x.Left)
+func (e *QueryExecutor) evaluateXorTruthWithScope(bindings map[string]string, scope map[string]any, x LogicalExpr) (truthValue, error) {
+	leftMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Left)
 	if err != nil {
 		return truthFalse, err
 	}
-	rightMatch, err := e.evaluateExprTruth(bindings, x.Right)
+	rightMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Right)
 	if err != nil {
 		return truthFalse, err
 	}
@@ -1022,8 +1165,8 @@ func (e *QueryExecutor) evaluateXorTruth(bindings map[string]string, x LogicalEx
 	return truthFromBool(leftMatch != rightMatch), nil
 }
 
-func (e *QueryExecutor) evaluateNotTruth(bindings map[string]string, x NotExpr) (truthValue, error) {
-	innerMatch, err := e.evaluateExprTruth(bindings, x.Inner)
+func (e *QueryExecutor) evaluateNotTruthWithScope(bindings map[string]string, scope map[string]any, x NotExpr) (truthValue, error) {
+	innerMatch, err := e.evaluateExprTruthWithScope(bindings, scope, x.Inner)
 	if err != nil {
 		return truthFalse, err
 	}
@@ -1060,30 +1203,199 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 	case OpIsNotEmpty:
 		return !isEmptyValue(actual), nil
 	case OpIn:
-		// Expected should be a slice
-		switch expList := expected.(type) {
-		case []any:
-			for _, item := range expList {
-				if valuesEqual(actual, item) {
-					return true, nil
-				}
-			}
-			return false, nil
-		case []string:
-			actStr := fmt.Sprintf("%v", actual)
-			for _, item := range expList {
-				if actStr == item {
-					return true, nil
-				}
-			}
-			return false, nil
-		default:
-			return false, fmt.Errorf("IN operator requires list literal")
+		return valueInList(actual, expected, OpIn)
+	case OpNotIn:
+		matched, err := valueInList(actual, expected, OpNotIn)
+		if err != nil {
+			return false, err
 		}
+		return !matched, nil
 	case OpLt, OpLte, OpGt, OpGte:
 		return orderingTruth(actual, op, expected) == truthTrue, nil
 	}
 	return false, nil
+}
+
+func valueInList(actual, expected any, op ComparisonOp) (bool, error) {
+	switch expList := expected.(type) {
+	case []any:
+		for _, item := range expList {
+			if valuesEqual(actual, item) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case []string:
+		actStr := fmt.Sprintf("%v", actual)
+		for _, item := range expList {
+			if actStr == item {
+				return true, nil
+			}
+		}
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s operator requires list literal", op)
+	}
+}
+
+func (e *QueryExecutor) resolveScalarArg(bindings map[string]string, scope map[string]any, arg ScalarFuncArg) (any, error) {
+	if arg.Nested != nil {
+		return e.evaluateScalarFunc(bindings, scope, arg.Nested)
+	}
+	if arg.IsLiteral {
+		return arg.Literal, nil
+	}
+	val, _, err := e.resolveOperandWithScope(bindings, scope, PropertyRef{Variable: arg.Variable, Field: arg.Property}, nil)
+	return val, err
+}
+
+func (e *QueryExecutor) evaluateScalarFunc(bindings map[string]string, scope map[string]any, sf *ScalarFuncExpr) (any, error) {
+	if sf == nil {
+		return nil, nil
+	}
+	argVal, err := e.resolveScalarArg(bindings, scope, sf.Arg)
+	if err != nil {
+		return nil, err
+	}
+	if argVal == nil {
+		return nil, nil
+	}
+	switch sf.Name {
+	case "toLower":
+		s, ok := argVal.(string)
+		if !ok {
+			return nil, fmt.Errorf("toLower requires a string operand, got %T", argVal)
+		}
+		return strings.ToLower(s), nil
+	case "toUpper":
+		s, ok := argVal.(string)
+		if !ok {
+			return nil, fmt.Errorf("toUpper requires a string operand, got %T", argVal)
+		}
+		return strings.ToUpper(s), nil
+	case "trim":
+		s, ok := argVal.(string)
+		if !ok {
+			return nil, fmt.Errorf("trim requires a string operand, got %T", argVal)
+		}
+		return strings.TrimSpace(s), nil
+	case "size":
+		switch v := argVal.(type) {
+		case string:
+			return utf8.RuneCountInString(v), nil
+		case []any:
+			return len(v), nil
+		case []string:
+			return len(v), nil
+		case map[string]any:
+			return len(v), nil
+		default:
+			rv := reflect.ValueOf(argVal)
+			switch rv.Kind() {
+			case reflect.Slice, reflect.Array, reflect.Map:
+				return rv.Len(), nil
+			default:
+				return nil, fmt.Errorf("size requires a list, string, or map operand, got %T", argVal)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unsupported scalar function %q", sf.Name)
+	}
+}
+
+func listToAnySlice(val any, kind string) ([]any, error) {
+	switch v := val.(type) {
+	case []any:
+		return v, nil
+	case []string:
+		out := make([]any, len(v))
+		for i, s := range v {
+			out[i] = s
+		}
+		return out, nil
+	default:
+		rv := reflect.ValueOf(val)
+		if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+			out := make([]any, rv.Len())
+			for i := 0; i < rv.Len(); i++ {
+				out[i] = rv.Index(i).Interface()
+			}
+			return out, nil
+		}
+		return nil, fmt.Errorf("%s requires a list operand, got %T", strings.ToLower(kind), val)
+	}
+}
+
+func (e *QueryExecutor) evaluateListPredicateTruth(bindings map[string]string, scope map[string]any, lp *ListPredicateExpr) (truthValue, error) {
+	if lp == nil {
+		return truthUnknown, nil
+	}
+	listVal, err := e.resolveScalarArg(bindings, scope, lp.List)
+	if err != nil {
+		return truthFalse, err
+	}
+	if listVal == nil {
+		return truthUnknown, nil
+	}
+	items, err := listToAnySlice(listVal, lp.Kind)
+	if err != nil {
+		return truthFalse, err
+	}
+	innerScope := maps.Clone(scope)
+	if innerScope == nil {
+		innerScope = make(map[string]any, 1)
+	}
+	trueCount := 0
+	unknownCount := 0
+	for _, elem := range items {
+		innerScope[lp.Variable] = elem
+		tv, err := e.evaluateExprTruthWithScope(bindings, innerScope, lp.Where)
+		if err != nil {
+			return truthFalse, err
+		}
+		switch tv {
+		case truthTrue:
+			trueCount++
+		case truthUnknown:
+			unknownCount++
+		}
+	}
+	switch lp.Kind {
+	case "ANY":
+		if trueCount > 0 {
+			return truthTrue, nil
+		}
+		if unknownCount > 0 {
+			return truthUnknown, nil
+		}
+		return truthFalse, nil
+	case "ALL":
+		if trueCount == len(items) {
+			return truthTrue, nil
+		}
+		if trueCount+unknownCount == len(items) {
+			return truthUnknown, nil
+		}
+		return truthFalse, nil
+	case "NONE":
+		if trueCount > 0 {
+			return truthFalse, nil
+		}
+		if unknownCount > 0 {
+			return truthUnknown, nil
+		}
+		return truthTrue, nil
+	case "SINGLE":
+		if trueCount > 1 {
+			return truthFalse, nil
+		}
+		if unknownCount > 0 {
+			return truthUnknown, nil
+		}
+		return truthFromBool(trueCount == 1), nil
+	default:
+		return truthFalse, fmt.Errorf("unsupported list predicate %q", lp.Kind)
+	}
 }
 
 func compareStringAffix(actual, expected any, op ComparisonOp, match func(string, string) bool) (bool, error) {
@@ -1257,22 +1569,35 @@ func lookupWithProjection(with []ProjectionItem, name string) (ProjectionItem, b
 	return ProjectionItem{}, false
 }
 
-func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) any {
+func (e *QueryExecutor) resolveReturnValue(b map[string]string, ret ProjectionItem, with []ProjectionItem) (any, error) {
 	if ret.IsLiteral {
-		return ret.Literal
+		return ret.Literal, nil
 	}
 	if ret.Case != nil {
-		return e.resolveCaseValue(b, ret.Case)
+		return e.resolveCaseValue(b, ret.Case), nil
 	}
 	if ret.Coalesce != nil {
-		return e.resolveCoalesceValue(b, ret.Coalesce)
+		return e.resolveCoalesceValue(b, ret.Coalesce), nil
+	}
+	if ret.Scalar != nil {
+		return e.evaluateScalarFunc(b, nil, ret.Scalar)
+	}
+	if ret.ListPredicate != nil {
+		tv, err := e.evaluateListPredicateTruth(b, nil, ret.ListPredicate)
+		if err != nil {
+			return nil, err
+		}
+		if tv == truthUnknown {
+			return nil, nil
+		}
+		return tv == truthTrue, nil
 	}
 	if ret.Property == "" && ret.Aggregate == "" {
 		if item, ok := lookupWithProjection(with, ret.Variable); ok {
-			return e.resolveProjectionValue(b, item)
+			return e.resolveProjectionValue(b, item), nil
 		}
 	}
-	return e.resolveProjectionValue(b, ret)
+	return e.resolveProjectionValue(b, ret), nil
 }
 
 func (e *QueryExecutor) resolveCoalesceValue(b map[string]string, c *CoalesceExpr) any {
@@ -1362,10 +1687,10 @@ func (e *QueryExecutor) resolveProjectionValue(b map[string]string, ret Projecti
 // projectGroupedAggregates emits one row per distinct tuple of non-aggregate,
 // non-literal projections, in first-seen order. With no grouping keys the whole
 // input is one group, so an empty input still yields a single row.
-func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) []map[string]any {
+func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, returns []ProjectionItem, headers []string, with []ProjectionItem) ([]map[string]any, error) {
 	keyIdx := groupingKeyIndexes(returns)
 	if len(keyIdx) == 0 {
-		return e.projectAggregates(bindings, returns, headers)
+		return e.projectAggregates(bindings, returns, headers), nil
 	}
 	var order []string
 	groups := make(map[string][]map[string]string)
@@ -1373,7 +1698,11 @@ func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, r
 	for _, b := range bindings {
 		values := make([]any, len(keyIdx))
 		for j, i := range keyIdx {
-			values[j] = e.resolveReturnValue(b, returns[i], with)
+			val, err := e.resolveReturnValue(b, returns[i], with)
+			if err != nil {
+				return nil, err
+			}
+			values[j] = val
 		}
 		key := groupingKey(values)
 		if _, seen := groups[key]; !seen {
@@ -1390,7 +1719,7 @@ func (e *QueryExecutor) projectGroupedAggregates(bindings []map[string]string, r
 		}
 		rows = append(rows, row)
 	}
-	return rows
+	return rows, nil
 }
 
 func groupingKeyIndexes(returns []ProjectionItem) []int {
@@ -1448,11 +1777,38 @@ func (e *QueryExecutor) aggregateRow(bindings []map[string]string, returns []Pro
 			row[hdr] = e.extremeValue(bindings, ret, -1)
 		case "MAX":
 			row[hdr] = e.extremeValue(bindings, ret, 1)
+		case "SUM":
+			sum, count := e.numericAggregateStats(bindings, ret)
+			_ = count
+			row[hdr] = sum
+		case "AVG":
+			sum, count := e.numericAggregateStats(bindings, ret)
+			if count == 0 {
+				row[hdr] = nil
+			} else {
+				row[hdr] = sum / float64(count)
+			}
 		default:
 			row[hdr] = e.resolveDefaultAggregateValue(bindings, ret)
 		}
 	}
 	return row
+}
+
+func (e *QueryExecutor) numericAggregateStats(bindings []map[string]string, ret ProjectionItem) (float64, int) {
+	var sum float64
+	var count int
+	for _, b := range bindings {
+		val := e.resolveProjectionValue(b, ret)
+		if val == nil {
+			continue
+		}
+		if num, ok := orderingNumber(val); ok {
+			sum += num
+			count++
+		}
+	}
+	return sum, count
 }
 
 // extremeValue returns the smallest (sign -1) or largest (sign 1) non-null

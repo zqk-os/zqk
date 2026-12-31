@@ -155,7 +155,7 @@ func TestSecurityBatchB_BridgeIngestAuthAndUntrustedTagging(t *testing.T) {
 
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(fmt.Sprintf("%s.%s", ts, payload)))
+	_, _ = fmt.Fprintf(mac, "%s.%s", ts, payload)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 
 	verOut, err := executeFeedCmd(humanCtx, projectRoot, feed.NewBridgeIngestCmd(),

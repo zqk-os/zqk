@@ -93,12 +93,50 @@ func duplicateImplementationError(root, bli, commit, branchRef, target string) e
 }
 
 func loadMainlineCoverage(root, bli string, accepted []string) *mainlineCoverage {
+	return loadMainlineCoverageWithTies(root, itemTies{bli: bli}, accepted)
+}
+
+func loadMainlineCoverageWithTies(root string, in itemTies, accepted []string) *mainlineCoverage {
 	cov := &mainlineCoverage{root: root, patchIDs: map[string]string{}}
 	shas := append([]string(nil), accepted...)
 	if def, err := defaultBranch(root); err == nil {
-		out, err := gitOutput(root, "log", "--first-parent", "--format=%H", "--fixed-strings", "--grep="+bli, fmt.Sprintf("--max-count=%d", maxCoveringCandidates), def)
-		if err == nil {
-			shas = append(shas, strings.Fields(out)...)
+		for _, term := range []string{in.bli, in.plan} {
+			if strings.TrimSpace(term) == "" {
+				continue
+			}
+			out, err := gitOutput(root, "log", "--first-parent", "--format=%H", "--fixed-strings", "--grep="+term, fmt.Sprintf("--max-count=%d", maxCoveringCandidates), def)
+			if err == nil {
+				shas = append(shas, strings.Fields(out)...)
+			}
+		}
+		if len(in.prs) > 0 || len(in.branches) > 0 {
+			out, err := gitOutput(root, "log", "--first-parent", "--format=%H", fmt.Sprintf("--max-count=%d", maxCoveringCandidates), def)
+			if err == nil {
+				for _, sha := range strings.Fields(out) {
+					info, infoErr := readCommitInfo(root, sha)
+					if infoErr != nil {
+						continue
+					}
+					msg := info.subject
+					if info.body != "" {
+						msg = info.subject + "\n" + info.body
+					}
+					if pr := pullRequestNumber(msg); pr > 0 && in.prs[pr] {
+						shas = append(shas, info.full)
+						continue
+					}
+					headBr := trailerHeadBranch(msg)
+					if headBr == "" {
+						headBr = messageHeadBranch(msg)
+					}
+					for _, b := range in.branches {
+						if branchMatches(headBr, b) {
+							shas = append(shas, info.full)
+							break
+						}
+					}
+				}
+			}
 		}
 	}
 	seen := map[string]bool{}

@@ -77,28 +77,7 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("feed bridge-ingest map").Wrap(err)
 		}
 		in.SelfACK = !noAck
-		if verified {
-			if binding.AccountID != "" {
-				in.Sender = binding.AccountID
-			}
-			if binding.PersonaRef != "" {
-				in.PersonaRef = binding.PersonaRef
-			}
-			in.Metadata = map[string]any{
-				"bridge_verified":   true,
-				"bridge_trust":      "verified",
-				"bridge_account_id": binding.AccountID,
-			}
-		} else {
-			in.EventType = "bridge_unverified"
-			in.Sender = in.Sender + "_unverified"
-			in.Metadata = map[string]any{
-				"bridge_verified":      false,
-				"bridge_trust":         "unverified",
-				"untrusted_cli_ingest": true,
-			}
-			noWake = true
-		}
+		applyBridgeTrustMetadata(&in, verified, binding, &noWake)
 
 		res, err := agentfeed.AppendEvent(in)
 		if err != nil {
@@ -119,24 +98,7 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 
 		var wakePtr *agentfeed.PeerWakeResult
 		if !zqkenv.IsCommunityEdition && !noWake && agentfeed.ShouldWakePeer(res.DeliveryMode) {
-			wake := agentfeed.WakePeerOpts(proc.OperationContext(), agentfeed.WakePeerOptions{
-				ProjectRoot:  root,
-				Message:      in.Message,
-				InReplyTo:    res.EventID,
-				FromAgentID:  in.AgentID,
-				DeliveryMode: res.DeliveryMode,
-				ToAgentID:    in.ToAgentID,
-			})
-			wakePtr = &wake
-			if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
-				alertMsg := agentfeed.AlertUnrepairedWakeForProject(root, res.EventID, detail, reason)
-				logging.Fluent(logger).Warn("feed bridge-ingest peer wake unrepaired (event still appended; human alerted)").
-					String("reason", string(reason)).
-					String("detail", detail).
-					String("alert", alertMsg).
-					Path(wake.Script).
-					Log()
-			}
+			wakePtr = wakeBridgePeerAndAlert(proc, root, in, res, logger)
 		}
 
 		out := feedResult(cmd, res, wakePtr)
@@ -147,6 +109,58 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 		}
 		return cli.FormatOutput(cmd, out)
 	})(cmd, args)
+}
+
+func applyBridgeTrustMetadata(in *agentfeed.AppendEventInput, verified bool, binding bridge.IdentityBinding, noWake *bool) {
+	if verified {
+		if binding.AccountID != "" {
+			in.Sender = binding.AccountID
+		}
+		if binding.PersonaRef != "" {
+			in.PersonaRef = binding.PersonaRef
+		}
+		in.Metadata = map[string]any{
+			"bridge_verified":   true,
+			"bridge_trust":      "verified",
+			"bridge_account_id": binding.AccountID,
+		}
+		return
+	}
+	in.EventType = "bridge_unverified"
+	in.Sender += "_unverified"
+	in.Metadata = map[string]any{
+		"bridge_verified":      false,
+		"bridge_trust":         "unverified",
+		"untrusted_cli_ingest": true,
+	}
+	*noWake = true
+}
+
+func wakeBridgePeerAndAlert(
+	proc *cli.Processor,
+	root string,
+	in agentfeed.AppendEventInput,
+	res agentfeed.AppendEventResult,
+	logger logging.Logger,
+) *agentfeed.PeerWakeResult {
+	wake := agentfeed.WakePeerOpts(proc.OperationContext(), agentfeed.WakePeerOptions{
+		ProjectRoot:  root,
+		Message:      in.Message,
+		InReplyTo:    res.EventID,
+		FromAgentID:  in.AgentID,
+		DeliveryMode: res.DeliveryMode,
+		ToAgentID:    in.ToAgentID,
+	})
+	if unrepaired, reason, detail := agentfeed.IsUnrepairedWake(wake); unrepaired {
+		alertMsg := agentfeed.AlertUnrepairedWakeForProject(root, res.EventID, detail, reason)
+		logging.Fluent(logger).Warn("feed bridge-ingest peer wake unrepaired (event still appended; human alerted)").
+			String("reason", string(reason)).
+			String("detail", detail).
+			String("alert", alertMsg).
+			Path(wake.Script).
+			Log()
+	}
+	return &wake
 }
 
 func verifyBridgeIngestAuth(

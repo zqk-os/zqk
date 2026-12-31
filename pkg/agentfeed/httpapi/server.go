@@ -823,10 +823,6 @@ func (s *Server) attachPeerWake(ctx context.Context, out map[string]any, message
 	}
 }
 
-func decodeJSON(r *http.Request, dst any) error {
-	return decodeJSONWithLimit(r, dst, maxBodyBytes)
-}
-
 func decodeJSONWithLimit(r *http.Request, dst any, maxBytes int64) error {
 	defer r.Body.Close()
 	if maxBytes <= 0 {
