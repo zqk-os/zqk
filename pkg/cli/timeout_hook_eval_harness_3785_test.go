@@ -27,7 +27,9 @@ func TestTimeoutHook_EvalHarnessExemptFrom10sIdleAndPerArmTimeout_GH3785(t *test
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := hookLong.WrapCommandWithContext(ctx, "zqk", []string{"eval", "harness", "--timeout", "20ms"}, nil, func(execCtx context.Context) error {
-		time.Sleep(50 * time.Millisecond)
+		if deadline, ok := execCtx.Deadline(); ok && time.Until(deadline) <= 100*time.Millisecond {
+			return context.DeadlineExceeded
+		}
 		return execCtx.Err()
 	})
 	if err != nil {
