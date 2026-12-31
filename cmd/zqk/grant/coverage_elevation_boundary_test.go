@@ -79,8 +79,9 @@ func TestGrant_FlagBagAndRootErrorBranches(t *testing.T) {
 func TestGrant_CapabilityRequestAndApproveTextBranches(t *testing.T) {
 	projectRoot := t.TempDir()
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(projectRoot, ".zqk", "process"), paths.DirPerm755))
-	_, pemPath, _, seedPath := setupEd25519KeyFiles(t)
+	pub, pemPath, _, seedPath := setupEd25519KeyFiles(t)
 	require.NotEmpty(t, seedPath)
+	registerTrustedApproverKey(t, projectRoot, "boundary-1", pub)
 	t.Setenv(zqkenv.AccountID().Name(), "ACC-APPROVER")
 
 	// Request text output exercising Persona, Role, and ExpiresIn print branches + buildApproveCommandHint persona branch.
@@ -180,6 +181,7 @@ func TestGrant_CapabilityStatusAndParserBoundaries(t *testing.T) {
 	pub, pemPath, _, seedPath := setupEd25519KeyFiles(t)
 	require.NotEmpty(t, seedPath)
 	keyID := guard.Ed25519KeyID(pub)
+	registerTrustedApproverKey(t, projectRoot, "boundary-2", pub)
 
 	// Approve a one-time grant, consume it via store.Authorize, then query with --status spent alias.
 	out, err := runGrantCmd(t, projectRoot, "approve",
