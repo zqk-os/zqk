@@ -198,6 +198,15 @@ func applyStreamAdvisories(out *whatsNextOut, projectRoot string) {
 	}
 }
 
+func applyOffMainEvidenceAdvisories(ctx context.Context, sp storage.ObjectStorageProvider, out *whatsNextOut, projectRoot string) {
+	if out == nil {
+		return
+	}
+	if advisories := whatsnext.EvaluateOffMainEvidenceAdvisories(ctx, sp, projectRoot); len(advisories) > 0 {
+		out.OffMainEvidenceAdvisories = advisories
+	}
+}
+
 func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
 	if out == nil {
 		return
@@ -346,6 +355,17 @@ func writeWhatsNextTableSignals(b *strings.Builder, out whatsNextOut) {
 		b.WriteString("\nStream Advisories:\n")
 		for _, adv := range out.StreamAdvisories {
 			fmt.Fprintf(b, "  * [%s] (%dx) %s — %s\n", adv.PatternID, adv.Occurrences, adv.RecommendedCommand, adv.Why)
+		}
+	}
+	if len(out.OffMainEvidenceAdvisories) > 0 {
+		b.WriteString("\nOff-Main Completion Evidence Advisories (non-blocking):\n")
+		for _, adv := range out.OffMainEvidenceAdvisories {
+			planLabel := adv.PlanID
+			if planLabel == "" {
+				planLabel = "standalone"
+			}
+			fmt.Fprintf(b, "  * %s (plan %s): commits [%s] not on %s — %s\n",
+				adv.BLIID, planLabel, strings.Join(adv.OffMainSHAs, ", "), adv.DefaultBranch, adv.RecoveryHint)
 		}
 	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {

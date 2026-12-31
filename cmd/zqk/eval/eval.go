@@ -36,6 +36,7 @@ func NewEvalCmd() *cobra.Command {
 	cmd.AddCommand(newLLMScrutinyCmd())
 	cmd.AddCommand(newParityCmd())
 	cmd.AddCommand(newReduceCmd())
+	cmd.AddCommand(newHarnessCmd())
 
 	return cmd
 }

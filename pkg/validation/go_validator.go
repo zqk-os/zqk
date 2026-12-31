@@ -716,6 +716,29 @@ func recordedEvidenceText(obj map[string]any) []string {
 	return out
 }
 
+// BuildAuditItemInput constructs a gitevidence.AuditItemInput from a backlog_item map and optional parent priority_plan map.
+func BuildAuditItemInput(bliObj, planObj map[string]any) gitevidence.AuditItemInput {
+	if bliObj == nil {
+		return gitevidence.AuditItemInput{}
+	}
+	in := gitevidence.AuditItemInput{
+		PlanID:       strings.TrimSpace(objects.GetString(bliObj, objects.FieldKeyPriorityPlanRef)),
+		BLIID:        strings.TrimSpace(objects.GetString(bliObj, objects.FieldKeyID)),
+		BLITitle:     strings.TrimSpace(objects.GetString(bliObj, objects.FieldKeyTitle)),
+		BranchName:   strings.TrimSpace(objectBranchName(bliObj)),
+		RecordedText: recordedEvidenceText(bliObj),
+		CommitHashes: stringSliceField(bliObj[objects.FieldKeyCommitHashes]),
+	}
+	if planObj != nil {
+		if in.PlanID == "" {
+			in.PlanID = strings.TrimSpace(objects.GetString(planObj, objects.FieldKeyID))
+		}
+		in.PlanTitle = strings.TrimSpace(objects.GetString(planObj, objects.FieldKeyTitle))
+		in.PlanBranchName = strings.TrimSpace(objectBranchName(planObj))
+	}
+	return in
+}
+
 // resolveCommitEvidenceRepoRoot lets a backlog_item point to a separate product git
 // repository via code_location (absolute or relative to the kernel project root)
 // (#2804, #2880). code_location is a list in the backlog_item schema; a bare string

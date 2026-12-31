@@ -166,6 +166,12 @@ func newParityCmdMissingFlag(omit string) *cobra.Command {
 	if omit != "format" {
 		cmd.Flags().String("format", "", "")
 	}
+	if omit != "validate-only" {
+		cmd.Flags().Bool("validate-only", false, "")
+	}
+	if omit != "print-example" {
+		cmd.Flags().Bool("print-example", false, "")
+	}
 	return cmd
 }
 
@@ -224,6 +230,12 @@ func newReduceCmdMissingFlag(omit string) *cobra.Command {
 	if omit != "format" {
 		cmd.Flags().String("format", "", "")
 	}
+	if omit != "validate-only" {
+		cmd.Flags().Bool("validate-only", false, "")
+	}
+	if omit != "print-example" {
+		cmd.Flags().Bool("print-example", false, "")
+	}
 	return cmd
 }
 
@@ -240,6 +252,8 @@ func TestCoverageElevation_ReduceFlagParseErrors(t *testing.T) {
 		"force",
 		"save-snapshot",
 		"format",
+		"validate-only",
+		"print-example",
 	}
 	for _, flagName := range flags {
 		t.Run("missing_"+flagName, func(t *testing.T) {

@@ -285,7 +285,10 @@ func evalBacklogLinkedStage(gv *GoValidator, obj map[string]any, options *Valida
 	case "linked_backlog_ready_or_later":
 		return true, LinkedBacklogItemsAllReadyOrLater(objectID(obj), options, kindFn)
 	case "linked_backlog_all_terminal":
-		return true, LinkedBacklogItemsAllTerminal(objectID(obj), options, kindFn)
+		if !LinkedBacklogItemsAllTerminal(objectID(obj), options, kindFn) {
+			return true, false
+		}
+		return true, planLinkedBacklogEvidenceErr(objectID(obj), obj, options, kindFn) == nil
 	case "no_linked_backlog_in_progress_or_complete":
 		return true, LinkedBacklogItemsNoneInProgressOrComplete(objectID(obj), options, kindFn)
 	}

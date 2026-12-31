@@ -338,6 +338,7 @@ transitions:
     auto: false
     preconditions:
       - standard_checks_pass
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
     postconditions:
       - role is execution_locked
     catalyst: Standard progression
@@ -351,6 +352,7 @@ transitions:
     auto: false
     preconditions:
       - standard_checks_pass
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
       - all linked criteria_refs bound to active test_case_refs (tdd red phase)
     postconditions:
       - role is execution_locked
@@ -363,6 +365,7 @@ transitions:
     manual: true
     auto: false
     preconditions:
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
       - all linked criteria_refs bound to active test_case_refs (tdd red phase)
     postconditions:
       - role is execution_locked
@@ -387,6 +390,7 @@ transitions:
     manual: true
     auto: true
     preconditions:
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
       - commit_hashes have git mutation evidence for this backlog_item
       - all linked criteria_refs are validated or complete (archived-only lineage also satisfies; never delete archived CRITs to clear this gate)
     postconditions:
@@ -401,6 +405,7 @@ transitions:
     manual: true
     auto: true
     preconditions:
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
       - commit_hashes have git mutation evidence for this backlog_item
       - all linked criteria_refs are validated or complete (archived-only 
         lineage also satisfies; never delete archived CRITs to clear this gate)
@@ -417,6 +422,7 @@ transitions:
     manual: true
     auto: false
     preconditions:
+      - priority_plan_ref target must be in active or in_progress status (execution-facing)
       - commit_hashes have git mutation evidence for this backlog_item
       - all linked criteria_refs are validated or complete (archived-only 
         lineage also satisfies; never delete archived CRITs to clear this gate)

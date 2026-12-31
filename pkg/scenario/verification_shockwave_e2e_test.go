@@ -83,12 +83,30 @@ objects:
 		t.Fatalf("Failed to extract CRIT ID from summary")
 	}
 
+	// Create an active priority_plan and link BLI-SHOCK-1 to it so the Plan 345 grooming
+	// drift guard allows testing->in_progress once the red TDD test_case is added.
+	planID := "PRI-SHOCK-1"
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
+		objects.FieldKeyID:     planID,
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyTitle:  "Shockwave E2E Plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}, objects.ObjectStatusActive)
+
 	// Try to promote the BLI to "in_progress". It should FAIL because there is no red test case!
 	obj, err := provider.Read(ctx, secCtx, bliID)
 	if err != nil {
 		t.Fatalf("Failed to read BLI: %v", err)
 	}
+	obj[objects.FieldKeyPriorityPlanRef] = planID
+	if err := provider.Update(ctx, secCtx, bliID, obj); err != nil {
+		t.Fatalf("Failed to link BLI to priority_plan: %v", err)
+	}
 
+	obj, err = provider.Read(ctx, secCtx, bliID)
+	if err != nil {
+		t.Fatalf("Failed to re-read BLI: %v", err)
+	}
 	obj[objects.FieldKeyStatus] = "in_progress"
 	err = provider.Update(ctx, secCtx, bliID, obj)
 	if err == nil {

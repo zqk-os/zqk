@@ -74,7 +74,7 @@ func seedVerifyCompletionFixtures(t *testing.T, proj testkit.IsolatedTempProject
 	goalObj, mileObj, planObj, critObj, bliObj, reqObj, tcObj := verifyCompletionFixtureMaps(productCommit)
 	storage.CreateCASVisible(t, fs, ctx, secCtx, goalObj, objects.ObjectStatusActive)
 	storage.CreateCASVisible(t, fs, ctx, secCtx, mileObj, objects.ObjectStatusNotStarted)
-	storage.CreateCASVisible(t, fs, ctx, secCtx, planObj, objects.ObjectStatusGrooming)
+	storage.CreateCASVisible(t, fs, ctx, secCtx, planObj, objects.ObjectStatusActive)
 	storage.CreateCASVisible(t, fs, ctx, secCtx, critObj, objects.ObjectStatusInProgress)
 	critRead, err := fs.Read(ctx, secCtx, "CRIT-1")
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func verifyCompletionFixtureMaps(productCommit string) (goalObj, mileObj, planOb
 	}
 	planObj = map[string]any{
 		objects.FieldKeyKind: objects.KindPriorityPlan, objects.FieldKeyID: "PRI-1",
-		objects.FieldKeyTitle: "Integration priority plan", objects.FieldKeyStatus: objects.ObjectStatusProposed,
+		objects.FieldKeyTitle: "Integration priority plan", objects.FieldKeyStatus: objects.ObjectStatusActive,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
 	critObj = map[string]any{
