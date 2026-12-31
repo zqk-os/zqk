@@ -30,9 +30,9 @@ func TestTruthSentinel_AnnouncesAuditorKeyCreationAndRejectsSelfAttestation_F025
 	projectRoot := isolatedOnboardProjectWithSchema(t, true)
 	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
 
-	fs, err := storage.NewFileObjectStorage(projectRoot)
+	fs, cleanup, err := openStorageProvider(context.Background(), projectRoot)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = fs.Close() })
+	t.Cleanup(cleanup)
 
 	// Create a CAS-visible BLI authored by ACC-AGENT-ZEN-MASTER.
 	authorCtx := pkgctx.NewSecurityContext("ACC-AGENT-ZEN-MASTER", []string{"ROL-AGENT-SEAT"}, []string{"read:*", "write:backlog_item"})
@@ -87,12 +87,12 @@ func TestTruthSentinel_AnnouncesAuditorKeyCreationAndRejectsSelfAttestation_F025
 	require.NoError(t, pipeErr)
 	os.Stdout = wOut
 	runErr := runTruthSentinelOnce(cmd, rt, []string{bliID})
-	_ = wOut.Close()
+	require.NoError(t, wOut.Close())
 	os.Stdout = oldStdout
 	require.NoError(t, runErr)
 	stdoutBytes, readErr := io.ReadAll(rOut)
 	require.NoError(t, readErr)
-	_ = rOut.Close()
+	require.NoError(t, rOut.Close())
 
 	// 1. Key creation must be explicitly announced in stderr and JSON output.
 	assert.True(t, fileutil.IsRegularFile(privPath))

@@ -19,13 +19,77 @@ import (
 
 const reasonSearchIntercepted = "Intercepted search: redirected to token-budgeted zqk grep trigram engine"
 
-func TestRunPreCommandHook_Rewrites(t *testing.T) {
-	tests := []struct {
-		name                string
-		inputJSON           string
-		expectedRewritten   bool
-		expectedCommandLine string
-	}{
+type preCommandHookRewriteCase struct {
+	name                string
+	inputJSON           string
+	expectedRewritten   bool
+	expectedCommandLine string
+}
+
+func execPreCommandHookDeps(t *testing.T, projectRoot, vendor, inputJSON string) preCommandHookOutput {
+	t.Helper()
+	var out bytes.Buffer
+	sec := pkgctx.NewSystemSecurityContext()
+	if err := runPreCommandHookWithDeps(context.Background(), sec, nil, projectRoot, vendor, strings.NewReader(inputJSON), &out); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var hookOut preCommandHookOutput
+	if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
+		t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
+	}
+	return hookOut
+}
+
+func execPreCommandHookCmd(t *testing.T, inputJSON string, args ...string) (string, string, error) {
+	t.Helper()
+	cmd := NewPreCommandHookCmd()
+	var outBuf, errBuf bytes.Buffer
+	cmd.SetIn(strings.NewReader(inputJSON))
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return outBuf.String(), errBuf.String(), err
+}
+
+func execPreCommandHookCmdJSON(t *testing.T, inputJSON string, args ...string) preCommandHookOutput {
+	t.Helper()
+	stdout, _, err := execPreCommandHookCmd(t, inputJSON, args...)
+	if err != nil {
+		t.Fatalf("command execution failed: %v", err)
+	}
+	var hookOut preCommandHookOutput
+	if err := json.Unmarshal([]byte(stdout), &hookOut); err != nil {
+		t.Fatalf("failed to decode output JSON: %v, raw: %s", err, stdout)
+	}
+	return hookOut
+}
+
+func assertExitCode2Deny(t *testing.T, err error, contextMsg string) {
+	t.Helper()
+	var exitCoder interface{ ExitCode() int }
+	if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+		t.Fatalf("%s: expected exit code 2 deny, got err=%v", contextMsg, err)
+	}
+}
+
+func marshalPreToolUseBashPayload(t *testing.T, root, command string) string {
+	t.Helper()
+	payloadBytes, err := json.Marshal(map[string]any{
+		"session_id":      "s1",
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": command},
+		"cwd":             root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payloadBytes)
+}
+
+func preCommandHookRewriteCases() []preCommandHookRewriteCase {
+	return []preCommandHookRewriteCase{
 		{
 			name: "top level command_line with grep",
 			inputJSON: `{
@@ -83,27 +147,15 @@ func TestRunPreCommandHook_Rewrites(t *testing.T) {
 			expectedCommandLine: `zqk grep -i "timeout" cmd`,
 		},
 	}
+}
 
-	for _, tt := range tests {
+func TestRunPreCommandHook_Rewrites(t *testing.T) {
+	for _, tt := range preCommandHookRewriteCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			in := strings.NewReader(tt.inputJSON)
-			var out bytes.Buffer
-
-			sec := pkgctx.NewSystemSecurityContext()
-			err := runPreCommandHookWithDeps(context.Background(), sec, nil, "/path/to/project", "antigravity", in, &out)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			var hookOut preCommandHookOutput
-			if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
-				t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
-			}
-
+			hookOut := execPreCommandHookDeps(t, "/path/to/project", "antigravity", tt.inputJSON)
 			if hookOut.Decision != "allow" {
 				t.Errorf("expected decision 'allow', got %q", hookOut.Decision)
 			}
-
 			if tt.expectedRewritten {
 				if hookOut.Overwrite == nil {
 					t.Fatalf("expected overwrite map, got nil")
@@ -118,32 +170,24 @@ func TestRunPreCommandHook_Rewrites(t *testing.T) {
 				if hookOut.Reason != reasonSearchIntercepted {
 					t.Errorf("expected reason %q, got %q", reasonSearchIntercepted, hookOut.Reason)
 				}
-			} else {
-				if hookOut.Overwrite != nil {
-					t.Errorf("expected no overwrite, got %v", hookOut.Overwrite)
-				}
+			} else if hookOut.Overwrite != nil {
+				t.Errorf("expected no overwrite, got %v", hookOut.Overwrite)
 			}
 		})
 	}
 }
 
-func TestRunPreCommandHook_NegativeAndBoundaryCases(t *testing.T) {
-	tests := []struct {
+func preCommandHookNegativeCases() []struct {
+	name      string
+	inputJSON string
+} {
+	return []struct {
 		name      string
 		inputJSON string
 	}{
-		{
-			name:      "empty input",
-			inputJSON: "",
-		},
-		{
-			name:      "whitespace only input",
-			inputJSON: "   \n\t",
-		},
-		{
-			name:      "malformed JSON input",
-			inputJSON: "{invalid-json",
-		},
+		{name: "empty input", inputJSON: ""},
+		{name: "whitespace only input", inputJSON: "   \n\t"},
+		{name: "malformed JSON input", inputJSON: "{invalid-json"},
 		{
 			name: "non-command tool",
 			inputJSON: `{
@@ -224,27 +268,15 @@ func TestRunPreCommandHook_NegativeAndBoundaryCases(t *testing.T) {
 			}`,
 		},
 	}
+}
 
-	for _, tt := range tests {
+func TestRunPreCommandHook_NegativeAndBoundaryCases(t *testing.T) {
+	for _, tt := range preCommandHookNegativeCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			in := strings.NewReader(tt.inputJSON)
-			var out bytes.Buffer
-
-			sec := pkgctx.NewSystemSecurityContext()
-			err := runPreCommandHookWithDeps(context.Background(), sec, nil, "/path/to/project", "antigravity", in, &out)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			var hookOut preCommandHookOutput
-			if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
-				t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
-			}
-
+			hookOut := execPreCommandHookDeps(t, "/path/to/project", "antigravity", tt.inputJSON)
 			if hookOut.Decision != "allow" {
 				t.Errorf("expected decision 'allow', got %q", hookOut.Decision)
 			}
-
 			if hookOut.Overwrite != nil {
 				t.Errorf("expected no overwrite for negative case, got %v", hookOut.Overwrite)
 			}
@@ -278,25 +310,12 @@ func TestNewPreCommandHookCmd_Execution(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind: "hook_test",
 	})
-	cmd := NewPreCommandHookCmd()
-	inBuf := strings.NewReader(`{
+	payload := `{
 		"tool_name": "run_command",
 		"command_line": "grep -rn 'foo' .",
 		"cwd": "` + proj.Root + `"
-	}`)
-	var outBuf bytes.Buffer
-	cmd.SetIn(inBuf)
-	cmd.SetOut(&outBuf)
-	cmd.SetArgs([]string{"--vendor", "antigravity", "--project-root", proj.Root})
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("command execution failed: %v", err)
-	}
-
-	var hookOut preCommandHookOutput
-	if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
-		t.Fatalf("failed to decode output JSON: %v, raw: %s", err, outBuf.String())
-	}
+	}`
+	hookOut := execPreCommandHookCmdJSON(t, payload, "--vendor", "antigravity", "--project-root", proj.Root)
 
 	if hookOut.Decision != "allow" {
 		t.Errorf("expected decision 'allow', got %q", hookOut.Decision)
@@ -315,26 +334,12 @@ func TestRunPreCommandHook_TokenBudgetingAndFormat(t *testing.T) {
 	})
 
 	t.Run("via CLI flags", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
-		inBuf := strings.NewReader(`{
+		payload := `{
 			"tool_name": "run_command",
 			"command_line": "grep -rn 'foo' .",
 			"cwd": "` + proj.Root + `"
-		}`)
-		var outBuf bytes.Buffer
-		cmd.SetIn(inBuf)
-		cmd.SetOut(&outBuf)
-		cmd.SetArgs([]string{"--vendor", "antigravity", "--project-root", proj.Root, "--max-tokens", "2000", "--format", "json"})
-
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("command execution failed: %v", err)
-		}
-
-		var hookOut preCommandHookOutput
-		if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
-			t.Fatalf("failed to decode output JSON: %v, raw: %s", err, outBuf.String())
-		}
-
+		}`
+		hookOut := execPreCommandHookCmdJSON(t, payload, "--vendor", "antigravity", "--project-root", proj.Root, "--max-tokens", "2000", "--format", "json")
 		if hookOut.Overwrite == nil {
 			t.Fatalf("expected overwrite in output")
 		}
@@ -345,26 +350,14 @@ func TestRunPreCommandHook_TokenBudgetingAndFormat(t *testing.T) {
 	})
 
 	t.Run("via payload max_tokens and format", func(t *testing.T) {
-		in := strings.NewReader(`{
+		payload := `{
 			"tool_name": "run_command",
 			"command_line": "grep -rn 'handler' .",
 			"cwd": "` + proj.Root + `",
 			"max_tokens": 1500,
 			"format": "json"
-		}`)
-		var out bytes.Buffer
-
-		sec := pkgctx.NewSystemSecurityContext()
-		err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "antigravity", in, &out)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		var hookOut preCommandHookOutput
-		if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
-			t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
-		}
-
+		}`
+		hookOut := execPreCommandHookDeps(t, proj.Root, "antigravity", payload)
 		if hookOut.Overwrite == nil {
 			t.Fatalf("expected overwrite in output")
 		}
@@ -375,27 +368,15 @@ func TestRunPreCommandHook_TokenBudgetingAndFormat(t *testing.T) {
 	})
 
 	t.Run("via nested tool_args max_tokens", func(t *testing.T) {
-		in := strings.NewReader(`{
+		payload := `{
 			"tool_name": "run_command",
 			"tool_args": {
 				"command": "grep -rn 'query' .",
 				"max_tokens": 1200
 			},
 			"cwd": "` + proj.Root + `"
-		}`)
-		var out bytes.Buffer
-
-		sec := pkgctx.NewSystemSecurityContext()
-		err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "antigravity", in, &out)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		var hookOut preCommandHookOutput
-		if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
-			t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
-		}
-
+		}`
+		hookOut := execPreCommandHookDeps(t, proj.Root, "antigravity", payload)
 		if hookOut.Overwrite == nil {
 			t.Fatalf("expected overwrite in output")
 		}
@@ -424,23 +405,12 @@ func TestRunPreCommandHook_CliHooksDisablement(t *testing.T) {
 		t.Fatalf("failed to save hook profile: %v", err)
 	}
 
-	in := strings.NewReader(`{
+	payload := `{
 		"tool_name": "run_command",
 		"command_line": "grep -rn 'foo' .",
 		"cwd": "` + proj.Root + `"
-	}`)
-	var out bytes.Buffer
-
-	sec := pkgctx.NewSystemSecurityContext()
-	err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "antigravity", in, &out)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var hookOut preCommandHookOutput
-	if err := json.Unmarshal(out.Bytes(), &hookOut); err != nil {
-		t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out.String())
-	}
+	}`
+	hookOut := execPreCommandHookDeps(t, proj.Root, "antigravity", payload)
 
 	if hookOut.Decision != "allow" {
 		t.Errorf("expected decision 'allow', got %q", hookOut.Decision)
@@ -457,20 +427,7 @@ func TestRunPreCommandHook_CliHooksDisablement(t *testing.T) {
 		t.Fatalf("failed to save hook profile: %v", err)
 	}
 
-	in2 := strings.NewReader(`{
-		"tool_name": "run_command",
-		"command_line": "grep -rn 'foo' .",
-		"cwd": "` + proj.Root + `"
-	}`)
-	var out2 bytes.Buffer
-	if err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "antigravity", in2, &out2); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var hookOut2 preCommandHookOutput
-	if err := json.Unmarshal(out2.Bytes(), &hookOut2); err != nil {
-		t.Fatalf("failed to decode output JSON: %v, raw: %s", err, out2.String())
-	}
+	hookOut2 := execPreCommandHookDeps(t, proj.Root, "antigravity", payload)
 	if hookOut2.Overwrite == nil || hookOut2.Overwrite["CommandLine"] != `zqk grep "foo"` {
 		t.Errorf("expected rewritten command when re-enabled, got %v", hookOut2.Overwrite)
 	}
@@ -482,27 +439,14 @@ func TestRunPreCommandHook_ClaudeCodePreToolUse_Issue2731(t *testing.T) {
 	})
 
 	t.Run("intercepts grep in tool_input.command with exit code 2 and suggestion on stderr", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"Bash","tool_input":{"command":"grep -rn foo docs/"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf, errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		err := cmd.Execute()
-		if err == nil {
-			t.Fatalf("expected exit code 2 deny error, got nil")
+		stdout, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+		assertExitCode2Deny(t, err, "claude_code grep intercept")
+		if !strings.Contains(stderr, `zqk grep`) || !strings.Contains(stderr, `"foo"`) {
+			t.Fatalf("expected suggested zqk grep command on stderr, got: %q", stderr)
 		}
-		var exitCoder interface{ ExitCode() int }
-		if !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-			t.Fatalf("expected ExitCode() == 2, got err=%v", err)
-		}
-		if !strings.Contains(errBuf.String(), `zqk grep`) || !strings.Contains(errBuf.String(), `"foo"`) {
-			t.Fatalf("expected suggested zqk grep command on stderr, got: %q", errBuf.String())
-		}
-		if outBuf.Len() != 0 {
-			t.Errorf("expected empty stdout on exit-2 deny, got: %q", outBuf.String())
+		if stdout != "" {
+			t.Errorf("expected empty stdout on exit-2 deny, got: %q", stdout)
 		}
 
 		// Verify command-word-only decision was logged for router stats.
@@ -519,19 +463,13 @@ func TestRunPreCommandHook_ClaudeCodePreToolUse_Issue2731(t *testing.T) {
 	})
 
 	t.Run("passthrough non-search command exits 0", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf, errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		if err := cmd.Execute(); err != nil {
+		_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+		if err != nil {
 			t.Fatalf("expected nil error for passthrough command, got: %v", err)
 		}
-		if errBuf.Len() != 0 {
-			t.Errorf("expected empty stderr on passthrough, got: %q", errBuf.String())
+		if stderr != "" {
+			t.Errorf("expected empty stderr on passthrough, got: %q", stderr)
 		}
 	})
 
@@ -558,27 +496,16 @@ func TestRunPreCommandHook_ClaudeCodePreToolUse_Issue2731(t *testing.T) {
 
 	t.Run("generic vendor also extracts tool_input.command from PreToolUse payload", func(t *testing.T) {
 		payload := `{"tool_name":"Bash","tool_input":{"command":"grep -rn foo docs/"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf bytes.Buffer
-		sec := pkgctx.NewSystemSecurityContext()
-		if err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "generic", strings.NewReader(payload), &outBuf); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		var hookOut preCommandHookOutput
-		if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
-			t.Fatalf("failed to decode output: %v", err)
-		}
+		hookOut := execPreCommandHookDeps(t, proj.Root, "generic", payload)
 		if hookOut.Overwrite == nil || !strings.Contains(hookOut.Overwrite["CommandLine"].(string), `zqk grep`) {
 			t.Fatalf("expected generic vendor to rewrite PreToolUse tool_input.command, got: %+v", hookOut)
 		}
 	})
 }
 
-func TestRunPreCommandHook_OutboundGuard_Issue2720(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind: "hook_outbound_guard_2720",
-	})
-
-	denylistPath := outboundguard.DenylistPath(proj.Root)
+func setupOutboundGuardDenylist(t *testing.T, root string) string {
+	t.Helper()
+	denylistPath := outboundguard.DenylistPath(root)
 	if err := fileutil.EnsureDir(filepath.Dir(denylistPath)); err != nil {
 		t.Fatalf("ensure denylist dir: %v", err)
 	}
@@ -598,25 +525,19 @@ rules:
 	if err := fileutil.WriteFile(denylistPath, []byte(validYAML), 0o644); err != nil {
 		t.Fatalf("write denylist: %v", err)
 	}
+	return denylistPath
+}
+
+func TestRunPreCommandHook_OutboundGuard_ClaudeCode_Issue2720(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_outbound_guard_2720",
+	})
+	setupOutboundGuardDenylist(t, proj.Root)
 
 	t.Run("claude_code Bash hook denies public gh issue create with exit code 2 and safe label-only stderr", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"Bash","tool_input":{"command":"gh issue create -R public/repo --title bug --body \"Crash in NebulaEngine\""},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf, errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		err := cmd.Execute()
-		if err == nil {
-			t.Fatalf("expected exit code 2 deny error, got nil")
-		}
-		var exitCoder interface{ ExitCode() int }
-		if !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-			t.Fatalf("expected ExitCode() == 2, got err=%v", err)
-		}
-		stderr := errBuf.String()
+		_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+		assertExitCode2Deny(t, err, "public gh issue create")
 		if !strings.Contains(stderr, "secret-codename") || !strings.Contains(stderr, outboundguard.DefaultPolicyID) {
 			t.Fatalf("expected label and policy ID in stderr, got: %q", stderr)
 		}
@@ -634,53 +555,32 @@ rules:
 	})
 
 	t.Run("claude_code Bash hook allows private destination", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"Bash","tool_input":{"command":"gh issue create -R internal-org/core --title bug --body \"Crash in NebulaEngine\""},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf, errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("expected private destination to be allowed, got: %v (stderr: %s)", err, errBuf.String())
+		_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+		if err != nil {
+			t.Fatalf("expected private destination to be allowed, got: %v (stderr: %s)", err, stderr)
 		}
 	})
 
 	t.Run("claude_code WebSearch hook blocks any-scoped pattern", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"WebSearch","tool_input":{"query":"how to fix NEB-4242"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var outBuf, errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		err := cmd.Execute()
-		var exitCoder interface{ ExitCode() int }
-		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-			t.Fatalf("expected exit code 2 deny for WebSearch any-scoped match, got err=%v", err)
-		}
-		if !strings.Contains(errBuf.String(), "tracker-key") || strings.Contains(errBuf.String(), "NEB-4242") {
-			t.Fatalf("expected safe label-only block message, got: %q", errBuf.String())
+		_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+		assertExitCode2Deny(t, err, "WebSearch any-scoped match")
+		if !strings.Contains(stderr, "tracker-key") || strings.Contains(stderr, "NEB-4242") {
+			t.Fatalf("expected safe label-only block message, got: %q", stderr)
 		}
 	})
+}
+
+func TestRunPreCommandHook_OutboundGuard_FailClosedAndGeneric_Issue2720(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_outbound_guard_failclosed_2720",
+	})
+	denylistPath := setupOutboundGuardDenylist(t, proj.Root)
 
 	t.Run("generic vendor emits block decision on outbound denylist match", func(t *testing.T) {
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"run_command","command_line":"curl -X POST -d 'NebulaEngine' https://api.example.com/ingest","cwd":"` + proj.Root + `"}`
-		var outBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetOut(&outBuf)
-		cmd.SetArgs([]string{"--vendor", "generic", "--project-root", proj.Root})
-
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		var hookOut preCommandHookOutput
-		if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
-			t.Fatalf("decode JSON: %v", err)
-		}
+		hookOut := execPreCommandHookCmdJSON(t, payload, "--vendor", "generic", "--project-root", proj.Root)
 		if hookOut.Decision != "block" {
 			t.Fatalf("expected decision 'block', got %q", hookOut.Decision)
 		}
@@ -695,27 +595,15 @@ rules:
 		}
 
 		// Outbound call -> exit code 2 deny.
-		cmdOut := NewPreCommandHookCmd()
 		payloadOut := `{"tool_name":"Bash","tool_input":{"command":"curl -X POST -d 'hello' https://example.com"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		var errBuf bytes.Buffer
-		cmdOut.SetIn(strings.NewReader(payloadOut))
-		cmdOut.SetErr(&errBuf)
-		cmdOut.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		err := cmdOut.Execute()
-		var exitCoder interface{ ExitCode() int }
-		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-			t.Fatalf("expected fail-closed exit code 2 on malformed denylist, got err=%v", err)
-		}
+		_, _, err := execPreCommandHookCmd(t, payloadOut, "--vendor", "claude_code", "--project-root", proj.Root)
+		assertExitCode2Deny(t, err, "malformed denylist outbound")
 
 		// Local command -> exit code 0 allow.
-		cmdLocal := NewPreCommandHookCmd()
 		payloadLocal := `{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
-		cmdLocal.SetIn(strings.NewReader(payloadLocal))
-		cmdLocal.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-		if err := cmdLocal.Execute(); err != nil {
-			t.Fatalf("expected local command to remain unaffected by malformed denylist, got: %v", err)
+		_, _, localErr := execPreCommandHookCmd(t, payloadLocal, "--vendor", "claude_code", "--project-root", proj.Root)
+		if localErr != nil {
+			t.Fatalf("expected local command to remain unaffected by malformed denylist, got: %v", localErr)
 		}
 	})
 
@@ -723,18 +611,9 @@ rules:
 		emptyProj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 			Kind: "hook_outbound_guard_missing_2720",
 		})
-		cmd := NewPreCommandHookCmd()
 		payload := `{"tool_name":"Bash","tool_input":{"command":"npm publish"},"cwd":"` + emptyProj.Root + `","hook_event_name":"PreToolUse"}`
-		var errBuf bytes.Buffer
-		cmd.SetIn(strings.NewReader(payload))
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", emptyProj.Root, "--enforce-outbound-guard"})
-
-		err := cmd.Execute()
-		var exitCoder interface{ ExitCode() int }
-		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-			t.Fatalf("expected fail-closed exit code 2 when --enforce-outbound-guard is set without denylist, got err=%v", err)
-		}
+		_, _, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", emptyProj.Root, "--enforce-outbound-guard")
+		assertExitCode2Deny(t, err, "enforce-outbound-guard without denylist")
 	})
 }
 
@@ -763,29 +642,11 @@ func TestPreCommandHook_ClaudeCode_DeniesProtectedPathShellWrites_GH2815(t *test
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := NewPreCommandHookCmd()
-			payloadBytes, marshalErr := json.Marshal(map[string]any{
-				"session_id":      "s1",
-				"hook_event_name": "PreToolUse",
-				"tool_name":       "Bash",
-				"tool_input":      map[string]any{"command": tc.command},
-				"cwd":             proj.Root,
-			})
-			if marshalErr != nil {
-				t.Fatal(marshalErr)
-			}
-			var errBuf bytes.Buffer
-			cmd.SetIn(bytes.NewReader(payloadBytes))
-			cmd.SetErr(&errBuf)
-			cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-
-			err := cmd.Execute()
-			var exitCoder interface{ ExitCode() int }
-			if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
-				t.Fatalf("command %q: expected exit code 2 deny, got err=%v stderr=%q", tc.command, err, errBuf.String())
-			}
-			if !strings.Contains(errBuf.String(), tc.wantContain) {
-				t.Fatalf("command %q: expected stderr containing %q, got %q", tc.command, tc.wantContain, errBuf.String())
+			payload := marshalPreToolUseBashPayload(t, proj.Root, tc.command)
+			_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
+			assertExitCode2Deny(t, err, tc.command+" stderr="+stderr)
+			if !strings.Contains(stderr, tc.wantContain) {
+				t.Fatalf("command %q: expected stderr containing %q, got %q", tc.command, tc.wantContain, stderr)
 			}
 		})
 	}
@@ -820,23 +681,10 @@ func TestRunPreCommandHook_ReadOnlyProtectedPathAllowed_F009(t *testing.T) {
 		`cp .claude/settings.json /tmp/settings-copy.json`,
 	}
 	for _, cmdLine := range allowedHookCommands {
-		cmd := NewPreCommandHookCmd()
-		payloadBytes, err := json.Marshal(map[string]any{
-			"session_id":      "s1",
-			"hook_event_name": "PreToolUse",
-			"tool_name":       "Bash",
-			"tool_input":      map[string]any{"command": cmdLine},
-			"cwd":             proj.Root,
-		})
+		payload := marshalPreToolUseBashPayload(t, proj.Root, cmdLine)
+		_, stderr, err := execPreCommandHookCmd(t, payload, "--vendor", "claude_code", "--project-root", proj.Root)
 		if err != nil {
-			t.Fatal(err)
-		}
-		var errBuf bytes.Buffer
-		cmd.SetIn(bytes.NewReader(payloadBytes))
-		cmd.SetErr(&errBuf)
-		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("read-only command %q unexpectedly denied: err=%v stderr=%q", cmdLine, err, errBuf.String())
+			t.Fatalf("read-only command %q unexpectedly denied: err=%v stderr=%q", cmdLine, err, stderr)
 		}
 	}
 

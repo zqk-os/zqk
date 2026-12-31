@@ -57,11 +57,12 @@ func TestSecurityBatchB_TokenIdentityBindingAndPeerAckSpoofBlocked(t *testing.T)
 	rr := doAuthedJSON(h, http.MethodPost, pathFeedSteer, "generic-token", []byte(`{"message":"spoof","agent_id":"worker-a"}`))
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 
-	ackBody, _ := json.Marshal(map[string]any{
+	ackBody, err := json.Marshal(map[string]any{
 		"in_reply_to": steer.EventID,
 		"agent_id":    "worker-a",
 		"persona_ref": "PER-DEFAULT-AGENT",
 	})
+	require.NoError(t, err)
 	rr = doAuthedJSON(h, http.MethodPost, pathFeedAck, "generic-token", ackBody)
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 
@@ -73,11 +74,12 @@ func TestSecurityBatchB_TokenIdentityBindingAndPeerAckSpoofBlocked(t *testing.T)
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 
 	// worker-a token with empty agent_id binds automatically to worker-a and succeeds.
-	ackSelfBody, _ := json.Marshal(map[string]any{
+	ackSelfBody, err := json.Marshal(map[string]any{
 		"in_reply_to": steer.EventID,
 		"persona_ref": "PER-DEFAULT-AGENT",
 		"summary":     "acked by bound seat",
 	})
+	require.NoError(t, err)
 	rr = doAuthedJSON(h, http.MethodPost, pathFeedAck, "tok-worker-a", ackSelfBody)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), `"agent_id":"worker-a"`)
@@ -110,7 +112,8 @@ func TestSecurityBatchB_StreamScopingAndPathRedaction(t *testing.T) {
 
 	// Verify parseCompleteFeedLines strips event_path and project_root.
 	rawRow := []byte(`{"event_id":"AFE-1","event_type":"steering","agent_id":"worker-a","event_path":"/Users/host/secret/events.jsonl","project_root":"/Users/host/secret","message":"hi"}` + "\n")
-	parsed, _ := parseCompleteFeedLines(rawRow, 0)
+	parsed, nextOffset := parseCompleteFeedLines(rawRow, 0)
+	assert.Positive(t, nextOffset)
 	require.Len(t, parsed, 1)
 	assert.NotContains(t, string(parsed[0].RawJSON), "/Users/host/secret")
 	assert.NotContains(t, string(parsed[0].RawJSON), "event_path")

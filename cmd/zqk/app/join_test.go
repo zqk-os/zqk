@@ -173,14 +173,14 @@ func TestJoinCommand_RealPeerVerification_FailsClosedAndConnectsOverHTTP(t *test
 		require.Equal(t, "/federation/handshake", r.URL.Path)
 		require.Equal(t, http.MethodPost, r.Method)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(federation.HandshakeResponse{
+		assert.NoError(t, json.NewEncoder(w).Encode(federation.HandshakeResponse{
 			Accepted:  true,
 			KernelID:  "KER-REAL-PEER-01",
 			PublicKey: "PUB-ED25519-REALPEERKEY",
 			Capabilities: []federation.Capability{
 				{Kind: "skill", ID: "storage", Name: "Object Storage"},
 			},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -194,9 +194,10 @@ func TestJoinCommand_RealPeerVerification_FailsClosedAndConnectsOverHTTP(t *test
 	assert.Contains(t, outOK.String(), "Trust Level:")
 
 	// Verify local IdentityManager does not use hostname placeholder.
-	localPub, pubErr := federation.NewIdentityManager(env.Root).GetPublicKey()
+	localPub, pubErr := joinIdentityManagerProvider(env.Root).GetPublicKey()
 	require.NoError(t, pubErr)
-	hostname, _ := os.Hostname()
+	hostname, hostErr := os.Hostname()
+	require.NoError(t, hostErr)
 	if hostname != "" {
 		assert.NotContains(t, localPub, strings.ToUpper(strings.ReplaceAll(hostname, ".", "-")))
 	}
