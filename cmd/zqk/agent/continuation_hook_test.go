@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,6 +111,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 	}
 
 	// Subtest 2: Malformed JSON stdin
+	_ = os.Remove(continuationBudgetPath(root))
 	{
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "antigravity", markerPath, "", "", strings.NewReader("{invalid-json"), &outBuf)
@@ -120,6 +122,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 	}
 
 	// Subtest 3: Nil storage provider falls back safely without panic
+	_ = os.Remove(continuationBudgetPath(root))
 	{
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, nil, root, "antigravity", markerPath, "", "", strings.NewReader("{}"), &outBuf)
@@ -130,6 +133,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 	}
 
 	// Subtest 4: Generic vendor format
+	_ = os.Remove(continuationBudgetPath(root))
 	{
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "generic", markerPath, "", "", strings.NewReader("{}"), &outBuf)
@@ -140,6 +144,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 	}
 
 	// Subtest 5: Claude vendor format (decision is "block")
+	_ = os.Remove(continuationBudgetPath(root))
 	{
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude", markerPath, "", "", strings.NewReader("{}"), &outBuf)

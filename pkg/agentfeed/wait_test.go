@@ -273,3 +273,42 @@ func TestObjectHasLiveWait_AndExpireWaits(t *testing.T) {
 	require.Len(t, live, 1)
 	require.Equal(t, "worker-live", live[0].SeatID)
 }
+
+func TestWaitWatcherPIDLivenessAndExpiry(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 31, 2, 0, 0, 0, time.UTC)
+
+	origFn := watcherProcessAliveFn
+	t.Cleanup(func() { watcherProcessAliveFn = origFn })
+	alivePID := 4242
+	deadPID := 999999
+	watcherProcessAliveFn = func(pid int) bool { return pid == alivePID }
+
+	_, err := RegisterWait(root, WaitInput{
+		SeatID:        "worker-alive",
+		ConditionKind: WaitConditionJob,
+		ClearedBy:     "watcher",
+		ExpiresAt:     now.Add(15 * time.Minute),
+		WatcherPID:    alivePID,
+		Now:           now,
+	})
+	require.NoError(t, err)
+
+	_, err = RegisterWait(root, WaitInput{
+		SeatID:        "worker-dead",
+		ConditionKind: WaitConditionJob,
+		ClearedBy:     "watcher",
+		ExpiresAt:     now.Add(15 * time.Minute),
+		WatcherPID:    deadPID,
+		Now:           now,
+	})
+	require.NoError(t, err)
+
+	require.True(t, HasLiveSeatWait(root, "worker-alive", now.Add(time.Minute)))
+	require.False(t, HasLiveSeatWait(root, "worker-dead", now.Add(time.Minute)))
+
+	expired, err := ExpireWaits(root, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, expired, 1)
+	require.Equal(t, "worker-dead", expired[0].SeatID)
+}
