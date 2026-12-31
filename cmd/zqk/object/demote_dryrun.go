@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -45,16 +46,20 @@ type DemoteDryRunReport struct {
 	Steps                   []DemoteDryRunStep `json:"steps" yaml:"steps"`
 }
 
-func runDemoteDryRun(cmd *cobra.Command, proc *cli.Processor, rawArgs []string, toStatus, reason string) error {
+func runDemoteDryRun(cmd *cobra.Command, proc *cli.Processor, rawArgs []string, toStatus, reason string, reverse bool) error {
 	tc, err := setupTransitionContext(cmd, proc, rawArgs)
 	if err != nil {
 		return err
 	}
-	report := buildDemoteDryRunReport(tc, proc, toStatus, reason)
+	report := buildDemoteDryRunReportWithReverse(tc, proc, toStatus, reason, reverse)
 	return writeDemoteDryRunReport(cmd, report)
 }
 
 func buildDemoteDryRunReport(tc *transitionContext, proc *cli.Processor, toStatus, reason string) DemoteDryRunReport {
+	return buildDemoteDryRunReportWithReverse(tc, proc, toStatus, reason, false)
+}
+
+func buildDemoteDryRunReportWithReverse(tc *transitionContext, proc *cli.Processor, toStatus, reason string, reverse bool) DemoteDryRunReport {
 	report := DemoteDryRunReport{
 		DryRun:       true,
 		TargetStatus: toStatus,
@@ -63,7 +68,7 @@ func buildDemoteDryRunReport(tc *transitionContext, proc *cli.Processor, toStatu
 	affectedDependents := make(map[string]struct{})
 
 	for idx, rawID := range tc.args {
-		step := evaluateDemoteDryRunStep(tc, proc, rawID, idx+1, toStatus, reason)
+		step := evaluateDemoteDryRunStep(tc, proc, rawID, idx+1, toStatus, reason, reverse)
 		for _, dep := range step.Dependents {
 			affectedDependents[dep] = struct{}{}
 		}
@@ -88,6 +93,7 @@ func evaluateDemoteDryRunStep(
 	order int,
 	toStatus string,
 	reason string,
+	reverse bool,
 ) DemoteDryRunStep {
 	target, err := resolveAndLoadLifecycleTarget(tc.ctx, tc.secCtx, proc, tc.env.lifecycleLoader, rawID)
 	if err != nil {
@@ -112,6 +118,33 @@ func evaluateDemoteDryRunStep(
 	if target.currentIdx == -1 {
 		step.Action = demoteDryRunActionBlocked
 		step.Blockers = []string{fmt.Sprintf("current status '%s' is not defined in the lifecycle", target.currentStatus)}
+		return step
+	}
+
+	if reverse {
+		if err := strutil.ErrorOnBlank(
+			reason,
+			"%s (%s): --%s requires --reason \"<why>\" (audited transition reversal)",
+			target.id, target.kind, demoteFlagReverse,
+		); err != nil {
+			step.Action = demoteDryRunActionBlocked
+			step.Blockers = []string{err.Error()}
+			return step
+		}
+		resolvedTarget, revErr := resolveReverseDemoteTarget(target)
+		if revErr != nil {
+			step.Action = demoteDryRunActionBlocked
+			step.Blockers = []string{revErr.Error()}
+			return step
+		}
+		if _, valErr := validateAuditedReversalTarget(target, resolvedTarget, reason); valErr != nil {
+			step.Action = demoteDryRunActionBlocked
+			step.Blockers = []string{valErr.Error()}
+			return step
+		}
+		step.Action = demoteDryRunActionDemote
+		step.NextStatus = resolvedTarget
+		step.PlannedHops = []string{resolvedTarget}
 		return step
 	}
 
@@ -170,6 +203,18 @@ func evaluateDemoteDryRunExplicitTarget(
 			if termErr != nil {
 				step.Action = demoteDryRunActionBlocked
 				step.Blockers = []string{termErr.Error()}
+				return step
+			}
+			step.Action = demoteDryRunActionDemote
+			step.NextStatus = resolvedTarget
+			step.PlannedHops = []string{resolvedTarget}
+			return step
+		}
+		if reason != "" {
+			resolvedTarget, revErr := validateAuditedReversalTarget(target, toStatus, reason)
+			if revErr != nil {
+				step.Action = demoteDryRunActionBlocked
+				step.Blockers = []string{revErr.Error()}
 				return step
 			}
 			step.Action = demoteDryRunActionDemote

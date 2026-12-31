@@ -163,6 +163,16 @@ func evaluatePromoteDryRunStep(
 		step.NextStatus = target.currentStatus
 		return step
 	}
+	if toStatus != "" {
+		if parkErr := checkPromoteParkOnlyOrNonTerminalArchive(target, toStatus); parkErr != nil {
+			step.Action = promoteDryRunActionBlocked
+			step.Blockers = []string{parkErr.Error()}
+			step.FixHints = []string{paths.RewriteCanonicalCLIInvocations(
+				fmt.Sprintf("use 'zqk object park %s --to %s' for lateral/archive exits", target.id, toStatus),
+			)}
+			return step
+		}
+	}
 
 	maxHops := 1
 	if toStatus != "" {

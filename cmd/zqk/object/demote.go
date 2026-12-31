@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -20,9 +21,10 @@ import (
 )
 
 const (
-	demoteFlagTo     = "to"
-	demoteFlagDryRun = "dry-run"
-	demoteFlagReason = "reason"
+	demoteFlagTo      = "to"
+	demoteFlagDryRun  = "dry-run"
+	demoteFlagReason  = "reason"
+	demoteFlagReverse = "reverse"
 
 	auditedTerminalDemoteWindow = 15 * time.Minute
 )
@@ -32,7 +34,8 @@ func NewDemoteCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectDemoteCommandBuilder()
 	cmd.Flags().String(demoteFlagTo, "", "Target lifecycle status to demote to (walks valid downward hops)")
 	cmd.Flags().Bool(demoteFlagDryRun, false, "Preview demotion plan and preconditions without mutating storage")
-	cmd.Flags().String(demoteFlagReason, "", "Audited reason required when demoting out of a terminal status (e.g. complete)")
+	cmd.Flags().String(demoteFlagReason, "", "Audited reason required for terminal demote or audited transition reversal")
+	cmd.Flags().Bool(demoteFlagReverse, false, "Reverse the last lifecycle transition (requires --reason)")
 	cli.BindAsyncProgress(cmd, runDemote)
 	return cmd
 }
@@ -49,15 +52,22 @@ func runDemote(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("read --%s flag: %w", demoteFlagReason, err)
 		}
 		reason = strings.TrimSpace(reason)
+		reverse, err := cmd.Flags().GetBool(demoteFlagReverse)
+		if err != nil {
+			return fmt.Errorf("read --%s flag: %w", demoteFlagReverse, err)
+		}
+		if reverse && toStatus != "" {
+			return fmt.Errorf("--%s cannot be combined with --%s", demoteFlagReverse, demoteFlagTo)
+		}
 		dryRun, err := cmd.Flags().GetBool(demoteFlagDryRun)
 		if err != nil {
 			return fmt.Errorf("read --%s flag: %w", demoteFlagDryRun, err)
 		}
 		if dryRun {
-			return runDemoteDryRun(cmd, proc, args, toStatus, reason)
+			return runDemoteDryRun(cmd, proc, args, toStatus, reason, reverse)
 		}
 		return executeLifecycleTransitions(cmd, proc, args, "demote", "demotion", func(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
-			return demoteTarget(cmd, proc, tc, target, toStatus, reason)
+			return demoteTarget(cmd, proc, tc, target, toStatus, reason, reverse)
 		})
 	})(cmd, args)
 }
@@ -123,11 +133,22 @@ func applyDemoteUpdate(
 	}
 	demoteCtx := pkgctx.WithCacheUpdate(tc.ctx, target.id, target.kind, "")
 	if auditReason != "" {
-		demoteCtx = pkgctx.WithLifecycleBreakGlassWindow(demoteCtx, auditReason, auditedTerminalDemoteWindow)
+		demoteCtx = pkgctx.WithAllowCoreObjectDelete(
+			pkgctx.WithLifecycleBreakGlassWindow(demoteCtx, auditReason, auditedTerminalDemoteWindow),
+		)
 	}
 	demoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(demoteCtx))
 	if err := proc.Storage().Update(demoteCtx, tc.secCtx, target.id, updateMap); err != nil {
 		return fmt.Errorf("%s: failed to apply demotion to '%s': %v", target.id, toStatus, err)
+	}
+	if auditReason != "" && proc.Logger() != nil {
+		logging.FluentEvent(proc.Logger()).Info("Audited lifecycle transition reversal").
+			ObjectID(target.id).
+			Kind(target.kind).
+			String("from", fromStatus).
+			String("to", toStatus).
+			String("reason", auditReason).
+			Log()
 	}
 	return nil
 }
@@ -162,14 +183,14 @@ func usesAuditedTerminalDemote(target *loadedLifecycleTarget, validTargets []str
 
 func invalidExplicitDemoteTargetError(target *loadedLifecycleTarget, toStatus string, validTargets []string) error {
 	err := formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
-	if !isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
-		return err
-	}
 	recovery := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus)
 	if len(recovery) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w; with --reason \"<why>\" an audited terminal recovery can target: %s", err, strings.Join(recovery, ", "))
+	if isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+		return fmt.Errorf("%w; with --reason \"<why>\" an audited terminal recovery can target: %s", err, strings.Join(recovery, ", "))
+	}
+	return fmt.Errorf("%w; with --reason \"<why>\" an audited transition reversal can target: %s", err, strings.Join(recovery, ", "))
 }
 
 func validateAuditedTerminalDemote(target *loadedLifecycleTarget, toStatus, reason string) (string, error) {
@@ -216,9 +237,116 @@ func demoteFromTerminalStatus(
 	return nil
 }
 
-func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget, toStatus, reason string) error {
+func validateAuditedReversalTarget(target *loadedLifecycleTarget, toStatus, reason string) (string, error) {
+	validTargets := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus)
+	if len(validTargets) == 0 {
+		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, nil)
+	}
+	if !slices.Contains(validTargets, toStatus) {
+		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
+	}
+	if err := strutil.ErrorOnBlank(
+		reason,
+		"%s (%s): reversing transition from '%s' to '%s' requires --reason \"<why>\" (audited transition reversal)",
+		target.id, target.kind, target.currentStatus, toStatus,
+	); err != nil {
+		return "", err
+	}
+	return toStatus, nil
+}
+
+func resolveReverseDemoteTarget(target *loadedLifecycleTarget) (string, error) {
+	if history, err := objects.GetStatusHistory(target.current); err == nil && len(history) > 0 {
+		for i := len(history) - 1; i >= 0; i-- {
+			prev := strings.TrimSpace(history[i].Status)
+			if prev == "" || strings.EqualFold(prev, target.currentStatus) {
+				continue
+			}
+			if meta := lifecycleStatusByValue(target.lifecycle, prev); meta.Value != "" {
+				return meta.Value, nil
+			}
+		}
+	}
+
+	currentPercent := objects.LifecycleProgressPercent(target.currentStatus, target.lifecycle.PercentComplete)
+	var bestLower string
+	var bestLowerPct float64 = -1
+	var bestAny string
+	var bestAnyPct float64 = -1
+	for _, tr := range target.lifecycle.Transitions {
+		if !strings.EqualFold(tr.To, target.currentStatus) || tr.From == "" || tr.From == "*" || strings.EqualFold(tr.From, target.currentStatus) {
+			continue
+		}
+		meta := lifecycleStatusByValue(target.lifecycle, tr.From)
+		if meta.Value == "" || meta.Terminal || meta.Archive || meta.System || meta.Preliminary {
+			continue
+		}
+		pct := objects.LifecycleProgressPercent(meta.Value, target.lifecycle.PercentComplete)
+		if pct < currentPercent && pct > bestLowerPct {
+			bestLower = meta.Value
+			bestLowerPct = pct
+		}
+		if pct > bestAnyPct {
+			bestAny = meta.Value
+			bestAnyPct = pct
+		}
+	}
+	if bestLower != "" {
+		return bestLower, nil
+	}
+	if bestAny != "" {
+		return bestAny, nil
+	}
+	if normal := objects.DemoteTransitionTargets(target.lifecycle, target.currentStatus); len(normal) > 0 {
+		return normal[0], nil
+	}
+	if recovery := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus); len(recovery) > 0 {
+		return recovery[0], nil
+	}
+	return "", fmt.Errorf("%s (%s): cannot determine previous status to reverse from '%s'; specify --to <status> --reason \"<why>\"",
+		target.id, target.kind, target.currentStatus)
+}
+
+func demoteAuditedReversal(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	tc *transitionContext,
+	target *loadedLifecycleTarget,
+	toStatus string,
+	reason string,
+) error {
+	resolvedTarget, err := validateAuditedReversalTarget(target, toStatus, reason)
+	if err != nil {
+		return err
+	}
+	auditReason := fmt.Sprintf("audited transition reversal (%s -> %s): %s", target.currentStatus, resolvedTarget, reason)
+	if err := applyDemoteUpdate(tc, proc, target, target.currentStatus, resolvedTarget, auditReason); err != nil {
+		return err
+	}
+	fmt.Fprintf(promoteProgressWriter(cmd), strutil.GlyphSuccess+" Reversed %s from '%s' to '%s' (reason: %s)\n",
+		color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(resolvedTarget), reason)
+	tc.flushTracker.addWithBacklogCascade(target.kind)
+	return nil
+}
+
+func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget, toStatus, reason string, reverse bool) error {
 	if target.currentIdx == -1 {
 		return fmt.Errorf("%s (%s): current status '%s' is not defined in the lifecycle", target.id, target.kind, target.currentStatus)
+	}
+
+	if reverse {
+		if err := strutil.ErrorOnBlank(
+			reason,
+			"%s (%s): --%s requires --reason \"<why>\" (audited transition reversal)",
+			target.id, target.kind, demoteFlagReverse,
+		); err != nil {
+			return err
+		}
+		resolvedTarget, err := resolveReverseDemoteTarget(target)
+		if err != nil {
+			return err
+		}
+		return demoteAuditedReversal(cmd, proc, tc, target, resolvedTarget, reason)
 	}
 
 	if toStatus != "" {
@@ -231,6 +359,9 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
 			if usesAuditedTerminalDemote(target, validTargets, reason) {
 				return demoteFromTerminalStatus(cmd, proc, tc, target, toStatus, reason)
+			}
+			if reason != "" {
+				return demoteAuditedReversal(cmd, proc, tc, target, toStatus, reason)
 			}
 			return invalidExplicitDemoteTargetError(target, toStatus, validTargets)
 		}
