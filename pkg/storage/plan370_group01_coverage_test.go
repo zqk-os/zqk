@@ -197,10 +197,15 @@ func TestPlan370Group01_DarwinCASVisibility_FilesAndLargeIndex(t *testing.T) {
 	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("expected visible CAS file to succeed: %v", err)
 	}
-	if err := fileutil.WriteStandardFile(filepath.Join(kindDir, "."+kind+".index"), []byte(`{"mappings":{"BLI-2":"missinghash"}}`)); err != nil {
+	missingKind := "requirement"
+	missingKindDir := filepath.Join(root, ".zqk", "process", missingKind)
+	if err := fileutil.MkdirAll(missingKindDir, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
-	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); runtime.GOOS == "darwin" && err == nil {
+	if err := fileutil.WriteStandardFile(filepath.Join(missingKindDir, "."+missingKind+".index"), []byte(`{"mappings":{"REQ-2":"missinghash"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := darwinWaitCASKindVisible(context.Background(), root, missingKind, time.Now().Add(20*time.Millisecond)); err == nil {
 		t.Fatal("expected timeout for missing CAS hash file")
 	}
 	pCtx, pCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
