@@ -187,10 +187,8 @@ func TestPlan370Group01_GraphSpecDerivedIndexes(t *testing.T) {
 func TestPlan370Group01_DarwinCASVisibility_FilesAndLargeIndex(t *testing.T) {
 	kind := objects.KindGoal
 	root, kindDir := setupDarwinCASKindDirPlan370(t, kind)
-	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); runtime.GOOS == "darwin" && err == nil {
+	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); err == nil {
 		t.Fatal("expected timeout when index file is missing")
-	} else if runtime.GOOS != "darwin" && err != nil {
-		t.Fatalf("expected nil on non-darwin, got %v", err)
 	}
 	cas := openWave6CASStore(kindDir, kind)
 	if err := cas.Create("GOAL-1", []byte("id: GOAL-1\nkind: goal\n"), kindDir); err != nil {
@@ -202,10 +200,8 @@ func TestPlan370Group01_DarwinCASVisibility_FilesAndLargeIndex(t *testing.T) {
 	if err := fileutil.WriteStandardFile(filepath.Join(kindDir, "."+kind+".index"), []byte(`{"mappings":{"BLI-2":"missinghash"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); runtime.GOOS == "darwin" && err == nil {
+	if err := darwinWaitCASKindVisible(context.Background(), root, kind, time.Now().Add(20*time.Millisecond)); err == nil {
 		t.Fatal("expected timeout for missing CAS hash file")
-	} else if runtime.GOOS != "darwin" && err != nil {
-		t.Fatalf("expected nil on non-darwin, got %v", err)
 	}
 	pCtx, pCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer pCancel()
