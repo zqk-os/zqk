@@ -93,9 +93,13 @@ func (gv *GoValidator) formatUnmetPreconditionDetailForOptions(precondition stri
 			return fmt.Sprintf("%s (%s)", precondition, formatCompletionEvidenceFormExplanation(obj, form, reason))
 		}
 	}
-	if gv != nil && strings.EqualFold(strings.TrimSpace(precondition), PrecondLinkedBacklogAllTerminal) &&
-		hasZeroVerifiedLinkedBacklogItems(objectID(obj), options, gv.kindFromID()) {
-		return fmt.Sprintf("%s (%s)", precondition, ExplanationLinkedBacklogEmptyPlan)
+	if gv != nil && strings.EqualFold(strings.TrimSpace(precondition), PrecondLinkedBacklogAllTerminal) {
+		if hasZeroVerifiedLinkedBacklogItems(objectID(obj), options, gv.kindFromID()) {
+			return fmt.Sprintf("%s (%s)", precondition, ExplanationLinkedBacklogEmptyPlan)
+		}
+		if evErr := planLinkedBacklogEvidenceErr(objectID(obj), obj, options, gv.kindFromID()); evErr != nil {
+			return fmt.Sprintf("%s (%v)", precondition, evErr)
+		}
 	}
 	return formatUnmetPreconditionDetailWithReason(precondition, obj, reason)
 }

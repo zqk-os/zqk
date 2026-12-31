@@ -35,6 +35,7 @@ const (
 	RejectUnresolvable             RejectReason = "unresolvable_commit"
 	RejectGitRead                  RejectReason = "git_read_failed"
 	RejectNotOnBranch              RejectReason = "not_on_branch"
+	RejectNotOnDefaultBranch       RejectReason = "not_on_default_branch"
 	RejectMessageNotTied           RejectReason = "message_not_tied"
 	RejectNoProductChange          RejectReason = "no_product_change"
 	RejectMergeNotOnDefaultBranch  RejectReason = "merge_not_on_default_branch"
@@ -247,19 +248,43 @@ func closedRecordedIssue(in itemTies, msg string) int {
 	return 0
 }
 
-// defaultBranch resolves origin/HEAD, then main, then master.
+func hasOriginRemote(repoRoot string) bool {
+	out, err := gitOutput(repoRoot, "remote")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "origin" {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultBranch resolves origin/HEAD, then origin/main or origin/master.
+// When an origin remote is configured it fails closed rather than falling back
+// to local main/master; in local-only repositories (no origin remote) it falls
+// back to main, then master.
 func defaultBranch(repoRoot string) (string, error) {
 	if out, err := gitOutput(repoRoot, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
 		if ref := strings.TrimSpace(out); ref != "" && refResolves(repoRoot, ref) {
 			return strings.TrimPrefix(ref, "refs/remotes/"), nil
 		}
 	}
-	for _, name := range []string{"main", "master"} {
+	for _, name := range []string{"origin/main", "origin/master"} {
+		if refResolves(repoRoot, "refs/remotes/"+name) {
+			return name, nil
+		}
+	}
+	if hasOriginRemote(repoRoot) {
+		return "", fmt.Errorf("no default remote branch resolves (origin/HEAD, origin/main, origin/master)")
+	}
+	for _, name := range []string{"main", "master", "HEAD"} {
 		if refResolves(repoRoot, name) {
 			return name, nil
 		}
 	}
-	return "", fmt.Errorf("no default branch resolves (origin/HEAD, main, master)")
+	return "", fmt.Errorf("no default branch resolves (origin/HEAD, origin/main, origin/master, main, master, HEAD)")
 }
 
 func refResolves(repoRoot, ref string) bool {

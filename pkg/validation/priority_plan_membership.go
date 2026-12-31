@@ -1,9 +1,11 @@
 package validation
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // Plan/backlog membership helpers remain here for lifecycle precondition checks
@@ -198,4 +200,60 @@ func LinkedBacklogItemsNoneInProgressOrComplete(planID string, options *Validati
 	return iterateLinkedBacklogItems(planID, options, inferKind, true, func(st string) bool {
 		return !BacklogItemStatusInProgressOrComplete(st)
 	})
+}
+
+// planLinkedBacklogEvidenceErr verifies that when transitioning a priority_plan into complete,
+// every linked complete backlog_item has git mutation evidence reachable from the default remote
+// branch (origin/main) or a merged PR. Existing complete plans are grandfathered.
+func planLinkedBacklogEvidenceErr(planID string, planObj map[string]any, options *ValidationOptions, inferKind func(string) string) error {
+	if options == nil || zqkenv.TestBypassGitevidence().Get() == "1" {
+		return nil
+	}
+	cur := strings.ToLower(strings.TrimSpace(options.CurrentState))
+	st := strings.ToLower(strings.TrimSpace(objects.GetString(planObj, objects.FieldKeyStatus)))
+	if cur == objects.ObjectStatusComplete && st == objects.ObjectStatusComplete {
+		return nil
+	}
+	root := strings.TrimSpace(options.ProjectRoot)
+	if root == "" {
+		return nil
+	}
+	form, err := LoadCompletionEvidenceForm(root)
+	if err != nil {
+		return err
+	}
+	if !form.UsesGit() {
+		return nil
+	}
+	if options.DependentsLookup == nil || options.ObjectStatusLookup == nil {
+		return fmt.Errorf("cannot verify plan completion evidence without dependents lookup")
+	}
+	if inferKind == nil {
+		inferKind = GetIDValidator().InferKindFromID
+	}
+	childOpts := *options
+	childOpts.CurrentState = ""
+	for _, depID := range options.DependentsLookup(planID) {
+		if inferKind(depID) != objects.KindBacklogItem {
+			continue
+		}
+		depStatus, statusErr := options.ObjectStatusLookup(depID)
+		if statusErr != nil {
+			return fmt.Errorf("cannot read status of %s: %w", depID, statusErr)
+		}
+		if !strings.EqualFold(strings.TrimSpace(depStatus), objects.ObjectStatusComplete) {
+			continue
+		}
+		if options.ObjectLookup == nil {
+			return fmt.Errorf("cannot verify %s completion evidence without object lookup", depID)
+		}
+		depObj, lookupErr := options.ObjectLookup(depID)
+		if lookupErr != nil || depObj == nil {
+			return fmt.Errorf("cannot read %s for plan completion evidence: %v", depID, lookupErr)
+		}
+		if _, evErr := GitMutationEvidenceMatches(depObj, &childOpts); evErr != nil {
+			return fmt.Errorf("%s: %w", depID, evErr)
+		}
+	}
+	return nil
 }
