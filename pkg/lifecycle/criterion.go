@@ -74,6 +74,14 @@ func areAllLinkedCriteriaSatisfied(ctx context.Context, provider storage.ObjectS
 		if !CriterionStatusMeetsMilestoneGateForMilestone(cst) {
 			return false
 		}
+		minGrade := strings.TrimSpace(objects.GetString(co, objects.FieldKeyMinEvidenceGrade))
+		if minGrade != "" {
+			actualGrade := strings.TrimSpace(objects.GetString(co, objects.FieldKeyEvidenceGrade))
+			ok, gradeErr := objects.MeetsMinimumEvidenceGrade(actualGrade, minGrade)
+			if gradeErr != nil || !ok {
+				return false
+			}
+		}
 	}
 	return true
 }

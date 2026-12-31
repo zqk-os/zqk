@@ -461,3 +461,88 @@ fields:
     validation:
       pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$
       required: false
+  deadline:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/automation.
+      automation_hooks: used by whats-next sample-target reachability evaluation.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: sample_target.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: ISO 8601 date or timestamp deadline by which sample_target must be reached.
+      security: non-sensitive
+      system_usage:
+        - reachability
+        - reporting
+      validation: ISO 8601 date or timestamp.
+    field_profile_code: BMT-015
+    permissions: rwx
+    semantic_type: timestamp
+    traits:
+      - readable
+      - writable
+      - filterable
+    type: string
+    validation:
+      required: false
+  sample_count:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: automation/owner.
+      automation_hooks: observed sample count for reachability projection.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: sample_target.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Observed number of samples collected so far for this metric.
+      security: non-sensitive
+      system_usage:
+        - reachability
+        - reporting
+      validation: Non-negative integer.
+    field_profile_code: BMT-016
+    permissions: rwx
+    semantic_type: measurement
+    traits:
+      - readable
+      - writable
+    type: integer
+    validation:
+      required: false
+  sample_target:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: owner/automation.
+      automation_hooks: used by whats-next sample-target reachability evaluation.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: deadline.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Target number of samples required for a decision on this metric.
+      security: non-sensitive
+      system_usage:
+        - reachability
+        - reporting
+      validation: Positive integer.
+    field_profile_code: BMT-017
+    permissions: rwx
+    semantic_type: measurement
+    traits:
+      - readable
+      - writable
+    type: integer
+    validation:
+      required: false

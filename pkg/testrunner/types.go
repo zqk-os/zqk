@@ -32,15 +32,16 @@ type CriterionInvocation struct {
 
 // CriterionRunResult represents the outcome of executing a test for one criterion.
 type CriterionRunResult struct {
-	CriterionID string        `json:"criterion_id"`
-	Command     string        `json:"command"`
-	Passed      bool          `json:"passed"`
-	ExitCode    int           `json:"exit_code"`
-	Stdout      string        `json:"stdout,omitempty"`
-	Stderr      string        `json:"stderr,omitempty"`
-	Duration    time.Duration `json:"duration_ms"`
-	Error       string        `json:"error,omitempty"`
-	Batched     bool          `json:"batched,omitempty"`
+	CriterionID   string        `json:"criterion_id"`
+	Command       string        `json:"command"`
+	Passed        bool          `json:"passed"`
+	ExitCode      int           `json:"exit_code"`
+	Stdout        string        `json:"stdout,omitempty"`
+	Stderr        string        `json:"stderr,omitempty"`
+	Duration      time.Duration `json:"duration_ms"`
+	Error         string        `json:"error,omitempty"`
+	Batched       bool          `json:"batched,omitempty"`
+	EvidenceGrade string        `json:"evidence_grade,omitempty"`
 }
 
 // TestRunResult holds the comprehensive result of executing a test case.
@@ -59,4 +60,5 @@ type TestRunResult struct {
 	BatchedExecution     bool                 `json:"batched_execution,omitempty"`
 	FallbackTriggered    bool                 `json:"fallback_triggered,omitempty"`
 	FallbackExitCode     int                  `json:"fallback_exit_code,omitempty"`
+	EvidenceGrade        string               `json:"evidence_grade,omitempty"`
 }

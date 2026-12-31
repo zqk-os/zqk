@@ -210,10 +210,14 @@ func renderTestRunResult(out io.Writer, tcID string, result *testrunner.TestRunR
 		fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Test case %s has no criteria matching --criteria filter (%s)\n", tcID, strings.Join(opts.CriteriaFilter, ", "))
 	}
 	for _, cr := range result.CriteriaResults {
+		gradeSuffix := ""
+		if cr.EvidenceGrade != "" {
+			gradeSuffix = fmt.Sprintf(" [evidence: %s]", cr.EvidenceGrade)
+		}
 		if cr.Passed {
-			fmt.Fprintf(out, "  "+strutil.GlyphSuccess+" "+strutil.GlyphPassASCII+" %s: %s (%v)\n", cr.CriterionID, cr.Command, cr.Duration.Round(time.Millisecond))
+			fmt.Fprintf(out, "  "+strutil.GlyphSuccess+" "+strutil.GlyphPassASCII+" %s: %s (%v)%s\n", cr.CriterionID, cr.Command, cr.Duration.Round(time.Millisecond), gradeSuffix)
 		} else {
-			fmt.Fprintf(out, "  "+strutil.GlyphFailure+" "+strutil.GlyphFailASCII+" %s: %s (exit code %d, %v)\n", cr.CriterionID, cr.Command, cr.ExitCode, cr.Duration.Round(time.Millisecond))
+			fmt.Fprintf(out, "  "+strutil.GlyphFailure+" "+strutil.GlyphFailASCII+" %s: %s (exit code %d, %v)%s\n", cr.CriterionID, cr.Command, cr.ExitCode, cr.Duration.Round(time.Millisecond), gradeSuffix)
 			if cr.Error != "" {
 				fmt.Fprintf(out, "    Error: %s\n", strings.TrimSpace(cr.Error))
 			}
@@ -233,8 +237,12 @@ func renderTestRunResult(out io.Writer, tcID string, result *testrunner.TestRunR
 	if result.FallbackTriggered {
 		fmt.Fprintf(out, "  "+strutil.GlyphWarning+"  Batch execution failed (exit code %d); re-ran each criterion in isolated single-criterion mode.\n", result.FallbackExitCode)
 	}
-	fmt.Fprintf(out, "  ⚡ Status: %s | Criteria: %d/%d passed | Test Case: [%s]\n",
-		strings.ToUpper(result.Status), result.PassedCriteria, result.TotalCriteria, tcStatusBadge,
+	tcGradeSuffix := ""
+	if result.EvidenceGrade != "" {
+		tcGradeSuffix = fmt.Sprintf(" | Evidence: %s", result.EvidenceGrade)
+	}
+	fmt.Fprintf(out, "  ⚡ Status: %s | Criteria: %d/%d passed | Test Case: [%s]%s\n",
+		strings.ToUpper(result.Status), result.PassedCriteria, result.TotalCriteria, tcStatusBadge, tcGradeSuffix,
 	)
 	if result.RequirementCompleted {
 		fmt.Fprintf(out, "  ⚡ Shockwave Ripple: Requirement satisfied and transitioned to [COMPLETE]\n")

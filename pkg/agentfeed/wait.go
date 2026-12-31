@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 // First-class waiting state constants.
@@ -46,6 +47,7 @@ type WaitRecord struct {
 	Status         string   `json:"status"`
 	Subscribers    []string `json:"subscribers,omitempty"`
 	WakeMessage    string   `json:"wake_message,omitempty"`
+	WatcherPID     int      `json:"watcher_pid,omitempty"`
 	CreatedAt      string   `json:"created_at"`
 	ClearedAt      string   `json:"cleared_at,omitempty"`
 	ClearedByActor string   `json:"cleared_by_actor,omitempty"`
@@ -62,6 +64,7 @@ type WaitInput struct {
 	ExpiresAt     time.Time
 	Subscribers   []string
 	WakeMessage   string
+	WatcherPID    int
 	Now           time.Time
 }
 
@@ -105,7 +108,17 @@ func NormalizeWaitConditionKind(raw string) (string, bool) {
 	}
 }
 
-// IsLive reports whether the wait is open and has not reached its expiry timestamp.
+var watcherProcessAliveFn = defaultWatcherProcessAlive
+
+func defaultWatcherProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return true
+	}
+	return syscallutil.IsProcessAlive(pid)
+}
+
+// IsLive reports whether the wait is open, has not reached its expiry timestamp,
+// and any declared watcher process is still alive.
 func (w WaitRecord) IsLive(now time.Time) bool {
 	if !strings.EqualFold(strings.TrimSpace(w.Status), WaitStatusOpen) {
 		return false
@@ -121,7 +134,13 @@ func (w WaitRecord) IsLive(now time.Time) bool {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	return now.UTC().Before(exp.UTC())
+	if !now.UTC().Before(exp.UTC()) {
+		return false
+	}
+	if w.WatcherPID > 0 && !watcherProcessAliveFn(w.WatcherPID) {
+		return false
+	}
+	return true
 }
 
 // ObjectHasLiveWait reports whether a kernel object carries a live wait status
@@ -304,6 +323,7 @@ func RegisterWait(projectRoot string, in WaitInput) (WaitRecord, error) {
 		Status:        WaitStatusOpen,
 		Subscribers:   normalizeWaitSubscribers(in.Subscribers, seatID),
 		WakeMessage:   strings.TrimSpace(in.WakeMessage),
+		WatcherPID:    in.WatcherPID,
 		CreatedAt:     now.Format(time.RFC3339Nano),
 	}
 

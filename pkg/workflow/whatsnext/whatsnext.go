@@ -136,6 +136,8 @@ type WhatsNextOut struct {
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 	// SignedDelegations surfaces operator-signed delegation grants applicable to the querying seat/persona.
 	SignedDelegations []WhatsNextDelegation `json:"signed_delegations,omitempty" yaml:"signed_delegations,omitempty"`
+	// SampleReachability surfaces sample-target deadline reachability signals for metrics and criteria.
+	SampleReachability []SampleReachabilitySignal `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 	// StandingDecisions lists active, non-expired, non-revoked decisions applicable to this seat.
 	StandingDecisions []decisioninbox.StandingDecision `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
 	// Delegations lists active standing delegations applicable to this seat.
@@ -981,6 +983,10 @@ func populateAmbienceAndReadiness(ctx context.Context, sp storage.ObjectStorageP
 	if feedback, err := LoadPipelineTelemetrySummary(projectRoot); err == nil && feedback != nil {
 		out.PipelineFeedback = feedback
 		out.PipelineConvergenceCue = EvaluatePipelineConvergenceCue(feedback)
+	}
+
+	if reachability := EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC()); len(reachability) > 0 {
+		out.SampleReachability = reachability
 	}
 }
 

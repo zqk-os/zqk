@@ -232,10 +232,11 @@ const KindQASuccess = "qa_success"
 
 // QAReport represents the signed audit finding.
 type QAReport struct {
-	ItemID    string `json:"item_id" yaml:"item_id"`
-	Status    string `json:"status" yaml:"status"`
-	Signature string `json:"signature" yaml:"signature"`
-	PublicKey string `json:"public_key" yaml:"public_key"`
+	ItemID        string `json:"item_id" yaml:"item_id"`
+	Status        string `json:"status" yaml:"status"`
+	Signature     string `json:"signature" yaml:"signature"`
+	PublicKey     string `json:"public_key" yaml:"public_key"`
+	EvidenceGrade string `json:"evidence_grade,omitempty" yaml:"evidence_grade,omitempty"`
 }
 
 // VerifySignature verifies that the given hex-encoded ASN.1 signature is valid

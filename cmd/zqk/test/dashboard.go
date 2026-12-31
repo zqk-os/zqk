@@ -117,10 +117,12 @@ type UnboundCriterionModel struct {
 
 // CriterionState tracks in-memory state of a single criterion.
 type CriterionState struct {
-	ID            string    `json:"id"`
-	Status        string    `json:"status"`
-	Description   string    `json:"description,omitempty"`
-	LastSatisfied time.Time `json:"last_satisfied,omitempty"`
+	ID               string    `json:"id"`
+	Status           string    `json:"status"`
+	Description      string    `json:"description,omitempty"`
+	EvidenceGrade    string    `json:"evidence_grade,omitempty"`
+	MinEvidenceGrade string    `json:"min_evidence_grade,omitempty"`
+	LastSatisfied    time.Time `json:"last_satisfied,omitempty"`
 }
 
 // TestCaseModel represents a test case and its linked criteria for the dashboard.
@@ -132,6 +134,7 @@ type TestCaseModel struct {
 	PathOrID           string            `json:"path_or_id,omitempty"`
 	Scope              string            `json:"scope,omitempty"`
 	Category           string            `json:"category,omitempty"`
+	EvidenceGrade      string            `json:"evidence_grade,omitempty"`
 	Lineage            *LineageChain     `json:"lineage,omitempty"`
 	RequirementRefs    []string          `json:"requirement_refs,omitempty"`
 	BacklogItemRefs    []string          `json:"backlog_item_refs,omitempty"`
@@ -869,6 +872,12 @@ func buildTestCaseModel(
 			if desc := objects.GetString(crObj, objects.FieldKeyDescription); desc != "" {
 				cState.Description = desc
 			}
+			if grade := objects.GetString(crObj, objects.FieldKeyEvidenceGrade); grade != "" {
+				cState.EvidenceGrade = grade
+			}
+			if minGrade := objects.GetString(crObj, objects.FieldKeyMinEvidenceGrade); minGrade != "" {
+				cState.MinEvidenceGrade = minGrade
+			}
 		}
 		if isCriterionComplete(cState.Status) {
 			completedCount++
@@ -894,6 +903,7 @@ func buildTestCaseModel(
 		PathOrID:           objects.GetString(tcObj, objects.FieldKeyPathOrID),
 		Scope:              objects.GetString(tcObj, "scope"),
 		Category:           objects.GetString(tcObj, "category"),
+		EvidenceGrade:      objects.GetString(tcObj, objects.FieldKeyEvidenceGrade),
 		Lineage:            lineage,
 		RequirementRefs:    reqRefs,
 		BacklogItemRefs:    bliRefs,

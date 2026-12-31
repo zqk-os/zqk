@@ -63,6 +63,7 @@ type whatsNextOut struct {
 	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 	OffMainEvidenceAdvisories      []gitevidence.OffMainEvidenceItem     `json:"off_main_evidence_advisories,omitempty" yaml:"off_main_evidence_advisories,omitempty"`
 	SignedDelegations              []whatsnext.WhatsNextDelegation       `json:"signed_delegations,omitempty" yaml:"signed_delegations,omitempty"`
+	SampleReachability             []whatsnext.SampleReachabilitySignal  `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 	StandingDecisions              []decisioninbox.StandingDecision      `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
 	Delegations                    []decisioninbox.StandingDecision      `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
@@ -167,6 +168,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	}
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
+	out.SampleReachability = whatsnext.EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC())
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
@@ -511,6 +513,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	applySyncSweepMeasureState(projectRoot, cvsID, skipMeasure, &out)
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
+	out.SampleReachability = whatsnext.EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC())
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 	out.SignedDelegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 	applyWhatsNextLiveWaits(ctx, sp, projectRoot, planID, strings.TrimSpace(agentIDFlag), &out, time.Now().UTC())

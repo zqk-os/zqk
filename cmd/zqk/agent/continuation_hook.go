@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,6 +66,7 @@ const (
 	budgetReasonCooldownActive  = "cooldown_active"
 	budgetReasonNoDrive         = "no_drive"
 	budgetReasonWaiting         = "waiting"
+	budgetReasonUnchangedState  = "unchanged_state"
 	budgetReasonContinued       = "continued"
 	budgetReasonSubagentStop    = "subagent_stop"
 )
@@ -91,6 +94,7 @@ type continuationBudgetState struct {
 	MaxContinuations         int    `json:"max_continuations"`
 	AgentID                  string `json:"agent_id,omitempty"`
 	Vendor                   string `json:"vendor,omitempty"`
+	LastStateHash            string `json:"last_state_hash,omitempty"`
 }
 
 type continuationHookOptions struct {
@@ -278,31 +282,69 @@ func runContinuationHookWithOptions(
 		return emit(decisionAllow, "", earlyReason)
 	}
 
-	exe := brand.ExecutableName()
-	signals = collectContinuationSignalsWithNow(ctx, sec, sp, opts, exe, now)
-	signalsCollected = true
-	if signals.waiting && signals.inboxN == 0 {
+	waitSeat := resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
+	if agentfeed.HasLiveSeatWait(opts.ProjectRoot, waitSeat, now) {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", budgetReasonWaiting)
 	}
-	drive := evaluateContinuationDrive(ctx, sec, sp, signals, exe)
+
+	reasonOut, budgetReasonOut, err := evaluateContinuationSignalsAndBudget(
+		ctx, sec, sp, opts, normalizedVendor, budgetSeat, maxCont, gate, gatePresent, nowFn, now, nowStr, &signals, &signalsCollected,
+	)
+	if err != nil {
+		return err
+	}
+	if reasonOut == "" {
+		return emit(decisionAllow, "", budgetReasonOut)
+	}
+	return emit(decisionContinue, reasonOut, budgetReasonOut)
+}
+
+func evaluateContinuationSignalsAndBudget(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	opts continuationHookOptions,
+	normalizedVendor, budgetSeat string,
+	maxCont int,
+	gate community.CAPGateState,
+	gatePresent bool,
+	nowFn func() time.Time,
+	now time.Time,
+	nowStr string,
+	signals *continuationSignals,
+	signalsCollected *bool,
+) (string, string, error) {
+	exe := brand.ExecutableName()
+	*signals = collectContinuationSignalsWithNow(ctx, sec, sp, opts, exe, now)
+	*signalsCollected = true
+	if signals.waiting && signals.inboxN == 0 {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
+		return "", budgetReasonWaiting, nil
+	}
+	drive := evaluateContinuationDrive(ctx, sec, sp, *signals, exe)
 	if !drive.Continue {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonNoDrive, maxCont, normalizedVendor)
-		return emit(decisionAllow, "", budgetReasonNoDrive)
+		return "", budgetReasonNoDrive, nil
+	}
+	stateHash := computeContinuationStateHash(*signals, drive)
+	if isContinuationStateUnchangedAndIdle(opts.ProjectRoot, budgetSeat, opts.CooldownSeconds, now, *signals, stateHash) {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonUnchangedState, maxCont, normalizedVendor)
+		return "", budgetReasonUnchangedState, nil
 	}
 
 	allowReason, contErr := applyContinuationCooldownAndBudget(
-		ctx, opts, normalizedVendor, budgetSeat, maxCont, gate, gatePresent, nowFn, now, nowStr,
+		ctx, opts, normalizedVendor, budgetSeat, maxCont, gate, gatePresent, nowFn, now, nowStr, stateHash,
 	)
 	if contErr != nil {
-		return contErr
+		return "", "", contErr
 	}
 	if allowReason != "" {
-		return emit(decisionAllow, "", allowReason)
+		return "", allowReason, nil
 	}
 
 	outReason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, signals.planInfo, signals.steeringNudge, signals.capActive, exe)
-	return emit(decisionContinue, outReason, budgetReasonContinued)
+	return outReason, budgetReasonContinued, nil
 }
 
 func emitContinuationHookTelemetry(
@@ -530,6 +572,31 @@ func evaluateContinuationDrive(
 	})
 }
 
+func computeContinuationStateHash(sig continuationSignals, drive interactionpolicy.TurnContinue) string {
+	payload := fmt.Sprintf(
+		"inbox=%d|outbox=%d|planned=%d|in_progress=%d|exploring=%d|validated=%d|plan=%s|status=%s|steering=%s|cap=%t|msg=%s|cont=%t",
+		sig.inboxN, sig.outboxAwaitN, sig.planned, sig.inProgress, sig.exploring, sig.validated,
+		sig.planInfo, sig.planStatus, sig.steeringNudge, sig.capActive, drive.Message, drive.Continue,
+	)
+	sum := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(sum[:])
+}
+
+func isContinuationStateUnchangedAndIdle(projectRoot, budgetSeat string, cooldownSeconds int, now time.Time, sig continuationSignals, stateHash string) bool {
+	if sig.inboxN > 0 || sig.planned > 0 || sig.inProgress > 0 || sig.validated > 0 || sig.planStatus == objects.ObjectStatusInProgress {
+		return false
+	}
+	budget := loadContinuationBudgetForSeat(projectRoot, budgetSeat)
+	if cooldownSeconds > 0 && budget.LastDecision == decisionContinue && budget.LastTimestamp != "" {
+		if lastTS, err := time.Parse(time.RFC3339, budget.LastTimestamp); err == nil {
+			if elapsed := now.Sub(lastTS); elapsed >= 0 && elapsed < time.Duration(cooldownSeconds)*time.Second {
+				return false
+			}
+		}
+	}
+	return budget.LastDecision == decisionContinue && budget.LastStateHash != "" && budget.LastStateHash == stateHash
+}
+
 func applyContinuationCooldownAndBudget(
 	ctx context.Context,
 	opts continuationHookOptions,
@@ -540,6 +607,7 @@ func applyContinuationCooldownAndBudget(
 	nowFn func() time.Time,
 	now time.Time,
 	nowStr string,
+	stateHash string,
 ) (string, error) {
 	budget := loadContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat)
 	if opts.CooldownSeconds > 0 && budget.LastDecision == decisionContinue && budget.LastTimestamp != "" {
@@ -589,6 +657,7 @@ func applyContinuationCooldownAndBudget(
 	budget.MaxContinuations = maxCont
 	budget.AgentID = budgetSeat
 	budget.Vendor = normalizedVendor
+	budget.LastStateHash = stateHash
 	saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
 	return "", nil
 }

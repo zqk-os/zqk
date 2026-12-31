@@ -18,8 +18,9 @@ import (
 // completionEvidence is the project's active completion evidence form and the rules that
 // accepted the item's evidence under it.
 type completionEvidence struct {
-	Form    gitevidence.Form
-	Matches []gitevidence.Match
+	Form          gitevidence.Form
+	Matches       []gitevidence.Match
+	EvidenceGrade string
 }
 
 // transitionRequiresGitEvidence reports whether any lifecycle transition into dest carries
@@ -55,6 +56,7 @@ func describeCompletionEvidence(lifecycle *objects.Lifecycle, dest string, obj m
 	if matches, err := validation.GitMutationEvidenceMatches(obj, opts); err == nil {
 		ev.Matches = matches
 	}
+	ev.EvidenceGrade = strings.TrimSpace(objects.GetString(obj, objects.FieldKeyEvidenceGrade))
 	return ev
 }
 
@@ -97,6 +99,9 @@ func writeRequirementsCompletionEvidence(b *strings.Builder, form gitevidence.Fo
 func writePromoteCompletionEvidence(w io.Writer, ev completionEvidence) {
 	if ev.Form != "" {
 		fmt.Fprintf(w, "  completion evidence form: %s\n", evidenceFormLabel(ev.Form))
+	}
+	if ev.EvidenceGrade != "" {
+		fmt.Fprintf(w, "  completion evidence grade: %s\n", ev.EvidenceGrade)
 	}
 	for _, m := range ev.Matches {
 		fmt.Fprintf(w, "  completion evidence: %s\n", m)
