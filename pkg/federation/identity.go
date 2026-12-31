@@ -79,9 +79,14 @@ func (m *IdentityManager) GetPublicKey() (string, error) {
 		}
 		encodedPub := fmt.Sprintf("%s-ED25519-%s", PublicKeyPrefix, base64.RawURLEncoding.EncodeToString(pub))
 		privPath := filepath.Join(absRoot, paths.ProjectDataDir, "keys", "federation_ed25519.key")
-		if mkErr := fileutil.MkdirAll(filepath.Dir(pubPath), paths.DirPerm700); mkErr == nil {
-			_ = fileutil.WriteSecureFile(privPath, []byte(base64.RawURLEncoding.EncodeToString(priv)+"\n"))
-			_ = fileutil.WriteFile(pubPath, []byte(encodedPub+"\n"), paths.FilePerm644)
+		if mkErr := fileutil.MkdirAll(filepath.Dir(pubPath), paths.DirPerm700); mkErr != nil {
+			return "", errfmt.Newf("failed to create federation key directory").Wrap(mkErr)
+		}
+		if wErr := fileutil.WriteSecureFile(privPath, []byte(base64.RawURLEncoding.EncodeToString(priv)+"\n")); wErr != nil {
+			return "", errfmt.Newf("failed to persist federation private key").Wrap(wErr)
+		}
+		if wErr := fileutil.WriteFile(pubPath, []byte(encodedPub+"\n"), paths.FilePerm644); wErr != nil {
+			return "", errfmt.Newf("failed to persist federation public key").Wrap(wErr)
 		}
 		return encodedPub, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -434,7 +435,9 @@ func appendLineToFile(path string, line []byte) error {
 		return err
 	}
 	if chmodErr := f.Chmod(paths.FilePerm600); chmodErr != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			return errors.Join(chmodErr, closeErr)
+		}
 		return chmodErr
 	}
 	return fileutil.WriteAndClose(f, line)

@@ -23,6 +23,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kernelcas"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
@@ -57,7 +58,9 @@ func NewStateRestoreCmd() *cobra.Command {
 	}
 	if f := cmd.Flags().Lookup("on-conflict"); f != nil {
 		f.DefValue = string(storage.ConflictPolicySkip)
-		_ = f.Value.Set(string(storage.ConflictPolicySkip))
+		if err := f.Value.Set(string(storage.ConflictPolicySkip)); err != nil {
+			logging.LogSwallowedError(err)
+		}
 	} else {
 		cmd.Flags().String("on-conflict", string(storage.ConflictPolicySkip), "Conflict policy for existing objects: skip, overwrite, or error")
 	}

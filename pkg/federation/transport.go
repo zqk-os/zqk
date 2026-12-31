@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -132,7 +133,11 @@ func sendRemoteHandshake(ctx context.Context, endpoint string, req HandshakeRequ
 		if doErr != nil {
 			return nil, errfmt.Newf("failed to connect to peer %s", endpoint).Wrap(doErr)
 		}
-		defer func() { _ = httpResp.Body.Close() }()
+		defer func() {
+			if closeErr := httpResp.Body.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}()
 
 		body, readErr := io.ReadAll(io.LimitReader(httpResp.Body, 1<<20))
 		if readErr != nil {
@@ -157,8 +162,14 @@ func sendRemoteHandshake(ctx context.Context, endpoint string, req HandshakeRequ
 		if dErr != nil {
 			return nil, errfmt.Newf("failed to connect to tcp peer %s", addr).Wrap(dErr)
 		}
-		defer func() { _ = conn.Close() }()
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}()
+		if dlErr := conn.SetDeadline(time.Now().Add(10 * time.Second)); dlErr != nil {
+			return nil, errfmt.Newf("failed to set handshake deadline for tcp peer %s", addr).Wrap(dlErr)
+		}
 
 		reqBytes, mErr := json.Marshal(req)
 		if mErr != nil {
