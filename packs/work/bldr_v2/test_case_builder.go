@@ -90,6 +90,10 @@ func (b *TestCaseBuilder) addTestCaseFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("TST-008"))
+	b.addTestCaseFieldsPart1b()
+}
+
+func (b *TestCaseBuilder) addTestCaseFieldsPart1b() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("milestone_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("QA/owner.").
@@ -180,6 +184,10 @@ func (b *TestCaseBuilder) addTestCaseFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("TST-000"))
+	b.addTestCaseFieldsPart2()
+}
+
+func (b *TestCaseBuilder) addTestCaseFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("requirement_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("QA/owner.").
@@ -243,6 +251,10 @@ func (b *TestCaseBuilder) addTestCaseFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("TST-001"))
+	b.addTestCaseFieldsPart2b()
+}
+
+func (b *TestCaseBuilder) addTestCaseFieldsPart2b() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("verification_suites", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("QA/owner.").
@@ -298,6 +310,17 @@ func (b *TestCaseBuilder) addTestCaseFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("TST-006"))
+	b.addTestCaseEvidenceGradeField()
+}
+
+func (b *TestCaseBuilder) addTestCaseEvidenceGradeField() {
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyEvidenceGrade, "enum").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Enum([]any{"executed", "replayed", "simulated", "attested"}).Required(false).Build()).
+		WithTraits("field_mutable_group", "filterable", "groupable", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("statement").
+		WithProfileCode("TST-010"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

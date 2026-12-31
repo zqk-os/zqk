@@ -375,6 +375,13 @@ func writeWhatsNextTableSignals(b *strings.Builder, out whatsNextOut) {
 				adv.BLIID, planLabel, strings.Join(adv.OffMainSHAs, ", "), adv.DefaultBranch, adv.RecoveryHint)
 		}
 	}
+	if len(out.SampleReachability) > 0 {
+		b.WriteString("\nSample Target Reachability:\n")
+		for _, sr := range out.SampleReachability {
+			fmt.Fprintf(b, "  * [%s] (%s) %d/%d samples (%.2f/day, deadline %s) — %s\n",
+				sr.ObjectID, sr.Kind, sr.ObservedSamples, sr.SampleTarget, sr.ObservedRatePerDay, sr.Deadline, sr.Signal)
+		}
+	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {
 		b.WriteString("\nKernel steward (ambience):\n  ")
 		b.WriteString(out.KernelAmbience.StewardFocus)

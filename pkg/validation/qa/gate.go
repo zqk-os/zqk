@@ -137,11 +137,13 @@ func ExtractQAReport(reportObj map[string]any) QAReport {
 	status, _ := reportObj[objects.FieldKeyStatus].(string)
 	sig, _ := reportObj[objects.FieldKeySignature].(string)
 	pubKey, _ := reportObj[objects.FieldKeyPublicKey].(string)
+	grade, _ := reportObj[objects.FieldKeyEvidenceGrade].(string)
 	return QAReport{
-		ItemID:    itemID,
-		Status:    status,
-		Signature: sig,
-		PublicKey: pubKey,
+		ItemID:        itemID,
+		Status:        status,
+		Signature:     sig,
+		PublicKey:     pubKey,
+		EvidenceGrade: grade,
 	}
 }
 

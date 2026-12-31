@@ -115,6 +115,13 @@ func (b *QaSuccessBuilder) addQaSuccessFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("QAS-003"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyEvidenceGrade, "enum").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Enum([]any{"executed", "replayed", "simulated", "attested"}).Required(false).Build()).
+		WithTraits("filterable", "readable").
+		WithPermissions("r-x").
+		WithSemanticType("statement").
+		WithProfileCode("QAS-004"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

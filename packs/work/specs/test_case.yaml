@@ -286,3 +286,40 @@ fields:
     type: list
     validation:
       required: false
+  evidence_grade:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: QA/owner.
+      automation_hooks: propagated to linked criteria on completion and checked against min_evidence_grade.
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: test runner.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Strength of test evidence (executed, replayed, simulated, attested).
+      security: non-sensitive
+      system_usage:
+        - verification
+        - reporting
+      validation: enum (executed, replayed, simulated, attested).
+    field_profile_code: TST-010
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+      - filterable
+      - groupable
+      - readable
+      - writable
+      - modifiable
+    type: enum
+    validation:
+      enum:
+        - executed
+        - replayed
+        - simulated
+        - attested
+      required: false

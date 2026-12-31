@@ -493,6 +493,27 @@ func (b *BaseMetricBuilder) addBaseMetricFieldsPart7() {
 		WithPermissions("r-x").
 		WithSemanticType("timestamp").
 		WithProfileCode("BMT-011"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyDeadline, "string").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("readable", "writable", "filterable").
+		WithPermissions("rwx").
+		WithSemanticType("timestamp").
+		WithProfileCode("BMT-015"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeySampleCount, "integer").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("readable", "writable").
+		WithPermissions("rwx").
+		WithSemanticType("measurement").
+		WithProfileCode("BMT-016"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeySampleTarget, "integer").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("readable", "writable").
+		WithPermissions("rwx").
+		WithSemanticType("measurement").
+		WithProfileCode("BMT-017"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

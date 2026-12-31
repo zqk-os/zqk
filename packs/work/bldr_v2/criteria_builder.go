@@ -102,6 +102,10 @@ func (b *CriteriaBuilder) addCriteriaFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("CRT-006"))
+	b.addCriteriaFieldsPart1b()
+}
+
+func (b *CriteriaBuilder) addCriteriaFieldsPart1b() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("milestone_refs", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
@@ -192,6 +196,10 @@ func (b *CriteriaBuilder) addCriteriaFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("CRT-008"))
+	b.addCriteriaFieldsPart2()
+}
+
+func (b *CriteriaBuilder) addCriteriaFieldsPart2() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("status", "enum").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("validator/owner.").
@@ -265,6 +273,10 @@ func (b *CriteriaBuilder) addCriteriaFields() {
 		WithPermissions("rwx").
 		WithSemanticType("statement").
 		WithProfileCode("CRT-002"))
+	b.addCriteriaFieldsPart2b()
+}
+
+func (b *CriteriaBuilder) addCriteriaFieldsPart2b() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("validation_threshold", "string").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("creator/owner.").
@@ -316,6 +328,45 @@ func (b *CriteriaBuilder) addCriteriaFields() {
 		WithPermissions("r-x").
 		WithSemanticType("reference").
 		WithProfileCode("CRT-010"))
+	b.addCriteriaEvidenceAndReachabilityFields()
+}
+
+func (b *CriteriaBuilder) addCriteriaEvidenceAndReachabilityFields() {
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyDeadline, "string").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("field_mutable_group", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("timestamp").
+		WithProfileCode("CRT-012"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyEvidenceGrade, "enum").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Enum([]any{"executed", "replayed", "simulated", "attested"}).Required(false).Build()).
+		WithTraits("field_mutable_group", "filterable", "groupable", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("statement").
+		WithProfileCode("CRT-013"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeyMinEvidenceGrade, "enum").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Enum([]any{"executed", "replayed", "simulated", "attested"}).Required(false).Build()).
+		WithTraits("field_mutable_group", "filterable", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("statement").
+		WithProfileCode("CRT-014"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeySampleCount, "integer").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("field_mutable_group", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("measurement").
+		WithProfileCode("CRT-015"))
+	b.AddFieldBuilder(builders.NewFieldBuilder(objects.FieldKeySampleTarget, "integer").
+		WithAccess(builders.NewAccessBuilder().Requires("access:confidential").Build()).
+		WithValidation(builders.NewValidationBuilder().Required(false).Build()).
+		WithTraits("field_mutable_group", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("measurement").
+		WithProfileCode("CRT-016"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

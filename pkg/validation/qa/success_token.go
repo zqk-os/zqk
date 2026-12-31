@@ -29,10 +29,19 @@ func newQASuccessID() string {
 
 // BuildQASuccessObject builds a verified qa_success instance.
 func BuildQASuccessObject(itemID, signature, publicKey string) (map[string]any, error) {
-	return buildQASuccessObject(itemID, signature, publicKey)
+	return buildQASuccessObjectWithGrade(itemID, signature, publicKey, "")
+}
+
+// BuildQASuccessObjectWithGrade builds a verified qa_success instance with an optional evidence grade.
+func BuildQASuccessObjectWithGrade(itemID, signature, publicKey, evidenceGrade string) (map[string]any, error) {
+	return buildQASuccessObjectWithGrade(itemID, signature, publicKey, evidenceGrade)
 }
 
 func buildQASuccessObject(itemID, signature, publicKey string) (map[string]any, error) {
+	return buildQASuccessObjectWithGrade(itemID, signature, publicKey, "")
+}
+
+func buildQASuccessObjectWithGrade(itemID, signature, publicKey, evidenceGrade string) (map[string]any, error) {
 	b := instance_builders.NewForKind(KindQASuccess, objects.DefaultSchemaVersion)
 	b.SetID(newQASuccessID()).
 		SetField(objects.FieldKeyTitle, QASuccessTitle(itemID)).
@@ -40,5 +49,8 @@ func buildQASuccessObject(itemID, signature, publicKey string) (map[string]any, 
 		SetStatus(string(domain_kernel.QASuccessStatusSuccess)).
 		SetField(objects.FieldKeySignature, signature).
 		SetField(objects.FieldKeyPublicKey, publicKey)
+	if parsed, err := objects.ParseEvidenceGrade(evidenceGrade); err == nil {
+		b.SetField(objects.FieldKeyEvidenceGrade, string(parsed))
+	}
 	return b.Build()
 }
