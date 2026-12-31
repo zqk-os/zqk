@@ -128,8 +128,11 @@ func PlanActiveOrderPenalty(kind string, obj map[string]any) int {
 }
 
 // BacklogCountsAsOpenWork is true when a linked BLI should count toward plan "has work".
-// Terminal and halted (error) do not; realign/shovel_ready/execution_locked do.
+// Terminal, halted (error), and waiting do not; realign/shovel_ready/execution_locked do.
 func BacklogCountsAsOpenWork(status string) bool {
+	if strings.EqualFold(strings.TrimSpace(status), ObjectStatusWaiting) {
+		return false
+	}
 	role := statusRoleOrFallback(KindBacklogItem, status)
 	switch role {
 	case LifecycleRoleTerminal, LifecycleRoleHalted:
@@ -153,6 +156,9 @@ func BacklogCountsAsOpenWork(status string) bool {
 // Parked realign (deferred, roadmap, validated, exploring) must not win a seated
 // whats-next column over planned work. TRACK
 func BacklogCountsAsExecutionFuel(status string) bool {
+	if strings.EqualFold(strings.TrimSpace(status), ObjectStatusWaiting) {
+		return false
+	}
 	role := statusRoleOrFallback(KindBacklogItem, status)
 	switch role {
 	case LifecycleRoleShovelReady, LifecycleRoleExecutionLocked:

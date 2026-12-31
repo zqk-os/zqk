@@ -116,7 +116,7 @@ func partitionCorrespondenceItems(
 		if et == FeedEventTypeKernelAck || et == FeedEventTypePeerAck || et == FeedEventTypeDeliveryReceipt {
 			continue
 		}
-		if et != "" && et != FeedEventTypeSteering && et != FeedEventTypeMeshStatus && et != FeedEventTypeChat && et != FeedEventTypeScanTests && et != FeedEventTypeCheckpoint && et != FeedEventTypePromote && et != FeedEventTypeWake {
+		if et != "" && et != FeedEventTypeSteering && et != FeedEventTypeMeshStatus && et != FeedEventTypeChat && et != FeedEventTypeScanTests && et != FeedEventTypeCheckpoint && et != FeedEventTypePromote && et != FeedEventTypeWake && et != FeedEventTypeWaitCleared {
 			continue
 		}
 		eid := objects.StringField(ev, JSONFieldEventID)

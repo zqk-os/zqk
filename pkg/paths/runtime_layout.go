@@ -191,6 +191,12 @@ func PeerAckAwaitsPath(projectRoot string) string {
 	return ResolvePathFromCacheOrConstant(projectRoot, PathAliasMeshPeerAckAwait, fallback)
 }
 
+// WaitsPath returns the absolute waits.json path.
+func WaitsPath(projectRoot string) string {
+	fallback := filepath.Join(ProjectDataDir, StateDir, MeshStateSubdir, WaitsFile)
+	return ResolvePathFromCacheOrConstant(projectRoot, PathAliasMeshWaits, fallback)
+}
+
 // SwarmInitDirPath returns the swarm-init run-artifact directory (under mesh state).
 func SwarmInitDirPath(projectRoot string) string {
 	return filepath.Join(MeshStateDirPath(projectRoot), SwarmInitSubdir)
