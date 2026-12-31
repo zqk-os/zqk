@@ -5,11 +5,11 @@ short: "Optional promotion gate (native convergence measure)"
 description: |
   Runs the native promotion-readiness path: zqk scheduler convergence measure
   (session id as the first argument or CONVERGENCE_SESSION_ID).
-  Prints the same report as measure, then exits non-zero unless the test-bundle health
+  Prints the same report as measure, then exits non-zero unless the test health
   gates report ready_for_session_completion (no health lines, failing or flaking
   fingerprints, stale heartbeat, or pending trigger-queue work all block promotion).
   Health lines come from `zqk test run <TEST_CASE_ID>` / `zqk test run --all` (one line
-  per executed test case) and from scheduler test-bundle jobs (`zqk scheduler start`).
+  per executed test case) and from scheduler test runs (`zqk scheduler start`).
 
 args:
   type: maximum

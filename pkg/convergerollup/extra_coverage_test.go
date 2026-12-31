@@ -11,7 +11,7 @@ import (
 func TestRecommendedNext_AllBranches(t *testing.T) {
 	t.Parallel()
 
-	tb := TestBundleInput{
+	tb := TestHealthInput{
 		FailingFingerprintsNow:    []string{"pkg/a.TestX"},
 		ReadyForSessionCompletion: false,
 	}
@@ -31,7 +31,7 @@ func TestRecommendedNext_AllBranches(t *testing.T) {
 	}
 
 	// test_bundles_failing with empty failing fingerprints (defaults to 1)
-	tbEmpty := TestBundleInput{}
+	tbEmpty := TestHealthInput{}
 	blockersTB := []Blocker{{Code: "test_bundles_failing", Detail: "failing"}}
 	lineTB := BuildRecommendedNextAction(RollupStatusBlocked, blockersTB, tbEmpty, false)
 	if !strings.Contains(lineTB, "1 fingerprint(s)") {
@@ -256,7 +256,7 @@ func TestComputeRollupStatus_AdditionalCases(t *testing.T) {
 	t.Parallel()
 
 	// Child in error status
-	tb := TestBundleInput{ReadyForSessionCompletion: true}
+	tb := TestHealthInput{ReadyForSessionCompletion: true}
 	children := []ChildSessionInput{
 		{
 			ID:       "CVS-err",

@@ -10,7 +10,7 @@ import (
 
 // BuildPredictionDebrief compares persisted convergence_session.predictions to the current health
 // snapshot. Intended for post-iteration review and for predictions.retrospective at finalize.
-func BuildPredictionDebrief(snapshotPredictions map[string]any, snap *TestBundleConvergenceSnapshot, operatorNotes string) map[string]any {
+func BuildPredictionDebrief(snapshotPredictions map[string]any, snap *TestConvergenceSnapshot, operatorNotes string) map[string]any {
 	if snap == nil {
 		return nil
 	}
@@ -41,7 +41,7 @@ func BuildPredictionDebrief(snapshotPredictions map[string]any, snap *TestBundle
 	return out
 }
 
-func assessSignalAlignment(expectedSignal string, snap *TestBundleConvergenceSnapshot) string {
+func assessSignalAlignment(expectedSignal string, snap *TestConvergenceSnapshot) string {
 	exp := strings.TrimSpace(strings.ToLower(expectedSignal))
 	failN := len(snap.FailingFingerprintsNow)
 	if exp == emptyValue {
@@ -70,7 +70,7 @@ func assessSignalAlignment(expectedSignal string, snap *TestBundleConvergenceSna
 	}
 }
 
-func assessConfidenceVsOutcome(confidence string, snap *TestBundleConvergenceSnapshot, alignment string) string {
+func assessConfidenceVsOutcome(confidence string, snap *TestConvergenceSnapshot, alignment string) string {
 	c := strings.TrimSpace(strings.ToLower(confidence))
 	if c == emptyValue {
 		return "not_stated"
@@ -87,7 +87,7 @@ func assessConfidenceVsOutcome(confidence string, snap *TestBundleConvergenceSna
 	}
 }
 
-func buildDebriefSummaryText(debrief map[string]any, expectedSignal string, snap *TestBundleConvergenceSnapshot, operatorNotes string) string {
+func buildDebriefSummaryText(debrief map[string]any, expectedSignal string, snap *TestConvergenceSnapshot, operatorNotes string) string {
 	var b strings.Builder
 	b.WriteString("Convergence debrief (predictions vs measurement).\n")
 	if strings.TrimSpace(expectedSignal) != emptyValue {
@@ -113,7 +113,7 @@ func buildDebriefSummaryText(debrief map[string]any, expectedSignal string, snap
 
 // MergePredictionsWithRetrospective deep-copies session predictions and sets predictions.retrospective
 // for persistence at finalize (zqk object update).
-func MergePredictionsWithRetrospective(snapshotPredictions map[string]any, snap *TestBundleConvergenceSnapshot, operatorNotes string) map[string]any {
+func MergePredictionsWithRetrospective(snapshotPredictions map[string]any, snap *TestConvergenceSnapshot, operatorNotes string) map[string]any {
 	retro := BuildPredictionDebrief(snapshotPredictions, snap, operatorNotes)
 	if retro == nil {
 		retro = map[string]any{}

@@ -6,7 +6,7 @@ import (
 
 func TestBuildAfterStateSnapshotMap_alwaysEmitsSessionCompletionBlockedReasons(t *testing.T) {
 	t.Parallel()
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339:          "2026-01-02T00:00:00Z",
 		LinesInWindow:                   3,
 		DeltaAssessment:                 "neutral",
@@ -27,7 +27,7 @@ func TestBuildAfterStateSnapshotMap_alwaysEmitsSessionCompletionBlockedReasons(t
 
 func TestBuildAfterStateSnapshotMap_preservesNonEmptyBlockedReasons(t *testing.T) {
 	t.Parallel()
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339:    "2026-01-02T00:00:00Z",
 		LinesInWindow:             0,
 		DeltaAssessment:           "unknown",

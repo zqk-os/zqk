@@ -23,7 +23,7 @@ func TestReadTestBundleHealthTailForAgentPrompt_MissingFile(t *testing.T) {
 func TestReadTestBundleHealthTailForAgentPrompt_WithFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	p := schedpkg.TestBundlesHealthFilePath(root)
+	p := schedpkg.TestHealthFilePath(root)
 	if err := fileutil.EnsureDir(filepath.Dir(p)); err != nil {
 		t.Fatal(err)
 	}

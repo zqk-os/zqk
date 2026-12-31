@@ -105,7 +105,7 @@ func TestWave2_RunWrapper_PrepareExecutionAndCLIBinaryResolution(t *testing.T) {
 
 	// 5. Fingerprint guard edge cases: non-string metadata, empty string, matching, and mismatching.
 	cmdStr := "go test ./pkg/scheduler"
-	matchingFP := FingerprintBundleCommand(cmdStr)
+	matchingFP := FingerprintTestCommand(cmdStr)
 	hWithRoot.warnIfTestBundleMetadataFingerprintMismatch(&ScheduledJob{
 		ID:       "SCH-run-fp-missing",
 		Metadata: map[string]any{"other": "value"},

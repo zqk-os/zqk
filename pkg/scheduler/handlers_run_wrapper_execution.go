@@ -178,7 +178,7 @@ func (h *RunWrapperHandler) warnIfTestBundleMetadataFingerprintMismatch(job *Sch
 	if !ok || metaFP == emptyValue {
 		return
 	}
-	actual := FingerprintBundleCommand(cmdStr)
+	actual := FingerprintTestCommand(cmdStr)
 	if actual == metaFP {
 		return
 	}

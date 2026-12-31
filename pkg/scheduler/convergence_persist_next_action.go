@@ -10,7 +10,7 @@ import (
 // MergeConvergencePersistObjectUpdateBody applies operator-preserving merges before storage Update for
 // convergence_session measure paths (--persist-session, convergence_session_tick). Pass the same health
 // snapshot used to build object_update_body so phase can be preserved when measurement is degraded.
-func MergeConvergencePersistObjectUpdateBody(existingCVS map[string]any, body map[string]any, snap *TestBundleConvergenceSnapshot) {
+func MergeConvergencePersistObjectUpdateBody(existingCVS map[string]any, body map[string]any, snap *TestConvergenceSnapshot) {
 	MergeObjectUpdateBodyPreservingOperatorNextAction(existingCVS, body)
 	MergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot(existingCVS, body, snap)
 }
@@ -18,7 +18,7 @@ func MergeConvergencePersistObjectUpdateBody(existingCVS map[string]any, body ma
 // MergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot keeps a higher-ranked current_phase
 // when the snapshot has no usable health window (delta unknown / zero lines). Otherwise a persist tick
 // would rewrite c6_exit (or any later phase) back to c1_scope implied by empty data.
-func MergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot(existingCVS map[string]any, body map[string]any, snap *TestBundleConvergenceSnapshot) {
+func MergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot(existingCVS map[string]any, body map[string]any, snap *TestConvergenceSnapshot) {
 	if existingCVS == nil || body == nil || snap == nil {
 		return
 	}
@@ -42,7 +42,7 @@ func MergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot(existingCVS m
 	patchConvergenceActivityLogPhase(body, ex)
 }
 
-func isDegradedHealthSnapshot(snap *TestBundleConvergenceSnapshot) bool {
+func isDegradedHealthSnapshot(snap *TestConvergenceSnapshot) bool {
 	if snap == nil {
 		return false
 	}

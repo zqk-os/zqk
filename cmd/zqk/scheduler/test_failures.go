@@ -46,8 +46,8 @@ import (
 // Original file: 1,044 lines
 // After split: This file now serves as documentation and module index
 
-// User-facing message when test-bundles/health.jsonl is absent (health + convergence subcommands).
-const msgTestBundleHealthFileMissing = "No test health file yet (.zqk/logs/scheduler/cvs/test-bundles/health.jsonl). " +
+// User-facing message when test-health/health.jsonl is absent (health + convergence subcommands).
+const msgTestBundleHealthFileMissing = "No test health file yet (.zqk/logs/scheduler/cvs/test-health/health.jsonl). " +
 	"Record health lines with `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test_case; " +
 	"--dry-run records nothing), or run scheduler test-bundle jobs (`zqk scheduler start`).\n"
 
@@ -61,7 +61,7 @@ func readTestBundleHealthTailForCLI(cmd *cobra.Command, projectRoot string, limi
 	if c := cmd.Context(); c != nil {
 		rctx = c
 	}
-	lines, err := schedpkg.ReadTestBundleHealthTailLines(rctx, projectRoot, limit)
+	lines, err := schedpkg.ReadTestHealthTailLines(rctx, projectRoot, limit)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			format := string(cli.GetFormat(cmd))
@@ -83,7 +83,7 @@ func readTestBundleHealthTailForCLI(cmd *cobra.Command, projectRoot string, limi
 // markdown (measurement section reflects unknown / no lines). Other formats keep the
 // user-facing “run test bundles first” message via [readTestBundleHealthTailForCLI].
 func readTestBundleHealthTailForAgentPrompt(projectRoot string, limit int) ([]map[string]any, error) {
-	lines, err := schedpkg.ReadTestBundleHealthTailLines(context.Background(), projectRoot, limit) // Background: request-or-shutdown derived
+	lines, err := schedpkg.ReadTestHealthTailLines(context.Background(), projectRoot, limit) // Background: request-or-shutdown derived
 	if err != nil && fileutil.IsNotExist(err) {
 		return []map[string]any{}, nil
 	}

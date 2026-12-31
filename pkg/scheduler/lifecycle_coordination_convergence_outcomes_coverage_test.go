@@ -189,7 +189,7 @@ func TestExtended_ConvergenceTestBundle_OutcomesAndSnapshots(t *testing.T) {
 		t.Errorf("unexpected rerun commands: %v", cmds)
 	}
 
-	// 4. BuildTestBundleConvergenceSnapshot
+	// 4. BuildTestConvergenceSnapshot
 	lines := []map[string]any{
 		{
 			"job_id":       TestBundleJobIDPrefix + "1",
@@ -206,7 +206,7 @@ func TestExtended_ConvergenceTestBundle_OutcomesAndSnapshots(t *testing.T) {
 			"timestamp":    time.Now().UTC().Format(time.RFC3339),
 		},
 	}
-	snap := BuildTestBundleConvergenceSnapshot(tmpDir, lines)
+	snap := BuildTestConvergenceSnapshot(tmpDir, lines)
 	if snap == nil {
 		t.Fatalf("expected non-nil snapshot")
 	}
@@ -215,6 +215,6 @@ func TestExtended_ConvergenceTestBundle_OutcomesAndSnapshots(t *testing.T) {
 
 	// Tail lines reading
 	ctx := context.Background()
-	_, _ = ReadTestBundleHealthTailLines(ctx, tmpDir, 10)
+	_, _ = ReadTestHealthTailLines(ctx, tmpDir, 10)
 	_, _ = ReadTestBundleProgressTailLines(ctx, tmpDir, 10)
 }

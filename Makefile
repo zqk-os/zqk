@@ -4,7 +4,7 @@
 # Binary basename comes from brand.executable_name in
 # config/zqk-local.yaml (wins) then config/zqk.yaml (default zqk).
 
-.PHONY: help all bootstrap-archive compile-bin zqk clean test test-unit test-unit-all test-perf test-failclosed-audit test-race test-integration test-integration-go test-coverage test-coverage-html lint vet verify gate-release zqk-vet
+.PHONY: help all bootstrap-archive sync-main compile-bin zqk clean test test-unit test-unit-all test-perf test-failclosed-audit test-race test-integration test-integration-go test-coverage test-coverage-html lint vet verify gate-release zqk-vet
 
 .DEFAULT_GOAL := all
 
@@ -71,6 +71,45 @@ bootstrap-archive:
 		echo "✓ Pre-built bootstrap archive present"; \
 	else \
 		echo "Error: no bootstrap archive or builder found" >&2; exit 1; \
+	fi
+
+sync-main:
+	@CUR_BRANCH="$$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"; \
+	if [ "$$CUR_BRANCH" = "main" ] || [ "$$CUR_BRANCH" = "master" ]; then \
+		git -c core.fsmonitor=false fetch --no-tags origin main && \
+		git -c core.fsmonitor=false merge --ff-only origin/main; \
+	else \
+		git -c core.fsmonitor=false fetch --no-tags origin main && \
+		BEHIND="$$(git rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"; \
+		if [ "$$BEHIND" = "0" ]; then \
+			echo "✓ Branch '$$CUR_BRANCH' is already up-to-date with origin/main."; \
+		elif git -c core.fsmonitor=false merge --no-edit origin/main; then \
+			echo "✓ Cleanly merged origin/main into '$$CUR_BRANCH'."; \
+		else \
+			UNMERGED="$$(git diff --name-only --diff-filter=U)"; \
+			OTHER=""; HAS_BOOT=0; \
+			for p in $$UNMERGED; do \
+				case "$$p" in \
+					pkg/bootstrap/archive/bootstrap.tar.gz|pkg/bootstrap/archive/manifest.txt) HAS_BOOT=1 ;; \
+					*) OTHER="$$OTHER $$p" ;; \
+				esac; \
+			done; \
+			if [ -n "$$OTHER" ]; then \
+				echo "❌ Non-bootstrap merge conflicts remain:$$OTHER" >&2; \
+				echo "Resolve those files, run 'make bootstrap-archive' if specs changed, then commit." >&2; \
+				exit 1; \
+			fi; \
+			if [ "$$HAS_BOOT" -eq 1 ]; then \
+				echo "⚙️  Auto-resolving bootstrap archive conflict via make bootstrap-archive..."; \
+				git checkout --ours pkg/bootstrap/archive/bootstrap.tar.gz pkg/bootstrap/archive/manifest.txt 2>/dev/null || true; \
+				$(MAKE) bootstrap-archive && \
+				git add pkg/bootstrap/archive/bootstrap.tar.gz pkg/bootstrap/archive/manifest.txt && \
+				git commit --no-edit && \
+				echo "✓ Resolved bootstrap archive conflict and committed merge with origin/main."; \
+			else \
+				exit 1; \
+			fi; \
+		fi; \
 	fi
 
 compile-bin: bootstrap-archive
