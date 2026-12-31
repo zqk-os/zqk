@@ -68,9 +68,9 @@ func (f *FileObjectStorage) loadExistingObjectForUpdate(ctx context.Context, sec
 		return keystoreDir != emptyValue && objects.GetDirectoryFromKind(kind) == keystoreDir && secCtx != nil && secCtx.AccountID != pkgctx.SystemAccountID
 	}).Then(func() {
 		systemCtx := pkgctx.NewSystemSecurityContext()
-		existing, err = f.Read(ctx, systemCtx, id)
+		existing, err = f.readWithDryRunOverlay(ctx, systemCtx, id)
 	}).OrElse(func() {
-		existing, err = f.Read(ctx, secCtx, id)
+		existing, err = f.readWithDryRunOverlay(ctx, secCtx, id)
 	}).Run()
 	if err == nil {
 		return existing, nil

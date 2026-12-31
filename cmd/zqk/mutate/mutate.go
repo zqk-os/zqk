@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -277,6 +278,9 @@ func runMutate(cmd *cobra.Command, args []string) error {
 			}
 			return nil, false, nil
 		})
+		if hasInitializedKernelSpecs(proc.ProjectRoot()) {
+			executor.WithDryRunGate(newDryRunStorageGate(proc))
+		}
 	}
 
 	receipt, err := executor.Execute(ctx, program)
@@ -284,15 +288,17 @@ func runMutate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("transaction execution failed: %w", err)
 	}
 
+	isDryRun := flags.dryRun || receipt.IsolationLevel == mutation.IsolationDryRun
+
 	// If connected to storage and not dry-run, persist committed mutations
-	if !flags.dryRun && receipt.Committed && proc != nil && proc.Storage() != nil {
+	if !isDryRun && receipt.Committed && proc != nil && proc.Storage() != nil {
 		if err := persistCommittedMutations(ctx, proc, engine, receipt); err != nil {
 			return fmt.Errorf("mutation persistence failed: %w", err)
 		}
 		markStagedDrafts(ctx, proc, receipt)
 	}
 
-	return renderMutateReceipt(cmd, flags.format, flags.dryRun, receipt)
+	return renderMutateReceipt(cmd, flags.format, isDryRun, receipt)
 }
 
 type permissionChecker interface {
@@ -317,6 +323,121 @@ func resolvePermissionChecker(p storage.ObjectStorageProvider) permissionChecker
 		return fs
 	}
 	return nil
+}
+
+func hasInitializedKernelSpecs(root string) bool {
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	return fileutil.Exists(filepath.Join(root, paths.ProjectDataDir)) &&
+		fileutil.Exists(paths.ObjectSpecsDir(root))
+}
+
+func resolveDryRunMutationValidator(p storage.ObjectStorageProvider) storage.DryRunMutationValidator {
+	if p == nil {
+		return nil
+	}
+	if v, ok := p.(storage.DryRunMutationValidator); ok {
+		return v
+	}
+	if u, ok := p.(storage.UnderlyingObjectStorageProvider); ok {
+		if inner := u.UnderlyingObjectStorageProvider(); inner != nil && inner != p {
+			if v := resolveDryRunMutationValidator(inner); v != nil {
+				return v
+			}
+		}
+	}
+	if fs := storage.UnwrapToFileObjectStorage(p); fs != nil {
+		return fs
+	}
+	return nil
+}
+
+func readForDryRun(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.SecurityContext, overlay *storage.DryRunOverlay, id string) (map[string]any, error) {
+	if overlay != nil {
+		if overlay.Deleted[id] {
+			return nil, storage.ErrObjectNotFound
+		}
+		if obj, ok := overlay.Objects[id]; ok {
+			return obj, nil
+		}
+	}
+	return proc.Storage().Read(ctx, secCtx, id)
+}
+
+func newDryRunStorageGate(proc *cli.Processor) mutation.DryRunGate {
+	overlay := storage.NewDryRunOverlay()
+	validator := resolveDryRunMutationValidator(proc.Storage())
+	checker := resolvePermissionChecker(proc.Storage())
+
+	return func(ctx context.Context, mut *mutation.Mutation) error {
+		if mut == nil {
+			return nil
+		}
+		secCtx := proc.SecurityContext()
+		if secCtx == nil {
+			return fmt.Errorf("permission denied: missing security context for mutation validation")
+		}
+		dryCtx := storage.WithDryRunOverlay(ctx, overlay)
+
+		switch mut.Action {
+		case mutation.ActionCreateNode, mutation.ActionUpdateNode:
+			if checker != nil {
+				if err := checker.CheckPermission(secCtx, "write", mut.TargetKind); err != nil {
+					return fmt.Errorf("permission denied for write on %s (%s): %w", mut.TargetKind, mut.TargetID, err)
+				}
+			}
+			if validator == nil {
+				return nil
+			}
+			data := maps.Clone(mut.Fields)
+			if data == nil {
+				data = map[string]any{}
+			}
+			if mut.TargetKind != "" {
+				data[objects.FieldKeyKind] = mut.TargetKind
+			}
+			if mut.TargetID != "" {
+				data[objects.FieldKeyID] = mut.TargetID
+			}
+			normalizeTimestampFieldsForPersistence(data)
+			kind := objects.GetString(data, objects.FieldKeyKind)
+
+			if mut.TargetID != "" {
+				if existing, readErr := readForDryRun(dryCtx, proc, secCtx, overlay, mut.TargetID); readErr == nil && existing != nil {
+					if !pkgctx.IsLifecycleBreakGlass(dryCtx) {
+						for _, field := range []string{"created_at", "created_by", "updated_at", "updated_by", "cas_address", "hash"} {
+							delete(data, field)
+						}
+					}
+					if err := validator.DryRunValidateUpdate(dryCtx, secCtx, mut.TargetID, data); err != nil {
+						return fmt.Errorf("failed to update node %s: %w", mut.TargetID, err)
+					}
+					return nil
+				}
+			}
+			if err := validator.DryRunValidateCreate(createContext(dryCtx, kind, data), secCtx, data); err != nil {
+				return fmt.Errorf("failed to create node %s: %w", mut.TargetID, err)
+			}
+			return nil
+
+		case mutation.ActionRemoveEdge:
+			if checker != nil {
+				if err := checker.CheckPermission(secCtx, "delete", mut.TargetKind); err != nil {
+					return fmt.Errorf("permission denied for delete on %s (%s): %w", mut.TargetKind, mut.TargetID, err)
+				}
+			}
+			if validator == nil {
+				return nil
+			}
+			delCtx := storage.WithDryRunOverlay(proc.WithCLIOperation(), overlay)
+			if err := validator.DryRunValidateDelete(delCtx, secCtx, mut.TargetID, false); err != nil {
+				return fmt.Errorf("failed to delete node %s: %w", mut.TargetID, err)
+			}
+			return nil
+		}
+		return nil
+	}
 }
 
 func normalizeTimestampFieldsForPersistence(data map[string]any) {
