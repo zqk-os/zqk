@@ -14,6 +14,8 @@ const (
 	CapabilityStatusConsumed CapabilityGrantStatus = "consumed"
 	// CapabilityStatusExpired means the grant's expiry has passed.
 	CapabilityStatusExpired CapabilityGrantStatus = "expired"
+	// CapabilityStatusInvalid means signature, key trust, or kernel scope verification failed.
+	CapabilityStatusInvalid CapabilityGrantStatus = "invalid"
 )
 
 // CapabilityGrantStatusOf computes the lifecycle status of g as of now. Precedence is

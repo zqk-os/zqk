@@ -200,7 +200,7 @@ func TestBrokerServe_CLISocketOverrideAndOutputFormats(t *testing.T) {
 
 func TestBrokerServe_LoadsTrustedEd25519PublicKeys(t *testing.T) {
 	projectRoot := initBrokerTestWorkspace(t)
-	keysDir := filepath.Join(guard.GuardDir(projectRoot), serveTrustedKeysDirName)
+	keysDir := guard.TrustedKeysDir(projectRoot)
 	require.NoError(t, fileutil.MkdirAll(keysDir, paths.DirPerm755))
 
 	pub1, _, err := guard.GenerateEd25519KeyPair()

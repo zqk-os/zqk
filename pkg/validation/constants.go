@@ -210,6 +210,8 @@ const (
 	PrecondTDDTestRedPhase = "all linked criteria_refs bound to active test_case_refs (tdd red phase)"
 	// PrecondCriteriaLinkedToActiveTestCase requires that a criterion links to an active/ready test case
 	PrecondCriteriaLinkedToActiveTestCase = "Must link to an active test_case"
+	// PrecondCriteriaLinkedToPassingTestCase requires that an archived criterion has an active passing/complete test case before restoring to complete.
+	PrecondCriteriaLinkedToPassingTestCase = "criteria has at least one active passing test_case linked"
 	// PrecondAllLinkedBacklogReadyOrLater gates execution lock (→in_progress), including shockwave:
 	// every linked backlog_item must be planned+ (ready-or-later). Vacuous true when no BLI dependents.
 	PrecondAllLinkedBacklogReadyOrLater = "all linked backlog_items referencing this plan are ready or later"
