@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,7 +53,9 @@ func TestGrokBuildCAPStop_BlockJSON(t *testing.T) {
 
 	for _, vendor := range []string{"grok_build", "grok", "grok-build"} {
 		t.Run(vendor, func(t *testing.T) {
-			_ = fileutil.Remove(continuationBudgetPath(root))
+			if err := fileutil.Remove(continuationBudgetPath(root)); err != nil && !os.IsNotExist(err) {
+				require.NoError(t, err)
+			}
 			var outBuf bytes.Buffer
 			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendor, markerPath, "grok-build", "", strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &outBuf)
 			require.NoError(t, err)
@@ -70,26 +73,26 @@ func TestGrokBuildCAPStop_BlockJSON(t *testing.T) {
 	}
 }
 
-func TestGrokBuildCAPStop_ContinueWhenStopHookActiveAndCAPArmed(t *testing.T) {
+func setupArmedGrokCAPTest(t *testing.T, kind, planID, title, description string) (testkit.IsolatedTempProject, string) {
+	t.Helper()
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "grok_cap_stop_active",
+		Kind:            kind,
 		SeedSchemaPlane: true,
 	})
-	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	pri := map[string]any{
-		objects.FieldKeyID:            "PRI-GROK-ACTIVE-001",
+		objects.FieldKeyID:            planID,
 		objects.FieldKeyKind:          objects.KindPriorityPlan,
-		objects.FieldKeyTitle:         "Grok CAP Continuation Across Stop Hook Active",
-		objects.FieldKeyDescription:   "Armed CAP continues when stop_hook_active is true",
+		objects.FieldKeyTitle:         title,
+		objects.FieldKeyDescription:   description,
 		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
 		objects.FieldKeySchemaVersion: "2.0.0",
 	}
-	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+	require.NoError(t, proj.FileStorage.Create(context.Background(), secCtx, pri))
 
 	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
-		ProjectRoot: root,
+		ProjectRoot: proj.Root,
 		Vendor:      vendorGrokBuild,
 		AgentID:     "grok-build",
 	})
@@ -99,11 +102,24 @@ func TestGrokBuildCAPStop_ContinueWhenStopHookActiveAndCAPArmed(t *testing.T) {
 		StartedBy: "operator",
 	})
 	require.NoError(t, err)
+	return proj, gov.MarkerPath()
+}
+
+func TestGrokBuildCAPStop_ContinueWhenStopHookActiveAndCAPArmed(t *testing.T) {
+	proj, markerPath := setupArmedGrokCAPTest(
+		t,
+		"grok_cap_stop_active",
+		"PRI-GROK-ACTIVE-001",
+		"Grok CAP Continuation Across Stop Hook Active",
+		"Armed CAP continues when stop_hook_active is true",
+	)
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
 
 	opts := continuationHookOptions{
 		ProjectRoot:      root,
 		Vendor:           vendorGrokBuild,
-		MarkerPath:       gov.MarkerPath(),
+		MarkerPath:       markerPath,
 		AgentID:          "grok-build",
 		MaxContinuations: 5,
 		RequireGate:      true,
@@ -132,40 +148,21 @@ func TestGrokBuildCAPStop_ContinueWhenStopHookActiveAndCAPArmed(t *testing.T) {
 }
 
 func TestGrokBuildCAPStop_CamelCaseStopHookActiveContinuesWhenArmed(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "grok_cap_stop_camel",
-		SeedSchemaPlane: true,
-	})
+	proj, markerPath := setupArmedGrokCAPTest(
+		t,
+		"grok_cap_stop_camel",
+		"PRI-GROK-CAMEL-001",
+		"Grok CamelCase Stop Hook Active",
+		"Armed CAP continues when stopHookActive is true",
+	)
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
-
-	pri := map[string]any{
-		objects.FieldKeyID:            "PRI-GROK-CAMEL-001",
-		objects.FieldKeyKind:          objects.KindPriorityPlan,
-		objects.FieldKeyTitle:         "Grok CamelCase Stop Hook Active",
-		objects.FieldKeyDescription:   "Armed CAP continues when stopHookActive is true",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}
-	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
-
-	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
-		ProjectRoot: root,
-		Vendor:      vendorGrokBuild,
-		AgentID:     "grok-build",
-	})
-	require.NoError(t, err)
-	_, err = gov.StartGate(community.CAPGateStartOptions{
-		Vendor:    vendorGrokBuild,
-		StartedBy: "operator",
-	})
-	require.NoError(t, err)
 
 	var out bytes.Buffer
 	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, continuationHookOptions{
 		ProjectRoot:      root,
 		Vendor:           vendorGrokBuild,
-		MarkerPath:       gov.MarkerPath(),
+		MarkerPath:       markerPath,
 		AgentID:          "grok-build",
 		MaxContinuations: 8,
 		RequireGate:      true,
@@ -295,40 +292,21 @@ func TestGrokBuildCAPStop_SeatBudgetIsolation(t *testing.T) {
 }
 
 func TestGrokBuildCAPStop_BudgetAndCooldown(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "grok_cap_stop_budget",
-		SeedSchemaPlane: true,
-	})
+	proj, markerPath := setupArmedGrokCAPTest(
+		t,
+		"grok_cap_stop_budget",
+		"PRI-GROK-BUDGET-001",
+		"Grok CAP Budget And Cooldown",
+		"Grok continuation stays bounded by seat budget and cooldown",
+	)
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
-
-	pri := map[string]any{
-		objects.FieldKeyID:            "PRI-GROK-BUDGET-001",
-		objects.FieldKeyKind:          objects.KindPriorityPlan,
-		objects.FieldKeyTitle:         "Grok CAP Budget And Cooldown",
-		objects.FieldKeyDescription:   "Grok continuation stays bounded by seat budget and cooldown",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}
-	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
-
-	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
-		ProjectRoot: root,
-		Vendor:      vendorGrokBuild,
-		AgentID:     "grok-build",
-	})
-	require.NoError(t, err)
-	_, err = gov.StartGate(community.CAPGateStartOptions{
-		Vendor:    vendorGrokBuild,
-		StartedBy: "operator",
-	})
-	require.NoError(t, err)
 
 	now := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)
 	opts := continuationHookOptions{
 		ProjectRoot:      root,
 		Vendor:           vendorGrokBuild,
-		MarkerPath:       gov.MarkerPath(),
+		MarkerPath:       markerPath,
 		AgentID:          "grok-build",
 		MaxContinuations: 2,
 		CooldownSeconds:  30,
