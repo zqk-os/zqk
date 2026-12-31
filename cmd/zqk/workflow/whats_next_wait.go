@@ -21,7 +21,10 @@ func applyWhatsNextLiveWaits(ctx context.Context, sp workflowStorage, projectRoo
 		now = time.Now().UTC()
 	}
 
-	liveWaits, _ := agentfeed.ListLiveWaits(projectRoot, now)
+	liveWaits, err := agentfeed.ListLiveWaits(projectRoot, now)
+	if err != nil {
+		return
+	}
 	liveObjWaits := make(map[string]agentfeed.WaitRecord)
 	var waitIDs []string
 	seenWaitID := make(map[string]struct{})

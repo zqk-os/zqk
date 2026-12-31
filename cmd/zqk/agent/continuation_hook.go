@@ -401,20 +401,6 @@ func evaluateContinuationGateEarlyStop(opts continuationHookOptions, gate commun
 	return "", false
 }
 
-func collectContinuationSignals(
-	ctx context.Context,
-	sec *pkgctx.SecurityContext,
-	sp storage.ObjectStorageProvider,
-	opts continuationHookOptions,
-	exe string,
-) continuationSignals {
-	now := time.Now().UTC()
-	if opts.Now != nil {
-		now = opts.Now().UTC()
-	}
-	return collectContinuationSignalsWithNow(ctx, sec, sp, opts, exe, now)
-}
-
 func collectContinuationSignalsWithNow(
 	ctx context.Context,
 	sec *pkgctx.SecurityContext,
