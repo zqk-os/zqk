@@ -6,16 +6,12 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
-	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 func TestSamplerRegistry_RegisterSampler_SystemMetrics_DistinctCapped(t *testing.T) {
 	t.Parallel()
 
-	reg := NewSamplerRegistry(storage.NewNoopObjectStorage())
-	t.Cleanup(func() {
-		_ = reg.StopAll() //nolint:errcheck // test cleanup
-	})
+	reg := newTestSamplerRegistry(t)
 
 	cfgTemplate := DefaultSamplerConfig()
 	cfgTemplate.MetricType = MetricTypeSystem
@@ -67,37 +63,18 @@ func TestSamplerRegistry_RegisterSampler_SystemMetrics_DistinctCapped(t *testing
 func TestSamplerRegistry_RegisterSampler_NonSystem_ReturnsErrorAtCap(t *testing.T) {
 	t.Parallel()
 
-	reg := NewSamplerRegistry(storage.NewNoopObjectStorage())
-	t.Cleanup(func() {
-		_ = reg.StopAll() //nolint:errcheck // test cleanup
-	})
+	reg := newTestSamplerRegistry(t)
+	fillSamplerRegistry(t, reg, maxSamplers, MetricTypeScalar, "f", "ob")
 
-	cfg := DefaultSamplerConfig()
-	cfg.MetricType = MetricTypeScalar
-	cfg.FieldName = "f"
-	cfg.FlushInterval = 0
-
-	for i := range maxSamplers {
-		c := *cfg
-		c.ObjectKind = fmt.Sprintf("ob_%d", i)
-		if err := reg.RegisterSampler(&c); err != nil {
-			t.Fatalf("register %d: %v", i, err)
-		}
-	}
-
-	cExtra := *cfg
-	cExtra.ObjectKind = "ob_overflow"
-	if err := reg.RegisterSampler(&cExtra); err == nil {
+	cExtra := newTestScalarSamplerConfig("ob_overflow", "f")
+	if err := reg.RegisterSampler(cExtra); err == nil {
 		t.Fatal("expected error when registry is at capacity for non-system registration")
 	}
 }
 
 func TestSamplerRegistry_PipelineSampleSampler_DoesNotGroupByObjectID(t *testing.T) {
 	t.Parallel()
-	reg := NewSamplerRegistry(storage.NewNoopObjectStorage())
-	t.Cleanup(func() {
-		_ = reg.StopAll() //nolint:errcheck // test cleanup
-	})
+	reg := newTestSamplerRegistry(t)
 	s, err := reg.GetOrCreatePipelineSampleSampler()
 	if err != nil {
 		t.Fatalf("GetOrCreatePipelineSampleSampler: %v", err)
@@ -109,7 +86,7 @@ func TestSamplerRegistry_PipelineSampleSampler_DoesNotGroupByObjectID(t *testing
 
 func newTestSamplerRegistry(t *testing.T) *SamplerRegistry {
 	t.Helper()
-	reg := NewSamplerRegistry(storage.NewNoopObjectStorage())
+	reg := NewSamplerRegistry(newBoundaryStorage(nil, nil, nil))
 	t.Cleanup(func() {
 		if err := reg.StopAll(); err != nil {
 			t.Errorf("StopAll cleanup: %v", err)
@@ -219,15 +196,20 @@ func TestSamplerRegistry_GetOrCreateSampler_ConcurrentAtCapacity(t *testing.T) {
 	wg.Wait()
 }
 
+func newTestScalarSamplerConfig(objectKind, fieldName string) *SamplerConfig {
+	cfg := DefaultSamplerConfig()
+	cfg.ObjectKind = objectKind
+	cfg.FieldName = fieldName
+	cfg.MetricType = MetricTypeScalar
+	cfg.FlushInterval = 0
+	return cfg
+}
+
 func TestSamplerRegistry_Lifecycle_ReplaceUnregisterFlushAndStats(t *testing.T) {
 	t.Parallel()
 	reg := newTestSamplerRegistry(t)
 
-	cfg := DefaultSamplerConfig()
-	cfg.ObjectKind = "life_kind"
-	cfg.FieldName = "f"
-	cfg.MetricType = MetricTypeScalar
-	cfg.FlushInterval = 0
+	cfg := newTestScalarSamplerConfig("life_kind", "f")
 	if err := reg.RegisterSampler(cfg); err != nil {
 		t.Fatalf("RegisterSampler initial: %v", err)
 	}

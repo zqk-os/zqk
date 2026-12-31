@@ -111,3 +111,29 @@ func TestInferKindFromObjectID_WorkstreamPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestInferKindFromObjectID_EmptyRootAndLoadedSpecs(t *testing.T) {
+	if got := InferKindFromObjectID("", "CVS-1234567890123456000-abcdef12"); got != objects.KindConvergenceSession {
+		t.Fatalf("empty projectRoot: want convergence_session, got %q", got)
+	}
+	root := paths.ResolveProjectRoot(".")
+	if root == "" {
+		t.Fatal("ResolveProjectRoot returned empty")
+	}
+	if got := InferKindFromObjectID(root, "BLI-1234567890123456000-abcdef12"); got != objects.KindBacklogItem {
+		t.Fatalf("repo projectRoot: want backlog_item, got %q", got)
+	}
+	if got := InferKindFromObjectID(root, "UNKNOWNPREFIX-123"); got != "" {
+		t.Fatalf("unknown prefix: want empty, got %q", got)
+	}
+}
+
+func TestOverlayPlanForMilestoneUnknownViewFallsBackToDefault(t *testing.T) {
+	p := OverlayPlanFor(objects.KindMilestone, "nonexistent-view", HydrationUnspecified)
+	if !p.ApplyMilestoneCriteriaOverlay || !p.ApplyChildRollupOverlay {
+		t.Fatalf("expected milestone overlays on fallback to default view, got %#v", p)
+	}
+	if !p.ReferenceResolver.Disabled {
+		t.Fatalf("expected default view reference resolver to be disabled, got %#v", p.ReferenceResolver)
+	}
+}
