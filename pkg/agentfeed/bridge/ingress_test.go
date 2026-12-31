@@ -200,3 +200,60 @@ func TestTeamsAdapter_Errors(t *testing.T) {
 		t.Fatal("expected error for teams invalid JSON")
 	}
 }
+
+type emptyChannelAdapter struct{ *GenericAdapter }
+
+func (emptyChannelAdapter) Channel() Channel { return "" }
+
+func TestRegistryAdapters_ParseAndErrors(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		channel     string
+		payload     string
+		wantChannel Channel
+		wantErr     bool
+	}{
+		{"webchat_ok", "webchat", `{"text":"hi web","thread_id":"t1"}`, ChannelWebChat, false},
+		{"webchat_bad_json", "webchat", `{bad`, "", true},
+		{"webchat_empty_text", "webchat", `{"text":"   "}`, "", true},
+		{"generic_default_channel", "generic", `{"text":"hello"}`, ChannelGeneric, false},
+		{"generic_bad_json", "generic", `{bad`, "", true},
+		{"generic_empty_text", "generic", `{"text":"  "}`, "", true},
+		{"slack_bad_json", "slack", `{bad`, "", true},
+		{"slack_empty_text", "slack", `{"event":{"text":"   "}}`, "", true},
+		{"unknown_channel", "unknown-chan", `{"text":"hi"}`, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := Parse(tc.channel, []byte(tc.payload))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Parse(%q) err=%v, wantErr=%v", tc.channel, err, tc.wantErr)
+			}
+			if !tc.wantErr && msg.Channel != tc.wantChannel {
+				t.Fatalf("Channel=%q, want %q", msg.Channel, tc.wantChannel)
+			}
+		})
+	}
+}
+
+func TestMustRegister_Panics(t *testing.T) {
+	cases := []struct {
+		name    string
+		adapter Adapter
+	}{
+		{"nil_adapter", nil},
+		{"empty_channel", emptyChannelAdapter{NewGenericAdapter()}},
+		{"duplicate_channel", NewSlackAdapter()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected panic from MustRegister")
+				}
+			}()
+			MustRegister(tc.adapter)
+		})
+	}
+}

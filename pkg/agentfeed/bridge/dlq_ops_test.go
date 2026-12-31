@@ -518,3 +518,78 @@ func TestReplayDLQ_ConcurrentEgressRouterPreservesNewDeadLetters(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayDLQ_EdgeAndErrorPaths(t *testing.T) {
+	tmp := t.TempDir()
+	missingPath := filepath.Join(tmp, "missing.jsonl")
+	res, err := ReplayDLQ(context.TODO(), DLQReplayOptions{DLQPath: missingPath})
+	if err != nil || res.Total != 0 || res.Remaining != 0 {
+		t.Fatalf("missing DLQ replay = (%+v, %v), want zero/nil", res, err)
+	}
+
+	if _, err := ReplayDLQ(context.Background(), DLQReplayOptions{DLQPath: ""}); err == nil {
+		t.Fatal("expected error for empty DLQPath")
+	}
+
+	badPath := filepath.Join(tmp, "bad.jsonl")
+	if err := fileutil.WriteDurableSecureFile(badPath, []byte("{bad-json\n")); err != nil {
+		t.Fatalf("seed bad dlq: %v", err)
+	}
+	if _, err := ReplayDLQ(context.Background(), DLQReplayOptions{DLQPath: badPath}); err == nil {
+		t.Fatal("expected error for malformed DLQ")
+	}
+
+	// Nil Registry and Now fall back to defaults; unknown channel fails dispatch and updates entry.
+	fallbackPath := filepath.Join(tmp, "fallback.jsonl")
+	seed := []DeadLetterEntry{{Channel: Channel("unregistered-ch"), Attempts: 1, Message: EgressMessage{EventID: "EVT-UNK", Channel: Channel("unregistered-ch"), Summary: "s"}}}
+	if err := WriteDLQAtomic(fallbackPath, seed); err != nil {
+		t.Fatalf("WriteDLQAtomic: %v", err)
+	}
+	res, err = ReplayDLQ(context.Background(), DLQReplayOptions{DLQPath: fallbackPath})
+	if err != nil || res.Failed != 1 || res.Remaining != 1 {
+		t.Fatalf("fallback replay = (%+v, %v), want Failed=1 Remaining=1", res, err)
+	}
+
+	// Parent path is a regular file -> EnsureDir fails in write/append/lock.
+	blockingFile := filepath.Join(tmp, "not-a-dir")
+	if err := fileutil.WriteDurableSecureFile(blockingFile, []byte("x")); err != nil {
+		t.Fatalf("seed blocking file: %v", err)
+	}
+	blockedTarget := filepath.Join(blockingFile, "dlq.jsonl")
+	for _, fnErr := range []error{
+		WriteDLQAtomic(blockedTarget, seed),
+		writeDLQAtomicLocked(blockedTarget, seed),
+		appendDLQEntryLocked(blockedTarget, []byte("{}\n")),
+	} {
+		if fnErr == nil {
+			t.Fatal("expected EnsureDir error when parent is a regular file")
+		}
+	}
+}
+
+func TestMergeReplayedDLQ_NonPrefixFallback(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	okEntry := DeadLetterEntry{Channel: ChannelSlack, Message: EgressMessage{EventID: "OK"}}
+	failEntry := DeadLetterEntry{Channel: ChannelSlack, Attempts: 1, Message: EgressMessage{EventID: "FAIL"}}
+	updatedFail := DeadLetterEntry{Channel: ChannelSlack, Attempts: 2, DeadLetteredAt: now, Message: EgressMessage{EventID: "FAIL"}}
+	extraEntry := DeadLetterEntry{Channel: ChannelTeams, Message: EgressMessage{EventID: "EXTRA"}}
+
+	// Mismatched line at index 0 triggers non-prefix fallback branch.
+	snapshotRaw := []string{"raw-ok", "raw-fail"}
+	currentRaw := []string{"raw-extra", "raw-ok", "raw-fail"}
+	current := []DeadLetterEntry{extraEntry, okEntry, failEntry}
+	merged := mergeReplayedDLQ(
+		snapshotRaw,
+		[]DeadLetterEntry{failEntry},
+		map[string]int{"raw-ok": 1},
+		map[string][]DeadLetterEntry{"raw-fail": {updatedFail}},
+		current,
+		currentRaw,
+	)
+	if len(merged) != 2 || merged[0].Message.EventID != "EXTRA" || merged[1].Attempts != 2 {
+		t.Fatalf("unexpected merged fallback: %+v", merged)
+	}
+	if hasExactPrefix([]string{"a"}, []string{"a", "b"}) {
+		t.Fatal("expected hasExactPrefix=false when current is shorter than snapshot")
+	}
+}
