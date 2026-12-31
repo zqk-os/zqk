@@ -51,6 +51,7 @@ const (
 	vendorCline      = "cline"
 	vendorRoo        = "roo"
 	vendorGeneric    = "generic"
+	vendorGrokBuild  = "grok_build"
 
 	decisionContinue = "continue"
 	decisionAllow    = "allow"
@@ -69,10 +70,11 @@ const (
 var continuationPolicyIDPattern = regexp.MustCompile(`\bPOL-[A-Z0-9]+(?:-[A-Z0-9]+)*\b`)
 
 type continuationHookInput struct {
-	HookEventName  string `json:"hook_event_name"`
-	StopHookActive bool   `json:"stop_hook_active"`
-	SessionID      string `json:"session_id"`
-	ParentAgentID  string `json:"parent_agent_id"`
+	HookEventName       string `json:"hook_event_name"`
+	StopHookActive      bool   `json:"stop_hook_active"`
+	StopHookActiveCamel bool   `json:"stopHookActive"`
+	SessionID           string `json:"session_id"`
+	ParentAgentID       string `json:"parent_agent_id"`
 }
 
 type continuationHookOutput struct {
@@ -262,14 +264,13 @@ func runContinuationHookWithOptions(
 	}
 
 	budgetSeat := strings.TrimSpace(opts.AgentID)
-	if hookIn.StopHookActive {
-		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
-		return emit(decisionAllow, "", budgetReasonStopHookActive)
-	}
-
 	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
 	gateLoaded = true
 	operatorEngaged = gatePresent && gate.OperatorEngaged
+	if hookIn.StopHookActive && !grokCAPContinuesOnStopHookActive(normalizedVendor, gate, gatePresent) {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
+		return emit(decisionAllow, "", budgetReasonStopHookActive)
+	}
 	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", earlyReason)
@@ -346,6 +347,9 @@ func parseContinuationHookInput(rawInput []byte) continuationHookInput {
 			Debug("continuation hook failed to parse input JSON").
 			WithError(err).
 			Log()
+	}
+	if hookIn.StopHookActiveCamel {
+		hookIn.StopHookActive = true
 	}
 	return hookIn
 }
@@ -744,6 +748,14 @@ func sanitizeContinuationReason(
 		out = planInfo + ". " + out
 	}
 	return paths.RewriteCanonicalCLIInvocations(out)
+}
+
+func capGateArmed(gate community.CAPGateState, present bool) bool {
+	return present && gate.Enabled && !gate.OperatorEngaged
+}
+
+func grokCAPContinuesOnStopHookActive(normalizedVendor string, gate community.CAPGateState, present bool) bool {
+	return normalizedVendor == vendorGrokBuild && capGateArmed(gate, present)
 }
 
 func normalizeContinuationVendor(vendor string) string {

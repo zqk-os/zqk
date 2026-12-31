@@ -43,6 +43,7 @@ When you run `zqk system agent-onboard`, ZQK keeps durable process state and can
 | **Gemini CLI** (`gemini`) | `.gemini`, `GEMINI.md` | `GEMINI.md` | — | `.agents/hooks.json` | MCP: stdio (`zqk mcp serve`) |
 | **OpenClaw** (`openclaw`) | `.openclaw`, `OPENCLAW.md` | `OPENCLAW.md` | — | — | Kernel seating + feed notify |
 | **Ollama** (`ollama`) | `.ollama`, `OLLAMA.md`, `OLLAMA_HOST`, `LLM_PROVIDER=ollama`, or `127.0.0.1:11434` | `OLLAMA.md` | — | — | Offline local API (`127.0.0.1:11434`) |
+| **Grok Build** (`grok_build`) | `.grok`, `.grok/hooks`, or a live Grok Build host session | — | — | `.grok/hooks/cap-stop.json` (native Stop hook with timeout, `--require-gate`, and `--agent-id`) | MCP: stdio (`zqk mcp serve`) |
 
 ---
 

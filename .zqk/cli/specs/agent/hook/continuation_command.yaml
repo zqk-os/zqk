@@ -46,5 +46,7 @@ help:
       command: '%s agent hook continuation --vendor claude_code'
     - comment: Cursor stop-hook adapter (emits followup_message)
       command: '%s agent hook continuation --vendor cursor --agent-id cursor-composer'
+    - comment: Grok Build Stop-hook adapter (emits block/allow; continues while CAP is armed)
+      command: '%s agent hook continuation --vendor grok_build --require-gate --agent-id grok-build'
 run_e: runAgentHookContinuation
 common_flags: true

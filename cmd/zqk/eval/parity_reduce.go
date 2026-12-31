@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -190,7 +191,29 @@ func runEvalReduce(cmd *cobra.Command, args []string) error {
 	if opts.validateOnly {
 		return validateEvalReduceScenarioSet(cmd, opts.scenarioSetPath, opts.runsDir)
 	}
-	return executeEvalReduce(cmd, opts)
+	if strings.TrimSpace(opts.skillFlag) == "" {
+		return errfmt.Errorf("--skill is required")
+	}
+	cmd.SilenceUsage = true
+	set, _, err := loadEvalScenarioSet(cmd, opts.scenarioSetPath)
+	if err != nil {
+		return err
+	}
+	projectRoot := resolveOptionalProjectRoot(cmd)
+	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, projectRoot, opts.skillFlag)
+	if err != nil {
+		return err
+	}
+
+	ctx := concurrency.ContextOrBackground(cmd.Context())
+
+	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
+	// and size/effect without mutating or reducing the skill.
+	if opts.baselineProbeOnly && strings.TrimSpace(opts.candidateFile) == "" {
+		return runBaselineProbeMode(ctx, cmd.OutOrStdout(), opts, skillID, originalText, set)
+	}
+
+	return runSkillReductionMode(ctx, cmd, opts, projectRoot, skillID, originalText, opts.importedFlag || detectedImported, set)
 }
 
 func validateEvalReduceScenarioSet(cmd *cobra.Command, scenarioSetPath, runsDir string) error {
@@ -205,30 +228,24 @@ func validateEvalReduceScenarioSet(cmd *cobra.Command, scenarioSetPath, runsDir 
 	return nil
 }
 
-func executeEvalReduce(cmd *cobra.Command, opts evalReduceOptions) error {
-	if strings.TrimSpace(opts.skillFlag) == "" {
-		return errfmt.Errorf("--skill is required")
+func runBaselineProbeMode(ctx context.Context, out io.Writer, opts evalReduceOptions, skillID, originalText string, set *eval.EvalScenarioSet) error {
+	if opts.repeats > 1 {
+		return errfmt.Errorf("--baseline-probe grades a single run per arm and cannot be combined with --repeats %d (omit --repeats or set --repeats 1)", opts.repeats)
 	}
-	set, root, err := loadEvalScenarioSet(cmd, opts.scenarioSetPath)
+	probe, err := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(opts.runsDir), nil)
 	if err != nil {
 		return err
 	}
-	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, root, opts.skillFlag)
-	if err != nil {
-		return err
-	}
-	isImported := opts.importedFlag || detectedImported
+	return renderBaselineProbeReport(out, opts.formatFlag, probe)
+}
 
-	ctx := concurrency.ContextOrBackground(cmd.Context())
-
-	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
-	// and size/effect without mutating or reducing the skill.
-	if opts.baselineProbeOnly && strings.TrimSpace(opts.candidateFile) == "" {
-		probe, probeErr := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(opts.runsDir), nil)
-		if probeErr != nil {
-			return probeErr
+func runSkillReductionMode(ctx context.Context, cmd *cobra.Command, opts evalReduceOptions, projectRoot, skillID, originalText string, isImported bool, set *eval.EvalScenarioSet) error {
+	saveSnapshot := opts.saveSnapshot
+	if projectRoot == "" {
+		if cmd.Flags().Changed("save-snapshot") && saveSnapshot {
+			return errfmt.Errorf("--save-snapshot requires a zqk project root (no .zqk directory found); pass --save-snapshot=false to evaluate without saving a snapshot")
 		}
-		return renderBaselineProbeReport(cmd.OutOrStdout(), opts.formatFlag, probe)
+		saveSnapshot = false
 	}
 
 	var candidateText string
@@ -241,7 +258,7 @@ func executeEvalReduce(cmd *cobra.Command, opts evalReduceOptions) error {
 	}
 
 	result, err := eval.EvaluateSkillReduction(ctx, eval.SkillReductionInput{
-		ProjectRoot:   root,
+		ProjectRoot:   projectRoot,
 		SkillID:       skillID,
 		OriginalText:  originalText,
 		CandidateText: candidateText,
@@ -250,13 +267,19 @@ func executeEvalReduce(cmd *cobra.Command, opts evalReduceOptions) error {
 		ScenarioSet:   set,
 		RunsDir:       strings.TrimSpace(opts.runsDir),
 		Repeats:       opts.repeats,
-		SaveSnapshot:  opts.saveSnapshot,
+		SaveSnapshot:  saveSnapshot,
 	})
 	if err != nil {
 		return err
 	}
 
-	return renderReductionReport(cmd.OutOrStdout(), opts.formatFlag, result)
+	if renderErr := renderReductionReport(cmd.OutOrStdout(), opts.formatFlag, result); renderErr != nil {
+		return renderErr
+	}
+	if strings.TrimSpace(opts.candidateFile) != "" && !result.Accepted {
+		return errfmt.Errorf("candidate reduction rejected (%s): %s", result.Recommendation, strings.Join(result.Reasons, "; "))
+	}
+	return nil
 }
 
 func splitCSVTargets(raw string) []string {

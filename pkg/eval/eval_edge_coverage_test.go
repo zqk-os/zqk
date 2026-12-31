@@ -410,6 +410,14 @@ func TestParityRunnerAndSkillReductionBoundaries(t *testing.T) {
 	if err != nil || gotDir != run1Dir {
 		t.Fatalf("prepareArmRunDir repeat = %q, err=%v", gotDir, err)
 	}
+	// Missing repeat-2 must fail closed (no fallback to base folder or fixtures).
+	if _, _, err := prepareArmRunDir(ctx, EvalArmOriginalPrompt, set.Scenarios[0], fixDir, "SK-1", "agent_skill", "p", ParityEvalConfig{RunsDir: runsDir}, 2); err == nil {
+		t.Fatal("prepareArmRunDir missing repeat-2 must fail closed")
+	}
+	// Missing base folder for repeatIdx=0 must fail closed even when run-1 exists.
+	if _, _, err := prepareArmRunDir(ctx, EvalArmBaseline, set.Scenarios[0], fixDir, "SK-1", "agent_skill", "p", ParityEvalConfig{RunsDir: runsDir}, 0); err == nil {
+		t.Fatal("prepareArmRunDir missing base folder must fail closed")
+	}
 	if resolveScenarioFixturesDir(&EvalScenarioSet{BaseDir: root}, EvalScenario{}) != root {
 		t.Fatal("empty FixturesDir should return set.BaseDir")
 	}

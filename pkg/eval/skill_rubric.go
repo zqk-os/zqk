@@ -502,6 +502,9 @@ func resolveRunFiles(runDir, target string) ([]string, error) {
 	if trimmed == "" {
 		return listRelativeFiles(runDir)
 	}
+	if isNestedRepeatPath(trimmed) {
+		return nil, nil
+	}
 	// Check exact file match first.
 	direct := filepath.Join(runDir, filepath.FromSlash(trimmed))
 	if info, err := fileutil.Stat(direct); err == nil && !info.IsDir() {
@@ -528,7 +531,13 @@ func listRelativeFiles(root string) ([]string, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d == nil || d.IsDir() {
+		if d == nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != root && isRunRepeatDirName(d.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
@@ -543,6 +552,31 @@ func listRelativeFiles(root string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+func isRunRepeatDirName(name string) bool {
+	if !strings.HasPrefix(name, "run-") {
+		return false
+	}
+	suffix := strings.TrimPrefix(name, "run-")
+	if suffix == "" {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isNestedRepeatPath(target string) bool {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(target)))
+	firstSeg := clean
+	if idx := strings.IndexByte(clean, '/'); idx >= 0 {
+		firstSeg = clean[:idx]
+	}
+	return isRunRepeatDirName(firstSeg)
 }
 
 func matchesFilePattern(relSlash, pattern string) bool {
