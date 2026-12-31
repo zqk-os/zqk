@@ -145,7 +145,7 @@ func parseConvergenceMeasureFlags(cmd *cobra.Command, args []string) (*convergen
 
 func renderTestFailuresConvergenceTable(
 	cmd *cobra.Command,
-	snap *schedpkg.TestBundleConvergenceSnapshot,
+	snap *schedpkg.TestConvergenceSnapshot,
 	rollupCore map[string]any,
 	persistOut *persistSessionOutcome,
 	opts *convergenceMeasureFlags,
@@ -236,7 +236,7 @@ const msgPromotionNotReadyNoHealth = "no test-bundle health lines recorded; run 
 // convergenceMeasureResult is the health-backed outcome of one measure run. A nil result means the
 // session uses a non-health evaluation surface (e.g. CEF diamond scorecard).
 type convergenceMeasureResult struct {
-	snap          *schedpkg.TestBundleConvergenceSnapshot
+	snap          *schedpkg.TestConvergenceSnapshot
 	healthMissing bool
 }
 
@@ -320,7 +320,7 @@ func runConvergenceMeasure(cliCtx *cli.Context, cmd *cobra.Command, args []strin
 		}
 	}
 
-	snap := schedpkg.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := schedpkg.BuildTestConvergenceSnapshot(projectRoot, lines)
 
 	var persistOut *persistSessionOutcome
 	if opts.persistSession && strings.TrimSpace(opts.sessionID) != emptyValue {
@@ -376,7 +376,7 @@ func runConvergenceSessionPersist(
 	cliCtx *cli.Context,
 	cmd *cobra.Command,
 	sessionID string,
-	snap *schedpkg.TestBundleConvergenceSnapshot,
+	snap *schedpkg.TestConvergenceSnapshot,
 	effCurrentPhase, effFlowVariant string,
 	sessionRoutingMeta map[string]any,
 	beforeStateSnapshot map[string]any,
@@ -427,7 +427,7 @@ func runConvergenceSessionPersist(
 
 // buildConvergenceOutputMap builds the JSON/YAML document for scheduler convergence measure.
 // When sessionID is non-empty, adds convergence_session_id and suggested_convergence_session_fields.
-func buildConvergenceOutputMap(snap *schedpkg.TestBundleConvergenceSnapshot, sessionID, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any, persist *persistSessionOutcome, rollupCore map[string]any) (map[string]any, error) {
+func buildConvergenceOutputMap(snap *schedpkg.TestConvergenceSnapshot, sessionID, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any, persist *persistSessionOutcome, rollupCore map[string]any) (map[string]any, error) {
 	if sessionID == emptyValue {
 		raw, err := json.Marshal(snap)
 		if err != nil {
@@ -488,7 +488,7 @@ func buildConvergenceOutputMap(snap *schedpkg.TestBundleConvergenceSnapshot, ses
 }
 
 // marshalConvergenceOutputJSON encodes the snapshot for tests and callers that need raw bytes.
-func marshalConvergenceOutputJSON(snap *schedpkg.TestBundleConvergenceSnapshot, sessionID, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any, persist *persistSessionOutcome, rollupCore map[string]any) ([]byte, error) {
+func marshalConvergenceOutputJSON(snap *schedpkg.TestConvergenceSnapshot, sessionID, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any, persist *persistSessionOutcome, rollupCore map[string]any) ([]byte, error) {
 	m, err := buildConvergenceOutputMap(snap, sessionID, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds, persist, rollupCore)
 	if err != nil {
 		return nil, err
@@ -496,7 +496,7 @@ func marshalConvergenceOutputJSON(snap *schedpkg.TestBundleConvergenceSnapshot, 
 	return json.MarshalIndent(m, "", "  ")
 }
 
-func summarizeSuggestedSessionFields(snap *schedpkg.TestBundleConvergenceSnapshot, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any) (string, error) {
+func summarizeSuggestedSessionFields(snap *schedpkg.TestConvergenceSnapshot, effCurrentPhase, effFlowVariant string, sessionRoutingMeta map[string]any, beforeStateSnapshot map[string]any, stampTombstone bool, sessionPredictions map[string]any, finalizeDebrief bool, debriefNotes string, sessionThresholds map[string]any) (string, error) {
 	sug, err := schedpkg.BuildSuggestedConvergenceSessionFields(snap, effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, stampTombstone, sessionPredictions, finalizeDebrief, debriefNotes, sessionThresholds)
 	if err != nil {
 		return "", err

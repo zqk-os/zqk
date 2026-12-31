@@ -13,7 +13,7 @@ import (
 func TestBuildTestBundleConvergenceSnapshot_Empty(t *testing.T) {
 	t.Parallel()
 	d := t.TempDir()
-	s := BuildTestBundleConvergenceSnapshot(d, nil)
+	s := BuildTestConvergenceSnapshot(d, nil)
 	if s.DeltaAssessment != "unknown" {
 		t.Fatalf("delta: got %q", s.DeltaAssessment)
 	}
@@ -40,7 +40,7 @@ func TestBuildTestBundleConvergenceSnapshot_TrendingAway(t *testing.T) {
 			KeySuggestedRerunCommands:   []any{"go test ./pkg/foo -run TestX -timeout 60s"},
 		},
 	}
-	s := BuildTestBundleConvergenceSnapshot(d, lines)
+	s := BuildTestConvergenceSnapshot(d, lines)
 	if s.DeltaAssessment != "trending_away" {
 		t.Fatalf("delta: got %q want trending_away", s.DeltaAssessment)
 	}
@@ -78,7 +78,7 @@ func TestBuildTestBundleConvergenceSnapshot_RecoveredFailureSameFingerprint_IsNe
 			KeyTestOutcome:              "pass",
 		},
 	}
-	s := BuildTestBundleConvergenceSnapshot(d, lines)
+	s := BuildTestConvergenceSnapshot(d, lines)
 	if s.DeltaAssessment != "neutral" {
 		t.Fatalf("delta: got %q want neutral (later pass supersedes earlier fail for same fingerprint)", s.DeltaAssessment)
 	}
@@ -104,7 +104,7 @@ func TestBuildTestBundleConvergenceSnapshot_Neutral(t *testing.T) {
 			KeyTestOutcome:              "pass",
 		},
 	}
-	s := BuildTestBundleConvergenceSnapshot(d, lines)
+	s := BuildTestConvergenceSnapshot(d, lines)
 	if s.DeltaAssessment != "neutral" {
 		t.Fatalf("delta: got %q", s.DeltaAssessment)
 	}
@@ -141,7 +141,7 @@ func TestBuildTestBundleConvergenceSnapshot_QuarantinedFlake_IsNotGreen(t *testi
 			KeyTestOutcome:              "pass",
 		},
 	}
-	s := BuildTestBundleConvergenceSnapshot(d, lines)
+	s := BuildTestConvergenceSnapshot(d, lines)
 	if s.DeltaAssessment == "neutral" {
 		t.Fatalf("delta: got %q want trending_away (quarantined flake cannot be neutral)", s.DeltaAssessment)
 	}

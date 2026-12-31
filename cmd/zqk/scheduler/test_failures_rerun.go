@@ -70,11 +70,11 @@ func collectRerunFailuresByPackage(cfg *testFailuresFilterConfig) (map[string][]
 	failuresByPackage := make(map[string][]string)
 
 	callbackLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, "callbacks")
-	testBundlesEventsPath := filepath.Join(schedpkg.JobLogsTestBundlesDir(cfg.ProjectRoot), "events.jsonl")
+	testHealthPath := schedpkg.ResolveTestHealthReadPath(cfg.ProjectRoot)
 	_, errCallbacks := fileutil.Stat(callbackLogsDir)
-	_, errBundles := fileutil.Stat(testBundlesEventsPath)
-	if errCallbacks != nil && errBundles != nil {
-		return nil, errfmt.Errorf("no callback logs or test-bundle events found. Run some tests first")
+	_, errHealth := fileutil.Stat(testHealthPath)
+	if errCallbacks != nil && errHealth != nil {
+		return nil, errfmt.Errorf("no callback logs or test health records found. Run some tests first")
 	}
 
 	if errCallbacks == nil {
@@ -93,7 +93,7 @@ func collectRerunFailuresByPackage(cfg *testFailuresFilterConfig) (map[string][]
 	}
 
 	var extraTotal int
-	if errBundles == nil {
+	if errHealth == nil {
 		if err := mergeTestBundleEventFailures(cfg.ProjectRoot, cfg.CutoffTime, cfg.PackageFilter, failuresByPackage, &extraTotal); err != nil {
 			return nil, err
 		}

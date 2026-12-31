@@ -76,7 +76,7 @@ func setupAppliedConvergenceLifecycleBundle(t *testing.T) (
 // writeHealthJSONLines writes .zqk/logs/scheduler/cvs/test-bundles/health.jsonl (one JSON object per line).
 func writeHealthJSONLines(t *testing.T, projectRoot string, lines []map[string]any) {
 	t.Helper()
-	p := scheduler.TestBundlesHealthFilePath(projectRoot)
+	p := scheduler.TestHealthFilePath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(p)); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}
@@ -111,11 +111,11 @@ func TestConvergenceLifecycleBundle_MeasureAndApplySuggestedUpdate(t *testing.T)
 		},
 	})
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 	if snap.DeltaAssessment != "neutral" {
 		t.Fatalf("delta_assessment: got %q want neutral", snap.DeltaAssessment)
 	}
@@ -180,7 +180,7 @@ func TestConvergenceLifecycleBundle_RemediateThenGreenTwoIterations(t *testing.T
 
 	ctx, secCtx, provider, cvsID, projectRoot := setupAppliedConvergenceLifecycleBundle(t)
 
-	healthPath := scheduler.TestBundlesHealthFilePath(projectRoot)
+	healthPath := scheduler.TestHealthFilePath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(healthPath)); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}
@@ -201,11 +201,11 @@ func TestConvergenceLifecycleBundle_RemediateThenGreenTwoIterations(t *testing.T
 		t.Fatalf("write health.jsonl: %v", err)
 	}
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap1 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap1 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 	if snap1.DeltaAssessment != "trending_away" {
 		t.Fatalf("iteration1 delta_assessment: got %q want trending_away", snap1.DeltaAssessment)
 	}
@@ -272,11 +272,11 @@ func TestConvergenceLifecycleBundle_RemediateThenGreenTwoIterations(t *testing.T
 		t.Fatalf("close health: %v", err)
 	}
 
-	lines2, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines2, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap2 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines2)
+	snap2 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines2)
 	if snap2.DeltaAssessment != "neutral" {
 		t.Fatalf("iteration2 delta_assessment: got %q want neutral", snap2.DeltaAssessment)
 	}
@@ -344,11 +344,11 @@ func TestConvergenceLifecycleBundle_StampTombstoneAndDisparity(t *testing.T) {
 		},
 	})
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap0 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap0 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 	effCP, effFV, meta, beforeSnap, predictions, sessionTh, err := scheduler.ResolveConvergenceRoutingSession(
 		ctx, provider, secCtx, cvsID, "", "", false,
 	)
@@ -391,11 +391,11 @@ func TestConvergenceLifecycleBundle_StampTombstoneAndDisparity(t *testing.T) {
 		},
 	})
 
-	lines2, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines2, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap1 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines2)
+	snap1 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines2)
 	if snap1.DeltaAssessment != "trending_away" {
 		t.Fatalf("delta: got %q want trending_away", snap1.DeltaAssessment)
 	}
@@ -452,11 +452,11 @@ func TestConvergenceLifecycleBundle_FinalizeDebriefAndDebriefNotes(t *testing.T)
 		},
 	})
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 
 	effCP, effFV, meta, beforeSnap, predictions, sessionTh, err := scheduler.ResolveConvergenceRoutingSession(
 		ctx, provider, secCtx, cvsID, "", "", false,
@@ -534,11 +534,11 @@ func TestConvergenceLifecycleBundle_SchedulerFastRoutingProfileViaFlag(t *testin
 		},
 	})
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 
 	effCP, effFV, meta, beforeSnap, predictions, sessionTh, err := scheduler.ResolveConvergenceRoutingSession(
 		ctx, provider, secCtx, cvsID, "", "scheduler_fast", false,
@@ -580,11 +580,11 @@ func TestConvergenceLifecycleBundle_SkipSessionContextDoesNotReadCVS(t *testing.
 		},
 	})
 
-	lines, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	snap := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines)
 
 	effCP, effFV, meta, beforeSnap, predictions, sessionTh, err := scheduler.ResolveConvergenceRoutingSession(
 		ctx, provider, secCtx, cvsID, "", "", true,
@@ -617,7 +617,7 @@ func TestConvergenceLifecycleBundle_RemediateToExitThreeIterations(t *testing.T)
 
 	ctx, secCtx, provider, cvsID, projectRoot := setupAppliedConvergenceLifecycleBundle(t)
 
-	healthPath := scheduler.TestBundlesHealthFilePath(projectRoot)
+	healthPath := scheduler.TestHealthFilePath(projectRoot)
 	if err := fileutil.EnsureDir(filepath.Dir(healthPath)); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}
@@ -638,11 +638,11 @@ func TestConvergenceLifecycleBundle_RemediateToExitThreeIterations(t *testing.T)
 		t.Fatalf("write health: %v", err)
 	}
 
-	lines1, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines1, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	s1 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines1)
+	s1 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines1)
 	eff1, effv1, m1, b1snap, p1, th1, err := scheduler.ResolveConvergenceRoutingSession(ctx, provider, secCtx, cvsID, "", "", false)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -676,11 +676,11 @@ func TestConvergenceLifecycleBundle_RemediateToExitThreeIterations(t *testing.T)
 	}
 	_ = f.Close()
 
-	lines2, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines2, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	s2 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines2)
+	s2 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines2)
 	eff2, effv2, m2, b2snap, p2, th2, err := scheduler.ResolveConvergenceRoutingSession(ctx, provider, secCtx, cvsID, "", "", false)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -703,11 +703,11 @@ func TestConvergenceLifecycleBundle_RemediateToExitThreeIterations(t *testing.T)
 		},
 	})
 
-	lines3, err := scheduler.ReadTestBundleHealthTailLines(stdcontext.Background(), projectRoot, 50)
+	lines3, err := scheduler.ReadTestHealthTailLines(stdcontext.Background(), projectRoot, 50)
 	if err != nil {
-		t.Fatalf("ReadTestBundleHealthTailLines: %v", err)
+		t.Fatalf("ReadTestHealthTailLines: %v", err)
 	}
-	s3 := scheduler.BuildTestBundleConvergenceSnapshot(projectRoot, lines3)
+	s3 := scheduler.BuildTestConvergenceSnapshot(projectRoot, lines3)
 	if s3.DeltaAssessment != "neutral" || !s3.ReadyForSessionCompletion {
 		t.Fatalf("iter3 snap: delta=%q ready=%v blocked=%v", s3.DeltaAssessment, s3.ReadyForSessionCompletion, s3.SessionCompletionBlockedReasons)
 	}

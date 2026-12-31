@@ -17,16 +17,16 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// TestBundleHealthJSONLMaxToken is the maximum JSONL line length for test-bundles/health.jsonl
+// TestHealthJSONLMaxToken is the maximum JSONL line length for test-health/health.jsonl
 // (entries can include long suggested_rerun_commands arrays).
-const TestBundleHealthJSONLMaxToken = 1024 * 1024
+const TestHealthJSONLMaxToken = 1024 * 1024
 
-// NewTestBundleHealthJSONLScanner returns a bufio.Scanner suitable for reading health.jsonl lines
+// NewTestHealthJSONLScanner returns a bufio.Scanner suitable for reading health.jsonl lines
 // that may exceed the default scanner token limit.
-func NewTestBundleHealthJSONLScanner(r io.Reader) *bufio.Scanner {
+func NewTestHealthJSONLScanner(r io.Reader) *bufio.Scanner {
 	sc := bufio.NewScanner(r)
-	buf := make([]byte, TestBundleHealthJSONLMaxToken)
-	sc.Buffer(buf, TestBundleHealthJSONLMaxToken)
+	buf := make([]byte, TestHealthJSONLMaxToken)
+	sc.Buffer(buf, TestHealthJSONLMaxToken)
 	return sc
 }
 
@@ -37,10 +37,10 @@ const ConvergenceNoHealthLinesHint = "No health lines in window; run `zqk test r
 // DefaultConvergenceHeartbeatStaleAfter is the default age after which health.jsonl is considered stale for automation.
 const DefaultConvergenceHeartbeatStaleAfter = 15 * time.Minute
 
-// TestBundleConvergenceSnapshot is structured state derived from test-bundles/health.jsonl for
+// TestConvergenceSnapshot is structured state derived from test-health/health.jsonl for
 // convergence_session fields (after_state_snapshot, delta_assessment, last_measurement_at) and
 // for automation triggers (heartbeat, suggested reruns).
-type TestBundleConvergenceSnapshot struct {
+type TestConvergenceSnapshot struct {
 	HealthWatermarkRFC3339 string `json:"health_watermark_rfc3339"`
 	LinesInWindow          int    `json:"lines_in_window"`
 	DeltaAssessment        string `json:"delta_assessment"` // trending_toward | trending_away | neutral | unknown
@@ -95,15 +95,23 @@ var healthJSONLScanYieldInterval = 64
 // number (including blank lines) so cancellation can be triggered deterministically mid-read.
 var testHookAfterHealthJSONLScanLine func(lineNumber int)
 
-// ReadTestBundleHealthTailLines reads up to maxLines non-empty JSON objects from the end of
-// .zqk/logs/scheduler/cvs/test-bundles/health.jsonl. Lines that fail to parse are skipped.
+// ReadTestHealthTailLines reads up to maxLines non-empty JSON objects from the end of
+// .zqk/logs/scheduler/cvs/test-health/health.jsonl (falling back to the legacy test-bundles/health.jsonl
+// path if needed). Lines that fail to parse are skipped.
 // Pass a cancellable context (e.g. scheduler job execution context) so large files do not ignore timeouts.
-func ReadTestBundleHealthTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
+func ReadTestHealthTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
 	if projectRoot == emptyValue {
 		return nil, errfmt.Errorf("project root required")
 	}
-	path := TestBundlesHealthFilePath(projectRoot)
+	path := ResolveTestHealthReadPath(projectRoot)
 	return readTestBundleSharedJSONLTail(ctx, path, maxLines)
+}
+
+// ReadTestBundleHealthTailLines is a deprecated alias for ReadTestHealthTailLines.
+//
+// Deprecated: Use ReadTestHealthTailLines.
+func ReadTestBundleHealthTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
+	return ReadTestHealthTailLines(ctx, projectRoot, maxLines)
 }
 
 // ReadTestBundleProgressTailLines reads up to maxLines non-empty JSON objects from the end of progress.jsonl.
@@ -127,7 +135,7 @@ func readTestBundleSharedJSONLTail(ctx context.Context, path string, maxLines in
 	return fileutil.WithOpenedFile(path, func(f *fileutil.File) ([]map[string]any, error) {
 
 		var raw []string
-		sc := NewTestBundleHealthJSONLScanner(f)
+		sc := NewTestHealthJSONLScanner(f)
 		n := 0
 		for sc.Scan() {
 			n++
@@ -231,7 +239,7 @@ func readTriggerQueuePending(projectRoot string) int {
 }
 
 // applySessionCompletionGates sets ReadyForSessionCompletion, SessionCompletionBlockedReasons, and SessionCompletionNote.
-func applySessionCompletionGates(out *TestBundleConvergenceSnapshot) {
+func applySessionCompletionGates(out *TestConvergenceSnapshot) {
 	var reasons []string
 	if len(out.FailingFingerprintsNow) > 0 {
 		reasons = append(reasons, "one or more bundle fingerprints have latest outcome fail/test_fail/timeout")
@@ -261,11 +269,11 @@ func applySessionCompletionGates(out *TestBundleConvergenceSnapshot) {
 	}
 }
 
-// BuildTestBundleConvergenceSnapshot computes delta_assessment and related fields from parsed health lines
+// BuildTestConvergenceSnapshot computes delta_assessment and related fields from parsed health lines
 // (oldest to newest within the window). Last line per fingerprint wins for outcome.
 // projectRoot is used to read the scheduler trigger queue (pending work). Pass "" in unit tests to skip queue depth.
-func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]any) *TestBundleConvergenceSnapshot {
-	out := &TestBundleConvergenceSnapshot{
+func BuildTestConvergenceSnapshot(projectRoot string, lines []map[string]any) *TestConvergenceSnapshot {
+	out := &TestConvergenceSnapshot{
 		LinesInWindow:               len(lines),
 		FingerprintLatestOutcome:    make(map[string]string),
 		SuggestedRerunByFingerprint: make(map[string][]string),
@@ -299,7 +307,7 @@ func BuildTestBundleConvergenceSnapshot(projectRoot string, lines []map[string]a
 
 func applyHealthLinesToSnapshot(
 	lines []map[string]any,
-	out *TestBundleConvergenceSnapshot,
+	out *TestConvergenceSnapshot,
 	openBadFingerprint map[string]struct{},
 ) string {
 	var lastTS string
@@ -327,7 +335,7 @@ func applyHealthLinesToSnapshot(
 func applyLiveProgressToSnapshot(
 	projectRoot string,
 	lines []map[string]any,
-	out *TestBundleConvergenceSnapshot,
+	out *TestConvergenceSnapshot,
 	openBadFingerprint map[string]struct{},
 ) {
 	// 1. Process verification_signals from lines (health.jsonl)
@@ -384,7 +392,7 @@ func applyLiveProgressToSnapshot(
 	}
 }
 
-func tallyConvergenceSnapshotOutcomes(out *TestBundleConvergenceSnapshot) {
+func tallyConvergenceSnapshotOutcomes(out *TestConvergenceSnapshot) {
 	var failing, flaking, buildFailing []string
 	var passCount, flakeCount, failCount, buildFailCount int
 	for fp, o := range out.FingerprintLatestOutcome {
@@ -416,7 +424,7 @@ func tallyConvergenceSnapshotOutcomes(out *TestBundleConvergenceSnapshot) {
 	out.BuildFailCount = buildFailCount
 }
 
-func populateConvergenceDeltaAndHeartbeat(out *TestBundleConvergenceSnapshot, lastTS string) {
+func populateConvergenceDeltaAndHeartbeat(out *TestConvergenceSnapshot, lastTS string) {
 	switch {
 	case len(out.FlakingFingerprintsNow) > 0:
 		out.DeltaAssessment = "trending_away"
@@ -449,15 +457,15 @@ func populateConvergenceDeltaAndHeartbeat(out *TestBundleConvergenceSnapshot, la
 	}
 }
 
-// fillPrimaryMeasurementOutcomeFromRollup sets PrimaryMeasurementOutcome* using the same bundle-only
+// fillPrimaryMeasurementOutcomeFromRollup sets PrimaryMeasurementOutcome* using the same test-health
 // slice as rollup_status_core when literal gates are not run (gatesSkipped=true).
-func fillPrimaryMeasurementOutcomeFromRollup(out *TestBundleConvergenceSnapshot) {
-	tb := convergerollup.TestBundleInput{
+func fillPrimaryMeasurementOutcomeFromRollup(out *TestConvergenceSnapshot) {
+	th := convergerollup.TestHealthInput{
 		ReadyForSessionCompletion: out.ReadyForSessionCompletion,
 		FailingFingerprintsNow:    out.FailingFingerprintsNow,
 		DeltaAssessment:           out.DeltaAssessment,
 	}
-	st, blockers, readyForParentCompletion, recommendedNext := convergerollup.ComputeRollupStatus(tb, 0, 0, nil, "", nil)
+	st, blockers, readyForParentCompletion, recommendedNext := convergerollup.ComputeRollupStatus(th, 0, 0, nil, "", nil)
 	_ = readyForParentCompletion // Acknowledged
 	_ = recommendedNext          // Acknowledged
 	pm, detail := convergerollup.ComputePrimaryMeasurementOutcome(st, blockers, "", 0, 0, true)
@@ -474,7 +482,7 @@ func findFingerprintForPattern(projectRoot, pattern string) string {
 	if len(pattern) >= 24 && !strings.Contains(pattern, " ") {
 		return pattern
 	}
-	fp := FingerprintBundleCommand(pattern)
+	fp := FingerprintTestCommand(pattern)
 	if projectRoot == "" {
 		return fp
 	}

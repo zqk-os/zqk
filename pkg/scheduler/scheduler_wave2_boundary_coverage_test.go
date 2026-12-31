@@ -156,7 +156,7 @@ func TestBoundaryW2_ApplyLiveProgressAndSuggestedFields(t *testing.T) {
 		`{"bundle_command_fingerprint":"","event_type":"started"}` + "\n"
 	require.NoError(t, fileutil.WriteSecureFile(progPath, []byte(progLines)))
 
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		FingerprintLatestOutcome:    map[string]string{"fp-pass": "fail"},
 		SuggestedRerunByFingerprint: map[string][]string{"fp-pass": {"go test ./..."}},
 	}
@@ -187,8 +187,8 @@ func TestBoundaryW2_ApplyLiveProgressAndSuggestedFields(t *testing.T) {
 	assert.Len(t, pmScalar[objects.FieldKeyNotes], 2)
 
 	// BuildNextActionText matrix.
-	assert.Contains(t, BuildNextActionText(&TestBundleConvergenceSnapshot{NextActionHint: "Trigger queue pending"}), "Trigger queue")
-	assert.Contains(t, BuildNextActionText(&TestBundleConvergenceSnapshot{
+	assert.Contains(t, BuildNextActionText(&TestConvergenceSnapshot{NextActionHint: "Trigger queue pending"}), "Trigger queue")
+	assert.Contains(t, BuildNextActionText(&TestConvergenceSnapshot{
 		FailingFingerprintsNow:      []string{"fp-1"},
 		SuggestedRerunByFingerprint: map[string][]string{"fp-1": {"zqk test run T1"}},
 	}), "Suggested reruns")
@@ -522,7 +522,7 @@ func TestBoundaryW2_EvaluationAdaptersAndIdleCleanup(t *testing.T) {
 		objects.FieldKeyDesiredEndState: "Green",
 		"outcome_character":             "expected",
 	}))
-	healthPath := TestBundlesHealthFilePath(root)
+	healthPath := TestHealthFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(fmt.Sprintf(`{"timestamp":%q,"job_id":"SCH-run-adp","test_outcome":"pass","bundle_command_fingerprint":"fp-adp"}`+"\n", nowTS))))
 	cvsObj, err := store.Read(ctx, sec, cvsID)
@@ -558,7 +558,7 @@ func TestBoundaryW2_CriticalPackagesHealthSlackAndThreadCount(t *testing.T) {
 			objects.FieldKeyMetadata:       map[string]any{KeyTestBundleMetaPackagePath: spec.pkg},
 		}))
 	}
-	healthPath := TestBundlesHealthFilePath(root)
+	healthPath := TestHealthFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	hLines := fmt.Sprintf(`{"job_id":"SCH-run-crit-sched","test_outcome":"pass","source":"ghost","timestamp":%q}`+"\n", now.Format(time.RFC3339)) +
 		fmt.Sprintf(`{"job_id":"SCH-run-crit-sched","test_outcome":"pass","timestamp":%q}`+"\n", now.Add(-10*time.Minute).Format(time.RFC3339)) +

@@ -140,7 +140,7 @@ func TestBoundaryW3_ReportBackgroundRunningAndStatusBranches(t *testing.T) {
 func TestBoundaryW3_ConvergenceNoSessionTombstoneAndNestLink(t *testing.T) {
 	proj, sp, sec := newBoundarySchedProjWithStore(t)
 
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	nowTS := time.Now().UTC().Format(time.RFC3339)
 	hLine := fmt.Sprintf(`{"timestamp":%q,"job_id":"SCH-run-w3","test_outcome":"pass","bundle_command_fingerprint":"fp-w3"}`+"\n", nowTS)
@@ -623,7 +623,7 @@ func TestBoundaryW3_MergeBundleFailuresAndStageCreateBLIs(t *testing.T) {
 	require.NoError(t, mergeTestBundleEventFailures(proj.Root, now.Add(-time.Hour), "", byPkg, &total))
 	assert.Equal(t, 0, total)
 
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	lines := "\n{bad-json\n" +
 		fmt.Sprintf(`{"timestamp":%q,"event_type":"failed","test_failures":["TestOld"]}`+"\n", now.Add(-48*time.Hour).Format(time.RFC3339)) +
@@ -752,7 +752,7 @@ func TestBoundaryW3_RestartForceHealthJSONAndAgentPromptFormat(t *testing.T) {
 		objects.FieldKeyCurrentPhase: "c2_triage", objects.FieldKeyHypothesis: "Hyp",
 		objects.FieldKeyDesiredEndState: "Green", "outcome_character": "expected",
 	}))
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	hLine := fmt.Sprintf(`{"timestamp":%q,"job_id":"SCH-run-ap","test_outcome":"pass","bundle_command_fingerprint":"fp-ap"}`+"\n", time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(hLine)))
@@ -1086,7 +1086,7 @@ func TestBoundaryW3_ConvergenceFormatsAndGhostStuckJobs(t *testing.T) {
 	assert.Equal(t, "Abandoned", stuck[0].Outcome)
 
 	// 2. Seed health.jsonl + real convergence_session and exercise runTestFailuresConvergenceWithArgs.
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	line := fmt.Sprintf(`{"timestamp":%q,"bundle_command_fingerprint":"w3-fp","test_outcome":"pass"}`+"\n", now.Format(time.RFC3339))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(line)))
