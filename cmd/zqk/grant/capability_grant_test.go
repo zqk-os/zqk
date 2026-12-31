@@ -65,6 +65,8 @@ func TestGrantCLI_CapabilityRequestApproveListRevokeLifecycle(t *testing.T) {
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(projectRoot, ".zqk", "process"), paths.DirPerm755))
 	pub, pemPath, hexPath, seedHexPath := setupEd25519KeyFiles(t)
 	keyID := guard.Ed25519KeyID(pub)
+	require.NoError(t, fileutil.MkdirAll(guard.TrustedKeysDir(projectRoot), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(guard.TrustedKeysDir(projectRoot), "approver.pub"), []byte(hex.EncodeToString(pub)+"\n"), paths.FilePerm600))
 
 	// 1. Empty capability list before any grants are approved.
 	out, err := runGrantCmd(t, projectRoot, "list", "--capability")
