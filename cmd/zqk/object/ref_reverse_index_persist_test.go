@@ -241,21 +241,13 @@ func TestRefAddRemove_IdempotentAndRejectedPreservePersistedIndexIntegrity(t *te
 	}
 }
 
-func seedSubprocessPlanAndBLIFixtures(t *testing.T, root string) {
-	t.Helper()
-	storage.SetCacheOperationHandler(func(*pkgctx.CacheContext) error { return nil })
-	fs, err := storage.GetFileObjectStorage(root)
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	cliCtx := storage.WithCLIOperation(ctx)
+type subprocessFixture struct {
+	obj    map[string]any
+	status string
+}
 
-	fixtures := []struct {
-		obj    map[string]any
-		status string
-	}{
+func subprocessPlanFixtures() []subprocessFixture {
+	return []subprocessFixture{
 		{
 			obj: map[string]any{
 				objects.FieldKeyID:            "ACC-REV-SUB-001",
@@ -319,7 +311,20 @@ func seedSubprocessPlanAndBLIFixtures(t *testing.T, root string) {
 			status: objects.ObjectStatusNotStarted,
 		},
 	}
-	for _, f := range fixtures {
+}
+
+func seedSubprocessPlanAndBLIFixtures(t *testing.T, root string) {
+	t.Helper()
+	storage.SetCacheOperationHandler(func(*pkgctx.CacheContext) error { return nil })
+	fs, err := storage.GetFileObjectStorage(root)
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	cliCtx := storage.WithCLIOperation(ctx)
+
+	for _, f := range subprocessPlanFixtures() {
 		storage.CreateCASVisible(t, fs, cliCtx, secCtx, f.obj, f.status)
 	}
 
