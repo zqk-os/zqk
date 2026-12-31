@@ -57,32 +57,34 @@ const (
 	// These are intentionally NOT objects.FieldKey* — the FieldKey literal fixer only
 	// rewrites wires registered in pkg/objects/field_keys.go, so mixed maps look "half
 	// fixed" unless feed code uses these JSONField* constants for the rest.
-	JSONFieldEventID         = "event_id"
-	JSONFieldInReplyTo       = "in_reply_to"
-	JSONFieldToAgentID       = "to_agent_id"
-	JSONFieldFromAgentID     = "from_agent_id"
-	JSONFieldAgentID         = "agent_id"
-	JSONFieldMessage         = "message"
-	JSONFieldTimestamp       = "timestamp"
-	JSONFieldSender          = "sender"
-	JSONFieldFeedID          = "feed_id"
-	JSONFieldEventPath       = "event_path"
-	JSONFieldPersonaID       = "persona_id"
-	JSONFieldSkipReason      = "skip_reason"
-	JSONFieldInboxUnacked    = "inbox_unacked"
-	JSONFieldOutboxAwait     = "outbox_awaiting_peer_ack"
-	JSONFieldSchema          = "schema"
-	JSONFieldSurface         = "surface"
-	JSONFieldError           = "error"
-	JSONFieldFields          = "fields"
-	JSONFieldPeerAckAwaitID  = "peer_ack_await_id"
-	JSONFieldAwaitPeerAck    = "await_peer_ack"
-	JSONFieldAwaitsCompleted = "awaits_completed"
-	JSONFieldNonInterrupting = "non_interrupting"
-	JSONFieldInFlightRePrime = "in_flight_reprime"
-	JSONFieldFeedThreadID    = "feed_thread_id"
-	JSONFieldThreadCreated   = "thread_created"
-	JSONFieldMetadata        = "metadata"
+	JSONFieldEventID          = "event_id"
+	JSONFieldInReplyTo        = "in_reply_to"
+	JSONFieldToAgentID        = "to_agent_id"
+	JSONFieldFromAgentID      = "from_agent_id"
+	JSONFieldAgentID          = "agent_id"
+	JSONFieldMessage          = "message"
+	JSONFieldTimestamp        = "timestamp"
+	JSONFieldSender           = "sender"
+	JSONFieldFeedID           = "feed_id"
+	JSONFieldEventPath        = "event_path"
+	JSONFieldPersonaID        = "persona_id"
+	JSONFieldSkipReason       = "skip_reason"
+	JSONFieldInboxUnacked     = "inbox_unacked"
+	JSONFieldOutboxAwait      = "outbox_awaiting_peer_ack"
+	JSONFieldSchema           = "schema"
+	JSONFieldSurface          = "surface"
+	JSONFieldError            = "error"
+	JSONFieldFields           = "fields"
+	JSONFieldPeerAckAwaitID   = "peer_ack_await_id"
+	JSONFieldAwaitPeerAck     = "await_peer_ack"
+	JSONFieldAwaitsCompleted  = "awaits_completed"
+	JSONFieldNonInterrupting  = "non_interrupting"
+	JSONFieldInFlightRePrime  = "in_flight_reprime"
+	JSONFieldFeedThreadID     = "feed_thread_id"
+	JSONFieldThreadCreated    = "thread_created"
+	JSONFieldMetadata         = "metadata"
+	JSONFieldDelegationID     = "delegation_id"
+	JSONFieldInstructionClass = "instruction_class"
 )
 
 // EventEmitter interface abstracts MCP notification broadcasting.
@@ -122,6 +124,10 @@ type AppendEventInput struct {
 	InFlightRePrime bool
 	// FeedThreadID optionally correlates this event with a canonical bridge/feed thread.
 	FeedThreadID string
+	// DelegationID optionally attaches a signed delegation grant (DGR-...) authorizing this message.
+	DelegationID string
+	// InstructionClass optionally specifies the instruction class for delegation verification.
+	InstructionClass string
 	// Metadata optionally attaches structured vendor-neutral attributes to the event.
 	Metadata map[string]any
 }
@@ -194,6 +200,8 @@ func buildAppendEvent(
 		{objects.FieldKeyContractSchemaVersion, cfg.ContractSchemaVersion},
 		{JSONFieldFeedID, cfg.FeedID},
 		{JSONFieldFeedThreadID, in.FeedThreadID},
+		{JSONFieldDelegationID, in.DelegationID},
+		{JSONFieldInstructionClass, in.InstructionClass},
 	}
 	for _, field := range optionalFields {
 		if trimmed := strings.TrimSpace(field.val); trimmed != "" {
@@ -310,6 +318,11 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	}
 
 	timestamp := time.Now().UTC()
+	if strings.TrimSpace(in.DelegationID) != "" {
+		if _, delErr := ValidateFeedDelegation(root, in.DelegationID, agentID, in.PersonaRef, effectiveFeedInstructionClass(in)); delErr != nil {
+			return AppendEventResult{}, errfmt.Newf("verify delegation %s for feed append", in.DelegationID).Wrap(delErr)
+		}
+	}
 	event := buildAppendEvent(in, cfg, msg, agentID, sender, eventID, timestamp)
 	ack, err := writeAppendEventAndACK(eventPath, in, event, msg, eventID, timestamp)
 	if err != nil {

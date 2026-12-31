@@ -24,6 +24,11 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
+		delegationID := flags.String(cmd, "delegation-id")
+		instructionClass := flags.String(cmd, "instruction-class")
+		if err := flags.Err(); err != nil {
+			return err
+		}
 
 		// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
 		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
@@ -39,15 +44,17 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 		}
 
 		res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-			ProjectRoot:     root,
-			Message:         p.message,
-			AgentID:         p.agentID,
-			ToAgentID:       p.toAgentID,
-			Sender:          agentfeed.FeedSenderHumanSteer,
-			EventType:       agentfeed.FeedEventTypeSteering,
-			SelfACK:         !p.noAck,
-			NonInterrupting: p.nonInterrupting,
-			InFlightRePrime: p.reprime,
+			ProjectRoot:      root,
+			Message:          p.message,
+			AgentID:          p.agentID,
+			ToAgentID:        p.toAgentID,
+			Sender:           agentfeed.FeedSenderHumanSteer,
+			EventType:        agentfeed.FeedEventTypeSteering,
+			SelfACK:          !p.noAck,
+			NonInterrupting:  p.nonInterrupting,
+			InFlightRePrime:  p.reprime,
+			DelegationID:     delegationID,
+			InstructionClass: instructionClass,
 		})
 		if err != nil {
 			return errfmt.Newf("feed steer").Wrap(err)

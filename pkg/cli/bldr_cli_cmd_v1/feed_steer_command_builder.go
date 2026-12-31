@@ -32,6 +32,8 @@ func NewFeedSteerCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("await-peer-ack", "", false, "Register a peer-ack await callback (rings From agent when peer feed-acks this event_id)")
 	builder.AddBoolFlag("non-interrupting", "", false, "Deliver non-interrupting steering guidance to active agents without process disruption")
 	builder.AddBoolFlag("reprime", "", false, "Tag steering guidance for in-flight agent context re-priming")
+	builder.AddStringFlag("delegation-id", "", "", "Signed delegation grant ID (DGR-...) authorizing this steering instruction")
+	builder.AddStringFlag("instruction-class", "", "", "Instruction class checked against the delegation grant (defaults to steering when --delegation-id is set)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

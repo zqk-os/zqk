@@ -1,0 +1,27 @@
+$schema: ../_schemas/command_spec.schema.json
+name: export <id>
+short: Export a signed delegation grant as a portable bundle
+description: |
+  Exports an Ed25519-signed delegation grant (DGR-...) as a portable
+  zqk_delegation_bundle_v1 JSON bundle so it can be carried to another kernel.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: out
+    type: string
+    description: "Write exported bundle to file path instead of stdout"
+  - name: source-kernel
+    type: string
+    description: "Optional source kernel identifier metadata"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Export a delegation grant to a portable bundle file"
+      command: "%s grant export DGR-1730000000-abcd1234 --out /tmp/delegation.json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -1,0 +1,22 @@
+$schema: ../_schemas/command_spec.schema.json
+name: import <path>
+short: Import a portable signed delegation bundle into this kernel
+description: |
+  Imports a portable signed delegation bundle (zqk_delegation_bundle_v1) into
+  this kernel's delegation grant store after verifying its Ed25519 signature against
+  a registered trust anchor in this kernel.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: json
+    type: bool
+    description: "Output imported delegation grant in JSON format"
+help:
+  examples:
+    - comment: "Import a delegation bundle from another kernel"
+      command: "%s grant import /tmp/delegation.json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -49,6 +49,7 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "grant issue", args: []string{"grant", "issue", "--paths", "a.go"}},
 		{name: "grant request", args: []string{"grant", "request", "--constraint", "a=b"}},
 		{name: "grant approve", args: []string{"grant", "approve", "--constraint", "a=b"}},
+		{name: "grant delegate", args: []string{"grant", "delegate", "--allow", "steering", "--exclude", "deploy"}},
 		{name: "attest record", args: []string{"attest", "record", "--files", "a.go"}},
 		{name: "scheduler escalate", args: []string{"scheduler", "escalate", "--issue", "x"}},
 		{name: "scheduler skip-window set", args: []string{"scheduler", "skip-window", "set", "--for", "1m", "--job-type", "test", "--trigger-type", "timer"}},

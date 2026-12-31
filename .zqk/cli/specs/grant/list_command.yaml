@@ -17,6 +17,12 @@ flags:
   - name: capability-filter
     type: string
     description: "Filter capability grants by exact capability name (implies --capability)"
+  - name: delegation
+    type: bool
+    description: "List operator-signed delegation grants (DGR-...) instead of write grants"
+  - name: seat
+    type: string
+    description: "Filter delegation grants by delegate seat (implies --delegation)"
   - name: json
     type: bool
     description: "Output result in JSON format"

@@ -58,6 +58,7 @@ type whatsNextOut struct {
 	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 	OffMainEvidenceAdvisories      []gitevidence.OffMainEvidenceItem     `json:"off_main_evidence_advisories,omitempty" yaml:"off_main_evidence_advisories,omitempty"`
+	Delegations                    []whatsnext.WhatsNextDelegation       `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -170,6 +171,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	}
 
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
+	out.Delegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
 	primaryPlanID := ""
@@ -502,6 +504,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
+	out.Delegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
 	enrichWhatsNextKernelAmbience(ctx, sp, &amb, planID, activePlans)

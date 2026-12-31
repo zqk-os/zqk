@@ -287,6 +287,7 @@ func formatWhatsNextTable(out whatsNextOut) string {
 	writeWhatsNextTableSignals(&b, out)
 	writeWhatsNextTableGuidance(&b, out)
 	writeWhatsNextTableCorrespondence(&b, out)
+	writeWhatsNextTableDelegations(&b, out)
 	return b.String()
 }
 
@@ -432,6 +433,28 @@ func writeWhatsNextTableCorrespondence(b *strings.Builder, out whatsNextOut) {
 	}
 	for _, a := range out.Correspondence.RegisteredCallbacks {
 		fmt.Fprintf(b, "  await: %s event=%s action=%s\n", a.ID, a.EventID, a.Action)
+	}
+}
+
+func writeWhatsNextTableDelegations(b *strings.Builder, out whatsNextOut) {
+	if len(out.Delegations) == 0 {
+		return
+	}
+	b.WriteString("\nDelegations (seat authority):\n")
+	for _, d := range out.Delegations {
+		target := d.DelegateSeat
+		if target == "" {
+			target = d.DelegatePersona
+		}
+		fmt.Fprintf(b, "  - %s [%s] verified=%v delegator=%s delegate=%s allow=%s",
+			d.ID, d.Status, d.Verified, d.Delegator, target, strings.Join(d.AllowedInstructionClasses, ","))
+		if len(d.Exclusions) > 0 {
+			fmt.Fprintf(b, " exclude=%s", strings.Join(d.Exclusions, ","))
+		}
+		if d.ExpiresAt != nil {
+			fmt.Fprintf(b, " expires=%s", d.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+		b.WriteString("\n")
 	}
 }
 

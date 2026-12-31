@@ -132,6 +132,8 @@ type WhatsNextOut struct {
 	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	// StreamAdvisories surfaces active non-policy-covered recommendations from zqk-stream-interpreter.
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
+	// Delegations surfaces operator-signed delegation grants applicable to the querying seat/persona.
+	Delegations []WhatsNextDelegation `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -879,6 +881,7 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	populateConvergenceMeasure(projectRoot, req, rows, &out)
 	populateTelemetryAndTips(projectRoot, &out)
 	populateAmbienceAndReadiness(ctx, sp, projectRoot, req, planID, activePlans, &out)
+	out.Delegations = LoadSeatDelegations(projectRoot, req.AgentID, personaIDs)
 
 	return &out, nil
 }
