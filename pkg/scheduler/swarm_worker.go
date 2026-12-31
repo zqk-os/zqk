@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
 
@@ -175,7 +176,11 @@ func (s *Scheduler) executeSwarmWorkerTask(ctx, workerCtx context.Context, taskI
 	}
 	// Initiate swarm worker via pkg/llm
 	s.logger.Info("SWARM WORKER STARTED FOR TASK: " + taskID)
-	client, chatModel := s.resolveLLMClientForTask(workerCtx, task)
+	client, chatModel, err := s.resolveLLMClientForTask(workerCtx, task)
+	if err != nil {
+		failTask(err)
+		return nil
+	}
 	if client == nil {
 		failTask(fmt.Errorf("LLM CLIENT INIT FAILED"))
 		return nil
@@ -300,7 +305,10 @@ func (s *Scheduler) updateSwarmTaskStatus(ctx context.Context, taskID, status st
 	}))
 }
 
-func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string]any) (llm.Client, string) {
+func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string]any) (llm.Client, string, error) {
+	if s.storage == nil {
+		return nil, "", fmt.Errorf("swarm execution failed closed: storage unavailable to resolve provider_profile")
+	}
 	// 1. Get required model tier from task
 	tier := "standard"
 	if tVal := objects.GetString(task, objects.FieldKeyModelTier); tVal != "" {
@@ -315,8 +323,8 @@ func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string
 	}
 	res, err := s.storage.List(ctx, s.secCtx, nil, filter)
 	if err != nil {
-		s.logger.Error("Failed to list provider profiles, falling back to environment LLM config", err)
-		return SwarmNewLLMClient(ctx, nil), fallbackChatModel()
+		s.logger.Error("Failed to list provider profiles", err)
+		return nil, "", fmt.Errorf("swarm execution failed closed: failed to list provider_profile objects for model_tier %q: %w", tier, err)
 	}
 
 	var matchedProfile map[string]any
@@ -331,8 +339,10 @@ func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string
 	}
 
 	if matchedProfile == nil {
-		s.logger.Info(fmt.Sprintf("No provider profile found for tier %s, falling back to default LLM config", tier))
-		return SwarmNewLLMClient(ctx, nil), fallbackChatModel()
+		return nil, "", fmt.Errorf(
+			"swarm execution failed closed: no provider_profile configured for model_tier %q; create one with '%s provider_profile' or '%s provider_profile'",
+			tier, paths.CLIUsage("new"), paths.CLIUsage("object", "create"),
+		)
 	}
 
 	// 3. Construct llm.Config from profile
@@ -340,6 +350,11 @@ func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string
 	modelID, _ := matchedProfile[objects.FieldKeyModelID].(string)
 	endpointType, _ := matchedProfile[objects.FieldKeyEndpointType].(string)
 	title, _ := matchedProfile[objects.FieldKeyTitle].(string)
+	profileID := objects.GetString(matchedProfile, objects.FieldKeyID)
+
+	if err := strutil.ErrorOnBlank(modelID, "swarm execution failed closed: provider_profile %q (%s) is missing model_id", title, profileID); err != nil {
+		return nil, "", err
+	}
 
 	s.logger.Info(fmt.Sprintf("Found provider profile: %s (model: %s, endpoint: %s)", title, modelID, endpointType))
 
@@ -351,10 +366,6 @@ func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string
 	// Resolve API key
 	apiKey := zqkenv.LLMAPIKey().Get()
 
-	if modelID == "" {
-		modelID = fallbackChatModel()
-	}
-
 	cfg := &llm.Config{
 		Provider:   provider,
 		BaseURL:    baseURL,
@@ -364,7 +375,7 @@ func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string
 	}
 	applyCodeDraftSampling(cfg)
 
-	return llm.NewClient(ctx, cfg), modelID
+	return SwarmNewLLMClient(ctx, cfg), modelID, nil
 }
 
 func fallbackChatModel() string {

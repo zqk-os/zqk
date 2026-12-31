@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -48,6 +49,8 @@ type whatsNextOut struct {
 	FillItem                       *whatsnext.FillItem                   `json:"fill_item,omitempty"`
 	GuidingStep                    *whatsNextGuidingStep                 `json:"guiding_step,omitempty"`
 	OpenBlockerIDs                 []string                              `json:"-"`
+	Waiting                        bool                                  `json:"waiting,omitempty"`
+	LiveWaitIDs                    []string                              `json:"live_wait_ids,omitempty"`
 	StrategicReplenishmentCue      string                                `json:"strategic_replenishment_cue,omitempty"`
 	RunwayDepth                    int                                   `json:"runway_depth,omitempty"`
 	MaterializedViewStale          bool                                  `json:"materialized_view_stale,omitempty"`
@@ -179,6 +182,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	if out.PriorityPlan != nil {
 		primaryPlanID = out.PriorityPlan.ID
 	}
+	applyWhatsNextLiveWaits(ctx, sp, projectRoot, primaryPlanID, strings.TrimSpace(agentIDFlag), &out, time.Now().UTC())
 	enrichWhatsNextKernelAmbience(ctx, sp, &amb, primaryPlanID, out.ActivePlans)
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
@@ -506,6 +510,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
+	applyWhatsNextLiveWaits(ctx, sp, projectRoot, planID, strings.TrimSpace(agentIDFlag), &out, time.Now().UTC())
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
 	enrichWhatsNextKernelAmbience(ctx, sp, &amb, planID, activePlans)
@@ -860,10 +865,14 @@ func preferSeatedPlansWithOpenWork(ctx context.Context, sp workflowStorage, cand
 // personaIDs filters BLIs the same way plan selection does (unassigned stays eligible).
 func countOpenLinkedBLIs(ctx context.Context, sp workflowStorage, planID string, personaIDs []string) int {
 	countOpen := func(objs []map[string]any) int {
+		now := time.Now().UTC()
 		n := 0
 		for _, o := range objs {
 			ref := koi.GetString(o, objects.FieldKeyPriorityPlanRef)
 			if ref != planID {
+				continue
+			}
+			if agentfeed.ObjectHasLiveWait(o, now) {
 				continue
 			}
 			st := koi.Status(o)
@@ -940,8 +949,12 @@ func countBacklogByStatus(ctx context.Context, sp workflowStorage, planID string
 	if len(blockerIDs) == 0 {
 		blocked = map[string]struct{}{}
 	}
+	now := time.Now().UTC()
 	for _, o := range res.Objects {
 		if !hasPersonaMatch(o, personaIDs) {
+			continue
+		}
+		if agentfeed.ObjectHasLiveWait(o, now) {
 			continue
 		}
 		st := koi.Status(o)

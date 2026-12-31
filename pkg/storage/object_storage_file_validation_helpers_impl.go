@@ -177,7 +177,7 @@ func (f *FileObjectStorage) validateSingleReference(ctx context.Context, obj map
 			return f.validateReferencedTargetStateWithContext(ctx, obj, kind, fieldName, refKind, actualRefID)
 		}
 	}
-	if f.isReferenceInBatchCache(refID, actualRefID, fieldName) || isStrategicKind(refKind) {
+	if f.isReferenceInBatchCache(refID, actualRefID, fieldName) {
 		return nil
 	}
 	if err := f.verifyReferenceFileExists(refID, actualRefID, refKind, fieldName); err != nil {
@@ -305,6 +305,11 @@ func (f *FileObjectStorage) verifyReferenceFileExists(refID, actualRefID, refKin
 	}
 	fileInfo, err := fileutil.Stat(refFilePath)
 	if fileutil.IsNotExist(err) {
+		if draftPath := f.objectDraftPlanePath(refKind, actualRefID); draftPath != emptyValue {
+			if dInfo, dErr := fileutil.Stat(draftPath); dErr == nil && !dInfo.IsDir() {
+				return nil
+			}
+		}
 		return buildMissingReferenceDiagnosticError(refID, refKind, fieldName, refFilePath)
 	}
 	if err != nil {

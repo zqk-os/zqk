@@ -38,6 +38,12 @@ func TestOrchestrateDispatchParallel_SerialisesStatusWrites(t *testing.T) {
 		testCases: &orchestrationTestCaseIndex{},
 	}
 	require.NoError(t, provider.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID: "PRI-ORCH-RACE", objects.FieldKeyKind: objects.KindPriorityPlan,
+		objects.FieldKeyTitle: "Orchestrate race plan", objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+		objects.FieldKeyDescription:   "Priority plan for orchestrate dispatch race test",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}))
+	require.NoError(t, provider.Create(ctx, secCtx, map[string]any{
 		objects.FieldKeyID: gh3509PersonaID, objects.FieldKeyKind: objects.KindPersona,
 		objects.FieldKeyTitle: "Race Engineer", objects.FieldKeyName: "Race Engineer",
 		objects.FieldKeyRole: "software_engineer", objects.FieldKeyStatus: objects.ObjectStatusApproved,

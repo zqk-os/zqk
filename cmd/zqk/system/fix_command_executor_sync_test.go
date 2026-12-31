@@ -89,6 +89,15 @@ func TestExecuteFixCommand(t *testing.T) {
 
 	storage.CreateCASVisible(t, storageProvider, stdctx, secCtx, milestoneObj, objects.ObjectStatusInProgress)
 
+	priObj := map[string]any{
+		objects.FieldKeyID:            "PRI-999",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "White-Label Branding Priority Plan",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, storageProvider, stdctx, secCtx, priObj, objects.ObjectStatusInProgress)
+
 	critID := "CRIT-999"
 	storage.CreateCASVisible(t, storageProvider, stdctx, secCtx, map[string]any{
 		objects.FieldKeyID:       critID,

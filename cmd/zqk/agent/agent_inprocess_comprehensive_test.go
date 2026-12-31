@@ -147,6 +147,18 @@ func seedAgentSupportHierarchy(t *testing.T, provider storage.ObjectStorageProvi
 		t.Fatalf("failed to seed persona: %v", err)
 	}
 
+	ws := map[string]any{
+		objects.FieldKeyID:            "WS-INPROCESS-001",
+		objects.FieldKeyKind:          objects.KindWorkstream,
+		objects.FieldKeyTitle:         "InProcess Test Workstream",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyDescription:   "Workstream for testing agent subsystems",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	if err := provider.Create(ctx, secCtx, ws); err != nil {
+		t.Fatalf("failed to seed workstream: %v", err)
+	}
+
 	plan := map[string]any{
 		objects.FieldKeyID:             "PRI-INPROCESS-PLAN-001",
 		objects.FieldKeyKind:           objects.KindPriorityPlan,

@@ -63,6 +63,7 @@ const (
 	budgetReasonBudgetExhausted = "budget_exhausted"
 	budgetReasonCooldownActive  = "cooldown_active"
 	budgetReasonNoDrive         = "no_drive"
+	budgetReasonWaiting         = "waiting"
 	budgetReasonContinued       = "continued"
 	budgetReasonSubagentStop    = "subagent_stop"
 )
@@ -200,6 +201,7 @@ type continuationSignals struct {
 	validated     int
 	branchAhead   int
 	branchBehind  int
+	waiting       bool
 }
 
 func runContinuationHookWithOptions(
@@ -277,8 +279,12 @@ func runContinuationHookWithOptions(
 	}
 
 	exe := brand.ExecutableName()
-	signals = collectContinuationSignals(ctx, sec, sp, opts, exe)
+	signals = collectContinuationSignalsWithNow(ctx, sec, sp, opts, exe, now)
 	signalsCollected = true
+	if signals.waiting && signals.inboxN == 0 {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
+		return emit(decisionAllow, "", budgetReasonWaiting)
+	}
 	drive := evaluateContinuationDrive(ctx, sec, sp, signals, exe)
 	if !drive.Continue {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonNoDrive, maxCont, normalizedVendor)
@@ -395,12 +401,13 @@ func evaluateContinuationGateEarlyStop(opts continuationHookOptions, gate commun
 	return "", false
 }
 
-func collectContinuationSignals(
+func collectContinuationSignalsWithNow(
 	ctx context.Context,
 	sec *pkgctx.SecurityContext,
 	sp storage.ObjectStorageProvider,
 	opts continuationHookOptions,
 	exe string,
+	now time.Time,
 ) continuationSignals {
 	markerPath := opts.MarkerPath
 	if markerPath == "" && opts.ProjectRoot != "" {
@@ -447,8 +454,16 @@ func collectContinuationSignals(
 			}
 		}
 	}
+	var liveWaitBLIs int
 	if sp != nil {
-		sig.planned, sig.inProgress, sig.exploring, sig.validated = loadBacklogStatusCounts(ctx, sec, sp)
+		liveWaitObjs := agentfeed.LiveWaitObjectIDs(opts.ProjectRoot, now)
+		sig.planned, sig.inProgress, sig.exploring, sig.validated, liveWaitBLIs = loadBacklogStatusCountsWithWaits(ctx, sec, sp, liveWaitObjs, now)
+	}
+
+	seatWaiting := agentfeed.HasLiveSeatWait(opts.ProjectRoot, targetAgentID, now)
+	if sig.inboxN == 0 && (seatWaiting || (liveWaitBLIs > 0 && (sig.planned+sig.inProgress+sig.exploring+sig.validated) == 0)) {
+		sig.waiting = true
+		sig.capActive = false
 	}
 
 	// Gated Stop hook: when there is no active/in_progress priority plan and no
@@ -807,13 +822,34 @@ func executionFacingPlanDetails(ctx context.Context, sec *pkgctx.SecurityContext
 }
 
 func loadBacklogStatusCounts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) (planned, inProgress, exploring, validated int) {
+	planned, inProgress, exploring, validated, _ = loadBacklogStatusCountsWithWaits(ctx, sec, sp, nil, time.Now().UTC())
+	return planned, inProgress, exploring, validated
+}
+
+func loadBacklogStatusCountsWithWaits(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	liveWaitObjs map[string]agentfeed.WaitRecord,
+	now time.Time,
+) (planned, inProgress, exploring, validated, liveWaitCount int) {
 	res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindBacklogItem})
 	if err != nil {
-		return 0, 0, 0, 0
+		return 0, 0, 0, 0, 0
 	}
 	for _, obj := range res.Objects {
+		id, _ := obj[objects.FieldKeyID].(string)
 		st, _ := obj[objects.FieldKeyStatus].(string)
-		switch strings.TrimSpace(st) {
+		trimmedStatus := strings.TrimSpace(st)
+		_, inStoreWait := liveWaitObjs[strings.TrimSpace(id)]
+		if inStoreWait || agentfeed.ObjectHasLiveWait(obj, now) {
+			if !objects.BacklogCountsAsOpenWork(trimmedStatus) && !strings.EqualFold(trimmedStatus, objects.ObjectStatusWaiting) {
+				continue
+			}
+			liveWaitCount++
+			continue
+		}
+		switch trimmedStatus {
 		case "planned":
 			planned++
 		case "in_progress":
@@ -824,7 +860,7 @@ func loadBacklogStatusCounts(ctx context.Context, sec *pkgctx.SecurityContext, s
 			validated++
 		}
 	}
-	return planned, inProgress, exploring, validated
+	return planned, inProgress, exploring, validated, liveWaitCount
 }
 
 func resolveContinuationSeatID(projectRoot, agentID string) string {

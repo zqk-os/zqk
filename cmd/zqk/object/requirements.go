@@ -574,6 +574,15 @@ func buildValidationOptionsForRequirements(
 	valOptions.ObjectLookup = func(targetID string) (map[string]any, error) {
 		return proc.Storage().Read(ctx, secCtx, targetID)
 	}
+	bindObjectStatusLookup(valOptions)
+	valOptions.DependentsLookup = func(targetID string) []string {
+		return storage.DependentsForID(ctx, proc.Storage(), targetID)
+	}
+	bindQASuccessVerifier(valOptions, ctx, proc.Storage(), proc.ProjectRoot())
+	return valOptions
+}
+
+func bindObjectStatusLookup(valOptions *validation.ValidationOptions) {
 	valOptions.ObjectStatusLookup = func(targetID string) (string, error) {
 		obj, err := valOptions.ObjectLookup(targetID)
 		if err != nil {
@@ -581,11 +590,6 @@ func buildValidationOptionsForRequirements(
 		}
 		return koi.Status(obj), nil
 	}
-	valOptions.DependentsLookup = func(targetID string) []string {
-		return storage.DependentsForID(ctx, proc.Storage(), targetID)
-	}
-	bindQASuccessVerifier(valOptions, ctx, proc.Storage(), proc.ProjectRoot())
-	return valOptions
 }
 
 func validateCandidateForTransition(

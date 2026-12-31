@@ -45,9 +45,12 @@ const (
 )
 
 type parsedFeedLine struct {
-	EventID   string
-	EventType string
-	RawJSON   []byte
+	EventID     string
+	EventType   string
+	AgentID     string
+	ToAgentID   string
+	FromAgentID string
+	RawJSON     []byte
 }
 
 // streamGap is the payload of the SSE gap frame sent when a resume cursor
@@ -82,7 +85,7 @@ func (s *Server) resolveFeedEventsPath() (string, error) {
 		if seated := paths.LoadBrandSettingsProjectRoot(root); seated != "" && !paths.IsAgentWorktreePath(seated) {
 			root = seated
 		} else {
-			return "", errfmt.Errorf("refusing to stream feed from unbonded agent worktree: %s", root)
+			return "", errfmt.Errorf("refusing to stream feed from unbonded agent worktree")
 		}
 	}
 	cfg, err := datacell.ReadAgentChatChannelConfig(root)
@@ -134,6 +137,11 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scopeAgentID := ""
+	if id, ok := httpAuthIdentity(r); ok && !id.Privileged {
+		scopeAgentID = strings.TrimSpace(id.AgentID)
+	}
+
 	// Clear per-request write deadline so long-lived SSE streams are not terminated
 	// by http.Server.WriteTimeout while non-streaming routes retain timeout bounds.
 	rc := http.NewResponseController(w)
@@ -146,7 +154,7 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	offset, wrote, err := writeStreamReplay(w, eventPath, since, limit, limitProvided)
+	offset, wrote, err := writeStreamReplayScoped(w, eventPath, since, limit, limitProvided, scopeAgentID)
 	if err != nil {
 		return
 	}
@@ -172,6 +180,7 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 		case <-pollTicker.C:
 			var added []parsedFeedLine
 			added, offset = readFeedDelta(eventPath, offset)
+			added = filterLinesForAgent(added, scopeAgentID)
 			if len(added) == 0 {
 				continue
 			}
@@ -188,8 +197,13 @@ func (s *Server) handleFeedStream(w http.ResponseWriter, r *http.Request) {
 // writeStreamReplay writes the optional gap frame and the bounded replay, and
 // returns the byte offset live tailing resumes from.
 func writeStreamReplay(w io.Writer, eventPath, since string, limit int, limitProvided bool) (int64, bool, error) {
+	return writeStreamReplayScoped(w, eventPath, since, limit, limitProvided, "")
+}
+
+func writeStreamReplayScoped(w io.Writer, eventPath, since string, limit int, limitProvided bool, scopeAgentID string) (int64, bool, error) {
 	initialLines, offset := readInitialFeedLines(eventPath)
-	backlog, gap := selectBacklogLines(initialLines, since, limit, limitProvided)
+	scopedLines := filterLinesForAgent(initialLines, scopeAgentID)
+	backlog, gap := selectBacklogLines(scopedLines, since, limit, limitProvided)
 	wrote := false
 	if gap != nil {
 		if err := writeGapEvent(w, *gap); err != nil {
@@ -267,6 +281,8 @@ func parseCompleteFeedLines(data []byte, base int64) ([]parsedFeedLine, int64) {
 		if err := json.Unmarshal(rawLine, &ev); err != nil {
 			continue
 		}
+		delete(ev, agentfeed.JSONFieldEventPath)
+		delete(ev, "project_root")
 		compact, err := json.Marshal(ev)
 		if err != nil {
 			continue
@@ -276,12 +292,31 @@ func parseCompleteFeedLines(data []byte, base int64) ([]parsedFeedLine, int64) {
 			eventID = syntheticEventID(lineOffset, rawLine)
 		}
 		out = append(out, parsedFeedLine{
-			EventID:   eventID,
-			EventType: sanitizeSSEField(objects.StringField(ev, objects.FieldKeyEventType)),
-			RawJSON:   compact,
+			EventID:     eventID,
+			EventType:   sanitizeSSEField(objects.StringField(ev, objects.FieldKeyEventType)),
+			AgentID:     strings.TrimSpace(objects.StringField(ev, agentfeed.JSONFieldAgentID)),
+			ToAgentID:   strings.TrimSpace(objects.StringField(ev, agentfeed.JSONFieldToAgentID)),
+			FromAgentID: strings.TrimSpace(objects.StringField(ev, agentfeed.JSONFieldFromAgentID)),
+			RawJSON:     compact,
 		})
 	}
 	return out, consumed
+}
+
+func filterLinesForAgent(lines []parsedFeedLine, scopeAgentID string) []parsedFeedLine {
+	scope := strings.TrimSpace(scopeAgentID)
+	if scope == "" || len(lines) == 0 {
+		return lines
+	}
+	out := make([]parsedFeedLine, 0, len(lines))
+	for _, item := range lines {
+		if strings.EqualFold(item.AgentID, scope) ||
+			strings.EqualFold(item.ToAgentID, scope) ||
+			strings.EqualFold(item.FromAgentID, scope) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // syntheticEventID derives a stable SSE id for a feed row that has no event_id.

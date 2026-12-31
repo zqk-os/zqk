@@ -134,6 +134,16 @@ func TestExtended_CapDispatch_DeepCoverage(t *testing.T) {
 
 	// 3. nestPlanWorkstreams with seeded workstreams and BLIs
 	planID := "PRI-cap-nested"
+	if err := sp.Create(bgCtx, secCtx, map[string]any{
+		objects.FieldKeyID:            planID,
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyTitle:         "Cap Nested Plan",
+		objects.FieldKeyDescription:   "Priority plan for nested workstreams test",
+	}); err != nil {
+		t.Fatalf("create priority_plan failed: %v", err)
+	}
 	wsID := "WS-cap-1"
 	if err := sp.Create(bgCtx, secCtx, map[string]any{
 		objects.FieldKeyID:              wsID,

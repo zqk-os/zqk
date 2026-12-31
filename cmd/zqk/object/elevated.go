@@ -7,6 +7,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/entitlements"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // FlagElevatedInternal is the object-group elevated access mode flag.
@@ -54,7 +55,7 @@ func isZqkAdminExecutable() bool {
 // ShouldSkipInternalKind reports whether all-kinds list/count should omit a kind.
 // When elevated is true, internal kinds are included.
 func ShouldSkipInternalKind(kind string, elevated bool) bool {
-	if elevated {
+	if elevated || kind == objects.KindAgentTask {
 		return false
 	}
 	return isInternalKind(kind)

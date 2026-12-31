@@ -90,6 +90,7 @@ func defaultCreateOrder(bundleKinds []string) []string {
 	// Fixed order: criteria before requirement/milestone so parent.criteria_refs can resolve.
 	preferred := []string{
 		objects.KindGoal,
+		objects.KindWorkstream,
 		objects.KindPriorityPlan,
 		objects.KindCriteria,
 		objects.KindMilestone,
@@ -154,6 +155,7 @@ func topologicalOrderWithCycles(kinds []string, deps map[string]map[string]struc
 	// Deterministic order for remaining cycles: criteria before parents that list criteria_refs.
 	cycleBreakOrder := []string{
 		objects.KindGoal,
+		objects.KindWorkstream,
 		objects.KindPriorityPlan,
 		objects.KindCriteria,
 		objects.KindMilestone,

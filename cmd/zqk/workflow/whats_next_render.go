@@ -462,6 +462,10 @@ func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowSt
 	if out == nil {
 		return
 	}
+	if out.Waiting && (out.Correspondence == nil || len(out.Correspondence.InboxUnacked) == 0) {
+		out.GuidingStep = nil
+		return
+	}
 	defer applyOpenBlockerDriveOverlay(out, ctx, sp)
 	out.FillItem = whatsnext.CompileFillItem(out.KernelAmbience)
 	ambience := buildDriveAmbience(out)

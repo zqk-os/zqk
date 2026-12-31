@@ -94,8 +94,15 @@ func NewStatusCmd() *cobra.Command {
 func NewTriggerCmd() *cobra.Command {
 	triggerCmd := bldr_cli_cmd_v1.NewSchedulerTriggerCommandBuilder()
 	triggerCmd.Args = cobra.ExactArgs(1)
+	cli.RequireSchedulerCheck(triggerCmd, false)
 	cli.BindAsyncProgress(triggerCmd, runTrigger)
 	cli.AddCommonFlags(triggerCmd)
+	if triggerCmd.Flags().Lookup("run-now") == nil {
+		triggerCmd.Flags().Bool("run-now", false, "Execute the job synchronously on demand without requiring a running scheduler daemon")
+	}
+	if triggerCmd.Flags().Lookup("local") == nil {
+		triggerCmd.Flags().Bool("local", false, "Alias for --run-now: execute synchronously in-process without a daemon")
+	}
 
 	return triggerCmd
 }

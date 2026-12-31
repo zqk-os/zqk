@@ -467,10 +467,14 @@ func countOpenLinkedBLIs(ctx context.Context, sp storage.ObjectStorageProvider, 
 	storageCtx := pkgctx.GetStorageContext()
 
 	countOpen := func(objs []map[string]any) int {
+		now := time.Now().UTC()
 		count := 0
 		for _, o := range objs {
 			ref := koi.GetString(o, objects.FieldKeyPriorityPlanRef)
 			if ref != planID {
+				continue
+			}
+			if agentfeed.ObjectHasLiveWait(o, now) {
 				continue
 			}
 			st := koi.Status(o)

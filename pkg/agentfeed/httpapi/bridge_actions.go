@@ -31,7 +31,7 @@ var bridgeActionPostSpec = bridgePostSpec{
 }
 
 func (s *Server) handleBridgeAction(w http.ResponseWriter, r *http.Request) {
-	channel, body, ok := parseBridgeChannelPost(w, r, bridgeActionPostSpec)
+	channel, body, ok := s.parseBridgeChannelPost(w, r, bridgeActionPostSpec)
 	if !ok {
 		return
 	}

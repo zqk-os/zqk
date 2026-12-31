@@ -823,6 +823,7 @@ const (
 	FieldKeyVision                          = "vision"
 	FieldKeyVisionRef                       = "vision_ref"
 	FieldKeyVocabularySchemeRefs            = "vocabulary_scheme_refs"
+	FieldKeyWaitState                       = "wait_state"
 	FieldKeyWatermark                       = "watermark"
 	FieldKeyWindowEnd                       = "window_end"
 	FieldKeyWindowStart                     = "window_start"
