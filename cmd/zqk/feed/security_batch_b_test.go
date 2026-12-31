@@ -58,7 +58,8 @@ func TestSecurityBatchB_FeedServeTokenFileAndDeprecation(t *testing.T) {
 
 	// 4. --token emits deprecation warning without echoing raw token.
 	cmd := feed.NewServeCmd()
-	out, _ := executeFeedCmd(humanCtx, root, cmd, "--token", "raw-argv-secret", "--listen", "invalid:port:bad")
+	out, err := executeFeedCmd(humanCtx, root, cmd, "--token", "raw-argv-secret", "--listen", "invalid:port:bad")
+	require.Error(t, err)
 	assert.Contains(t, out, "deprecated")
 	assert.NotContains(t, out, "raw-argv-secret")
 	_ = bytes.Buffer{}
@@ -155,7 +156,8 @@ func TestSecurityBatchB_BridgeIngestAuthAndUntrustedTagging(t *testing.T) {
 
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = fmt.Fprintf(mac, "%s.%s", ts, payload)
+	_, err = fmt.Fprintf(mac, "%s.%s", ts, payload)
+	require.NoError(t, err)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 
 	verOut, err := executeFeedCmd(humanCtx, projectRoot, feed.NewBridgeIngestCmd(),

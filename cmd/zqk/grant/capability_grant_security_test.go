@@ -28,7 +28,8 @@ func registerTrustedApproverKey(t *testing.T, projectRoot, name string, pub ed25
 func TestGrantApprove_RejectsUnregisteredApproverKey(t *testing.T) {
 	projectRoot := t.TempDir()
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(projectRoot, ".zqk", "process"), paths.DirPerm755))
-	_, pemPath, _, _ := setupEd25519KeyFiles(t)
+	_, pemPath, _, seedHexPath := setupEd25519KeyFiles(t)
+	require.NotEmpty(t, seedHexPath)
 
 	t.Setenv(zqkenv.AccountID().Name(), "ACC-APPROVER")
 	_, err := runGrantCmd(t, projectRoot, "approve",
@@ -48,22 +49,11 @@ func TestGrantList_DetectsTamperedCapabilityAsInvalid(t *testing.T) {
 	_, err := authcred.EnsureProjectID(projectRoot)
 	require.NoError(t, err)
 
-	pub, pemPath, _, _ := setupEd25519KeyFiles(t)
+	pub, pemPath, _, seedHexPath := setupEd25519KeyFiles(t)
+	require.NotEmpty(t, seedHexPath)
 	registerTrustedApproverKey(t, projectRoot, "approver", pub)
 
-	t.Setenv(zqkenv.AccountID().Name(), "ACC-APPROVER")
-	out, err := runGrantCmd(t, projectRoot, "approve",
-		"--capability", "docker.build",
-		"--account", "ACC-DEV",
-		"--lifetime", "standing",
-		"--reason", "Legitimate build grant",
-		"--key", pemPath,
-		"--json",
-	)
-	require.NoError(t, err)
-
-	var approved guard.CapabilityGrant
-	require.NoError(t, json.Unmarshal([]byte(out), &approved))
+	approved := approveStandingBuildGrant(t, projectRoot, pemPath, "Legitimate build grant")
 
 	// Tamper with capability in the persisted grant JSON file without re-signing.
 	grantFile := filepath.Join(guard.CapabilityGrantsDir(projectRoot), approved.ID+".json")
@@ -76,7 +66,29 @@ func TestGrantList_DetectsTamperedCapabilityAsInvalid(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, fileutil.WriteFileAtomic(grantFile, tamperedBytes, paths.FilePerm600))
 
-	// `zqk grant list --capability --json` must report status="invalid" (never "active").
+	assertGrantListedInvalidAndRejected(t, projectRoot, "secret.exfiltrate", "ACC-DEV")
+}
+
+func approveStandingBuildGrant(t *testing.T, projectRoot, pemPath, reason string) guard.CapabilityGrant {
+	t.Helper()
+	t.Setenv(zqkenv.AccountID().Name(), "ACC-APPROVER")
+	out, err := runGrantCmd(t, projectRoot, "approve",
+		"--capability", "docker.build",
+		"--account", "ACC-DEV",
+		"--lifetime", "standing",
+		"--reason", reason,
+		"--key", pemPath,
+		"--json",
+	)
+	require.NoError(t, err)
+
+	var approved guard.CapabilityGrant
+	require.NoError(t, json.Unmarshal([]byte(out), &approved))
+	return approved
+}
+
+func assertGrantListedInvalidAndRejected(t *testing.T, projectRoot, capability, principal string) {
+	t.Helper()
 	listOut, err := runGrantCmd(t, projectRoot, "list", "--capability", "--json")
 	require.NoError(t, err)
 	var items []CapabilityGrantListItem
@@ -85,14 +97,13 @@ func TestGrantList_DetectsTamperedCapabilityAsInvalid(t *testing.T) {
 	assert.Equal(t, capabilityStatusInvalid, items[0].Status)
 	assert.NotEqual(t, capabilityStatusActive, items[0].Status)
 
-	// VerifyAndAuthorize must also reject the tampered grant.
 	trustedKeys, err := guard.LoadTrustedEd25519Keys(projectRoot, nil)
 	require.NoError(t, err)
 	store, err := guard.NewCapabilityGrantStore(projectRoot, trustedKeys)
 	require.NoError(t, err)
 	_, authErr := store.VerifyAndAuthorize(context.Background(), guard.CapabilityAuthRequest{
-		Capability: "secret.exfiltrate",
-		Principal:  "ACC-DEV",
+		Capability: capability,
+		Principal:  principal,
 	})
 	require.Error(t, authErr)
 }
@@ -108,23 +119,12 @@ func TestGrantList_RejectsCrossKernelGrantAsInvalid(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, idA, idB)
 
-	pub, pemPath, _, _ := setupEd25519KeyFiles(t)
+	pub, pemPath, _, seedHexPath := setupEd25519KeyFiles(t)
+	require.NotEmpty(t, seedHexPath)
 	registerTrustedApproverKey(t, kernelA, "approver", pub)
 	registerTrustedApproverKey(t, kernelB, "approver", pub)
 
-	t.Setenv(zqkenv.AccountID().Name(), "ACC-APPROVER")
-	out, err := runGrantCmd(t, kernelA, "approve",
-		"--capability", "docker.build",
-		"--account", "ACC-DEV",
-		"--lifetime", "standing",
-		"--reason", "Kernel A grant",
-		"--key", pemPath,
-		"--json",
-	)
-	require.NoError(t, err)
-
-	var approved guard.CapabilityGrant
-	require.NoError(t, json.Unmarshal([]byte(out), &approved))
+	approved := approveStandingBuildGrant(t, kernelA, pemPath, "Kernel A grant")
 	require.Equal(t, idA, approved.ProjectID)
 
 	// Copy signed grant file from kernelA into kernelB.
@@ -135,23 +135,6 @@ func TestGrantList_RejectsCrossKernelGrantAsInvalid(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, fileutil.WriteFileAtomic(filepath.Join(dstDir, approved.ID+".json"), raw, paths.FilePerm600))
 
-	// Kernel B must report it as "invalid", not "active".
-	listOut, err := runGrantCmd(t, kernelB, "list", "--capability", "--json")
-	require.NoError(t, err)
-	var items []CapabilityGrantListItem
-	require.NoError(t, json.Unmarshal([]byte(listOut), &items))
-	require.Len(t, items, 1)
-	assert.Equal(t, capabilityStatusInvalid, items[0].Status)
-	assert.NotEqual(t, capabilityStatusActive, items[0].Status)
-
-	// VerifyAndAuthorize on kernelB must reject it.
-	trustedB, err := guard.LoadTrustedEd25519Keys(kernelB, nil)
-	require.NoError(t, err)
-	storeB, err := guard.NewCapabilityGrantStore(kernelB, trustedB)
-	require.NoError(t, err)
-	_, authErr := storeB.VerifyAndAuthorize(context.Background(), guard.CapabilityAuthRequest{
-		Capability: "docker.build",
-		Principal:  "ACC-DEV",
-	})
-	require.Error(t, authErr)
+	// Kernel B must report it as "invalid", not "active", and VerifyAndAuthorize must reject it.
+	assertGrantListedInvalidAndRejected(t, kernelB, "docker.build", "ACC-DEV")
 }
