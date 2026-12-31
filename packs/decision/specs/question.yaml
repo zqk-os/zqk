@@ -6,6 +6,33 @@ description: 'Questions represent unknowns, decisions that need to be made, or c
 traits:
   - base_object_traits
 fields:
+  action_class:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: used to look up standing decisions before asking.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: immutable
+      purpose: Action class that this approval question governs.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - lookup
+      validation: Optional string.
+    field_profile_code: QST-010
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
   answer:
     access:
       requires:
@@ -147,6 +174,168 @@ fields:
     type: list
     validation:
       required: false
+  checked:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: records pre-flight checks performed before asking.
+      cardinality: many
+      criticality: composition
+      default: []
+      dependencies: none.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Checks or evidence already verified before asking the question.
+      security: non-sensitive
+      system_usage:
+        - display
+        - audit
+      validation: List of strings.
+    field_profile_code: QST-012
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: list
+    validation:
+      required: false
+  cited_decision_ref:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: links to an existing standing decision cited before asking.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision registry.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Reference to a standing decision ID cited by the seat.
+      security: non-sensitive
+      system_usage:
+        - traceability
+        - decision inbox
+      validation: Optional decision ID.
+    field_profile_code: QST-017
+    permissions: r-x
+    semantic_type: reference
+    traits:
+      - field_mutable_group
+      - field_reference_group
+    type: string
+    validation:
+      required: false
+  default_deadline:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: triggers default option resolution only for reversible actions.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: RFC3339 deadline after which default_option may apply (only for reversible safety_class).
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - scheduler
+      validation: RFC3339 timestamp; forbidden for must-wait safety classes.
+    field_profile_code: QST-015
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
+  default_option:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: applied at default_deadline only for reversible actions.
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Default option for reversible questions if unanswered by default_deadline.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+      validation: Forbidden for destructive, permission, credential, publishing, or scope_change classes.
+    field_profile_code: QST-014
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
+  options:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: presents concrete choices to the decision maker.
+      cardinality: many
+      criticality: composition
+      default: []
+      dependencies: none.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Candidate options for resolving the question.
+      security: non-sensitive
+      system_usage:
+        - display
+        - decision inbox
+      validation: List of option strings.
+    field_profile_code: QST-011
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: list
+    validation:
+      required: false
+  project_scope:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: scopes decision lookup to the project.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Project scope for which the question is asked.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - filtering
+      validation: Optional string.
+    field_profile_code: QST-016
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
+    validation:
+      required: false
   question_text:
     access:
       requires:
@@ -175,6 +364,33 @@ fields:
     type: text
     validation:
       required: true
+  recommendation:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: highlights the recommended option.
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: none.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Recommended option and rationale for the approver.
+      security: non-sensitive
+      system_usage:
+        - display
+        - decision inbox
+      validation: Optional text.
+    field_profile_code: QST-013
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: text
+    validation:
+      required: false
   related_question_refs:
     access:
       requires:
@@ -201,5 +417,66 @@ fields:
       - field_mutable_group
       - field_reference_group
     type: list
+    validation:
+      required: false
+  safety_class:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: enforces must-wait vs reversible default policy.
+      cardinality: zero_or_one
+      criticality: association
+      default: reversible
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Safety classification (reversible, destructive, permission, credential, publishing, scope_change).
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - safety guard
+      validation: enum (reversible, destructive, permission, credential, publishing, scope_change).
+    field_profile_code: QST-018
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: enum
+    validation:
+      enum:
+        - reversible
+        - destructive
+        - permission
+        - credential
+        - publishing
+        - scope_change
+      required: false
+  seat_id:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: question asker/owner.
+      automation_hooks: identifies the seat asking the question.
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: decision inbox.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Seat ID of the agent asking the question.
+      security: non-sensitive
+      system_usage:
+        - decision inbox
+        - attribution
+      validation: Optional string.
+    field_profile_code: QST-019
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+    type: string
     validation:
       required: false

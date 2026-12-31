@@ -65,6 +65,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [daemon](./daemon/) | `github.com/zqk-os/zqk/pkg/daemon` | 0+0 | 0 | overseer, singleton | ❌ - | Background daemon supervisor, process lifecycle management, and health monitoring. |
 | [datacell](./datacell/) | `github.com/zqk-os/zqk/pkg/datacell` | 22+26 | 26 | - | ❌ - | Data cell coordinator membrane around stream storage and content-addressable storage nuclei. |
 | [datacellregistry](./datacellregistry/) | `github.com/zqk-os/zqk/pkg/datacellregistry` | 2+4 | 4 | - | ❌ - | Registry and discovery catalog for active project data cells. |
+| [decisioninbox](./decisioninbox/) | `github.com/zqk-os/zqk/pkg/decisioninbox` | 1+1 | 1 | - | ❌ - | The scoped, expiring, revocable decision inbox for approval questions so answered questions are not asked again across seats. |
 | [decisionpack](./decisionpack/) | `github.com/zqk-os/zqk/pkg/decisionpack` | 1+1 | 1 | - | ❌ - | Decision domain pack registering decision object lifecycles, options, and rationale. |
 | [demo](./demo/) | `github.com/zqk-os/zqk/pkg/demo` | 3+2 | 2 | - | ❌ - | Demo component and domain abstractions for ZQK Core. |
 | [diagnostics](./diagnostics/) | `github.com/zqk-os/zqk/pkg/diagnostics` | 11+11 | 11 | - | ❌ - | Runtime diagnostics, stack dumps, memory profiling, and system health checks. |
@@ -349,6 +350,7 @@ pkg/
 │   └── singleton/
 ├── datacell/          # Data cell coordinator membrane around stream storage and con
 ├── datacellregistry/          # Registry and discovery catalog for active project data cells
+├── decisioninbox/          # The scoped, expiring, revocable decision inbox for approval 
 ├── decisionpack/          # Decision domain pack registering decision object lifecycles,
 ├── demo/          # Demo component and domain abstractions for ZQK Core.
 ├── diagnostics/          # Runtime diagnostics, stack dumps, memory profiling, and syst

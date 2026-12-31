@@ -1,0 +1,50 @@
+$schema: ../_schemas/command_spec.schema.json
+name: ask
+short: Record an approval question or reuse an applicable standing decision
+description: |
+  Records an approval question with options, checked evidence, recommendation,
+  and an optional default with deadline (only for reversible actions). If a
+  standing decision already applies to the action class and project, returns
+  that decision instead of asking again.
+flags:
+  - name: question
+    type: string
+    description: "Question text to ask"
+  - name: action-class
+    type: string
+    description: "Action class governed by this question"
+  - name: safety-class
+    type: string
+    default: "reversible"
+    description: "Safety class (reversible, destructive, permission, credential, publishing, scope_change)"
+  - name: project
+    type: string
+    description: "Project scope (defaults to current project name)"
+  - name: seat
+    type: string
+    description: "Seat ID asking the question"
+  - name: option
+    type: string_array
+    description: "Candidate option (repeatable)"
+  - name: checked
+    type: string_array
+    description: "Pre-flight check already verified (repeatable)"
+  - name: recommendation
+    type: string
+    description: "Recommended option or rationale"
+  - name: default-option
+    type: string
+    description: "Default option if unanswered by deadline (reversible only)"
+  - name: default-deadline
+    type: string
+    description: "RFC3339 deadline for default option (reversible only)"
+  - name: cite
+    type: string
+    description: "Standing decision ID to cite instead of asking"
+  - name: force
+    type: bool
+    description: "Force creating a new question even if a standing decision exists"
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

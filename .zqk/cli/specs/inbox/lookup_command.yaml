@@ -1,0 +1,20 @@
+$schema: ../_schemas/command_spec.schema.json
+name: lookup
+short: Look up standing decisions applicable to an action class and project
+description: |
+  Searches for active, non-expired, non-revoked standing decisions that apply
+  to the requested action class, project scope, and seat before asking a question.
+flags:
+  - name: action-class
+    type: string
+    description: "Action class to filter standing decisions"
+  - name: project
+    type: string
+    description: "Project scope to filter standing decisions (defaults to current project name)"
+  - name: seat
+    type: string
+    description: "Seat ID to check applicability"
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false
