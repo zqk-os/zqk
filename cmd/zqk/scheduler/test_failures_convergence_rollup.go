@@ -30,10 +30,10 @@ func buildRollupStatusCore(
 	projectRoot string,
 	skipSessionContext bool,
 	sessionID string,
-	snap *schedpkg.TestBundleConvergenceSnapshot,
+	snap *schedpkg.TestConvergenceSnapshot,
 	skipRollupGates bool,
 ) (map[string]any, error) {
-	tb := convergerollup.TestBundleInput{
+	testHealth := convergerollup.TestHealthInput{
 		ReadyForSessionCompletion: snap.ReadyForSessionCompletion,
 		FailingFingerprintsNow:    snap.FailingFingerprintsNow,
 		DeltaAssessment:           snap.DeltaAssessment,
@@ -50,7 +50,7 @@ func buildRollupStatusCore(
 		th := schedpkg.ThresholdsMapFromObject(obj)
 		st, _ := obj[objects.FieldKeyStatus].(string)
 		_, effReady := schedpkg.EvaluateConvergencePredicateReadiness(st, th, snap)
-		tb.ReadyForSessionCompletion = effReady
+		testHealth.ReadyForSessionCompletion = effReady
 	}
 	var children []convergerollup.ChildSessionInput
 	if strings.TrimSpace(sessionID) != "" && !skipSessionContext {
@@ -75,7 +75,7 @@ func buildRollupStatusCore(
 		}
 	}
 
-	st, blockers, ready, rec := convergerollup.ComputeRollupStatus(tb, fkExit, zeExit, nil, "", children)
+	st, blockers, ready, rec := convergerollup.ComputeRollupStatus(testHealth, fkExit, zeExit, nil, "", children)
 	pmOutcome, pmDetail := convergerollup.ComputePrimaryMeasurementOutcome(
 		st, blockers, "", fkExit, zeExit, skipRollupGates,
 	)
@@ -106,10 +106,10 @@ func buildRollupStatusCore(
 	if skipRollupGates {
 		out["rollup_gates_skipped"] = true
 	}
-	if tb.ReadyForSessionCompletion != snap.ReadyForSessionCompletion {
+	if testHealth.ReadyForSessionCompletion != snap.ReadyForSessionCompletion {
 		out["rollup_bundle_completion_adjustment"] = map[string]any{
 			"measurement_ready_for_session_completion":      snap.ReadyForSessionCompletion,
-			"rollup_ready_for_session_completion_effective": tb.ReadyForSessionCompletion,
+			"rollup_ready_for_session_completion_effective": testHealth.ReadyForSessionCompletion,
 			objects.FieldKeyNote:                            "rollup used thresholds.completion_gate.require_ready_for_session_completion=false (or equivalent); test-bundle health is not the completion gate for this session.",
 		}
 	}

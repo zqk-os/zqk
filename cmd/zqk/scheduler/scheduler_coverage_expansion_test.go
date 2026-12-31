@@ -276,7 +276,7 @@ func TestConvergenceAgentPrompt_Helpers(t *testing.T) {
 		objects.FieldKeyHypothesis:      "Code passes when fixed",
 		objects.FieldKeyNextAction:      "Run verification",
 	}
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "advancing",
 		ReadyForSessionCompletion: false,
 		LinesInWindow:             10,
@@ -523,7 +523,7 @@ func TestTestFailures_ConvergenceRollupAndHelpers(t *testing.T) {
 	assert.Equal(t, []string{"CVS-1", "CVS-2"}, cvsRefs)
 
 	// buildRollupStatusCore with skipSessionContext=true
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		ReadyForSessionCompletion: true,
 		DeltaAssessment:           "neutral",
 	}
@@ -609,7 +609,7 @@ func TestTestFailures_HealthAndMerge(t *testing.T) {
 	assert.Empty(t, lines)
 
 	// write mock health.jsonl
-	healthDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerDir, "cvs", "test-bundles")
+	healthDir := schedpkg.JobLogsTestHealthDir(proj.Root)
 	require.NoError(t, fileutil.MkdirAll(healthDir, paths.DirPerm750))
 	healthFile := filepath.Join(healthDir, "health.jsonl")
 
@@ -938,7 +938,7 @@ func TestTestFailuresListAndRerun_EmptyLogs(t *testing.T) {
 	cli.SetContext(cmdRerun, cliCtx)
 	err = rerunTestFailures(cliCtx, cmdRerun)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no callback logs or test-bundle events found")
+	assert.Contains(t, err.Error(), "no callback logs or test health records found")
 }
 
 func TestConvergenceAgentPrompt_HelpersAndFormatting(t *testing.T) {
@@ -1229,7 +1229,7 @@ func TestConvergenceAgentPrompt_FullMarkdown(t *testing.T) {
 	}
 	require.NoError(t, sp.Create(opCtx, sec, sess))
 
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		ReadyForSessionCompletion: true,
 		DeltaAssessment:           "healthy",
 		PrimaryMeasurementOutcome: "success",
@@ -1775,7 +1775,7 @@ func TestBuildRollupStatusCore_Variations(t *testing.T) {
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 	cli.SetContext(cmd, cliCtx)
 
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		ReadyForSessionCompletion: true,
 		DeltaAssessment:           "healthy",
 		FailingFingerprintsNow:    []string{},
@@ -2091,7 +2091,7 @@ func TestTestFailuresHealth_DetailedOutcomeAndFingerprints(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
 
-	tbDir := filepath.Dir(schedpkg.TestBundlesHealthFilePath(proj.Root))
+	tbDir := filepath.Dir(schedpkg.TestHealthFilePath(proj.Root))
 	require.NoError(t, fileutil.EnsureDir(tbDir))
 
 	rows := []map[string]any{
@@ -2119,7 +2119,7 @@ func TestTestFailuresHealth_DetailedOutcomeAndFingerprints(t *testing.T) {
 		bufLines.Write(d)
 		bufLines.WriteByte('\n')
 	}
-	require.NoError(t, fileutil.WriteSecureFile(schedpkg.TestBundlesHealthFilePath(proj.Root), bufLines.Bytes()))
+	require.NoError(t, fileutil.WriteSecureFile(schedpkg.TestHealthFilePath(proj.Root), bufLines.Bytes()))
 
 	cmd := NewTestFailuresHealthCmd()
 	var buf bytes.Buffer
@@ -2612,7 +2612,7 @@ func TestConvergenceSessionPersist_FullLifecycle(t *testing.T) {
 	}
 	require.NoError(t, proc.Storage().Create(proc.OperationContext(), proc.SecurityContext(), cvsObj))
 
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		HealthWatermarkRFC3339: now.Format(time.RFC3339),
 		DeltaAssessment:        "neutral",
 	}

@@ -541,7 +541,7 @@ func TestBoundary_ConvergenceFlagsTableAndFocusLines(t *testing.T) {
 func TestBoundary_RenderConvergenceTablePersistBranches(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	// renderTestFailuresConvergenceTable across persist outcomes & rollup fields.
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		LinesInWindow:                   5,
 		HealthWatermarkRFC3339:          "2026-12-20T00:00:00Z",
 		DeltaAssessment:                 "trending_away",
@@ -578,12 +578,12 @@ func TestBoundary_RenderConvergenceTablePersistBranches(t *testing.T) {
 func TestBoundary_BuildConvergenceFocusLinesMatrix(t *testing.T) {
 	emptyCVS := map[string]any{}
 	fullCVS := map[string]any{objects.FieldKeyDesiredEndState: "all green"}
-	redSnap := &schedpkg.TestBundleConvergenceSnapshot{
+	redSnap := &schedpkg.TestConvergenceSnapshot{
 		FailingFingerprintsNow:    []string{"fp-1"},
 		ReadyForSessionCompletion: false,
 	}
-	notReadySnap := &schedpkg.TestBundleConvergenceSnapshot{ReadyForSessionCompletion: false}
-	greenSnap := &schedpkg.TestBundleConvergenceSnapshot{ReadyForSessionCompletion: true}
+	notReadySnap := &schedpkg.TestConvergenceSnapshot{ReadyForSessionCompletion: false}
+	greenSnap := &schedpkg.TestConvergenceSnapshot{ReadyForSessionCompletion: true}
 
 	// Empty DES + blocked rollup + failing tests + session_behind.
 	lines1 := buildConvergenceFocusLines(emptyCVS, redSnap, map[string]any{"rollup_status": "blocked", "blockers": []string{"b1"}}, true, "c2_measure", "session_behind")
@@ -1019,7 +1019,7 @@ func TestBoundary_Wave2_ConvergenceMeasurePersistAndFormats(t *testing.T) {
 		objects.FieldKeyDesiredEndState: "All targets green",
 		"outcome_character":             "expected",
 	}))
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	nowTS := time.Now().UTC().Format(time.RFC3339)
 	hLine := fmt.Sprintf(`{"timestamp":%q,"job_id":"SCH-run-w2","test_outcome":"pass","bundle_command_fingerprint":"fp-w2"}`+"\n", nowTS)
@@ -1079,7 +1079,7 @@ func TestBoundary_Wave2_TestFailuresListMergeAndConfigCmd(t *testing.T) {
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(schedLogDir, "j1.log"), []byte(
 		fmt.Sprintf(`{"timestamp":%q,"event_type":"failed","output":"--- FAIL: TestExecFail (0.00s)\nFAIL\tgithub.com/zqk-os/zqk/pkg/bar\t0.1s\n"}`+"\n", nowTS),
 	)))
-	healthPath := schedpkg.TestBundlesHealthFilePath(proj.Root)
+	healthPath := schedpkg.TestHealthFilePath(proj.Root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(healthPath)))
 	require.NoError(t, fileutil.WriteSecureFile(healthPath, []byte(
 		fmt.Sprintf(`{"timestamp":%q,"event_type":"failed","job_id":"SCH-1","test_failures":["github.com/zqk-os/zqk/pkg/baz.TestOne","TestTwo"],"command":"go test ./pkg/baz"}`+"\n", nowTS),

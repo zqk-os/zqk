@@ -7,7 +7,7 @@ import (
 
 func TestEvaluateConvergencePredicateReadiness(t *testing.T) {
 	t.Parallel()
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		LinesInWindow:             3,
 		ReadyForSessionCompletion: true,
 	}
@@ -30,7 +30,7 @@ func TestEvaluateConvergencePredicateReadiness(t *testing.T) {
 		t.Fatal("expected start gate closed")
 	}
 
-	snap2 := &TestBundleConvergenceSnapshot{LinesInWindow: 1, ReadyForSessionCompletion: false}
+	snap2 := &TestConvergenceSnapshot{LinesInWindow: 1, ReadyForSessionCompletion: false}
 	start, comp = EvaluateConvergencePredicateReadiness("draft", map[string]any{
 		"start_gate":      map[string]any{"min_lines_in_window": 1},
 		"completion_gate": map[string]any{"require_ready_for_session_completion": false},

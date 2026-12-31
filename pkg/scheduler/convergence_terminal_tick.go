@@ -24,7 +24,7 @@ import (
 // after a convergence_session has stopped persisting measurements (lifecycle-terminal completed/abandoned,
 // or Option A halted statuses such as escalated/paused/error).
 // TRACK: escalated is not lifecycle-terminal.
-func convergenceTerminalFollowUpNeeded(snap *TestBundleConvergenceSnapshot) (bool, []string) {
+func convergenceTerminalFollowUpNeeded(snap *TestConvergenceSnapshot) (bool, []string) {
 	if snap == nil {
 		return false, nil
 	}
@@ -57,7 +57,7 @@ func (h *ConvergenceSessionTickHandler) executeTerminalConvergenceSessionTick(
 	job *ScheduledJob,
 	sessionID string,
 	obj map[string]any,
-	snap *TestBundleConvergenceSnapshot,
+	snap *TestConvergenceSnapshot,
 ) error {
 	if h == nil || job == nil {
 		return nil
@@ -126,7 +126,7 @@ func (h *ConvergenceSessionTickHandler) ExecuteTerminalConvergenceSessionTickFor
 	job *ScheduledJob,
 	sessionID string,
 	obj map[string]any,
-	snap *TestBundleConvergenceSnapshot,
+	snap *TestConvergenceSnapshot,
 ) error {
 	return h.executeTerminalConvergenceSessionTick(ctx, secCtx, job, sessionID, obj, snap)
 }
@@ -171,7 +171,7 @@ func writeTerminalFollowupMarker(path string, m *terminalFollowupMarker) error {
 }
 
 // buildFollowupDraftConvergenceSessionObject builds a create payload (no id) for a draft CVS linked to priorSessionID.
-func buildFollowupDraftConvergenceSessionObject(priorSessionID string, prior map[string]any, snap *TestBundleConvergenceSnapshot) map[string]any {
+func buildFollowupDraftConvergenceSessionObject(priorSessionID string, prior map[string]any, snap *TestConvergenceSnapshot) map[string]any {
 	b := instance_builders.NewForKind(objects.KindConvergenceSession, objects.DefaultSchemaVersion)
 	b.SetStatus(string(enumv.StatusDraft))
 	title := "Follow-up convergence session"
@@ -241,7 +241,7 @@ func (h *ConvergenceSessionTickHandler) maybeSpawnTerminalFollowupDraft(
 	job *ScheduledJob,
 	priorSessionID string,
 	prior map[string]any,
-	snap *TestBundleConvergenceSnapshot,
+	snap *TestConvergenceSnapshot,
 ) (newSessionID string, err error) {
 	if h == nil || h.storage == nil || secCtx == nil || snap == nil {
 		return "", nil
@@ -290,7 +290,7 @@ func (h *ConvergenceSessionTickHandler) MaybeSpawnTerminalFollowupDraftForTest(
 	job *ScheduledJob,
 	priorSessionID string,
 	prior map[string]any,
-	snap *TestBundleConvergenceSnapshot,
+	snap *TestConvergenceSnapshot,
 ) (newSessionID string, err error) {
 	return h.maybeSpawnTerminalFollowupDraft(ctx, secCtx, job, priorSessionID, prior, snap)
 }

@@ -14,7 +14,7 @@ import (
 func setupTestRepoWithHealth(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	logDir := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir)
+	logDir := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestHealthSubdir)
 	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func writeBundleLog(t *testing.T, root, relPath, content string) string {
 
 func appendHealthRecord(t *testing.T, root string, rec closureevidence.HealthRecord) {
 	t.Helper()
-	healthPath := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "health.jsonl")
+	healthPath := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestHealthSubdir, "health.jsonl")
 	data, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +75,44 @@ func TestValidateEvidence_ValidGreenEvidencePasses(t *testing.T) {
 
 	if err := closureevidence.ValidateEvidence(root, ev); err != nil {
 		t.Fatalf("expected valid green evidence to pass, got error: %v", err)
+	}
+}
+
+func TestValidateEvidence_LegacyHealthFallbackPasses(t *testing.T) {
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir)
+	if err := fileutil.MkdirAll(legacyDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	logRel := filepath.Join(paths.ProjectDataDir, paths.SchedulerLogsDir, paths.SchedulerCVSSubdir, paths.SchedulerTestBundlesSubdir, "bundle-legacy.log")
+	writeBundleLog(t, root, logRel, "=== RUN TestExample\n--- PASS: TestExample (0.01s)\nPASS\n")
+
+	rec := closureevidence.HealthRecord{
+		BundleCommandFingerprint: "fp-legacy-1234",
+		EventType:                "completed",
+		JobID:                    "SCH-run-bundle-legacy",
+		LogPath:                  logRel,
+		Package:                  "./pkg/example",
+		TestOutcome:              "pass",
+		TestsFailed:              0,
+		Timestamp:                "2026-08-25T23:30:00Z",
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyHealth := filepath.Join(legacyDir, "health.jsonl")
+	if err := fileutil.WriteFile(legacyHealth, append(data, '\n'), paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+
+	ev := closureevidence.Evidence{
+		JobID:       "SCH-run-bundle-legacy",
+		LogPath:     logRel,
+		Fingerprint: "fp-legacy-1234",
+	}
+	if err := closureevidence.ValidateEvidence(root, ev); err != nil {
+		t.Fatalf("expected legacy health.jsonl fallback to pass, got error: %v", err)
 	}
 }
 

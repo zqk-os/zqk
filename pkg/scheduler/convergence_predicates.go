@@ -19,7 +19,7 @@ import (
 //   - require_ready_for_session_completion (bool, default true): require snap.ReadyForSessionCompletion.
 //     When false, completion is treated as open for predicate/rollup purposes even if health.jsonl is empty
 //     or ready_for_session_completion is false (product-delivery / docs sessions that are not bundle-gated).
-func EvaluateConvergencePredicateReadiness(status string, thresholds map[string]any, snap *TestBundleConvergenceSnapshot) (startGateOpen, completionGateOpen bool) {
+func EvaluateConvergencePredicateReadiness(status string, thresholds map[string]any, snap *TestConvergenceSnapshot) (startGateOpen, completionGateOpen bool) {
 	bundleCompletionBypass := false
 	if cg := mapFromThresholds(thresholds, "completion_gate"); cg != nil && !completionGateRequiresReadyForSessionCompletion(cg) {
 		bundleCompletionBypass = true

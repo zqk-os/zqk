@@ -16,7 +16,7 @@ import (
 func TestConvergenceMeasure_SkipRollupGatesReportsSkippedStatus(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 	cmd := &cobra.Command{Use: "measure"}
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		ReadyForSessionCompletion: false,
 		DeltaAssessment:           "no_data",
 	}

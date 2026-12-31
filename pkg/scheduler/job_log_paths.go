@@ -265,9 +265,49 @@ func TestBundlesEventsFilePath(projectRoot string) string {
 	return newPath
 }
 
-// TestBundlesHealthFilePath returns the rolling health timeline for test-bundle runs (pass/fail + rerun hints).
-func TestBundlesHealthFilePath(projectRoot string) string {
+// JobLogsTestHealthDir returns the directory for the rolling test health timeline: .zqk/logs/scheduler/cvs/test-health/
+func JobLogsTestHealthDir(projectRoot string) string {
+	return filepath.Join(JobLogsCVSDir(projectRoot), paths.SchedulerTestHealthSubdir)
+}
+
+// LegacyTestHealthFilePath returns the retired health timeline path (.zqk/logs/scheduler/cvs/test-bundles/health.jsonl).
+func LegacyTestHealthFilePath(projectRoot string) string {
 	return filepath.Join(JobLogsTestBundlesDir(projectRoot), "health.jsonl")
+}
+
+// TestHealthFilePath returns the rolling test health timeline (.zqk/logs/scheduler/cvs/test-health/health.jsonl).
+// On first access, migrates legacy .zqk/logs/scheduler/cvs/test-bundles/health.jsonl if present and the new file is absent.
+func TestHealthFilePath(projectRoot string) string {
+	newPath := filepath.Join(JobLogsTestHealthDir(projectRoot), "health.jsonl")
+	legacyPath := LegacyTestHealthFilePath(projectRoot)
+	if _, err := fileutil.Stat(newPath); err != nil {
+		if _, lerr := fileutil.Stat(legacyPath); lerr == nil {
+			logging.LogSwallowedError(fileutil.MkdirAll(filepath.Dir(newPath), paths.DirPerm755))
+			logging.LogSwallowedError(migrateLegacyPath(legacyPath, newPath))
+		}
+	}
+	return newPath
+}
+
+// ResolveTestHealthReadPath returns TestHealthFilePath when present, falling back to LegacyTestHealthFilePath
+// if the new path does not exist and the legacy file is readable.
+func ResolveTestHealthReadPath(projectRoot string) string {
+	newPath := TestHealthFilePath(projectRoot)
+	if _, err := fileutil.Stat(newPath); err == nil {
+		return newPath
+	}
+	legacyPath := LegacyTestHealthFilePath(projectRoot)
+	if _, err := fileutil.Stat(legacyPath); err == nil {
+		return legacyPath
+	}
+	return newPath
+}
+
+// TestBundlesHealthFilePath is a deprecated alias for TestHealthFilePath.
+//
+// Deprecated: Use TestHealthFilePath.
+func TestBundlesHealthFilePath(projectRoot string) string {
+	return TestHealthFilePath(projectRoot)
 }
 
 // TestBundlesProgressFilePath returns the path to the live progress JSONL file for test-bundle runs.

@@ -129,7 +129,7 @@ func TestCov85ReadTestBundleHealthTailForCLI_MissingFileMessage(t *testing.T) {
 func TestCov85ReadTestBundleHealthTailForCLI_ReadErrorWrapped(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	require.NoError(t, fileutil.EnsureDir(schedpkg.TestBundlesHealthFilePath(root)))
+	require.NoError(t, fileutil.EnsureDir(schedpkg.TestHealthFilePath(root)))
 
 	lines, err := readTestBundleHealthTailForCLI(&cobra.Command{Use: "health"}, root, 10)
 	require.Error(t, err)
