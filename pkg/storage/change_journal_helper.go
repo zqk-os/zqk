@@ -104,6 +104,8 @@ type ChangeJournalEntryOptions struct {
 	SessionID       string         // Optional: active kernel zqk_session ID
 	HostSessionID   string         // Optional: active host session ID
 	ParentSessionID string         // Optional: parent zqk_session ID (for subagents)
+	JobID           string         // Optional: scheduler job ID (e.g. SCH-autofix-run)
+	RunID           string         // Optional: scheduler execution/run ID
 	OldPersonaID    string         // Optional: previous persona ID (for persona_change entries)
 	NewPersonaID    string         // Optional: new persona ID (for persona_change entries)
 }
@@ -331,6 +333,12 @@ func stampChangeJournalIdentity(
 	if options.ParentSessionID != emptyValue {
 		rec.ParentSessionID = options.ParentSessionID
 	}
+	if options.JobID != emptyValue {
+		rec.JobID = options.JobID
+	}
+	if options.RunID != emptyValue {
+		rec.RunID = options.RunID
+	}
 	instance[objects.FieldKeyAccountID] = rec.AccountID
 	if len(rec.Roles) > 0 {
 		instance[objects.FieldKeyRoles] = rec.Roles
@@ -349,6 +357,12 @@ func stampChangeJournalIdentity(
 	}
 	if rec.ParentSessionID != emptyValue {
 		instance[objects.FieldKeyParentSessionID] = rec.ParentSessionID
+	}
+	if rec.JobID != emptyValue {
+		instance[objects.FieldKeyJobID] = rec.JobID
+	}
+	if rec.RunID != emptyValue {
+		instance[objects.FieldKeyRunID] = rec.RunID
 	}
 	if options.OldPersonaID != emptyValue {
 		instance[objects.FieldKeyOldPersonaID] = options.OldPersonaID

@@ -237,9 +237,19 @@ func (f *FileObjectStorage) buildValidationOptions(ctx context.Context, currentS
 		StrictMode:            zqkenv.SkipSpecSchemaValidation().Get() == "",
 		ProjectRoot:           f.GetProjectRoot(),
 		IsDraftPlaneOnly: func(id string) bool {
+			if overlay := DryRunOverlayFromContext(ctx); overlay != nil {
+				if isDraft, ok := overlay.DraftPlane[id]; ok {
+					return isDraft
+				}
+			}
 			return f.IsDraftPlaneOnly(id)
 		},
 		IsCASBacked: func(k, id string) bool {
+			if overlay := DryRunOverlayFromContext(ctx); overlay != nil {
+				if isDraft, ok := overlay.DraftPlane[id]; ok {
+					return !isDraft
+				}
+			}
 			return CasBackedObjectID(f.projectRoot, k, id)
 		},
 		ModifiedFields:              pkgctx.GetModifiedFields(ctx),
@@ -395,7 +405,7 @@ func (f *FileObjectStorage) validateObjectReferencesWithBatchSupport(ctx context
 	refValidateStart := time.Now()
 	status, _ := obj[objects.FieldKeyStatus].(string)
 	if status != "error" {
-		if err := f.validateReferences(obj, kind); err != nil {
+		if err := f.validateReferencesWithContext(ctx, obj, kind); err != nil {
 			if trackErr := f.trackPersistenceStep(ctx, nil, OpValidateObject, PersistenceStepValidateReferences, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: crud.GetObjectID(obj)}, nil, time.Since(refValidateStart), err); trackErr != nil {
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
 			}

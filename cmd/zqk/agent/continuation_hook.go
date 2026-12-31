@@ -51,6 +51,7 @@ const (
 	vendorCline      = "cline"
 	vendorRoo        = "roo"
 	vendorGeneric    = "generic"
+	vendorGrokBuild  = "grok_build"
 
 	decisionContinue = "continue"
 	decisionAllow    = "allow"
@@ -69,10 +70,11 @@ const (
 var continuationPolicyIDPattern = regexp.MustCompile(`\bPOL-[A-Z0-9]+(?:-[A-Z0-9]+)*\b`)
 
 type continuationHookInput struct {
-	HookEventName  string `json:"hook_event_name"`
-	StopHookActive bool   `json:"stop_hook_active"`
-	SessionID      string `json:"session_id"`
-	ParentAgentID  string `json:"parent_agent_id"`
+	HookEventName       string `json:"hook_event_name"`
+	StopHookActive      bool   `json:"stop_hook_active"`
+	StopHookActiveCamel bool   `json:"stopHookActive"`
+	SessionID           string `json:"session_id"`
+	ParentAgentID       string `json:"parent_agent_id"`
 }
 
 type continuationHookOutput struct {
@@ -212,14 +214,27 @@ func runContinuationHookWithOptions(
 	normalizedVendor := normalizeContinuationVendor(opts.Vendor)
 
 	var (
-		sessionID    string
-		decision     string
-		reason       string
-		budgetReason string
-		signals      continuationSignals
+		sessionID        string
+		decision         string
+		reason           string
+		budgetReason     string
+		signals          continuationSignals
+		signalsCollected bool
+		gateLoaded       bool
+		operatorEngaged  bool
 	)
 	defer func() {
-		emitContinuationHookTelemetry(opts, normalizedVendor, sessionID, decision, reason, budgetReason, signals, start)
+		if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+			if !gateLoaded {
+				if g, ok := loadContinuationGateState(opts, normalizedVendor); ok {
+					operatorEngaged = g.OperatorEngaged
+				}
+			}
+			if !signalsCollected && sp != nil {
+				signals.planned, signals.inProgress, signals.exploring, signals.validated = loadBacklogStatusCounts(ctx, sec, sp)
+			}
+		}
+		emitContinuationHookTelemetry(opts, normalizedVendor, sessionID, decision, reason, budgetReason, signals, operatorEngaged, start)
 	}()
 
 	emit := func(dec, rsn, bReason string) error {
@@ -249,12 +264,13 @@ func runContinuationHookWithOptions(
 	}
 
 	budgetSeat := strings.TrimSpace(opts.AgentID)
-	if hookIn.StopHookActive {
+	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
+	gateLoaded = true
+	operatorEngaged = gatePresent && gate.OperatorEngaged
+	if hookIn.StopHookActive && !grokCAPContinuesOnStopHookActive(normalizedVendor, gate, gatePresent) {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", budgetReasonStopHookActive)
 	}
-
-	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
 	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", earlyReason)
@@ -262,6 +278,7 @@ func runContinuationHookWithOptions(
 
 	exe := brand.ExecutableName()
 	signals = collectContinuationSignals(ctx, sec, sp, opts, exe)
+	signalsCollected = true
 	drive := evaluateContinuationDrive(ctx, sec, sp, signals, exe)
 	if !drive.Continue {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonNoDrive, maxCont, normalizedVendor)
@@ -286,15 +303,19 @@ func emitContinuationHookTelemetry(
 	opts continuationHookOptions,
 	normalizedVendor, sessionID, decision, reason, budgetReason string,
 	signals continuationSignals,
+	operatorEngaged bool,
 	start time.Time,
 ) {
 	var meta map[string]any
 	if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+		readyWorkCount := signals.planned + signals.inProgress + signals.exploring + signals.validated
 		meta = map[string]any{
-			"agent_id":        strings.TrimSpace(opts.AgentID),
-			"cap_active":      signals.capActive,
-			"inbox_unacked":   signals.inboxN,
-			"outbox_awaiting": signals.outboxAwaitN,
+			"agent_id":         strings.TrimSpace(opts.AgentID),
+			"cap_active":       signals.capActive,
+			"operator_engaged": operatorEngaged,
+			"ready_work_count": readyWorkCount,
+			"inbox_unacked":    signals.inboxN,
+			"outbox_awaiting":  signals.outboxAwaitN,
 		}
 		if budgetReason != "" {
 			meta["budget_reason"] = budgetReason
@@ -326,6 +347,9 @@ func parseContinuationHookInput(rawInput []byte) continuationHookInput {
 			Debug("continuation hook failed to parse input JSON").
 			WithError(err).
 			Log()
+	}
+	if hookIn.StopHookActiveCamel {
+		hookIn.StopHookActive = true
 	}
 	return hookIn
 }
@@ -724,6 +748,14 @@ func sanitizeContinuationReason(
 		out = planInfo + ". " + out
 	}
 	return paths.RewriteCanonicalCLIInvocations(out)
+}
+
+func capGateArmed(gate community.CAPGateState, present bool) bool {
+	return present && gate.Enabled && !gate.OperatorEngaged
+}
+
+func grokCAPContinuesOnStopHookActive(normalizedVendor string, gate community.CAPGateState, present bool) bool {
+	return normalizedVendor == vendorGrokBuild && capGateArmed(gate, present)
 }
 
 func normalizeContinuationVendor(vendor string) string {

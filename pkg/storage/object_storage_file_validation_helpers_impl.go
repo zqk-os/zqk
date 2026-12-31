@@ -117,6 +117,10 @@ func (f *FileObjectStorage) registerValidationError(_ context.Context, obj map[s
 
 // validateReferences validates that all referenced objects exist
 func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) error {
+	return f.validateReferencesWithContext(context.Background(), obj, kind)
+}
+
+func (f *FileObjectStorage) validateReferencesWithContext(ctx context.Context, obj map[string]any, kind string) error {
 	refFields := parser.NewYAMLParser().ExtractReferenceFields(obj)
 	checkedRefs := make(map[string]bool)
 
@@ -129,7 +133,7 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 				continue
 			}
 			checkedRefs[refID] = true
-			if err := f.validateSingleReference(obj, kind, fieldName, refID); err != nil {
+			if err := f.validateSingleReference(ctx, obj, kind, fieldName, refID); err != nil {
 				return err
 			}
 		}
@@ -137,7 +141,7 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 	return nil
 }
 
-func (f *FileObjectStorage) validateSingleReference(obj map[string]any, kind, fieldName, refID string) error {
+func (f *FileObjectStorage) validateSingleReference(ctx context.Context, obj map[string]any, kind, fieldName, refID string) error {
 	if objects.IsLeftoverNonKernelRefField(fieldName) || fieldName == objects.FieldKeyCommitHashes {
 		return nil
 	}
@@ -149,7 +153,7 @@ func (f *FileObjectStorage) validateSingleReference(obj map[string]any, kind, fi
 	}
 
 	refKind, actualRefID := f.resolveReferenceKindAndID(refID)
-	if err := f.checkCrossPlaneReferenceAllowed(obj, kind, fieldName, refID, refKind, actualRefID); err != nil {
+	if err := f.checkCrossPlaneReferenceAllowedWithContext(ctx, obj, kind, fieldName, refID, refKind, actualRefID); err != nil {
 		return err
 	}
 	if refKind == emptyValue {
@@ -162,13 +166,24 @@ func (f *FileObjectStorage) validateSingleReference(obj map[string]any, kind, fi
 			Log()
 		return nil
 	}
+	if overlay := DryRunOverlayFromContext(ctx); overlay != nil {
+		if overlay.Deleted[actualRefID] {
+			if refFilePath, err := f.getObjectFilePath(actualRefID, refKind); err == nil {
+				return buildMissingReferenceDiagnosticError(refID, refKind, fieldName, refFilePath)
+			}
+			return errfmt.Errorf("referenced object %s (%s) in field %s was deleted in transaction", refID, refKind, fieldName)
+		}
+		if _, exists := overlay.Objects[actualRefID]; exists {
+			return f.validateReferencedTargetStateWithContext(ctx, obj, kind, fieldName, refKind, actualRefID)
+		}
+	}
 	if f.isReferenceInBatchCache(refID, actualRefID, fieldName) {
 		return nil
 	}
 	if err := f.verifyReferenceFileExists(refID, actualRefID, refKind, fieldName); err != nil {
 		return err
 	}
-	return f.validateReferencedTargetState(obj, kind, fieldName, refKind, actualRefID)
+	return f.validateReferencedTargetStateWithContext(ctx, obj, kind, fieldName, refKind, actualRefID)
 }
 
 func (f *FileObjectStorage) isLenientCodeRefWorkItem(kind, fieldName, refID string) bool {
@@ -230,6 +245,10 @@ func isNamespaceLayerPrefix(refKind string) bool {
 }
 
 func (f *FileObjectStorage) checkCrossPlaneReferenceAllowed(obj map[string]any, kind, fieldName, refID, refKind, actualRefID string) error {
+	return f.checkCrossPlaneReferenceAllowedWithContext(context.Background(), obj, kind, fieldName, refID, refKind, actualRefID)
+}
+
+func (f *FileObjectStorage) checkCrossPlaneReferenceAllowedWithContext(ctx context.Context, obj map[string]any, kind, fieldName, refID, refKind, actualRefID string) error {
 	subjID := objects.GetString(obj, objects.FieldKeyID)
 	subjStatus := objects.GetString(obj, objects.FieldKeyStatus)
 	checker := objects.GetGlobalStatusChecker()
@@ -237,7 +256,13 @@ func (f *FileObjectStorage) checkCrossPlaneReferenceAllowed(obj map[string]any, 
 		((checker != nil && subjStatus != "" && checker.IsPreliminary(kind, subjStatus)) ||
 			caspkg.ParkCriteriaWithoutCategory(kind, obj) ||
 			caspkg.ParkObjectWithoutDescription(kind, obj))
-	if !isSubjectDraftPlane && IsDraftPlaneOnly(f.projectRoot, refKind, actualRefID) {
+	isTargetDraftPlane := IsDraftPlaneOnly(f.projectRoot, refKind, actualRefID)
+	if overlay := DryRunOverlayFromContext(ctx); overlay != nil {
+		if isDraft, ok := overlay.DraftPlane[actualRefID]; ok {
+			isTargetDraftPlane = isDraft
+		}
+	}
+	if !isSubjectDraftPlane && isTargetDraftPlane {
 		return errfmt.Errorf("CAS object %s (%s) cannot reference draft-plane object %s in field %s: cross-plane reference prohibited. Promote %s first, or remove the link from %s", subjID, kind, refID, fieldName, actualRefID, fieldName)
 	}
 	return nil
@@ -324,11 +349,15 @@ func buildMissingReferenceDiagnosticError(refID, refKind, fieldName, refFilePath
 }
 
 func (f *FileObjectStorage) validateReferencedTargetState(obj map[string]any, kind, fieldName, refKind, actualRefID string) error {
+	return f.validateReferencedTargetStateWithContext(context.Background(), obj, kind, fieldName, refKind, actualRefID)
+}
+
+func (f *FileObjectStorage) validateReferencedTargetStateWithContext(ctx context.Context, obj map[string]any, kind, fieldName, refKind, actualRefID string) error {
 	if fieldName != objects.FieldKeyCriteriaRefs && fieldName != "criteria_ref" &&
 		fieldName != objects.FieldKeyTestCaseRefs && (kind != objects.KindTestCase || refKind != objects.KindCriteria) {
 		return nil
 	}
-	if refData, rErr := f.Read(context.Background(), pkgctx.NewSystemSecurityContext(), actualRefID); rErr == nil && refData != nil {
+	if refData, rErr := f.readWithDryRunOverlay(ctx, pkgctx.NewSystemSecurityContext(), actualRefID); rErr == nil && refData != nil {
 		refStatus, _ := refData[objects.FieldKeyStatus].(string)
 		refStatus = strings.ToLower(strings.TrimSpace(refStatus))
 		subjStatus := objects.GetString(obj, objects.FieldKeyStatus)

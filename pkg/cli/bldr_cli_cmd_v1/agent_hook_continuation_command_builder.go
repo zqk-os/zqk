@@ -19,6 +19,7 @@ func NewAgentHookContinuationCommandBuilder() *cobra.Command {
 	help.AddExample("Run agent hook continuation", "%s agent hook continuation --vendor antigravity")
 	help.AddExample("Claude Code Stop-hook adapter (emits block/allow and honors stop_hook_active)", "%s agent hook continuation --vendor claude_code")
 	help.AddExample("Cursor stop-hook adapter (emits followup_message)", "%s agent hook continuation --vendor cursor --agent-id cursor-composer")
+	help.AddExample("Grok Build Stop-hook adapter (emits block/allow; continues while CAP is armed)", "%s agent hook continuation --vendor grok_build --require-gate --agent-id grok-build")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("vendor", "", "antigravity", "Target agent host vendor. Known Stop-hook contracts are preserved; any other vendor is accepted and uses the generic continuation response.")

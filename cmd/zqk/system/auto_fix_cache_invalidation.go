@@ -7,6 +7,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+var getAsyncValidatorForCacheInvalidation = GetAsyncValidator
+
 // invalidateValidationCacheForObject invalidates the validation cache for a specific object
 // This is called after successful auto-fix operations to ensure the next check sees the updated object
 // and doesn't report hash mismatches due to stale cache
@@ -34,7 +36,7 @@ func invalidateValidationCacheForObject(fixCtx *AutoFixContext, objectID string)
 	if ctx == nil {
 		ctx = pkgctx.NewSystemContext()
 	}
-	asyncValidator := GetAsyncValidator(ctx, projectRoot, 0)
+	asyncValidator := getAsyncValidatorForCacheInvalidation(ctx, projectRoot, 0)
 	if asyncValidator != nil {
 		// CRITICAL: In async mode, when auto-fix runs during validation, the state is stored
 		// AFTER auto-fix completes (at line 714 in async_validator.go). The state already includes

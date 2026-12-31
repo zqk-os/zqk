@@ -139,6 +139,9 @@ func tryClaimLocked(ctx context.Context, sp storage.ObjectStorageProvider, sec *
 	if err := refuseClaimIfParentBacklogTerminal(ctx, sp, sec, task, taskID); err != nil {
 		return Result{Reason: "parent_terminal"}, err
 	}
+	if err := refuseClaimIfPlanHalted(ctx, sp, sec, task, taskID); err != nil {
+		return Result{Reason: "plan_halted"}, err
+	}
 
 	holder := strings.TrimSpace(objects.StringField(task, objects.FieldKeyClaimedBy))
 	if holder != "" && !strings.EqualFold(holder, claimant) {
@@ -235,6 +238,34 @@ func refuseClaimIfParentBacklogTerminal(ctx context.Context, sp storage.ObjectSt
 	st := strings.TrimSpace(objects.StringField(parent, objects.FieldKeyStatus))
 	if objects.GetGlobalStatusChecker().Role(objects.KindBacklogItem, st) == objects.LifecycleRoleTerminal {
 		return errfmt.Errorf("task %s parent %s is terminal (%s); cannot claim", taskID, parentID, st)
+	}
+	return nil
+}
+
+func refuseClaimIfPlanHalted(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, task map[string]any, taskID string) error {
+	planIDs := make([]string, 0, 2)
+	if directPlanID := strings.TrimSpace(objects.StringField(task, objects.FieldKeyPriorityPlanRef)); directPlanID != "" {
+		planIDs = append(planIDs, directPlanID)
+	}
+	if backlogID := strings.TrimSpace(objects.StringField(task, objects.FieldKeyBacklogItemRef)); backlogID != "" {
+		if backlog, err := sp.Read(ctx, sec, backlogID); err == nil && backlog != nil {
+			if backlogPlanID := strings.TrimSpace(objects.StringField(backlog, objects.FieldKeyPriorityPlanRef)); backlogPlanID != "" && backlogPlanID != objects.StringField(task, objects.FieldKeyPriorityPlanRef) {
+				planIDs = append(planIDs, backlogPlanID)
+			}
+		}
+	}
+	checker := objects.GetGlobalStatusChecker()
+	for _, planID := range planIDs {
+		plan, err := sp.Read(ctx, sec, planID)
+		if err != nil || plan == nil {
+			continue
+		}
+		planStatus := strings.TrimSpace(objects.StringField(plan, objects.FieldKeyStatus))
+		if checker.Role(objects.KindPriorityPlan, planStatus) == objects.LifecycleRoleHalted ||
+			strings.EqualFold(planStatus, objects.ObjectStatusPaused) ||
+			strings.EqualFold(planStatus, objects.ObjectStatusBlocked) {
+			return errfmt.Errorf("task %s parent priority_plan %s is %s; cannot claim", taskID, planID, planStatus)
+		}
 	}
 	return nil
 }
