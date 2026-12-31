@@ -329,7 +329,7 @@ func TestCycle139_TestFailures_Subcommands(t *testing.T) {
 	// 2. Rerun with no logs
 	_, errRerun := runCycle139Cmd(t, NewTestFailuresCmd(), []string{"rerun"}, proj.Root)
 	require.Error(t, errRerun)
-	assert.Contains(t, errRerun.Error(), "no callback logs or test-bundle events found")
+	assert.Contains(t, errRerun.Error(), "no callback logs or test health records found")
 
 	// 3. Health with no health file
 	outHealth, errHealth := runCycle139Cmd(t, NewTestFailuresCmd(), []string{"health"}, proj.Root)

@@ -8,7 +8,7 @@ import (
 )
 
 func TestShouldSkipConvergencePersistForDuplicateWatermark(t *testing.T) {
-	snap := &TestBundleConvergenceSnapshot{HealthWatermarkRFC3339: "2026-04-07T12:00:00Z"}
+	snap := &TestConvergenceSnapshot{HealthWatermarkRFC3339: "2026-04-07T12:00:00Z"}
 	cvs := map[string]any{objects.FieldKeyLastMeasurementAt: "2026-04-07T12:00:00Z"}
 	if !ShouldSkipConvergencePersistForDuplicateWatermark(cvs, snap) {
 		t.Fatal("expected skip when watermark equals last_measurement_at")
@@ -31,7 +31,7 @@ func TestConvergenceDuplicateWatermarkAuditUpdate(t *testing.T) {
 		objects.FieldKeyCurrentPhase:      "c5_verify",
 		objects.FieldKeyLastMeasurementAt: "2026-04-07T12:00:00Z",
 	}
-	snap := &TestBundleConvergenceSnapshot{HealthWatermarkRFC3339: "2026-04-07T12:00:00Z"}
+	snap := &TestConvergenceSnapshot{HealthWatermarkRFC3339: "2026-04-07T12:00:00Z"}
 	upd := ConvergenceDuplicateWatermarkAuditUpdate(cvs, snap, ts)
 	al, ok := upd[objects.FieldKeyActivityLog].([]any)
 	if !ok || len(al) != 1 {

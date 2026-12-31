@@ -1049,7 +1049,7 @@ func (h *CapOrchestratorHandler) collectRecentCriticalTestJobs(ctx context.Conte
 }
 
 func (h *CapOrchestratorHandler) collectLatestCriticalTestOutcomes(ctx context.Context, recentJobByID map[string]criticalTestJobInfo) (map[string]string, error) {
-	lines, err := ReadTestBundleHealthTailLines(ctx, h.projectRoot, 2000)
+	lines, err := ReadTestHealthTailLines(ctx, h.projectRoot, 2000)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			h.logger.Info("cap_review_health_log_missing", logging.String("notes", "No test bundle health log file found yet"))
