@@ -41,6 +41,17 @@ func NewEvalCmd() *cobra.Command {
 	return cmd
 }
 
+func resolveOptionalProjectRoot(cmd *cobra.Command) string {
+	root, projRootErr := cliapp.ResolveCommandProjectRoot(cmd)
+	if projRootErr != nil || root == "" {
+		root = cliapp.ResolveProjectRoot(".")
+	}
+	if root != "" && !paths.IsValidProjectRoot(root) {
+		return ""
+	}
+	return root
+}
+
 func resolveRoot(cmd *cobra.Command) string {
 	root, projRootErr := cliapp.ResolveCommandProjectRoot(cmd)
 	if projRootErr != nil || root == "" {

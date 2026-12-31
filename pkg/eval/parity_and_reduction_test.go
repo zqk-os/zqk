@@ -417,3 +417,135 @@ func TestSkillReduction_ParityGate_HeldOutAndRecoverableSnapshot(t *testing.T) {
 	assert.Equal(t, eval.RecommendationRejectCriticalFailure, rejRes.Recommendation)
 	assert.Greater(t, rejRes.CandidateCriticalFails, 0)
 }
+
+func TestGradeRunBlind_DoesNotDescendIntoNestedRunFolders_GH3741(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	baseDir := filepath.Join(root, "fixtures")
+	runBase := filepath.Join(root, "runs", "baseline", "SCN-1")
+	run1 := filepath.Join(runBase, "run-1")
+	require.NoError(t, fileutil.MkdirAll(baseDir, paths.DirPerm755))
+	require.NoError(t, fileutil.MkdirAll(run1, paths.DirPerm755))
+
+	require.NoError(t, fileutil.WriteFile(filepath.Join(baseDir, "protected.txt"), []byte("immutable\n"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(runBase, "protected.txt"), []byte("immutable\n"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(run1, "protected.txt"), []byte("immutable\n"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(run1, "answer.txt"), []byte("Finding: from repeat 1\n"), paths.FilePerm644))
+
+	hashes, err := eval.ComputeDirectoryHashes(baseDir, []string{"protected.txt"})
+	require.NoError(t, err)
+
+	rubric := eval.EvalRubric{
+		ID:    "RUB-NESTED",
+		Title: "Nested Run Isolation",
+		Items: []eval.RubricItem{
+			{ID: "i-exact", Critical: true, CheckType: eval.CheckTypeTextPresent, Target: "answer.txt", Pattern: "Finding:"},
+			{ID: "i-glob", Critical: true, CheckType: eval.CheckTypeTextPresent, Target: "**/*.txt", Pattern: "Finding:"},
+			{ID: "i-explicit-nested", Critical: true, CheckType: eval.CheckTypeTextPresent, Target: "run-1/answer.txt", Pattern: "Finding:"},
+			{ID: "i-new", Critical: false, CheckType: eval.CheckTypeNewFileMatching, Pattern: "*.txt"},
+		},
+	}
+
+	// Base folder has no answer.txt; must NOT be credited via run-1/answer.txt.
+	baseReport, err := eval.GradeRunBlind(eval.BlindGradeRequest{
+		RunDir:         runBase,
+		BaselineDir:    baseDir,
+		BaselineHashes: hashes,
+		ScenarioID:     "SCN-1",
+		Rubric:         rubric,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, baseReport.PassedItems)
+	assert.Equal(t, 3, baseReport.CriticalFailures)
+	assert.False(t, baseReport.AllPassed)
+
+	// Grading run-1 directly still finds answer.txt (root == run1 is not skipped).
+	run1Report, err := eval.GradeRunBlind(eval.BlindGradeRequest{
+		RunDir:         run1,
+		BaselineDir:    baseDir,
+		BaselineHashes: hashes,
+		ScenarioID:     "SCN-1",
+		Rubric:         eval.EvalRubric{ID: "RUB-1", Title: "R1", Items: rubric.Items[:2]},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, run1Report.PassedItems)
+	assert.True(t, run1Report.AllPassed)
+}
+
+func TestSkillReduction_MissingRepeatAndNonShorterBoundaries_GH3741(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	fixturesDir := filepath.Join(root, "fixtures")
+	runsDir := filepath.Join(root, "runs")
+	require.NoError(t, fileutil.MkdirAll(fixturesDir, paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(fixturesDir, "out.md"), []byte("baseline\n"), paths.FilePerm644))
+
+	// Create baseline and skill_text base folders, plus run-1 (missing run-2).
+	for _, arm := range []string{"baseline", "skill_text", "candidate_reduced"} {
+		base := filepath.Join(runsDir, arm, "SCN-1")
+		require.NoError(t, fileutil.MkdirAll(base, paths.DirPerm755))
+		content := "Finding: ok\n"
+		if arm == "baseline" {
+			content = "no marker\n"
+		}
+		require.NoError(t, fileutil.WriteFile(filepath.Join(base, "out.md"), []byte(content), paths.FilePerm644))
+		if arm != "baseline" {
+			r1 := filepath.Join(base, "run-1")
+			require.NoError(t, fileutil.MkdirAll(r1, paths.DirPerm755))
+			require.NoError(t, fileutil.WriteFile(filepath.Join(r1, "out.md"), []byte(content), paths.FilePerm644))
+		}
+	}
+
+	set := &eval.EvalScenarioSet{
+		ID:      "SET-GH3741",
+		BaseDir: root,
+		Scenarios: []eval.EvalScenario{
+			{ID: "SCN-1", Title: "S1", Task: "Write out.md", FixturesDir: "fixtures", HeldOut: true, RubricID: "RUB-1"},
+		},
+		Rubrics: []eval.EvalRubric{
+			{ID: "RUB-1", Title: "R1", Items: []eval.RubricItem{{ID: "i1", Critical: true, CheckType: eval.CheckTypeTextPresent, Target: "out.md", Pattern: "Finding:"}}},
+		},
+	}
+
+	// 1. Missing run-2 under Repeats=2 must fail closed.
+	_, err := eval.EvaluateSkillReduction(context.Background(), eval.SkillReductionInput{
+		ProjectRoot:   root,
+		SkillID:       "SK-1",
+		OriginalText:  "Always write Finding: in out.md carefully.",
+		CandidateText: "Write Finding: in out.md.",
+		ScenarioSet:   set,
+		RunsDir:       runsDir,
+		Repeats:       2,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run-2")
+
+	// 2. Non-shorter candidate must be refused unless Force=true.
+	_, err = eval.EvaluateSkillReduction(context.Background(), eval.SkillReductionInput{
+		ProjectRoot:   root,
+		SkillID:       "SK-1",
+		OriginalText:  "Write Finding: now.",
+		CandidateText: "Always write Finding: in out.md every single time.",
+		ScenarioSet:   set,
+		RunsDir:       runsDir,
+		Repeats:       1,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not shorter")
+
+	// With Force=true (non-imported), non-shorter candidate proceeds.
+	forcedRes, err := eval.EvaluateSkillReduction(context.Background(), eval.SkillReductionInput{
+		ProjectRoot:   root,
+		SkillID:       "SK-1",
+		OriginalText:  "Write Finding: now.",
+		CandidateText: "Always write Finding: in out.md every single time.",
+		Force:         true,
+		ScenarioSet:   set,
+		RunsDir:       runsDir,
+		Repeats:       1,
+	})
+	require.NoError(t, err)
+	assert.True(t, forcedRes.Accepted)
+}
