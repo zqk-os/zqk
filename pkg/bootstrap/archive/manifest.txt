@@ -212,6 +212,7 @@
 ./cli_specs/domain/register_command.yaml
 ./cli_specs/domain_command.yaml
 ./cli_specs/eval/
+./cli_specs/eval/harness_command.yaml
 ./cli_specs/eval/llm_scrutiny_command.yaml
 ./cli_specs/eval/matrix_command.yaml
 ./cli_specs/eval/parity_command.yaml
