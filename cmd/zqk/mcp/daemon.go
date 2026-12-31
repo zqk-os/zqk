@@ -38,6 +38,9 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	// Reuse serve path with TCP enabled so proxy↔daemon share one MCP server implementation.
 	tcpAddr = addr
 	applyServeTLSOptions(certFlag, keyFlag, caFlag)
+	if err := validateServeTLSOptions(); err != nil {
+		return err
+	}
 
 	logger := logging.GetLoggerFromProfile(cli.GetContext(cmd).Profile)
 	logging.Fluent(logger).Info("MCP daemon starting on TCP").Addr(addr).Log()
