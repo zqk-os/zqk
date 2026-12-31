@@ -163,11 +163,6 @@ func ValidateEvidence(ev Evidence) ([]Match, error) {
 	return matches, nil
 }
 
-func validateOne(repoRoot string, in itemTies, branchRef, hash string) (Match, error) {
-	m, _, err := validateOneWithFull(repoRoot, in, branchRef, hash)
-	return m, err
-}
-
 func validateOneWithFull(repoRoot string, in itemTies, branchRef, hash string) (Match, string, error) {
 	full, err := gitOutput(repoRoot, "rev-parse", "--verify", hash+"^{commit}")
 	if err != nil {
