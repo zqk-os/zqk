@@ -37,6 +37,9 @@ type Mutation struct {
 	TargetKind       string         `json:"target_kind"`
 	TargetID         string         `json:"target_id,omitempty"`
 	Fields           map[string]any `json:"fields,omitempty"`
+	AppendFields     map[string]any `json:"append_fields,omitempty"`
+	RemoveFields     map[string]any `json:"remove_fields,omitempty"`
+	ClearFields      []string       `json:"clear_fields,omitempty"`
 	Edges            []EdgeMutation `json:"edges,omitempty"`
 	StatusTransition string         `json:"status_transition,omitempty"`
 	SafetyClass      SafetyClass    `json:"safety_class,omitempty"`

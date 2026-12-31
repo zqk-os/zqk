@@ -118,7 +118,8 @@ func isSystemGeneratedFieldDef(fieldDef map[string]any) bool {
 	}
 	if checklist, ok := fieldDef["checklist"].(map[string]any); ok {
 		if authority, ok := checklist[FieldKeyAuthority].(string); ok {
-			if strings.Contains(strings.ToLower(authority), "automation") {
+			lower := strings.ToLower(authority)
+			if strings.Contains(lower, "automation") && !strings.Contains(lower, "owner") {
 				return true
 			}
 		}

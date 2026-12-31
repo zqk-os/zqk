@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/cmd/zqk/object"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -25,6 +26,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/traversal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -278,6 +280,8 @@ func runMutate(cmd *cobra.Command, args []string) error {
 			}
 			return nil, false, nil
 		})
+		executor.WithMatchResolver(newStorageMatchResolver(proc, engine))
+		executor.WithPromotePlanner(newStoragePromotePlanner(proc))
 		if hasInitializedKernelSpecs(proc.ProjectRoot()) {
 			executor.WithDryRunGate(newDryRunStorageGate(proc))
 		}
@@ -405,6 +409,15 @@ func newDryRunStorageGate(proc *cli.Processor) mutation.DryRunGate {
 
 			if mut.TargetID != "" {
 				if existing, readErr := readForDryRun(dryCtx, proc, secCtx, overlay, mut.TargetID); readErr == nil && existing != nil {
+					for k, v := range mut.AppendFields {
+						data[k] = mutation.MergeAppendRefs(existing[k], v)
+					}
+					for k, v := range mut.RemoveFields {
+						data[k] = mutation.MergeRemoveRefs(existing[k], v)
+					}
+					for _, cf := range mut.ClearFields {
+						delete(data, cf)
+					}
 					if !pkgctx.IsLifecycleBreakGlass(dryCtx) {
 						for _, field := range []string{"created_at", "created_by", "updated_at", "updated_by", "cas_address", "hash"} {
 							delete(data, field)
@@ -413,11 +426,22 @@ func newDryRunStorageGate(proc *cli.Processor) mutation.DryRunGate {
 					if err := validator.DryRunValidateUpdate(dryCtx, secCtx, mut.TargetID, data); err != nil {
 						return fmt.Errorf("failed to update node %s: %w", mut.TargetID, err)
 					}
+					updated := maps.Clone(existing)
+					for k, v := range data {
+						updated[k] = v
+					}
+					for _, cf := range mut.ClearFields {
+						delete(updated, cf)
+					}
+					overlay.Objects[mut.TargetID] = updated
 					return nil
 				}
 			}
 			if err := validator.DryRunValidateCreate(createContext(dryCtx, kind, data), secCtx, data); err != nil {
 				return fmt.Errorf("failed to create node %s: %w", mut.TargetID, err)
+			}
+			if mut.TargetID != "" {
+				overlay.Objects[mut.TargetID] = maps.Clone(data)
 			}
 			return nil
 
@@ -518,9 +542,18 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 		if r.Status != mutation.ReceiptStatusCommitted {
 			continue
 		}
-		data, ok := engine.Get(ctx, r.TargetID)
-		if !ok {
-			continue
+		var data map[string]any
+		if r.StatusTransition != "" && len(r.AppliedFields) > 0 {
+			data = maps.Clone(r.AppliedFields)
+			for _, cf := range r.ClearFields {
+				data[cf] = nil
+			}
+		} else {
+			var ok bool
+			data, ok = engine.Get(ctx, r.TargetID)
+			if !ok {
+				continue
+			}
 		}
 		if err := persistReceipt(ctx, proc, secCtx, r, data); err != nil {
 			if len(persisted) > 0 {
@@ -578,4 +611,62 @@ func persistReceipt(ctx context.Context, proc *cli.Processor, secCtx *pkgctx.Sec
 		}
 	}
 	return nil
+}
+
+func newStorageMatchResolver(proc *cli.Processor, engine *mutation.TransactionEngine) mutation.MatchResolver {
+	return func(ctx context.Context, matchWhere, targetVar string) ([]mutation.MatchTarget, error) {
+		ast, targetKinds, err := mutation.PrepareMatchQuery(matchWhere, targetVar)
+		if err != nil {
+			return nil, err
+		}
+
+		allKinds := targetKinds
+		if len(allKinds) == 0 {
+			reg := objects.GetGlobalFieldRegistry()
+			if loadErr := reg.LoadFields(); loadErr != nil {
+				logging.LogSwallowedError(loadErr)
+			}
+			if kinds, kErr := reg.GetAllKinds(); kErr == nil {
+				allKinds = kinds
+			}
+		}
+
+		idx := traversal.LoadPersistedQueryIndex(traversal.PersistedQueryIndexRequest{
+			ProjectRoot: proc.ResolvedProjectRoot(),
+			Source:      proc.Storage(),
+			Context:     proc.OperationContext(),
+			Security:    proc.SecurityContext(),
+			Storage:     proc.StorageContext(),
+			AllKinds:    allKinds,
+			Kinds:       targetKinds,
+		})
+		for _, obj := range engine.Snapshot(ctx) {
+			id := objects.GetString(obj, objects.FieldKeyID)
+			kind := objects.GetString(obj, objects.FieldKeyKind)
+			if id != "" {
+				traversal.AddQueryObject(idx, kind, obj)
+				traversal.AddQueryObjectEdges(idx, id, obj)
+			}
+		}
+
+		targets, err := mutation.ExecuteMatchQuery(ctx, idx, ast)
+		if err != nil {
+			return nil, err
+		}
+		for i := range targets {
+			if targets[i].Kind == "" {
+				targets[i].Kind = storage.InferKindFromID(targets[i].ID)
+			}
+		}
+		return targets, nil
+	}
+}
+
+func newStoragePromotePlanner(proc *cli.Processor) mutation.PromotePlanner {
+	return func(ctx context.Context, kind, id, currentStatus, targetStatus string, _ map[string]any) ([]mutation.PromoteHop, error) {
+		if existing, err := proc.Storage().Read(ctx, proc.SecurityContext(), id); err == nil && existing != nil {
+			return object.PlanPromoteHopsForZQL(ctx, proc, id, targetStatus)
+		}
+		return mutation.DefaultPlanPromoteHops(kind, id, currentStatus, targetStatus)
+	}
 }

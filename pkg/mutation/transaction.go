@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,12 +70,15 @@ const (
 
 // DiagnosticReceipt records the execution outcome and diagnostic details of an individual mutation.
 type DiagnosticReceipt struct {
-	Index      int           `json:"index"`
-	Action     Action        `json:"action"`
-	TargetKind string        `json:"target_kind"`
-	TargetID   string        `json:"target_id,omitempty"`
-	Status     ReceiptStatus `json:"status"`
-	Error      string        `json:"error,omitempty"`
+	Index            int            `json:"index"`
+	Action           Action         `json:"action"`
+	TargetKind       string         `json:"target_kind"`
+	TargetID         string         `json:"target_id,omitempty"`
+	Status           ReceiptStatus  `json:"status"`
+	StatusTransition string         `json:"status_transition,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	AppliedFields    map[string]any `json:"-"`
+	ClearFields      []string       `json:"-"`
 }
 
 var (
@@ -167,11 +171,14 @@ func (tx *Transaction) Stage(mut Mutation) error {
 	idx := len(tx.staged)
 	tx.staged = append(tx.staged, mut)
 	tx.receipts = append(tx.receipts, DiagnosticReceipt{
-		Index:      idx,
-		Action:     mut.Action,
-		TargetKind: mut.TargetKind,
-		TargetID:   mut.TargetID,
-		Status:     ReceiptStatusStaged,
+		Index:            idx,
+		Action:           mut.Action,
+		TargetKind:       mut.TargetKind,
+		TargetID:         mut.TargetID,
+		Status:           ReceiptStatusStaged,
+		StatusTransition: mut.StatusTransition,
+		AppliedFields:    deepCopyMap(mut.Fields),
+		ClearFields:      slices.Clone(mut.ClearFields),
 	})
 	tx.state = StateStage
 	return nil
@@ -399,6 +406,20 @@ func (e *TransactionEngine) Count(ctx context.Context) int {
 	})
 }
 
+// Snapshot returns deep copies of all committed records in the store.
+func (e *TransactionEngine) Snapshot(ctx context.Context) []map[string]any {
+	if e == nil {
+		return nil
+	}
+	return concurrency.WithRLocked(&e.mu, func() []map[string]any {
+		res := make([]map[string]any, 0, len(e.store))
+		for _, item := range e.store {
+			res = append(res, deepCopyMap(item))
+		}
+		return res
+	})
+}
+
 // Seed populates an initial node in the engine store (e.g. from an external resolver for updates).
 func (e *TransactionEngine) Seed(id string, data map[string]any) {
 	if e == nil {
@@ -451,7 +472,8 @@ func runTransactionPreCheck(ctx context.Context, tx *Transaction, validator Pref
 	if tx.State() != StateStage {
 		return nil
 	}
-	err := tx.PreCheck(ctx, func(ctx context.Context, _ int, mut *Mutation) error {
+	preCtx := withTxStatusOverlay(ctx, make(map[string]string))
+	err := tx.PreCheck(preCtx, func(ctx context.Context, _ int, mut *Mutation) error {
 		if mut.TargetKind == "" {
 			return errors.New("target_kind cannot be empty")
 		}
@@ -540,12 +562,18 @@ func (e *TransactionEngine) commitUpdateNode(ctx context.Context, id string, mut
 	if !exists {
 		return nil, fmt.Errorf("node %s not found for update", id)
 	}
-	savedCopy := make(map[string]any, len(prevData))
-	for k, v := range prevData {
-		savedCopy[k] = v
-	}
+	savedCopy := deepCopyMap(prevData)
 	for k, v := range mut.Fields {
 		prevData[k] = v
+	}
+	for _, field := range mut.ClearFields {
+		delete(prevData, field)
+	}
+	for k, v := range mut.AppendFields {
+		prevData[k] = MergeAppendRefs(prevData[k], v)
+	}
+	for k, v := range mut.RemoveFields {
+		prevData[k] = MergeRemoveRefs(prevData[k], v)
 	}
 	if !pkgctx.IsLifecycleBreakGlass(ctx) || prevData["updated_at"] == nil {
 		prevData["updated_at"] = nowStr
@@ -559,4 +587,63 @@ func (e *TransactionEngine) commitUpdateNode(ctx context.Context, id string, mut
 		e.store[id] = savedCopy
 		return nil
 	}, nil
+}
+
+func toStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case nil:
+		return nil
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		return []string{v}
+	default:
+		return nil
+	}
+}
+
+// MergeAppendRefs appends additions to existing while preserving order and deduplicating.
+func MergeAppendRefs(existing any, additions any) []any {
+	cur := toStringSlice(existing)
+	adds := toStringSlice(additions)
+	seen := make(map[string]bool, len(cur))
+	out := make([]any, 0, len(cur))
+	for _, s := range cur {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range adds {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// MergeRemoveRefs removes any ref in removals from existing while preserving order.
+func MergeRemoveRefs(existing any, removals any) []any {
+	cur := toStringSlice(existing)
+	rems := toStringSlice(removals)
+	drop := make(map[string]bool, len(rems))
+	for _, s := range rems {
+		drop[s] = true
+	}
+	out := make([]any, 0, len(cur))
+	for _, s := range cur {
+		if !drop[s] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
