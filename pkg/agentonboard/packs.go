@@ -90,6 +90,12 @@ func vendorAddendum(v Vendor) string {
 		return `## Vendor: OpenClaw
 - Prefer kernel seating + feed notify for multi-agent wake over vendor-only chat paste.
 `
+	case VendorGrokBuild:
+		regenCmd := paths.CLIUsage("system", "agent-onboard", "--vendors", "grok_build")
+		return fmt.Sprintf(`## Vendor: Grok Build
+- Treat project Grok directives as regenerable via `+"`%s`"+`; keep durable project intent, requirements, criteria, and backlog items in the Knowledge Kernel.
+- Native Stop hooks live in `+"`.grok/hooks/`"+` and call `+"`%s agent hook continuation --vendor grok_build --require-gate --agent-id <seat> --max-continuations 500`"+`. Cursor compatibility entries are not required. A new turn is required after the host follow-up cap.
+`, regenCmd, exe)
 	case VendorOllama:
 		return fmt.Sprintf(`## Vendor: Ollama (Air-Gapped Local LLM)
 - Operates 100%% offline and sovereign without external network access.
