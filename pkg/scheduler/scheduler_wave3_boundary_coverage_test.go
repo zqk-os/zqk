@@ -289,14 +289,14 @@ func TestBoundaryW3_ConcurrencySlotsTriggerQueueAndTerminalTick(t *testing.T) {
 	cth := NewConvergenceSessionTickHandler(store, root).(*ConvergenceSessionTickHandler)
 	nowTS := time.Now().UTC().Format(time.RFC3339)
 	cvsObj := map[string]any{objects.FieldKeyStatus: "completed", objects.FieldKeyLastMeasurementAt: nowTS}
-	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", cvsObj, &TestBundleConvergenceSnapshot{HealthWatermarkRFC3339: nowTS}))
-	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", map[string]any{objects.FieldKeyStatus: "completed"}, &TestBundleConvergenceSnapshot{
+	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", cvsObj, &TestConvergenceSnapshot{HealthWatermarkRFC3339: nowTS}))
+	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", map[string]any{objects.FieldKeyStatus: "completed"}, &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339:      nowTS,
 		FailingFingerprintsNow:      []string{"fp-1"},
 		NextActionHint:              "fix fp-1",
 		SuggestedRerunByFingerprint: map[string][]string{"fp-1": {"zqk test run T1"}},
 	}))
-	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", map[string]any{objects.FieldKeyStatus: "completed"}, &TestBundleConvergenceSnapshot{
+	require.NoError(t, cth.executeTerminalConvergenceSessionTick(ctx, sec, &ScheduledJob{ID: "SCH-CVS-T"}, "CVS-T1", map[string]any{objects.FieldKeyStatus: "completed"}, &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339: nowTS,
 	}))
 }
@@ -848,10 +848,10 @@ func TestBoundaryW3_MetricsCallbacksCoordChannelAndTerminalFollowup(t *testing.T
 
 	// 4. ConvergenceSessionTickHandler maybeSpawnTerminalFollowupDraft fresh + cached marker hit.
 	cth := NewConvergenceSessionTickHandler(store, root).(*ConvergenceSessionTickHandler)
-	emptyID, err := cth.MaybeSpawnTerminalFollowupDraftForTest(ctx, sec, job, "CVS-P1", map[string]any{}, &TestBundleConvergenceSnapshot{})
+	emptyID, err := cth.MaybeSpawnTerminalFollowupDraftForTest(ctx, sec, job, "CVS-P1", map[string]any{}, &TestConvergenceSnapshot{})
 	require.NoError(t, err)
 	assert.Empty(t, emptyID)
-	snap := &TestBundleConvergenceSnapshot{HealthWatermarkRFC3339: "2026-12-26T00:00:00Z"}
+	snap := &TestConvergenceSnapshot{HealthWatermarkRFC3339: "2026-12-26T00:00:00Z"}
 	prior := map[string]any{objects.FieldKeyTitle: "Prior CVS", "target_packages": []any{"./pkg/scheduler"}}
 	id1, err := cth.MaybeSpawnTerminalFollowupDraftForTest(ctx, sec, job, "CVS-P1", prior, snap)
 	require.NoError(t, err)

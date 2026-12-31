@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -63,6 +64,9 @@ func createTestRestoreCSnap(t *testing.T, dir, filename string, objs []map[strin
 	now := time.Now().UTC()
 	cs, err := storage.CreateCompressedSnapshot(objs, now, logger)
 	require.NoError(t, err)
+	if key, keyErr := authcred.EnsureCredentialSigningKey(); keyErr == nil {
+		require.NoError(t, storage.SignCompressedSnapshot(cs, key))
+	}
 
 	snapshotPath := filepath.Join(dir, filename)
 	require.NoError(t, storage.WriteCompressedSnapshot(cs, snapshotPath))
@@ -168,4 +172,57 @@ func TestStateRestore_ProcessExpandedSnapshotParallel_WorkerPanicReturnsError(t 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "simulated worker panic")
 	assert.Equal(t, 0, stats.Written)
+}
+
+func TestStateRestore_SignatureVerificationAndSafeConflictDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		ForceRemoveRootOnCleanup: true,
+		SeedSchemaPlane:          true,
+	})
+	logger := logging.GetLoggerFromProfile("debug")
+
+	// 1. Unsigned snapshot must fail closed by default.
+	unsignedCS, err := storage.CreateCompressedSnapshot([]map[string]any{
+		{"id": "GOAL-UNSIGNED-1", "kind": "goal", "title": "Unsigned Goal"},
+	}, time.Now().UTC(), logger)
+	require.NoError(t, err)
+	unsignedPath := filepath.Join(proj.Root, "unsigned.csnap")
+	require.NoError(t, storage.WriteCompressedSnapshot(unsignedCS, unsignedPath))
+
+	_, err = executeRestoreCmd(proj.Root, "--input", unsignedPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsigned")
+
+	// 2. --allow-unsigned overrides signature check.
+	outAllow, err := executeRestoreCmd(proj.Root, "--input", unsignedPath, "--allow-unsigned")
+	require.NoError(t, err)
+	assert.Contains(t, outAllow, "Restore complete")
+
+	// 3. Tampered signature must fail closed.
+	tamperedCS, err := storage.CreateCompressedSnapshot([]map[string]any{
+		{"id": "GOAL-TAMPER-1", "kind": "goal", "title": "Tampered Goal"},
+	}, time.Now().UTC(), logger)
+	require.NoError(t, err)
+	tamperedCS.Header.Signature = "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	tamperedPath := filepath.Join(proj.Root, "tampered.csnap")
+	require.NoError(t, storage.WriteCompressedSnapshot(tamperedCS, tamperedPath))
+
+	_, err = executeRestoreCmd(proj.Root, "--input", tamperedPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "untrusted")
+
+	// 4. Default --on-conflict must be "skip" (never silently overwrite existing objects).
+	cmd := NewStateRestoreCmd()
+	onConflictFlag := cmd.Flags().Lookup("on-conflict")
+	require.NotNil(t, onConflictFlag)
+	assert.Equal(t, string(storage.ConflictPolicySkip), onConflictFlag.DefValue)
+
+	signedOverwriteAttempt := createTestRestoreCSnap(t, proj.Root, "conflict.csnap", []map[string]any{
+		{"id": "GOAL-UNSIGNED-1", "kind": "goal", "title": "Silently Overwritten Title"},
+	})
+	outDefault, err := executeRestoreCmd(proj.Root, "--input", signedOverwriteAttempt)
+	require.NoError(t, err)
+	assert.Contains(t, outDefault, "0 objects written (0 created, 0 updated), 1 skipped")
 }

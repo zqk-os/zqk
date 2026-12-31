@@ -53,7 +53,7 @@ next_action: |
 	te := object.SetupTestEnvironment(t)
 	root := te.GetTestRoot()
 
-	healthPath := schedpkg.TestBundlesHealthFilePath(root)
+	healthPath := schedpkg.TestHealthFilePath(root)
 	if err := fileutil.MkdirAll(filepath.Dir(healthPath), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir health dir: %v", err)
 	}

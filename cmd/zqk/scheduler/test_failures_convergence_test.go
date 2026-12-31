@@ -11,7 +11,7 @@ import (
 )
 
 func TestMarshalConvergenceOutputJSON_WithoutSessionID(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment: "neutral",
 		LinesInWindow:   3,
 	}
@@ -38,7 +38,7 @@ func TestMarshalConvergenceOutputJSON_WithoutSessionID(t *testing.T) {
 }
 
 func TestMarshalConvergenceOutputJSON_IncludesRollupStatusCoreWhenProvided(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{DeltaAssessment: "neutral"}
+	snap := &schedpkg.TestConvergenceSnapshot{DeltaAssessment: "neutral"}
 	rollup := map[string]any{
 		"rollup_status":               "satisfied",
 		objects.FieldKeyBlockers:      []any{},
@@ -68,7 +68,7 @@ func TestMarshalConvergenceOutputJSON_IncludesRollupStatusCoreWhenProvided(t *te
 }
 
 func TestMarshalConvergenceOutputJSON_WithSessionID(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		HealthWatermarkRFC3339: "2025-03-21T12:00:00Z",
 		LinesInWindow:          10,
 		DeltaAssessment:        "trending_toward",
@@ -181,7 +181,7 @@ func TestMarshalConvergenceOutputJSON_WithSessionID(t *testing.T) {
 }
 
 func TestMarshalConvergenceOutputJSON_StampTombstone(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:        "neutral",
 		HealthWatermarkRFC3339: "2025-03-21T12:00:00Z",
 		FingerprintLatestOutcome: map[string]string{
@@ -208,7 +208,7 @@ func TestMarshalConvergenceOutputJSON_StampTombstone(t *testing.T) {
 }
 
 func TestMarshalConvergenceOutputJSON_PhaseAlignment(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		ReadyForSessionCompletion: true,
 	}
@@ -240,7 +240,7 @@ func TestMarshalConvergenceOutputJSON_PhaseAlignment(t *testing.T) {
 }
 
 func TestMarshalConvergenceOutputJSON_CompletionGateObservabilityNote(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		ReadyForSessionCompletion: true,
 	}
@@ -298,7 +298,7 @@ func TestFormatAgentMarkdown_LinkedBacklogSection(t *testing.T) {
 		objects.FieldKeyHypothesis: "H",
 	}, map[string]any{
 		objects.FieldKeyNextAction: "n",
-	}, &schedpkg.TestBundleConvergenceSnapshot{
+	}, &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment: "neutral", HealthWatermarkRFC3339: "2025-01-01T00:00:00Z",
 	}, "", nil, map[string]any{"rollup_status": "satisfied"}, "default", nil,
 		"## Linked backlog (acceptance criteria)\n\n- **demo**\n")
@@ -317,7 +317,7 @@ func TestFormatAgentMarkdown(t *testing.T) {
 	}, map[string]any{
 		objects.FieldKeyNextAction: "fix tests",
 		"phase_router":             map[string]any{"measurement_implied_phase": "c4_act"},
-	}, &schedpkg.TestBundleConvergenceSnapshot{
+	}, &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "trending_away",
 		HealthWatermarkRFC3339:    "2025-01-01T00:00:00Z",
 		FailingFingerprintsNow:    []string{"fp1"},
@@ -367,7 +367,7 @@ func TestFormatAgentMarkdown_CLIStaleBinaryHintOnUnknownFlowVariant(t *testing.T
 				`Unknown flow_variant "product_delivery_datacell"; using default measurement-implied phase rules.`,
 			},
 		},
-	}, &schedpkg.TestBundleConvergenceSnapshot{
+	}, &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		HealthWatermarkRFC3339:    "2025-01-01T00:00:00Z",
 		ReadyForSessionCompletion: true,
@@ -398,7 +398,7 @@ func TestFormatAgentMarkdown_convergenceRecommendationRespectsCompletionGateBypa
 			"phase_alignment":         "session_ahead",
 			"suggested_current_phase": "c1_scope",
 		},
-	}, &schedpkg.TestBundleConvergenceSnapshot{
+	}, &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:                 "unknown",
 		ReadyForSessionCompletion:       false,
 		SessionCompletionBlockedReasons: []string{"no health data in window"},
@@ -430,7 +430,7 @@ func TestFormatAgentMarkdown_prefersCVSNextActionWhenSuggestedIsBundleOnly(t *te
 			"suggested_current_phase":   "c6_exit",
 			"routing_profile":           "code_quality_drift_and_standardization",
 		},
-	}, &schedpkg.TestBundleConvergenceSnapshot{
+	}, &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		HealthWatermarkRFC3339:    "2025-01-01T00:00:00Z",
 		FailingFingerprintsNow:    nil,

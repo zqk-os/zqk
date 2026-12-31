@@ -140,7 +140,7 @@ const (
 type agentPromptPipelineInput struct {
 	cmd                 *cobra.Command
 	projectRoot         string // non-empty; sole ResolveProjectRoot(".") for this run (from runTestFailuresConvergence / runConvergenceAgentPromptPipeline)
-	snap                *schedpkg.TestBundleConvergenceSnapshot
+	snap                *schedpkg.TestConvergenceSnapshot
 	sessionID           string
 	effCurrentPhase     string
 	effFlowVariant      string
@@ -228,7 +228,7 @@ func agentPromptIngestBlockedReasonCode(err error) string {
 // CVS contract fields, latest health snapshot, rollup-driven next measured action, suggested next_action, phase_router, autonomy hints.
 func buildAgentConvergenceMarkdown(
 	cmd *cobra.Command,
-	snap *schedpkg.TestBundleConvergenceSnapshot,
+	snap *schedpkg.TestConvergenceSnapshot,
 	sessionID string,
 	effCurrentPhase, effFlowVariant string,
 	sessionRoutingMeta map[string]any,
@@ -425,7 +425,7 @@ func appendAgentPromptSessionContract(b *strings.Builder, cvs map[string]any, li
 	}
 }
 
-func appendAgentPromptLatestMeasurement(b *strings.Builder, snap *schedpkg.TestBundleConvergenceSnapshot) {
+func appendAgentPromptLatestMeasurement(b *strings.Builder, snap *schedpkg.TestConvergenceSnapshot) {
 	b.WriteString("## Latest measurement (health.jsonl snapshot)\n\n")
 	if snap == nil {
 		b.WriteString("- *(No snapshot; health window empty or unavailable.)*\n\n")
@@ -471,7 +471,7 @@ func appendAgentPromptPersistSection(b *strings.Builder, sessionID string, persi
 	b.WriteString(paths.RewriteCanonicalCLIInvocations("- Use targeted `zqk test run` per project policy; attach log paths when reporting.\n"))
 }
 
-func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, attentionMode string, persistOutcome *persistSessionOutcome, rollupCore map[string]any, effFlowVariant string, sessionRoutingMeta map[string]any, linkedBacklogAcceptance string) string {
+func formatAgentMarkdown(sessionID string, cvs map[string]any, sug map[string]any, snap *schedpkg.TestConvergenceSnapshot, attentionMode string, persistOutcome *persistSessionOutcome, rollupCore map[string]any, effFlowVariant string, sessionRoutingMeta map[string]any, linkedBacklogAcceptance string) string {
 	var b strings.Builder
 	appendAgentPromptAttentionPreamble(&b, attentionMode)
 	fmt.Fprintf(&b, "# Convergence — agent prompt (computed)\n\n")
@@ -699,7 +699,7 @@ func (b agentPromptMetricsBucketing) Buckets(pctx *pipeline.Context, pipelineKin
 func runConvergenceAgentPromptPipeline(
 	cmd *cobra.Command,
 	projectRoot string,
-	snap *schedpkg.TestBundleConvergenceSnapshot,
+	snap *schedpkg.TestConvergenceSnapshot,
 	sessionID string,
 	effCurrentPhase, effFlowVariant string,
 	sessionRoutingMeta map[string]any,

@@ -57,7 +57,7 @@ func TestRollupStatusParityJSON(t *testing.T) {
 		tc := tc
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			tb := TestBundleInput{
+			tb := TestHealthInput{
 				ReadyForSessionCompletion: tc.TB.ReadyForSessionCompletion,
 				FailingFingerprintsNow:    tc.TB.FailingFingerprintsNow,
 				DeltaAssessment:           tc.TB.DeltaAssessment,

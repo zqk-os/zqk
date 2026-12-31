@@ -45,9 +45,9 @@ func appendGH3574TestRunLine(root, tcID, outcome string) {
 	if outcome != "pass" {
 		event = schedpkg.JobLogEventFailed
 	}
-	entry := schedpkg.BuildTestBundleHealthEntry(tcID, event, outcome, 0, schedpkg.FingerprintBundleCommand(cmdStr), []string{cmdStr}, "", "", nil)
+	entry := schedpkg.BuildTestHealthEntry(tcID, event, outcome, 0, schedpkg.FingerprintTestCommand(cmdStr), []string{cmdStr}, "", "", nil)
 	entry["source"] = "zqk_test_run"
-	schedpkg.AppendTestBundleHealthEvent(root, tcID, entry)
+	schedpkg.AppendTestHealthEvent(root, tcID, entry)
 }
 
 // TestConvergencePromotionReadiness_FailsClosedUntilHealthIsGreen_GH3574 reproduces GH-3574: promotion-readiness
@@ -100,7 +100,7 @@ func TestConvergencePromotionReadiness_MeasureSubcommandNeverGated_GH3574(t *tes
 	assert.NoError(t, promotionReadinessGate(&cobra.Command{Use: "measure"}, &convergenceMeasureResult{healthMissing: true}))
 	assert.NoError(t, promotionReadinessGate(&cobra.Command{Use: "promotion-readiness"}, nil), "nil result means non-health surface")
 	err := promotionReadinessGate(&cobra.Command{Use: "promotion-readiness [SESSION_ID]"}, &convergenceMeasureResult{
-		snap: &schedpkg.TestBundleConvergenceSnapshot{DeltaAssessment: "unknown"},
+		snap: &schedpkg.TestConvergenceSnapshot{DeltaAssessment: "unknown"},
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "delta_assessment=unknown")

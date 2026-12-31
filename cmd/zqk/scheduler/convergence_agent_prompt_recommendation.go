@@ -12,7 +12,7 @@ import (
 // formatConvergenceDesiredEndStateRecommendation is a deterministic end-of-iteration synthesis:
 // it does not parse or score free-text desired_end_state, but tells the agent how to prioritize
 // contract work vs measurement/rollup signals already printed above.
-func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, rollupCore map[string]any) string {
+func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, snap *schedpkg.TestConvergenceSnapshot, rollupCore map[string]any) string {
 	thresholds := schedpkg.ThresholdsMapFromObject(cvs)
 	rfsRequired := schedpkg.ThresholdsCompletionGateRequiresReadyForSessionCompletion(thresholds)
 
@@ -34,7 +34,7 @@ func formatConvergenceDesiredEndStateRecommendation(cvs, sug map[string]any, sna
 	return b.String()
 }
 
-func appendConvergenceSignals(b *strings.Builder, rollupCore map[string]any, rfsRequired bool, snap *schedpkg.TestBundleConvergenceSnapshot, curPhase, pa, sugPhase string) {
+func appendConvergenceSignals(b *strings.Builder, rollupCore map[string]any, rfsRequired bool, snap *schedpkg.TestConvergenceSnapshot, curPhase, pa, sugPhase string) {
 	b.WriteString("**Signals (this run):**\n")
 	if len(rollupCore) == 0 {
 		b.WriteString(paths.RewriteCanonicalCLIInvocations("- **rollup_status_core:** missing — re-run `zqk scheduler convergence measure` with a current `zqk` binary.\n"))
@@ -66,7 +66,7 @@ func appendConvergenceSignals(b *strings.Builder, rollupCore map[string]any, rfs
 	}
 }
 
-func buildConvergenceFocusLines(cvs map[string]any, snap *schedpkg.TestBundleConvergenceSnapshot, rollupCore map[string]any, rfsRequired bool, curPhase, pa string) []string {
+func buildConvergenceFocusLines(cvs map[string]any, snap *schedpkg.TestConvergenceSnapshot, rollupCore map[string]any, rfsRequired bool, curPhase, pa string) []string {
 	des := strings.TrimSpace(convergenceFieldString(cvs, objects.FieldKeyDesiredEndState))
 	var focus []string
 	if des == "" {

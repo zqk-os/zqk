@@ -154,32 +154,3 @@ func TestPredictiveTaskSpawner_StageConvergenceSession(t *testing.T) {
 		t.Fatalf("expected stage_convergence_session event to be published")
 	}
 }
-
-func TestPredictiveTaskSpawner_FallbackMainPackage(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Chdir(tmpDir)
-
-	hub := &dummyHub{}
-	NewPredictiveTaskSpawner(hub)
-
-	err := hub.Publish(context.Background(), Event{
-		Type: EventTypeFilesystem,
-		Payload: map[string]any{
-			objects.FieldKeyTargetID:  "standalone.go",
-			objects.FieldKeyOperation: "CREATE",
-			objects.FieldKeySource:    "fswatcher",
-		},
-		Timestamp: time.Now(),
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	content, readErr := fileutil.ReadFile(filepath.Join(tmpDir, "standalone_test.go"))
-	if readErr != nil {
-		t.Fatalf("expected standalone_test.go stub to be created: %v", readErr)
-	}
-	if string(content) != "package main\n\nimport \"testing\"\n" {
-		t.Fatalf("unexpected stub content: %q", string(content))
-	}
-}

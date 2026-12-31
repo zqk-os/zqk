@@ -11,8 +11,8 @@ import (
 // NewConvergenceMeasureCommandBuilder creates a new convergence_measure command
 func NewConvergenceMeasureCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("measure")
-	builder.WithShort("Convergence measure from test-bundle health")
-	help := clipkg.DynamicHelpBuilder("Convergence measure from test-bundle health")
+	builder.WithShort("Convergence measure from test health")
+	help := clipkg.DynamicHelpBuilder("Convergence measure from test health")
 	help.WithDescriptionLines("Reads the rolling health timeline and computes delta_assessment, failing bundle fingerprints,")
 	help.WithDescriptionLines("suggested go test reruns, heartbeat staleness, trigger queue depth, and ready_for_session_completion.")
 	help.WithDescriptionLines("This is a fresh measure from health.jsonl — not a persisted CVS state snapshot (see object fields")
@@ -43,9 +43,9 @@ func NewConvergenceMeasureCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Omit --persist-session when you only need the markdown (file/chat). Use --persist-session after health.jsonl advances")
 	help.WithDescriptionLines("(new bundle completions) so the watermark differs from last_measurement_at; otherwise persist is skipped by design.")
 	help.WithDescriptionLines("Orchestration uses the data pipeline (INGEST → COMMIT → FINALIZE) with kind scheduler.convergence_agent_prompt for metrics and Outcome hooks.")
-	help.WithDescriptionLines("If cvs/test-bundles/health.jsonl is missing, agent-prompt still emits markdown (measurement section reflects an empty window); table prints which commands record health lines; json/yaml report an empty window whose next_action_hint names them.")
+	help.WithDescriptionLines("If cvs/test-health/health.jsonl is missing, agent-prompt still emits markdown (measurement section reflects an empty window); table prints which commands record health lines; json/yaml report an empty window whose next_action_hint names them.")
 	help.WithDescriptionLines("Health lines come from `zqk test run <TEST_CASE_ID>` or `zqk test run --all` (one line per executed test case; --dry-run records nothing)")
-	help.WithDescriptionLines("and from scheduler test-bundle jobs (`zqk scheduler start`).")
+	help.WithDescriptionLines("and from scheduler test runs (`zqk scheduler start`).")
 	help.WithDescriptionLines("Agent chat is not automatic: -o / stdout only writes text; add --copy (macOS pbcopy) to put the same markdown on the clipboard for the chat, or --paste-cursor to paste+submit in Cursor (default AppleScript: ⌘Y, ⌘V+Return — focuses agent chat; override prefix with the value of ZQK_CURSOR_PASTE_PREFIX_STEPS, see pkg/zqkenv).")
 	help.WithDescriptionLines("Optional --copy (macOS) copies the markdown to the clipboard via pbcopy.")
 	help.WithDescriptionLines("Optional --paste-cursor (macOS) copies then runs AppleScript to activate Cursor, run the configured prefix keystrokes (default ⌘Y), then ⌘V and Return.")

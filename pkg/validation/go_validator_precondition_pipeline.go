@@ -136,6 +136,9 @@ var precondDecideRules = []precondDecideRule{
 	{name: "ref_status_matrix", eval: evalRefStatusStage},
 	matchOverlayContains("requirement_completion_verified", PrecondRequirementCompletionVerified),
 	matchOverlayContains("tdd_test_red_phase", PrecondTDDTestRedPhase),
+	matchContains("criteria_passing_test_case", strings.ToLower(PrecondCriteriaLinkedToPassingTestCase), func(gv *GoValidator, _ string, obj map[string]any, options *ValidationOptions) bool {
+		return gv.checkCriteriaLinkedToPassingTestCase(obj, options)
+	}),
 	matchOverlayContains("criteria_active_test_case", PrecondCriteriaLinkedToActiveTestCase),
 	matchContains("criteria_active_test_case_formal", strings.ToLower(PrecondActiveTestCaseRefLinked), func(gv *GoValidator, _ string, obj map[string]any, options *ValidationOptions) bool {
 		if strings.ToLower(objects.GetString(obj, objects.FieldKeyKind)) == objects.KindCriteria {
@@ -598,6 +601,42 @@ func (gv *GoValidator) checkCriteriaLinkedToActiveTestCase(obj map[string]any, o
 func isTestCaseReadyStatus(status string) bool {
 	s := strings.ToLower(strings.TrimSpace(status))
 	return s == "active" || s == "draft" || s == "metrics_captured" || s == "complete" || s == "error"
+}
+
+func isTestCasePassingStatus(status string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	return s == objects.ObjectStatusComplete || s == objects.ObjectStatusCompleted || s == "passing"
+}
+
+// checkCriteriaLinkedToPassingTestCase verifies fail-closed that a criterion is linked
+// to at least one test_case in passing/complete status (not archived, draft, or failing).
+func (gv *GoValidator) checkCriteriaLinkedToPassingTestCase(obj map[string]any, options *ValidationOptions) bool {
+	if options == nil || options.ObjectStatusLookup == nil {
+		return false
+	}
+
+	tcIDs := gv.extractIDsFromField(obj, "test_case_refs")
+	tcIDs = append(tcIDs, gv.extractIDsFromField(obj, "test_case_ref")...)
+	for _, tcID := range tcIDs {
+		status, err := options.ObjectStatusLookup(tcID)
+		if err == nil && isTestCasePassingStatus(status) {
+			return true
+		}
+	}
+
+	critID, _ := obj[objects.FieldKeyID].(string)
+	if critID != "" && options.DependentsLookup != nil {
+		for _, depID := range options.DependentsLookup(critID) {
+			if strings.HasPrefix(depID, "TST-") {
+				status, err := options.ObjectStatusLookup(depID)
+				if err == nil && isTestCasePassingStatus(status) {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }
 
 // checkRequirementCompletionVerified enforces fail-closed completion verification for requirements:

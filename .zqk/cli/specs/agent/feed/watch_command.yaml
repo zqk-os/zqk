@@ -49,6 +49,18 @@ flags:
     type: "bool"
     default: false
     description: "Follow the agent feed JSONL file directly without connecting to an MCP daemon"
+  - name: "once"
+    type: "bool"
+    default: false
+    description: "Print the first matching inbox event(s) as JSONL to stdout and exit 0"
+  - name: "timeout"
+    type: "duration"
+    default: "0s"
+    description: "Maximum duration to wait for a matching event (0 = no timeout)"
+  - name: "exec"
+    type: "string"
+    default: ""
+    description: "Shell command to execute per matching inbox event (receives event JSON on stdin and ZQK_FEED_* env vars)"
 
 args:
   type: "no_args"
@@ -68,6 +80,7 @@ help:
     - "ignore-scheduler-down"
     - "format"
     - "output"
+    - "timeout"
 
 run_e: "runFeedWatch"
 common_flags: true

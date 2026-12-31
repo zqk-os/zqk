@@ -3,6 +3,7 @@ package grant
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,7 @@ const (
 	capabilityStatusRevoked       = "revoked"
 	capabilityStatusConsumed      = "consumed"
 	capabilityStatusExpired       = "expired"
+	capabilityStatusInvalid       = "invalid"
 	capabilityStatusSpentAlias    = "spent"
 	capabilityJSONIndent          = "  "
 )
@@ -257,9 +259,15 @@ func newApproveCmd() *cobra.Command {
 		if !ok {
 			return errfmt.Errorf("failed to derive ed25519 public key from signing key")
 		}
-		store, err := guard.NewCapabilityGrantStore(projectRoot, map[string]ed25519.PublicKey{
-			signer.KeyID: pub,
-		})
+		trustedKeys, err := guard.LoadTrustedEd25519Keys(projectRoot, nil)
+		if err != nil {
+			return err
+		}
+		regPub, registered := trustedKeys[signer.KeyID]
+		if !registered || subtle.ConstantTimeCompare(regPub, pub) != 1 {
+			return errfmt.Errorf("approver signing key %s is not registered in %s", signer.KeyID, guard.TrustedKeysDir(projectRoot))
+		}
+		store, err := guard.NewCapabilityGrantStore(projectRoot, trustedKeys)
 		if err != nil {
 			return err
 		}
@@ -304,7 +312,11 @@ func newApproveCmd() *cobra.Command {
 }
 
 func runListCapabilityGrants(cmd *cobra.Command, projectRoot, capFilter, statusFilter string, jsonOut bool) error {
-	store, err := guard.NewCapabilityGrantStore(projectRoot, nil)
+	trustedKeys, err := guard.LoadTrustedEd25519Keys(projectRoot, nil)
+	if err != nil {
+		return err
+	}
+	store, err := guard.NewCapabilityGrantStore(projectRoot, trustedKeys)
 	if err != nil {
 		return err
 	}
@@ -328,6 +340,9 @@ func runListCapabilityGrants(cmd *cobra.Command, projectRoot, capFilter, statusF
 	items := make([]CapabilityGrantListItem, 0, len(grants))
 	for _, g := range grants {
 		st := computeCapabilityGrantStatus(store, g, now)
+		if guard.VerifyCapabilityGrant(g, projectRoot, trustedKeys) != nil {
+			st = capabilityStatusInvalid
+		}
 		if normalizedStatus != emptyValue && st != normalizedStatus {
 			continue
 		}
@@ -369,16 +384,7 @@ func runRevokeCapabilityGrant(cmd *cobra.Command, projectRoot, grantID, actor, r
 }
 
 func computeCapabilityGrantStatus(store *guard.CapabilityGrantStore, g *guard.CapabilityGrant, now time.Time) string {
-	if store.IsRevoked(g.ID) {
-		return capabilityStatusRevoked
-	}
-	if g.Lifetime == guard.LifetimeOnce && store.IsConsumed(g.ID) {
-		return capabilityStatusConsumed
-	}
-	if g.ExpiresAt != nil && !g.ExpiresAt.IsZero() && !now.Before(g.ExpiresAt.UTC()) {
-		return capabilityStatusExpired
-	}
-	return capabilityStatusActive
+	return string(store.CapabilityGrantStatusOf(g, now))
 }
 
 func formatCapabilityGrantTarget(g *guard.CapabilityGrant) string {

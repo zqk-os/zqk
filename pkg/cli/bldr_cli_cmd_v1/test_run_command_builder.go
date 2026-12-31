@@ -18,7 +18,7 @@ func NewTestRunCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("the test case reaches terminal completion, rippling completion up to requirements and goals.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("Each executed test case (not --dry-run) appends one line to")
-	help.WithDescriptionLines(".zqk/logs/scheduler/cvs/test-bundles/health.jsonl (test_outcome pass or test_fail,")
+	help.WithDescriptionLines(".zqk/logs/scheduler/cvs/test-health/health.jsonl (test_outcome pass or test_fail,")
 	help.WithDescriptionLines("fingerprint of \"zqk test run <TEST_CASE_ID>\"), which `zqk convergence measure` and")
 	help.WithDescriptionLines("`zqk convergence promotion-readiness` read.")
 	help.WithDescriptionLines("")

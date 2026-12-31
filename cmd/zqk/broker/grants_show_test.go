@@ -51,7 +51,7 @@ func installFixtureTrustedKey(t *testing.T, f grantFixture) {
 	for _, k := range f.trusted {
 		pub = k
 	}
-	trustedDir := filepath.Join(guard.GuardDir(f.projectRoot), serveTrustedKeysDirName)
+	trustedDir := guard.TrustedKeysDir(f.projectRoot)
 	writeTrustedPubKeyPEM(t, trustedDir, "approver.pub", pub)
 }
 

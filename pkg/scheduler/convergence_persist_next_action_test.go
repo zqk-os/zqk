@@ -65,7 +65,7 @@ func TestMergeObjectUpdateBodyPreservingOperatorNextAction_noPreserveShortExisti
 
 func TestMergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot_keepsLaterPhase(t *testing.T) {
 	t.Parallel()
-	degraded := &TestBundleConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
+	degraded := &TestConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
 	existing := map[string]any{
 		objects.FieldKeyCurrentPhase: string(PhaseC6Exit),
 	}
@@ -80,7 +80,7 @@ func TestMergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot_keepsLate
 
 func TestMergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot_patchesActivityLogPhase(t *testing.T) {
 	t.Parallel()
-	degraded := &TestBundleConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
+	degraded := &TestConvergenceSnapshot{LinesInWindow: 0, DeltaAssessment: "unknown"}
 	existing := map[string]any{
 		objects.FieldKeyCurrentPhase: string(PhaseC6Exit),
 	}
@@ -100,7 +100,7 @@ func TestMergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot_patchesAc
 
 func TestMergeObjectUpdateBodyPreservingCurrentPhaseOnDegradedSnapshot_allowsMeasurementWhenHealthy(t *testing.T) {
 	t.Parallel()
-	healthy := &TestBundleConvergenceSnapshot{LinesInWindow: 2, DeltaAssessment: "neutral"}
+	healthy := &TestConvergenceSnapshot{LinesInWindow: 2, DeltaAssessment: "neutral"}
 	existing := map[string]any{
 		objects.FieldKeyCurrentPhase: string(PhaseC6Exit),
 	}

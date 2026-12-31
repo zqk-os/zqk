@@ -26,6 +26,7 @@ const (
 	GateShovelReady                         = "shovel_ready"
 	GateTddTestRedPhase                     = "tdd_test_red_phase"
 	GateCriteriaActiveTestCase              = "criteria_active_test_case"
+	GateCriteriaPassingTestCase             = "criteria_passing_test_case"
 	GateReadyBacklogReferencesPlan          = "ready_backlog_references_plan"
 	GateLinkedBacklogReadyOrLater           = "linked_backlog_ready_or_later"
 	GateLinkedBacklogAllTerminal            = "linked_backlog_all_terminal"
@@ -62,6 +63,7 @@ var StandaloneGatePredicates = map[string]struct{}{
 	GateShovelReady:                         {},
 	GateTddTestRedPhase:                     {},
 	GateCriteriaActiveTestCase:              {},
+	GateCriteriaPassingTestCase:             {},
 	GateReadyBacklogReferencesPlan:          {},
 	GateLinkedBacklogReadyOrLater:           {},
 	GateLinkedBacklogAllTerminal:            {},
@@ -98,6 +100,12 @@ var prosePrefixToGate = []struct {
 			"at least one active test_case_ref linked",
 		},
 		gate: GateCriteriaActiveTestCase,
+	},
+	{
+		prefixes: []string{
+			"criteria has at least one active passing test_case linked",
+		},
+		gate: GateCriteriaPassingTestCase,
 	},
 	{
 		prefixes: []string{
