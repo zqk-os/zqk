@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 // ZQLExecutionReceipt aggregates transaction disposition and individual mutation outcomes.
@@ -54,12 +55,18 @@ type ExistingObjectResolver func(ctx context.Context, id string) (map[string]any
 // rejects the whole transaction before anything is written, in commit and dry-run modes.
 type CreateGate func(ctx context.Context, kind string, fields map[string]any) error
 
+// DryRunGate validates a staged mutation during dry-run preflight (e.g., commit-time
+// storage schema, lifecycle preconditions, and reference checks) before dry_run_validated
+// is reported.
+type DryRunGate func(ctx context.Context, mut *Mutation) error
+
 // ZQLExecutor compiles and executes a parsed ZQLProgram against a TransactionEngine or store.
 type ZQLExecutor struct {
 	engine         *TransactionEngine
 	validator      PreflightValidator
 	objectResolver ExistingObjectResolver
 	createGate     CreateGate
+	dryRunGate     DryRunGate
 }
 
 // NewZQLExecutor creates a new ZQL executor.
@@ -120,30 +127,51 @@ func (e *ZQLExecutor) WithCreateGate(gate CreateGate) *ZQLExecutor {
 	return e
 }
 
-func (e *ZQLExecutor) preflightValidator() PreflightValidator {
-	if e.createGate == nil || e.validator == nil {
+// WithDryRunGate attaches a mutation gate evaluated during dry-run preflight.
+func (e *ZQLExecutor) WithDryRunGate(gate DryRunGate) *ZQLExecutor {
+	if e == nil {
+		return nil
+	}
+	e.dryRunGate = gate
+	return e
+}
+
+func (e *ZQLExecutor) preflightValidator(mode IsolationMode) PreflightValidator {
+	var dryGate DryRunGate
+	if NormalizeIsolationMode(mode) == IsolationDryRun {
+		dryGate = e.dryRunGate
+	}
+	if e.validator == nil || (e.createGate == nil && dryGate == nil) {
 		return e.validator
 	}
-	return createGatedValidator{inner: e.validator, gate: e.createGate}
+	return gatedPreflightValidator{inner: e.validator, createGate: e.createGate, dryRunGate: dryGate}
 }
 
-type createGatedValidator struct {
-	inner PreflightValidator
-	gate  CreateGate
+type gatedPreflightValidator struct {
+	inner      PreflightValidator
+	createGate CreateGate
+	dryRunGate DryRunGate
 }
 
-func (v createGatedValidator) Validate(ctx context.Context, mut *Mutation) (*PreflightDiagnosticReceipt, error) {
+func (v gatedPreflightValidator) Validate(ctx context.Context, mut *Mutation) (*PreflightDiagnosticReceipt, error) {
 	rec, err := v.inner.Validate(ctx, mut)
-	if err != nil || rec == nil || !rec.Valid || mut == nil || mut.Action != ActionCreateNode {
+	if err != nil || rec == nil || !rec.Valid || mut == nil {
 		return rec, err
 	}
-	if gateErr := v.gate(ctx, mut.TargetKind, mut.Fields); gateErr != nil {
-		return nil, fmt.Errorf("%s %s: %w", mut.TargetKind, mut.TargetID, gateErr)
+	if v.createGate != nil && mut.Action == ActionCreateNode {
+		if gateErr := v.createGate(ctx, mut.TargetKind, mut.Fields); gateErr != nil {
+			return nil, fmt.Errorf("%s %s: %w", mut.TargetKind, mut.TargetID, gateErr)
+		}
+	}
+	if v.dryRunGate != nil {
+		if gateErr := v.dryRunGate(ctx, mut); gateErr != nil {
+			return nil, fmt.Errorf("%s %s: %w", mut.TargetKind, mut.TargetID, gateErr)
+		}
 	}
 	return rec, nil
 }
 
-func (v createGatedValidator) ValidateBatch(ctx context.Context, muts []Mutation) (*PreflightBatchReceipt, error) {
+func (v gatedPreflightValidator) ValidateBatch(ctx context.Context, muts []Mutation) (*PreflightBatchReceipt, error) {
 	return v.inner.ValidateBatch(ctx, muts)
 }
 
@@ -192,7 +220,7 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 	}
 
 	// Execute transaction through TransactionEngine with preflight validator
-	if err := e.engine.ExecuteTransactionWithValidator(ctx, tx, e.preflightValidator()); err != nil {
+	if err := e.engine.ExecuteTransactionWithValidator(ctx, tx, e.preflightValidator(isolationMode)); err != nil {
 		receipt.Error = err.Error()
 		receipt.Receipts = tx.Receipts()
 		receipt.Committed = false
@@ -499,43 +527,32 @@ func (e *ZQLExecutor) resolveExpression(expr ZQLExpression, bindings map[string]
 	return nil, fmt.Errorf("unsupported expression type %T", expr)
 }
 
-var canonicalKindIDPrefixes = map[string]string{
-	"goal":               "GOAL",
-	"backlog_item":       "BLI",
-	"priority_plan":      "PRI",
-	"requirement":        "REQ",
-	"criteria":           "CRIT",
-	"test_case":          "TST",
-	"milestone":          "MLS",
-	"epic":               "EPC",
-	"technical_debt":     "TD",
-	"decision":           "DEC",
-	"agent_task":         "ATK",
-	"risk_blocker":       "RSK",
-	"policy":             "POL",
-	"persona":            "PER",
-	"doc_entry":          "DOC",
-	"workstream":         "WKS",
-	"roadmap":            "RDM",
-	"account":            "ACC",
-	"agent_skill":        "ASK",
-	"interaction_policy": "POL",
-}
-
 func resolveKindIDPrefix(kind string) string {
 	normalized := strings.ToLower(strings.TrimSpace(kind))
-	if loader := objects.GetGlobalSpecLoader(); loader != nil && normalized != "" {
+	if normalized == "" {
+		return "OBJ"
+	}
+	cfg := validation.GetGlobalIDPrefixesConfig()
+	if cfg != nil && cfg.HasExplicitMapping(normalized) {
+		if prefixes := cfg.GetPrefixesForKind(normalized); len(prefixes) > 0 {
+			if p := strings.TrimRight(strings.TrimSpace(prefixes[0]), "-"); p != "" {
+				return strings.ToUpper(p)
+			}
+		}
+	}
+	if loader := objects.GetGlobalSpecLoader(); loader != nil {
 		if spec, err := loader.LoadSpecWithInheritance(normalized + ".yaml"); err == nil && spec != nil && len(spec.IDPrefixes) > 0 {
 			if p := strings.TrimRight(strings.TrimSpace(spec.IDPrefixes[0]), "-"); p != "" {
 				return strings.ToUpper(p)
 			}
 		}
 	}
-	if p, ok := canonicalKindIDPrefixes[normalized]; ok {
-		return p
-	}
-	if normalized == "" {
-		return "OBJ"
+	if cfg != nil {
+		if prefixes := cfg.GetPrefixesForKind(normalized); len(prefixes) > 0 {
+			if p := strings.TrimRight(strings.TrimSpace(prefixes[0]), "-"); p != "" {
+				return strings.ToUpper(p)
+			}
+		}
 	}
 	return strings.ToUpper(normalized[:min(len(normalized), 3)])
 }

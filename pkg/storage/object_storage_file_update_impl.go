@@ -18,18 +18,26 @@ func (f *FileObjectStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityC
 		return err
 	}
 	return f.withObjectUpdateLock(ctx, id, func() error {
-		p, err := f.prepareFileObjectUpdate(ctx, secCtx, id, updates)
+		p, err := f.prepareAndMergeFileObjectUpdate(ctx, secCtx, id, updates)
 		if err != nil {
-			return err
-		}
-		if err := f.mergeFileObjectUpdate(p); err != nil {
-			return err
-		}
-		if err := checkPreCommitContext(p.ctx); err != nil {
 			return err
 		}
 		return f.persistFileObjectUpdate(p)
 	})
+}
+
+func (f *FileObjectStorage) prepareAndMergeFileObjectUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) (*fileObjectUpdatePrep, error) {
+	p, err := f.prepareFileObjectUpdate(ctx, secCtx, id, updates)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.mergeFileObjectUpdate(p); err != nil {
+		return nil, err
+	}
+	if err := checkPreCommitContext(p.ctx); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 // computeUpdatesMap returns a map of field names to new values for fields that were added or changed.
