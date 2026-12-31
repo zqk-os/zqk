@@ -48,6 +48,7 @@ func TestGrantCLI_SocketSmokeApproveExecuteRevoke(t *testing.T) {
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(projectRoot, ".zqk", "process"), paths.DirPerm755))
 	pub, pemPath, _, _ := setupEd25519KeyFiles(t)
 	keyID := guard.Ed25519KeyID(pub)
+	registerTrustedApproverKey(t, projectRoot, "smoke", pub)
 
 	store, err := guard.NewCapabilityGrantStore(projectRoot, map[string]ed25519.PublicKey{keyID: pub})
 	require.NoError(t, err)
