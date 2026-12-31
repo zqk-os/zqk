@@ -2,12 +2,9 @@ package agentfeed
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -16,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	filelock "github.com/zqk-os/zqk/pkg/storage/file"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 // First-class waiting state constants.
@@ -116,12 +114,7 @@ func defaultWatcherProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return true
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = proc.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return syscallutil.IsProcessAlive(pid)
 }
 
 // IsLive reports whether the wait is open, has not reached its expiry timestamp,
