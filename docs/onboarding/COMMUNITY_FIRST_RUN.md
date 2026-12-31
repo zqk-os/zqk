@@ -83,6 +83,35 @@ brew tap zqk-os/tap
 brew install zqk
 ```
 
+## Project-Based vs. User-Home Setup
+Once `zqk` is installed (via Homebrew or binary), choose how to scope `.zqk/`:
+
+- **Project-Based (Recommended for teams & single repos):**
+  ```bash
+  cd your-repo && zqk prime && zqk system agent-onboard --apply
+  ```
+  Keeps `.zqk/` isolated inside each repository—smaller, focused knowledge graphs and Git-portable state across teammates and CI.
+- **User-Home (Single kernel across multiple local folders):**
+  ```bash
+  cd ~ && zqk prime && zqk system agent-onboard --apply
+  ```
+  Runs one `~/.zqk/` kernel across a wider breadth of folders from one place; run `zqk system check --auto-remedy` periodically to maintain kernel hygiene and performance.
+
+## Uninstall (Clean Removal or Selective Preservation)
+To remove ZQK cleanly—or preserve specific data such as `.zqk/process/` task history, `config/`, or IDE rules:
+
+```bash
+# Interactive uninstaller (prompts what to keep):
+./scripts/open-core/uninstall.sh
+
+# Full clean wipe (make it like ZQK was never there):
+curl -fsSL https://zqk.dev/uninstall.sh | sh -s -- --yes --user-home
+
+# Keep task/requirement history (.zqk/process/) and keys, remove everything else:
+./scripts/open-core/uninstall.sh --yes --keep-process --keep-config
+```
+Preview any removal safely first with `--dry-run` (also supports `--keep-ide-rules` and `--keep-binary`; for Homebrew, run `brew uninstall zqk`).
+
 ### GitHub Release Binaries, Checksum & Cosign Verification
 Pre-compiled release archives, SHA256 checksums, and keyless Cosign signature bundles (`.sig` + `.pem`) are available at:
 https://github.com/zqk-os/zqk/releases/latest
