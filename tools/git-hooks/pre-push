@@ -84,9 +84,8 @@ if [ -n "$PUSHED_OIDS" ]; then
 					echo "Pushing a stale branch causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 					echo "" >&2
 					echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
-					echo "  make sync-main    # or: ./scripts/sync-with-main.sh" >&2
-					echo "  (fetches origin/main, merges --no-edit, and regenerates bootstrap.tar.gz if needed)" >&2
-					echo "  Then re-run affected tests and push again." >&2
+					echo "  1. make sync-main   (or: git fetch origin && git merge --no-edit origin/main)" >&2
+					echo "  2. Re-run affected tests, then push again." >&2
 					echo "Never rebase or force-push to sync; merge origin/main instead." >&2
 					echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 					exit 1
