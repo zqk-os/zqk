@@ -354,7 +354,7 @@ func TestBrokerServe_TrustedKeysAndOutputFormatBoundaries(t *testing.T) {
 	// trusted_keys is a regular file -> ReadDir fails
 	guardDir := guard.GuardDir(projectRoot)
 	require.NoError(t, fileutil.MkdirAll(guardDir, 0o700))
-	keysPath := filepath.Join(guardDir, serveTrustedKeysDirName)
+	keysPath := guard.TrustedKeysDir(projectRoot)
 	require.NoError(t, fileutil.WriteFile(keysPath, []byte("not-a-dir"), 0o600))
 	_, err := loadTrustedEd25519Keys(projectRoot, nil)
 	require.Error(t, err)
