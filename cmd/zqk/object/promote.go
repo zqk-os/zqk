@@ -216,6 +216,9 @@ func planAtomicPromoteHops(tc *transitionContext, proc *cli.Processor, target *l
 		}
 		probe := probeNextPromoteStatusWithOverlay(tc, proc, &workingTarget, probeOrder, toStatus, explicitArchiveTarget, &diag, workingObj)
 		if probe.bestStatus == workingStatus {
+			if !strings.EqualFold(workingStatus, target.currentStatus) {
+				diag.StoredStatus = target.currentStatus
+			}
 			if path, remaining := probeRemainingPathBlockers(tc, proc, &workingTarget, toStatus, probe.rejectionByStatus); len(remaining) > 0 {
 				diag.TargetStatus = toStatus
 				diag.TargetPath = path
@@ -850,6 +853,7 @@ func promoteProgressWriter(cmd *cobra.Command) io.Writer {
 type promoteStuckDiag struct {
 	Kind                   string
 	CurrentStatus          string
+	StoredStatus           string
 	CurrentPercent         float64
 	MissingPercentDefaults bool
 	UsedTransitionGraph    bool
@@ -865,7 +869,11 @@ type promoteStuckDiag struct {
 // formatStuckPromote explains why promote could not move, including graph/percent filters.
 func formatStuckPromote(id string, diag promoteStuckDiag, rejectedOrder []string, rejectionByStatus map[string]string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s cannot promote past '%s'", id, diag.CurrentStatus)
+	if diag.StoredStatus != "" && !strings.EqualFold(diag.StoredStatus, diag.CurrentStatus) {
+		fmt.Fprintf(&b, "%s (stored status '%s') cannot promote past simulated '%s'", id, diag.StoredStatus, diag.CurrentStatus)
+	} else {
+		fmt.Fprintf(&b, "%s cannot promote past '%s'", id, diag.CurrentStatus)
+	}
 	if diag.Kind != "" {
 		fmt.Fprintf(&b, " (kind %s)", diag.Kind)
 	}
