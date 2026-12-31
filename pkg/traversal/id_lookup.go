@@ -73,6 +73,14 @@ func exprNeedsOtherNodes(expr Expr) bool {
 		return e.RightRef != nil
 	case *ComparisonExpr:
 		return e != nil && e.RightRef != nil
+	case BetweenExpr:
+		return e.LowRef != nil || e.HighRef != nil
+	case *BetweenExpr:
+		return e != nil && (e.LowRef != nil || e.HighRef != nil)
+	case ListPredicateExpr:
+		return true
+	case *ListPredicateExpr:
+		return e != nil
 	}
 	return false
 }
@@ -154,6 +162,10 @@ func containsIDPredicate(expr Expr, variable string) bool {
 	case ComparisonExpr:
 		return strings.EqualFold(e.Property.Field, idFieldName) && e.Property.Variable == variable
 	case *ComparisonExpr:
+		return e != nil && containsIDPredicate(*e, variable)
+	case BetweenExpr:
+		return strings.EqualFold(e.Property.Field, idFieldName) && e.Property.Variable == variable
+	case *BetweenExpr:
 		return e != nil && containsIDPredicate(*e, variable)
 	case LogicalExpr:
 		return containsIDPredicate(e.Left, variable) || containsIDPredicate(e.Right, variable)

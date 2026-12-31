@@ -1266,14 +1266,12 @@ func TestScheduler_TriggerJobByLifecycle_MilestoneAutoComplete(t *testing.T) {
 	}
 	storagepkg.CreateCASVisible(t, sched.storage, ctx, pkgctx.NewSystemSecurityContext(), crit1Data, "complete")
 
-	bli1ID := "BLI-test-bli1"
-	bli1Data := map[string]any{
-		objects.FieldKeyID:            bli1ID,
-		objects.FieldKeyKind:          "backlog_item",
-		objects.FieldKeyTitle:         "BLI 1",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeyMilestoneRefs: []any{milestoneID},
-		objects.FieldKeyCriteriaRefs:  []any{crit1ID},
+	plan1ID := "PRI-test-plan1"
+	plan1Data := map[string]any{
+		objects.FieldKeyID:            plan1ID,
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Test Plan 1",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
 		objects.FieldKeyCreatedAt:     zqktime.NowRFC3339UTC(),
 		objects.FieldKeyCreatedBy:     "ACC-TEST",
 		objects.FieldKeyUpdatedAt:     zqktime.NowRFC3339UTC(),
@@ -1282,23 +1280,43 @@ func TestScheduler_TriggerJobByLifecycle_MilestoneAutoComplete(t *testing.T) {
 		objects.FieldKeyOriginSystem:  "zqk",
 		objects.FieldKeySchemaVersion: "2.0.0",
 	}
+	storagepkg.CreateCASVisible(t, sched.storage, ctx, pkgctx.NewSystemSecurityContext(), plan1Data, objects.ObjectStatusActive)
+
+	bli1ID := "BLI-test-bli1"
+	bli1Data := map[string]any{
+		objects.FieldKeyID:              bli1ID,
+		objects.FieldKeyKind:            "backlog_item",
+		objects.FieldKeyTitle:           "BLI 1",
+		objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
+		objects.FieldKeyPriorityPlanRef: plan1ID,
+		objects.FieldKeyMilestoneRefs:   []any{milestoneID},
+		objects.FieldKeyCriteriaRefs:    []any{crit1ID},
+		objects.FieldKeyCreatedAt:       zqktime.NowRFC3339UTC(),
+		objects.FieldKeyCreatedBy:       "ACC-TEST",
+		objects.FieldKeyUpdatedAt:       zqktime.NowRFC3339UTC(),
+		objects.FieldKeyUpdatedBy:       "ACC-TEST",
+		objects.FieldKeyOriginProject:   "zqk",
+		objects.FieldKeyOriginSystem:    "zqk",
+		objects.FieldKeySchemaVersion:   "2.0.0",
+	}
 	storagepkg.CreateCASVisible(t, sched.storage, ctx, secCtx, bli1Data, objects.ObjectStatusInProgress)
 
 	bli2ID := "BLI-test-bli2"
 	bli2Data := map[string]any{
-		objects.FieldKeyID:            bli2ID,
-		objects.FieldKeyKind:          "backlog_item",
-		objects.FieldKeyTitle:         "BLI 2",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeyMilestoneRefs: []any{milestoneID},
-		objects.FieldKeyCriteriaRefs:  []any{crit1ID},
-		objects.FieldKeyCreatedAt:     zqktime.NowRFC3339UTC(),
-		objects.FieldKeyCreatedBy:     "ACC-TEST",
-		objects.FieldKeyUpdatedAt:     zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy:     "ACC-TEST",
-		objects.FieldKeyOriginProject: "zqk",
-		objects.FieldKeyOriginSystem:  "zqk",
-		objects.FieldKeySchemaVersion: "2.0.0",
+		objects.FieldKeyID:              bli2ID,
+		objects.FieldKeyKind:            "backlog_item",
+		objects.FieldKeyTitle:           "BLI 2",
+		objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
+		objects.FieldKeyPriorityPlanRef: plan1ID,
+		objects.FieldKeyMilestoneRefs:   []any{milestoneID},
+		objects.FieldKeyCriteriaRefs:    []any{crit1ID},
+		objects.FieldKeyCreatedAt:       zqktime.NowRFC3339UTC(),
+		objects.FieldKeyCreatedBy:       "ACC-TEST",
+		objects.FieldKeyUpdatedAt:       zqktime.NowRFC3339UTC(),
+		objects.FieldKeyUpdatedBy:       "ACC-TEST",
+		objects.FieldKeyOriginProject:   "zqk",
+		objects.FieldKeyOriginSystem:    "zqk",
+		objects.FieldKeySchemaVersion:   "2.0.0",
 	}
 	storagepkg.CreateCASVisible(t, sched.storage, ctx, secCtx, bli2Data, objects.ObjectStatusInProgress)
 	storagepkg.FlushReverseReferenceIndexPersist()

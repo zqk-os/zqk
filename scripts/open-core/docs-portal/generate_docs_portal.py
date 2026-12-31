@@ -650,8 +650,107 @@ def render_markdown_to_html(content: str, current_html_rel: str, link_map: dict,
                 file=sys.stderr,
             )
             
-    preview = f"<pre class=\"markdown-preview\">{html.escape(content)}</pre>"
-    return bust_html_img_cache(preview, current_html_rel, repo_root, default_hash), False
+    return _render_markdown_stdlib(content, current_html_rel, repo_root, default_hash)
+
+
+def _render_markdown_stdlib(content: str, current_html_rel: str, repo_root: str, default_hash: str) -> tuple:
+    """Zero-dependency stdlib Markdown-to-HTML renderer used when python-markdown is unavailable."""
+    def _inline(text: str) -> str:
+        # Escape HTML first, then restore inline code, links, bold, italic
+        code_spans: list[str] = []
+        def _save_code(m):
+            code_spans.append(f"<code>{html.escape(m.group(1))}</code>")
+            return f"\x00CODE{len(code_spans)-1}\x00"
+        text = re.sub(r'`([^`]+)`', _save_code, text)
+        text = html.escape(text)
+        text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>', text)
+        text = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', text)
+        text = re.sub(r'\*([^*]+)\*', r'<em>\1</em>', text)
+        for i, span in enumerate(code_spans):
+            text = text.replace(f"\x00CODE{i}\x00", span)
+        return text
+
+    lines = content.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        # Fenced code block
+        if stripped.startswith("```"):
+            lang = stripped[3:].strip()
+            code_lines = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                code_lines.append(lines[i])
+                i += 1
+            cls = f' class="language-{html.escape(lang)}"' if lang else ""
+            out.append(f"<pre><code{cls}>{html.escape(chr(10).join(code_lines))}</code></pre>")
+            i += 1
+            continue
+        if not stripped:
+            i += 1
+            continue
+        if stripped in ("---", "***", "___"):
+            out.append("<hr>")
+            i += 1
+            continue
+        # Headings
+        hm = re.match(r'^(#{1,6})\s+(.*)$', stripped)
+        if hm:
+            lvl = len(hm.group(1))
+            out.append(f"<h{lvl}>{_inline(hm.group(2))}</h{lvl}>")
+            i += 1
+            continue
+        # Blockquote
+        if stripped.startswith(">"):
+            bq = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                bq.append(lines[i].strip().lstrip(">").strip())
+                i += 1
+            out.append(f"<blockquote><p>{_inline(' '.join(bq))}</p></blockquote>")
+            continue
+        # Table
+        if "|" in stripped and i + 1 < len(lines) and re.match(r'^\|?[\s:|-]+\|[\s:|-]*$', lines[i + 1].strip()):
+            hdr_cells = [c.strip() for c in stripped.strip("|").split("|")]
+            i += 2
+            rows = []
+            while i < len(lines) and "|" in lines[i]:
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            thtml = ["<table><thead><tr>" + "".join(f"<th>{_inline(c)}</th>" for c in hdr_cells) + "</tr></thead><tbody>"]
+            for r in rows:
+                thtml.append("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in r) + "</tr>")
+            thtml.append("</tbody></table>")
+            out.append("".join(thtml))
+            continue
+        # Unordered list
+        if re.match(r'^[-*+]\s+', stripped):
+            items = []
+            while i < len(lines) and re.match(r'^\s*[-*+]\s+', lines[i]):
+                items.append(f"<li>{_inline(re.sub(r'^\s*[-*+]\s+', '', lines[i]))}</li>")
+                i += 1
+            out.append("<ul>" + "".join(items) + "</ul>")
+            continue
+        # Ordered list
+        if re.match(r'^\d+\.\s+', stripped):
+            items = []
+            while i < len(lines) and re.match(r'^\s*\d+\.\s+', lines[i]):
+                items.append(f"<li>{_inline(re.sub(r'^\s*\d+\.\s+', '', lines[i]))}</li>")
+                i += 1
+            out.append("<ol>" + "".join(items) + "</ol>")
+            continue
+        # Paragraph
+        para = [stripped]
+        i += 1
+        while i < len(lines) and lines[i].strip() and not lines[i].strip().startswith(("#", "```", ">", "- ", "* ", "+ ")) and not re.match(r'^\d+\.\s+', lines[i].strip()):
+            para.append(lines[i].strip())
+            i += 1
+        out.append(f"<p>{_inline(' '.join(para))}</p>")
+
+    rendered = "\n".join(out)
+    rendered = bust_html_img_cache(rendered, current_html_rel, repo_root, default_hash)
+    return rendered, False
 
 def get_portal_style_css() -> str:
     return _load_asset("portal.css", fallback=":root { --bg-primary: #05070c; }")
@@ -1152,7 +1251,13 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
         sidebar_nav_html = get_sidebar_nav_html(root_rel, item["html_rel"])
         
         katex_tags = KATEX_HTML_TEMPLATE if (has_math and KATEX_HTML_TEMPLATE) else ""
-        page_html = PAGE_TEMPLATE.replace("{{ESCAPED_TITLE}}", escaped_title) \
+        page_html = PAGE_TEMPLATE
+        if curated_mode:
+            page_html = page_html.replace(
+                'href="{{ROOT_REL}}{{CLEAN_MD_REL}}"',
+                'href="https://github.com/zqk-os/zqk/blob/main/{{CLEAN_MD_REL}}"'
+            )
+        page_html = page_html.replace("{{ESCAPED_TITLE}}", escaped_title) \
             .replace("{{ROOT_REL}}", root_rel) \
             .replace("{{STYLE_HASH}}", style_hash) \
             .replace("{{LOGO_HASH}}", logo_hash) \
@@ -1217,7 +1322,16 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
             '<a href="https://github.com/zqk-os/zqk/tree/main/docs">github.com/zqk-os/zqk/tree/main/docs</a>.'
             '</footer>\n    </article>'
         )
-        index_html = re.sub(r'<div class="quad-grid">.*?</div>\s*\n\s*<h2>Core Documentation Directory</h2>', '<h2>Curated Public Guides</h2>', INDEX_TEMPLATE, flags=re.DOTALL)
+        index_html = INDEX_TEMPLATE.replace(
+            "The Cellular Knowledge Operating System for autonomous AI agent swarms and human engineering teams.",
+            "Persistent Git-backed task state, 13-language token-budgeted AST search, and fail-closed pre-commit gates for AI coding agents."
+        )
+        index_html = re.sub(
+            r'<h2>Core Documentation Quadrants</h2>.*?<h2>Core Documentation Directory</h2>',
+            '<h2>Curated Public Guides</h2>',
+            index_html,
+            flags=re.DOTALL,
+        )
         index_html = index_html.replace("</article>", curated_footer)
     else:
         index_html = INDEX_TEMPLATE
