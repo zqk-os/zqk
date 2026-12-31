@@ -158,5 +158,14 @@ func TestStreamChainTipPathForSegment_Contract(t *testing.T) {
 		if tip, ok := StreamChainTipPathForSegment(in); ok || tip != "" {
 			t.Errorf("StreamChainTipPathForSegment(%q) = (%q, %v), want (\"\", false)", in, tip, ok)
 		}
+		if cp, ok := StreamChainCheckpointPathForSegment(in); ok || cp != "" {
+			t.Errorf("StreamChainCheckpointPathForSegment(%q) = (%q, %v), want (\"\", false)", in, cp, ok)
+		}
+	}
+
+	wantCP := filepath.Join(root, ProjectDataDir, StateDir, StreamChainCheckpointsSubdir, "audit_event", "2026-12-22_pid10_stream.json"+StreamChainCheckpointSuffix)
+	gotCP, ok := StreamChainCheckpointPathForSegment(seg)
+	if !ok || gotCP != wantCP {
+		t.Fatalf("StreamChainCheckpointPathForSegment(%q) = (%q, %v), want (%q, true)", seg, gotCP, ok, wantCP)
 	}
 }

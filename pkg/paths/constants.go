@@ -204,6 +204,10 @@ const (
 	StreamChainTipsSubdir = "stream_chain_tips"
 	// StreamChainTipSuffix is the filename suffix for stream hash-chain tip sidecar files.
 	StreamChainTipSuffix = ".tip"
+	// StreamChainCheckpointsSubdir holds operator-audited hash-chain checkpoint sidecars under StateDir (.zqk/state/stream_chain_checkpoints/).
+	StreamChainCheckpointsSubdir = "stream_chain_checkpoints"
+	// StreamChainCheckpointSuffix is the filename suffix for stream hash-chain checkpoint sidecar files.
+	StreamChainCheckpointSuffix = ".checkpoint.json"
 	// ObserverStreamsSubdir holds opt-in redacted hook stream observer logs under .zqk/streams/observer/.
 	ObserverStreamsSubdir = "observer"
 	// ObserverStreamEventsFile is the append-only redacted JSONL stream file under ObserverStreamsSubdir.
