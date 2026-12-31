@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,22 +15,57 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestContinuationHook_LiveWaitOnlyAllowsStop(t *testing.T) {
+func setupWaitHookCAPProject(t *testing.T, kind, planID, bliID string) (string, storage.ObjectStorageProvider, string) {
+	t.Helper()
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "hook_wait_test",
+		Kind:            kind,
 		SeedSchemaPlane: true,
 	})
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
-	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
-
 	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", defaultMarkerFilename)
 	require.NoError(t, fileutil.MkdirAll(filepath.Dir(markerPath), 0o755))
 	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active\n"), 0o600))
+
+	if planID != "" {
+		require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+			objects.FieldKeyKind:          objects.KindPriorityPlan,
+			objects.FieldKeyID:            planID,
+			objects.FieldKeyTitle:         planID + " Plan",
+			objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		}))
+	}
+	if bliID != "" {
+		require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+			objects.FieldKeyKind:          objects.KindBacklogItem,
+			objects.FieldKeyID:            bliID,
+			objects.FieldKeyTitle:         bliID + " BLI",
+			objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		}))
+	}
+	return root, fs, markerPath
+}
+
+func runWaitHookJSON(t *testing.T, fs storage.ObjectStorageProvider, opts continuationHookOptions) continuationHookOutput {
+	t.Helper()
+	var out bytes.Buffer
+	err := runContinuationHookWithOptions(context.Background(), pkgctx.NewSystemSecurityContext(), fs, opts, strings.NewReader(`{}`), &out)
+	require.NoError(t, err)
+	var resp continuationHookOutput
+	require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
+	return resp
+}
+
+func TestContinuationHook_LiveWaitOnlyAllowsStop(t *testing.T) {
+	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
+	root, fs, markerPath := setupWaitHookCAPProject(t, "hook_wait_test", "PRI-WAIT-HOOK", "BLI-WAIT-HOOK")
 
 	_, err := agentfeed.RegisterWait(root, agentfeed.WaitInput{
 		SeatID:        "worker-1",
@@ -41,55 +77,19 @@ func TestContinuationHook_LiveWaitOnlyAllowsStop(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindPriorityPlan,
-		objects.FieldKeyID:            "PRI-WAIT-HOOK",
-		objects.FieldKeyTitle:         "Wait Hook Plan",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}))
-	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindBacklogItem,
-		objects.FieldKeyID:            "BLI-WAIT-HOOK",
-		objects.FieldKeyTitle:         "Waiting BLI",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}))
-
-	var out bytes.Buffer
-	err = runContinuationHookWithOptions(
-		context.Background(),
-		secCtx,
-		fs,
-		continuationHookOptions{
-			ProjectRoot: root,
-			Vendor:      vendorGeneric,
-			MarkerPath:  markerPath,
-			AgentID:     "worker-1",
-			Now:         func() time.Time { return now.Add(5 * time.Minute) },
-		},
-		strings.NewReader(`{}`),
-		&out,
-	)
-	require.NoError(t, err)
-
-	var resp continuationHookOutput
-	require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
+	resp := runWaitHookJSON(t, fs, continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorGeneric,
+		MarkerPath:  markerPath,
+		AgentID:     "worker-1",
+		Now:         func() time.Time { return now.Add(5 * time.Minute) },
+	})
 	require.Equal(t, decisionAllow, resp.Decision)
 }
 
 func TestContinuationHook_ExpiredWaitResumesContinuation(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "hook_wait_exp_test",
-		SeedSchemaPlane: true,
-	})
-	root, fs := proj.Root, proj.FileStorage
-	secCtx := pkgctx.NewSystemSecurityContext()
 	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
-
-	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", defaultMarkerFilename)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(markerPath), 0o755))
-	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active\n"), 0o600))
+	root, fs, markerPath := setupWaitHookCAPProject(t, "hook_wait_exp_test", "PRI-WAIT-EXP", "BLI-WAIT-EXP")
 
 	_, err := agentfeed.RegisterWait(root, agentfeed.WaitInput{
 		SeatID:        "worker-1",
@@ -101,40 +101,13 @@ func TestContinuationHook_ExpiredWaitResumesContinuation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindPriorityPlan,
-		objects.FieldKeyID:            "PRI-WAIT-EXP",
-		objects.FieldKeyTitle:         "Expired Wait Plan",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}))
-	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindBacklogItem,
-		objects.FieldKeyID:            "BLI-WAIT-EXP",
-		objects.FieldKeyTitle:         "Expired Waiting BLI",
-		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
-		objects.FieldKeySchemaVersion: "2.0.0",
-	}))
-
-	var out bytes.Buffer
-	err = runContinuationHookWithOptions(
-		context.Background(),
-		secCtx,
-		fs,
-		continuationHookOptions{
-			ProjectRoot: root,
-			Vendor:      vendorGeneric,
-			MarkerPath:  markerPath,
-			AgentID:     "worker-1",
-			Now:         func() time.Time { return now.Add(10 * time.Minute) },
-		},
-		strings.NewReader(`{}`),
-		&out,
-	)
-	require.NoError(t, err)
-
-	var resp continuationHookOutput
-	require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
+	resp := runWaitHookJSON(t, fs, continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorGeneric,
+		MarkerPath:  markerPath,
+		AgentID:     "worker-1",
+		Now:         func() time.Time { return now.Add(10 * time.Minute) },
+	})
 	require.Equal(t, decisionContinue, resp.Decision)
 }
 
@@ -160,23 +133,61 @@ func TestContinuationHook_WaitClearedInboxEventWakesSeat(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	var out bytes.Buffer
-	err = runContinuationHookWithOptions(
-		context.Background(),
-		pkgctx.NewSystemSecurityContext(),
-		nil,
-		continuationHookOptions{
-			ProjectRoot: root,
-			Vendor:      vendorGeneric,
-			AgentID:     "worker-1",
-			Now:         func() time.Time { return now.Add(3 * time.Minute) },
-		},
-		strings.NewReader(`{}`),
-		&out,
-	)
-	require.NoError(t, err)
+	resp := runWaitHookJSON(t, nil, continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorGeneric,
+		AgentID:     "worker-1",
+		Now:         func() time.Time { return now.Add(3 * time.Minute) },
+	})
+	require.Equal(t, decisionContinue, resp.Decision)
+}
 
+func runWaitHookDecision(t *testing.T, fs storage.ObjectStorageProvider, opts continuationHookOptions) string {
+	t.Helper()
+	var out bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), pkgctx.NewSystemSecurityContext(), fs, opts, strings.NewReader(`{}`), &out))
 	var resp continuationHookOutput
 	require.NoError(t, json.Unmarshal(out.Bytes(), &resp))
-	require.Equal(t, decisionContinue, resp.Decision)
+	return resp.Decision
+}
+
+func TestContinuationHook_LiveWaitCheckedBeforeFailingQueries(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
+	_, err := agentfeed.RegisterWait(root, agentfeed.WaitInput{
+		SeatID: "worker-1", ConditionKind: agentfeed.WaitConditionJob, ClearedBy: "ci",
+		ExpiresAt: now.Add(30 * time.Minute), WatcherPID: os.Getpid(), Now: now,
+	})
+	require.NoError(t, err)
+	got := runWaitHookDecision(t, nil, continuationHookOptions{
+		ProjectRoot: root, Vendor: vendorGeneric, AgentID: "worker-1",
+		Now: func() time.Time { return now.Add(time.Minute) },
+	})
+	require.Equal(t, decisionAllow, got)
+}
+
+func TestContinuationHook_DeadWatcherPIDResumesContinuation(t *testing.T) {
+	root, fs, markerPath := setupWaitHookCAPProject(t, "hook_dead_watcher_test", "", "")
+	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
+	_, err := agentfeed.RegisterWait(root, agentfeed.WaitInput{
+		SeatID: "worker-1", ConditionKind: agentfeed.WaitConditionJob, ClearedBy: "ci",
+		ExpiresAt: now.Add(30 * time.Minute), WatcherPID: 99999999, Now: now,
+	})
+	require.NoError(t, err)
+	got := runWaitHookDecision(t, fs, continuationHookOptions{
+		ProjectRoot: root, Vendor: vendorGeneric, MarkerPath: markerPath, AgentID: "worker-1",
+		Now: func() time.Time { return now.Add(time.Minute) },
+	})
+	require.Equal(t, decisionContinue, got)
+}
+
+func TestContinuationHook_UnchangedIdleStateAllowsStop(t *testing.T) {
+	root, fs, markerPath := setupWaitHookCAPProject(t, "hook_unchanged_idle_test", "", "")
+	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
+	opts := continuationHookOptions{
+		ProjectRoot: root, Vendor: vendorGeneric, MarkerPath: markerPath, AgentID: "worker-1",
+		Now: func() time.Time { return now },
+	}
+	require.Equal(t, decisionContinue, runWaitHookDecision(t, fs, opts))
+	require.Equal(t, decisionAllow, runWaitHookDecision(t, fs, opts))
 }
