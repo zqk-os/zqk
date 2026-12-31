@@ -158,6 +158,20 @@ func triggerJob(ctx *cli.Context, cmd *cobra.Command, jobID string) error {
 		}
 	}
 
+	var flags optionalFlagBag
+	runNow := flags.Bool(cmd, "run-now") || flags.Bool(cmd, "local")
+	if runNow {
+		if storageProvider == nil {
+			return errfmt.Errorf("failed to initialize storage for on-demand run")
+		}
+		sched := schedulerpkg.NewSchedulerWithProjectRoot(storageProvider, objects.GetGlobalSpecLoader(), objects.GetGlobalLifecycleLoader(), projectRoot, nil).(*schedulerpkg.Scheduler)
+		baseCtx := schedulerpkg.ContextWithTriggerOrigin(pkgctx.NewSystemContext(), schedulerpkg.TriggerOriginCLISubmit)
+		if runErr := sched.RunJobNow(baseCtx, jobID); runErr != nil {
+			return errfmt.Newf("failed to run job %s on demand", jobID).Wrap(runErr)
+		}
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Job %s executed on demand.\n%s", jobID, triggerDefinitionLine(projectRoot, jobID))))
+	}
+
 	// Get scheduler instance (must be running in this process)
 	sched, status, err := getSchedulerInstance(ctx)
 	if err != nil {

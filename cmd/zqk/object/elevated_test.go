@@ -79,4 +79,7 @@ func TestShouldSkipInternalKind(t *testing.T) {
 	if ShouldSkipInternalKind("backlog_item", false) {
 		t.Fatal("public kind should not skip")
 	}
+	if ShouldSkipInternalKind("agent_task", false) {
+		t.Fatal("agent_task must not be skipped in object list")
+	}
 }

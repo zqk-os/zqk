@@ -137,6 +137,15 @@ func TestElevation_GetOrCreateImpactAnalysis_Branches(t *testing.T) {
 	// Branch 2: found via store.List by change_ref
 	storedImpactID := "IMP-102"
 	targetChangeID := "OCH-102"
+	require.NoError(t, store.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:            targetChangeID,
+		objects.FieldKeyKind:          objects.KindOrganizationalChange,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyTitle:         "Stored Org Change",
+		objects.FieldKeyDescription:   "Stored org change description",
+		objects.FieldKeyStatus:        objects.ObjectStatusProposed,
+		objects.FieldKeyChangeType:    "restructure",
+	}))
 	createErr := store.Create(ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            storedImpactID,
 		objects.FieldKeyKind:          objects.KindImpactAnalysis,

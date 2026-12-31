@@ -89,7 +89,7 @@ func (f *FileObjectStorage) validateObjectBeforeCreation(ctx context.Context, ob
 		if StreamStorageEnabledForKind(kind) {
 			useDraftPlane = false
 		}
-		if !useDraftPlane || strings.Contains(err.Error(), "Security Gate:") || crud.IsPlanMembershipHardBlockError(err) || strings.Contains(err.Error(), "cross-plane reference prohibited") || strings.Contains(err.Error(), "no_draft_plane_refs_from_cas") {
+		if !useDraftPlane || strings.Contains(err.Error(), "Security Gate:") || crud.IsPlanMembershipHardBlockError(err) || strings.Contains(err.Error(), "cross-plane reference prohibited") || strings.Contains(err.Error(), "no_draft_plane_refs_from_cas") || strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "invalid reference ") {
 			var _err_hard = f.trackPersistenceStep(ctx, secCtx, OpValidateBeforeWrite, PersistenceStepValidateObject, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id}, nil, time.Since(validateStart), err)
 			if _err_hard != nil {
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_hard).Log()

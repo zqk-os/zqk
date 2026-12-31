@@ -36,6 +36,7 @@ func TestObjectPromoteCommand(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	cliCtx := storage.WithCLIOperation(ctx)
+	seedGoalG123(t, fs, secCtx)
 
 	flushCtx, cancelFlush := storage.DurabilityFlushContext()
 	defer cancelFlush()
@@ -248,6 +249,7 @@ func TestObjectPromoteToMultiHop(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	cliCtx := storage.WithCLIOperation(ctx)
+	seedGoalG123(t, fs, secCtx)
 
 	reopen := func(t *testing.T) *storage.FileObjectStorage {
 		t.Helper()

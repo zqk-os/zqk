@@ -377,6 +377,19 @@ func TestBindCmd_ExplicitBinding(t *testing.T) {
 		t.Fatalf("create goal: %v", err)
 	}
 
+	bliID := "BLI-TEST-001"
+	bliObj := map[string]any{
+		objects.FieldKeyID:            bliID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeyTitle:         "Lineage Binding Backlog Item",
+		objects.FieldKeyDescription:   "Description for backlog item to cross CAS membrane",
+	}
+	if err := sp.Create(stdctx, secCtx, bliObj); err != nil {
+		t.Fatalf("create backlog item: %v", err)
+	}
+
 	// 1. Dry run explicit binding
 	cmd := NewBindCmd()
 	var buf bytes.Buffer

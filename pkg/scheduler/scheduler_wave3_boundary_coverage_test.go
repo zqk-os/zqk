@@ -470,10 +470,11 @@ func TestBoundaryW3_CoordinationEventsAndResolveLLMClient(t *testing.T) {
 	s.handleCoordinationEvents(ctx)
 	assert.True(t, canceled)
 
-	// resolveLLMClientForTask: fallback with no profiles, then matching provider_profile tier.
-	client1, model1 := s.resolveLLMClientForTask(ctx, map[string]any{})
-	assert.NotNil(t, client1)
-	assert.Equal(t, fallbackChatModel(), model1)
+	// resolveLLMClientForTask: fail closed with no profiles, then succeed with matching provider_profile tier.
+	client1, model1, err1 := s.resolveLLMClientForTask(ctx, map[string]any{})
+	assert.Error(t, err1)
+	assert.Nil(t, client1)
+	assert.Empty(t, model1)
 	require.NoError(t, store.Create(ctx, sec, map[string]any{
 		objects.FieldKeyID:           "PPRV-LLM-1",
 		objects.FieldKeyKind:         "provider_profile",
@@ -486,7 +487,8 @@ func TestBoundaryW3_CoordinationEventsAndResolveLLMClient(t *testing.T) {
 		"context_window_limit":       32768,
 		"max_tool_schema_bytes":      65536,
 	}))
-	client2, model2 := s.resolveLLMClientForTask(ctx, map[string]any{objects.FieldKeyModelTier: "heavy"})
+	client2, model2, err2 := s.resolveLLMClientForTask(ctx, map[string]any{objects.FieldKeyModelTier: "heavy"})
+	assert.NoError(t, err2)
 	assert.NotNil(t, client2)
 	assert.Equal(t, "boundary-model", model2)
 }
@@ -852,7 +854,15 @@ func TestBoundaryW3_MetricsCallbacksCoordChannelAndTerminalFollowup(t *testing.T
 	require.NoError(t, err)
 	assert.Empty(t, emptyID)
 	snap := &TestConvergenceSnapshot{HealthWatermarkRFC3339: "2026-12-26T00:00:00Z"}
-	prior := map[string]any{objects.FieldKeyTitle: "Prior CVS", "target_packages": []any{"./pkg/scheduler"}}
+	prior := map[string]any{
+		objects.FieldKeyID:            "CVS-P1",
+		objects.FieldKeyKind:          objects.KindConvergenceSession,
+		objects.FieldKeyTitle:         "Prior CVS",
+		objects.FieldKeyStatus:        "draft",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		"target_packages":             []any{"./pkg/scheduler"},
+	}
+	require.NoError(t, store.Create(ctx, sec, prior))
 	id1, err := cth.MaybeSpawnTerminalFollowupDraftForTest(ctx, sec, job, "CVS-P1", prior, snap)
 	require.NoError(t, err)
 	assert.NotEmpty(t, id1)

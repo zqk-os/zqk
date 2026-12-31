@@ -17,14 +17,7 @@ const (
 // validation_method == "manual_check" cannot transition to (or be created in)
 // status == "validated" without non-empty evidence.
 func ValidateCriteriaManualCheckEvidence(kind, status, currentState string, obj map[string]any) *ValidationError {
-	if kind != objects.KindCriteria {
-		return nil
-	}
-	if !strings.EqualFold(strings.TrimSpace(status), criteriaStatusValidated) {
-		return nil
-	}
-	// Only enforce when transitioning into validated (or creating directly as validated).
-	if currentState != emptyValue && strings.EqualFold(strings.TrimSpace(currentState), criteriaStatusValidated) {
+	if !isCriteriaTransitioningToValidated(kind, status, currentState) {
 		return nil
 	}
 	method := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyValidationMethod))
@@ -39,6 +32,16 @@ func ValidateCriteriaManualCheckEvidence(kind, status, currentState string, obj 
 		Message: "criteria with validation_method 'manual_check' requires non-empty evidence before transitioning to 'validated'",
 		Rule:    ruleCriteriaManualCheckEvidReq,
 	}
+}
+
+func isCriteriaTransitioningToValidated(kind, status, currentState string) bool {
+	if kind != objects.KindCriteria {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(status), criteriaStatusValidated) {
+		return false
+	}
+	return currentState == emptyValue || !strings.EqualFold(strings.TrimSpace(currentState), criteriaStatusValidated)
 }
 
 func hasNonEmptyCriteriaEvidence(obj map[string]any) bool {

@@ -162,6 +162,12 @@ func TestStorageWave3_ResolveBulkOrphans_UnlinkFailureAndSurvivorRefusal(t *test
 
 	// Unlink error branch: milestone referencing critID without --reason-code fails unlink.
 	critID := "CRIT-ARCH-LOCK-1"
+	require.NoError(t, fos.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:          critID,
+		objects.FieldKeyKind:        objects.KindCriteria,
+		objects.FieldKeyTitle:       "Locked criterion",
+		objects.FieldKeyDescription: "Criterion referenced by milestone.",
+	}))
 	doneDep := "MIL-DONE-DEP-1"
 	require.NoError(t, fos.Create(ctx, secCtx, map[string]any{
 		objects.FieldKeyID:           doneDep,

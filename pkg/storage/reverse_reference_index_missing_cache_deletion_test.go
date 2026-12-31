@@ -189,6 +189,13 @@ func runColdCreateUpdateOnMissingCache(t *testing.T, root string, ctx context.Co
 		t.Fatalf("NewFileObjectStorageForTest(2): %v", err)
 	}
 	CreateCASVisible(t, fs2, ctx, secCtx, map[string]any{
+		objects.FieldKeyID:            otherPlanID,
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Unrelated Plan Created While Cache Missing",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, objects.ObjectStatusActive)
+	CreateCASVisible(t, fs2, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:              otherBLIID,
 		objects.FieldKeyKind:            objects.KindBacklogItem,
 		objects.FieldKeyTitle:           "Unrelated BLI Created While Cache Missing",
