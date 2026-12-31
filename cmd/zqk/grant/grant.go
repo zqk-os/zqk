@@ -49,9 +49,8 @@ func runIssueGrantCmd(cmd *cobra.Command, _ []string) error {
 	expiresInStr := flags.String(cmd, "expires-in")
 	reason := flags.String(cmd, "reason")
 	requiresSlice := flags.StringSlice(cmd, "requires")
-	keyPath := flags.String(cmd, "key")
-	jsonOut := flags.Bool(cmd, "json")
-	if err := flags.Err(); err != nil {
+	keyPath, jsonOut, err := parseGrantKeyJSONFlags(&flags, cmd)
+	if err != nil {
 		return err
 	}
 

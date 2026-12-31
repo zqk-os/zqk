@@ -450,23 +450,7 @@ func SignDelegationGrant(g *DelegationGrant, signer *CapabilityGrantSigner) erro
 	if g == nil {
 		return errfmt.Errorf("delegation grant is nil")
 	}
-	if signer == nil {
-		return errfmt.Errorf("delegation grant signer is required")
-	}
-	if len(signer.PrivateKey) != ed25519.PrivateKeySize {
-		return errfmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(signer.PrivateKey), ed25519.PrivateKeySize)
-	}
-	if strings.TrimSpace(signer.KeyID) == emptyValue {
-		return errfmt.Errorf("signer key_id is required")
-	}
-	g.KeyID = strings.TrimSpace(signer.KeyID)
-	payload, err := g.signableBytes()
-	if err != nil {
-		return errfmt.Newf("marshal signable delegation grant %s", g.ID).Wrap(err)
-	}
-	sig := ed25519.Sign(signer.PrivateKey, payload)
-	g.Signature = hex.EncodeToString(sig)
-	return nil
+	return signEd25519PayloadInto(signer, "delegation grant", g.ID, g.signableBytes, &g.KeyID, &g.Signature)
 }
 
 // VerifyDelegationGrantSignature verifies g's Ed25519 signature against trustedKeys.
@@ -506,21 +490,23 @@ func normalizeInstructionClassList(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, raw := range in {
-		trimmed := strings.ToLower(strings.TrimSpace(raw))
-		if trimmed == emptyValue {
-			continue
+		if trimmed := strings.ToLower(strings.TrimSpace(raw)); trimmed != emptyValue {
+			out = append(out, trimmed)
 		}
-		if _, exists := seen[trimmed]; exists {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	sort.Strings(out)
-	return out
+	deduped := out[:0]
+	for _, item := range out {
+		if len(deduped) == 0 || deduped[len(deduped)-1] != item {
+			deduped = append(deduped, item)
+		}
+	}
+	return deduped
 }
 
 func generateDelegationGrantID(now time.Time) (string, error) {

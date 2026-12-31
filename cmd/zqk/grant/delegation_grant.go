@@ -14,7 +14,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const delegationGrantIDPrefix = "DGR-"
@@ -37,9 +36,8 @@ func newDelegateCmd() *cobra.Command {
 		excludeSlice := flags.StringSlice(cmd, "exclude")
 		expiresInStr := flags.String(cmd, "expires-in")
 		reason := flags.String(cmd, "reason")
-		keyPath := flags.String(cmd, "key")
-		jsonOut := flags.Bool(cmd, "json")
-		if err := flags.Err(); err != nil {
+		keyPath, jsonOut, err := parseGrantKeyJSONFlags(&flags, cmd)
+		if err != nil {
 			return err
 		}
 
@@ -52,31 +50,12 @@ func newDelegateCmd() *cobra.Command {
 			expiresIn = d
 		}
 
-		projectRoot, err := resolveProjectRoot(cmd)
+		projectRoot, actor, signer, _, err := resolveApproverSigner(cmd, keyPath)
 		if err != nil {
 			return err
 		}
-
-		resolvedKey := guard.ResolveApproverKeyPath(keyPath)
-		if resolvedKey == emptyValue {
-			return errfmt.Errorf("ed25519 signing key is required (pass --key or set %s)", zqkenv.ApproverKey().Name())
-		}
-		if err := guard.EnsureExternalKeyPath(projectRoot, resolvedKey); err != nil {
-			return err
-		}
-
-		privKey, err := guard.LoadEd25519PrivateKeyFile(resolvedKey)
-		if err != nil {
-			return err
-		}
-
-		actor := resolveGrantActor()
 		if strings.TrimSpace(delegator) == emptyValue {
 			delegator = actor
-		}
-		signer, err := guard.NewCapabilityGrantSigner(emptyValue, actor, privKey)
-		if err != nil {
-			return err
 		}
 
 		store, err := guard.NewDelegationGrantStore(projectRoot)
