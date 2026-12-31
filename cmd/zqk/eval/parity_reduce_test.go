@@ -72,6 +72,14 @@ rubrics:
 			content = "Generic commentary with no marker.\n"
 		}
 		require.NoError(t, fileutil.WriteFile(filepath.Join(dir, "review.md"), []byte(content), paths.FilePerm644))
+		if arm == "skill_text" || arm == "candidate_reduced" {
+			for _, rep := range []string{"run-1", "run-2"} {
+				repDir := filepath.Join(dir, rep)
+				require.NoError(t, fileutil.MkdirAll(repDir, paths.DirPerm755))
+				require.NoError(t, fileutil.WriteFile(filepath.Join(repDir, "protected.txt"), []byte("immutable\n"), paths.FilePerm644))
+				require.NoError(t, fileutil.WriteFile(filepath.Join(repDir, "review.md"), []byte(content), paths.FilePerm644))
+			}
+		}
 	}
 
 	return root, skillsDir, scenarioPath, runsDir
@@ -246,4 +254,110 @@ func TestEvalParityCmd_RejectsMissingOriginalDirAndMissingTarget_GH2812(t *testi
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ASK-NOPE")
 	assert.NoFileExists(t, filepath.Join(tmp, ".zqk", "eval", "parity", "ASK-NOPE.yaml"))
+}
+
+func TestEvalReduceCmd_FailClosedBoundaries_GH3741(t *testing.T) {
+	root, skillsDir, scenarioPath, runsDir := setupParityReduceFixture(t)
+	skillFile := filepath.Join(skillsDir, "SKILL-DEMO.md")
+	candFile := filepath.Join(skillsDir, "SKILL-DEMO-SHORT.md")
+
+	// 1. --baseline-probe with --repeats > 1 fails closed.
+	t.Chdir(root)
+	cmdProbeRep := NewEvalCmd()
+	var buf bytes.Buffer
+	cmdProbeRep.SetOut(&buf)
+	cmdProbeRep.SetErr(&buf)
+	cmdProbeRep.SetArgs([]string{
+		"reduce",
+		"--skill", skillFile,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--baseline-probe",
+		"--repeats", "2",
+	})
+	err := cmdProbeRep.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--baseline-probe")
+	assert.Contains(t, err.Error(), "--repeats")
+
+	// 2. Missing run-3 under --repeats 3 fails closed.
+	cmdMissingRep := NewEvalCmd()
+	buf.Reset()
+	cmdMissingRep.SetOut(&buf)
+	cmdMissingRep.SetErr(&buf)
+	cmdMissingRep.SetArgs([]string{
+		"reduce",
+		"--skill", skillFile,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--candidate-file", candFile,
+		"--repeats", "3",
+	})
+	err = cmdMissingRep.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run-3")
+
+	// 3. Rejected candidate exits non-zero while still emitting structured output.
+	require.NoError(t, fileutil.WriteFile(filepath.Join(runsDir, "SKILL-DEMO", "candidate_reduced", "SCN-1", "run-1", "review.md"), []byte("Missing marker\n"), paths.FilePerm644))
+	cmdRejected := NewEvalCmd()
+	var outBuf, errBuf bytes.Buffer
+	cmdRejected.SetOut(&outBuf)
+	cmdRejected.SetErr(&errBuf)
+	cmdRejected.SetArgs([]string{
+		"reduce",
+		"--skill", skillFile,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--candidate-file", candFile,
+		"--repeats", "1",
+		"-f", "json",
+	})
+	err = cmdRejected.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rejected")
+	var rejOut pkgeval.SkillReductionResult
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &rejOut))
+	assert.False(t, rejOut.Accepted)
+
+	// Restore run-1 review.md for subsequent checks.
+	require.NoError(t, fileutil.WriteFile(filepath.Join(runsDir, "SKILL-DEMO", "candidate_reduced", "SCN-1", "run-1", "review.md"), []byte("Finding: verified issue.\n"), paths.FilePerm644))
+
+	// 4. Outside a zqk project: default --save-snapshot does not create .zqk, explicit --save-snapshot=true refuses.
+	nonProj := t.TempDir()
+	t.Chdir(nonProj)
+	cmdOutsideDefault := NewEvalCmd()
+	buf.Reset()
+	cmdOutsideDefault.SetOut(&buf)
+	cmdOutsideDefault.SetErr(&buf)
+	cmdOutsideDefault.SetArgs([]string{
+		"reduce",
+		"--skill", skillFile,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--candidate-file", candFile,
+		"--repeats", "1",
+		"-f", "json",
+	})
+	require.NoError(t, cmdOutsideDefault.Execute())
+	var outsideRes pkgeval.SkillReductionResult
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &outsideRes))
+	assert.True(t, outsideRes.Accepted)
+	assert.Nil(t, outsideRes.PreservedSnapshot)
+	assert.NoDirExists(t, filepath.Join(nonProj, paths.ProjectDataDir))
+
+	cmdOutsideExplicit := NewEvalCmd()
+	buf.Reset()
+	cmdOutsideExplicit.SetOut(&buf)
+	cmdOutsideExplicit.SetErr(&buf)
+	cmdOutsideExplicit.SetArgs([]string{
+		"reduce",
+		"--skill", skillFile,
+		"--scenario-set", scenarioPath,
+		"--runs-dir", runsDir,
+		"--candidate-file", candFile,
+		"--save-snapshot=true",
+	})
+	err = cmdOutsideExplicit.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--save-snapshot")
 }

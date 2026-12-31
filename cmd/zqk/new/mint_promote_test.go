@@ -1,10 +1,14 @@
 package newcmd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestEnqueueMintPromoteJob_requiresArgs(t *testing.T) {
@@ -37,5 +41,35 @@ func TestEnqueueMintPromoteJob_CreateAndUpdateIdempotent(t *testing.T) {
 	}
 	if jobID2 != jobID1 {
 		t.Fatalf("expected idempotent job ID %q, got %q", jobID1, jobID2)
+	}
+}
+
+func TestEnqueueMintPromoteJob_StorageErrorAndTriggerQueueBlocked(t *testing.T) {
+	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := fileutil.WriteStandardFile(blockingFile, []byte("x")); err != nil {
+		t.Fatalf("write blocking file: %v", err)
+	}
+	if _, err := enqueueMintPromoteJob(blockingFile, "BLI-TEST-ERR"); err == nil {
+		t.Fatal("expected storage error when projectRoot is a regular file")
+	}
+
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "cmd.new.mint_promote_trigger_warn",
+	})
+	triggerFileAsDir := filepath.Join(proj.Root, paths.ProjectDataDir, scheduler.TriggerQueueDir, scheduler.TriggerQueueFile)
+	if err := fileutil.EnsureDir(triggerFileAsDir); err != nil {
+		t.Fatalf("create blocking trigger queue dir: %v", err)
+	}
+	jobID, err := enqueueMintPromoteJob(proj.Root, "BLI-TEST-WARN")
+	if err != nil {
+		t.Fatalf("expected warn-only trigger queue failure to succeed, got: %v", err)
+	}
+	if !strings.HasPrefix(jobID, mintPromoteJobPrefix) {
+		t.Fatalf("expected job ID prefix %q, got %q", mintPromoteJobPrefix, jobID)
+	}
+
+	// Overlong objectID (>255 bytes) triggers provider.Create ENAMETOOLONG error.
+	if _, err := enqueueMintPromoteJob(proj.Root, strings.Repeat("a", 300)); err == nil {
+		t.Fatal("expected create error for overlong objectID")
 	}
 }
