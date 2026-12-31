@@ -153,7 +153,7 @@ func TestPlan370Group03_DraftPlaneMatchAndGates(t *testing.T) {
 	writeDraftYAML(t, root, objects.KindGoal, "GOAL-101", "id: GOAL-101\nkind: goal\nstatus: draft\n")
 	writeDraftYAML(t, root, objects.KindGoal, "GOAL-102", "id: GOAL-102\nkind: goal\nstatus: active\n")
 	writeDraftYAML(t, root, objects.KindGoal, "BAD-103", ":\n  - [invalid")
-	time.Sleep(15 * time.Millisecond)
+	<-time.After(15 * time.Millisecond)
 
 	if _, _, _, err := MatchObjectDraftPlane("", ObjectDraftPlaneMatchOptions{}); err == nil {
 		t.Fatalf("expected empty projectRoot error")

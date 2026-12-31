@@ -348,7 +348,9 @@ func TestPlan370Group02_IOQueueWorker_OperationsAndLifecycle(t *testing.T) {
 		}
 	}
 
-	time.Sleep(80 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		return q.workerRunning.Load() == 0
+	}, 2*time.Second, 5*time.Millisecond)
 	assert.Equal(t, int32(0), q.workerRunning.Load())
 	cancel()
 }
