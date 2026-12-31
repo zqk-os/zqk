@@ -2,6 +2,7 @@ package cli
 
 import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -140,5 +141,46 @@ func TestDataLoader_DraftAndStdin(t *testing.T) {
 		if err != nil || path != draftFile || data["title"] != "Draft Object" {
 			t.Errorf("expected draft data from loadFromTerminalOrDraft, got: %+v (err=%v)", data, err)
 		}
+	}
+}
+
+func TestDataLoader_EmptyPipeNoDraftAndBadFlag(t *testing.T) {
+	dl := NewDataLoader(logging.NewEventLogger(pkgctx.NewSystemContext()))
+
+	// 1. tryLastDraft when project root exists but no draft pointer file exists
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	p, err := dl.tryLastDraft(&LastDraftHint{Scope: LastDraftScopeObject, Kind: "nonexistent_kind"})
+	if err != nil || p != "" {
+		t.Errorf("expected empty path and nil error, got (%q, %v)", p, err)
+	}
+
+	// 2. LoadFromStdin with empty closed pipe
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe writer: %v", err)
+	}
+	origStdin := os.Stdin
+	os.Stdin = r
+	defer func() {
+		os.Stdin = origStdin
+		if closeErr := r.Close(); closeErr != nil {
+			t.Logf("close pipe reader: %v", closeErr)
+		}
+	}()
+
+	_, _, err = dl.LoadFromStdin()
+	if err == nil {
+		t.Errorf("expected error for empty stdin pipe")
+	}
+
+	// 3. LoadData with mismatched flag type triggers flagsBag.Err()
+	badCmd := &cobra.Command{Use: "bad"}
+	badCmd.Flags().Int("file", 0, "")
+	if _, _, err := dl.LoadData(badCmd, nil); err == nil {
+		t.Errorf("expected flag type error from LoadData")
 	}
 }

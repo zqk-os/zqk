@@ -8,6 +8,7 @@ import (
 
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/gitevidence"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
@@ -170,6 +171,9 @@ func checkPostValidationInvariants(obj *parser.ParsedObject, kind, currentState 
 	if issue := checkPriorityPlanAllBLIsTerminal(obj.ID, kind, currentState, options); issue != nil {
 		issues = append(issues, *issue)
 	}
+	if issue := checkGroomingPlanWithAdvancedBLIs(obj.ID, kind, currentState, options); issue != nil {
+		issues = append(issues, *issue)
+	}
 	if issue := checkCriteriaTestCaseBinding(obj.ID, kind, currentState, objMap, options); issue != nil {
 		issues = append(issues, *issue)
 	}
@@ -177,7 +181,82 @@ func checkPostValidationInvariants(obj *parser.ParsedObject, kind, currentState 
 	if issue := checkPlaceholderSkillInstructions(obj.ID, kind, currentState, objMap); issue != nil {
 		issues = append(issues, *issue)
 	}
+	if issue := checkOffMainEvidenceAdvisory(obj.ID, kind, currentState, objMap, options); issue != nil {
+		issues = append(issues, *issue)
+	}
 	return issues
+}
+
+func checkOffMainEvidenceAdvisory(objID, kind, currentState string, objMap map[string]any, options *validation.ValidationOptions) *Issue {
+	if currentState != objects.ObjectStatusComplete || options == nil {
+		return nil
+	}
+	root := strings.TrimSpace(options.ProjectRoot)
+	if root == "" {
+		return nil
+	}
+	form, err := validation.LoadCompletionEvidenceForm(root)
+	if err != nil || !form.UsesGit() {
+		return nil
+	}
+	idx, err := gitevidence.GetCachedMainlineIndex(root)
+	if err != nil {
+		return nil
+	}
+	switch kind {
+	case objects.KindBacklogItem:
+		var planObj map[string]any
+		if planRef := strings.TrimSpace(objects.GetString(objMap, objects.FieldKeyPriorityPlanRef)); planRef != "" && options.ObjectLookup != nil {
+			if p, pErr := options.ObjectLookup(planRef); pErr == nil {
+				planObj = p
+			}
+		}
+		in := validation.BuildAuditItemInput(objMap, planObj)
+		if adv := idx.AuditSingleItem(in); adv != nil {
+			return &Issue{
+				Tier:        2,
+				Category:    "evidence_integrity",
+				Message:     fmt.Sprintf("Completed backlog_item %s has commit_hashes [%s] not reachable from %s or a merged PR (non-blocking advisory)", objID, strings.Join(adv.OffMainSHAs, ", "), adv.DefaultBranch),
+				AutoFixable: false,
+				FixCommand:  adv.RecoveryHint,
+			}
+		}
+	case objects.KindPriorityPlan:
+		if options.DependentsLookup == nil || options.ObjectLookup == nil {
+			return nil
+		}
+		var offItems []string
+		var firstHint string
+		for _, depID := range options.DependentsLookup(objID) {
+			if !strings.HasPrefix(depID, "BLI-") {
+				continue
+			}
+			depObj, dErr := options.ObjectLookup(depID)
+			if dErr != nil || depObj == nil {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(objects.GetString(depObj, objects.FieldKeyStatus)), objects.ObjectStatusComplete) {
+				continue
+			}
+			in := validation.BuildAuditItemInput(depObj, objMap)
+			if adv := idx.AuditSingleItem(in); adv != nil {
+				offItems = append(offItems, fmt.Sprintf("%s [%s]", adv.BLIID, strings.Join(adv.OffMainSHAs, ", ")))
+				if firstHint == "" {
+					firstHint = adv.RecoveryHint
+				}
+			}
+		}
+		if len(offItems) > 0 {
+			return &Issue{
+				Tier:        2,
+				Category:    "evidence_integrity",
+				Message:     fmt.Sprintf("Completed priority_plan %s has linked complete BLI(s) with evidence off %s: %s (non-blocking advisory)", objID, idx.DefaultBranch, strings.Join(offItems, "; ")),
+				AutoFixable: false,
+				FixCommand:  firstHint,
+			}
+		}
+	}
+	return nil
 }
 
 func checkPlaceholderSkillInstructions(objID, kind, currentState string, objMap map[string]any) *Issue {
@@ -229,6 +308,32 @@ func checkPriorityPlanAllBLIsTerminal(objID, kind, currentState string, options 
 		Message:     fmt.Sprintf("Priority plan %s is in_progress but all linked backlog items are terminal (%d complete/archived); plan should be transitioned to complete", objID, totalBLIs),
 		AutoFixable: false,
 		FixCommand:  paths.CLIUsage("object", "promote", objID),
+	}
+}
+
+func checkGroomingPlanWithAdvancedBLIs(objID, kind, currentState string, options *validation.ValidationOptions) *Issue {
+	if kind != objects.KindPriorityPlan || options == nil || options.DependentsLookup == nil || options.ObjectLookup == nil {
+		return nil
+	}
+	drift := lifecycle.InspectGroomingPlanDriftWithLookup(objID, currentState, options.DependentsLookup(objID), options.ObjectLookup)
+	if !drift.HasDrift {
+		return nil
+	}
+	if drift.AllTerminal {
+		return &Issue{
+			Tier:        1,
+			Category:    "lifecycle",
+			Message:     fmt.Sprintf("Priority plan %s is %s (lifecycle drift) while all %d linked backlog item(s) are already terminal (%s); advance to complete or park", objID, currentState, drift.TotalBLIs, strings.Join(drift.PastPlannedIDs, ", ")),
+			AutoFixable: false,
+			FixCommand:  paths.CLIUsage("object", "promote", objID, "--to", objects.ObjectStatusComplete),
+		}
+	}
+	return &Issue{
+		Tier:        1,
+		Category:    "lifecycle",
+		Message:     fmt.Sprintf("Priority plan %s is %s (lifecycle drift) while %d linked backlog item(s) are already past planned (%s); advance with promote --to in_progress or park with object park --to archived", objID, currentState, len(drift.PastPlannedIDs), strings.Join(drift.PastPlannedIDs, ", ")),
+		AutoFixable: false,
+		FixCommand:  paths.CLIUsage("object", "promote", objID, "--to", objects.ObjectStatusInProgress),
 	}
 }
 

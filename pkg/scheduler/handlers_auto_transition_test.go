@@ -35,13 +35,22 @@ func TestCryptographicVerification(t *testing.T) {
 	}
 	storagepkg.CreateCASVisible(t, provider, ctx, secCtx, crit, "validated")
 
+	plan := map[string]any{
+		objects.FieldKeyID:     "PRI-TEST-1",
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyTitle:  "Test Priority Plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}
+	storagepkg.CreateCASVisible(t, provider, ctx, secCtx, plan, objects.ObjectStatusActive)
+
 	//
 	bli := map[string]any{
-		objects.FieldKeyID:           "BLI-TEST-1",
-		objects.FieldKeyKind:         "backlog_item",
-		objects.FieldKeyTitle:        "Test BLI",
-		objects.FieldKeyStatus:       "in_progress",
-		objects.FieldKeyCriteriaRefs: []any{"CRIT-TEST-1"},
+		objects.FieldKeyID:              "BLI-TEST-1",
+		objects.FieldKeyKind:            "backlog_item",
+		objects.FieldKeyTitle:           "Test BLI",
+		objects.FieldKeyStatus:          "in_progress",
+		objects.FieldKeyPriorityPlanRef: "PRI-TEST-1",
+		objects.FieldKeyCriteriaRefs:    []any{"CRIT-TEST-1"},
 	}
 	storagepkg.CreateCASVisible(t, provider, ctx, secCtx, bli, objects.ObjectStatusInProgress)
 	// Create test case

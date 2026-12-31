@@ -589,6 +589,12 @@ func exprTouchesSeed(expr Expr, seedVar string) bool {
 	switch e := expr.(type) {
 	case ComparisonExpr:
 		return e.Property.Variable == seedVar
+	case BetweenExpr:
+		return e.Property.Variable == seedVar
+	case *ListPredicateExpr:
+		return e != nil && e.List.Variable == seedVar
+	case ListPredicateExpr:
+		return e.List.Variable == seedVar
 	case LogicalExpr:
 		return exprTouchesSeed(e.Left, seedVar) || exprTouchesSeed(e.Right, seedVar)
 	case NotExpr:

@@ -2,6 +2,7 @@ package traversal
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -13,7 +14,27 @@ const (
 	ErrCodeZPARQLInvalidEdgeType      = "ERR_ZPARQL_INVALID_EDGE_TYPE"
 	ErrCodeZPARQLInvalidDepthRange    = "ERR_ZPARQL_INVALID_DEPTH_RANGE"
 	ErrCodeZPARQLUndefinedProjection  = "ERR_ZPARQL_UNDEFINED_PROJECTION"
+	ErrCodeZPARQLUnsupportedFunction  = "ERR_ZPARQL_UNSUPPORTED_FUNCTION"
 )
+
+// UnsupportedFunctionError is a typed error returned when an unknown function is invoked.
+type UnsupportedFunctionError struct {
+	Name      string
+	Line      int
+	Column    int
+	Supported []string
+}
+
+func (e *UnsupportedFunctionError) Error() string {
+	return fmt.Sprintf("%s: line %d, column %d: unsupported function %q; supported functions: %s",
+		ErrCodeZPARQLUnsupportedFunction, e.Line, e.Column, e.Name, strings.Join(e.Supported, ", "))
+}
+
+var supportedFunctionNames = []string{
+	"toLower", "toUpper", "trim", "size",
+	"any", "all", "none", "single",
+	"coalesce", "count", "collect", "min", "max", "sum", "avg",
+}
 
 const (
 	keywordStarts   = "STARTS"
@@ -34,6 +55,7 @@ type Parser struct {
 	tokens    []Token
 	pos       int
 	boundVars map[string]bool
+	listVars  map[string]bool
 	// whereRefs allows a WHERE comparison to use a bound variable or property
 	// on the right-hand side. Comparisons inside projections keep literal operands.
 	whereRefs bool
@@ -57,6 +79,7 @@ func NewParser(input string) (*Parser, error) {
 		tokens:    tokens,
 		pos:       0,
 		boundVars: make(map[string]bool),
+		listVars:  make(map[string]bool),
 	}, nil
 }
 
@@ -456,11 +479,37 @@ func (p *Parser) validateBoundProjections(ast *QueryAST) error {
 			}
 			continue
 		}
+		if ret.Scalar != nil {
+			if err := p.validateScalarBound(ret.Scalar); err != nil {
+				return err
+			}
+			continue
+		}
+		if ret.ListPredicate != nil {
+			if err := validateListPredicateBoundWithMap(ret.ListPredicate, p.boundVars); err != nil {
+				return err
+			}
+			continue
+		}
 		checkVar := ret.Variable
 		if checkVar != "" && !p.boundVars[checkVar] {
 			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
 				ErrCodeZPARQLUndefinedProjection, checkVar)
 		}
+	}
+	return nil
+}
+
+func (p *Parser) validateScalarBound(sf *ScalarFuncExpr) error {
+	if sf == nil {
+		return nil
+	}
+	if sf.Arg.Nested != nil {
+		return p.validateScalarBound(sf.Arg.Nested)
+	}
+	if !sf.Arg.IsLiteral && sf.Arg.Variable != "" && !p.boundVars[sf.Arg.Variable] {
+		return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+			ErrCodeZPARQLUndefinedProjection, sf.Arg.Variable)
 	}
 	return nil
 }
@@ -473,19 +522,75 @@ func (p *Parser) validateCaseBound(c *CaseExpr) error {
 }
 
 func (p *Parser) validateExprBound(expr Expr) error {
+	return validateExprBoundWithMap(expr, p.boundVars)
+}
+
+func validateExprBoundWithMap(expr Expr, bound map[string]bool) error {
 	switch x := expr.(type) {
 	case ComparisonExpr:
-		if x.Property.Variable != "" && !p.boundVars[x.Property.Variable] {
+		if x.Scalar != nil {
+			if err := validateScalarBoundWithMap(x.Scalar, bound); err != nil {
+				return err
+			}
+		} else if x.Property.Variable != "" && !bound[x.Property.Variable] {
 			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
 				ErrCodeZPARQLUndefinedProjection, x.Property.Variable)
 		}
+	case BetweenExpr:
+		if x.Scalar != nil {
+			if err := validateScalarBoundWithMap(x.Scalar, bound); err != nil {
+				return err
+			}
+		} else if x.Property.Variable != "" && !bound[x.Property.Variable] {
+			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+				ErrCodeZPARQLUndefinedProjection, x.Property.Variable)
+		}
+	case *ListPredicateExpr:
+		if x != nil {
+			return validateListPredicateBoundWithMap(x, bound)
+		}
+	case ListPredicateExpr:
+		return validateListPredicateBoundWithMap(&x, bound)
 	case LogicalExpr:
-		if err := p.validateExprBound(x.Left); err != nil {
+		if err := validateExprBoundWithMap(x.Left, bound); err != nil {
 			return err
 		}
-		return p.validateExprBound(x.Right)
+		return validateExprBoundWithMap(x.Right, bound)
 	case NotExpr:
-		return p.validateExprBound(x.Inner)
+		return validateExprBoundWithMap(x.Inner, bound)
+	}
+	return nil
+}
+
+func validateScalarBoundWithMap(sf *ScalarFuncExpr, bound map[string]bool) error {
+	if sf == nil {
+		return nil
+	}
+	if sf.Arg.Nested != nil {
+		return validateScalarBoundWithMap(sf.Arg.Nested, bound)
+	}
+	if !sf.Arg.IsLiteral && sf.Arg.Variable != "" && !bound[sf.Arg.Variable] {
+		return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+			ErrCodeZPARQLUndefinedProjection, sf.Arg.Variable)
+	}
+	return nil
+}
+
+func validateListPredicateBoundWithMap(lp *ListPredicateExpr, bound map[string]bool) error {
+	if lp == nil {
+		return nil
+	}
+	if !lp.List.IsLiteral && lp.List.Variable != "" && !bound[lp.List.Variable] {
+		return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
+			ErrCodeZPARQLUndefinedProjection, lp.List.Variable)
+	}
+	if lp.Where != nil {
+		innerBound := maps.Clone(bound)
+		if innerBound == nil {
+			innerBound = make(map[string]bool)
+		}
+		innerBound[lp.Variable] = true
+		return validateExprBoundWithMap(lp.Where, innerBound)
 	}
 	return nil
 }
@@ -833,14 +938,67 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		return ExistsExpr{Pattern: pattern}, nil
 	}
 
-	// Comparison expression: prop comparison_op literal
-	prop, err := p.parsePropertyRef()
-	if err != nil {
-		return nil, err
+	if p.current().Type == TokenIdent && p.peek().Type == TokenLParen {
+		cur := p.current()
+		if _, ok := canonicalListPredicateKind(cur.Value); ok {
+			return p.parseListPredicateExpr()
+		}
+		if _, ok := canonicalScalarFuncName(cur.Value); ok {
+			sf, err := p.parseScalarFuncExpr()
+			if err != nil {
+				return nil, err
+			}
+			return p.parsePredicateComparison(PropertyRef{}, sf)
+		}
+		return nil, &UnsupportedFunctionError{
+			Name:      cur.Value,
+			Line:      cur.Line,
+			Column:    cur.Column,
+			Supported: supportedFunctionNames,
+		}
 	}
 
+	// Comparison expression: prop comparison_op literal
+	var prop PropertyRef
+	var err error
+	if p.current().Type == TokenIdent && p.peek().Type != TokenDot && p.listVars[p.current().Value] {
+		prop = PropertyRef{Variable: p.current().Value}
+		p.advance()
+	} else {
+		prop, err = p.parsePropertyRef()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return p.parsePredicateComparison(prop, nil)
+}
+
+func (p *Parser) parsePredicateComparison(prop PropertyRef, sf *ScalarFuncExpr) (Expr, error) {
 	if p.isNullPredicateStart() {
-		return p.parseIsNullExpr(prop)
+		expr, err := p.parseIsNullExpr(prop)
+		if err != nil {
+			return nil, err
+		}
+		if cmp, ok := expr.(ComparisonExpr); ok {
+			cmp.Scalar = sf
+			return cmp, nil
+		}
+		return expr, nil
+	}
+
+	if p.current().Type == TokenBetween {
+		return p.parseBetweenExpr(prop, sf, false)
+	}
+	if p.current().Type == TokenNot && p.peek().Type == TokenBetween {
+		p.advance()
+		return p.parseBetweenExpr(prop, sf, true)
+	}
+	if p.current().Type == TokenNot && p.peek().Type == TokenIn {
+		opTok := p.current()
+		p.advance() // NOT
+		p.advance() // IN
+		return p.parseComparisonRightHandWithScalar(prop, sf, OpNotIn, opTok)
 	}
 
 	opTok := p.current()
@@ -849,11 +1007,64 @@ func (p *Parser) parsePredicate() (Expr, error) {
 		return nil, err
 	}
 
-	return p.parseComparisonRightHand(prop, op, opTok)
+	return p.parseComparisonRightHandWithScalar(prop, sf, op, opTok)
+}
+
+func (p *Parser) parseComparisonRightHandWithScalar(prop PropertyRef, sf *ScalarFuncExpr, op ComparisonOp, opTok Token) (Expr, error) {
+	expr, err := p.parseComparisonRightHand(prop, op, opTok)
+	if err != nil {
+		return nil, err
+	}
+	if cmp, ok := expr.(ComparisonExpr); ok {
+		cmp.Scalar = sf
+		return cmp, nil
+	}
+	return expr, nil
+}
+
+func (p *Parser) parseBetweenExpr(prop PropertyRef, sf *ScalarFuncExpr, negated bool) (Expr, error) {
+	if _, err := p.expect(TokenBetween, "BETWEEN"); err != nil {
+		return nil, err
+	}
+	low, lowRef, err := p.parseBetweenBound()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokenAnd, "AND after BETWEEN lower bound"); err != nil {
+		return nil, err
+	}
+	high, highRef, err := p.parseBetweenBound()
+	if err != nil {
+		return nil, err
+	}
+	return BetweenExpr{
+		Property: prop,
+		Scalar:   sf,
+		Low:      low,
+		LowRef:   lowRef,
+		High:     high,
+		HighRef:  highRef,
+		Negated:  negated,
+	}, nil
+}
+
+func (p *Parser) parseBetweenBound() (any, *PropertyRef, error) {
+	if p.whereRefs && p.current().Type == TokenIdent {
+		ref, err := p.parseRightHandReference()
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &ref, nil
+	}
+	val, err := p.parseLiteralValue()
+	if err != nil {
+		return nil, nil, err
+	}
+	return val, nil, nil
 }
 
 func (p *Parser) parseComparisonRightHand(prop PropertyRef, op ComparisonOp, opTok Token) (Expr, error) {
-	if p.whereRefs && op != OpIn && p.current().Type == TokenIdent {
+	if p.whereRefs && op != OpIn && op != OpNotIn && p.current().Type == TokenIdent {
 		ref, err := p.parseRightHandReference()
 		if err != nil {
 			return nil, err
@@ -1114,6 +1325,31 @@ func (p *Parser) parseProjectionTarget(item *ProjectionItem) error {
 	switch {
 	case isAggregateToken(cur.Type):
 		return p.parseAggregateProjection(item, cur)
+	case cur.Type == TokenIdent && p.peek().Type == TokenLParen:
+		if _, ok := canonicalScalarFuncName(cur.Value); ok {
+			sf, err := p.parseScalarFuncExpr()
+			if err != nil {
+				return err
+			}
+			item.Scalar = sf
+			item.Expression = formatScalarFuncExpr(sf)
+			return nil
+		}
+		if _, ok := canonicalListPredicateKind(cur.Value); ok {
+			lp, err := p.parseListPredicateExpr()
+			if err != nil {
+				return err
+			}
+			item.ListPredicate = lp
+			item.Expression = formatListPredicateExpr(lp)
+			return nil
+		}
+		return &UnsupportedFunctionError{
+			Name:      cur.Value,
+			Line:      cur.Line,
+			Column:    cur.Column,
+			Supported: supportedFunctionNames,
+		}
 	case isScalarLiteralToken(cur.Type):
 		return p.parseLiteralProjection(item)
 	case p.peek().Type == TokenDot:
@@ -1130,7 +1366,7 @@ func (p *Parser) parseProjectionTarget(item *ProjectionItem) error {
 }
 
 func isAggregateToken(tt TokenType) bool {
-	return tt == TokenCount || tt == TokenCollect || tt == TokenMin || tt == TokenMax
+	return tt == TokenCount || tt == TokenCollect || tt == TokenMin || tt == TokenMax || tt == TokenSum || tt == TokenAvg
 }
 
 func (p *Parser) parseAggregateProjection(item *ProjectionItem, cur Token) error {
@@ -1142,6 +1378,10 @@ func (p *Parser) parseAggregateProjection(item *ProjectionItem, cur Token) error
 
 	switch {
 	case p.current().Type == TokenStar:
+		if item.Aggregate == "SUM" || item.Aggregate == "AVG" {
+			return fmt.Errorf("%s: line %d, column %d: %s cannot be used with '*'",
+				ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, item.Aggregate)
+		}
 		item.Expression = "*"
 		p.advance()
 	case p.peek().Type == TokenDot:
@@ -1223,144 +1463,6 @@ func (p *Parser) parseLiteralProjection(item *ProjectionItem) error {
 	item.Literal = value
 	item.Expression = literalProjectionExpression(tok)
 	return nil
-}
-
-func (p *Parser) parseCaseExpr() (*CaseExpr, error) {
-	if _, err := p.expect(TokenCase, keywordCase); err != nil {
-		return nil, err
-	}
-	if _, err := p.expect(TokenWhen, keywordWhen+" after "+keywordCase); err != nil {
-		return nil, err
-	}
-	when, err := p.parseBooleanExpr()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := p.expect(TokenThen, keywordThen+" after "+keywordWhen); err != nil {
-		return nil, err
-	}
-	thenVal, err := p.parseLiteralValue()
-	if err != nil {
-		return nil, err
-	}
-	var elseVal any
-	if p.current().Type == TokenElse {
-		p.advance()
-		elseVal, err = p.parseLiteralValue()
-		if err != nil {
-			return nil, err
-		}
-	}
-	if _, err := p.expect(TokenEnd, keywordEnd+" to close "+keywordCase); err != nil {
-		return nil, err
-	}
-	return &CaseExpr{When: when, Then: thenVal, Else: elseVal}, nil
-}
-
-func (p *Parser) parseCoalesceExpr() (*CoalesceExpr, error) {
-	if _, err := p.expect(TokenCoalesce, keywordCoalesce); err != nil {
-		return nil, err
-	}
-	if _, err := p.expect(TokenLParen, "'(' after "+keywordCoalesce); err != nil {
-		return nil, err
-	}
-	if p.current().Type == TokenRParen {
-		cur := p.current()
-		return nil, fmt.Errorf("%s: line %d, column %d: %s requires at least one argument",
-			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, keywordCoalesce)
-	}
-	args := make([]CoalesceArg, 0)
-	for {
-		arg, err := p.parseCoalesceArg()
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, arg)
-		if p.current().Type == TokenComma {
-			p.advance()
-			continue
-		}
-		break
-	}
-	if _, err := p.expect(TokenRParen, "')' to close "+keywordCoalesce); err != nil {
-		return nil, err
-	}
-	return &CoalesceExpr{Args: args}, nil
-}
-
-func (p *Parser) parseCoalesceArg() (CoalesceArg, error) {
-	cur := p.current()
-	if cur.Type == TokenCoalesce || cur.Type == TokenCase || cur.Type == TokenCount ||
-		cur.Type == TokenCollect || cur.Type == TokenMin || cur.Type == TokenMax {
-		return CoalesceArg{}, fmt.Errorf("%s: line %d, column %d: nested functions are out of scope",
-			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
-	}
-	if p.peek().Type == TokenLParen {
-		return CoalesceArg{}, fmt.Errorf("%s: line %d, column %d: nested functions are out of scope",
-			ErrCodeZPARQLSyntaxError, cur.Line, cur.Column)
-	}
-	switch cur.Type {
-	case TokenString, TokenNumber, TokenBool, TokenNull:
-		lit, err := p.parseLiteralValue()
-		if err != nil {
-			return CoalesceArg{}, err
-		}
-		return CoalesceArg{Literal: lit, IsLiteral: true}, nil
-	}
-	if p.peek().Type == TokenDot {
-		prop, err := p.parsePropertyRef()
-		if err != nil {
-			return CoalesceArg{}, err
-		}
-		return CoalesceArg{Variable: prop.Variable, Property: prop.Field}, nil
-	}
-	if cur.Type == TokenIdent {
-		p.advance()
-		return CoalesceArg{Variable: cur.Value}, nil
-	}
-	return CoalesceArg{}, fmt.Errorf("%s: line %d, column %d: invalid %s argument %q",
-		ErrCodeZPARQLSyntaxError, cur.Line, cur.Column, keywordCoalesce, cur.Value)
-}
-
-func (p *Parser) validateCoalesceBound(c *CoalesceExpr) error {
-	if c == nil {
-		return nil
-	}
-	for _, arg := range c.Args {
-		if arg.IsLiteral || arg.Variable == "" {
-			continue
-		}
-		if !p.boundVars[arg.Variable] {
-			return fmt.Errorf("%s: variable %q in RETURN was never bound in MATCH",
-				ErrCodeZPARQLUndefinedProjection, arg.Variable)
-		}
-	}
-	return nil
-}
-
-func (p *Parser) parseOrderByItem() (OrderByItem, error) {
-	item := OrderByItem{Direction: "ASC"}
-
-	if p.peek().Type == TokenDot {
-		prop, err := p.parsePropertyRef()
-		if err != nil {
-			return item, err
-		}
-		item.Property = fmt.Sprintf("%s.%s", prop.Variable, prop.Field)
-	} else if p.current().Type == TokenIdent {
-		item.Property = p.current().Value
-		p.advance()
-	}
-
-	if p.current().Type == TokenAsc {
-		item.Direction = "ASC"
-		p.advance()
-	} else if p.current().Type == TokenDesc {
-		item.Direction = "DESC"
-		p.advance()
-	}
-
-	return item, nil
 }
 
 // ParseZPARQL parses a raw ZPARQL query string into QueryAST.
