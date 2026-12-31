@@ -452,13 +452,17 @@ func EvaluateSkillReduction(ctx context.Context, input SkillReductionInput) (*Sk
 		return nil, err
 	}
 
+	origWords := len(strings.Fields(input.OriginalText))
+	candWords := len(strings.Fields(input.CandidateText))
+	if strings.TrimSpace(input.CandidateText) != "" && !input.Force && candWords >= origWords {
+		return nil, errfmt.Errorf("candidate skill text (%d words) is not shorter than original (%d words); pass --force to override", candWords, origWords)
+	}
+
 	probe, err := RunBaselineProbe(ctx, input.SkillID, input.OriginalText, input.ScenarioSet, input.RunsDir, input.Runner)
 	if err != nil {
 		return nil, err
 	}
 
-	origWords := len(strings.Fields(input.OriginalText))
-	candWords := len(strings.Fields(input.CandidateText))
 	origTokens := EstimateTokens(input.OriginalText)
 	candTokens := EstimateTokens(input.CandidateText)
 
