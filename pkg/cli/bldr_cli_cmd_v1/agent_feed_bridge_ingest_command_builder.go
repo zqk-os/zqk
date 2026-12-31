@@ -30,6 +30,9 @@ func NewAgentFeedBridgeIngestCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("feed-id", "", "", "Fail if the lite feed_id differs from this value")
 	builder.AddBoolFlag("no-ack", "", false, "Do not append a kernel self-ACK line")
 	builder.AddBoolFlag("no-wake", "", false, "Do not wake the peer (stamp the feed only)")
+	builder.AddStringFlag("signature", "", "", "Webhook HMAC signature header value for payload verification")
+	builder.AddStringFlag("timestamp", "", "", "Webhook replay-protection timestamp header value")
+	builder.AddBoolFlag("allow-unverified", "", false, "Allow unverified CLI ingest (tagged untrusted, not recorded as trusted steering)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

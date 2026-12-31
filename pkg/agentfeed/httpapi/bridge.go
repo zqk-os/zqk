@@ -83,7 +83,7 @@ var bridgeIngressPostSpec = bridgePostSpec{
 	bodyRequired:    "bridge payload is required",
 }
 
-func parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgePostSpec) (string, []byte, bool) {
+func (s *Server) parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgePostSpec) (string, []byte, bool) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, errMsgBridgeActionMethodNotAllowed)
 		return "", nil, false
@@ -98,13 +98,14 @@ func parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgeP
 		return "", nil, false
 	}
 
+	limit := s.maxPayloadBytes()
 	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, errfmt.Newf("%s", spec.readBodyErr).Wrap(err).Error())
 		return "", nil, false
 	}
-	if len(body) > maxBodyBytes {
+	if int64(len(body)) > limit {
 		writeErr(w, http.StatusRequestEntityTooLarge, spec.bodyTooLarge)
 		return "", nil, false
 	}
@@ -121,7 +122,7 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	channel, body, ok := parseBridgeChannelPost(w, r, bridgeIngressPostSpec)
+	channel, body, ok := s.parseBridgeChannelPost(w, r, bridgeIngressPostSpec)
 	if !ok {
 		return
 	}
@@ -171,6 +172,10 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.AgentID == "" {
 		in.AgentID = defaultAgentID
+	}
+	if err := s.checkReceiverAllowList(in.Sender, in.EventType); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
 	}
 
 	threadRec, hasThread, threadCreated, threadErr := resolveBridgeIngressThread(s.cfg.ThreadStore, msg)

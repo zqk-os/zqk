@@ -284,6 +284,7 @@ func TestServer_FeedStream_LiveTailSinceLimitKeepaliveAndCancel(t *testing.T) {
 	srv, err := New(Config{
 		ProjectRoot:             root,
 		Token:                   "live-secret",
+		AllowArbitraryAgentID:   true,
 		SkipMCPProbe:            true,
 		StreamPollInterval:      15 * time.Millisecond,
 		StreamKeepaliveInterval: 40 * time.Millisecond,

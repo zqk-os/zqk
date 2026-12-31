@@ -243,6 +243,7 @@ func TestFeedBridgeIngest_ComprehensiveMatrix(t *testing.T) {
 		"--to-agent-id", "SEAT-002",
 		"--no-ack",
 		"--no-wake",
+		"--allow-unverified",
 		"--format", "json",
 	)
 	if err != nil {
@@ -265,6 +266,7 @@ func TestFeedBridgeIngest_ComprehensiveMatrix(t *testing.T) {
 			"--payload", `{"channel":"generic","text":"Message with feed ID"}`,
 			"--agent-id", "SEAT-001",
 			"--feed-id", feedID,
+			"--allow-unverified",
 			"--format", "json",
 		)
 		if err != nil {

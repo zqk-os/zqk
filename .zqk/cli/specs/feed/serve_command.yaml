@@ -4,8 +4,8 @@ name: "serve"
 short: "Serve private HTTP API for agent_feed (IDE-optional)"
 description: |
   Starts a node-local HTTP listener for steer / ack / pending against the same
-  agent_feed contract as CLI and MCP. Default bind is loopback. Set --token for
-  Authorization: Bearer auth (recommended outside pure localhost).
+  agent_feed contract as CLI and MCP. Default bind is loopback. Provide a bearer
+  token via ZQK_FEED_TOKEN or --token-file (preferred over --token).
 
 flags:
   - name: "listen"
@@ -15,7 +15,11 @@ flags:
   - name: "token"
     type: "string"
     default: ""
-    description: "Optional bearer token required on feed routes (health stays open)"
+    description: "Deprecated: bearer token on argv exposes secret in process list; use ZQK_FEED_TOKEN or --token-file"
+  - name: "token-file"
+    type: "string"
+    default: ""
+    description: "Path to file containing bearer token (requires 0600 or 0400 permissions)"
   - name: "alert-rules-file"
     type: "string"
     default: ""

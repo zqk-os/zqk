@@ -1,15 +1,22 @@
 package feed
 
 import (
+	"os"
+	"slices"
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+const feedHumanAgentID = "human"
 
 // NewSteerCmd creates zqk feed steer.
 func NewSteerCmd() *cobra.Command {
@@ -24,6 +31,15 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
+		if strings.TrimSpace(p.message) == "" {
+			return errfmt.Errorf("missing required parameter: message")
+		}
+
+		agentID, err := resolveSteerAgentID(proc, p.agentID)
+		if err != nil {
+			return err
+		}
+		p.agentID = agentID
 
 		// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
 		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
@@ -85,4 +101,60 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 		)
 		return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
 	})(cmd, nil)
+}
+
+func resolveSteerAgentID(proc *cli.Processor, rawAgentID string) (string, error) {
+	agentID := strings.TrimSpace(rawAgentID)
+	var sec *pkgctx.SecurityContext
+	if proc != nil {
+		sec = proc.SecurityContext()
+	}
+	if agentID == "" {
+		if isHumanOperatorContext(sec) {
+			return feedHumanAgentID, nil
+		}
+		return "", errfmt.Errorf("--agent-id is required when feed steer is invoked by an agent or non-interactive seat")
+	}
+	if strings.EqualFold(agentID, feedHumanAgentID) && isAgentSeatCaller(sec) {
+		acct := ""
+		if sec != nil {
+			acct = sec.AccountID
+		}
+		return "", errfmt.Newf("agent seat %q cannot spoof agent_id %q", acct, feedHumanAgentID).Wrap(agentfeed.ErrFeedSeatUnauthorized)
+	}
+	return agentID, nil
+}
+
+func isAgentSeatCaller(sec *pkgctx.SecurityContext) bool {
+	if sec == nil {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv("ZQK_AGENT_SEAT")) != "" {
+		return true
+	}
+	acct := strings.ToUpper(strings.TrimSpace(sec.AccountID))
+	if strings.HasPrefix(acct, "ACC-AGENT-") || acct == authcred.DefaultSwarmWorkerAccount {
+		return true
+	}
+	return slices.ContainsFunc(sec.Roles, func(r string) bool {
+		rl := strings.ToLower(strings.TrimSpace(r))
+		return strings.HasPrefix(rl, "agent") || strings.Contains(rl, "worker") || strings.Contains(rl, "orchestrator") || rl == "tpm"
+	})
+}
+
+func isHumanOperatorContext(sec *pkgctx.SecurityContext) bool {
+	if sec == nil || isAgentSeatCaller(sec) {
+		return false
+	}
+	if pkgctx.IsSystemAccount(sec.AccountID) || sec.AccountID == pkgctx.TestHarnessAccountID {
+		return false
+	}
+	acct := strings.ToUpper(strings.TrimSpace(sec.AccountID))
+	if acct == pkgctx.FounderAccountID || acct == "ACC-DEFAULT-OPERATOR" {
+		return true
+	}
+	return slices.ContainsFunc(sec.Roles, func(r string) bool {
+		rl := strings.ToLower(strings.TrimSpace(r))
+		return rl == "operator" || rl == "founder" || rl == "human" || rl == "admin"
+	})
 }
