@@ -21,6 +21,8 @@ func NewStateJournalCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddIntFlag("limit", "n", 20, "Maximum number of journal mutations to return")
 	builder.AddBoolFlag("verify", "", false, "Verify cryptographic hash chain integrity across stored journal entries")
+	builder.AddBoolFlag("acknowledge-break", "", false, "Acknowledge pre-upgrade journal hash-chain breaks by recording an audited checkpoint")
+	builder.AddStringFlag("reason", "", "", "Operator reason for acknowledging pre-upgrade journal chain breaks (required with --acknowledge-break)")
 	builder.AddStringFlag("account", "", "", "Filter journal entries by account ID")
 	builder.AddStringFlag("persona", "", "", "Filter journal entries by persona ID")
 	builder.AddStringFlag("session", "", "", "Filter journal entries by kernel session ID")

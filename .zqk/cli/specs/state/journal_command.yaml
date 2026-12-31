@@ -17,6 +17,14 @@ flags:
       type: bool
       default: false
       description: Verify cryptographic hash chain integrity across stored journal entries
+    - name: acknowledge-break
+      type: bool
+      default: false
+      description: Acknowledge pre-upgrade journal hash-chain breaks by recording an audited checkpoint
+    - name: reason
+      type: string
+      default: ""
+      description: Operator reason for acknowledging pre-upgrade journal chain breaks (required with --acknowledge-break)
     - name: account
       type: string
       default: ""
