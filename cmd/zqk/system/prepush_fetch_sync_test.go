@@ -37,7 +37,7 @@ func TestPrePushHooks_FetchOriginMainBeforeBehindCheck(t *testing.T) {
 	for _, hv := range prePushHookVariants(t) {
 		script := string(hv.bytes)
 		fetchIdx := strings.Index(script, prePushFetchCommand)
-		behindIdx := strings.Index(script, `BEHIND_COUNT="$(git rev-list --count HEAD..origin/main`)
+		behindIdx := strings.Index(script, `BEHIND_COUNT="$(git rev-list --count "$oid..origin/main"`)
 		require.GreaterOrEqual(t, fetchIdx, 0, "%s must fetch origin main before the upstream-sync check", hv.name)
 		require.GreaterOrEqual(t, behindIdx, 0, "%s must compute BEHIND_COUNT", hv.name)
 		assert.Less(t, fetchIdx, behindIdx, "%s must fetch before computing BEHIND_COUNT", hv.name)

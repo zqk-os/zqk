@@ -55,6 +55,19 @@ func TestInProcess_Agent_Orchestrate_Execution(t *testing.T) {
 		t.Fatalf("failed to create requirement: %v", err)
 	}
 
+	// Seed workstream referenced by grooming plan
+	wsObj := map[string]any{
+		objects.FieldKeyID:            "WS-ORCH-001",
+		objects.FieldKeyKind:          objects.KindWorkstream,
+		objects.FieldKeyTitle:         "Orchestration Test Workstream",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyDescription:   "Workstream for testing orchestrate pipeline",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	if err := provider.Create(ctx, secCtx, wsObj); err != nil {
+		t.Fatalf("failed to create workstream: %v", err)
+	}
+
 	// Seed grooming plan
 	planID := "PRI-ORCH-EXEC-001"
 	planObj := map[string]any{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/decisioninbox"
 	"github.com/zqk-os/zqk/pkg/gitevidence"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -47,6 +49,8 @@ type whatsNextOut struct {
 	FillItem                       *whatsnext.FillItem                   `json:"fill_item,omitempty"`
 	GuidingStep                    *whatsNextGuidingStep                 `json:"guiding_step,omitempty"`
 	OpenBlockerIDs                 []string                              `json:"-"`
+	Waiting                        bool                                  `json:"waiting,omitempty"`
+	LiveWaitIDs                    []string                              `json:"live_wait_ids,omitempty"`
 	StrategicReplenishmentCue      string                                `json:"strategic_replenishment_cue,omitempty"`
 	RunwayDepth                    int                                   `json:"runway_depth,omitempty"`
 	MaterializedViewStale          bool                                  `json:"materialized_view_stale,omitempty"`
@@ -58,7 +62,9 @@ type whatsNextOut struct {
 	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 	OffMainEvidenceAdvisories      []gitevidence.OffMainEvidenceItem     `json:"off_main_evidence_advisories,omitempty" yaml:"off_main_evidence_advisories,omitempty"`
-	Delegations                    []whatsnext.WhatsNextDelegation       `json:"delegations,omitempty" yaml:"delegations,omitempty"`
+	SignedDelegations              []whatsnext.WhatsNextDelegation       `json:"signed_delegations,omitempty" yaml:"signed_delegations,omitempty"`
+	StandingDecisions              []decisioninbox.StandingDecision      `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
+	Delegations                    []decisioninbox.StandingDecision      `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -171,18 +177,20 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	}
 
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
-	out.Delegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
+	out.SignedDelegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
 	primaryPlanID := ""
 	if out.PriorityPlan != nil {
 		primaryPlanID = out.PriorityPlan.ID
 	}
+	applyWhatsNextLiveWaits(ctx, sp, projectRoot, primaryPlanID, strings.TrimSpace(agentIDFlag), &out, time.Now().UTC())
 	enrichWhatsNextKernelAmbience(ctx, sp, &amb, primaryPlanID, out.ActivePlans)
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, lite)
 	applyOffMainEvidenceAdvisories(ctx, sp, &out, projectRoot)
+	applyWhatsNextStandingDecisions(ctx, sp, &out, projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 	applyLiteMeasureState(projectRoot, strings.TrimSpace(cvsFlag), skipMeasure, &out)
 
 	return renderWhatsNextOutput(cmd, projectRoot, out)
@@ -504,7 +512,8 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
-	out.Delegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
+	out.SignedDelegations = whatsnext.LoadSeatDelegations(projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
+	applyWhatsNextLiveWaits(ctx, sp, projectRoot, planID, strings.TrimSpace(agentIDFlag), &out, time.Now().UTC())
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
 	enrichWhatsNextKernelAmbience(ctx, sp, &amb, planID, activePlans)
@@ -513,6 +522,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	// Evaluate Strategic Readiness and Anticipatory Runway Watermark (delta_runway <= 1)
 	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, nil)
 	applyOffMainEvidenceAdvisories(ctx, sp, &out, projectRoot)
+	applyWhatsNextStandingDecisions(ctx, sp, &out, projectRoot, strings.TrimSpace(agentIDFlag), personaIDs)
 
 	// Materialized View: Synchronously rebuild and persist zero-cost projection
 	syncWhatsNextMaterializedView(ctx, sp, secCtx, proc, projectRoot, &out)
@@ -858,10 +868,14 @@ func preferSeatedPlansWithOpenWork(ctx context.Context, sp workflowStorage, cand
 // personaIDs filters BLIs the same way plan selection does (unassigned stays eligible).
 func countOpenLinkedBLIs(ctx context.Context, sp workflowStorage, planID string, personaIDs []string) int {
 	countOpen := func(objs []map[string]any) int {
+		now := time.Now().UTC()
 		n := 0
 		for _, o := range objs {
 			ref := koi.GetString(o, objects.FieldKeyPriorityPlanRef)
 			if ref != planID {
+				continue
+			}
+			if agentfeed.ObjectHasLiveWait(o, now) {
 				continue
 			}
 			st := koi.Status(o)
@@ -938,8 +952,12 @@ func countBacklogByStatus(ctx context.Context, sp workflowStorage, planID string
 	if len(blockerIDs) == 0 {
 		blocked = map[string]struct{}{}
 	}
+	now := time.Now().UTC()
 	for _, o := range res.Objects {
 		if !hasPersonaMatch(o, personaIDs) {
+			continue
+		}
+		if agentfeed.ObjectHasLiveWait(o, now) {
 			continue
 		}
 		st := koi.Status(o)

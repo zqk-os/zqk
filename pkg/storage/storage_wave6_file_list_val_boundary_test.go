@@ -347,6 +347,9 @@ func TestStorageWave6FileListVal_ValidateReferencesAndTargetStates(t *testing.T)
 	require.Error(t, err)
 
 	// Lenient code_reference with existing BLI file on disk + validateReferences duplicate & strategic ref paths.
+	casGoal, err := fos.getContentAddressableStorage(objects.KindGoal)
+	require.NoError(t, err)
+	require.NoError(t, casGoal.Create("GOAL-W6-STRATEGIC", []byte("id: GOAL-W6-STRATEGIC\nkind: goal\nstatus: active\n")))
 	require.True(t, fos.isLenientCodeRefWorkItem(objects.KindCodeReference, objects.FieldKeyBacklogItemRefs, "BLI-W6-ACTIVE"))
 	require.NoError(t, fos.validateReferences(map[string]any{
 		objects.FieldKeyID:  "CREF-W6-1",

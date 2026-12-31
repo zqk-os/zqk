@@ -174,6 +174,20 @@ func TestObjectDemoteCommand(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	cliCtx := storage.WithCLIOperation(ctx)
 
+	seedGoalG123(t, fs, secCtx)
+	storage.CreateCASVisible(t, fs, cliCtx, secCtx, map[string]any{
+		objects.FieldKeyID:     "MIL-11111",
+		objects.FieldKeyKind:   objects.KindMilestone,
+		objects.FieldKeyTitle:  "Demote Test Milestone",
+		objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+	}, objects.ObjectStatusInProgress)
+	storage.CreateCASVisible(t, fs, cliCtx, secCtx, map[string]any{
+		objects.FieldKeyID:     "PRI-TEST-PLAN",
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyTitle:  "Demote Test Priority Plan",
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+	}, objects.ObjectStatusActive)
+
 	bliID := "BLI-88888"
 	bliObj := createTestObject("backlog_item", bliID, bliFields, 0)
 	// planned→validated is the primary backlog demote edge (shovel_ready back to realign).

@@ -157,7 +157,7 @@ func TestExtended_ConvergenceTerminalAndLedger(t *testing.T) {
 	rwHandler.maybePersistCVSPerTestFailureLedger(ctx, job, "fp1", nil, true)
 
 	// 2. convergence_terminal_tick.go
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		HadFailureInWindow:     true,
 		FailCount:              1,
 		FailingFingerprintsNow: []string{"fp1"},

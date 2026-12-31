@@ -185,6 +185,7 @@ func TestOrchestrate_BacklogItem_ShovelReadyGate(t *testing.T) {
 
 	ctx := context.Background()
 	secCtx := pkgctx.NewSystemSecurityContext()
+	seedPipelineStageWorkstream(t, provider, ctx, secCtx, "WS-001")
 
 	plan := map[string]any{
 		objects.FieldKeyID:             "PRI-SHOVEL-GATE",
@@ -241,6 +242,7 @@ func TestOrchestrate_BacklogItem_ComplexTier(t *testing.T) {
 		objects.FieldKeySchemaVersion: "2.0.0",
 	}
 	storage.CreateCASVisible(t, provider, ctx, secCtx, cri, "awaiting_verification")
+	seedPipelineStageWorkstream(t, provider, ctx, secCtx, "WS-001")
 
 	plan := map[string]any{
 		objects.FieldKeyID:             "PRI-COMPLEX-TIER",
@@ -304,6 +306,7 @@ func TestOrchestrate_ExistingATK_SkipDone(t *testing.T) {
 		objects.FieldKeySchemaVersion: "2.0.0",
 	}
 	storage.CreateCASVisible(t, provider, ctx, secCtx, cri, "awaiting_verification")
+	seedPipelineStageWorkstream(t, provider, ctx, secCtx, "WS-001")
 
 	plan := map[string]any{
 		objects.FieldKeyID:             "PRI-EXISTING-ATK",
@@ -351,4 +354,17 @@ func TestOrchestrate_ExistingATK_SkipDone(t *testing.T) {
 	out, err := executeAgentCommand(t, tempDir, provider, "orchestrate", "PRI-EXISTING-ATK")
 	require.NoError(t, err)
 	assert.Contains(t, out, "is implemented")
+}
+
+func seedPipelineStageWorkstream(t *testing.T, provider storage.ObjectStorageProvider, ctx context.Context, secCtx *pkgctx.SecurityContext, id string) {
+	t.Helper()
+	ws := map[string]any{
+		objects.FieldKeyID:            id,
+		objects.FieldKeyKind:          objects.KindWorkstream,
+		objects.FieldKeyTitle:         "Pipeline Stage Workstream",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyDescription:   "Workstream fixture for orchestrate pipeline stage tests",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, provider, ctx, secCtx, ws, objects.ObjectStatusActive)
 }

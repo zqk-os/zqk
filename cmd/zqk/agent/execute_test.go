@@ -133,6 +133,16 @@ func TestExecuteCmd_Branches(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	// 1. Non-agent-task kind (e.g. backlog_item) builds prompt via BuildTaskPrompt
+	plan := map[string]any{
+		objects.FieldKeyID:            "PRI-TEST-PLAN",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Execute Test Plan",
+		objects.FieldKeyDescription:   "Priority plan fixture for execute branch tests",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, plan))
+
 	bliID := "BLI-EXEC-BRANCH-001"
 	bli := map[string]any{
 		objects.FieldKeyID:              bliID,

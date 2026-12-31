@@ -335,6 +335,9 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 		if evidenceErr := ValidateCriteriaManualCheckEvidence(kind, status, currentState, obj); evidenceErr != nil {
 			errors = append(errors, *evidenceErr)
 		}
+		if tcErr := ValidateCriteriaBoundTestCasesPassing(kind, status, currentState, obj, options); tcErr != nil {
+			errors = append(errors, *tcErr)
+		}
 		return errors, warnings
 	}
 
@@ -412,6 +415,9 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 	}
 	if evidenceErr := ValidateCriteriaManualCheckEvidence(kind, status, currentState, obj); evidenceErr != nil {
 		errors = append(errors, *evidenceErr)
+	}
+	if tcErr := ValidateCriteriaBoundTestCasesPassing(kind, status, currentState, obj, options); tcErr != nil {
+		errors = append(errors, *tcErr)
 	}
 	return errors, warnings
 }

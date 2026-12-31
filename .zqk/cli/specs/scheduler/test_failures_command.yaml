@@ -7,24 +7,23 @@ description: |
 
   Data sources:
   - Callback logs under .zqk/callbacks (when callbacks are configured)
-  - Scheduler test-bundle shared events: .zqk/logs/scheduler/cvs/test-bundles/events.jsonl
-  - Rolling health timeline: .zqk/logs/scheduler/cvs/test-bundles/health.jsonl
+  - Rolling test health timeline: .zqk/logs/scheduler/cvs/test-health/health.jsonl
 
-  Failed bundle event lines include test_failures and suggested_rerun_commands (copy-paste go test
-  lines). Subcommands list and rerun consider both callbacks and test-bundle events.
+  Failed health lines include test_failures and suggested_rerun_commands (copy-paste go test
+  lines). Subcommands list and rerun consider both callbacks and health.jsonl.
 
   Convergence measurement (health rollup, CVS handoff) lives under `zqk scheduler convergence`
   (measure, overseer), not under test-failures.
 
 help:
   examples:
-    - comment: "List failing tests (callbacks + test-bundle events)"
+    - comment: "List failing tests (callbacks + health.jsonl)"
       command: "%s scheduler test-failures list"
     - comment: "List failures for a specific package"
       command: "%s scheduler test-failures list --package ./pkg/storage"
     - comment: "Re-run only failing tests (creates scheduler jobs)"
       command: "%s scheduler test-failures rerun"
-    - comment: "Summarize test-bundle health from health.jsonl"
+    - comment: "Summarize test health from health.jsonl"
       command: "%s scheduler test-failures health"
     - comment: "Convergence measure for automation (JSON)"
       command: "%s scheduler convergence measure --format json"
@@ -114,7 +113,7 @@ subcommands:
         default: false
         description: "Actually create backlog items (default: dry-run)"
   - name: "health"
-    description: "Summarize test-bundle pass/fail timeline from health.jsonl"
+    description: "Summarize test pass/fail timeline from health.jsonl"
     flags:
       - name: "limit"
         type: "int"

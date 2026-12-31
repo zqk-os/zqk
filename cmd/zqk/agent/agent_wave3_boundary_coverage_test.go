@@ -708,6 +708,12 @@ func TestBoundaryW3_OrchestrateDeliveryMintTransitionStepsAndAgentNew(t *testing
 	assert.Nil(t, d2)
 
 	// 2. mintOrchestratedTaskEnvelope: fresh create, then reuse on second call.
+	require.NoError(t, provider.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID: "PRIO-DELIV-W3", objects.FieldKeyKind: objects.KindPriorityPlan,
+		objects.FieldKeyTitle: "Delivery W3", objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+		objects.FieldKeyDescription:   "Delivery W3 priority plan fixture",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}))
 	item := map[string]any{
 		objects.FieldKeyID: "BLI-MINT-W3", objects.FieldKeyKind: objects.KindBacklogItem,
 		objects.FieldKeyTitle: "Mint W3 Item", objects.FieldKeyDescription: "Implement deterministic mint workflow coverage",

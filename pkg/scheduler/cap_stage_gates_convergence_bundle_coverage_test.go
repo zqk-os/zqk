@@ -153,7 +153,7 @@ func TestExtended_ConvergenceTestBundle_DeepCoverage(t *testing.T) {
 	}
 
 	// 3. Shared tail readers with missing files
-	_, err = ReadTestBundleHealthTailLines(ctx, tmpDir, 10)
+	_, err = ReadTestHealthTailLines(ctx, tmpDir, 10)
 	if err == nil {
 		t.Errorf("expected error for non-existent health file")
 	}
@@ -163,7 +163,7 @@ func TestExtended_ConvergenceTestBundle_DeepCoverage(t *testing.T) {
 	}
 
 	// 4. Create real health.jsonl file and test tail
-	healthPath := TestBundlesHealthFilePath(tmpDir)
+	healthPath := TestHealthFilePath(tmpDir)
 	healthDir := filepath.Dir(healthPath)
 	if err := fileutil.MkdirAll(healthDir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir failed: %v", err)
@@ -176,7 +176,7 @@ func TestExtended_ConvergenceTestBundle_DeepCoverage(t *testing.T) {
 		t.Fatalf("write health file failed: %v", err)
 	}
 
-	tail, err := ReadTestBundleHealthTailLines(ctx, tmpDir, 10)
+	tail, err := ReadTestHealthTailLines(ctx, tmpDir, 10)
 	if err != nil || len(tail) != 2 {
 		t.Errorf("expected 2 lines in tail, got %d err %v", len(tail), err)
 	}

@@ -276,7 +276,9 @@ func TestCycle139_ListActivityHistory_Scenarios(t *testing.T) {
 	require.NoError(t, errActTable)
 	assert.Contains(t, outActTable, "Activity")
 
-	// 3. History formats
+	// 3. History formats: seed an empty activity cache file so LoadCache clears any
+	// in-memory entries left in GetGlobalActivityCache() by earlier tests in this package.
+	writeWaitActivityCache(t, proj.Root, nil)
 	outHistJSON, errHistJSON := runCycle139Cmd(t, NewHistoryCmd(), []string{"--format", "json"}, proj.Root)
 	require.NoError(t, errHistJSON)
 	assert.Contains(t, outHistJSON, "No execution history found")
@@ -327,7 +329,7 @@ func TestCycle139_TestFailures_Subcommands(t *testing.T) {
 	// 2. Rerun with no logs
 	_, errRerun := runCycle139Cmd(t, NewTestFailuresCmd(), []string{"rerun"}, proj.Root)
 	require.Error(t, errRerun)
-	assert.Contains(t, errRerun.Error(), "no callback logs or test-bundle events found")
+	assert.Contains(t, errRerun.Error(), "no callback logs or test health records found")
 
 	// 3. Health with no health file
 	outHealth, errHealth := runCycle139Cmd(t, NewTestFailuresCmd(), []string{"health"}, proj.Root)

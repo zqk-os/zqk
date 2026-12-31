@@ -178,7 +178,9 @@ const (
 	// PeerSeatsFile is the local mesh seat→transport map under MeshStateSubdir.
 	PeerSeatsFile = "peer_seats.json"
 	// PeerAckAwaitsFile is the peer-ack await registry under MeshStateSubdir.
-	PeerAckAwaitsFile       = "peer_ack_awaits.json"
+	PeerAckAwaitsFile = "peer_ack_awaits.json"
+	// WaitsFile is the first-class wait state registry under MeshStateSubdir.
+	WaitsFile               = "waits.json"
 	BlockingCheckConfigFile = "blocking_check_config.yaml"
 	// HighVolumeKindsConfigFile is the canonical list of stream-backed kinds.
 	// Located under ProcessInternalConfigsDir. Drives streamStorageEnabledKinds in pkg/storage.
@@ -236,9 +238,12 @@ const (
 	// SchedulerCVSSubdir is the convergence-session / CVS log namespace under scheduler logs.
 	// Full path: .zqk/logs/scheduler/cvs/ — CVS-wide JSONL (e.g. cvs_measurement_events.jsonl) and a nested test-bundles dir.
 	SchedulerCVSSubdir = "cvs"
-	// SchedulerTestBundlesSubdir is the subdir under SchedulerCVSSubdir for test-bundle job logs (shared folder).
-	// Full path: .zqk/logs/scheduler/cvs/test-bundles/; files: events.jsonl, health.jsonl, <job-id>.stdout, bundle-*.log.
+	// SchedulerTestBundlesSubdir is the legacy subdir under SchedulerCVSSubdir for test-bundle job logs (shared folder).
+	// Full path: .zqk/logs/scheduler/cvs/test-bundles/; files: events.jsonl, <job-id>.stdout, bundle-*.log.
 	SchedulerTestBundlesSubdir = "test-bundles"
+	// SchedulerTestHealthSubdir is the subdir under SchedulerCVSSubdir for the rolling test health timeline.
+	// Full path: .zqk/logs/scheduler/cvs/test-health/; file: health.jsonl.
+	SchedulerTestHealthSubdir = "test-health"
 	// SchedulerChurnRunsSubdir is the subdir for legacy/high-churn one-off job logs (SCH-<unix>-<kind>-<id> pattern).
 	// One shared folder avoids hundreds of duplicate per-timestamp directories under .zqk/logs/scheduler/.
 	SchedulerChurnRunsSubdir = "churn-runs"

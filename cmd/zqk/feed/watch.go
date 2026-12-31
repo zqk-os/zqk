@@ -2,12 +2,16 @@ package feed
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -17,11 +21,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/idebridge"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 const (
@@ -32,6 +38,18 @@ const (
 	initFeedScannerBufBytes = 64 * 1024
 	maxFeedScannerLineBytes = 4 * 1024 * 1024
 )
+
+var errWatchExecFailed = errors.New("feed watch --exec command failed")
+
+type watchOptions struct {
+	AgentID    string
+	PersonaRef string
+	AutoAck    bool
+	Once       bool
+	Exec       string
+	Stdout     io.Writer
+	Dir        string
+}
 
 type watchFatalError struct {
 	err error
@@ -73,6 +91,9 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		personaRef := strings.TrimSpace(flags.String(cmd, "persona-ref"))
 		autoAck := flags.Bool(cmd, "auto-ack")
 		noDaemon := flags.Bool(cmd, "no-daemon")
+		once := flags.Bool(cmd, "once")
+		timeout := flags.Duration(cmd, "timeout")
+		execCmd := strings.TrimSpace(flags.String(cmd, "exec"))
 
 		target, targetErr := resolveFeedMCPClientTarget(cmd, flags)
 		if targetErr != nil {
@@ -80,6 +101,9 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		}
 		if err := flags.Err(); err != nil {
 			return err
+		}
+		if timeout < 0 {
+			return errfmt.Errorf("feed watch: --timeout must be non-negative (got %s)", timeout)
 		}
 		if err := requireAuthorizedAgentID(proc, agentID); err != nil {
 			return err
@@ -89,8 +113,25 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		baseCtx, sigCtx, stopSignals := feedSignalContext(cmd, proc)
 		defer stopSignals()
 
+		watchCtx := sigCtx
+		var cancelTimeout context.CancelFunc
+		if timeout > 0 {
+			watchCtx, cancelTimeout = context.WithTimeout(sigCtx, timeout)
+			defer cancelTimeout()
+		}
+
+		opts := watchOptions{
+			AgentID:    agentID,
+			PersonaRef: personaRef,
+			AutoAck:    autoAck,
+			Once:       once,
+			Exec:       execCmd,
+			Stdout:     cli.CommandOutputWriter(cmd, baseCtx),
+			Dir:        root,
+		}
+
 		if noDaemon {
-			return runDaemonlessWatchLoop(sigCtx, logger, root, agentID, personaRef, autoAck, feedFollowReadyFromContext(baseCtx))
+			return runDaemonlessWatchLoopWithOptions(watchCtx, logger, root, opts, feedFollowReadyFromContext(baseCtx))
 		}
 		if err := mcp.ValidateClientDialConfig(target.tcpAddr, target.tlsOpts); err != nil {
 			return errfmt.Newf("feed watch").Wrap(err)
@@ -99,8 +140,18 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		reconnectTimer := time.NewTimer(5 * time.Second)
 		defer reconnectTimer.Stop()
 		for {
-			if err := runSubscriberLoopWithTLS(sigCtx, logger, target.tcpAddr, target.tlsOpts, root, agentID, personaRef, autoAck); isFatalWatchTLSOrAuthErr(err) {
+			delivered, err := runSubscriberLoopWithOptions(watchCtx, logger, target.tcpAddr, target.tlsOpts, root, opts)
+			if isFatalWatchTLSOrAuthErr(err) {
 				return errfmt.Newf("feed watch").Wrap(err)
+			}
+			if opts.Once && delivered > 0 {
+				return nil
+			}
+			if opts.Once && errors.Is(err, errWatchExecFailed) {
+				return err
+			}
+			if errors.Is(watchCtx.Err(), context.DeadlineExceeded) && sigCtx.Err() == nil {
+				return errfmt.Errorf("feed watch: timed out after %s waiting for matching event", timeout)
 			}
 
 			if !reconnectTimer.Stop() {
@@ -113,16 +164,30 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 			select {
 			case <-sigCtx.Done():
 				return nil
+			case <-watchCtx.Done():
+				if errors.Is(watchCtx.Err(), context.DeadlineExceeded) {
+					return errfmt.Errorf("feed watch: timed out after %s waiting for matching event", timeout)
+				}
+				return nil
 			case <-reconnectTimer.C:
 			}
 		}
 	})(cmd, nil)
 }
 
-func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, agentID, personaRef string, autoAck bool, onReady func()) error {
+func runDaemonlessWatchLoopWithOptions(ctx context.Context, logger logging.Logger, root string, opts watchOptions, onReady func()) error {
 	logging.Fluent(logger).Info("Watching agent feed directly (daemonless mode)").
-		String(agentfeed.JSONFieldAgentID, agentID).
+		String(agentfeed.JSONFieldAgentID, opts.AgentID).
 		Log()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	loopCtx, cancelLoop := context.WithCancel(ctx)
+	defer cancelLoop()
+
+	var onceErr error
+	var deliveredOnce bool
 
 	filter := agentfeed.FollowFilter{
 		SkipInitialBacklog: true,
@@ -130,16 +195,46 @@ func runDaemonlessWatchLoop(ctx context.Context, logger logging.Logger, root, ag
 		OnReady: func() {
 			// Run the initial inbox pass after EOF offset and watcher are armed so no
 			// event written across startup can slip between initial scan and live tail.
-			processFeed(logger, root, agentID, personaRef, autoAck)
+			n, err := processFeedWithOptions(loopCtx, logger, root, opts)
+			if err != nil {
+				onceErr = err
+				cancelLoop()
+			} else if opts.Once && n > 0 {
+				deliveredOnce = true
+				cancelLoop()
+			}
 			if onReady != nil {
 				onReady()
 			}
 		},
 	}
-	return agentfeed.FollowEvents(ctx, root, filter, func(_ agentfeed.TailEvent) error {
-		processFeed(logger, root, agentID, personaRef, autoAck)
+	err := agentfeed.FollowEvents(loopCtx, root, filter, func(_ agentfeed.TailEvent) error {
+		if deliveredOnce {
+			return nil
+		}
+		n, pErr := processFeedWithOptions(loopCtx, logger, root, opts)
+		if pErr != nil {
+			return pErr
+		}
+		if opts.Once && n > 0 {
+			deliveredOnce = true
+			cancelLoop()
+		}
 		return nil
 	})
+	if onceErr != nil {
+		return onceErr
+	}
+	if err != nil {
+		return err
+	}
+	if deliveredOnce {
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errfmt.Errorf("feed watch: timed out waiting for matching event")
+	}
+	return nil
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {
@@ -236,13 +331,23 @@ func performWatchHandshake(conn net.Conn, scanner *bufio.Scanner, logger logging
 }
 
 func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAddr string, tlsOpts mcp.ClientTLSOptions, root, agentID, personaRef string, autoAck bool) error {
+	_, err := runSubscriberLoopWithOptions(ctx, logger, tcpAddr, tlsOpts, root, watchOptions{
+		AgentID:    agentID,
+		PersonaRef: personaRef,
+		AutoAck:    autoAck,
+		Dir:        root,
+	})
+	return err
+}
+
+func runSubscriberLoopWithOptions(ctx context.Context, logger logging.Logger, tcpAddr string, tlsOpts mcp.ClientTLSOptions, root string, opts watchOptions) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	conn, err := mcp.DialTCPWithTimeout(ctx, tcpAddr, 5*time.Second, tlsOpts)
 	if err != nil {
 		logging.Fluent(logger).Warn("MCP daemon dial failed").WithError(errfmt.Newf("dial").Wrap(err)).Addr(tcpAddr).Log()
-		return err
+		return 0, err
 	}
 	defer conn.Close()
 
@@ -266,14 +371,22 @@ func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAdd
 		if ctx.Err() == nil {
 			logging.Fluent(logger).Warn("MCP daemon handshake failed").WithError(err).Addr(tcpAddr).Log()
 		}
-		return err
+		return 0, err
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
 
 	logging.Fluent(logger).Info("Listening for events...").Log()
-	processFeed(logger, root, agentID, personaRef, autoAck)
+	totalDelivered := 0
+	n, pErr := processFeedWithOptions(ctx, logger, root, opts)
+	totalDelivered += n
+	if pErr != nil {
+		return totalDelivered, pErr
+	}
+	if opts.Once && totalDelivered > 0 {
+		return totalDelivered, nil
+	}
 
 	for scanner.Scan() {
 		var msg map[string]any
@@ -287,21 +400,42 @@ func runSubscriberLoopWithTLS(ctx context.Context, logger logging.Logger, tcpAdd
 
 			if eventType == "action.required" || eventType == "action_required" {
 				logging.Fluent(logger).Info("Received action.required event. Processing feed...").Log()
-				processFeed(logger, root, agentID, personaRef, autoAck)
+				n, pErr := processFeedWithOptions(ctx, logger, root, opts)
+				totalDelivered += n
+				if pErr != nil {
+					return totalDelivered, pErr
+				}
+				if opts.Once && totalDelivered > 0 {
+					return totalDelivered, nil
+				}
 			}
 		}
 	}
-	return scanner.Err()
+	return totalDelivered, scanner.Err()
 }
 
 func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAck bool) {
-	snap, err := agentfeed.LoadCorrespondence(root, agentfeed.Seat{
+	if _, err := processFeedWithOptions(context.Background(), logger, root, watchOptions{
 		AgentID:    agentID,
 		PersonaRef: personaRef,
+		AutoAck:    autoAck,
+		Dir:        root,
+	}); err != nil {
+		logging.Fluent(logger).Warn("Failed to process feed").WithError(err).Log()
+	}
+}
+
+func processFeedWithOptions(ctx context.Context, logger logging.Logger, root string, opts watchOptions) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	snap, err := agentfeed.LoadCorrespondence(root, agentfeed.Seat{
+		AgentID:    opts.AgentID,
+		PersonaRef: opts.PersonaRef,
 	}, 100)
 	if err != nil {
 		logging.Fluent(logger).Warn("Failed to load correspondence").WithError(errfmt.Newf("load").Wrap(err)).Log()
-		return
+		return 0, nil
 	}
 
 	inboxCount := len(snap.InboxUnacked)
@@ -313,14 +447,14 @@ func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAc
 		Log()
 
 	if inboxCount == 0 {
-		return
+		return 0, nil
 	}
 
 	// Cursor TPM: ActionRequired/toast does not start a turn. Queue composer inject
 	// only for work steers — parked peer_ack / hourglass callbacks are ack theatre.
-	if agentID == "cursor-composer" || strings.HasPrefix(agentID, "cursor-") {
+	if opts.AgentID == "cursor-composer" || strings.HasPrefix(opts.AgentID, "cursor-") {
 		if first, ok := agentfeed.FirstComposerHourglassItem(snap.InboxUnacked); ok {
-			attn := agentfeed.TPMComposerAttnCue(first, agentID)
+			attn := agentfeed.TPMComposerAttnCue(first, opts.AgentID)
 			if idebridge.QueueWakeAttn(root, attn) {
 				logging.Fluent(logger).Info("Queued zqk.wake.attn for Composer inject").String(agentfeed.JSONFieldEventID, first.EventID).Log()
 			}
@@ -331,6 +465,12 @@ func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAc
 		}
 	}
 
+	out := opts.Stdout
+	if out == nil {
+		out = os.Stdout
+	}
+
+	delivered := 0
 	for _, x := range snap.InboxUnacked {
 		body := x.Message
 		if body == "" {
@@ -345,14 +485,34 @@ func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAc
 			String(agentfeed.JSONFieldEventID, x.EventID).
 			String(agentfeed.JSONFieldMessage, body).
 			Log()
-	}
 
-	if autoAck {
-		for _, x := range snap.InboxUnacked {
-			if x.EventID == "" {
+		if opts.Exec != "" {
+			if execErr := runWatchExecCommand(ctx, root, opts, x); execErr != nil {
+				logging.Fluent(logger).Warn("Feed --exec command failed; skipping auto-ack").
+					WithError(execErr).
+					String(agentfeed.JSONFieldEventID, x.EventID).
+					Log()
+				if opts.Once {
+					return delivered, execErr
+				}
 				continue
 			}
-			_, aErr := agentfeed.AppendPeerAck(root, agentID, personaRef, x.EventID, "PEER_ACK watch received "+x.EventID+" — auto-acked")
+		}
+
+		if opts.Once {
+			if writeErr := writeWatchJSONLEvent(out, x); writeErr != nil {
+				logging.Fluent(logger).Warn("Failed to write watch JSONL event; skipping auto-ack").
+					WithError(writeErr).
+					String(agentfeed.JSONFieldEventID, x.EventID).
+					Log()
+				return delivered, writeErr
+			}
+		}
+
+		delivered++
+
+		if opts.AutoAck && x.EventID != "" {
+			_, aErr := agentfeed.AppendPeerAck(root, opts.AgentID, opts.PersonaRef, x.EventID, "PEER_ACK watch received "+x.EventID+" — auto-acked")
 			if aErr != nil {
 				logging.Fluent(logger).Warn("Failed to auto-ack").WithError(errfmt.Newf("auto-ack").Wrap(aErr)).String("event_id", x.EventID).Log()
 			} else {
@@ -360,4 +520,60 @@ func processFeed(logger logging.Logger, root, agentID, personaRef string, autoAc
 			}
 		}
 	}
+
+	return delivered, nil
+}
+
+func runWatchExecCommand(ctx context.Context, root string, opts watchOptions, item agentfeed.CorrespondenceItem) error {
+	payload, err := json.Marshal(item)
+	if err != nil {
+		return errfmt.Newf("marshal feed event for --exec").Wrap(err)
+	}
+	msg := item.Message
+	if msg == "" {
+		msg = item.Summary
+	}
+	cmd := execwrap.CommandContext(ctx, "sh", "-c", opts.Exec)
+	dir := opts.Dir
+	if dir == "" {
+		dir = root
+	}
+	cmd.Dir = dir
+	cmd.Stdin = bytes.NewReader(append(payload, '\n'))
+	cmd.Stdout = when.Result[io.Writer]().
+		When(func() bool { return opts.Once }).Then(func() io.Writer { return os.Stderr }).
+		OrElseWhen(func() bool { return opts.Stdout != nil }).Then(func() io.Writer { return opts.Stdout }).
+		OrElse(func() io.Writer { return os.Stdout }).
+		Run()
+	cmd.Stderr = os.Stderr
+	cmd.Env = append(os.Environ(),
+		"ZQK_FEED_EVENT_ID="+item.EventID,
+		"ZQK_FEED_EVENT_TYPE="+item.EventType,
+		"ZQK_FEED_MESSAGE="+msg,
+		"ZQK_FEED_SUMMARY="+item.Summary,
+		"ZQK_FEED_FROM="+item.FromAgentID,
+		"ZQK_FEED_TO="+item.ToAgentID,
+		"ZQK_FEED_AGENT_ID="+opts.AgentID,
+		"ZQK_FEED_TIMESTAMP="+item.Timestamp,
+	)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %v", errWatchExecFailed, err)
+	}
+	return nil
+}
+
+func writeWatchJSONLEvent(writer io.Writer, item agentfeed.CorrespondenceItem) error {
+	b, err := json.Marshal(item)
+	if err != nil {
+		return errfmt.Newf("marshal watch event").Wrap(err)
+	}
+	if _, err := writer.Write(append(b, '\n')); err != nil {
+		return errfmt.Newf("write watch event").Wrap(err)
+	}
+	if flusher, ok := writer.(interface{ Flush() error }); ok {
+		if err := flusher.Flush(); err != nil {
+			return errfmt.Newf("flush watch event").Wrap(err)
+		}
+	}
+	return nil
 }

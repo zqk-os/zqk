@@ -1,0 +1,20 @@
+$schema: ../_schemas/command_spec.schema.json
+name: revoke
+short: Revoke a standing decision so it no longer applies
+description: |
+  Marks a standing decision as revoked and archived so seats will no longer
+  reuse it for future approval questions.
+flags:
+  - name: id
+    type: string
+    description: "Decision ID to revoke"
+  - name: revoked-by
+    type: string
+    description: "Seat or operator ID revoking the decision"
+  - name: reason
+    type: string
+    description: "Reason for revoking the decision"
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

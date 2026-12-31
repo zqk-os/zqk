@@ -86,6 +86,12 @@ func writeGH3509ProjectSetting(t *testing.T, root, command string) {
 func seedGH3509Kernel(t *testing.T, ctx context.Context, state *orchestratorState, fx gh3509RepoFixture) map[string]any {
 	t.Helper()
 	require.NoError(t, state.sp.Create(ctx, state.secCtx, map[string]any{
+		objects.FieldKeyID: state.planID, objects.FieldKeyKind: objects.KindPriorityPlan,
+		objects.FieldKeyTitle: state.title, objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+		objects.FieldKeyDescription:   "Priority plan for the GH3509 regression",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}))
+	require.NoError(t, state.sp.Create(ctx, state.secCtx, map[string]any{
 		objects.FieldKeyID: gh3509PersonaID, objects.FieldKeyKind: objects.KindPersona,
 		objects.FieldKeyTitle: "GH3509 Engineer", objects.FieldKeyName: "GH3509 Engineer",
 		objects.FieldKeyRole: "software_engineer", objects.FieldKeyStatus: objects.ObjectStatusApproved,

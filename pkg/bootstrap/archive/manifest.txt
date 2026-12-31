@@ -277,7 +277,12 @@
 ./cli_specs/grep_command.yaml
 ./cli_specs/impact_command.yaml
 ./cli_specs/inbox/
+./cli_specs/inbox/answer_command.yaml
+./cli_specs/inbox/apply_defaults_command.yaml
+./cli_specs/inbox/ask_command.yaml
 ./cli_specs/inbox/list_command.yaml
+./cli_specs/inbox/lookup_command.yaml
+./cli_specs/inbox/revoke_command.yaml
 ./cli_specs/inbox_command.yaml
 ./cli_specs/init_command.yaml
 ./cli_specs/inspect_command.yaml

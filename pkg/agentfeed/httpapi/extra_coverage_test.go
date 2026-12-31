@@ -23,7 +23,7 @@ func TestNew_DefaultListenAddr(t *testing.T) {
 
 func TestServer_MethodNotAllowedAndValidation(t *testing.T) {
 	t.Parallel()
-	srv, err := New(Config{Token: "test-token", ProjectRoot: t.TempDir(), SkipMCPProbe: true})
+	srv, err := New(Config{Token: "test-token", AllowArbitraryAgentID: true, ProjectRoot: t.TempDir(), SkipMCPProbe: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestServer_ListenAndServeCancel(t *testing.T) {
 
 func TestServer_PathTraversalAndInjectionRejected(t *testing.T) {
 	t.Parallel()
-	srv, err := New(Config{Token: "test-token", ProjectRoot: t.TempDir(), SkipMCPProbe: true})
+	srv, err := New(Config{Token: "test-token", AllowArbitraryAgentID: true, ProjectRoot: t.TempDir(), SkipMCPProbe: true})
 	if err != nil {
 		t.Fatal(err)
 	}

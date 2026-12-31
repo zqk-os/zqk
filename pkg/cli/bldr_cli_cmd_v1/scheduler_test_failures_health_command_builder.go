@@ -10,12 +10,12 @@ import (
 // NewSchedulerTestFailuresHealthCommandBuilder creates a new scheduler_test_failures_health command
 func NewSchedulerTestFailuresHealthCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("health")
-	builder.WithShort("Summarize test-bundle run health")
-	help := clipkg.DynamicHelpBuilder("Summarize test-bundle run health")
-	help.WithDescriptionLines("Reads the rolling health timeline written when SCH-run-* bundles complete.")
+	builder.WithShort("Summarize test run health")
+	help := clipkg.DynamicHelpBuilder("Summarize test run health")
+	help.WithDescriptionLines("Reads the rolling health timeline written when test runs complete.")
 	help.WithDescriptionLines("")
-	help.WithDescriptionLines("Uses outcomes (pass, test_fail, timeout) and bundle command fingerprints so you can see")
-	help.WithDescriptionLines("whether recent runs are green or need attention. For copy-paste re-runs, see events.jsonl")
+	help.WithDescriptionLines("Uses outcomes (pass, test_fail, timeout) and command fingerprints so you can see")
+	help.WithDescriptionLines("whether recent runs are green or need attention. For copy-paste re-runs, see health.jsonl")
 	help.WithDescriptionLines("field suggested_rerun_commands on failed lines.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)

@@ -31,7 +31,8 @@ Usage:
 Flags:
       --dry-run[=true|false]   Preview demotion plan and preconditions without mutating storage
       --ids string             Comma-separated list of object IDs (same as positional multi-ID / comma lists)
-      --reason string          Audited reason required when demoting out of a terminal status (e.g. complete)
+      --reason string          Audited reason required for terminal demote or audited transition reversal
+      --reverse[=true|false]   Reverse the last lifecycle transition (requires --reason)
       --to string              Target lifecycle status to demote to (walks valid downward hops)
 
 Global Flags:

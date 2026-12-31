@@ -198,7 +198,7 @@ func TestCAS_ReferenceValidation(t *testing.T) {
 	// This should succeed because reference exists
 	storage.CreateCASVisible(t, fileStorage, ctx, secCtx, objWithRef, "")
 
-	// Try to create object with invalid reference (should fail)
+	// Try to create object with invalid reference (must fail closed per GH #3695)
 	objWithInvalidRef := map[string]any{
 		objects.FieldKeyID:              "TEST-502",
 		objects.FieldKeyKind:            "test_case",
@@ -209,8 +209,10 @@ func TestCAS_ReferenceValidation(t *testing.T) {
 	}
 
 	err = fileStorage.Create(ctx, secCtx, objWithInvalidRef)
-	if err != nil {
-		t.Errorf("Expected creation to succeed (membrane pattern), but got: %v", err)
+	if err == nil {
+		t.Errorf("Expected creation to fail closed for dangling reference BLI-999, got nil")
+	} else if !strings.Contains(err.Error(), "invalid reference") && !strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("Expected reference validation error for BLI-999, got: %v", err)
 	}
 
 	// Verify that validation itself catches the error

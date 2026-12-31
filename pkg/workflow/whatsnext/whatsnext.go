@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/decisioninbox"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -132,8 +134,12 @@ type WhatsNextOut struct {
 	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	// StreamAdvisories surfaces active non-policy-covered recommendations from zqk-stream-interpreter.
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
-	// Delegations surfaces operator-signed delegation grants applicable to the querying seat/persona.
-	Delegations []WhatsNextDelegation `json:"delegations,omitempty" yaml:"delegations,omitempty"`
+	// SignedDelegations surfaces operator-signed delegation grants applicable to the querying seat/persona.
+	SignedDelegations []WhatsNextDelegation `json:"signed_delegations,omitempty" yaml:"signed_delegations,omitempty"`
+	// StandingDecisions lists active, non-expired, non-revoked decisions applicable to this seat.
+	StandingDecisions []decisioninbox.StandingDecision `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
+	// Delegations lists active standing delegations applicable to this seat.
+	Delegations []decisioninbox.StandingDecision `json:"delegations,omitempty" yaml:"delegations,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -463,10 +469,14 @@ func countOpenLinkedBLIs(ctx context.Context, sp storage.ObjectStorageProvider, 
 	storageCtx := pkgctx.GetStorageContext()
 
 	countOpen := func(objs []map[string]any) int {
+		now := time.Now().UTC()
 		count := 0
 		for _, o := range objs {
 			ref := koi.GetString(o, objects.FieldKeyPriorityPlanRef)
 			if ref != planID {
+				continue
+			}
+			if agentfeed.ObjectHasLiveWait(o, now) {
 				continue
 			}
 			st := koi.Status(o)
@@ -881,7 +891,8 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	populateConvergenceMeasure(projectRoot, req, rows, &out)
 	populateTelemetryAndTips(projectRoot, &out)
 	populateAmbienceAndReadiness(ctx, sp, projectRoot, req, planID, activePlans, &out)
-	out.Delegations = LoadSeatDelegations(projectRoot, req.AgentID, personaIDs)
+	out.SignedDelegations = LoadSeatDelegations(projectRoot, req.AgentID, personaIDs)
+	populateStandingDecisions(ctx, sp, projectRoot, req.AgentID, personaIDs, &out)
 
 	return &out, nil
 }
@@ -971,4 +982,28 @@ func populateAmbienceAndReadiness(ctx context.Context, sp storage.ObjectStorageP
 		out.PipelineFeedback = feedback
 		out.PipelineConvergenceCue = EvaluatePipelineConvergenceCue(feedback)
 	}
+}
+
+// LoadStandingDecisions returns active standing decisions and delegations applicable to the seat/project.
+func LoadStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, agentID string, personaIDs []string) ([]decisioninbox.StandingDecision, []decisioninbox.StandingDecision) {
+	if sp == nil {
+		return nil, nil
+	}
+	projectScope := ""
+	if trimmed := strings.TrimSpace(projectRoot); trimmed != "" {
+		projectScope = filepath.Base(trimmed)
+	}
+	decisions, delegations, err := decisioninbox.ListStandingForSeat(ctx, sp, projectScope, agentID, personaIDs, time.Now().UTC())
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return nil, nil
+	}
+	return decisions, delegations
+}
+
+func populateStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, agentID string, personaIDs []string, out *WhatsNextOut) {
+	if out == nil {
+		return
+	}
+	out.StandingDecisions, out.Delegations = LoadStandingDecisions(ctx, sp, projectRoot, agentID, personaIDs)
 }

@@ -36,6 +36,7 @@ type SnapshotHeader struct {
 	CompressionAlgo string         `yaml:"compression_algo" json:"compression_algo"`
 	ExpansionRules  ExpansionRules `yaml:"expansion_rules" json:"expansion_rules"`
 	Checksum        string         `yaml:"checksum" json:"checksum"`
+	Signature       string         `yaml:"signature,omitempty" json:"signature,omitempty"`
 	OriginalSize    int64          `yaml:"original_size,omitempty" json:"original_size,omitempty"`
 	CompressedSize  int64          `yaml:"compressed_size,omitempty" json:"compressed_size,omitempty"`
 }

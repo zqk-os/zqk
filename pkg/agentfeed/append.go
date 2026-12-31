@@ -45,6 +45,7 @@ const (
 	FeedEventTypeAwaitExpired     = "await_expired"     // deterministic expiry audit row for stale peer-ack awaits
 	FeedEventTypeCommandAudit     = "command_audit"     // omnichannel bridge slash-command audit trail
 	FeedEventTypeApprovalDecision = "approval_decision" // verified omnichannel approval/rejection decision
+	FeedEventTypeWaitCleared      = "wait_cleared"      // emitted once when a first-class wait condition clears
 
 	// DefaultStaleAwaitThreshold is the open peer-ack await age beyond which feed doctor flags stalled awaits.
 	DefaultStaleAwaitThreshold = 10 * time.Minute

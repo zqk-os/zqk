@@ -86,7 +86,7 @@ func KnownFeedEventTypes() []string {
 		FeedEventTypeKernelAck, FeedEventTypePeerAck, FeedEventTypeDeliveryReceipt,
 		FeedEventTypeScanTests, FeedEventTypeCheckpoint, FeedEventTypePromote,
 		FeedEventTypeWake, FeedEventTypeNodeHop, FeedEventTypeAwaitExpired,
-		FeedEventTypeCommandAudit, FeedEventTypeApprovalDecision,
+		FeedEventTypeCommandAudit, FeedEventTypeApprovalDecision, FeedEventTypeWaitCleared,
 	}
 	sort.Strings(types)
 	return types

@@ -61,6 +61,8 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "system snapshot-scenario", args: []string{"system", "snapshot-scenario", "--kinds", "backlog_item"}},
 		{name: "system snapshot-verify", args: []string{"system", "snapshot-verify", "--fields", "id"}},
 		{name: "utility scenario-builder", args: []string{"utility", "scenario-builder", "--kinds", "backlog_item"}},
+		{name: "inbox ask", args: []string{"inbox", "ask", "--question", "Proceed?", "--action-class", "test", "--option", "yes,no", "--checked", "vet"}},
+		{name: "inbox answer", args: []string{"inbox", "answer", "--id", "QST-1", "--answer", "yes", "--seat-scope", "tpm", "--delegated-to", "engineer"}},
 	}
 
 	sliceCommands := sliceFlagCommandPaths(app.NewRootCommand())
