@@ -238,9 +238,12 @@ const (
 	// SchedulerCVSSubdir is the convergence-session / CVS log namespace under scheduler logs.
 	// Full path: .zqk/logs/scheduler/cvs/ — CVS-wide JSONL (e.g. cvs_measurement_events.jsonl) and a nested test-bundles dir.
 	SchedulerCVSSubdir = "cvs"
-	// SchedulerTestBundlesSubdir is the subdir under SchedulerCVSSubdir for test-bundle job logs (shared folder).
-	// Full path: .zqk/logs/scheduler/cvs/test-bundles/; files: events.jsonl, health.jsonl, <job-id>.stdout, bundle-*.log.
+	// SchedulerTestBundlesSubdir is the legacy subdir under SchedulerCVSSubdir for test-bundle job logs (shared folder).
+	// Full path: .zqk/logs/scheduler/cvs/test-bundles/; files: events.jsonl, <job-id>.stdout, bundle-*.log.
 	SchedulerTestBundlesSubdir = "test-bundles"
+	// SchedulerTestHealthSubdir is the subdir under SchedulerCVSSubdir for the rolling test health timeline.
+	// Full path: .zqk/logs/scheduler/cvs/test-health/; file: health.jsonl.
+	SchedulerTestHealthSubdir = "test-health"
 	// SchedulerChurnRunsSubdir is the subdir for legacy/high-churn one-off job logs (SCH-<unix>-<kind>-<id> pattern).
 	// One shared folder avoids hundreds of duplicate per-timestamp directories under .zqk/logs/scheduler/.
 	SchedulerChurnRunsSubdir = "churn-runs"

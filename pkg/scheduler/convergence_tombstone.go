@@ -83,7 +83,7 @@ func stringFieldAny(v any) string {
 
 // BuildTestBundleTombstoneFields returns minimal iteration-anchor fields for before_state_snapshot
 // or for embedding in after_state_snapshot (same shape for disparity).
-func BuildTestBundleTombstoneFields(snap *TestBundleConvergenceSnapshot) map[string]any {
+func BuildTestBundleTombstoneFields(snap *TestConvergenceSnapshot) map[string]any {
 	if snap == nil {
 		return map[string]any{}
 	}

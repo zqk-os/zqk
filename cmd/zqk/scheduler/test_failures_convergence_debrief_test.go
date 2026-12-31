@@ -15,7 +15,7 @@ func TestBuildPredictionDebrief_DecreasingFingerprintMatched(t *testing.T) {
 		"expected_signal":       "decreasing_failing_fingerprint_count",
 		"hypothesis_confidence": "medium",
 	}
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		HadFailureInWindow:        false,
 		FailingFingerprintsNow:    nil,
@@ -34,7 +34,7 @@ func TestBuildPredictionDebrief_DecreasingFingerprintMatched(t *testing.T) {
 
 func TestBuildPredictionDebrief_Mismatched(t *testing.T) {
 	pred := map[string]any{"expected_signal": "decreasing_failing_fingerprint_count"}
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:        "trending_away",
 		FailingFingerprintsNow: []string{"abc"},
 		HadFailureInWindow:     true,
@@ -47,7 +47,7 @@ func TestBuildPredictionDebrief_Mismatched(t *testing.T) {
 }
 
 func TestMarshalConvergence_FinalizeDebriefIncludesPredictions(t *testing.T) {
-	snap := &schedpkg.TestBundleConvergenceSnapshot{
+	snap := &schedpkg.TestConvergenceSnapshot{
 		DeltaAssessment:           "neutral",
 		HealthWatermarkRFC3339:    "2025-03-21T12:00:00Z",
 		LinesInWindow:             5,

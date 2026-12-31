@@ -349,7 +349,7 @@ func TestExtended_ConvergenceDebrief(t *testing.T) {
 		t.Fatalf("expected nil debrief for nil snap, got %+v", debrief)
 	}
 
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		HealthWatermarkRFC3339:    "2026-09-22T00:00:00Z",
 		DeltaAssessment:           "healthy",
 		HadFailureInWindow:        false,
@@ -375,7 +375,7 @@ func TestExtended_ConvergenceDebrief(t *testing.T) {
 	}
 
 	// Mismatched cases
-	snapWithFails := &TestBundleConvergenceSnapshot{
+	snapWithFails := &TestConvergenceSnapshot{
 		DeltaAssessment:           "degraded",
 		HadFailureInWindow:        true,
 		FailingFingerprintsNow:    []string{"fp1"},
@@ -390,7 +390,7 @@ func TestExtended_ConvergenceDebrief(t *testing.T) {
 	}
 
 	// Partial case
-	snapPartial := &TestBundleConvergenceSnapshot{
+	snapPartial := &TestConvergenceSnapshot{
 		HadFailureInWindow:     true,
 		FailingFingerprintsNow: []string{},
 	}
@@ -1749,11 +1749,11 @@ func TestExtended_JobLogWriter(t *testing.T) {
 	jobID := "job-log-test"
 
 	AppendTestBundleEvent(tmpDir, jobID, map[string]any{"action": "start"})
-	AppendTestBundleHealthEvent(tmpDir, jobID, map[string]any{"health": "ok"})
+	AppendTestHealthEvent(tmpDir, jobID, map[string]any{"health": "ok"})
 	AppendTestBundleProgressEvent(tmpDir, jobID, map[string]any{"progress": 50})
 
 	AppendTestBundleEvent("", "", nil)
-	AppendTestBundleHealthEvent("", "", nil)
+	AppendTestHealthEvent("", "", nil)
 	AppendTestBundleProgressEvent("", "", nil)
 
 	TrackAndAppendTestBundleProgress(tmpDir, "SCH-run-bundle-test", "started")

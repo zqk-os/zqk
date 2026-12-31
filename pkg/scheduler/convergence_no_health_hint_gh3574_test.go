@@ -10,7 +10,7 @@ import (
 // TestConvergenceEmptyWindowHint_NamesHealthProducers_GH3574 reproduces GH-3574: the empty-window hint named only
 // scheduler test bundles, not `zqk test run`, so operators could not tell what records health lines.
 func TestConvergenceEmptyWindowHint_NamesHealthProducers_GH3574(t *testing.T) {
-	snap := BuildTestBundleConvergenceSnapshot("", nil)
+	snap := BuildTestConvergenceSnapshot("", nil)
 	if snap.NextActionHint != ConvergenceNoHealthLinesHint {
 		t.Fatalf("empty-window hint = %q, want ConvergenceNoHealthLinesHint", snap.NextActionHint)
 	}

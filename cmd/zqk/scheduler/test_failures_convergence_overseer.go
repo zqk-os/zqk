@@ -207,7 +207,7 @@ func runTestFailuresConvergenceOverseerWithCoord(cmd *cobra.Command, projectRoot
 			return err
 		}
 	}
-	snap := schedpkg.BuildTestBundleConvergenceSnapshot(projectRoot, lines)
+	snap := schedpkg.BuildTestConvergenceSnapshot(projectRoot, lines)
 	rollupCore, err := buildRollupStatusCore(cmd, projectRoot, false, coord, snap, skipRollupGates)
 	if err != nil {
 		return err

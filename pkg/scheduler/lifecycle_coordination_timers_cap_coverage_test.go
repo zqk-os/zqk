@@ -558,21 +558,21 @@ func TestExtended_ConvergenceTestBundle(t *testing.T) {
 			"timestamp":                 time.Now().UTC().Format(time.RFC3339),
 		},
 	}
-	snap := BuildTestBundleConvergenceSnapshot(tmpDir, lines)
+	snap := BuildTestConvergenceSnapshot(tmpDir, lines)
 	if snap == nil || snap.PassCount < 1 {
 		t.Fatalf("expected snapshot with pass count >= 1: %v", snap)
 	}
 
-	_, _ = ReadTestBundleHealthTailLines(context.Background(), tmpDir, 10)
+	_, _ = ReadTestHealthTailLines(context.Background(), tmpDir, 10)
 	_, _ = ReadTestBundleProgressTailLines(context.Background(), tmpDir, 10)
 }
 
 func TestExtended_TestBundleRerun(t *testing.T) {
 	cmdStr := "go test -v ./pkg/scheduler -log=/tmp/test.log"
-	_ = ExtractBundleLogPath(cmdStr)
-	_ = ResolveBundleLogPath("/root", "job1", cmdStr)
+	_ = ExtractTestLogPath(cmdStr)
+	_ = ResolveTestLogPath("/root", "job1", cmdStr)
 
-	fp := FingerprintBundleCommand(cmdStr)
+	fp := FingerprintTestCommand(cmdStr)
 	if fp == "" {
 		t.Fatal("expected non-empty fingerprint")
 	}
@@ -603,7 +603,7 @@ func TestExtended_TestBundleRerun(t *testing.T) {
 		t.Fatal("expected suggested commands")
 	}
 
-	entry := BuildTestBundleHealthEntry("j1", "completed", "pass", 0, fp, sug, "pkg/scheduler", "/tmp/log", nil)
+	entry := BuildTestHealthEntry("j1", "completed", "pass", 0, fp, sug, "pkg/scheduler", "/tmp/log", nil)
 	if entry == nil {
 		t.Fatal("expected non-nil health entry")
 	}
@@ -646,7 +646,7 @@ func TestExtended_ConvergenceRoutingAndPhase(t *testing.T) {
 		t.Fatal("expected non-empty effective flow")
 	}
 
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		PassCount: 1,
 	}
 	profile := resolvePhaseRoutingProfile("standard")

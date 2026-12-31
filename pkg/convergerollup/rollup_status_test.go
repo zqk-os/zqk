@@ -8,7 +8,7 @@ import (
 
 func TestComputeRollupStatus_satisfied(t *testing.T) {
 	st, blockers, ready, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: true,
 			FailingFingerprintsNow:    nil,
 			DeltaAssessment:           "neutral",
@@ -28,7 +28,7 @@ func TestComputeRollupStatus_satisfied(t *testing.T) {
 
 func TestComputeRollupStatus_blockedFingerprints(t *testing.T) {
 	st, blockers, _, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: false,
 			FailingFingerprintsNow:    []string{"abc"},
 			DeltaAssessment:           "neutral",
@@ -52,7 +52,7 @@ func TestComputeRollupStatus_blockedFingerprints(t *testing.T) {
 
 func TestComputeRollupStatus_readyForReviewMatrix(t *testing.T) {
 	st, blockers, ready, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: true,
 			FailingFingerprintsNow:    nil,
 			DeltaAssessment:           "neutral",
@@ -83,7 +83,7 @@ func TestComputeRollupStatus_readyForReviewMatrix(t *testing.T) {
 
 func TestComputeRollupStatus_readyForReviewChild(t *testing.T) {
 	st, _, ready, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: true,
 			FailingFingerprintsNow:    nil,
 			DeltaAssessment:           "neutral",
@@ -103,7 +103,7 @@ func TestComputeRollupStatus_readyForReviewChild(t *testing.T) {
 
 func TestComputeRollupStatus_partialBundleGate(t *testing.T) {
 	st, blockers, _, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: false,
 			FailingFingerprintsNow:    nil,
 			DeltaAssessment:           "neutral",
@@ -127,7 +127,7 @@ func TestComputeRollupStatus_partialBundleGate(t *testing.T) {
 
 func TestComputeRollupStatus_blockedGate(t *testing.T) {
 	st, _, _, _ := ComputeRollupStatus(
-		TestBundleInput{
+		TestHealthInput{
 			ReadyForSessionCompletion: true,
 			FailingFingerprintsNow:    nil,
 			DeltaAssessment:           "neutral",

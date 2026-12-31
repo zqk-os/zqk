@@ -38,7 +38,7 @@ func writeDecomEvidence(t *testing.T, path, body string) {
 func TestClearIssues_KeepsTestHealthEvidence(t *testing.T) {
 	root := t.TempDir()
 	writeDecomIssues(t, root, []Issue{{JobID: "SCH-run-decom-1", JobType: JobTypeRunWrapper, Error: "test_fail", At: zqktime.NowRFC3339UTC()}})
-	healthPath := TestBundlesHealthFilePath(root)
+	healthPath := TestHealthFilePath(root)
 	progressPath := TestBundlesProgressFilePath(root)
 	writeDecomEvidence(t, healthPath, decomHealthLine)
 	writeDecomEvidence(t, progressPath, decomProgressLine)
@@ -59,7 +59,7 @@ func TestClearIssues_KeepsTestHealthEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, decomProgressLine, string(progress))
 
-	rows, err := ReadTestBundleHealthTailLines(context.Background(), root, 10)
+	rows, err := ReadTestHealthTailLines(context.Background(), root, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "SCH-run-decom-1", rows[0][KeyJobID])
@@ -70,7 +70,7 @@ func TestClearIssuesIfOk_RecentIssueSurvivesGreenHealth(t *testing.T) {
 	recent := Issue{JobID: "SCH-run-decom-1", JobType: JobTypeRunWrapper, Error: "test_fail", At: zqktime.NowRFC3339UTC()}
 	unparsed := Issue{JobID: "SCH-run-decom-2", JobType: JobTypeRunWrapper, Error: "timeout", At: "not-a-timestamp"}
 	writeDecomIssues(t, root, []Issue{recent, unparsed})
-	healthPath := TestBundlesHealthFilePath(root)
+	healthPath := TestHealthFilePath(root)
 	writeDecomEvidence(t, healthPath, decomHealthLine)
 
 	ClearIssuesIfOk(root)

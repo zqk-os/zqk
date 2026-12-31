@@ -558,7 +558,7 @@ func TestExtended_ConvergenceCEFDiamondAndTerminal(t *testing.T) {
 		t.Fatalf("unexpected cefMeasureFromRows result: %v", err)
 	}
 
-	snap := &TestBundleConvergenceSnapshot{
+	snap := &TestConvergenceSnapshot{
 		PassCount: 1,
 	}
 	needed, reasons := convergenceTerminalFollowUpNeeded(snap)

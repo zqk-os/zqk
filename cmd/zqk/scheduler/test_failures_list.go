@@ -33,7 +33,7 @@ func listTestFailures(cliCtx *cli.Context, cmd *cobra.Command) error {
 	// Find callback log files AND scheduler execution logs
 	callbackLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, "callbacks")
 	schedulerLogsDir := filepath.Join(cfg.ProjectRoot, paths.ProjectDataDir, paths.LogsDir, paths.SchedulerJobLogsSubdir)
-	testBundlesEventsPath := filepath.Join(schedpkg.JobLogsTestBundlesDir(cfg.ProjectRoot), "health.jsonl")
+	testBundlesEventsPath := schedpkg.ResolveTestHealthReadPath(cfg.ProjectRoot)
 
 	_, errCb := fileutil.Stat(callbackLogsDir)
 	_, errSched := fileutil.Stat(schedulerLogsDir)
