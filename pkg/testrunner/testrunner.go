@@ -331,16 +331,47 @@ func groupInvocations(invocations []CriterionInvocation, projectRoot string) []i
 	return batches
 }
 
+func resolveTestCaseEvidenceGrade(testCase map[string]any) (string, error) {
+	raw := strings.TrimSpace(objects.GetString(testCase, objects.FieldKeyEvidenceGrade))
+	if raw == "" {
+		return string(objects.EvidenceGradeExecuted), nil
+	}
+	parsed, err := objects.ParseEvidenceGrade(raw)
+	if err != nil {
+		return "", err
+	}
+	return string(parsed), nil
+}
+
 func markCriterionComplete(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
 	sp storage.ObjectStorageProvider,
 	projectRoot, testCaseID, critID string,
 ) error {
+	return markCriterionCompleteWithGrade(ctx, secCtx, sp, projectRoot, testCaseID, critID, "")
+}
+
+func markCriterionCompleteWithGrade(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, testCaseID, critID, evidenceGrade string,
+) error {
 	trustedCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.WithAllowCoreObjectDelete(ctx), "test_runner green catalyst verified transition")
 	critObj, readErr := sp.Read(ctx, secCtx, critID)
 	if readErr != nil || critObj == nil {
 		return readErr
+	}
+	minGrade := strings.TrimSpace(objects.GetString(critObj, objects.FieldKeyMinEvidenceGrade))
+	if minGrade != "" {
+		ok, gradeErr := objects.MeetsMinimumEvidenceGrade(evidenceGrade, minGrade)
+		if !ok {
+			if gradeErr != nil {
+				return gradeErr
+			}
+			return fmt.Errorf("criterion %s requires minimum evidence grade %q, got %q", critID, minGrade, evidenceGrade)
+		}
 	}
 	currentCritStatus, _ := critObj[objects.FieldKeyStatus].(string)
 	if currentCritStatus == objects.ObjectStatusComplete || currentCritStatus == objects.ObjectStatusArchived {
@@ -351,6 +382,9 @@ func markCriterionComplete(
 	}
 	updates := map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusComplete,
+	}
+	if strings.TrimSpace(evidenceGrade) != "" {
+		updates[objects.FieldKeyEvidenceGrade] = strings.TrimSpace(evidenceGrade)
 	}
 	if updateErr := sp.Update(trustedCtx, secCtx, critID, updates); updateErr != nil {
 		return updateErr
@@ -632,11 +666,17 @@ func RunTestCase(
 	// Filter criteria if requested
 	invocations = filterInvocationsByCriteria(invocations, opts.CriteriaFilter)
 
+	evidenceGrade, gradeErr := resolveTestCaseEvidenceGrade(testCase)
+	if gradeErr != nil {
+		return nil, gradeErr
+	}
+
 	result := &TestRunResult{
 		TestCaseID:    testCaseID,
 		TestCaseTitle: title,
 		PathOrID:      pathOrID,
 		TotalCriteria: len(invocations),
+		EvidenceGrade: evidenceGrade,
 	}
 
 	if opts.DryRun {
@@ -770,11 +810,12 @@ func executeTestBatches(
 			subCtx, cancel := context.WithTimeout(ctx, perTestTimeout)
 			runRes := ExecuteSubprocess(subCtx, inv)
 			cancel()
+			runRes.EvidenceGrade = result.EvidenceGrade
 			result.CriteriaResults = append(result.CriteriaResults, runRes)
 
 			if runRes.Passed {
 				result.PassedCriteria++
-				if err := markCriterionComplete(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
+				if err := markCriterionCompleteWithGrade(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID, result.EvidenceGrade); err != nil {
 					runRes.Passed = false
 					runRes.Error = fmt.Sprintf("failed to update criterion status: %v", err)
 					result.CriteriaResults[len(result.CriteriaResults)-1] = runRes
@@ -827,18 +868,19 @@ func runBatchInvocation(
 		var passedCritIDs []string
 		for _, inv := range batch.invocations {
 			cr := CriterionRunResult{
-				CriterionID: inv.CriterionID,
-				Command:     batchCmd,
-				Passed:      true,
-				ExitCode:    batchRes.ExitCode,
-				Stdout:      batchRes.Stdout,
-				Stderr:      batchRes.Stderr,
-				Duration:    batchRes.Duration,
-				Batched:     true,
+				CriterionID:   inv.CriterionID,
+				Command:       batchCmd,
+				Passed:        true,
+				ExitCode:      batchRes.ExitCode,
+				Stdout:        batchRes.Stdout,
+				Stderr:        batchRes.Stderr,
+				Duration:      batchRes.Duration,
+				Batched:       true,
+				EvidenceGrade: result.EvidenceGrade,
 			}
 			result.CriteriaResults = append(result.CriteriaResults, cr)
 			result.PassedCriteria++
-			if err := markCriterionComplete(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
+			if err := markCriterionCompleteWithGrade(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID, result.EvidenceGrade); err != nil {
 				cr.Passed = false
 				cr.Error = fmt.Sprintf("failed to update criterion status: %v", err)
 				result.CriteriaResults[len(result.CriteriaResults)-1] = cr
@@ -898,6 +940,9 @@ func finalizeTestCaseCompletion(
 			updates := map[string]any{
 				objects.FieldKeyStatus:             objects.ObjectStatusComplete,
 				objects.FieldKeyRemainingOpenCount: 0,
+			}
+			if strings.TrimSpace(result.EvidenceGrade) != "" && strings.TrimSpace(objects.GetString(afterTC, objects.FieldKeyEvidenceGrade)) == "" {
+				updates[objects.FieldKeyEvidenceGrade] = result.EvidenceGrade
 			}
 			if uErr := sp.Update(trustedCtx, secCtx, testCaseID, updates); uErr == nil {
 				afterStatus = objects.ObjectStatusComplete

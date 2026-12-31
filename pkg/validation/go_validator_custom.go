@@ -121,6 +121,8 @@ func (gv *GoValidator) validateCustomRules(ctx stdcontext.Context, kind string, 
 		}
 	}
 
+	errs = append(errs, ValidateEvidenceGradeConstraints(kind, obj)...)
+
 	return errs
 }
 

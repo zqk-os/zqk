@@ -91,3 +91,36 @@ fields:
     type: string
     validation:
       required: true
+  evidence_grade:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: QA auditor / pkg/validation/qa signer.
+      automation_hooks: records the evidence strength of the QA verification (executed, replayed, simulated, attested).
+      cardinality: zero_or_one
+      criticality: composition
+      default: null
+      dependencies: verification pipeline.
+      observability: "yes"
+      origin_lifecycle: immutable
+      purpose: Strength of completion evidence (executed, replayed, simulated, attested).
+      security: non-sensitive
+      system_usage:
+        - verification
+        - reporting
+      validation: enum (executed, replayed, simulated, attested).
+    field_profile_code: QAS-004
+    permissions: r-x
+    semantic_type: statement
+    traits:
+      - filterable
+      - readable
+    type: enum
+    validation:
+      enum:
+        - executed
+        - replayed
+        - simulated
+        - attested
+      required: false

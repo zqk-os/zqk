@@ -132,6 +132,8 @@ type WhatsNextOut struct {
 	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	// StreamAdvisories surfaces active non-policy-covered recommendations from zqk-stream-interpreter.
 	StreamAdvisories []observerpkg.StreamRecommendation `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
+	// SampleReachability surfaces sample-target deadline reachability signals for metrics and criteria.
+	SampleReachability []SampleReachabilitySignal `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -967,5 +969,9 @@ func populateAmbienceAndReadiness(ctx context.Context, sp storage.ObjectStorageP
 	if feedback, err := LoadPipelineTelemetrySummary(projectRoot); err == nil && feedback != nil {
 		out.PipelineFeedback = feedback
 		out.PipelineConvergenceCue = EvaluatePipelineConvergenceCue(feedback)
+	}
+
+	if reachability := EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC()); len(reachability) > 0 {
+		out.SampleReachability = reachability
 	}
 }

@@ -317,6 +317,9 @@ func (s *DashboardState) renderTestCaseEntryLocked(buf *strings.Builder, p dashb
 		statusColor = p.dim
 	}
 	badge := fmt.Sprintf("[%s]", strings.ToUpper(tc.Status))
+	if tc.EvidenceGrade != "" {
+		badge = fmt.Sprintf("[%s: %s]", strings.ToUpper(tc.Status), tc.EvidenceGrade)
+	}
 
 	fmt.Fprintf(buf, "▶ %s  %s  %s\n", p.bold(p.cyan(tc.ID)), statusColor(badge), p.bold(tc.Title))
 	fmt.Fprintf(buf, "    Lineage  : %s\n", formatLineageStrip(tc.Lineage, tc.ID, tc.Status))
@@ -344,7 +347,11 @@ func (s *DashboardState) renderTestCaseEntryLocked(buf *strings.Builder, p dashb
 			icon = "🔴"
 			cColor = p.red
 		}
-		iconPills = append(iconPills, fmt.Sprintf("[%s %s]", icon, cColor(cr.ID)))
+		label := cr.ID
+		if cr.EvidenceGrade != "" {
+			label = fmt.Sprintf("%s (%s)", cr.ID, cr.EvidenceGrade)
+		}
+		iconPills = append(iconPills, fmt.Sprintf("[%s %s]", icon, cColor(label)))
 	}
 
 	if len(iconPills) > 0 {

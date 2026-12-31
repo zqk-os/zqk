@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -58,6 +59,7 @@ type whatsNextOut struct {
 	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 	OffMainEvidenceAdvisories      []gitevidence.OffMainEvidenceItem     `json:"off_main_evidence_advisories,omitempty" yaml:"off_main_evidence_advisories,omitempty"`
+	SampleReachability             []whatsnext.SampleReachabilitySignal  `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -160,6 +162,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	}
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
+	out.SampleReachability = whatsnext.EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC())
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
@@ -501,6 +504,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	applySyncSweepMeasureState(projectRoot, cvsID, skipMeasure, &out)
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
+	out.SampleReachability = whatsnext.EvaluateSampleReachabilityFromStorage(ctx, sp, time.Now().UTC())
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
