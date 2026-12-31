@@ -9,7 +9,7 @@ import (
 )
 
 func runInLockLogged(mu sync.Locker, lockName string, fn func()) {
-	if err := concurrency.RunInLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInLockOrLog(
 		mu,
 		lockName,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -17,13 +17,11 @@ func runInLockLogged(mu sync.Locker, lockName string, fn func()) {
 			fn()
 			return nil
 		},
-	); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	))
 }
 
 func runInRLockLogged(mu *sync.RWMutex, lockName string, fn func()) {
-	if err := concurrency.RunInRLockOrLog(
+	logging.LogSwallowedError(concurrency.RunInRLockOrLog(
 		mu,
 		lockName,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -31,7 +29,5 @@ func runInRLockLogged(mu *sync.RWMutex, lockName string, fn func()) {
 			fn()
 			return nil
 		},
-	); err != nil {
-		logging.LogSwallowedError(err)
-	}
+	))
 }
