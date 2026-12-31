@@ -27,7 +27,10 @@ func TestShouldAttemptGroomingCatchUp(t *testing.T) {
 	t.Parallel()
 	assert.True(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusGrooming, ""))
 	assert.True(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusGrooming, objects.ObjectStatusInProgress))
+	assert.True(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusOriginated, ""))
+	assert.True(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusOriginated, objects.ObjectStatusInProgress))
 	assert.False(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusGrooming, objects.ObjectStatusComplete))
+	assert.False(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusOriginated, objects.ObjectStatusComplete))
 	assert.False(t, shouldAttemptGroomingCatchUp(objects.KindPriorityPlan, objects.ObjectStatusActive, ""))
 	assert.False(t, shouldAttemptGroomingCatchUp(objects.KindBacklogItem, objects.ObjectStatusGrooming, ""))
 }

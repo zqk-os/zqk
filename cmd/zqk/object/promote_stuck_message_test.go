@@ -83,3 +83,20 @@ func TestFormatStuckPromote_CompleteWithArchivedNeighbor(t *testing.T) {
 		t.Fatalf("should NOT recommend raising percent_complete for complete/archived:\n%s", msg)
 	}
 }
+
+func TestFormatStuckPromote_SimulatedHopPreservesStoredStatus(t *testing.T) {
+	msg := formatStuckPromote("PRI-TEST", promoteStuckDiag{
+		Kind:                objects.KindPriorityPlan,
+		CurrentStatus:       objects.ObjectStatusGrooming,
+		StoredStatus:        objects.ObjectStatusOriginated,
+		CurrentPercent:      20,
+		UsedTransitionGraph: true,
+		GraphNeighbors:      []string{objects.ObjectStatusInProgress},
+		ProbeOrder:          []string{objects.ObjectStatusInProgress},
+	}, []string{objects.ObjectStatusInProgress}, map[string]string{
+		objects.ObjectStatusInProgress: "all linked backlog items must be planned",
+	})
+	if !strings.Contains(msg, "PRI-TEST (stored status 'originated') cannot promote past simulated 'grooming'") {
+		t.Fatalf("expected stored status and simulated hop in message, got:\n%s", msg)
+	}
+}
