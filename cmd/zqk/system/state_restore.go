@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -22,6 +23,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kernelcas"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
@@ -54,8 +56,16 @@ func NewStateRestoreCmd() *cobra.Command {
 	if cmd.Flags().Lookup(cli.FlagDryRun) == nil {
 		cmd.Flags().Bool(cli.FlagDryRun, false, "Preview created, updated, skipped, and conflicting objects without modifying storage")
 	}
-	if cmd.Flags().Lookup("on-conflict") == nil {
-		cmd.Flags().String("on-conflict", string(storage.ConflictPolicyOverwrite), "Conflict policy for existing objects: skip, overwrite, or error")
+	if f := cmd.Flags().Lookup("on-conflict"); f != nil {
+		f.DefValue = string(storage.ConflictPolicySkip)
+		if err := f.Value.Set(string(storage.ConflictPolicySkip)); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	} else {
+		cmd.Flags().String("on-conflict", string(storage.ConflictPolicySkip), "Conflict policy for existing objects: skip, overwrite, or error")
+	}
+	if cmd.Flags().Lookup("allow-unsigned") == nil {
+		cmd.Flags().Bool("allow-unsigned", false, "Allow restoring unsigned or untrusted snapshots without signature verification")
 	}
 	// Default false: prune=true wiped core process YAML (workstreams/criteria/…) when the
 	// snapshot lagged the live tree. Prefer restore-merge; opt into prune explicitly.
@@ -84,6 +94,7 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		dryRun := cli.IsDryRun(cmd)
+		allowUnsigned := wave9OptionalBoolFlag(cmd, "allow-unsigned", proc.Logger())
 		prune := wave9OptionalBoolFlag(cmd, "prune", proc.Logger())
 		if prune && !dryRun {
 			confirmPrune := wave9OptionalBoolFlag(cmd, "confirm-prune", proc.Logger())
@@ -92,7 +103,7 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		expanded, err := loadSnapshotFromProcessor(cmd, proc)
+		expanded, err := loadAndVerifySnapshotFromProcessor(cmd, proc, allowUnsigned)
 		if err != nil {
 			return err
 		}
@@ -146,6 +157,29 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	})(cmd, args)
+}
+
+func loadAndVerifySnapshotFromProcessor(cmd *cobra.Command, proc *cli.Processor, allowUnsigned bool) ([]map[string]any, error) {
+	cs, expanded, err := loadAndExpandSnapshotWithHeader(cmd, proc.ProjectRoot())
+	if err != nil {
+		return nil, err
+	}
+
+	if !allowUnsigned {
+		inputPath := wave9OptionalStringFlag(cmd, "input", proc.Logger())
+		if strings.TrimSpace(cs.Header.Signature) == "" {
+			return nil, errfmt.Errorf("refusing to restore unsigned snapshot %s (pass --allow-unsigned to override)", inputPath)
+		}
+		key, keyErr := authcred.EnsureCredentialSigningKey()
+		if keyErr != nil {
+			return nil, errfmt.Newf("refusing to restore snapshot %s: signing key unavailable (pass --allow-unsigned to override)", inputPath).Wrap(keyErr)
+		}
+		if sigErr := storage.VerifyCompressedSnapshotSignature(cs, key); sigErr != nil {
+			return nil, errfmt.Newf("refusing to restore untrusted snapshot %s (pass --allow-unsigned to override)", inputPath).Wrap(sigErr)
+		}
+	}
+
+	return expanded, nil
 }
 
 func renderStateRestoreDryRun(cmd *cobra.Command, plan *storage.SelectiveImportPlan) error {

@@ -95,13 +95,6 @@ func handshakeJoinPeer(
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "%s Connecting to %s...\n", cyan("➤"), peerURL)
-	beatTimer := time.NewTimer(500 * time.Millisecond)
-	select {
-	case <-proc.OperationContext().Done():
-		beatTimer.Stop()
-		return nil, proc.OperationContext().Err()
-	case <-beatTimer.C:
-	}
 
 	caps := []federation.Capability{
 		{Kind: "skill", ID: "storage", Name: "Object Storage"},
@@ -121,6 +114,9 @@ func handshakeJoinPeer(
 	}
 	if !resp.Accepted {
 		return nil, errfmt.Errorf("peer declined handshake: %s", resp.Message)
+	}
+	if strings.TrimSpace(resp.KernelID) == "" || strings.TrimSpace(resp.PublicKey) == "" {
+		return nil, errfmt.Errorf("peer handshake response missing verified kernel_id or public_key")
 	}
 	return resp, nil
 }

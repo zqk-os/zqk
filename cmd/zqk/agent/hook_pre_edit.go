@@ -306,12 +306,11 @@ func extractShellCommandFromInput(toolInput map[string]any) string {
 }
 
 var (
-	shellRedirectRe = regexp.MustCompile(`(?:>>?|1>>?|2>>?|&>>?)\s*["']?([^\s"'|;&]+)`)
-	shellMutatorRe  = regexp.MustCompile(`(?i)\b(?:tee|cp|mv|rm|touch|chmod|chown|truncate|install|ln|patch|dd)\b|\bsed\s+[^\n]*-i|\bperl\s+[^\n]*-i|\b(?:python|python3|node|ruby)\b`)
+	scriptMutateRe = regexp.MustCompile(`(?i)(?:open\s*\([^)]*,\s*["'][wax+r]*[wax+][^"']*["']|\.write(?:_text|_bytes)?\s*\(|writeFile|appendFile|writeSync|File\.write|File\.delete|os\.(?:remove|unlink|rename|replace|chmod|chown|truncate)|shutil\.|fs\.(?:write|append|rm|unlink|rename|truncate|chmod|chown)|json\.dump\s*\(|yaml\.dump\s*\()`)
 )
 
 // extractShellWriteTargets identifies candidate file paths targeted for mutation by a shell command.
-// Read-only commands (e.g., cat, ls, rg, git status) return nil.
+// Read-only commands (e.g., cat, ls, rg, grep, read-only python3 -c) return nil.
 func extractShellWriteTargets(cmdLine string) []string {
 	var targets []string
 	seen := make(map[string]struct{})
@@ -327,28 +326,245 @@ func extractShellWriteTargets(cmdLine string) []string {
 		}
 	}
 
-	// 1. Capture shell output redirections (> file, >> file, etc.)
-	for _, m := range shellRedirectRe.FindAllStringSubmatch(cmdLine, -1) {
-		if len(m) > 1 {
-			addTarget(m[1])
+	for _, seg := range splitShellSegmentsRespectingQuotes(cmdLine) {
+		// 1. Capture unquoted shell output redirections (> file, >> file, etc.)
+		for _, target := range extractUnquotedRedirects(seg) {
+			addTarget(target)
 		}
-	}
 
-	// 2. If command invokes a file-mutating utility or scripting runtime, inspect path-like tokens.
-	if shellMutatorRe.MatchString(cmdLine) {
-		tokens := tokenizeShellArgs(cmdLine)
-		for _, tok := range tokens {
-			if strings.HasPrefix(tok, "of=") {
-				addTarget(strings.TrimPrefix(tok, "of="))
-				continue
+		// 2. Inspect segment command and arguments for file-mutating operations.
+		tokens := tokenizeShellArgs(seg)
+		cmdIdx := findSegmentCommandIndex(tokens)
+		if cmdIdx < 0 || cmdIdx >= len(tokens) {
+			continue
+		}
+		exe := strings.ToLower(filepath.Base(tokens[cmdIdx]))
+		args := tokens[cmdIdx+1:]
+
+		switch exe {
+		case "tee", "mv", "rm", "touch", "chmod", "chown", "truncate", "install", "ln", "patch":
+			for _, tok := range args {
+				if looksLikeFilePathToken(tok) {
+					addTarget(tok)
+				}
 			}
-			if looksLikeFilePathToken(tok) {
-				addTarget(tok)
+		case "cp":
+			// cp only mutates its destination (last path argument or -t <dir>).
+			var pathArgs []string
+			for i := 0; i < len(args); i++ {
+				if args[i] == "-t" && i+1 < len(args) {
+					addTarget(args[i+1])
+					i++
+					continue
+				}
+				if looksLikeFilePathToken(args[i]) {
+					pathArgs = append(pathArgs, args[i])
+				}
+			}
+			if len(pathArgs) > 0 {
+				addTarget(pathArgs[len(pathArgs)-1])
+			}
+		case "dd":
+			for _, tok := range args {
+				if strings.HasPrefix(tok, "of=") {
+					addTarget(strings.TrimPrefix(tok, "of="))
+				}
+			}
+		case "sed", "perl":
+			if hasInPlaceFlag(args) {
+				for _, tok := range args {
+					if looksLikeFilePathToken(tok) {
+						addTarget(tok)
+					}
+				}
+			}
+		case "python", "python3", "node", "ruby":
+			if scriptArgsCouldMutate(args) {
+				for _, tok := range args {
+					if looksLikeFilePathToken(tok) {
+						addTarget(tok)
+					}
+				}
 			}
 		}
 	}
 
 	return targets
+}
+
+func splitShellSegmentsRespectingQuotes(cmdLine string) []string {
+	var segments []string
+	var cur strings.Builder
+	var quote rune
+	escaped := false
+
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			segments = append(segments, s)
+		}
+		cur.Reset()
+	}
+
+	for i := 0; i < len(cmdLine); i++ {
+		ch := cmdLine[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote == '"' {
+				cur.WriteByte(ch)
+				escaped = true
+				continue
+			}
+			if rune(ch) == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		switch ch {
+		case '\\':
+			cur.WriteByte(ch)
+			escaped = true
+		case '\'', '"':
+			quote = rune(ch)
+			cur.WriteByte(ch)
+		case ';', '|', '\n':
+			flush()
+			if ch == '|' && i+1 < len(cmdLine) && cmdLine[i+1] == '|' {
+				i++
+			}
+		case '&':
+			if i+1 < len(cmdLine) && cmdLine[i+1] == '&' {
+				flush()
+				i++
+			} else {
+				cur.WriteByte(ch)
+			}
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	flush()
+	return segments
+}
+
+func extractUnquotedRedirects(seg string) []string {
+	var targets []string
+	var quote rune
+	escaped := false
+	for i := 0; i < len(seg); i++ {
+		ch := seg[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote == '"' {
+				escaped = true
+			} else if rune(ch) == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = rune(ch)
+			continue
+		}
+		if ch != '>' {
+			continue
+		}
+		// Skip >&1, >&2, etc.
+		if i+1 < len(seg) && seg[i+1] == '&' {
+			i++
+			continue
+		}
+		if i+1 < len(seg) && seg[i+1] == '>' {
+			i++
+		}
+		j := i + 1
+		for j < len(seg) && (seg[j] == ' ' || seg[j] == '\t') {
+			j++
+		}
+		if j >= len(seg) || seg[j] == '&' {
+			continue
+		}
+		var tokQuote byte
+		if seg[j] == '\'' || seg[j] == '"' {
+			tokQuote = seg[j]
+			j++
+		}
+		start := j
+		for j < len(seg) {
+			if tokQuote != 0 {
+				if seg[j] == tokQuote {
+					break
+				}
+			} else if seg[j] == ' ' || seg[j] == '\t' || seg[j] == ';' || seg[j] == '|' || seg[j] == '&' {
+				break
+			}
+			j++
+		}
+		if target := seg[start:j]; target != "" {
+			targets = append(targets, target)
+		}
+		i = j
+	}
+	return targets
+}
+
+func findSegmentCommandIndex(tokens []string) int {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if strings.Contains(tok, "=") && !strings.HasPrefix(tok, "=") && !strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if tok == "env" || tok == "command" || tok == "sudo" {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+func hasInPlaceFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-i" || strings.HasPrefix(arg, "-i.") || strings.HasPrefix(arg, "--in-place") ||
+			(strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "i")) {
+			return true
+		}
+	}
+	return false
+}
+
+func scriptArgsCouldMutate(args []string) bool {
+	inlineCode := ""
+	hasInline := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if (arg == "-c" || arg == "-e") && i+1 < len(args) {
+			hasInline = true
+			inlineCode += " " + args[i+1]
+			i++
+			continue
+		}
+		if arg == "--version" || arg == "-V" || arg == "-h" || arg == "--help" {
+			if len(args) == 1 {
+				return false
+			}
+		}
+	}
+	if hasInline {
+		return scriptMutateRe.MatchString(inlineCode)
+	}
+	// Non-inline script execution (e.g. python3 script.py) cannot be statically proven read-only.
+	return len(args) > 0
 }
 
 func tokenizeShellArgs(cmdLine string) []string {
