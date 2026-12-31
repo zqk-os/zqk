@@ -65,6 +65,7 @@ const (
 	PathAliasMeshState        = "mesh_state"
 	PathAliasMeshPeerSeats    = "mesh_peer_seats"
 	PathAliasMeshPeerAckAwait = "mesh_peer_ack_awaits"
+	PathAliasMeshWaits        = "mesh_waits"
 
 	// Process CAS kind dirs (GetKindDir alias keys) and listing indexes.
 	PathAliasPersonas       = "personas"
@@ -400,6 +401,7 @@ func DefaultPathAliases() map[string]string {
 		PathAliasMeshState:                      filepath.Join(ProjectDataDir, StateDir, MeshStateSubdir),
 		PathAliasMeshPeerSeats:                  filepath.Join(ProjectDataDir, StateDir, MeshStateSubdir, PeerSeatsFile),
 		PathAliasMeshPeerAckAwait:               filepath.Join(ProjectDataDir, StateDir, MeshStateSubdir, PeerAckAwaitsFile),
+		PathAliasMeshWaits:                      filepath.Join(ProjectDataDir, StateDir, MeshStateSubdir, WaitsFile),
 		"agent_runtime":                         filepath.Join(ProjectDataDir, AgentRuntimeDir),
 		PathAliasDatacellFeatureFlags:           filepath.Join(ProjectDataDir, AgentRuntimeDir, FeatureFlagsFile),
 		PathAliasDatacellCLIHookProfile:         filepath.Join(ProjectDataDir, AgentRuntimeDir, CLIHookProfileFile),
