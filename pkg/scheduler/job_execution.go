@@ -278,7 +278,7 @@ func (s *Scheduler) completePostHandlerExecutionState(job *ScheduledJob, err err
 	}
 	completionState := jobExecStateFailed
 	completionEventType := jobExecEventFailed
-	if err == nil || strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
+	if err == nil || isCommandSuccessWithInternalFailures(err) {
 		completionState = jobExecStateCompleted
 		completionEventType = jobExecEventCompleted
 	}
@@ -307,7 +307,7 @@ func (s *Scheduler) completePostHandlerExecutionState(job *ScheduledJob, err err
 }
 
 func (s *Scheduler) disableOneTimeJobAfterRun(ctx context.Context, job *ScheduledJob, err error) {
-	if job.ExecutionMode != jobExecutionModeOneTime || IsTestBundleJob(job.ID) {
+	if job.ExecutionMode != jobExecutionModeOneTime {
 		return
 	}
 	if err == nil {
@@ -1010,7 +1010,7 @@ func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *Schedule
 		s.handleJobExecutionSuccess(ctx, job, duration, opCallback, operationID)
 		return
 	}
-	if strings.Contains(err.Error(), TestBundleSuccessWithFailuresPrefix) {
+	if isCommandSuccessWithInternalFailures(err) {
 		s.handleJobExecutionInternalIssues(ctx, job, err, duration, opCallback, operationID)
 		return
 	}
@@ -1214,10 +1214,6 @@ func WriteJobProgress(projectRoot, jobID string, entry map[string]any) {
 // Other jobs: use buffered writer per job (or fallback open-write-close). Best-effort; errors are ignored.
 func writeJobLogEntry(projectRoot, jobID string, entry map[string]any) {
 	if projectRoot == emptyValue || jobID == emptyValue {
-		return
-	}
-	if IsTestBundleJob(jobID) {
-		AppendTestBundleEvent(projectRoot, jobID, entry)
 		return
 	}
 	data, err := json.Marshal(entry)

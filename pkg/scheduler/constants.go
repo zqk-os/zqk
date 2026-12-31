@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/datacell"
@@ -432,13 +433,13 @@ const (
 	// KeyTestOutcome is a coarse result: pass, test_fail, fail, timeout, ok (non-go-test bundle).
 	KeyTestOutcome = "test_outcome"
 
-	// TestBundleSuccessWithFailuresPrefix is the error message prefix when a test bundle ran successfully but some tests failed.
+	// commandSuccessWithFailuresPrefix is the error message prefix when a command ran successfully but some internal tests failed.
 	// Such outcomes are treated as success for logging/audit (no error-level entries); we log warning and append to issues.json (maintenance).
-	TestBundleSuccessWithFailuresPrefix = "test bundle ran successfully but"
-	KeyStatus                           = objects.FieldKeyStatus
-	KeyProgress                         = "progress"
-	KeyCallbackType                     = objects.FieldKeyCallbackType
-	KeySeverity                         = objects.FieldKeySeverity
+	commandSuccessWithFailuresPrefix = "test bundle ran successfully but"
+	KeyStatus                        = objects.FieldKeyStatus
+	KeyProgress                      = "progress"
+	KeyCallbackType                  = objects.FieldKeyCallbackType
+	KeySeverity                      = objects.FieldKeySeverity
 )
 
 // Test-bundle scheduler_job.metadata map keys (legacy test-bundle metadata, package concurrency sync).
@@ -457,14 +458,11 @@ const (
 	KeyTestBundleMetaTestCaseRefs = "test_case_refs"
 )
 
-// Criteria verification evidence (shared test-bundles/events.jsonl alongside completed run_wrapper lines).
-const (
-	// KeyEventTypeCriteriaVerificationEvidence is appended when a bundle job declares criteria_refs / test_case_refs
-	// in metadata and finishes (success path); downgrades can use satisfied=false without implying object updates.
-	KeyEventTypeCriteriaVerificationEvidence = "criteria_verification_evidence"
-	// KeyCriteriaVerificationSatisfied is true when health outcome indicates no failing tests for go-test bundles.
-	KeyCriteriaVerificationSatisfied = "criteria_verification_satisfied"
-)
+// isCommandSuccessWithInternalFailures reports whether err indicates a command ran
+// successfully but reported internal test failures.
+func isCommandSuccessWithInternalFailures(err error) bool {
+	return err != nil && strings.Contains(err.Error(), commandSuccessWithFailuresPrefix)
+}
 
 // Job log event types (values for KeyEventType in .zqk/logs/scheduler/<jobID>/<jobID>.events.jsonl).
 const (

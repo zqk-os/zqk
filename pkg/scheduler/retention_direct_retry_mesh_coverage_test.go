@@ -84,7 +84,6 @@ func TestExtended_RetentionMaxCount_DirectPaths(t *testing.T) {
 }
 
 func TestExtended_RunWrapperRetry_Detailed(t *testing.T) {
-	ctx := context.Background()
 	sp := storagepkg.NewNoopObjectStorage()
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	tmpDir := t.TempDir()
@@ -127,10 +126,6 @@ func TestExtended_RunWrapperRetry_Detailed(t *testing.T) {
 	}
 	fails, summary := h.runWrapperCollectTestFailuresFromOutput(job, false, sw, sw, "")
 	t.Logf("Collected test failures: %+v, summary: %+v", fails, summary)
-
-	// 4. emitBundleProgress
-	h.emitBundleProgress(ctx, job, runWrapperEventStarted)
-	h.emitBundleProgress(ctx, job, runWrapperEventCompleted)
 }
 
 func TestExtended_MeshLeaseSupervision_Execute(t *testing.T) {

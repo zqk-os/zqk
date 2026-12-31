@@ -999,110 +999,122 @@ func criticalRootForPackagePath(pkgPath string) string {
 	return ""
 }
 
-type criticalTestJobInfo struct {
-	root    string
-	lastRun time.Time
+type criticalTestOutcome struct {
+	root      string
+	outcome   string
+	timestamp time.Time
 }
 
-func (h *CapOrchestratorHandler) collectRecentCriticalTestJobs(ctx context.Context, secCtx *pkgctx.SecurityContext) (map[string]criticalTestJobInfo, map[string]int, error) {
-	allJobs, err := h.storage.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
-		Kind: objects.KindSchedulerJob,
-		Filters: map[string]any{
-			objects.FieldKeyJobType: JobTypeRunWrapper,
-		},
-		Fields: []string{objects.FieldKeyID, objects.FieldKeyJobType, objects.FieldKeyMetadata, objects.FieldKeyLastRunAt},
+func (h *CapOrchestratorHandler) collectCriticalTestCasePackages(ctx context.Context, secCtx *pkgctx.SecurityContext) (map[string]string, error) {
+	tcPkgByID := make(map[string]string)
+	if h.storage == nil {
+		return tcPkgByID, nil
+	}
+	allTCs, err := h.storage.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{
+		Kind:   objects.KindTestCase,
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyPathOrID},
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-
-	recentJobByID := make(map[string]criticalTestJobInfo)
-	recentJobCountByRoot := make(map[string]int)
-	now := time.Now().UTC()
-	if allJobs == nil {
-		return recentJobByID, recentJobCountByRoot, nil
+	if allTCs == nil {
+		return tcPkgByID, nil
 	}
-	for _, jobMap := range allJobs.Objects {
-		jobID, _ := jobMap[objects.FieldKeyID].(string)
-		jobType, _ := jobMap[objects.FieldKeyJobType].(string)
-		if jobType != JobTypeRunWrapper {
-			continue
+	for _, tcMap := range allTCs.Objects {
+		tcID, _ := tcMap[objects.FieldKeyID].(string)
+		pathOrID, _ := tcMap[objects.FieldKeyPathOrID].(string)
+		if tcID != "" && pathOrID != "" {
+			tcPkgByID[tcID] = pathOrID
 		}
-		metadata, _ := jobMap[objects.FieldKeyMetadata].(map[string]any)
-		if metadata == nil {
-			continue
-		}
-		pkgPath, _ := metadata[KeyTestBundleMetaPackagePath].(string)
-		root := criticalRootForPackagePath(pkgPath)
-		if root == "" {
-			continue
-		}
-		lastRunRaw, _ := jobMap[objects.FieldKeyLastRunAt].(string)
-		lastRun, parseErr := time.Parse(time.RFC3339, lastRunRaw)
-		if jobID == "" || parseErr != nil || now.Sub(lastRun) > capReviewMaxAge {
-			continue
-		}
-		recentJobByID[jobID] = criticalTestJobInfo{root: root, lastRun: lastRun}
-		recentJobCountByRoot[root]++
 	}
-	return recentJobByID, recentJobCountByRoot, nil
+	return tcPkgByID, nil
 }
 
-func (h *CapOrchestratorHandler) collectLatestCriticalTestOutcomes(ctx context.Context, recentJobByID map[string]criticalTestJobInfo) (map[string]string, error) {
+func (h *CapOrchestratorHandler) collectLatestCriticalTestOutcomes(ctx context.Context, tcPkgByID map[string]string) (map[string]criticalTestOutcome, error) {
 	lines, err := ReadTestHealthTailLines(ctx, h.projectRoot, 2000)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
-			h.logger.Info("cap_review_health_log_missing", logging.String("notes", "No test bundle health log file found yet"))
+			h.logger.Info("cap_review_health_log_missing", logging.String("notes", "No test health log file found yet"))
 			lines = nil
 		} else {
 			return nil, err
 		}
 	}
 
-	latestOutcomeByJob := make(map[string]string)
+	now := time.Now().UTC()
+	latestOutcomeByTC := make(map[string]criticalTestOutcome)
 	for _, line := range lines {
-		jobID, _ := line[KeyJobID].(string)
-		job, ok := recentJobByID[jobID]
-		if !ok {
-			continue
-		}
-		outcome, _ := line[KeyTestOutcome].(string)
-		if outcome == "" {
-			continue
-		}
 		src, _ := line[objects.FieldKeySource].(string)
 		notes, _ := line[objects.FieldKeyNotes].(string)
 		low := strings.ToLower(src + " " + notes)
 		if strings.Contains(low, "ghost") || strings.Contains(low, "health_bridge") || strings.Contains(low, "manual_bridge") {
 			continue
 		}
-		evidenceAtRaw, _ := line[KeyTimestamp].(string)
-		evidenceAt, parseErr := time.Parse(time.RFC3339, evidenceAtRaw)
-		if parseErr != nil || evidenceAt.Before(job.lastRun) {
+		tcID := strings.TrimSpace(objects.GetString(line, "test_case_id"))
+		if src != "zqk_test_run" && tcID == "" {
 			continue
 		}
-		latestOutcomeByJob[jobID] = outcome
+		if tcID == "" {
+			tcID = strings.TrimSpace(objects.GetString(line, KeyJobID))
+		}
+		if tcID == "" {
+			continue
+		}
+		outcome := strings.TrimSpace(objects.GetString(line, KeyTestOutcome))
+		if outcome == "" {
+			continue
+		}
+		evidenceAtRaw, _ := line[KeyTimestamp].(string)
+		evidenceAt, parseErr := time.Parse(time.RFC3339, evidenceAtRaw)
+		if parseErr != nil || now.Sub(evidenceAt) > capReviewMaxAge {
+			continue
+		}
+		root := criticalRootForPackagePath(objects.GetString(line, "package"))
+		if root == "" {
+			root = criticalRootForPackagePath(tcPkgByID[tcID])
+		}
+		if root == "" {
+			continue
+		}
+		if prev, exists := latestOutcomeByTC[tcID]; exists && evidenceAt.Before(prev.timestamp) {
+			continue
+		}
+		latestOutcomeByTC[tcID] = criticalTestOutcome{
+			root:      root,
+			outcome:   outcome,
+			timestamp: evidenceAt,
+		}
 	}
-	return latestOutcomeByJob, nil
+	return latestOutcomeByTC, nil
 }
 
-// verifyCriticalPackagesHealth checks latest test-bundle health for critical package roots.
-// Returns (passed, hardErrs, softErrs). softErrs are coverage gaps (missing jobs / no outcome yet) —
+// verifyCriticalPackagesHealth checks latest zqk test run health rows for critical package roots.
+// Returns (passed, hardErrs, softErrs). softErrs are coverage gaps (missing test_case evidence) —
 // they keep review readiness red but must not fail the CAP job (notification spam). hardErrs are
-// real test failures or infrastructure list errors.
+// real test failures or infrastructure list/read errors.
 func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Context, secCtx *pkgctx.SecurityContext) (passed bool, hardErrs, softErrs []string) {
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
-	recentJobByID, recentJobCountByRoot, err := h.collectRecentCriticalTestJobs(ctx, secCtx)
+	tcPkgByID, err := h.collectCriticalTestCasePackages(ctx, secCtx)
 	if err != nil {
-		return false, []string{fmt.Sprintf("failed to list scheduler jobs: %v", err)}, nil
+		return false, []string{fmt.Sprintf("failed to list test cases: %v", err)}, nil
+	}
+
+	latestOutcomeByTC, err := h.collectLatestCriticalTestOutcomes(ctx, tcPkgByID)
+	if err != nil {
+		return false, []string{fmt.Sprintf("failed to read test health: %v", err)}, nil
+	}
+
+	recentCountByRoot := make(map[string]int)
+	for _, rec := range latestOutcomeByTC {
+		recentCountByRoot[rec.root]++
 	}
 
 	missingRoots := make([]string, 0, len(criticalPackageRoots))
 	for _, root := range criticalPackageRoots {
-		if recentJobCountByRoot[root] == 0 {
+		if recentCountByRoot[root] == 0 {
 			missingRoots = append(missingRoots, root)
 		}
 	}
@@ -1114,27 +1126,16 @@ func (h *CapOrchestratorHandler) verifyCriticalPackagesHealth(ctx context.Contex
 		}
 	}
 
-	if len(recentJobByID) == 0 {
+	if len(latestOutcomeByTC) == 0 {
 		// CRIT-CAPH-007: readiness stays fail-closed (passed=false); job success is soft via softErrs.
 		return false, nil, softErrs
 	}
 
-	latestOutcomeByJob, err := h.collectLatestCriticalTestOutcomes(ctx, recentJobByID)
-	if err != nil {
-		return false, []string{fmt.Sprintf("failed to read test bundle health: %v", err)}, softErrs
-	}
-
 	allPassed := len(missingRoots) == 0
-	for jobID, job := range recentJobByID {
-		outcome, ok := latestOutcomeByJob[jobID]
-		if !ok {
+	for tcID, rec := range latestOutcomeByTC {
+		if rec.outcome != "pass" {
 			allPassed = false
-			softErrs = append(softErrs, fmt.Sprintf("no current test outcome recorded yet for %s (job %s)", job.root, jobID))
-			continue
-		}
-		if outcome != "pass" {
-			allPassed = false
-			hardErrs = append(hardErrs, fmt.Sprintf("package %s (job %s) latest outcome is %s", job.root, jobID, outcome))
+			hardErrs = append(hardErrs, fmt.Sprintf("package %s (test_case %s) latest outcome is %s", rec.root, tcID, rec.outcome))
 		}
 	}
 

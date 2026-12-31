@@ -1,6 +1,7 @@
 package test
 
 import (
+	"path"
 	"strings"
 
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
@@ -18,6 +19,27 @@ const testRunHealthCommandPrefix = "zqk test run "
 // timeline, so repeated runs of the same test case supersede each other in `zqk convergence measure`.
 func testRunHealthCommand(tcID string) string {
 	return testRunHealthCommandPrefix + strings.TrimSpace(tcID)
+}
+
+func extractPackageDirFromPathOrID(pathOrID string) string {
+	s := strings.TrimSpace(pathOrID)
+	if s == "" || strings.ContainsAny(s, " \t\n\"'") {
+		return ""
+	}
+	if idx := strings.IndexByte(s, ':'); idx > 0 {
+		s = s[:idx]
+	}
+	s = strings.TrimPrefix(s, "./")
+	s = strings.TrimSuffix(s, "/...")
+	s = strings.TrimSuffix(s, "...")
+	if strings.HasSuffix(s, ".go") {
+		s = path.Dir(s)
+	}
+	s = strings.TrimSuffix(s, "/")
+	if s == "." || s == "" {
+		return ""
+	}
+	return s
 }
 
 // buildTestRunHealthEntry maps one executed test case onto the test-health/health.jsonl line shape that
@@ -39,8 +61,9 @@ func buildTestRunHealthEntry(tcID string, result *testrunner.TestRunResult) map[
 	if failed < 0 {
 		failed = 0
 	}
+	pkgDir := extractPackageDirFromPathOrID(result.PathOrID)
 	entry := schedpkg.BuildTestHealthEntry(tcID, event, outcome, failed,
-		schedpkg.FingerprintTestCommand(rerun), suggested, "", "", failedCriteria)
+		schedpkg.FingerprintTestCommand(rerun), suggested, pkgDir, "", failedCriteria)
 	entry["source"] = testRunHealthSource
 	entry["test_case_id"] = tcID
 	return entry

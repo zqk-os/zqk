@@ -320,7 +320,6 @@ func TestLogEventRunWrapper_constantsDerivedFromJobType(t *testing.T) {
 	for _, evt := range []string{
 		LogEventRunWrapperDynamicTimeout,
 		LogEventRunWrapperDefaultSuiteTimeout,
-		LogEventRunWrapperBundleCommandFingerprintMismatch,
 		LogEventRunWrapperExecutingCommand,
 		LogEventRunWrapperShellSyntaxFailed,
 		LogEventRunWrapperPanicked,
@@ -347,7 +346,6 @@ func TestLogEventRunWrapper_constantsDerivedFromJobType(t *testing.T) {
 		LogEventRunWrapperCallbackCommandSucceeded,
 		LogEventRunWrapperCallbackEventNotImplemented,
 		LogEventRunWrapperRouteJobMessageFailed,
-		LogEventRunWrapperConvergenceTickAfterTestBundleHealthFailed,
 	} {
 		if !strings.HasPrefix(evt, prefix) {
 			t.Fatalf("log event %q must start with job_type prefix %q", evt, prefix)

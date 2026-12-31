@@ -496,39 +496,25 @@ func TestVerifyCriticalPackagesHealth_ZeroJobsSoftCoverageGap(t *testing.T) {
 	}
 }
 
-func TestVerifyCriticalPackagesHealth_UsesRecentRunsNotNewestCreatedJob(t *testing.T) {
+func TestVerifyCriticalPackagesHealth_UsesRecentTestRunHealthRows(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	lastRun := time.Now().UTC().Add(-time.Minute)
-	jobs := []map[string]any{
+	now := time.Now().UTC()
+	testCases := []map[string]any{
 		{
-			objects.FieldKeyID:        "SCH-SCHEDULER-CURRENT",
-			objects.FieldKeyJobType:   JobTypeRunWrapper,
-			objects.FieldKeyLastRunAt: lastRun.Format(time.RFC3339),
-			objects.FieldKeyMetadata: map[string]any{
-				KeyTestBundleMetaPackagePath: "pkg/scheduler",
-			},
+			objects.FieldKeyID:       "TST-SCHEDULER-CURRENT",
+			objects.FieldKeyKind:     objects.KindTestCase,
+			objects.FieldKeyPathOrID: "pkg/scheduler/...",
 		},
 		{
-			objects.FieldKeyID:        "SCH-STORAGE-CURRENT",
-			objects.FieldKeyJobType:   JobTypeRunWrapper,
-			objects.FieldKeyLastRunAt: lastRun.Format(time.RFC3339),
-			objects.FieldKeyMetadata: map[string]any{
-				KeyTestBundleMetaPackagePath: "pkg/storage",
-			},
-		},
-		{
-			objects.FieldKeyID:        "SCH-ARCHIVED-NEVER-RAN",
-			objects.FieldKeyJobType:   JobTypeRunWrapper,
-			objects.FieldKeyCreatedAt: time.Now().UTC().Format(time.RFC3339),
-			objects.FieldKeyMetadata: map[string]any{
-				KeyTestBundleMetaPackagePath: "pkg/scheduler/transceiver/adapters",
-			},
+			objects.FieldKeyID:       "TST-STORAGE-CURRENT",
+			objects.FieldKeyKind:     objects.KindTestCase,
+			objects.FieldKeyPathOrID: "pkg/storage/...",
 		},
 	}
 	mStorage := &mockCapStorage{listed: map[string][]map[string]any{
-		objects.KindSchedulerJob: jobs,
+		objects.KindTestCase: testCases,
 	}}
 	healthPath := TestHealthFilePath(root)
 	if err := fileutil.MkdirAll(filepath.Dir(healthPath), paths.DirPerm755); err != nil {
@@ -536,12 +522,32 @@ func TestVerifyCriticalPackagesHealth_UsesRecentRunsNotNewestCreatedJob(t *testi
 	}
 	var health bytes.Buffer
 	encoder := json.NewEncoder(&health)
-	for _, jobID := range []string{"SCH-SCHEDULER-CURRENT", "SCH-STORAGE-CURRENT"} {
-		if err := encoder.Encode(map[string]any{
-			KeyJobID:       jobID,
-			KeyTestOutcome: "pass",
-			KeyTimestamp:   lastRun.Add(time.Second).Format(time.RFC3339),
-		}); err != nil {
+	for _, row := range []map[string]any{
+		// Superseded failure for TST-SCHEDULER-CURRENT should be overridden by newer pass.
+		{
+			KeyJobID:               "TST-SCHEDULER-CURRENT",
+			"test_case_id":         "TST-SCHEDULER-CURRENT",
+			objects.FieldKeySource: "zqk_test_run",
+			KeyTestOutcome:         "test_fail",
+			KeyTimestamp:           now.Add(-5 * time.Minute).Format(time.RFC3339),
+		},
+		{
+			KeyJobID:               "TST-SCHEDULER-CURRENT",
+			"test_case_id":         "TST-SCHEDULER-CURRENT",
+			objects.FieldKeySource: "zqk_test_run",
+			KeyTestOutcome:         "pass",
+			KeyTimestamp:           now.Add(-1 * time.Minute).Format(time.RFC3339),
+		},
+		{
+			KeyJobID:               "TST-STORAGE-CURRENT",
+			"test_case_id":         "TST-STORAGE-CURRENT",
+			objects.FieldKeySource: "zqk_test_run",
+			KeyTestOutcome:         "pass",
+			"package":              "pkg/storage",
+			KeyTimestamp:           now.Add(-1 * time.Minute).Format(time.RFC3339),
+		},
+	} {
+		if err := encoder.Encode(row); err != nil {
 			t.Fatal(err)
 		}
 	}

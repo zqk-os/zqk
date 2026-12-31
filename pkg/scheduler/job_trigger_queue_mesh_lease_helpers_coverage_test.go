@@ -16,15 +16,7 @@ func TestExtended_JobTriggerQueue_MeshLease(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
-	// 1. Classification & ID helper functions
-	if !batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: TestBundleJobIDPrefix + "123"}}) {
-		t.Errorf("expected batchContainsTestBundleJobID true")
-	}
-	if batchContainsTestBundleJobID([]JobTriggerRequest{{JobID: "SCH-other"}}) {
-		t.Errorf("expected batchContainsTestBundleJobID false for SCH-other")
-	}
-
-	// 10 digits
+	// 1. Classification & ID helper functions (10 digits)
 	if !jobIDLooksLikeCrossProcessTimestampTestRunner("SCH-1700000000") {
 		t.Errorf("expected 10-digit cross-process timestamp to match")
 	}
@@ -52,8 +44,8 @@ func TestExtended_JobTriggerQueue_MeshLease(t *testing.T) {
 
 	// triggerWarrantsCacheMissRetry
 	rBundle := JobTriggerRequest{JobID: TestBundleJobIDPrefix + "abc"}
-	if !triggerWarrantsCacheMissRetry(rBundle) {
-		t.Errorf("expected retry for bundle")
+	if triggerWarrantsCacheMissRetry(rBundle) {
+		t.Errorf("expected no retry for legacy SCH-run-* prefix")
 	}
 	rCLI := JobTriggerRequest{JobID: "SCH-1", TriggerOrigin: TriggerOriginCLISubmit}
 	if !triggerWarrantsCacheMissRetry(rCLI) || !triggerIsCLIOneShot(rCLI) {
@@ -88,8 +80,8 @@ func TestExtended_JobTriggerQueue_MeshLease(t *testing.T) {
 	}
 
 	// batchNeedsCASReconcileBeforeTriggerReload
-	if !batchNeedsCASReconcileBeforeTriggerReload([]JobTriggerRequest{rBundle}) {
-		t.Errorf("expected reconcile for bundle")
+	if batchNeedsCASReconcileBeforeTriggerReload([]JobTriggerRequest{rBundle}) {
+		t.Errorf("expected false for legacy SCH-run-* prefix")
 	}
 	if !batchNeedsCASReconcileBeforeTriggerReload([]JobTriggerRequest{{JobID: "SCH-1700000000"}}) {
 		t.Errorf("expected reconcile for cross process timestamp")
@@ -267,7 +259,6 @@ func TestExtended_MeshLeaseAndRunWrapper_Helpers(t *testing.T) {
 		t.Errorf("expected non-empty CmdStr from prepareRunWrapperExecution")
 	}
 
-	rwh.warnIfTestBundleMetadataFingerprintMismatch(testJob, prep.CmdStr)
 	rwh.logRunWrapperExecutionStart(testJob, prep)
 
 	errPanic := rwh.runWrapperHandlePanic(testJob, "simulated panic", []byte("stack trace"))

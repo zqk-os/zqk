@@ -523,7 +523,7 @@ func TestBatchNeedsCASReconcileBeforeTriggerReload(t *testing.T) {
 	run("legacy_timestamp", []JobTriggerRequest{{JobID: "SCH-1774181824"}}, true)
 	run("cli_submit_nanos", []JobTriggerRequest{{JobID: "SCH-1788056998365283000"}}, true)
 	run("cli_submit_origin", []JobTriggerRequest{{JobID: "SCH-other", TriggerOrigin: TriggerOriginCLISubmit}}, true)
-	run("run_prefix", []JobTriggerRequest{{JobID: "SCH-run-manual-1"}}, true)
+	run("run_prefix", []JobTriggerRequest{{JobID: "SCH-run-manual-1"}}, false)
 	run("mixed", []JobTriggerRequest{{JobID: "SCH-001"}, {JobID: "SCH-1774181824"}}, true)
 }
 

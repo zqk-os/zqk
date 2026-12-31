@@ -107,13 +107,6 @@ func ReadTestHealthTailLines(ctx context.Context, projectRoot string, maxLines i
 	return readTestBundleSharedJSONLTail(ctx, path, maxLines)
 }
 
-// ReadTestBundleHealthTailLines is a deprecated alias for ReadTestHealthTailLines.
-//
-// Deprecated: Use ReadTestHealthTailLines.
-func ReadTestBundleHealthTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
-	return ReadTestHealthTailLines(ctx, projectRoot, maxLines)
-}
-
 // ReadTestBundleProgressTailLines reads up to maxLines non-empty JSON objects from the end of progress.jsonl.
 func ReadTestBundleProgressTailLines(ctx context.Context, projectRoot string, maxLines int) ([]map[string]any, error) {
 	if projectRoot == emptyValue {

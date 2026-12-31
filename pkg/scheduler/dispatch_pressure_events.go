@@ -259,11 +259,7 @@ func (s *Scheduler) doEnqueueTriggerAfterDrop(job *ScheduledJob, priorReason str
 		return
 	}
 	if s.logger != nil {
-		ev := LogEventSchedulerDispatchReenqueuedAfterDrop
-		if strings.HasPrefix(job.ID, TestBundleJobIDPrefix) {
-			ev = LogEventSchedulerDispatchTestBundleReenqueuedAfterDrop
-		}
-		SchedulerDispatchLog(s.logger).Info(ev).
+		SchedulerDispatchLog(s.logger).Info(LogEventSchedulerDispatchReenqueuedAfterDrop).
 			JobID(job.ID).
 			String("prior_reason", priorReason).
 			Int("retries", retries).
@@ -283,9 +279,6 @@ func (s *Scheduler) doEnqueueTriggerAfterDrop(job *ScheduledJob, priorReason str
 func shouldReenqueueTriggerAfterDispatchDrop(job *ScheduledJob, priorReason string) bool {
 	if job == nil {
 		return false
-	}
-	if strings.HasPrefix(job.ID, TestBundleJobIDPrefix) {
-		return true
 	}
 	return priorReason == jobExecReasonConflict && job.JobType == jobTypeRunWrapper && !job.ConcurrentAllowed
 }

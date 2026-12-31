@@ -302,7 +302,6 @@ func TestExtended_RunWrapperExecutionAndRetries(t *testing.T) {
 		t.Fatal("expected non-empty prep command")
 	}
 
-	h.warnIfTestBundleMetadataFingerprintMismatch(job, "go test ./pkg/scheduler")
 	h.logRunWrapperExecutionStart(job, prep)
 
 	panicErr := h.runWrapperHandlePanic(job, "forced panic test", []byte("stack trace"))
@@ -344,7 +343,7 @@ func TestExtended_RunWrapperExecutionAndRetries(t *testing.T) {
 	written, kind, reason, lastErr := h.runWrapperLogFailedAttempt(
 		ctx, cmdCtx, job, "go test ./...", 1, 100*time.Millisecond,
 		stdoutWriter, stderrWriter, func(m map[string]any) {},
-		false, true, tmpDir, 60, 1, "test failure", errors.New("exit 1"), errors.New("exit 1"), false,
+		false, tmpDir, 60, 1, "test failure", errors.New("exit 1"), errors.New("exit 1"), false,
 	)
 	_ = written
 	_ = kind
@@ -460,29 +459,6 @@ func TestExtended_HealthMetricCoordination(t *testing.T) {
 	emitPoolCreationDeclinedViaCoordinator(
 		ctx, tmpDir, sp, "pool1", "test", "exhausted",
 	)
-}
-
-func TestExtended_CriteriaAutoValidate(t *testing.T) {
-	_ = criteriaAutoValidateDisabled()
-
-	ctx := context.Background()
-	sp := storagepkg.NewNoopObjectStorage()
-
-	didUpdate, err := applyCriterionValidatedFromTestBundle(ctx, sp, "CRIT-123")
-	_ = didUpdate
-	_ = err
-
-	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-	tmpDir := t.TempDir()
-	h := NewRunWrapperHandlerWithProjectRoot(sp, logger, nil, nil, tmpDir).(*RunWrapperHandler)
-
-	job := &ScheduledJob{
-		ID: "SCH-run-crit",
-		Metadata: map[string]any{
-			"criteria_refs": []any{"CRIT-123"},
-		},
-	}
-	h.maybeAutoValidateCriteriaFromSatisfiedTestBundle(ctx, job, "pass", 0)
 }
 
 func TestExtended_EvaluationSurfaceAdapters(t *testing.T) {

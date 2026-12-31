@@ -54,24 +54,6 @@ func TestExtended_RunWrapperRetry_DeepCoverage(t *testing.T) {
 		t.Errorf("expected non-nil executor")
 	}
 
-	// 3. emitBundleProgress
-	bundleJob := &ScheduledJob{
-		ID:          "SCH-bundle-job",
-		Command:     "go",
-		CommandArgs: []string{"test", "./pkg/..."},
-		Metadata: map[string]any{
-			KeyBundleCommandFingerprint: "fp123",
-		},
-	}
-	h.emitBundleProgress(ctx, bundleJob, "pass")
-
-	bundleJobNoFp := &ScheduledJob{
-		ID:          "SCH-bundle-job-nofp",
-		Command:     "echo",
-		CommandArgs: []string{"hello"},
-	}
-	h.emitBundleProgress(ctx, bundleJobNoFp, "completed")
-
 	// 4. runWrapperCollectTestFailuresFromOutput
 	nonTestJob := &ScheduledJob{
 		Command:     "echo",
@@ -123,7 +105,6 @@ func TestExtended_RunWrapperRetry_DeepCoverage(t *testing.T) {
 		testErrWriter,
 		writeEvent,
 		false,
-		true,
 		tmpDir,
 		5,
 		1,
@@ -151,7 +132,6 @@ func TestExtended_RunWrapperRetry_DeepCoverage(t *testing.T) {
 		testOutWriter,
 		testErrWriter,
 		writeEvent,
-		false,
 		false,
 		tmpDir,
 		0,

@@ -89,9 +89,6 @@ func TestExtraCoverage_AllEnvVars(t *testing.T) {
 	if v := CRUDBaselineCount().Name(); v == "" {
 		t.Errorf("expected non-empty name for CRUDBaselineCount")
 	}
-	if v := DisableCriteriaAutoValidate().Name(); v == "" {
-		t.Errorf("expected non-empty name for DisableCriteriaAutoValidate")
-	}
 	if v := TelemetryOptIn().Name(); v == "" {
 		t.Errorf("expected non-empty name for TelemetryOptIn")
 	}

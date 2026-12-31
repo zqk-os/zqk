@@ -45,13 +45,6 @@ func AppendTestHealthEvent(projectRoot, jobID string, entry map[string]any) {
 	appendTestBundleJSONL(TestHealthFilePath(projectRoot), jobID, entry)
 }
 
-// AppendTestBundleHealthEvent is a deprecated alias for AppendTestHealthEvent.
-//
-// Deprecated: Use AppendTestHealthEvent.
-func AppendTestBundleHealthEvent(projectRoot, jobID string, entry map[string]any) {
-	AppendTestHealthEvent(projectRoot, jobID, entry)
-}
-
 // AppendTestBundleProgressEvent appends one line to test-bundles/progress.jsonl.
 // Best-effort; errors ignored. Serialized with the same mutex as events.jsonl.
 func AppendTestBundleProgressEvent(projectRoot, jobID string, entry map[string]any) {

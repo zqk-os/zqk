@@ -58,26 +58,12 @@ func ResolveTestLogPath(projectRoot, jobID, cmdStr string) string {
 	return ""
 }
 
-// ResolveBundleLogPath is a deprecated alias for ResolveTestLogPath.
-//
-// Deprecated: Use ResolveTestLogPath.
-func ResolveBundleLogPath(projectRoot, jobID, cmdStr string) string {
-	return ResolveTestLogPath(projectRoot, jobID, cmdStr)
-}
-
 // FingerprintTestCommand returns a short hex id for the test command line (paths to log files normalized).
 func FingerprintTestCommand(cmdStr string) string {
 	norm := strings.TrimSpace(cmdStr)
 	norm = logPathStripRe.ReplaceAllString(norm, "<log>")
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:12])
-}
-
-// FingerprintBundleCommand is a deprecated alias for FingerprintTestCommand.
-//
-// Deprecated: Use FingerprintTestCommand.
-func FingerprintBundleCommand(cmdStr string) string {
-	return FingerprintTestCommand(cmdStr)
 }
 
 // FormatRunWrapperCommandString builds the same command string run_wrapper uses for logging and fingerprints
@@ -217,13 +203,6 @@ func BuildTestHealthEntry(jobID, lineEventType, outcome string, testsFailed int,
 		e["log_path"] = logPath
 	}
 	return e
-}
-
-// BuildTestBundleHealthEntry is a deprecated alias for BuildTestHealthEntry.
-//
-// Deprecated: Use BuildTestHealthEntry.
-func BuildTestBundleHealthEntry(jobID, lineEventType, outcome string, testsFailed int, fingerprint string, suggested []string, packageDir string, logPath string, failedTestNames []string) map[string]any {
-	return BuildTestHealthEntry(jobID, lineEventType, outcome, testsFailed, fingerprint, suggested, packageDir, logPath, failedTestNames)
 }
 
 // substantiveGoTestRunBlockAfterDelimiter reports whether a slice that begins with "--- run ... ---"

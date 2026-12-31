@@ -283,7 +283,7 @@ func TestBoundaryW3_ConcurrencySlotsTriggerQueueAndTerminalTick(t *testing.T) {
 	inCache2, abort2 := q.ensureTriggerJobInCache(ctx, s, reqs, 0, &didReload)
 	assert.False(t, inCache2)
 	assert.False(t, abort2)
-	q.handleMissingTriggerJob(ctx, s, reqs[0], true, map[string]bool{})
+	q.handleMissingTriggerJob(ctx, s, reqs[0], true)
 
 	// ConvergenceSessionTickHandler.executeTerminalConvergenceSessionTick (quiet, follow-up, duplicate watermark).
 	cth := NewConvergenceSessionTickHandler(store, root).(*ConvergenceSessionTickHandler)
@@ -388,7 +388,7 @@ func TestBoundaryW3_CapStageGatesDelivery(t *testing.T) {
 }
 
 func TestBoundaryW3_CascadeUpdateMetricsAndTestBundleSuccess(t *testing.T) {
-	root, store, ctx, sec, logger := newBoundarySchedEnv(t)
+	_, store, ctx, sec, _ := newBoundarySchedEnv(t)
 
 	// CascadeUpdateHandler error branches, nullify, and delete.
 	cuh := NewCascadeUpdateHandler(store).(*CascadeUpdateHandler)
@@ -414,23 +414,6 @@ func TestBoundaryW3_CascadeUpdateMetricsAndTestBundleSuccess(t *testing.T) {
 	mc := &DefaultSchedulerMetricsCollector{config: SchedulerMetricsConfig{Enabled: true}}
 	mc.RecordJobExecutionCompleted("SCH-MET-1", JobTypeRunWrapper, 150*time.Millisecond, true)
 	mc.RecordJobExecutionCompleted("SCH-MET-1", JobTypeRunWrapper, 300*time.Millisecond, false)
-
-	// RunWrapperHandler.recordSuccessfulTestBundleAttempt (pass + test_fail parsed from preview).
-	rwh := NewRunWrapperHandler(store, logger, nil, nil).(*RunWrapperHandler)
-	rwh.projectRoot = root
-	passW := newStreamingOutputWriter(nil, 1024)
-	_, err := passW.Write([]byte("=== RUN TestPass\n--- PASS: TestPass (0.01s)\nPASS\nok\tgithub.com/zqk-os/zqk/pkg/foo\t0.01s\n"))
-	require.NoError(t, err)
-	failW := newStreamingOutputWriter(nil, 1024)
-	_, err = failW.Write([]byte("=== RUN TestFail\n--- FAIL: TestFail (0.01s)\nFAIL\nFAIL\tgithub.com/zqk-os/zqk/pkg/foo\t0.01s\n"))
-	require.NoError(t, err)
-	rwJob := &ScheduledJob{ID: "SCH-run-tb-1", JobType: JobTypeRunWrapper, Command: "go", CommandArgs: []string{"test", "./pkg/foo"}}
-	entry1 := map[string]any{}
-	rwh.recordSuccessfulTestBundleAttempt(ctx, rwJob, &runWrapperRetryArgs{maxRuntimeSeconds: 60}, "go test ./pkg/foo", "fp-tb-1", passW, nil, false, entry1)
-	assert.Equal(t, runWrapperTestOutcomePass, entry1[KeyTestOutcome])
-	entry2 := map[string]any{}
-	rwh.recordSuccessfulTestBundleAttempt(ctx, rwJob, &runWrapperRetryArgs{maxRuntimeSeconds: 60}, "go test ./pkg/foo", "fp-tb-2", failW, nil, false, entry2)
-	assert.Equal(t, runWrapperTestOutcomeTF, entry2[KeyTestOutcome])
 }
 
 type boundaryStubTxCommitter struct {

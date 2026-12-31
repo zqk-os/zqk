@@ -40,7 +40,7 @@ func oneTimeImmediateShouldStartOnReload(job *ScheduledJob, pending bool) bool {
 	if job.TriggerType != TriggerTypeImmediate {
 		return false
 	}
-	if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
+	if job.Category == CategoryTesting {
 		return false
 	}
 	if job.CallbackOnError != emptyValue || job.CallbackOnCompletion != emptyValue {
@@ -62,7 +62,7 @@ func jobWarrantsAdmissionHourglass(job *ScheduledJob) bool {
 	if job.ExecutionMode != ExecutionModeOneTime || job.TriggerType != TriggerTypeImmediate {
 		return false
 	}
-	if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
+	if job.Category == CategoryTesting {
 		return false
 	}
 	return job.CallbackOnError != emptyValue || job.CallbackOnCompletion != emptyValue

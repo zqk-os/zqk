@@ -417,7 +417,7 @@ func priorityDispatchJob(job *ScheduledJob) bool {
 		return true
 	}
 	if job.TriggerType == TriggerTypeImmediate && (job.CallbackOnError != emptyValue || job.CallbackOnCompletion != emptyValue) {
-		if !IsTestBundleJob(job.ID) && job.Category != CategoryTesting {
+		if job.Category != CategoryTesting {
 			return true
 		}
 	}
@@ -623,8 +623,8 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 }
 
 func (s *Scheduler) scheduleOneTimeImmediateJob(job *ScheduledJob, reload bool, scheduleImmediate func(*ScheduledJob) error) error {
-	if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
-		// Test bundles must always stay register-only until explicitly triggered.
+	if job.Category == CategoryTesting {
+		// Testing category jobs stay register-only until explicitly triggered.
 		return s.registerTriggeredJob(job)
 	}
 	if !reload {

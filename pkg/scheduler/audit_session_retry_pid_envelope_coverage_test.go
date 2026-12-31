@@ -128,8 +128,7 @@ func TestExtended_RunWrapper_ExecutionAndRetries(t *testing.T) {
 		t.Errorf("unexpected prep command: %s", prep.Command)
 	}
 
-	// 2. warnIfTestBundleMetadataFingerprintMismatch & logRunWrapperExecutionStart
-	h.warnIfTestBundleMetadataFingerprintMismatch(job, "go test -run TestX")
+	// 2. logRunWrapperExecutionStart
 	h.logRunWrapperExecutionStart(job, prep)
 
 	// 3. runWrapperHandlePanic
@@ -141,9 +140,6 @@ func TestExtended_RunWrapper_ExecutionAndRetries(t *testing.T) {
 	// 4. File and stream helpers
 	copyStreamFilesToRedirectTarget(tmpDir, filepath.Join(tmpDir, "logs"), "SCH-rw-wave45", filepath.Join(tmpDir, "target.log"))
 	writeSeparateJobLogsIfConfigured(tmpDir, "SCH-rw-wave45", "test stdout", "test stderr")
-
-	// 5. emitBundleProgress
-	h.emitBundleProgress(ctx, job, "phase_start")
 }
 
 func TestExtended_PIDFile_Comprehensive(t *testing.T) {

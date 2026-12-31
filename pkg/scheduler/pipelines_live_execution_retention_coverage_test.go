@@ -193,9 +193,6 @@ func TestExtended_FileLockMetricsAndHooks(t *testing.T) {
 	flm := NewFileLockMetricsCollectionHandler(sp)
 	_ = flm.Execute(ctx, &ScheduledJob{ID: "flm-1"})
 
-	h := NewRunWrapperHandlerWithProjectRoot(sp, logger, nil, nil, tmpDir).(*RunWrapperHandler)
-	h.maybeRunConvergenceTickAfterTestBundleHealth(ctx, &ScheduledJob{ID: "SCH-run-tick"})
-
 	res := &PhaseRouterResult{
 		RoutingProfileID:        "std",
 		MeasurementImpliedPhase: ConvergencePhase("measure"),

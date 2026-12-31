@@ -71,17 +71,6 @@ func TestExtended_RunWrapperExecution_DeepCoverage(t *testing.T) {
 		t.Errorf("expected positive maxRuntimeSeconds for test")
 	}
 
-	// 3. warnIfTestBundleMetadataFingerprintMismatch
-	mismatchJob := &ScheduledJob{
-		ID: "SCH-run-test-bundle-mismatch",
-		Metadata: map[string]any{
-			KeyBundleCommandFingerprint: "expected-fp",
-		},
-	}
-	// Does not panic or fail
-	h.warnIfTestBundleMetadataFingerprintMismatch(mismatchJob, "go test ./...")
-	h.warnIfTestBundleMetadataFingerprintMismatch(nil, "go test ./...")
-
 	// 4. logRunWrapperExecutionStart
 	h.logRunWrapperExecutionStart(scriptJob, prepScript)
 	debugJob := &ScheduledJob{

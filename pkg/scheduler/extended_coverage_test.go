@@ -1801,7 +1801,7 @@ func TestExtended_RunWrapperExecution(t *testing.T) {
 		},
 	}
 	prep2 := rwh.prepareRunWrapperExecution(jobTest)
-	rwh.warnIfTestBundleMetadataFingerprintMismatch(jobTest, prep2.CmdStr)
+	_ = prep2
 }
 
 func TestExtended_JobStateRegistry(t *testing.T) {
