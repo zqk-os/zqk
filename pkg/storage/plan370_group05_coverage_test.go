@@ -159,8 +159,8 @@ func TestPlan370Group05_StreamRegistryAndCacheEntries(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, fileutil.MkdirAll(segDir, 0o750))
 	segPath := filepath.Join(segDir, "2026-12-31_pid1.json")
-	rec1, err := json.Marshal(map[string]any{"id": "AUD-STR-1", "kind": "audit_event", "event_type": "create", "status": "open", "created_at": time.Now().UTC().Format(time.RFC3339)})
-	rec2, err := json.Marshal(map[string]any{"id": "AUD-STR-2", "kind": "audit_event", "status": "open"})
+	rec1, err := json.Marshal(map[string]any{"id": "AUD-STR-1", "kind": "audit_event", "event_type": "create", "status": "pending", "created_at": time.Now().UTC().Format(time.RFC3339)})
+	rec2, err := json.Marshal(map[string]any{"id": "AUD-STR-2", "kind": "audit_event", "status": "pending"})
 	content := append(append(rec1, '\n'), append(rec2, '\n')...)
 	require.NoError(t, fileutil.WriteFile(segPath, content, 0o600))
 
@@ -234,10 +234,10 @@ func TestPlan370Group05_StreamListAndCountWorkers(t *testing.T) {
 	require.NoError(t, fileutil.MkdirAll(segDir, 0o750))
 	segPath := filepath.Join(segDir, "2026-12-31_pid1.json")
 	oldSeg := filepath.Join(segDir, "2020-01-01_pid1.json")
-	line1, err := json.Marshal(map[string]any{"id": "AUD-W-1", "kind": "audit_event", "status": "open", "created_at": "2026-12-31T10:00:00Z"})
-	line2, err := json.Marshal(map[string]any{"id": "AUD-W-2", "kind": "audit_event", "status": "closed", "created_at": "2026-12-31T11:00:00Z"})
+	line1, err := json.Marshal(map[string]any{"id": "AUD-W-1", "kind": "audit_event", "status": "pending", "created_at": "2026-12-31T10:00:00Z"})
+	line2, err := json.Marshal(map[string]any{"id": "AUD-W-2", "kind": "audit_event", "status": "completed", "created_at": "2026-12-31T11:00:00Z"})
 	body := append(append(line1, '\n'), append([]byte("\n{bad-json}\n"), append(line2, '\n')...)...)
-	oldLine, err := json.Marshal(map[string]any{"id": "AUD-W-0", "kind": "audit_event", "status": "closed", "created_at": "2020-01-01T00:00:00Z"})
+	oldLine, err := json.Marshal(map[string]any{"id": "AUD-W-0", "kind": "audit_event", "status": "completed", "created_at": "2020-01-01T00:00:00Z"})
 	require.NoError(t, fileutil.WriteFile(segPath, body, 0o600))
 	require.NoError(t, fileutil.WriteFile(oldSeg, oldLine, 0o600))
 	require.NoError(t, AppendStreamLocationToRegistry(root, objects.KindAuditEvent, "AUD-W-1", FormatStreamLocation(segPath, 0)))
@@ -245,7 +245,7 @@ func TestPlan370Group05_StreamListAndCountWorkers(t *testing.T) {
 
 	res, err := fs.listStreamBackedOnly(ctx, secCtx, nil, ListFilter{
 		Kind:    objects.KindAuditEvent,
-		Filters: map[string]any{"status": "open"},
+		Filters: map[string]any{"status": "pending"},
 		SortBy:  "id",
 		SortAsc: true,
 		Offset:  0,
@@ -262,12 +262,12 @@ func TestPlan370Group05_StreamListAndCountWorkers(t *testing.T) {
 
 	cnt, err := fs.countStreamSegmentsWithFilters(ctx, secCtx, ListFilter{
 		Kind:    objects.KindAuditEvent,
-		Filters: map[string]any{"status": "open"},
+		Filters: map[string]any{"status": "pending"},
 	})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, cnt, 1)
 	assert.Nil(t, compileStatusPreFilterRegex(map[string]any{}))
-	assert.NotNil(t, compileStatusPreFilterRegex(map[string]any{"status": "open"}))
+	assert.NotNil(t, compileStatusPreFilterRegex(map[string]any{"status": "pending"}))
 	assert.False(t, lineContainsAllSubstrings([]byte(`{"a":"b"}`), [][]byte{[]byte(`"c"`)}))
 }
 
