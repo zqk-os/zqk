@@ -117,7 +117,7 @@ Supported `fast_path.rules` forms:
 | Rule | Checks |
 | :--- | :--- |
 | `no_raw_os_calls` | `POL-CODE-006` direct `os.*` filesystem calls in Go targets. |
-| `text_present:<pattern>` / `text_absent:<pattern>` | The pattern appears in at least one target file, or appears in none. |
+| `text_present:<pattern>` / `text_absent:<pattern>` | The pattern appears in at least one target file, or appears in none. Regexes match against the whole file, so per-line `^`/`$` anchors require `(?m)`. |
 | `line_limit:<n>` / `word_limit:<n>` | Each target file stays within `n` lines or words (`n` must be a positive integer). |
 | `new_file_matching:<glob>` | At least one target file matches the glob. |
 | `file_unchanged:<path>[:<sha256>]` | The file matches `target.baseline_dir` or the given hash. |
@@ -172,11 +172,18 @@ zqk eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --candidate-fi
 | `--baseline-probe` | `false` | Run baseline (no skill) vs. `with_skill` probe and report moved rubric items. |
 | `--candidate-file` | `""` | Path to shorter candidate skill text file to verify against held-out scenarios. |
 | `--runs-dir` | `""` | Optional directory containing pre-executed arm run folders. |
-| `--repeats` | `1` | Repeated runs per scenario (`>= 2` enables ambiguity disagreement check). |
+| `--repeats` | `1` | Repeated runs per scenario (`>= 2` enables ambiguity disagreement check); reads 1-based `run-1..run-N` folders under `--runs-dir` (base folder is not repeat 0). |
 | `--imported` | `false` | Treat skill as imported (requires `parity_shown` gate before reduction). |
 | `--force` | `false` | Bypass reduction guardrails (permitted only for non-imported skills). |
-| `--save-snapshot` | `true` | Preserve a versioned recoverable snapshot of earlier skill text when accepted. |
+| `--save-snapshot` | `true` | Preserve a versioned recoverable snapshot of earlier skill text when accepted (defaults off outside a `.zqk` project; fails if explicitly set outside one). |
 | `-f, --format` | `table` | Output format: `table`, `json`, `yaml`. |
+
+Notes on `--runs-dir`, repeats, and exit codes:
+- Repeat folders use 1-based numbering (`<arm>/<scenario>/run-1` .. `run-N`), even at `--repeats 1`. The base folder `<arm>/<scenario>` is graded by `--baseline-probe`, not as repeat 0.
+- Missing repeat or base folders under `--runs-dir` fail closed with an explicit error, and grading never descends into nested `run-<n>` subfolders.
+- `--baseline-probe` grades one run per arm and rejects `--repeats > 1`.
+- Rejected or non-shorter candidates exit non-zero (pass `--force` for non-imported skills to override the length check).
+- `text_present` / `text_absent` regex patterns match against the whole file, so per-line `^` and `$` anchors require `(?m)`.
 
 ---
 
