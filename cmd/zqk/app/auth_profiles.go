@@ -69,18 +69,53 @@ func NewAuthProfilesCmdWithOptions(opts ProfileAuthOptions) *cobra.Command {
 	return cmd
 }
 
+func readStringFlag(cmd *cobra.Command, name string) (string, error) {
+	v, err := cmd.Flags().GetString(name)
+	if err != nil {
+		return "", errfmt.Errorf("read --%s: %w", name, err)
+	}
+	return v, nil
+}
+
 func runProfileLogin(cmd *cobra.Command, opts ProfileAuthOptions) error {
 	opts = normalizeProfileAuthOptions(opts)
 
-	providerRaw, _ := cmd.Flags().GetString("provider")
-	profileName, _ := cmd.Flags().GetString("profile")
-	scopes, _ := cmd.Flags().GetStringSlice("scopes")
-	clientID, _ := cmd.Flags().GetString("client-id")
-	issuer, _ := cmd.Flags().GetString("issuer")
-	authURL, _ := cmd.Flags().GetString("auth-url")
-	tokenURL, _ := cmd.Flags().GetString("token-url")
-	deviceAuthURL, _ := cmd.Flags().GetString("device-auth-url")
-	deviceFlow, _ := cmd.Flags().GetBool("device-flow")
+	providerRaw, err := readStringFlag(cmd, "provider")
+	if err != nil {
+		return err
+	}
+	profileName, err := readStringFlag(cmd, "profile")
+	if err != nil {
+		return err
+	}
+	scopes, err := cmd.Flags().GetStringSlice("scopes")
+	if err != nil {
+		return errfmt.Errorf("read --scopes: %w", err)
+	}
+	clientID, err := readStringFlag(cmd, "client-id")
+	if err != nil {
+		return err
+	}
+	issuer, err := readStringFlag(cmd, "issuer")
+	if err != nil {
+		return err
+	}
+	authURL, err := readStringFlag(cmd, "auth-url")
+	if err != nil {
+		return err
+	}
+	tokenURL, err := readStringFlag(cmd, "token-url")
+	if err != nil {
+		return err
+	}
+	deviceAuthURL, err := readStringFlag(cmd, "device-auth-url")
+	if err != nil {
+		return err
+	}
+	deviceFlow, err := cmd.Flags().GetBool("device-flow")
+	if err != nil {
+		return errfmt.Errorf("read --device-flow: %w", err)
+	}
 
 	if strings.TrimSpace(providerRaw) == "" {
 		return errfmt.Errorf("--provider is required when --profile is specified (google, github, microsoft, sso)")
@@ -132,7 +167,14 @@ func runProfileLogin(cmd *cobra.Command, opts ProfileAuthOptions) error {
 		return err
 	}
 
-	format, _ := cmd.Flags().GetString("format")
+	return renderProfileLoginOutput(cmd, res)
+}
+
+func renderProfileLoginOutput(cmd *cobra.Command, res *authprofile.LoginResult) error {
+	format, err := readStringFlag(cmd, "format")
+	if err != nil {
+		return err
+	}
 	if strings.EqualFold(strings.TrimSpace(format), "json") {
 		payload, err := json.MarshalIndent(res, "", "  ")
 		if err != nil {
@@ -165,7 +207,10 @@ func runAuthProfiles(cmd *cobra.Command, opts ProfileAuthOptions) error {
 		return err
 	}
 
-	format, _ := cmd.Flags().GetString("format")
+	format, err := readStringFlag(cmd, "format")
+	if err != nil {
+		return err
+	}
 	if strings.EqualFold(strings.TrimSpace(format), "json") {
 		payload, err := json.MarshalIndent(store, "", "  ")
 		if err != nil {
@@ -208,22 +253,27 @@ func NewLoginCmdWithProfileOptions(opts ProfileAuthOptions) *cobra.Command {
 	cli.RequireStorage(loginCmd, false)
 	cli.RequireSession(loginCmd, false)
 	cli.BindAsyncProgress(loginCmd, func(cmd *cobra.Command, _ []string) error {
-		provider, _ := cmd.Flags().GetString("provider")
-		profile, _ := cmd.Flags().GetString("profile")
-		if strings.TrimSpace(provider) != "" || strings.TrimSpace(profile) != "" {
-			return runProfileLogin(cmd, opts)
-		}
-		return runSessionLogin(cmd)
+		return runLoginWithProfileOptions(cmd, opts)
 	})
 	cli.AddCommonFlags(loginCmd)
 	return loginCmd
 }
 
 func runLogin(cmd *cobra.Command, _ []string) error {
-	provider, _ := cmd.Flags().GetString("provider")
-	profile, _ := cmd.Flags().GetString("profile")
+	return runLoginWithProfileOptions(cmd, defaultProfileAuthOptions())
+}
+
+func runLoginWithProfileOptions(cmd *cobra.Command, opts ProfileAuthOptions) error {
+	provider, err := readStringFlag(cmd, "provider")
+	if err != nil {
+		return err
+	}
+	profile, err := readStringFlag(cmd, "profile")
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(provider) != "" || strings.TrimSpace(profile) != "" {
-		return runProfileLogin(cmd, defaultProfileAuthOptions())
+		return runProfileLogin(cmd, opts)
 	}
 	return runSessionLogin(cmd)
 }
