@@ -274,6 +274,19 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 	if !strings.Contains(communityStr, "HEALTHCHECK") {
 		t.Errorf("expected Dockerfile.community HEALTHCHECK")
 	}
+	for _, needle := range []string{
+		"ARG TARGETARCH",
+		`/home/zqk/.zqk/linux-${ARCH}/bin/zqk`,
+		`ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin" /home/zqk/.zqk/bin`,
+		`ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin/zqk" "/root/.zqk/linux-${ARCH}/bin/zqk"`,
+		`ln -sfn "/root/.zqk/linux-${ARCH}/bin" /root/.zqk/bin`,
+		`ln -sfn /home/zqk/.zqk/bin/zqk /usr/local/bin/zqk`,
+		`ENV PATH="/home/zqk/.zqk/bin:${PATH}"`,
+	} {
+		if !strings.Contains(communityStr, needle) {
+			t.Errorf("expected Dockerfile.community to contain %q", needle)
+		}
+	}
 
 	standaloneBytes, err := fileutil.ReadFile(filepath.Join(root, "Dockerfile.standalone"))
 	if err != nil {
@@ -291,6 +304,19 @@ func TestContainerPackaging_StaticFloorInvariant(t *testing.T) {
 	}
 	if !strings.Contains(standaloneStr, "EXPOSE 8080 8443") {
 		t.Errorf("expected Dockerfile.standalone EXPOSE 8080 8443")
+	}
+	for _, needle := range []string{
+		"ARG TARGETARCH",
+		`/home/zqk/.zqk/linux-${ARCH}/bin/zqk`,
+		`ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin" /home/zqk/.zqk/bin`,
+		`ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin/zqk" "/root/.zqk/linux-${ARCH}/bin/zqk"`,
+		`ln -sfn "/root/.zqk/linux-${ARCH}/bin" /root/.zqk/bin`,
+		`ln -sfn /home/zqk/.zqk/bin/zqk /usr/local/bin/zqk`,
+		`ENV PATH="/home/zqk/.zqk/bin:${PATH}"`,
+	} {
+		if !strings.Contains(standaloneStr, needle) {
+			t.Errorf("expected Dockerfile.standalone to contain %q", needle)
+		}
 	}
 
 	wfBytes, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "publish-containers.yml"))

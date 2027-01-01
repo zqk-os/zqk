@@ -498,7 +498,7 @@ func resolveMCPServerCommandAndEnv(ideName, configPath, execPath, projectRoot st
 	if isIDEStdioAdapterConfig(ideName, configPath) {
 		target := ""
 		for _, candidate := range paths.StableBinaryCandidates(projectRoot) {
-			if fileutil.IsRegularFile(candidate) {
+			if paths.IsHostCompatibleBinary(candidate) {
 				target = candidate
 				break
 			}
@@ -506,7 +506,7 @@ func resolveMCPServerCommandAndEnv(ideName, configPath, execPath, projectRoot st
 		if target == "" {
 			target = paths.RepoBinPath(projectRoot)
 		}
-		if !fileutil.IsRegularFile(target) {
+		if !paths.IsHostCompatibleBinary(target) {
 			target = execPath
 		}
 		roleBin := filepath.Join(projectRoot, "bin", MCPRoleProcessName(MCPRoleIDEAdapter))

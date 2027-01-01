@@ -165,3 +165,77 @@ func TestEnsureDoesNotMutateGlobalIDEConfigs(t *testing.T) {
 		t.Fatalf("expected .zqk/mcp/stdio.token in .gitignore, got:\n%s", string(gitignoreBytes))
 	}
 }
+
+func TestResolveMCPDaemonBinPath_SkipsForeignOSAndResolvesMultiHopSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlink test")
+	}
+	t.Run("skips foreign-OS repo bin and falls back to native executable", func(t *testing.T) {
+		tempRoot := t.TempDir()
+		t.Setenv(zqkenv.Bin().Name(), "")
+
+		repoBin := paths.RepoBinPath(tempRoot)
+		if err := fileutil.EnsureDir(filepath.Dir(repoBin)); err != nil {
+			t.Fatal(err)
+		}
+		var foreignBytes []byte
+		if runtime.GOOS == "darwin" {
+			foreignBytes = []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}
+		} else {
+			foreignBytes = []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1}
+		}
+		if err := fileutil.WriteExecutableFile(repoBin, foreignBytes); err != nil {
+			t.Fatal(err)
+		}
+
+		got := resolveMCPDaemonBinPath(tempRoot)
+		if got == repoBin {
+			t.Fatalf("resolveMCPDaemonBinPath must skip foreign-OS %q", repoBin)
+		}
+	})
+
+	t.Run("resolves project bin symlink through ~/.zqk/bin -> ~/.zqk/<os>-<arch>/bin", func(t *testing.T) {
+		tempRoot := t.TempDir()
+		homeDir := t.TempDir()
+		t.Setenv(zqkenv.Bin().Name(), "")
+
+		osArchBinDir := filepath.Join(homeDir, ".zqk", runtime.GOOS+"-"+runtime.GOARCH, "bin")
+		if err := fileutil.EnsureDir(osArchBinDir); err != nil {
+			t.Fatal(err)
+		}
+		realBin := filepath.Join(osArchBinDir, brand.ExecutableName())
+		if err := fileutil.WriteExecutableFile(realBin, []byte("#!/bin/sh\nexit 0\n")); err != nil {
+			t.Fatal(err)
+		}
+		userBinLink := filepath.Join(homeDir, ".zqk", "bin")
+		if err := fileutil.Symlink(osArchBinDir, userBinLink); err != nil {
+			t.Fatal(err)
+		}
+		repoBin := paths.RepoBinPath(tempRoot)
+		if err := fileutil.EnsureDir(filepath.Dir(repoBin)); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.Symlink(filepath.Join(userBinLink, brand.ExecutableName()), repoBin); err != nil {
+			t.Fatal(err)
+		}
+
+		got := resolveMCPDaemonBinPath(tempRoot)
+		if got != repoBin {
+			t.Fatalf("resolveMCPDaemonBinPath = %q, want %q", got, repoBin)
+		}
+		if err := mcppkg.EnsureMCPIDERoleSymlinks(tempRoot, got); err != nil {
+			t.Fatalf("EnsureMCPIDERoleSymlinks: %v", err)
+		}
+		resolvedRole, err := filepath.EvalSymlinks(mcppkg.MCPRoleBinPath(tempRoot, mcppkg.MCPRoleDaemon))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantReal, err := filepath.EvalSymlinks(realBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolvedRole != wantReal {
+			t.Fatalf("role symlink resolved to %q, want %q", resolvedRole, wantReal)
+		}
+	})
+}

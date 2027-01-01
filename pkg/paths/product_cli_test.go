@@ -2,6 +2,7 @@ package paths
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -111,5 +112,62 @@ func TestMCPServeArgv_overrideIsArgvNotConcatenatedPath(t *testing.T) {
 	}
 	if got := MCPServeCommandLine("/opt/acme-cli mcp serve", ""); got != "/opt/acme-cli mcp serve" {
 		t.Fatalf("command line %q", got)
+	}
+}
+
+func TestIsHostCompatibleBinary_SkipsForeignOSHeaders(t *testing.T) {
+	dir := t.TempDir()
+	foreignPath := filepath.Join(dir, "foreign-zqk")
+	nativeScript := filepath.Join(dir, "native-zqk")
+
+	var foreignBytes []byte
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		foreignBytes = []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}
+	} else {
+		foreignBytes = []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1}
+	}
+	if err := fileutil.WriteFile(foreignPath, foreignBytes, DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(nativeScript, []byte("#!/bin/sh\nexit 0\n"), DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+
+	if IsHostCompatibleBinary(foreignPath) {
+		t.Fatalf("expected foreign-OS binary %s to be rejected on %s", foreignPath, runtime.GOOS)
+	}
+	if !IsHostCompatibleBinary(nativeScript) {
+		t.Fatalf("expected native script %s to be accepted", nativeScript)
+	}
+	if IsHostCompatibleBinary(dir) {
+		t.Fatalf("expected directory %s to be rejected", dir)
+	}
+}
+
+func TestResolveProductCLI_SkipsForeignRepoBin(t *testing.T) {
+	origExe := brand.ExecutableName()
+	t.Cleanup(func() { brand.SetExecutableName(origExe) })
+	brand.SetExecutableName("acme-cli")
+
+	root := t.TempDir()
+	repoBin := filepath.Join(root, RepoBinDir, "acme-cli")
+	if err := fileutil.EnsureDir(filepath.Dir(repoBin)); err != nil {
+		t.Fatal(err)
+	}
+	var foreignBytes []byte
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		foreignBytes = []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}
+	} else {
+		foreignBytes = []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1}
+	}
+	if err := fileutil.WriteFile(repoBin, foreignBytes, DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(zqkenv.Bin().Name(), "")
+	t.Setenv(zqkenv.StableBinaryPath().Name(), "")
+
+	got := ResolveProductCLI(root)
+	if got == repoBin {
+		t.Fatalf("ResolveProductCLI must skip foreign-OS %q", repoBin)
 	}
 }

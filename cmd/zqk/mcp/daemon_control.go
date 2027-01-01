@@ -145,15 +145,15 @@ func processAlive(pid int) bool {
 // Override with ZQK_BIN. Fall back: workshop/repo stable → tip bin/zqk → executable.
 // one operational inode for long-lived procs.
 func resolveMCPDaemonBinPath(projectRoot string) string {
-	if zqkBin := zqkenv.Bin().Get(); zqkBin != "" && fileutil.IsRegularFile(zqkBin) {
+	if zqkBin := zqkenv.Bin().Get(); zqkBin != "" && paths.IsHostCompatibleBinary(zqkBin) {
 		return zqkBin
 	}
 	for _, stablePath := range paths.StableBinaryCandidates(projectRoot) {
-		if fileutil.IsRegularFile(stablePath) {
+		if paths.IsHostCompatibleBinary(stablePath) {
 			return stablePath
 		}
 	}
-	if defaultBin := paths.RepoBinPath(projectRoot); fileutil.IsRegularFile(defaultBin) {
+	if defaultBin := paths.RepoBinPath(projectRoot); paths.IsHostCompatibleBinary(defaultBin) {
 		return defaultBin
 	}
 	if exe, err := fileutil.Executable(); err == nil {
