@@ -23,7 +23,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		group string
 		subs  []string
 	}{
-		{"agent", []string{"execute", "cap", "orchestrate", "sync-loop", "seat-worker", "validate", "next", "boot", "prepare-context", "launch"}},
+		{"agent", []string{"execute", "cap", "orchestrate", "sync-loop", "seat-worker", "validate", "next", "boot", "prepare-context", "launch", "feed"}},
 		{"ops", []string{"level-up"}},
 		{"observer", []string{"populate"}},
 		{"eval", []string{"llm-scrutiny", "harness"}},
@@ -41,7 +41,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"workflow", []string{"whats-next", "gen-trace-pipeline"}},
 		{"ambient", []string{"daemon"}},
 		{"plan", []string{"prune"}},
-		{"feed", []string{"serve"}},
+		{"feed", []string{"serve", "watch", "steer", "wake"}},
 		{"llm", []string{"list", "select", "test", "inspect", "serve", "status"}},
 	} {
 		grp := &cobra.Command{Use: spec.group, Short: spec.group}
@@ -50,6 +50,10 @@ func buildScratchInitRootCommand() *cobra.Command {
 			switch {
 			case spec.group == "agent" && sub == "cap":
 				subCmd.AddCommand(&cobra.Command{Use: "wait", Short: "wait"})
+			case spec.group == "agent" && sub == "feed":
+				for _, leaf := range []string{"watch", "steer", "wake"} {
+					subCmd.AddCommand(&cobra.Command{Use: leaf, Short: leaf})
+				}
 			case spec.group == "object" && sub == "bulk":
 				subCmd.AddCommand(&cobra.Command{Use: "delete", Short: "delete"})
 			case spec.group == "object" && sub == "draft":
