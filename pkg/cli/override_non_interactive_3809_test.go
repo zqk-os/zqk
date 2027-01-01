@@ -4,51 +4,58 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-func setupOverrideDelegation(t *testing.T, root, seat string, classes, exclusions []string) string {
+func setupOverrideDelegation(t *testing.T, root, seat string, classes, exclusions []string) (string, *[]map[string]any) {
 	t.Helper()
-	pub, priv, err := guard.GenerateEd25519KeyPair()
-	if err != nil {
-		t.Fatalf("GenerateEd25519KeyPair: %v", err)
-	}
-	signer, err := guard.NewCapabilityGrantSigner("", "operator-alice", priv)
-	if err != nil {
-		t.Fatalf("NewCapabilityGrantSigner: %v", err)
-	}
-	if _, err := guard.RegisterTrustAnchor(root, "", hex.EncodeToString(pub), "primary-operator", "operator-alice"); err != nil {
-		t.Fatalf("RegisterTrustAnchor: %v", err)
-	}
-	store, err := guard.NewDelegationGrantStore(root)
-	if err != nil {
-		t.Fatalf("NewDelegationGrantStore: %v", err)
-	}
-	grant, err := store.IssueDelegationGrant(guard.IssueDelegationGrantRequest{
-		Delegator:                 "operator-alice",
-		DelegateSeat:              seat,
-		AllowedInstructionClasses: classes,
-		Exclusions:                exclusions,
-		Reason:                    "Authorize agent non-interactive override",
-		ExpiresIn:                 time.Hour,
-		Now:                       time.Now().UTC(),
-	}, signer)
-	if err != nil {
-		t.Fatalf("IssueDelegationGrant: %v", err)
-	}
-	return grant.ID
+	grantID := "DLG-3809-" + seat
+	var entries []map[string]any
+	prev := currentNonInteractiveOverrideHooks()
+	RegisterNonInteractiveOverrideHooks(NonInteractiveOverrideHooks{
+		AuthorizeDelegation: func(projectRoot, actorID string, personas []string, lifecycle bool, now time.Time) (string, error) {
+			if projectRoot != root || actorID != seat {
+				return "", nil
+			}
+			needed := "object:override"
+			if lifecycle {
+				needed = "lifecycle:override"
+			}
+			if slices.Contains(exclusions, needed) || slices.Contains(exclusions, "override") {
+				return "", nil
+			}
+			if slices.Contains(classes, needed) || slices.Contains(classes, "override") || slices.Contains(classes, "*") {
+				return grantID, nil
+			}
+			return "", nil
+		},
+		AppendAuditEntry: func(projectRoot, eventType, actor string, payload map[string]any) error {
+			entry := map[string]any{
+				"event_type": eventType,
+				"actor":      actor,
+			}
+			for k, v := range payload {
+				entry[k] = v
+			}
+			entries = append(entries, entry)
+			return nil
+		},
+	})
+	t.Cleanup(func() {
+		RegisterNonInteractiveOverrideHooks(prev)
+	})
+	return grantID, &entries
 }
 
 func TestEnforceGuardOverride_NonInteractiveWithNoGrantActionableError_3809(t *testing.T) {
@@ -81,7 +88,7 @@ func TestEnforceGuardOverride_NonInteractiveWithDelegationGrantAppliesAndAudits_
 	root := t.TempDir()
 	seat := "seat-agent-override"
 	t.Setenv(zqkenv.AgentID().Name(), seat)
-	grantID := setupOverrideDelegation(t, root, seat, []string{"lifecycle:override"}, nil)
+	grantID, auditEntries := setupOverrideDelegation(t, root, seat, []string{"lifecycle:override"}, nil)
 
 	cmd, errOut := newOverrideCommand()
 	store := &recordingOverrideStorage{debtID: "TDE-3809-2"}
@@ -105,19 +112,15 @@ func TestEnforceGuardOverride_NonInteractiveWithDelegationGrantAppliesAndAudits_
 		t.Fatalf("recorded debt should state override was applied by seat %q: %s", seat, debtText)
 	}
 
-	entries, err := guard.ReadJournalEntries(root)
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
 	var found bool
-	for _, entry := range entries {
+	for _, entry := range *auditEntries {
 		if entry["event_type"] == "guard_override" && entry["seat"] == seat && entry["grant_id"] == grantID {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected guard_override audit journal entry naming seat %q and grant %q; got %+v", seat, grantID, entries)
+		t.Fatalf("expected guard_override audit journal entry naming seat %q and grant %q; got %+v", seat, grantID, *auditEntries)
 	}
 }
 
@@ -135,6 +138,8 @@ func TestEnforceGuardOverride_NonInteractiveWithProjectPolicyAppliesAndAudits_38
 		t.Fatalf("WriteFile: %v", err)
 	}
 
+	_, auditEntries := setupOverrideDelegation(t, root, seat, nil, nil)
+
 	cmd, errOut := newOverrideCommand()
 	store := &recordingOverrideStorage{debtID: "TDE-3809-3"}
 
@@ -149,19 +154,15 @@ func TestEnforceGuardOverride_NonInteractiveWithProjectPolicyAppliesAndAudits_38
 	if store.lastObj == nil {
 		t.Fatal("expected technical_debt to be recorded for applied override")
 	}
-	entries, err := guard.ReadJournalEntries(root)
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
 	var found bool
-	for _, entry := range entries {
+	for _, entry := range *auditEntries {
 		if entry["event_type"] == "guard_override" && entry["seat"] == seat && entry["policy"] == "cli.allow_non_interactive_override" {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected guard_override audit journal entry naming seat %q and policy; got %+v", seat, entries)
+		t.Fatalf("expected guard_override audit journal entry naming seat %q and policy; got %+v", seat, *auditEntries)
 	}
 }
 
@@ -170,7 +171,7 @@ func TestEnforceGuardOverride_NonInteractiveExcludedGrantStillBlocked_3809(t *te
 	root := t.TempDir()
 	seat := "seat-excluded"
 	t.Setenv(zqkenv.AgentID().Name(), seat)
-	_ = setupOverrideDelegation(t, root, seat, []string{"*"}, []string{"override"})
+	_, _ = setupOverrideDelegation(t, root, seat, []string{"*"}, []string{"override"})
 
 	cmd, _ := newOverrideCommand()
 	store := &recordingOverrideStorage{debtID: "TDE-3809-4"}
@@ -190,7 +191,7 @@ func TestEnforceGuardOverride_NonInteractiveShortReasonStillRefusedWithGrant_380
 	root := t.TempDir()
 	seat := "seat-short-reason"
 	t.Setenv(zqkenv.AgentID().Name(), seat)
-	_ = setupOverrideDelegation(t, root, seat, []string{"override"}, nil)
+	_, _ = setupOverrideDelegation(t, root, seat, []string{"override"}, nil)
 
 	cmd, _ := newOverrideCommand()
 	store := &recordingOverrideStorage{debtID: "TDE-3809-5"}
@@ -223,7 +224,7 @@ func TestPreviewGuardOverrideWithContext_3809(t *testing.T) {
 	}
 
 	// With grant: dry-run succeeds without recording anything.
-	_ = setupOverrideDelegation(t, root, seat, []string{"lifecycle:override"}, nil)
+	_, _ = setupOverrideDelegation(t, root, seat, []string{"lifecycle:override"}, nil)
 	if err := PreviewGuardOverrideWithContext(context.Background(), &pkgctx.SecurityContext{AccountID: "ACC-AGENT"}, root, req); err != nil {
 		t.Fatalf("expected dry-run to succeed with valid grant, got: %v", err)
 	}

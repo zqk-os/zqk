@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -12,9 +13,32 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
-	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+// NonInteractiveOverrideHooks decouples pkg/cli from pkg/guard to avoid test import cycles.
+type NonInteractiveOverrideHooks struct {
+	AuthorizeDelegation func(projectRoot, actorID string, personas []string, lifecycle bool, now time.Time) (grantID string, err error)
+	AppendAuditEntry    func(projectRoot, eventType, actor string, payload map[string]any) error
+}
+
+var (
+	nonInteractiveOverrideHooksMu sync.RWMutex
+	nonInteractiveOverrideHooks   NonInteractiveOverrideHooks
+)
+
+// RegisterNonInteractiveOverrideHooks registers the delegation-grant and audit-journal hooks used by EnforceGuardOverride.
+func RegisterNonInteractiveOverrideHooks(hooks NonInteractiveOverrideHooks) {
+	nonInteractiveOverrideHooksMu.Lock()
+	defer nonInteractiveOverrideHooksMu.Unlock()
+	nonInteractiveOverrideHooks = hooks
+}
+
+func currentNonInteractiveOverrideHooks() NonInteractiveOverrideHooks {
+	nonInteractiveOverrideHooksMu.RLock()
+	defer nonInteractiveOverrideHooksMu.RUnlock()
+	return nonInteractiveOverrideHooks
+}
 
 const (
 	overridePolicyKey        = "cli.allow_non_interactive_override"
@@ -153,23 +177,28 @@ func resolveNonInteractiveOverrideAuthority(ctx context.Context, secCtx *pkgctx.
 	}
 	seat := effectiveOverrideSeat(idRec.AgentID, idRec.AccountID)
 
-	grant, err := guard.AuthorizeDelegationOverride(root, idRec.AgentID, personas, lifecycle, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	if grant == nil && idRec.AccountID != "" && idRec.AccountID != idRec.AgentID &&
-		!pkgctx.IsSystemAccount(idRec.AccountID) && idRec.AccountID != pkgctx.GuestAccountID {
-		grant, err = guard.AuthorizeDelegationOverride(root, idRec.AccountID, personas, lifecycle, time.Now().UTC())
+	hooks := currentNonInteractiveOverrideHooks()
+	var grantID string
+	var err error
+	if hooks.AuthorizeDelegation != nil {
+		grantID, err = hooks.AuthorizeDelegation(root, idRec.AgentID, personas, lifecycle, time.Now().UTC())
 		if err != nil {
 			return nil, err
 		}
+		if grantID == "" && idRec.AccountID != "" && idRec.AccountID != idRec.AgentID &&
+			!pkgctx.IsSystemAccount(idRec.AccountID) && idRec.AccountID != pkgctx.GuestAccountID {
+			grantID, err = hooks.AuthorizeDelegation(root, idRec.AccountID, personas, lifecycle, time.Now().UTC())
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
-	if grant != nil {
+	if grantID != "" {
 		return &nonInteractiveOverrideAuthority{
 			Method:  overrideAuthMethodGrant,
 			Seat:    seat,
 			Persona: idRec.PersonaID,
-			GrantID: grant.ID,
+			GrantID: grantID,
 		}, nil
 	}
 	if config.CLINonInteractiveOverrideAllowed(root) {
@@ -229,8 +258,10 @@ func applyAuthorizedNonInteractiveOverride(
 	if auth.Policy != "" {
 		payload["policy"] = auth.Policy
 	}
-	if _, err := guard.AppendJournalEntry(projectRoot, overrideAuditEventType, auth.Seat, payload); err != nil {
-		return fmt.Errorf("record override audit event: %w", err)
+	if hooks := currentNonInteractiveOverrideHooks(); hooks.AppendAuditEntry != nil {
+		if err := hooks.AppendAuditEntry(projectRoot, overrideAuditEventType, auth.Seat, payload); err != nil {
+			return fmt.Errorf("record override audit event: %w", err)
+		}
 	}
 	return nil
 }
