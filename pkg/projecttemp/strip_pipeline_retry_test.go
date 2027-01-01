@@ -33,8 +33,12 @@ func TestRunIsolatedRootStrip_RetriesTransientDirectoryNotEmpty(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				_ = fileutil.MkdirAll(procDir, 0o750)
-				_ = fileutil.WriteFile(filepath.Join(procDir, "late.yaml"), []byte("late: true\n"), 0o600)
+				if err := fileutil.MkdirAll(procDir, 0o750); err != nil {
+					continue
+				}
+				if err := fileutil.WriteFile(filepath.Join(procDir, "late.yaml"), []byte("late: true\n"), 0o600); err != nil {
+					continue
+				}
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
