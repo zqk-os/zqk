@@ -195,6 +195,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [screencap](./screencap/) | `github.com/zqk-os/zqk/pkg/screencap` | 2+5 | 5 | - | ✅ [README](./screencap/README.md) | pkg/screencap provides headless and interactive terminal automation coupled with native screen, window, and rectangular region... |
 | [search](./search/) | `github.com/zqk-os/zqk/pkg/search` | 32+35 | 35 | interceptor | ✅ [README](./search/README.md) | pkg/search provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural quer... |
 | [seatworker](./seatworker/) | `github.com/zqk-os/zqk/pkg/seatworker` | 1+5 | 5 | - | ✅ [README](./seatworker/README.md) | pkg/seatworker provides OS supervisor installation and lifecycle management for persistent autonomous agent worker processes (z... |
+| [secretstore](./secretstore/) | `github.com/zqk-os/zqk/pkg/secretstore` | 8+1 | 1 | - | ❌ - | A unified, zero-CGO credential storage abstraction backed by OS keychains (macOS Keychain, Linux Secret Service) with an Argon2... |
 | [security](./security/) | `github.com/zqk-os/zqk/pkg/security` | 4+7 | 7 | secretpatterns | ❌ - | Security policies, credential isolation, and capability verification. |
 | [semantic](./semantic/) | `github.com/zqk-os/zqk/pkg/semantic` | 5+9 | 9 | graph, translator | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
 | [service](./service/) | `github.com/zqk-os/zqk/pkg/service` | 6+6 | 6 | - | ❌ - | Core service lifecycle, daemon startup, and background worker orchestration. |
@@ -533,6 +534,7 @@ pkg/
 ├── search/          # pkg/search provides an in-process, pure-Go code search engin
 │   └── interceptor/
 ├── seatworker/          # pkg/seatworker provides OS supervisor installation and lifec
+├── secretstore/          # A unified, zero-CGO credential storage abstraction backed by
 ├── security/          # Security policies, credential isolation, and capability veri
 │   └── secretpatterns/
 ├── semantic/          # Use of this source code is governed by an Apache-2.0 license
