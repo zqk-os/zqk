@@ -42,7 +42,12 @@ func NewPrepareContextCmd() *cobra.Command {
 	if cmd.Flags().Lookup("max-tokens") == nil {
 		cmd.Flags().Int("max-tokens", 0, "Optional fail-closed token budget ceiling for composed context")
 	}
-	cmd.RunE = cli.WithProcessor(runPrepareContext)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if _, err := cli.RequireInitializedProjectRoot(cmd); err != nil {
+			return err
+		}
+		return cli.WithProcessor(runPrepareContext)(cmd, args)
+	}
 	return cmd
 }
 
