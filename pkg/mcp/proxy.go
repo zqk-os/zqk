@@ -148,8 +148,8 @@ func (p *ProxyDaemon) resolveDaemonToken() string {
 	if tok != "" {
 		return tok
 	}
-	if root != "" {
-		return ReadLoopbackDaemonToken(root)
+	if tok, source, tokenFile := ResolveLoopbackWatchToken(root, false); tok != "" && (source != "" || tokenFile != "") {
+		return tok
 	}
 	return ""
 }
@@ -630,6 +630,10 @@ func (p *ProxyDaemon) writeDaemonJSONRPC(writer *bufio.Writer, payload map[strin
 }
 
 func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, tlsOpts ClientTLSOptions) error {
+	return p.initializeRPCConnWithClientName(br, writer, tlsOpts, feedSteerProbeClientID, tlsOpts.Enabled())
+}
+
+func (p *ProxyDaemon) initializeRPCConnWithClientName(br *bufio.Reader, writer *bufio.Writer, tlsOpts ClientTLSOptions, clientName string, checkInitErr bool) error {
 	initCaps := map[string]any{}
 	if !tlsOpts.HasClientCert() {
 		if tok := p.resolveDaemonToken(); tok != "" {
@@ -643,7 +647,7 @@ func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, 
 		"params": map[string]any{
 			"protocolVersion":            "2024-11-05",
 			objects.FieldKeyCapabilities: initCaps,
-			"clientInfo":                 map[string]any{objects.FieldKeyName: feedSteerProbeClientID, objects.FieldKeyVersion: "dev"},
+			"clientInfo":                 map[string]any{objects.FieldKeyName: clientName, objects.FieldKeyVersion: "dev"},
 		},
 	}, "initialize"); err != nil {
 		return err
@@ -652,7 +656,7 @@ func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, 
 	if rErr != nil {
 		return errfmt.Newf("read initialize response").Wrap(rErr)
 	}
-	if tlsOpts.Enabled() {
+	if checkInitErr {
 		var initResp struct {
 			Error *struct {
 				Message string `json:"message"`
@@ -666,6 +670,17 @@ func (p *ProxyDaemon) initializeRPCConn(br *bufio.Reader, writer *bufio.Writer, 
 		}
 	}
 	return nil
+}
+
+// ProbeWatchAuth dials the MCP daemon and verifies whether a daemon-backed
+// feed watch subscriber can authenticate via initialize.
+func (p *ProxyDaemon) ProbeWatchAuth(ctx context.Context) error {
+	conn, br, writer, tlsOpts, err := p.openEphemeralRPCConn(ctx, "watch auth probe")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return p.initializeRPCConnWithClientName(br, writer, tlsOpts, IDEProxySubscriberClientID, true)
 }
 
 func (p *ProxyDaemon) openEphemeralRPCConn(ctx context.Context, opName string) (net.Conn, *bufio.Reader, *bufio.Writer, ClientTLSOptions, error) {
