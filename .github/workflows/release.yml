@@ -45,6 +45,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
@@ -84,69 +85,89 @@ jobs:
           PUBLISH_ASSETS="true"
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-            if [ "${REF}" != "refs/heads/main" ]; then
-              echo "FAIL: releases may only be cut off refs/heads/main (got ${REF})" >&2
-              exit 1
-            fi
-
-            if [ "${RERUN}" = "true" ]; then
-              LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
-              if [ -z "${LATEST_TAG}" ]; then
-                echo "FAIL: rerun_latest requires an existing release tag; none found" >&2
-                exit 1
-              fi
-              TAG="${INPUT_VERSION:-${LATEST_TAG}}"
-              if [ "${TAG}" != "${LATEST_TAG}" ]; then
-                echo "FAIL: rerun_latest only re-runs the latest release tag ${LATEST_TAG} (got ${TAG})" >&2
-                exit 1
-              fi
-              if gh release view "${TAG}" --repo "${REPO}" --json tagName >/dev/null 2>&1; then
-                PUBLISH_ASSETS="false"
-                echo "Re-running docs portal stage for published release ${TAG}; tagging, GoReleaser, and container publish are skipped"
-              else
-                echo "Resuming release ${TAG}: no GitHub Release exists yet, so the docs portal, GoReleaser, and container publish run against the existing tag; tagging is skipped"
-              fi
-            elif [ -n "${INPUT_VERSION}" ]; then
-              TAG="${INPUT_VERSION}"
+            if [[ "${REF}" == refs/tags/* ]]; then
+              TAG="${REF_NAME}"
               if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-                echo "FAIL: explicit version '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
+                echo "FAIL: dispatched tag '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
                 exit 1
               fi
-            else
-              LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
-              if [ -z "${LATEST_TAG}" ]; then
-                MAJOR=0; MINOR=1; PATCH=0
-                TAG="v0.1.0"
-              else
-                STRIPPED="${LATEST_TAG#v}"
-                IFS='.' read -r MAJOR MINOR PATCH <<< "${STRIPPED}"
-                case "${INPUT_BUMP:-minor}" in
-                  patch)
-                    TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
-                    ;;
-                  minor)
-                    TAG="v${MAJOR}.$((MINOR + 1)).0"
-                    ;;
-                  major)
-                    TAG="v$((MAJOR + 1)).0.0"
-                    ;;
-                  *)
-                    echo "FAIL: unsupported bump level '${INPUT_BUMP}'" >&2
-                    exit 1
-                    ;;
-                esac
-
-                COMMITS_SINCE="$(git rev-list --count "${LATEST_TAG}..HEAD")"
-                if [ "${COMMITS_SINCE}" -eq 0 ]; then
-                  echo "FAIL: main has 0 commits since latest release tag ${LATEST_TAG}" >&2
-                  exit 1
+              if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+                echo "FAIL: dispatched tag ${TAG} does not exist" >&2
+                exit 1
+              fi
+              if [ "${RERUN}" = "true" ]; then
+                if gh release view "${TAG}" --repo "${REPO}" --json tagName >/dev/null 2>&1; then
+                  PUBLISH_ASSETS="false"
+                  echo "Re-running docs portal stage for published release ${TAG}; tagging, GoReleaser, and container publish are skipped"
+                else
+                  echo "Resuming release ${TAG}: no GitHub Release exists yet, so the docs portal, GoReleaser, and container publish run against the existing tag; tagging is skipped"
                 fi
               fi
-            fi
+            else
+              if [ "${REF}" != "refs/heads/main" ]; then
+                echo "FAIL: releases may only be cut off refs/heads/main (got ${REF})" >&2
+                exit 1
+              fi
 
-            if [ "${RERUN}" != "true" ] && git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-              echo "FAIL: tag ${TAG} already exists; to resume or re-run the latest release, dispatch with -f rerun_latest=true" >&2
-              exit 1
+              if [ "${RERUN}" = "true" ]; then
+                LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+                if [ -z "${LATEST_TAG}" ]; then
+                  echo "FAIL: rerun_latest requires an existing release tag; none found" >&2
+                  exit 1
+                fi
+                TAG="${INPUT_VERSION:-${LATEST_TAG}}"
+                if [ "${TAG}" != "${LATEST_TAG}" ]; then
+                  echo "FAIL: rerun_latest only re-runs the latest release tag ${LATEST_TAG} (got ${TAG})" >&2
+                  exit 1
+                fi
+                if gh release view "${TAG}" --repo "${REPO}" --json tagName >/dev/null 2>&1; then
+                  PUBLISH_ASSETS="false"
+                  echo "Re-running docs portal stage for published release ${TAG}; tagging, GoReleaser, and container publish are skipped"
+                else
+                  echo "Resuming release ${TAG}: no GitHub Release exists yet, so the docs portal, GoReleaser, and container publish run against the existing tag; tagging is skipped"
+                fi
+              elif [ -n "${INPUT_VERSION}" ]; then
+                TAG="${INPUT_VERSION}"
+                if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+                  echo "FAIL: explicit version '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
+                  exit 1
+                fi
+              else
+                LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+                if [ -z "${LATEST_TAG}" ]; then
+                  MAJOR=0; MINOR=1; PATCH=0
+                  TAG="v0.1.0"
+                else
+                  STRIPPED="${LATEST_TAG#v}"
+                  IFS='.' read -r MAJOR MINOR PATCH <<< "${STRIPPED}"
+                  case "${INPUT_BUMP:-minor}" in
+                    patch)
+                      TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+                      ;;
+                    minor)
+                      TAG="v${MAJOR}.$((MINOR + 1)).0"
+                      ;;
+                    major)
+                      TAG="v$((MAJOR + 1)).0.0"
+                      ;;
+                    *)
+                      echo "FAIL: unsupported bump level '${INPUT_BUMP}'" >&2
+                      exit 1
+                      ;;
+                  esac
+
+                  COMMITS_SINCE="$(git rev-list --count "${LATEST_TAG}..HEAD")"
+                  if [ "${COMMITS_SINCE}" -eq 0 ]; then
+                    echo "FAIL: main has 0 commits since latest release tag ${LATEST_TAG}" >&2
+                    exit 1
+                  fi
+                fi
+              fi
+
+              if [ "${RERUN}" != "true" ] && git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+                echo "FAIL: tag ${TAG} already exists; to resume or re-run the latest release, dispatch with -f rerun_latest=true" >&2
+                exit 1
+              fi
             fi
           else
             TAG="${REF_NAME}"
@@ -227,7 +248,7 @@ jobs:
           fi
 
       - name: Cut Annotated Release Tag on Main
-        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.rerun != 'true' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.rerun != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
@@ -246,10 +267,26 @@ jobs:
             -f sha="${TAG_OBJ_SHA}" >/dev/null
           echo "Created annotated tag ${RELEASE_TAG} at ${COMMIT_SHA} (tag object ${TAG_OBJ_SHA})"
 
+      - name: Dispatch Tag-Pinned Release Workflow
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.resolve.outputs.dry_run != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          RERUN: ${{ steps.resolve.outputs.rerun }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "${RERUN}" = "true" ]; then
+            gh workflow run release.yml --repo "${REPO}" --ref "refs/tags/${RELEASE_TAG}" -f rerun_latest=true
+          else
+            gh workflow run release.yml --repo "${REPO}" --ref "refs/tags/${RELEASE_TAG}"
+          fi
+          echo "Dispatched tag-pinned release workflow for ${RELEASE_TAG} (rerun=${RERUN})"
+
   goreleaser:
     name: Build, Sign & Publish Release
     needs: [prepare, docs-portal]
-    if: ${{ needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
+    if: ${{ startsWith(github.ref, 'refs/tags/') && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -335,7 +372,7 @@ jobs:
   publish-containers:
     name: Publish Container Images
     needs: [prepare, goreleaser]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/') && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.publish_assets == 'true' }}
     permissions:
       contents: read
       packages: write
@@ -349,7 +386,7 @@ jobs:
   docs-portal:
     name: Build & Verify Docs Portal
     needs: prepare
-    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+    if: ${{ startsWith(github.ref, 'refs/tags/') && needs.prepare.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
