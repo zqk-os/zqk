@@ -115,37 +115,56 @@ func EnsureUserBinaryStoreSymlinkFor(homeDir, goos, goarch string) (storeDir, li
 	}
 
 	relTarget := filepath.Join(tag, RepoBinDir)
-	if info, statErr := fileutil.Lstat(linkPath); statErr == nil {
-		if info.Mode()&fileutil.ModeSymlink != 0 {
-			if cur, readErr := fileutil.Readlink(linkPath); readErr == nil && cur == relTarget {
-				return storeDir, linkPath, false, nil
-			}
-		} else if info.IsDir() {
-			entries, readDirErr := fileutil.ReadDir(linkPath)
-			if readDirErr != nil {
-				return emptyValue, emptyValue, false, fmt.Errorf("inspect existing directory %s: %w", linkPath, readDirErr)
-			}
-			if len(entries) > 0 {
-				return emptyValue, emptyValue, false, fmt.Errorf("existing %s is a non-empty directory; move or remove it to enable OS/arch binary store symlink", linkPath)
-			}
-			if remErr := fileutil.Remove(linkPath); remErr != nil {
-				return emptyValue, emptyValue, false, fmt.Errorf("remove empty directory %s: %w", linkPath, remErr)
-			}
-		} else {
-			return emptyValue, emptyValue, false, fmt.Errorf("existing %s is not a symlink; remove it to enable OS/arch binary store symlink", linkPath)
-		}
-	} else if !fileutil.IsNotExist(statErr) {
-		return emptyValue, emptyValue, false, fmt.Errorf("stat %s: %w", linkPath, statErr)
+	alreadyReady, err := prepareActiveBinSymlinkTarget(linkPath, relTarget)
+	if err != nil {
+		return emptyValue, emptyValue, false, err
+	}
+	if alreadyReady {
+		return storeDir, linkPath, false, nil
 	}
 
 	tmpLink := fmt.Sprintf("%s.tmp.%d", linkPath, os.Getpid())
-	_ = fileutil.Remove(tmpLink)
+	if remErr := fileutil.Remove(tmpLink); remErr != nil && !fileutil.IsNotExist(remErr) {
+		return emptyValue, emptyValue, false, fmt.Errorf("remove stale temporary symlink %s: %w", tmpLink, remErr)
+	}
 	if err := fileutil.Symlink(relTarget, tmpLink); err != nil {
 		return emptyValue, emptyValue, false, fmt.Errorf("create temporary symlink %s -> %s: %w", tmpLink, relTarget, err)
 	}
 	if err := fileutil.Rename(tmpLink, linkPath); err != nil {
-		_ = fileutil.Remove(tmpLink)
+		if cleanupErr := fileutil.Remove(tmpLink); cleanupErr != nil && !fileutil.IsNotExist(cleanupErr) {
+			return emptyValue, emptyValue, false, fmt.Errorf("activate binary store symlink %s -> %s: %w (cleanup %v)", linkPath, relTarget, err, cleanupErr)
+		}
 		return emptyValue, emptyValue, false, fmt.Errorf("activate binary store symlink %s -> %s: %w", linkPath, relTarget, err)
 	}
 	return storeDir, linkPath, true, nil
+}
+
+func prepareActiveBinSymlinkTarget(linkPath, relTarget string) (bool, error) {
+	info, statErr := fileutil.Lstat(linkPath)
+	if statErr != nil {
+		if !fileutil.IsNotExist(statErr) {
+			return false, fmt.Errorf("stat %s: %w", linkPath, statErr)
+		}
+		return false, nil
+	}
+	if info.Mode()&fileutil.ModeSymlink != 0 {
+		if cur, readErr := fileutil.Readlink(linkPath); readErr == nil && cur == relTarget {
+			return true, nil
+		}
+		return false, nil
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("existing %s is not a symlink; remove it to enable OS/arch binary store symlink", linkPath)
+	}
+	entries, readDirErr := fileutil.ReadDir(linkPath)
+	if readDirErr != nil {
+		return false, fmt.Errorf("inspect existing directory %s: %w", linkPath, readDirErr)
+	}
+	if len(entries) > 0 {
+		return false, fmt.Errorf("existing %s is a non-empty directory; move or remove it to enable OS/arch binary store symlink", linkPath)
+	}
+	if remErr := fileutil.Remove(linkPath); remErr != nil {
+		return false, fmt.Errorf("remove empty directory %s: %w", linkPath, remErr)
+	}
+	return false, nil
 }
