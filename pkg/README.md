@@ -160,7 +160,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [packagereadme](./packagereadme/) | `github.com/zqk-os/zqk/pkg/packagereadme` | 2+3 | 3 | - | ❌ - | Generates and verifies pkg/README.md and internal/README.md package catalog indexes so documentation cannot drift from the live... |
 | [packaging](./packaging/) | `github.com/zqk-os/zqk/pkg/packaging` | 1+3 | 3 | - | ❌ - | Software packaging, artifact creation, and distribution archive assembly. |
 | [packrecord](./packrecord/) | `github.com/zqk-os/zqk/pkg/packrecord` | 1+6 | 6 | - | ❌ - | Verifies an uploaded spec pack and records its specs so those kinds load as typed objects. Spec-only packs need no rebuild. |
-| [paths](./paths/) | `github.com/zqk-os/zqk/pkg/paths` | 22+35 | 35 | - | ❌ - | Canonical project directory paths, file location resolvers, and path safety. |
+| [paths](./paths/) | `github.com/zqk-os/zqk/pkg/paths` | 23+36 | 36 | - | ❌ - | Canonical project directory paths, file location resolvers, and path safety. |
 | [pipeline](./pipeline/) | `github.com/zqk-os/zqk/pkg/pipeline` | 26+27 | 27 | plugins | ✅ [README](./pipeline/README.md) | This package provides a robust builder and runtime for the standardized data pipeline lifecycle, enabling structured, multi-sta... |
 | [pipelinepack](./pipelinepack/) | `github.com/zqk-os/zqk/pkg/pipelinepack` | 1+1 | 1 | - | ❌ - | Pipeline and task workflow step pack. |
 | [pki](./pki/) | `github.com/zqk-os/zqk/pkg/pki` | 1+1 | 1 | - | ❌ - | Human-controlled Project CA initialization and session-bound agent X.509 certificate issuance, claim extraction, and verification. |

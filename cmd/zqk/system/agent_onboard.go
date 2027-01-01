@@ -96,6 +96,10 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 					logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
 				}
 			}
+			ensureInitGitignore(root, logger)
+			if _, err := paths.ProvisionProjectBinSymlinks(root); err != nil {
+				logging.Fluent(logger).Warn("Failed to provision project bin symlinks during agent-onboard").WithError(err).Log()
+			}
 			if err := EnsureGitHooks(root, logger); err != nil {
 				logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook during agent-onboard").WithError(err).Log()
 			}
