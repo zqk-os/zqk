@@ -47,7 +47,7 @@ var (
 	bridgeNotifyNow      = func() time.Time { return time.Now().UTC() }
 	bridgeNotifyGetenv   = os.Getenv
 	bridgeNotifyEgressFn = func() (*bridge.EgressRouter, []string, error) {
-		return buildEgressRouterFromEnv(bridgeNotifyGetenv)
+		return buildEgressRouterWithStore(context.Background(), openDefaultBridgeSecretStore(), bridgeNotifyGetenv)
 	}
 )
 
