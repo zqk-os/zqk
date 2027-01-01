@@ -91,6 +91,15 @@ func (cs *mcpConnectionState) setSessionID(sessionID string) {
 	})
 }
 
+func (cs *mcpConnectionState) getSessionID() string {
+	if cs == nil {
+		return ""
+	}
+	return concurrency.WithRLocked(&cs.mu, func() string {
+		return cs.sessionID
+	})
+}
+
 func (cs *mcpConnectionState) getAllowedFormats() []string {
 	if cs == nil {
 		return nil

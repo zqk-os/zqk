@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/pki"
 )
 
 const (
@@ -19,7 +22,23 @@ const (
 	mtlsURISchemeZQK           = "zqk"
 	mtlsURISchemeSPIFFE        = "spiffe"
 	mtlsURIAccountSegment      = "account"
+	mtlsURISessionSegment      = "session"
+	mtlsURISeatSegment         = "seat"
 )
+
+// SessionVerifier validates whether a Knowledge Kernel session (SES-*) is active
+// and not revoked or expired. Returning a non-nil error rejects authentication.
+type SessionVerifier interface {
+	VerifySession(ctx context.Context, sessionID, accountID string) error
+}
+
+// SessionVerifierFunc adapts a function to SessionVerifier.
+type SessionVerifierFunc func(ctx context.Context, sessionID, accountID string) error
+
+// VerifySession invokes the adapted function.
+func (f SessionVerifierFunc) VerifySession(ctx context.Context, sessionID, accountID string) error {
+	return f(ctx, sessionID, accountID)
+}
 
 var errNoVerifiedMTLSClientCert = errors.New("no verified mTLS client certificate")
 
@@ -342,6 +361,16 @@ func (s *Server) authenticateFromVerifiedMTLS(ctx context.Context, clientInfo ma
 		return nil, emptyValue, false, nil
 	}
 
+	projectRoot := s.GetProjectRoot()
+	if projectRoot == emptyValue && s.initCtx != nil {
+		projectRoot = s.initCtx.ProjectRoot
+	}
+
+	leaf := tlsState.VerifiedChains[0][0]
+	if hasAgentCertProperties(leaf) {
+		return s.authenticateAgentCertMTLS(ctx, leaf, projectRoot, clientInfo, initParams)
+	}
+
 	identity, err := extractVerifiedMTLSIdentity(tlsState)
 	if err != nil {
 		return nil, emptyValue, true, &JSONRPCError{
@@ -350,12 +379,27 @@ func (s *Server) authenticateFromVerifiedMTLS(ctx context.Context, clientInfo ma
 		}
 	}
 
-	projectRoot := s.GetProjectRoot()
-	if projectRoot == emptyValue && s.initCtx != nil {
-		projectRoot = s.initCtx.ProjectRoot
+	resolvedAccountID, roles, permissions, err := s.resolveAndVerifyMTLSAccount(identity, projectRoot, clientInfo, initParams)
+	if err != nil {
+		return nil, emptyValue, true, err
 	}
 
-	resolvedAccountID, roles, permissions, err := s.resolveVerifiedMTLSAccount(identity, projectRoot)
+	clientInfo = applyAuthenticatedClientInfo(clientInfo, resolvedAccountID, roles, permissions)
+
+	if s.getTraceWriter() != nil {
+		s.traceLogf("[MCP_INFO] Authenticated mTLS client certificate: account_id=%s", resolvedAccountID)
+	}
+	return clientInfo, resolvedAccountID, true, nil
+}
+
+func (s *Server) authenticateAgentCertMTLS(
+	ctx context.Context,
+	leaf *x509.Certificate,
+	projectRoot string,
+	clientInfo map[string]any,
+	initParams InitializeParams,
+) (map[string]any, string, bool, error) {
+	claims, err := extractVerifiedAgentCertClaims(leaf, projectRoot, s.getExpectedProjectID())
 	if err != nil {
 		return nil, emptyValue, true, &JSONRPCError{
 			Code:    Unauthenticated,
@@ -363,14 +407,59 @@ func (s *Server) authenticateFromVerifiedMTLS(ctx context.Context, clientInfo ma
 		}
 	}
 
-	if err := verifyClaimedAccountMatchesMTLS(projectRoot, resolvedAccountID, clientInfo, initParams); err != nil {
+	if err := s.verifyMTLSSession(ctx, claims.SessionID, claims.AccountID); err != nil {
+		return nil, emptyValue, true, &JSONRPCError{
+			Code:    Unauthenticated,
+			Message: fmt.Sprintf("Authentication failed: %v", err),
+		}
+	}
+
+	resolvedAccountID, accountRoles, permissions, err := s.resolveAndVerifyMTLSAccount(claims.AccountID, projectRoot, clientInfo, initParams)
+	if err != nil {
 		return nil, emptyValue, true, err
 	}
 
+	effectiveRoles := claims.Roles
+	if len(effectiveRoles) == 0 {
+		effectiveRoles = accountRoles
+	}
+
+	clientInfo = applyAuthenticatedClientInfo(clientInfo, resolvedAccountID, effectiveRoles, permissions)
+	clientInfo[clientInfoSessionID] = claims.SessionID
+	clientInfo["project_id"] = claims.ProjectID
+	clientInfo[objects.FieldKeySeatID] = claims.SeatID
+
+	if s.getTraceWriter() != nil {
+		s.traceLogf("[MCP_INFO] Authenticated Project CA mTLS agent certificate: account_id=%s session_id=%s project_id=%s",
+			resolvedAccountID, claims.SessionID, claims.ProjectID)
+	}
+	return clientInfo, resolvedAccountID, true, nil
+}
+
+func (s *Server) resolveAndVerifyMTLSAccount(
+	identityOrAccount string,
+	projectRoot string,
+	clientInfo map[string]any,
+	initParams InitializeParams,
+) (string, []string, []string, error) {
+	resolvedAccountID, roles, permissions, err := s.resolveVerifiedMTLSAccount(identityOrAccount, projectRoot)
+	if err != nil {
+		return emptyValue, nil, nil, &JSONRPCError{
+			Code:    Unauthenticated,
+			Message: fmt.Sprintf("Authentication failed: %v", err),
+		}
+	}
+	if err := verifyClaimedAccountMatchesMTLS(projectRoot, resolvedAccountID, clientInfo, initParams); err != nil {
+		return emptyValue, nil, nil, err
+	}
+	return resolvedAccountID, roles, permissions, nil
+}
+
+func applyAuthenticatedClientInfo(clientInfo map[string]any, accountID string, roles, permissions []string) map[string]any {
 	if clientInfo == nil {
 		clientInfo = make(map[string]any)
 	}
-	clientInfo[clientInfoAccountID] = resolvedAccountID
+	clientInfo[clientInfoAccountID] = accountID
 	delete(clientInfo, clientInfoRoles)
 	delete(clientInfo, clientInfoPermissions)
 	if len(roles) > 0 {
@@ -379,11 +468,127 @@ func (s *Server) authenticateFromVerifiedMTLS(ctx context.Context, clientInfo ma
 	if len(permissions) > 0 {
 		clientInfo[clientInfoPermissions] = stringsToAnySlice(permissions)
 	}
+	return clientInfo
+}
 
-	if s.getTraceWriter() != nil {
-		s.traceLogf("[MCP_INFO] Authenticated mTLS client certificate: account_id=%s", resolvedAccountID)
+func hasAgentCertProperties(leaf *x509.Certificate) bool {
+	if leaf == nil {
+		return false
 	}
-	return clientInfo, resolvedAccountID, true, nil
+	for _, ext := range leaf.Extensions {
+		if ext.Id.Equal(pki.OIDAccountID) ||
+			ext.Id.Equal(pki.OIDRoles) ||
+			ext.Id.Equal(pki.OIDSessionID) ||
+			ext.Id.Equal(pki.OIDProjectID) {
+			return true
+		}
+	}
+	for _, u := range leaf.URIs {
+		if u != nil && strings.EqualFold(u.Scheme, mtlsURISchemeZQK) &&
+			(strings.EqualFold(u.Host, mtlsURISessionSegment) || strings.EqualFold(u.Host, mtlsURISeatSegment)) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractVerifiedAgentCertClaims(leaf *x509.Certificate, projectRoot, expectedProjectID string) (pki.AgentCertClaims, error) {
+	if leaf == nil {
+		return pki.AgentCertClaims{}, errNoVerifiedMTLSClientCert
+	}
+	now := time.Now().UTC()
+	var claims pki.AgentCertClaims
+	var err error
+	if projectRoot != emptyValue {
+		_, pool, caErr := pki.LoadProjectCA(projectRoot)
+		switch {
+		case caErr == nil:
+			claims, err = pki.VerifyAgentCert(leaf, pool, now)
+		case errors.Is(caErr, pki.ErrMissingProjectCA):
+			if err = verifyCertificateTimeBounds(leaf, now); err == nil {
+				claims, err = pki.ParseAgentCertClaims(leaf)
+			}
+		default:
+			return pki.AgentCertClaims{}, caErr
+		}
+	} else {
+		if err = verifyCertificateTimeBounds(leaf, now); err == nil {
+			claims, err = pki.ParseAgentCertClaims(leaf)
+		}
+	}
+	if err != nil {
+		return pki.AgentCertClaims{}, err
+	}
+	if expectedProjectID != emptyValue && claims.ProjectID != expectedProjectID {
+		return pki.AgentCertClaims{}, errfmt.Errorf("mTLS certificate project_id %q does not match expected project %q", claims.ProjectID, expectedProjectID)
+	}
+	return claims, nil
+}
+
+func verifyCertificateTimeBounds(leaf *x509.Certificate, now time.Time) error {
+	if now.Before(leaf.NotBefore) {
+		return errfmt.Errorf("mTLS client certificate is not yet valid (not_before=%s)", leaf.NotBefore.Format(time.RFC3339))
+	}
+	if now.After(leaf.NotAfter) {
+		return errfmt.Errorf("mTLS client certificate is expired (not_after=%s)", leaf.NotAfter.Format(time.RFC3339))
+	}
+	return nil
+}
+
+func (s *Server) verifyMTLSSession(ctx context.Context, sessionID, accountID string) error {
+	if verifier := s.getSessionVerifier(); verifier != nil {
+		return verifier.VerifySession(ctx, sessionID, accountID)
+	}
+	if s.storageProvider != nil {
+		sessionObj, err := s.storageProvider.Read(ctx, pkgctx.NewSystemSecurityContext(), sessionID)
+		if err != nil {
+			return errfmt.Errorf("session %q verification failed: %v", sessionID, err)
+		}
+		return ValidateKernelSessionObject(sessionObj, accountID, time.Now().UTC())
+	}
+	return nil
+}
+
+// ValidateKernelSessionObject checks that a Knowledge Kernel session object (SES-*) is active,
+// not revoked, not expired, and (when account_id is recorded) bound to expectedAccountID.
+func ValidateKernelSessionObject(sessionObj map[string]any, expectedAccountID string, now time.Time) error {
+	if sessionObj == nil {
+		return errfmt.Errorf("session not found")
+	}
+	if kind := strings.TrimSpace(objects.GetString(sessionObj, objects.FieldKeyKind)); kind != emptyValue &&
+		kind != objects.KindZqkSession && kind != objects.KindMcpSession {
+		return errfmt.Errorf("object kind %q is not a session", kind)
+	}
+	if revoked, ok := sessionObj[objects.FieldKeyRevoked].(bool); ok && revoked {
+		return errfmt.Errorf("session is revoked")
+	}
+	if revokedAt := strings.TrimSpace(objects.GetString(sessionObj, objects.FieldKeyRevokedAt)); revokedAt != emptyValue {
+		return errfmt.Errorf("session is revoked (revoked_at=%s)", revokedAt)
+	}
+	status := strings.ToLower(strings.TrimSpace(objects.GetString(sessionObj, objects.FieldKeyStatus)))
+	switch status {
+	case objects.ObjectStatusActive, objects.ObjectStatusInProgress, "open":
+	default:
+		return errfmt.Errorf("session is not active (status=%q)", status)
+	}
+	if expiresRaw := strings.TrimSpace(objects.GetString(sessionObj, "expires_at")); expiresRaw != emptyValue {
+		exp, err := time.Parse(time.RFC3339Nano, expiresRaw)
+		if err != nil {
+			return errfmt.Errorf("session has invalid expires_at %q", expiresRaw)
+		}
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		if !now.Before(exp) {
+			return errfmt.Errorf("session is expired (expires_at=%s)", expiresRaw)
+		}
+	}
+	if expectedAccountID != emptyValue {
+		if sessAcc := strings.TrimSpace(objects.GetString(sessionObj, objects.FieldKeyAccountID)); sessAcc != emptyValue && sessAcc != expectedAccountID {
+			return errfmt.Errorf("session account_id %q does not match certificate account_id %q", sessAcc, expectedAccountID)
+		}
+	}
+	return nil
 }
 
 func stringsToAnySlice(values []string) []any {
