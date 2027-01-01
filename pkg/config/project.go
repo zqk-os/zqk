@@ -1,6 +1,8 @@
 package config
 
 import (
+	"strings"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -80,4 +82,14 @@ func GetLogLevel(projectRoot string) string {
 		return s
 	}
 	return emptyPath
+}
+
+// CLINonInteractiveOverrideAllowed reports whether the project policy
+// (cli.allow_non_interactive_override) explicitly enables non-interactive overrides.
+func CLINonInteractiveOverrideAllowed(projectRoot string) bool {
+	if strings.TrimSpace(projectRoot) == emptyPath {
+		return false
+	}
+	cfg := LoadForRoot(projectRoot)
+	return cfg != nil && cfg.CLI.AllowNonInteractiveOverride != nil && *cfg.CLI.AllowNonInteractiveOverride
 }

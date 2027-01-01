@@ -214,3 +214,64 @@ func TestDelegationGrant_ExportImportAcrossKernels(t *testing.T) {
 	assert.Equal(t, grant.ID, applicable[0].Grant.ID)
 	assert.True(t, applicable[0].Valid)
 }
+
+func TestAuthorizeDelegationOverride_3809(t *testing.T) {
+	root, signer, _ := setupDelegationTestKernel(t)
+	store, err := NewDelegationGrantStore(root)
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+
+	// Grant with object:override allows non-lifecycle override, not lifecycle-only unless override/object:override is allowed.
+	// Wait: OverrideInstructionClasses(true) includes override, object:override, lifecycle:override.
+	// A grant with steer only does NOT authorize override.
+	_, err = store.IssueDelegationGrant(IssueDelegationGrantRequest{
+		Delegator:                 "operator-alice",
+		DelegateSeat:              "seat-no-override",
+		AllowedInstructionClasses: []string{"steer"},
+		Reason:                    "Steer only",
+		ExpiresIn:                 time.Hour,
+		Now:                       now,
+	}, signer)
+	require.NoError(t, err)
+
+	g, err := AuthorizeDelegationOverride(root, "seat-no-override", nil, true, now.Add(time.Minute))
+	require.NoError(t, err)
+	assert.Nil(t, g)
+
+	// Grant with lifecycle:override authorizes lifecycle override, not non-lifecycle object override.
+	lifeGrant, err := store.IssueDelegationGrant(IssueDelegationGrantRequest{
+		Delegator:                 "operator-alice",
+		DelegateSeat:              "seat-life",
+		AllowedInstructionClasses: []string{"lifecycle:override"},
+		Reason:                    "Lifecycle override",
+		ExpiresIn:                 time.Hour,
+		Now:                       now,
+	}, signer)
+	require.NoError(t, err)
+
+	g, err = AuthorizeDelegationOverride(root, "seat-life", nil, true, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.NotNil(t, g)
+	assert.Equal(t, lifeGrant.ID, g.ID)
+
+	g, err = AuthorizeDelegationOverride(root, "seat-life", nil, false, now.Add(time.Minute))
+	require.NoError(t, err)
+	assert.Nil(t, g)
+
+	// Wildcard with explicit exclusion of "override" is rejected.
+	_, err = store.IssueDelegationGrant(IssueDelegationGrantRequest{
+		Delegator:                 "operator-alice",
+		DelegateSeat:              "seat-excluded",
+		AllowedInstructionClasses: []string{"*"},
+		Exclusions:                []string{"override"},
+		Reason:                    "All except override",
+		ExpiresIn:                 time.Hour,
+		Now:                       now,
+	}, signer)
+	require.NoError(t, err)
+
+	g, err = AuthorizeDelegationOverride(root, "seat-excluded", nil, true, now.Add(time.Minute))
+	require.NoError(t, err)
+	assert.Nil(t, g)
+}

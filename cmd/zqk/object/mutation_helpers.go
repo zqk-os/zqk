@@ -47,8 +47,14 @@ func enforceGuardOverrideFromFlags(cmd *cobra.Command, proc *cli.Processor, req 
 		return err
 	}
 	req.ReasonCode = reasonCode
+	if proc != nil && req.ProjectRoot == "" {
+		req.ProjectRoot = proc.ProjectRoot()
+	}
 	if isDryRunRequested(cmd) {
-		return clipkg.PreviewGuardOverride(req)
+		if proc == nil {
+			return clipkg.PreviewGuardOverride(req)
+		}
+		return clipkg.PreviewGuardOverrideWithContext(proc.OperationContext(), proc.SecurityContext(), req.ProjectRoot, req)
 	}
 	if proc == nil {
 		return clipkg.EnforceGuardOverride(cmd, nil, nil, nil, req)

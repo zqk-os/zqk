@@ -45,7 +45,7 @@ func EnforceOverrideFriction(
 	targetKind string,
 	reasonCode string,
 ) error {
-	if err := CheckOverrideFrictionPreconditions(reasonCode); err != nil {
+	if err := checkOverrideGates(reasonCode); err != nil {
 		return err
 	}
 	errOut := overrideErrOut(cmd)
@@ -53,9 +53,27 @@ func EnforceOverrideFriction(
 		if err := confirmOverridePhrase(errOut); err != nil {
 			return err
 		}
+		description := fmt.Sprintf("Manual status override bypassed state machine. Target: %s (%s). Reason: %s", targetID, targetKind, reasonCode)
+		return recordConfirmedOverrideDebt(ctx, secCtx, store, errOut, targetID, targetKind, reasonCode, description)
 	}
-	description := fmt.Sprintf("Manual status override bypassed state machine. Target: %s (%s). Reason: %s", targetID, targetKind, reasonCode)
-	return recordConfirmedOverrideDebt(ctx, secCtx, store, errOut, targetID, targetKind, reasonCode, description)
+	projectRoot := resolveOverrideProjectRoot("", store)
+	req := OverrideRequest{
+		TargetID:    targetID,
+		TargetKind:  targetKind,
+		Guard:       "manual status update guard",
+		Fields:      []string{objects.FieldKeyStatus},
+		Lifecycle:   true,
+		ReasonCode:  reasonCode,
+		ProjectRoot: projectRoot,
+	}
+	auth, err := resolveNonInteractiveOverrideAuthority(ctx, secCtx, projectRoot, true)
+	if err != nil {
+		return err
+	}
+	if auth != nil {
+		return applyAuthorizedNonInteractiveOverride(ctx, secCtx, store, errOut, projectRoot, req, auth)
+	}
+	return errors.New(nonTTYOverrideRefusal(OverrideRequest{Lifecycle: true}))
 }
 
 func overrideErrOut(cmd *cobra.Command) io.Writer {
@@ -92,10 +110,14 @@ func confirmOverridePhrase(errOut io.Writer) error {
 // recordConfirmedOverrideDebt records process debt for an override that is allowed to
 // proceed. A storage failure only warns: the confirmed override still applies.
 func recordConfirmedOverrideDebt(ctx context.Context, secCtx *pkgctx.SecurityContext, store OverrideStorage, errOut io.Writer, targetID, targetKind, reasonCode, description string) error {
+	title := fmt.Sprintf("Snap-remedy on %s (Reason: %s)", targetID, reasonCode)
+	return recordConfirmedOverrideDebtWithTitle(ctx, secCtx, store, errOut, title, targetID, targetKind, description)
+}
+
+func recordConfirmedOverrideDebtWithTitle(ctx context.Context, secCtx *pkgctx.SecurityContext, store OverrideStorage, errOut io.Writer, title, targetID, targetKind, description string) error {
 	if store == nil {
 		return errOverrideStorageNil
 	}
-	title := fmt.Sprintf("Snap-remedy on %s (Reason: %s)", targetID, reasonCode)
 	debtID, err := recordOverrideDebt(ctx, secCtx, store, overrideDebtObject(title, description, targetID, targetKind))
 	if err != nil {
 		fmt.Fprintln(errOut, color.RedString(fmt.Sprintf(strutil.GlyphWarning+" WARNING: Failed to record technical debt in storage: %v", err)))
