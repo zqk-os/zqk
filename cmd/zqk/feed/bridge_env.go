@@ -106,6 +106,10 @@ func resolveBridgeSecret(
 ) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	} else if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
 	}
 	if getenv == nil {
 		getenv = os.Getenv
@@ -275,112 +279,22 @@ func buildEgressRouterWithStore(ctx context.Context, store secretstore.Store, ge
 	}
 
 	reg := bridge.NewEgressRegistry()
+	registrars := []func(context.Context, secretstore.Store, func(string) string, *bridge.EgressRegistry) (bool, error){
+		registerSMSEgress,
+		registerSlackEgress,
+		registerTelegramEgress,
+		registerDiscordEgress,
+	}
+
 	registered := 0
-
-	// 1. Outbound SMS: Twilio takes precedence when AccountSID is set; otherwise Generic SMS endpoint.
-	twilioSID := strings.TrimSpace(getenv(envBridgeTwilioAccountSID))
-	genericSMSEndpoint := strings.TrimSpace(getenv(envBridgeSMSEndpointURL))
-	switch {
-	case twilioSID != "":
-		twilioAuthToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTwilioAuthToken, envBridgeTwilioAuthToken, getenv)
+	for _, fn := range registrars {
+		ok, err := fn(ctx, store, getenv, reg)
 		if err != nil {
 			return nil, nil, err
 		}
-		sender, err := bridge.NewTwilioSMSSender(bridge.TwilioSMSConfig{
-			AccountSID: twilioSID,
-			AuthToken:  twilioAuthToken,
-			FromNumber: strings.TrimSpace(getenv(envBridgeTwilioFromNumber)),
-			BaseURL:    strings.TrimSpace(getenv(envBridgeTwilioBaseURL)),
-		})
-		if err != nil {
-			return nil, nil, errfmt.Errorf("bridge egress twilio sms: %s", redactBridgeSecretsInError(err, twilioAuthToken))
+		if ok {
+			registered++
 		}
-		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	case genericSMSEndpoint != "":
-		smsBearer, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSMSBearerToken, envBridgeSMSBearerToken, getenv)
-		if err != nil {
-			return nil, nil, err
-		}
-		sender, err := bridge.NewGenericSMSSender(bridge.GenericSMSConfig{
-			EndpointURL: genericSMSEndpoint,
-			FromNumber:  strings.TrimSpace(getenv(envBridgeSMSFromNumber)),
-			BearerToken: smsBearer,
-		})
-		if err != nil {
-			return nil, nil, errfmt.Errorf("bridge egress generic sms: %s", redactBridgeSecretsInError(err, smsBearer))
-		}
-		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	}
-
-	// 2. Outbound Slack: Incoming Webhook URL or Bot Token.
-	slackWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackWebhookURL, envBridgeSlackWebhookURL, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	slackBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackBotToken, envBridgeSlackBotToken, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	if slackWebhook != "" || slackBotToken != "" {
-		sender := bridge.NewSlackEgressSender(bridge.SlackEgressConfig{
-			WebhookURL:     slackWebhook,
-			BotToken:       slackBotToken,
-			DefaultChannel: strings.TrimSpace(getenv(envBridgeSlackDefaultChannel)),
-			BaseURL:        strings.TrimSpace(getenv(envBridgeSlackBaseURL)),
-		})
-		if err := reg.Register(bridge.NewSlackEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	}
-
-	// 3. Outbound Telegram: Bot Token.
-	telegramToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTelegramBotToken, envBridgeTelegramBotToken, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	if telegramToken != "" {
-		sender := bridge.NewTelegramEgressSender(bridge.TelegramEgressConfig{
-			BotToken:      telegramToken,
-			DefaultChatID: strings.TrimSpace(getenv(envBridgeTelegramDefaultChatID)),
-			BaseURL:       strings.TrimSpace(getenv(envBridgeTelegramBaseURL)),
-		})
-		if err := reg.Register(bridge.NewTelegramEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	}
-
-	// 4. Outbound Discord: Webhook URL or Bot Token.
-	discordWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordWebhookURL, envBridgeDiscordWebhookURL, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	discordBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	_ = strings.TrimSpace(getenv(envBridgeDiscordGuildID))
-	if discordWebhook != "" || discordBotToken != "" {
-		adapter, err := bridge.NewDiscordEgressAdapter(bridge.DiscordEgressConfig{
-			WebhookURL:       discordWebhook,
-			BotToken:         discordBotToken,
-			DefaultChannelID: strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID)),
-			BaseURL:          strings.TrimSpace(getenv(envBridgeDiscordBaseURL)),
-		})
-		if err != nil {
-			return nil, nil, errfmt.Errorf("bridge egress discord: %s", redactBridgeSecretsInError(err, discordWebhook, discordBotToken))
-		}
-		if err := reg.Register(adapter); err != nil {
-			return nil, nil, err
-		}
-		registered++
 	}
 
 	if registered == 0 {
@@ -397,6 +311,120 @@ func buildEgressRouterWithStore(ctx context.Context, store secretstore.Store, ge
 		channels = append(channels, string(ch))
 	}
 	return router, channels, nil
+}
+
+func registerSMSEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	twilioSID := strings.TrimSpace(getenv(envBridgeTwilioAccountSID))
+	genericSMSEndpoint := strings.TrimSpace(getenv(envBridgeSMSEndpointURL))
+	switch {
+	case twilioSID != "":
+		twilioAuthToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTwilioAuthToken, envBridgeTwilioAuthToken, getenv)
+		if err != nil {
+			return false, err
+		}
+		sender, err := bridge.NewTwilioSMSSender(bridge.TwilioSMSConfig{
+			AccountSID: twilioSID,
+			AuthToken:  twilioAuthToken,
+			FromNumber: strings.TrimSpace(getenv(envBridgeTwilioFromNumber)),
+			BaseURL:    strings.TrimSpace(getenv(envBridgeTwilioBaseURL)),
+		})
+		if err != nil {
+			return false, errfmt.Errorf("bridge egress twilio sms: %s", redactBridgeSecretsInError(err, twilioAuthToken))
+		}
+		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
+			return false, err
+		}
+		return true, nil
+	case genericSMSEndpoint != "":
+		smsBearer, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSMSBearerToken, envBridgeSMSBearerToken, getenv)
+		if err != nil {
+			return false, err
+		}
+		sender, err := bridge.NewGenericSMSSender(bridge.GenericSMSConfig{
+			EndpointURL: genericSMSEndpoint,
+			FromNumber:  strings.TrimSpace(getenv(envBridgeSMSFromNumber)),
+			BearerToken: smsBearer,
+		})
+		if err != nil {
+			return false, errfmt.Errorf("bridge egress generic sms: %s", redactBridgeSecretsInError(err, smsBearer))
+		}
+		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func registerSlackEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	slackWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackWebhookURL, envBridgeSlackWebhookURL, getenv)
+	if err != nil {
+		return false, err
+	}
+	slackBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackBotToken, envBridgeSlackBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if slackWebhook == "" && slackBotToken == "" {
+		return false, nil
+	}
+	sender := bridge.NewSlackEgressSender(bridge.SlackEgressConfig{
+		WebhookURL:     slackWebhook,
+		BotToken:       slackBotToken,
+		DefaultChannel: strings.TrimSpace(getenv(envBridgeSlackDefaultChannel)),
+		BaseURL:        strings.TrimSpace(getenv(envBridgeSlackBaseURL)),
+	})
+	if err := reg.Register(bridge.NewSlackEgressAdapter(sender)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func registerTelegramEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	telegramToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTelegramBotToken, envBridgeTelegramBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if telegramToken == "" {
+		return false, nil
+	}
+	sender := bridge.NewTelegramEgressSender(bridge.TelegramEgressConfig{
+		BotToken:      telegramToken,
+		DefaultChatID: strings.TrimSpace(getenv(envBridgeTelegramDefaultChatID)),
+		BaseURL:       strings.TrimSpace(getenv(envBridgeTelegramBaseURL)),
+	})
+	if err := reg.Register(bridge.NewTelegramEgressAdapter(sender)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func registerDiscordEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	discordWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordWebhookURL, envBridgeDiscordWebhookURL, getenv)
+	if err != nil {
+		return false, err
+	}
+	discordBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if discordWebhook == "" && discordBotToken == "" {
+		return false, nil
+	}
+	adapter, err := bridge.NewDiscordEgressAdapter(bridge.DiscordEgressConfig{
+		WebhookURL:       discordWebhook,
+		BotToken:         discordBotToken,
+		DefaultChannelID: strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID)),
+		BaseURL:          strings.TrimSpace(getenv(envBridgeDiscordBaseURL)),
+	})
+	if err != nil {
+		return false, errfmt.Errorf("bridge egress discord: %s", redactBridgeSecretsInError(err, discordWebhook, discordBotToken))
+	}
+	if err := reg.Register(adapter); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type bridgeCommandEnvSummary struct {
