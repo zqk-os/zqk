@@ -92,8 +92,8 @@ func (a *MetricsAnalyzer) Analyze() (*AnalysisResult, error) {
 
 	for _, k := range keys {
 		metrics := allMetrics[k]
-		// Skip nil entries or commands with insufficient invocation count
-		if metrics == nil || metrics.InvocationCount < 3 {
+		// Skip nil entries, long-running server/daemon commands, or commands with insufficient invocation count.
+		if metrics == nil || isLongRunningServerCommand(metrics.NormalizedCmd) || metrics.InvocationCount < 3 {
 			continue
 		}
 

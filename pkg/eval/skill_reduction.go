@@ -100,17 +100,18 @@ type SkillTextSnapshot struct {
 
 // SkillReductionInput configures a skill reduction evaluation.
 type SkillReductionInput struct {
-	ProjectRoot   string
-	SkillID       string
-	OriginalText  string
-	CandidateText string
-	Imported      bool
-	Force         bool
-	ScenarioSet   *EvalScenarioSet
-	RunsDir       string
-	Repeats       int
-	SaveSnapshot  bool
-	Runner        ScenarioRunner
+	ProjectRoot      string
+	SkillID          string
+	OriginalText     string
+	CandidateText    string
+	Imported         bool
+	Force            bool
+	RequireRunRecord bool
+	ScenarioSet      *EvalScenarioSet
+	RunsDir          string
+	Repeats          int
+	SaveSnapshot     bool
+	Runner           ScenarioRunner
 }
 
 // SkillReductionResult records the outcome, held-out verification, ambiguity check, snapshot, and size savings.
@@ -119,6 +120,7 @@ type SkillReductionResult struct {
 	Accepted                bool                  `json:"accepted" yaml:"accepted"`
 	Recommendation          string                `json:"recommendation" yaml:"recommendation"`
 	Reasons                 []string              `json:"reasons,omitempty" yaml:"reasons,omitempty"`
+	Warnings                []string              `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	OriginalWords           int                   `json:"original_words" yaml:"original_words"`
 	CandidateWords          int                   `json:"candidate_words" yaml:"candidate_words"`
 	WordsSaved              int                   `json:"words_saved" yaml:"words_saved"`
@@ -490,6 +492,20 @@ func EvaluateSkillReduction(ctx context.Context, input SkillReductionInput) (*Sk
 		return nil, err
 	}
 
+	var preflightWarnings []string
+	if strings.TrimSpace(input.RunsDir) != "" {
+		origHash := HashSkillText(input.OriginalText)
+		candHash := ""
+		if strings.TrimSpace(input.CandidateText) != "" {
+			candHash = HashSkillText(input.CandidateText)
+		}
+		var warnErr error
+		preflightWarnings, warnErr = verifyAllRunsDirMetadata(input.RunsDir, input.SkillID, origHash, candHash, input.ScenarioSet, input.RequireRunRecord)
+		if warnErr != nil {
+			return nil, warnErr
+		}
+	}
+
 	origWords := len(strings.Fields(input.OriginalText))
 	candWords := len(strings.Fields(input.CandidateText))
 	if strings.TrimSpace(input.CandidateText) != "" && !input.Force && candWords >= origWords {
@@ -506,6 +522,7 @@ func EvaluateSkillReduction(ctx context.Context, input SkillReductionInput) (*Sk
 
 	res := &SkillReductionResult{
 		SkillID:         input.SkillID,
+		Warnings:        preflightWarnings,
 		OriginalWords:   origWords,
 		CandidateWords:  candWords,
 		WordsSaved:      origWords - candWords,
@@ -596,6 +613,14 @@ func runHeldOutComparison(
 			if err != nil {
 				return nil, nil, err
 			}
+			if strings.TrimSpace(input.RunsDir) != "" {
+				if _, verifyErr := verifyHarnessRunMetadataHash(origDir, origHash, EvalArmSkillText, sc.ID, rep, input.RequireRunRecord); verifyErr != nil {
+					if origCleanup != nil {
+						origCleanup()
+					}
+					return nil, nil, verifyErr
+				}
+			}
 			origGrade, err := GradeRunBlind(BlindGradeRequest{
 				RunDir:         origDir,
 				BaselineDir:    fixturesDir,
@@ -617,7 +642,7 @@ func runHeldOutComparison(
 				return nil, nil, err
 			}
 			if strings.TrimSpace(input.RunsDir) != "" {
-				if verifyErr := verifyHarnessRunMetadataHash(candDir, candHash, EvalArmCandidateReduced, sc.ID, rep); verifyErr != nil {
+				if _, verifyErr := verifyHarnessRunMetadataHash(candDir, candHash, EvalArmCandidateReduced, sc.ID, rep, input.RequireRunRecord); verifyErr != nil {
 					if candCleanup != nil {
 						candCleanup()
 					}
@@ -643,27 +668,125 @@ func runHeldOutComparison(
 	return origRows, candRows, nil
 }
 
-func verifyHarnessRunMetadataHash(runDir, expectedHash string, arm EvalArm, scenarioID string, rep int) error {
+func verifyHarnessRunMetadataHash(runDir, expectedHash string, arm EvalArm, scenarioID string, rep int, requireRunRecord bool) (string, error) {
 	metaPath := filepath.Join(runDir, DefaultHarnessMetaFile)
 	data, err := fileutil.ReadFile(metaPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			msg := fmt.Sprintf("candidate not verified against what was executed: missing %s for %s/%s (run %d)", metaPath, scenarioID, arm, rep)
+			if requireRunRecord {
+				return "", errfmt.Errorf("%s", msg)
+			}
+			return msg, nil
 		}
-		return errfmt.Errorf("failed to read harness metadata %s: %w", metaPath, err)
+		return "", errfmt.Errorf("failed to read harness metadata %s: %w", metaPath, err)
 	}
 	var meta HarnessRunMetadata
 	if uErr := json.Unmarshal(data, &meta); uErr != nil {
-		return errfmt.Errorf("failed to parse harness metadata %s: %w", metaPath, uErr)
+		return "", errfmt.Errorf("failed to parse harness metadata %s: %w", metaPath, uErr)
 	}
 	if !meta.SkillStaged || strings.TrimSpace(meta.SkillTextHash) == "" {
-		return errfmt.Errorf("harness run %s/%s (run %d) in %s has no staged skill hash recorded", scenarioID, arm, rep, metaPath)
+		return "", errfmt.Errorf("harness run %s/%s (run %d) in %s has no staged skill hash recorded", scenarioID, arm, rep, metaPath)
 	}
 	if meta.SkillTextHash != expectedHash {
-		return errfmt.Errorf("candidate skill hash mismatch for %s/%s (run %d): --candidate-file hash %s does not match executed hash %s in %s; re-run `zqk eval harness` with the current --candidate-file",
+		if arm == EvalArmSkillText {
+			return "", errfmt.Errorf("skill hash mismatch for %s/%s (run %d): --skill hash %s does not match executed hash %s in %s; re-run `zqk eval harness` with the current --skill",
+				scenarioID, arm, rep, expectedHash, meta.SkillTextHash, metaPath)
+		}
+		return "", errfmt.Errorf("candidate skill hash mismatch for %s/%s (run %d): --candidate-file hash %s does not match executed hash %s in %s; re-run `zqk eval harness` with the current --candidate-file",
 			scenarioID, arm, rep, expectedHash, meta.SkillTextHash, metaPath)
 	}
-	return nil
+	return "", nil
+}
+
+func verifyAllRunsDirMetadata(
+	runsDir, skillID, origHash, candHash string,
+	set *EvalScenarioSet,
+	requireRunRecord bool,
+) ([]string, error) {
+	if set == nil || strings.TrimSpace(runsDir) == "" {
+		return nil, nil
+	}
+	type armCheck struct {
+		arm  EvalArm
+		hash string
+	}
+	checks := []armCheck{{arm: EvalArmSkillText, hash: origHash}}
+	if candHash != "" {
+		checks = append(checks, armCheck{arm: EvalArmCandidateReduced, hash: candHash})
+	}
+
+	var warnings []string
+	seenWarnings := make(map[string]bool)
+	for _, sc := range set.Scenarios {
+		for _, chk := range checks {
+			baseDir, ok := resolveExistingScenarioArmDir(runsDir, skillID, chk.arm, sc.ID)
+			if !ok {
+				continue
+			}
+			runDirs := discoverRunSubdirs(baseDir)
+			if len(runDirs) == 0 {
+				w, err := verifyHarnessRunMetadataHash(baseDir, chk.hash, chk.arm, sc.ID, 1, requireRunRecord)
+				if err != nil {
+					return nil, err
+				}
+				if w != "" && !seenWarnings[w] {
+					seenWarnings[w] = true
+					warnings = append(warnings, w)
+				}
+				continue
+			}
+			for _, rd := range runDirs {
+				w, err := verifyHarnessRunMetadataHash(rd.path, chk.hash, chk.arm, sc.ID, rd.rep, requireRunRecord)
+				if err != nil {
+					return nil, err
+				}
+				if w != "" && !seenWarnings[w] {
+					seenWarnings[w] = true
+					warnings = append(warnings, w)
+				}
+			}
+		}
+	}
+	return warnings, nil
+}
+
+type discoveredRunDir struct {
+	rep  int
+	path string
+}
+
+func resolveExistingScenarioArmDir(runsDir, skillID string, arm EvalArm, scenarioID string) (string, bool) {
+	candidates := []string{
+		filepath.Join(runsDir, skillID, string(arm), scenarioID),
+		filepath.Join(runsDir, string(arm), scenarioID),
+	}
+	for _, c := range candidates {
+		if info, err := fileutil.Stat(c); err == nil && info.IsDir() {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+func discoverRunSubdirs(baseDir string) []discoveredRunDir {
+	entries, err := fileutil.ReadDir(baseDir)
+	if err != nil {
+		return nil
+	}
+	var out []discoveredRunDir
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "run-") {
+			continue
+		}
+		var rep int
+		if _, scanErr := fmt.Sscanf(strings.TrimPrefix(e.Name(), "run-"), "%d", &rep); scanErr != nil || rep <= 0 {
+			continue
+		}
+		out = append(out, discoveredRunDir{rep: rep, path: filepath.Join(baseDir, e.Name())})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].rep < out[j].rep })
+	return out
 }
 
 // SaveSkillSnapshot writes a versioned, recoverable copy of earlier skill text under .zqk/eval/reductions/<skill_id>/snapshots/.

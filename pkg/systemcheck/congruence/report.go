@@ -58,6 +58,8 @@ func writeReportCounts(f *fileutil.File, report *operational.CongruenceReport) {
 	fmt.Fprintf(f, "total_object: %d\n", report.TotalObject)
 	if report.TotalInternal > 0 {
 		fmt.Fprintf(f, "total_internal: %d\n", report.TotalInternal)
+	} else if report.InternalCountSkippedReason != "" {
+		fmt.Fprintf(f, "total_internal: %s\n", report.InternalCountSkippedReason)
 	}
 	fmt.Fprintf(f, "\n")
 	writeInterpretation(f, report)

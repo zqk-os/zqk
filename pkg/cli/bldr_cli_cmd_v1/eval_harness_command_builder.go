@@ -13,21 +13,13 @@ func NewEvalHarnessCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("harness")
 	builder.WithShort("Execute eval arms via a headless CLI harness without API keys and write --runs-dir transcripts")
 	help := clipkg.DynamicHelpBuilder("Execute eval arms via a headless CLI harness without API keys and write --runs-dir transcripts")
-	help.WithDescriptionLines("Runs baseline (clean workdir), with-skill (skill staged into arm workdir), and optional")
-	help.WithDescriptionLines("candidate_reduced (--candidate-file) evaluation arms using a wrappable headless CLI command")
-	help.WithDescriptionLines("template (e.g. claude -p {prompt}), without requiring API keys or hosted HTTP servers.")
-	help.WithDescriptionLines("When --skill points to a skill folder (or SKILL.md inside one), the whole skill folder is staged")
-	help.WithDescriptionLines("into the arm workdir (excluding --candidate-file if it resides in that folder). In candidate_reduced,")
-	help.WithDescriptionLines("--candidate-file replaces SKILL.md wholesale and must include YAML front matter (---) if required.")
-	help.WithDescriptionLines("Writes output transcripts in the 1-based run-1..run-N --runs-dir folder layout consumed by")
-	help.WithDescriptionLines("`zqk eval reduce --runs-dir`. --timeout bounds each arm individually (default 5m).")
-	help.WithDescriptionLines("")
-	help.WithDescriptionLines("Environment Variables Passed to Harness Command:")
-	help.WithDescriptionLines("  ZQK_EVAL_ARM           Current arm name (baseline, skill_text, candidate_reduced)")
-	help.WithDescriptionLines("  ZQK_EVAL_SCENARIO_ID   Scenario ID being executed")
-	help.WithDescriptionLines("  ZQK_EVAL_SKILL_ID      Skill ID being evaluated")
-	help.WithDescriptionLines("  ZQK_EVAL_WORKDIR       Isolated working directory for the arm run")
-	help.WithDescriptionLines("  ZQK_EVAL_SKILL_STAGED  \"true\" when the skill is staged on disk, \"false\" for baseline")
+	help.WithDescriptionLines("Runs baseline (clean workdir), with-skill (skill staged into arm workdir), and optional candidate_reduced (--candidate-file) evaluation arms using a wrappable headless CLI command template (e.g. claude -p {prompt}), without requiring API keys or hosted HTTP servers. When --skill points to a skill folder (or SKILL.md inside one), the whole skill folder is staged into the arm workdir (excluding --candidate-file if it resides in that folder). In candidate_reduced, --candidate-file replaces SKILL.md wholesale and must include YAML front matter (---) if required. Writes output transcripts in the 1-based run-1..run-N --runs-dir folder layout consumed by `zqk eval reduce --runs-dir`. --timeout bounds each arm individually (default 5m).")
+	help.WithDescriptionLines("Environment Variables Passed to Harness Command:\n" +
+		"  ZQK_EVAL_ARM           Current arm name (baseline, skill_text, candidate_reduced)\n" +
+		"  ZQK_EVAL_SCENARIO_ID   Scenario ID being executed\n" +
+		"  ZQK_EVAL_SKILL_ID      Skill ID being evaluated\n" +
+		"  ZQK_EVAL_WORKDIR       Isolated working directory for the arm run\n" +
+		"  ZQK_EVAL_SKILL_STAGED  \"true\" when the skill is staged on disk, \"false\" for baseline")
 	help.AddExample("Run headless harness arms and write --runs-dir output", "%s eval harness --skill SKILL-001 --scenario-set ./scenarios.yaml --runs-dir ./runs --command 'claude -p {prompt}'")
 	help.AddExample("Run with a harness config file and reduce afterwards", "%s eval harness --skill SKILL-001 --scenario-set ./scenarios.yaml --runs-dir ./runs --config ./harness.yaml -f json")
 	builder.WithHelpBuilder(help)
