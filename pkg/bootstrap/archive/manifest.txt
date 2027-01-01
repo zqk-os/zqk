@@ -242,6 +242,11 @@
 ./cli_specs/feed/steer_command.yaml
 ./cli_specs/feed/tail_command.yaml
 ./cli_specs/feed/verify_delegation_command.yaml
+./cli_specs/feed/wait/
+./cli_specs/feed/wait/clear_command.yaml
+./cli_specs/feed/wait/list_command.yaml
+./cli_specs/feed/wait/register_command.yaml
+./cli_specs/feed/wait_command.yaml
 ./cli_specs/feed/wake_command.yaml
 ./cli_specs/feed/watch_command.yaml
 ./cli_specs/feed_command.yaml
