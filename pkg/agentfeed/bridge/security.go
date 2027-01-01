@@ -410,6 +410,19 @@ func (g *SecurityGate) Authorize(input WebhookVerifyInput) (IdentityBinding, err
 	return allowlist.Resolve(ch, input.SenderID)
 }
 
+// ResolveSender resolves an explicit sender allowlist binding without HTTP signature verification
+// (used by authenticated persistent transports such as the Discord Gateway WebSocket).
+func (g *SecurityGate) ResolveSender(channel Channel, senderID string) (IdentityBinding, error) {
+	if g == nil {
+		return IdentityBinding{}, errfmt.Newf("security gate not configured").Wrap(ErrSenderNotAllowed)
+	}
+	ch := normalizeChannel(channel)
+	g.mu.RLock()
+	allowlist := g.allowlist
+	g.mu.RUnlock()
+	return allowlist.Resolve(ch, senderID)
+}
+
 func buildSignedPayload(prefix string, body []byte) []byte {
 	var buf bytes.Buffer
 	buf.WriteString(prefix)
