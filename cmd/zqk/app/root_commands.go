@@ -61,6 +61,7 @@ import (
 	rollbackcmd "github.com/zqk-os/zqk/cmd/zqk/rollback"
 	routercmd "github.com/zqk-os/zqk/cmd/zqk/router"
 	"github.com/zqk-os/zqk/cmd/zqk/scheduler"
+	"github.com/zqk-os/zqk/cmd/zqk/secret"
 	"github.com/zqk-os/zqk/cmd/zqk/semantic"
 	skillcmd "github.com/zqk-os/zqk/cmd/zqk/skill"
 	"github.com/zqk-os/zqk/cmd/zqk/spec"
@@ -260,6 +261,7 @@ func registerIntegrationCommands(adminCmds *adminBinaryCommands) {
 
 	registerRootCmd(NewCompletionCmd(rootCmd), "integrations")
 	registerRootCmd(llmcmd.NewLLMCmd(), "integrations")
+	registerRootCmd(secret.NewSecretCmd(), "integrations")
 }
 
 func registerAdvancedCoreCommands(adminCmds *adminBinaryCommands) {
