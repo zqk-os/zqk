@@ -69,6 +69,7 @@ prompts:
 	// Set ProjectRoot using initCtx
 	initCtx := pkgctx.NewCliInitializationContext(func(s string) string { return tempDir }, tempDir)
 	server.SetCliInitializationContext(initCtx)
+	t.Setenv(zqkenv.ProjectRoot().Name(), tempDir)
 	t.Setenv(zqkenv.TestRoot().Name(), tempDir)
 
 	// We need to serve on a random port
