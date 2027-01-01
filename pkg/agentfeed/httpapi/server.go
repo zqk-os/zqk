@@ -5,7 +5,10 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"mime"
@@ -18,11 +21,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge/notify"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/pki"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -80,6 +86,22 @@ type Config struct {
 	// TLSCertFile and TLSKeyFile when non-empty enable HTTPS/TLS.
 	TLSCertFile string
 	TLSKeyFile  string
+	// ProjectCACertFile optionally overrides .zqk/pki/ca.crt for internode mTLS client-cert verification.
+	ProjectCACertFile string
+	// EnableProjectCAMTLS enables Project CA mTLS client-cert verification using .zqk/pki/ca.crt
+	// (or ProjectCACertFile when set).
+	EnableProjectCAMTLS bool
+	// RequireClientCert requires a verified mTLS client certificate on every authenticated request
+	// (disables bearer-token fallback when true).
+	RequireClientCert bool
+	// ExpectedProjectID optionally enforces that verified agent certificates carry a matching project_id claim.
+	ExpectedProjectID string
+	// SessionVerifier optionally verifies that the SES-* session bound to a client certificate
+	// is active and not revoked/expired.
+	SessionVerifier mcp.SessionVerifier
+	// StorageProvider optionally provides Knowledge Kernel object reads for live SES-* session verification
+	// when SessionVerifier is nil.
+	StorageProvider mcp.StorageProvider
 	// MCPTCPAddr is the MCP daemon TCP address for live interrupt probes
 	// (CRIT-COMMS-003). Empty uses mcp.DefaultDaemonTCP.
 	MCPTCPAddr string
@@ -147,6 +169,7 @@ type Server struct {
 	server             *http.Server
 	limiter            *rateLimiter
 	explicitListenPort string
+	projectCAPool      *x509.CertPool
 }
 
 // New builds a Server with routes registered (not listening yet).
@@ -176,17 +199,22 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 			}
 		}
 	}
-	if !hasToken {
-		return nil, errfmt.Errorf("httpapi: bearer token required; refusing to start an unauthenticated feed server")
+	caPool, hasMTLS, err := loadHTTPAPIProjectCAPool(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if !isLoopback && (!hasTLS || !hasToken) {
+	hasAuth := hasToken || hasMTLS
+	if !hasAuth {
+		return nil, errfmt.Errorf("httpapi: bearer token or Project CA mTLS required; refusing to start an unauthenticated feed server")
+	}
+	if !isLoopback && (!hasTLS || !hasAuth) {
 		return nil, errfmt.Errorf("refusing to bind unauthenticated plain HTTP feed server to non-loopback address %q; both TLS and token authentication are required for network exposure (CRIT-CEF-R2-SEC-FEED-AUTH / F-SEC-005)", cfg.ListenAddr)
 	}
 	var rl *rateLimiter
 	if !cfg.DisableRateLimit {
 		rl = newRateLimiter(cfg.RateLimitPerMinute, cfg.RateLimitBurst)
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), limiter: rl, explicitListenPort: explicitPort}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), limiter: rl, explicitListenPort: explicitPort, projectCAPool: caPool}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -210,9 +238,22 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	} else {
 		s.mux.HandleFunc(pathBridgePrefix, s.withAuth(s.handleBridgeIngress))
 	}
+	var tlsCfg *tls.Config
+	if s.projectCAPool != nil {
+		clientAuth := tls.RequireAndVerifyClientCert
+		if hasToken && !cfg.RequireClientCert {
+			clientAuth = tls.VerifyClientCertIfGiven
+		}
+		tlsCfg = &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			ClientCAs:  s.projectCAPool,
+			ClientAuth: clientAuth,
+		}
+	}
 	s.server = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           s.mux,
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -319,6 +360,24 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, status, err.Error())
 			return
 		}
+		if s.projectCAPool != nil {
+			if r.TLS != nil && (len(r.TLS.VerifiedChains) > 0 || len(r.TLS.PeerCertificates) > 0) {
+				claims, id, authErr := s.authenticateMTLSRequest(r)
+				if authErr != nil {
+					writeErr(w, http.StatusUnauthorized, authErr.Error())
+					return
+				}
+				ctx := context.WithValue(r.Context(), httpAuthVerifiedKey{}, true)
+				ctx = context.WithValue(ctx, httpAuthIdentityKey{}, id)
+				ctx = context.WithValue(ctx, httpMTLSClaimsKey{}, claims)
+				next(w, r.WithContext(ctx))
+				return
+			}
+			if s.cfg.RequireClientCert || !s.hasConfiguredTokens() {
+				writeErr(w, http.StatusUnauthorized, "unauthorized: verified mTLS client certificate required")
+				return
+			}
+		}
 		if !s.hasConfiguredTokens() {
 			writeErr(w, http.StatusUnauthorized, "unauthorized: bearer token required")
 			return
@@ -332,6 +391,71 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		ctx = context.WithValue(ctx, httpAuthIdentityKey{}, id)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func loadHTTPAPIProjectCAPool(cfg Config) (*x509.CertPool, bool, error) {
+	caPath := strings.TrimSpace(cfg.ProjectCACertFile)
+	if !cfg.EnableProjectCAMTLS && caPath == "" {
+		return nil, false, nil
+	}
+	if caPath != "" {
+		certPEM, err := fileutil.ReadFile(caPath)
+		if err != nil {
+			return nil, false, errfmt.Errorf("httpapi: read project CA certificate %q: %w", caPath, err)
+		}
+		block, _ := pem.Decode(certPEM)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return nil, false, errfmt.Errorf("httpapi: invalid PEM block in project CA %q", caPath)
+		}
+		caCert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, false, errfmt.Errorf("httpapi: parse project CA certificate %q: %w", caPath, err)
+		}
+		if !caCert.IsCA {
+			return nil, false, errfmt.Errorf("httpapi: certificate in %q is not a CA", caPath)
+		}
+		pool := x509.NewCertPool()
+		pool.AddCert(caCert)
+		return pool, true, nil
+	}
+	_, pool, err := pki.LoadProjectCA(cfg.ProjectRoot)
+	if err != nil {
+		return nil, false, errfmt.Errorf("httpapi: load project CA: %w", err)
+	}
+	return pool, true, nil
+}
+
+func (s *Server) authenticateMTLSRequest(r *http.Request) (pki.AgentCertClaims, TokenIdentity, error) {
+	if r == nil || r.TLS == nil || !r.TLS.HandshakeComplete ||
+		len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 || r.TLS.VerifiedChains[0][0] == nil {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: no verified mTLS client certificate")
+	}
+	leaf := r.TLS.VerifiedChains[0][0]
+	claims, err := pki.VerifyAgentCert(leaf, s.projectCAPool, time.Now().UTC())
+	if err != nil {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: invalid mTLS agent certificate: %v", err)
+	}
+	if expectedProj := strings.TrimSpace(s.cfg.ExpectedProjectID); expectedProj != "" && claims.ProjectID != expectedProj {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate project_id %q does not match expected %q", claims.ProjectID, expectedProj)
+	}
+	if s.cfg.SessionVerifier != nil {
+		if err := s.cfg.SessionVerifier.VerifySession(r.Context(), claims.SessionID, claims.AccountID); err != nil {
+			return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS session verification failed: %v", err)
+		}
+	} else if s.cfg.StorageProvider != nil {
+		sessionObj, err := s.cfg.StorageProvider.Read(r.Context(), pkgctx.NewSystemSecurityContext(), claims.SessionID)
+		if err != nil {
+			return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS session %q lookup failed: %v", claims.SessionID, err)
+		}
+		if err := mcp.ValidateKernelSessionObject(sessionObj, claims.AccountID, time.Now().UTC()); err != nil {
+			return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS session %q rejected: %v", claims.SessionID, err)
+		}
+	}
+	agentID := strings.TrimSpace(claims.SeatID)
+	if agentID == "" {
+		agentID = strings.TrimSpace(claims.AccountID)
+	}
+	return claims, TokenIdentity{AgentID: agentID}, nil
 }
 
 func parseBearerToken(header string) (string, bool) {

@@ -272,9 +272,7 @@ func (s *Server) resolveStdioSessionAccount(ctx context.Context, projectRoot, cl
 }
 
 func (s *Server) applyStdioSessionAccount(projectRoot, accountID string, clientInfo map[string]any) (map[string]any, string, error) {
-	clientInfo[clientInfoAccountID] = accountID
-	delete(clientInfo, clientInfoRoles)
-	delete(clientInfo, clientInfoPermissions)
+	clientInfo = applyAuthenticatedClientInfo(clientInfo, accountID, nil, nil)
 
 	if projectRoot != emptyValue && hasInitializedAccountCAS(projectRoot) && accountID != SystemAccountID {
 		resolvedID, roles, permissions, verifyErr := s.verifyActiveStdioCASAccount(accountID, projectRoot)
@@ -285,11 +283,7 @@ func (s *Server) applyStdioSessionAccount(projectRoot, accountID string, clientI
 			}
 		}
 		accountID = resolvedID
-		clientInfo[clientInfoAccountID] = resolvedID
-		clientInfo[clientInfoRoles] = stringsToAnySlice(roles)
-		if len(permissions) > 0 {
-			clientInfo[clientInfoPermissions] = stringsToAnySlice(permissions)
-		}
+		clientInfo = applyAuthenticatedClientInfo(clientInfo, resolvedID, roles, permissions)
 	}
 	return clientInfo, accountID, nil
 }

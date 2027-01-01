@@ -74,6 +74,9 @@ type Server struct {
 	specAccessControl *SpecAccessControl
 	// Storage provider for loading MCP specs from system objects
 	storageProvider StorageProvider // StorageProvider interface (avoids import cycle)
+	// Optional live SES-* session verifier and expected project ID for Project CA mTLS auth
+	sessionVerifier   SessionVerifier
+	expectedProjectID string
 	// Allowed formats for this client (restricts output format)
 	allowedFormatsMu sync.RWMutex
 	allowedFormats   []string // Formats this client is allowed to use (empty = all allowed)
@@ -463,6 +466,32 @@ func isCallerAdmin(secCtx *pkgctx.SecurityContext) bool {
 // instead of hardcoding file paths
 func (s *Server) SetStorageProvider(provider StorageProvider) {
 	s.storageProvider = provider
+}
+
+// SetSessionVerifier configures a live SES-* session verifier for mTLS client certificate authentication.
+func (s *Server) SetSessionVerifier(verifier SessionVerifier) {
+	s.secCtxMu.Lock()
+	defer s.secCtxMu.Unlock()
+	s.sessionVerifier = verifier
+}
+
+func (s *Server) getSessionVerifier() SessionVerifier {
+	s.secCtxMu.RLock()
+	defer s.secCtxMu.RUnlock()
+	return s.sessionVerifier
+}
+
+// SetExpectedProjectID configures the expected project_id claim enforced on Project CA-issued agent certificates.
+func (s *Server) SetExpectedProjectID(projectID string) {
+	s.secCtxMu.Lock()
+	defer s.secCtxMu.Unlock()
+	s.expectedProjectID = strings.TrimSpace(projectID)
+}
+
+func (s *Server) getExpectedProjectID() string {
+	s.secCtxMu.RLock()
+	defer s.secCtxMu.RUnlock()
+	return s.expectedProjectID
 }
 
 // getClientIDWithRole returns the client ID prefixed with the role(s) for trace logging
