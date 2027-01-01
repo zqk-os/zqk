@@ -3,7 +3,8 @@ package secretstore
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -109,14 +110,5 @@ func parseSecretToolSearch(output, prefix string) []string {
 			seen[key] = struct{}{}
 		}
 	}
-	return sortedKeySet(seen)
-}
-
-func sortedKeySet(seen map[string]struct{}) []string {
-	out := make([]string, 0, len(seen))
-	for k := range seen {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }

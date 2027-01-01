@@ -3,6 +3,8 @@ package secretstore
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -124,7 +126,7 @@ func parseDarwinDumpKeychain(output, service, prefix string) []string {
 		}
 	}
 	flush()
-	return sortedKeySet(seen)
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func extractKeychainBlobAttr(line, attrPrefix string) (string, bool) {

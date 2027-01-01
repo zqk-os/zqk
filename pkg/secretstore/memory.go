@@ -35,29 +35,32 @@ func (m *MemoryStore) Get(_ context.Context, key string) (string, error) {
 	return val, nil
 }
 
-// Set stores val under key.
-func (m *MemoryStore) Set(_ context.Context, key, val string) error {
+func (m *MemoryStore) writeKey(key string, fn func() error) error {
 	if err := ValidateKey(key); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.secrets[key] = val
-	return nil
+	return fn()
+}
+
+// Set stores val under key.
+func (m *MemoryStore) Set(_ context.Context, key, val string) error {
+	return m.writeKey(key, func() error {
+		m.secrets[key] = val
+		return nil
+	})
 }
 
 // Delete removes key from the store, returning ErrSecretNotFound if absent.
 func (m *MemoryStore) Delete(_ context.Context, key string) error {
-	if err := ValidateKey(key); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.secrets[key]; !ok {
-		return WrapError("delete", key, ErrSecretNotFound, ErrSecretNotFound)
-	}
-	delete(m.secrets, key)
-	return nil
+	return m.writeKey(key, func() error {
+		if _, ok := m.secrets[key]; !ok {
+			return WrapError("delete", key, ErrSecretNotFound, ErrSecretNotFound)
+		}
+		delete(m.secrets, key)
+		return nil
+	})
 }
 
 // List returns sorted keys matching prefix.
