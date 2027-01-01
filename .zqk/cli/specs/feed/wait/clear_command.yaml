@@ -1,0 +1,38 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "clear [<id>]"
+short: "Clear an open waiting state"
+description: |
+  Transitions an open wait to cleared (if authorized and not expired) and emits
+  a wait_cleared feed event once for each subscribed seat.
+
+flags:
+  - name: "id"
+    type: "string"
+    default: ""
+    description: "Wait ID (WAIT-...) to clear (alternative to positional <id>)"
+  - name: "actor"
+    type: "string"
+    default: ""
+    description: "Clearing actor identity (defaults to authenticated caller)"
+  - name: "reason"
+    type: "string"
+    default: ""
+    description: "Optional reason included in the wait_cleared feed event"
+
+args:
+  type: "maximum"
+  count: 1
+
+help:
+  examples:
+    - comment: "Clear a wait by positional ID"
+      command: "%s feed wait clear WAIT-123 --reason \"approved\""
+    - comment: "Clear a wait using --id"
+      command: "%s feed wait clear --id WAIT-123 --actor operator"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedWaitClear"
+common_flags: true

@@ -60,3 +60,5 @@ subcommands:
     spec_ref: feed/proof_of_life_command.yaml
   - name: verify-delegation
     spec_ref: feed/verify_delegation_command.yaml
+  - name: wait
+    spec_ref: feed/wait_command.yaml
