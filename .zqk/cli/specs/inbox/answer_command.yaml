@@ -1,13 +1,20 @@
 $schema: ../_schemas/command_spec.schema.json
-name: answer
-short: Answer an open question and mint a scoped, expiring, revocable decision
+name: "answer [<question-id>]"
+short: Answer an open question and optionally mint a scoped, expiring, revocable decision
 description: |
-  Records an answer to an open question and mints an active standing decision
-  scoped to the project and optionally specific seats, with an expiration TTL.
+  Records an answer to an open question. By default, mints an active standing
+  decision scoped to the project and optionally specific seats, with an
+  expiration TTL. Pass --once (or --ttl 0) to record a one-off answer that
+  closes the question without minting a reusable standing decision.
+
+args:
+  type: "maximum"
+  count: 1
+
 flags:
   - name: id
     type: string
-    description: "Question ID to answer"
+    description: "Question ID to answer (can also be passed as positional argument)"
   - name: answer
     type: string
     description: "Chosen answer or approval value"
@@ -23,7 +30,7 @@ flags:
   - name: ttl
     type: string
     default: "24h"
-    description: "Duration until decision expires (e.g. 12h, 24h)"
+    description: "Duration until decision expires (e.g. 12h, 24h; 0 records a one-off answer)"
   - name: expires-at
     type: string
     description: "Explicit RFC3339 expiration timestamp (overrides --ttl)"
@@ -33,6 +40,18 @@ flags:
   - name: delegated-to
     type: string_array
     description: "Seat or persona IDs granted delegated authority"
+  - name: once
+    type: bool
+    description: "Record a one-off answer without minting a reusable standing decision"
+
+help:
+  examples:
+    - comment: "Answer a question using positional ID (mints a standing decision)"
+      command: "%s inbox answer QUE-123 --answer approve --decided-by operator"
+    - comment: "Answer a question using --id"
+      command: "%s inbox answer --id QUE-123 --answer approve --decided-by operator"
+    - comment: "Record a one-off answer without minting a standing decision"
+      command: "%s inbox answer QUE-123 --answer approve --decided-by operator --once"
 common_flags: true
 requires_storage: true
 requires_session: false

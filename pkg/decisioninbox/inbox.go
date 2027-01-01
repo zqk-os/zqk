@@ -143,7 +143,7 @@ type AskResult struct {
 	ReusedDecision *StandingDecision `json:"reused_decision,omitempty"`
 }
 
-// AnswerInput records an answer to an open question and mints a scoped, expiring, revocable decision.
+// AnswerInput records an answer to an open question and optionally mints a scoped, expiring, revocable decision.
 type AnswerInput struct {
 	QuestionID   string
 	Answer       string
@@ -154,14 +154,16 @@ type AnswerInput struct {
 	ExpiresAt    string
 	Delegation   bool
 	DelegatedTo  []string
+	Once         bool
 	Now          time.Time
 }
 
-// AnswerResult summarizes the resolved question and minted standing decision.
+// AnswerResult summarizes the resolved question and minted standing decision (if any).
 type AnswerResult struct {
 	QuestionID string `json:"question_id"`
-	DecisionID string `json:"decision_id"`
+	DecisionID string `json:"decision_id,omitempty"`
 	ExpiresAt  string `json:"expires_at,omitempty"`
+	Once       bool   `json:"once,omitempty"`
 }
 
 // RevokeInput revokes an existing standing decision.
@@ -468,7 +470,8 @@ func AskQuestion(ctx context.Context, store storage.ObjectStorageProvider, in As
 	}, nil
 }
 
-// AnswerQuestion records an answer on an existing question and mints a scoped, expiring, revocable decision.
+// AnswerQuestion records an answer on an existing question and, unless Once is true,
+// mints a scoped, expiring, revocable standing decision.
 func AnswerQuestion(ctx context.Context, store storage.ObjectStorageProvider, in AnswerInput) (*AnswerResult, error) {
 	if store == nil {
 		return nil, errfmt.Errorf("object storage is required")
@@ -486,6 +489,23 @@ func AnswerQuestion(ctx context.Context, store storage.ObjectStorageProvider, in
 	qObj, err := store.Read(ctx, secCtx, qid)
 	if err != nil {
 		return nil, errfmt.Newf("get question %s", qid).Wrap(err)
+	}
+
+	if in.Once {
+		if in.Delegation || len(cleanStringSlice(in.DelegatedTo)) > 0 {
+			return nil, errfmt.Errorf("once cannot be combined with delegation")
+		}
+		qUpdates := map[string]any{
+			objects.FieldKeyAnswer: answer,
+			objects.FieldKeyStatus: objects.ObjectStatusResolved,
+		}
+		if err := store.Update(ctx, secCtx, qid, qUpdates); err != nil {
+			return nil, errfmt.Newf("update question %s", qid).Wrap(err)
+		}
+		return &AnswerResult{
+			QuestionID: qid,
+			Once:       true,
+		}, nil
 	}
 
 	now := nowOrUTC(in.Now)
