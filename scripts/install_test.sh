@@ -102,6 +102,40 @@ fi
 rm -rf "$TEST_DIR3"
 echo "✓ Piped headless execution verified successfully"
 
+# 6. Test OS/arch-scoped binary store (~/.zqk/<os>-<arch>/bin) and ~/.zqk/bin symlink
+TEST_DIR4="$(mktemp -d)"
+echo "Testing OS/arch binary store and ~/.zqk/bin symlink..."
+OS_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH_TAG="$(uname -m)"
+case "$ARCH_TAG" in
+  x86_64) ARCH_TAG="amd64" ;;
+  aarch64|arm64) ARCH_TAG="arm64" ;;
+esac
+ORIG_GOPATH="$(go env GOPATH)"
+ORIG_GOMODCACHE="$(go env GOMODCACHE)"
+ORIG_GOCACHE="$(go env GOCACHE)"
+HOME="${TEST_DIR4}" GOPATH="${ORIG_GOPATH}" GOMODCACHE="${ORIG_GOMODCACHE}" GOCACHE="${ORIG_GOCACHE}" sh "$INSTALL_SCRIPT" --standalone < /dev/null > "${TEST_DIR4}/output.log" 2>&1
+EXPECTED_ARCH_BIN="${TEST_DIR4}/.zqk/${OS_TAG}-${ARCH_TAG}/bin"
+EXPECTED_LINK="${TEST_DIR4}/.zqk/bin"
+if [ ! -f "${EXPECTED_ARCH_BIN}/zqk" ] || [ ! -L "${EXPECTED_ARCH_BIN}/zgrep" ]; then
+  echo "❌ Expected ${EXPECTED_ARCH_BIN}/zqk and zgrep to be installed" >&2
+  cat "${TEST_DIR4}/output.log"
+  chmod -R u+w "$TEST_DIR4" 2>/dev/null || true
+  rm -rf "$TEST_DIR4"
+  exit 1
+fi
+if [ ! -L "${EXPECTED_LINK}" ] || [ "$(readlink "${EXPECTED_LINK}")" != "${OS_TAG}-${ARCH_TAG}/bin" ]; then
+  echo "❌ Expected ${EXPECTED_LINK} -> ${OS_TAG}-${ARCH_TAG}/bin" >&2
+  cat "${TEST_DIR4}/output.log"
+  chmod -R u+w "$TEST_DIR4" 2>/dev/null || true
+  rm -rf "$TEST_DIR4"
+  exit 1
+fi
+chmod -R u+w "$TEST_DIR4" 2>/dev/null || true
+chmod -R u+w "$TEST_DIR4" 2>/dev/null || true
+rm -rf "$TEST_DIR4"
+echo "✓ OS/arch binary store and ~/.zqk/bin symlink verified successfully"
+
 echo ""
 echo "🎉 All standalone installer tests passed successfully!"
 exit 0

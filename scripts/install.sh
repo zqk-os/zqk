@@ -79,14 +79,38 @@ if [ ! -t 0 ] || [ "$HEADLESS" = "1" ]; then
   NO_SUDO=1
 fi
 
-# Resolve install directory: prefer user-specified ZQK_INSTALL_DIR,
-# otherwise /usr/local/bin if writable, else user-local $HOME/.local/bin for zero-dependency non-root install
+# ---------------------------------------------------------------------------
+# 1. Detect OS and Architecture
+# ---------------------------------------------------------------------------
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64)        ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+if [ "$OS" != "darwin" ] && [ "$OS" != "linux" ]; then
+  echo "Unsupported OS: $OS" >&2; exit 1
+fi
+
+# Resolve install directory: prefer user-specified ZQK_INSTALL_DIR / --prefix,
+# otherwise ~/.zqk/<os>-<arch>/bin (with ~/.zqk/bin -> <os>-<arch>/bin symlink),
+# falling back to /usr/local/bin or ./.local/bin if HOME is unset.
+ZQK_BIN_STORE_DIR=""
+ZQK_ACTIVE_BIN_LINK=""
+if [ -n "${HOME:-}" ]; then
+  ZQK_BIN_STORE_DIR="${HOME}/.zqk/${OS}-${ARCH}/bin"
+  ZQK_ACTIVE_BIN_LINK="${HOME}/.zqk/bin"
+fi
+
 if [ -n "${ZQK_INSTALL_DIR:-}" ]; then
   INSTALL_DIR="${ZQK_INSTALL_DIR}"
+elif [ -n "${ZQK_BIN_STORE_DIR}" ]; then
+  INSTALL_DIR="${ZQK_BIN_STORE_DIR}"
 elif [ -w "/usr/local/bin" ]; then
   INSTALL_DIR="/usr/local/bin"
 else
-  INSTALL_DIR="${HOME}/.local/bin"
+  INSTALL_DIR="${HOME:-.}/.local/bin"
 fi
 mkdir -p "$INSTALL_DIR" 2>/dev/null || true
 
@@ -125,19 +149,7 @@ if [ "$INSTALL_UNAUTH" = "1" ]; then
 fi
 GITHUB_TOKEN="$(printf '%s' "${GITHUB_TOKEN:-}" | tr -d '\r\n')"
 
-# ---------------------------------------------------------------------------
-# 1. Detect OS and Architecture
-# ---------------------------------------------------------------------------
-OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-ARCH="$(uname -m)"
-case "$ARCH" in
-  x86_64)        ARCH="amd64" ;;
-  aarch64|arm64) ARCH="arm64" ;;
-  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
-esac
-if [ "$OS" != "darwin" ] && [ "$OS" != "linux" ]; then
-  echo "Unsupported OS: $OS" >&2; exit 1
-fi
+# (OS and ARCH already detected above)
 
 # ---------------------------------------------------------------------------
 # 2. Resolve 'latest' version tag (unauthenticated for public repo)
@@ -447,8 +459,14 @@ install_source() {
     echo "🔧 Building from local repository..."
     local local_bin
     local_bin="$(mktemp -d)/zqk"
-    go build -o "$local_bin" ./cmd/zqk
-    _place_binary "$local_bin" ""
+    go build -o "$local_bin" ./cmd/zqk || {
+      rm -rf "$(dirname "$local_bin")"
+      return 1
+    }
+    _place_binary "$local_bin" "" || {
+      rm -rf "$(dirname "$local_bin")"
+      return 1
+    }
     rm -rf "$(dirname "$local_bin")"
     return 0
   fi
@@ -476,14 +494,39 @@ install_source() {
 }
 
 # ---------------------------------------------------------------------------
-# Helper: place binary into INSTALL_DIR
+# Helper: maintain ~/.zqk/bin -> <os>-<arch>/bin symlink
+# ---------------------------------------------------------------------------
+_ensure_bin_store_symlink() {
+  [ -n "${HOME:-}" ] || return 0
+  local zqk_home="${HOME}/.zqk"
+  local store_dir="${zqk_home}/${OS}-${ARCH}/bin"
+  local link_path="${zqk_home}/bin"
+  local rel_target="${OS}-${ARCH}/bin"
+  mkdir -p "$store_dir" 2>/dev/null || return 0
+  if [ -d "$link_path" ] && [ ! -L "$link_path" ]; then
+    if [ -z "$(ls -A "$link_path" 2>/dev/null)" ]; then
+      rmdir "$link_path" 2>/dev/null || return 0
+    else
+      echo "⚠️  ${link_path} is a non-empty directory; skipping ~/.zqk/bin symlink update." >&2
+      return 0
+    fi
+  fi
+  ln -sfn "$rel_target" "$link_path"
+}
+
+# ---------------------------------------------------------------------------
+# Helper: place binary into INSTALL_DIR (and ~/.zqk/<os>-<arch>/bin)
 # ---------------------------------------------------------------------------
 _place_binary() {
   local bin="$1" mcp_bin="$2"
+  [ -f "$bin" ] || {
+    echo "❌ Binary not found: ${bin}" >&2
+    return 1
+  }
   if [ ! -w "$INSTALL_DIR" ]; then
     if [ "$NO_SUDO" = "1" ]; then
       # Fail closed for agent/headless: never hang on interactive sudo (GH#961).
-      local fallback="${HOME}/.local/bin"
+      local fallback="${ZQK_BIN_STORE_DIR:-${HOME}/.local/bin}"
       if [ -z "${HOME:-}" ]; then
         fallback="$(pwd)/bin"
       fi
@@ -508,9 +551,21 @@ _place_binary() {
     sudo ln -sf "${INSTALL_DIR}/zqk" "${INSTALL_DIR}/zgrep" 2>/dev/null || true
   else
     echo "📂 Installing to ${INSTALL_DIR}..."
-    install -m 755 "$bin" "${INSTALL_DIR}/zqk"
+    install -m 755 "$bin" "${INSTALL_DIR}/zqk" || return 1
     [ -f "$mcp_bin" ] && install -m 755 "$mcp_bin" "${INSTALL_DIR}/zqk-mcp"
     ln -sf "${INSTALL_DIR}/zqk" "${INSTALL_DIR}/zgrep" 2>/dev/null || true
+  fi
+  # Always sync into ~/.zqk/<os>-<arch>/bin and maintain ~/.zqk/bin symlink when HOME is set.
+  if [ -n "${ZQK_BIN_STORE_DIR:-}" ]; then
+    if [ "$INSTALL_DIR" != "$ZQK_BIN_STORE_DIR" ]; then
+      mkdir -p "$ZQK_BIN_STORE_DIR" 2>/dev/null || true
+      if [ -w "$ZQK_BIN_STORE_DIR" ]; then
+        install -m 755 "$bin" "${ZQK_BIN_STORE_DIR}/zqk"
+        [ -f "$mcp_bin" ] && install -m 755 "$mcp_bin" "${ZQK_BIN_STORE_DIR}/zqk-mcp"
+        ln -sf "${ZQK_BIN_STORE_DIR}/zqk" "${ZQK_BIN_STORE_DIR}/zgrep" 2>/dev/null || true
+      fi
+    fi
+    _ensure_bin_store_symlink
   fi
   # Remove macOS quarantine flag
   if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
@@ -521,11 +576,17 @@ _place_binary() {
     else
       xattr -d com.apple.quarantine "${INSTALL_DIR}/zqk" 2>/dev/null || true
     fi
+    [ -n "${ZQK_BIN_STORE_DIR:-}" ] && [ -f "${ZQK_BIN_STORE_DIR}/zqk" ] && \
+      xattr -d com.apple.quarantine "${ZQK_BIN_STORE_DIR}/zqk" 2>/dev/null || true
   fi
   # Ad-hoc sign binary on macOS to satisfy Gatekeeper / arm64 code signing enforcement (GH-995)
   if [ "$OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
     codesign -s - -f "${INSTALL_DIR}/zqk" 2>/dev/null || true
     [ -f "${INSTALL_DIR}/zqk-mcp" ] && codesign -s - -f "${INSTALL_DIR}/zqk-mcp" 2>/dev/null || true
+    if [ -n "${ZQK_BIN_STORE_DIR:-}" ] && [ "$INSTALL_DIR" != "$ZQK_BIN_STORE_DIR" ] && [ -f "${ZQK_BIN_STORE_DIR}/zqk" ]; then
+      codesign -s - -f "${ZQK_BIN_STORE_DIR}/zqk" 2>/dev/null || true
+      [ -f "${ZQK_BIN_STORE_DIR}/zqk-mcp" ] && codesign -s - -f "${ZQK_BIN_STORE_DIR}/zqk-mcp" 2>/dev/null || true
+    fi
   fi
 }
 
@@ -608,6 +669,9 @@ if command -v zqk >/dev/null 2>&1 || [ -f "${INSTALL_DIR}/zqk" ]; then
   echo ""
   echo "  ${GREEN}✓${RESET} ${BOLD}zqk${RESET}   (${ZQK_VER}) installed to ${INSTALL_DIR}/zqk"
   echo "  ${GREEN}✓${RESET} ${BOLD}zgrep${RESET} linked to ${INSTALL_DIR}/zgrep"
+  if [ -n "${ZQK_ACTIVE_BIN_LINK:-}" ] && [ -L "${ZQK_ACTIVE_BIN_LINK}" ]; then
+    echo "  ${GREEN}✓${RESET} ${BOLD}bin${RESET}   ${ZQK_ACTIVE_BIN_LINK} -> ${OS}-${ARCH}/bin"
+  fi
   echo ""
   echo "  ${BOLD}10-Second Value Prop:${RESET}"
   echo "  • Fast trigram-indexed AST code search stops context-window blowouts in Cursor, Claude Code, Cline & Windsurf."
@@ -616,11 +680,12 @@ if command -v zqk >/dev/null 2>&1 || [ -f "${INSTALL_DIR}/zqk" ]; then
   echo "  ${YELLOW}${BOLD}Next step:${RESET} run ${CYAN}zqk mcp install${RESET} to supercharge Cursor / Claude Code with fast persistent memory."
   echo ""
 
+  RECOMMENDED_PATH_DIR="${ZQK_ACTIVE_BIN_LINK:-$INSTALL_DIR}"
   case ":$PATH:" in
-    *":$INSTALL_DIR:"*) ;;
+    *":$INSTALL_DIR:"*|*":${ZQK_ACTIVE_BIN_LINK:-__none__}:"*) ;;
     *)
-      echo "  ${YELLOW}ℹ️  Note:${RESET} ${INSTALL_DIR} is not in your current PATH."
-      echo "     Add it with: export PATH=\"${INSTALL_DIR}:\$PATH\""
+      echo "  ${YELLOW}ℹ️  Note:${RESET} ${RECOMMENDED_PATH_DIR} is not in your current PATH."
+      echo "     Add it with: export PATH=\"${RECOMMENDED_PATH_DIR}:\$PATH\""
       echo ""
       ;;
   esac

@@ -102,6 +102,18 @@ class Zqk < Formula
 
   def install
     bin.install "zqk"
+    bin.install_symlink "zqk" => "zgrep"
+  end
+
+  def caveats
+    <<~EOS
+      To initialize the OS/arch-scoped binary store (~/.zqk/<os>-<arch>/bin)
+      and active ~/.zqk/bin symlink, run:
+        zqk system upgrade
+
+      Add ~/.zqk/bin to your PATH to use the active OS/arch binary store:
+        export PATH="\$HOME/.zqk/bin:\$PATH"
+    EOS
   end
 
   test do
