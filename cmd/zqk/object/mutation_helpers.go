@@ -1,15 +1,34 @@
 package object
 
 import (
+	"time"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
+
+func init() {
+	clipkg.RegisterNonInteractiveOverrideHooks(clipkg.NonInteractiveOverrideHooks{
+		AuthorizeDelegation: func(projectRoot, actorID string, personas []string, lifecycle bool, now time.Time) (string, error) {
+			grant, err := guard.AuthorizeDelegationOverride(projectRoot, actorID, personas, lifecycle, now)
+			if err != nil || grant == nil {
+				return "", err
+			}
+			return grant.ID, nil
+		},
+		AppendAuditEntry: func(projectRoot, eventType, actor string, payload map[string]any) error {
+			_, err := guard.AppendJournalEntry(projectRoot, eventType, actor, payload)
+			return err
+		},
+	})
+}
 
 // processDryRunResult processes the result of a dry-run invocation and formats output if handled.
 func processDryRunResult(cmd *cobra.Command, handled bool, result any, err error) (bool, error) {
@@ -47,8 +66,14 @@ func enforceGuardOverrideFromFlags(cmd *cobra.Command, proc *cli.Processor, req 
 		return err
 	}
 	req.ReasonCode = reasonCode
+	if proc != nil && req.ProjectRoot == "" {
+		req.ProjectRoot = proc.ProjectRoot()
+	}
 	if isDryRunRequested(cmd) {
-		return clipkg.PreviewGuardOverride(req)
+		if proc == nil {
+			return clipkg.PreviewGuardOverride(req)
+		}
+		return clipkg.PreviewGuardOverrideWithContext(proc.OperationContext(), proc.SecurityContext(), req.ProjectRoot, req)
 	}
 	if proc == nil {
 		return clipkg.EnforceGuardOverride(cmd, nil, nil, nil, req)

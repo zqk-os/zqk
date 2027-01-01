@@ -159,9 +159,10 @@ type ZqkConfig struct {
 		Aliases              map[string]string `yaml:"aliases"`
 	} `yaml:"paths"`
 	CLI struct {
-		UpdateHelpGolden *bool   `yaml:"update_help_golden"`
-		DefaultContext   *string `yaml:"default_context"`
-		BinaryPath       *string `yaml:"binary_path"`
+		UpdateHelpGolden            *bool   `yaml:"update_help_golden"`
+		DefaultContext              *string `yaml:"default_context"`
+		BinaryPath                  *string `yaml:"binary_path"`
+		AllowNonInteractiveOverride *bool   `yaml:"allow_non_interactive_override"`
 	} `yaml:"cli"`
 	KernelState struct {
 		ProjectRoot        *string `yaml:"project_root"`
