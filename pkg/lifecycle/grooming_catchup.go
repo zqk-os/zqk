@@ -172,14 +172,19 @@ func ApplyGroomingCatchUpToInProgress(
 			fromState = stored
 		}
 	}
-	trustedCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.WithTrustedLifecycleEvent(ctx, pkgctx.TrustedLifecycleEvent{
-		EventID:   "grooming-catchup:" + planID + ":" + zqktime.NowRFC3339NanoUTC(),
-		Version:   zqktime.NowRFC3339NanoUTC(),
-		TargetID:  planID,
-		TriggerID: planID,
-		FromState: fromState,
-		ToState:   statusInProgress,
-	}), "grooming catch-up to in_progress after evidence gates passed")
+	// Declared intent: grooming catch-up only advances priority_plan to in_progress
+	// after EvaluateGroomingCatchUpToInProgress verifies all evidence gates, so
+	// DECIDE accepts the trusted transition without an interactive --reason-code.
+	trustedCtx := pkgctx.WithAllowCoreObjectDelete(
+		pkgctx.WithLifecycleBreakGlass(pkgctx.WithTrustedLifecycleEvent(ctx, pkgctx.TrustedLifecycleEvent{
+			EventID:   "grooming-catchup:" + planID + ":" + zqktime.NowRFC3339NanoUTC(),
+			Version:   zqktime.NowRFC3339NanoUTC(),
+			TargetID:  planID,
+			TriggerID: planID,
+			FromState: fromState,
+			ToState:   statusInProgress,
+		}), "grooming catch-up to in_progress after evidence gates passed"),
+	)
 	updates := map[string]any{
 		objects.FieldKeyStatus:      statusInProgress,
 		objects.FieldKeyActiveOrder: storage.FieldUnset,
