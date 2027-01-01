@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,4 +91,28 @@ func TestWhatsNext_ExpiredWaitDoesNotSkipItem(t *testing.T) {
 	require.False(t, out.Waiting)
 	require.Equal(t, 1, out.BacklogCountsByStatus[objects.ObjectStatusPlanned])
 	require.Empty(t, out.LiveWaitIDs)
+}
+
+func TestWhatsNext_BlockedPlanMentionsFeedWaitRegister(t *testing.T) {
+	t.Setenv(zqkenv.Persona().Name(), "")
+	store := newMemoryWorkflowStore(
+		map[string]any{
+			objects.FieldKeyKind:   objects.KindPriorityPlan,
+			objects.FieldKeyID:     "PRI-WAIT-BLOCKED",
+			objects.FieldKeyTitle:  "Blocked Plan",
+			objects.FieldKeyStatus: objects.ObjectStatusActive,
+		},
+		plannedBLIForPlan("BLI-WAIT-BLK-1", "PRI-WAIT-BLOCKED"),
+		openRiskBlocker("RSK-WAIT-BLK-1", "blocker", "open", []string{"BLI-WAIT-BLK-1"}),
+	)
+	out := whatsNextOut{
+		PriorityPlan:          &whatsNextPriorityPlan{ID: "PRI-WAIT-BLOCKED", Title: "Blocked Plan", Status: objects.ObjectStatusActive},
+		BacklogCountsByStatus: countBacklogByStatus(context.Background(), store, "PRI-WAIT-BLOCKED", nil),
+	}
+	compileWhatsNextDrive(&out, context.Background(), store, "", nil)
+	require.NotNil(t, out.GuidingStep)
+	require.True(t, strings.Contains(out.GuidingStep.GuidingStep, "feed wait register"),
+		"expected guiding step to mention feed wait register, got: %q", out.GuidingStep.GuidingStep)
+	require.True(t, strings.Contains(out.GuidingStep.CommandHint, "feed wait register"),
+		"expected command hint to mention feed wait register, got: %q", out.GuidingStep.CommandHint)
 }

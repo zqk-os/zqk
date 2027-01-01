@@ -26,5 +26,6 @@ func NewFeedCmd() *cobra.Command {
 	cmd.AddCommand(NewWatchCmd())
 	cmd.AddCommand(NewWakeCmd())
 	cmd.AddCommand(NewVerifyDelegationCmd())
+	cmd.AddCommand(NewWaitCmd())
 	return cmd
 }
