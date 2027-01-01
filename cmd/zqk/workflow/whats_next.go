@@ -66,6 +66,7 @@ type whatsNextOut struct {
 	SampleReachability             []whatsnext.SampleReachabilitySignal  `json:"sample_reachability,omitempty" yaml:"sample_reachability,omitempty"`
 	StandingDecisions              []decisioninbox.StandingDecision      `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
 	Delegations                    []decisioninbox.StandingDecision      `json:"delegations,omitempty" yaml:"delegations,omitempty"`
+	OpenQuestionsCount             int                                   `json:"open_questions_count,omitempty" yaml:"open_questions_count,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
