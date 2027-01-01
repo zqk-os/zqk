@@ -131,24 +131,31 @@ func Run(ctx context.Context, storageProvider storage.ObjectStorageProvider, sec
 
 	// 3) Optional internal count (subprocess)
 	if opts.IncludeInternal {
-		if opts.ZQKBin == emptyValue {
-			report.InternalCountSkippedReason = "internal count skipped: command not available in this build"
-		} else if _, lookErr := exec.LookPath(opts.ZQKBin); lookErr != nil {
-			report.InternalCountSkippedReason = "internal count skipped: binary not found"
-		} else {
-			internal, total, err := getInternalCountByKind(ctx, opts.ProjectRoot, opts.ZQKBin, opts.InternalTimeout)
-			if err == nil {
-				report.InternalCountByKind = internal
-				report.TotalInternal = total
-			} else {
-				report.InternalCountSkippedReason = fmt.Sprintf("internal count skipped: %v", err)
-			}
-		}
+		populateInternalCounts(ctx, opts, report)
 	}
 
 	// 4) Disparity by dir: disk - object (for dirs we have both)
 	computeDisparitiesAndAlerts(opts, streamBackedDirSet, report)
 	return report, nil
+}
+
+// populateInternalCounts invokes the zqk subprocess to gather internal object counts.
+func populateInternalCounts(ctx context.Context, opts RunOptions, report *CongruenceReport) {
+	if opts.ZQKBin == emptyValue {
+		report.InternalCountSkippedReason = "internal count skipped: command not available in this build"
+		return
+	}
+	if _, lookErr := exec.LookPath(opts.ZQKBin); lookErr != nil {
+		report.InternalCountSkippedReason = "internal count skipped: binary not found"
+		return
+	}
+	internal, total, err := getInternalCountByKind(ctx, opts.ProjectRoot, opts.ZQKBin, opts.InternalTimeout)
+	if err != nil {
+		report.InternalCountSkippedReason = fmt.Sprintf("internal count skipped: %v", err)
+		return
+	}
+	report.InternalCountByKind = internal
+	report.TotalInternal = total
 }
 
 // populateDiskCounts counts YAML files per top-level process directory.
