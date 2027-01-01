@@ -38,8 +38,18 @@ var verificationRegistry = map[string]VerificationStrategy{
 
 // RunVerification executes the requested verification strategy in a completely objective, blind manner.
 func RunVerification(ctx context.Context, secCtx *storage.SecurityContext, sp storage.ObjectStorageProvider, step map[string]any) (VerificationResult, error) {
-	strategyName, ok := step["verification_strategy"].(string)
-	if !ok || strategyName == "" {
+	strategyName := strings.TrimSpace(objects.GetString(step, "verification_strategy"))
+	if strategyName == "" {
+		if typ := strings.TrimSpace(objects.GetString(step, "type")); typ != "" {
+			switch typ {
+			case "command":
+				strategyName = "command_exit_code"
+			default:
+				strategyName = typ
+			}
+		}
+	}
+	if strategyName == "" {
 		return VerificationResult{Passed: false, Feedback: "No verification_strategy specified."}, nil
 	}
 

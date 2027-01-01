@@ -51,7 +51,12 @@ func NewPrepareContextCmd() *cobra.Command {
 	if cmd.Flags().Lookup("no-kernel-write") == nil {
 		cmd.Flags().Bool("no-kernel-write", false, "Assemble a clone-worker brief that omits kernel mutation mandates and instructs the worker not to write to the kernel")
 	}
-	cmd.RunE = cli.WithProcessor(runPrepareContext)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if _, err := cli.RequireInitializedProjectRoot(cmd); err != nil {
+			return err
+		}
+		return cli.WithProcessor(runPrepareContext)(cmd, args)
+	}
 	return cmd
 }
 

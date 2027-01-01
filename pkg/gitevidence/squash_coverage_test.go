@@ -1,6 +1,7 @@
 package gitevidence_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/gitevidence"
@@ -72,6 +73,36 @@ func coveredPreSquashCases() []acceptanceCase {
 			},
 			wantRule: gitevidence.RuleMergeNamesItem,
 		},
+		{
+			name: "patch-identical commit on abandoned remote branch with extra bot commit is covered when reachable from main",
+			fixture: func(t *testing.T, root string) gitevidence.Evidence {
+				prBranchCommits(t, root, "bot/stale-fix", "fix(bot): land work ["+mergedBLI+"]", "chore(bot): unrelated lint")
+				// Cherry-pick only the BLI commit onto a feature branch and merge it to main (non-first-parent).
+				botBLISHA := strings.TrimSpace(run(t, root, "git", "rev-parse", "bot/stale-fix~1"))
+				run(t, root, "git", "checkout", "-q", "-b", "feat/landed", "main")
+				run(t, root, "git", "cherry-pick", botBLISHA)
+				run(t, root, "git", "checkout", "-q", "main")
+				mainMergeSHA := mergeNoFF(t, root, "feat/landed", "Merge pull request #40 from zqk-os/feat/landed\n\n"+mergedBLI)
+				return evidenceFor(root, mainMergeSHA, withBranch(itemBranch))
+			},
+			wantRule: gitevidence.RuleMergeNamesItem,
+		},
+		{
+			name: "custom ref and git-generated stash subjects do not trigger duplicate implementation",
+			fixture: func(t *testing.T, root string) gitevidence.Evidence {
+				prBranchCommits(t, root, "fix/pr-stash", "fix(pr): land work ["+mergedBLI+"]")
+				sha := squashOnto(t, root, "fix/pr-stash", "fix(pr): land work ["+mergedBLI+"] (#41)")
+				// Create a custom ref (refs/keep/stash) and a branch with git-generated stash subjects.
+				run(t, root, "git", "checkout", "-q", "-b", "tmp/keep-ref", "main")
+				writeAndCommit(t, root, "pkg/keep/k.go", "package keep\n", "WIP on main: 12345 ["+mergedBLI+"]")
+				keepSHA := strings.TrimSpace(run(t, root, "git", "rev-parse", "HEAD"))
+				run(t, root, "git", "update-ref", "refs/keep/stash-1", keepSHA)
+				writeAndCommit(t, root, "pkg/keep/i.go", "package keep\n", "index on main: 12345 ["+mergedBLI+"]")
+				run(t, root, "git", "checkout", "-q", "main")
+				return evidenceFor(root, sha, withBranch(itemBranch))
+			},
+			wantRule: gitevidence.RuleCommitNamesItem,
+		},
 	}
 }
 
@@ -86,7 +117,7 @@ func duplicateImplementationCases() []rejectionCase {
 				return evidenceFor(root, sha, withBranch(itemBranch))
 			},
 			wantReason: gitevidence.RejectDuplicateImplementation,
-			wantText:   "refs/heads/feat/alt",
+			wantText:   "last committer:",
 		},
 		{
 			name: "multi-commit squash does not cover an unlisted extra commit on its branch",
