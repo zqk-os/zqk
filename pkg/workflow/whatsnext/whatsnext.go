@@ -142,6 +142,8 @@ type WhatsNextOut struct {
 	StandingDecisions []decisioninbox.StandingDecision `json:"standing_decisions,omitempty" yaml:"standing_decisions,omitempty"`
 	// Delegations lists active standing delegations applicable to this seat.
 	Delegations []decisioninbox.StandingDecision `json:"delegations,omitempty" yaml:"delegations,omitempty"`
+	// OpenQuestionsCount surfaces the number of unanswered questions in the decision inbox.
+	OpenQuestionsCount int `json:"open_questions_count,omitempty" yaml:"open_questions_count,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -1007,9 +1009,23 @@ func LoadStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider
 	return decisions, delegations
 }
 
+// CountOpenQuestions returns the number of unanswered approval questions in the decision inbox.
+func CountOpenQuestions(ctx context.Context, sp storage.ObjectStorageProvider) int {
+	if sp == nil {
+		return 0
+	}
+	questions, err := decisioninbox.ListOpenQuestions(ctx, sp)
+	if err != nil {
+		logging.LogSwallowedError(err)
+		return 0
+	}
+	return len(questions)
+}
+
 func populateStandingDecisions(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot, agentID string, personaIDs []string, out *WhatsNextOut) {
 	if out == nil {
 		return
 	}
 	out.StandingDecisions, out.Delegations = LoadStandingDecisions(ctx, sp, projectRoot, agentID, personaIDs)
+	out.OpenQuestionsCount = CountOpenQuestions(ctx, sp)
 }

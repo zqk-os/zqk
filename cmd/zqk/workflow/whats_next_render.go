@@ -212,6 +212,7 @@ func applyWhatsNextStandingDecisions(ctx context.Context, sp storage.ObjectStora
 		return
 	}
 	out.StandingDecisions, out.Delegations = whatsnext.LoadStandingDecisions(ctx, sp, projectRoot, agentID, personaIDs)
+	out.OpenQuestionsCount = whatsnext.CountOpenQuestions(ctx, sp)
 }
 
 func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
@@ -403,6 +404,9 @@ func writeWhatsNextTableSignals(b *strings.Builder, out whatsNextOut) {
 		for _, d := range out.Delegations {
 			fmt.Fprintf(b, "  * %s [%s] -> %s (to: %s)\n", d.ID, d.ActionClass, d.Answer, strings.Join(d.DelegatedTo, ", "))
 		}
+	}
+	if out.OpenQuestionsCount > 0 {
+		fmt.Fprintf(b, "\nOpen questions: %d (review with: %s)\n", out.OpenQuestionsCount, paths.CLIUsage("inbox", "list"))
 	}
 }
 
