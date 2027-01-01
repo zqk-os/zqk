@@ -162,48 +162,44 @@ func resolveCertProjectAndFormat(cmd *cobra.Command, proc *cli.Processor) (proje
 	return proc.ProjectRoot(), sessionID, format, flags, nil
 }
 
-func runCertIssue(cmd *cobra.Command, proc *cli.Processor, openStore certSecretStoreOpener) error {
-	projectRoot, sessionID, format, flags, err := resolveCertProjectAndFormat(cmd, proc)
-	if err != nil {
-		return err
-	}
+type certIssueParams struct {
+	accountID string
+	seatID    string
+	roles     []string
+	ttl       time.Duration
+	projectID string
+	outDir    string
+}
+
+func resolveCertIssueParams(proc *cli.Processor, projectRoot, sessionID string, cmd *cobra.Command, flags clipkg.FlagBag) (context.Context, certIssueParams, error) {
+	ctx, sec, sp := procStorageTuple(proc)
 	accountID := strings.TrimSpace(flags.String(cmd, certFlagAccount))
 	seatID := strings.TrimSpace(flags.String(cmd, certFlagSeat))
-	roles := flags.StringSliceTrimmed(cmd, certFlagRoles)
-	ttlStr := strings.TrimSpace(flags.String(cmd, certFlagTTL))
-	projectID := strings.TrimSpace(flags.String(cmd, certFlagProject))
-	outDir := strings.TrimSpace(flags.String(cmd, certFlagOutDir))
-
-	if sessionID == "" {
-		return errfmt.Errorf("session ID is required (--session)")
-	}
 	if seatID == "" {
 		seatID = "default"
 	}
-
 	ttl := pki.DefaultAgentCertTTL
-	if ttlStr != "" {
+	if ttlStr := strings.TrimSpace(flags.String(cmd, certFlagTTL)); ttlStr != "" {
 		parsedTTL, parseErr := time.ParseDuration(ttlStr)
 		if parseErr != nil {
-			return errfmt.Errorf("invalid --ttl %q: %w", ttlStr, parseErr)
+			return ctx, certIssueParams{}, errfmt.Errorf("invalid --ttl %q: %w", ttlStr, parseErr)
 		}
 		ttl = parsedTTL
 	}
 
 	revoked, revErr := isSessionRevokedInList(projectRoot, sessionID)
 	if revErr != nil {
-		return revErr
+		return ctx, certIssueParams{}, revErr
 	}
 	if revoked {
-		return errfmt.Errorf("session %q has been revoked", sessionID)
+		return ctx, certIssueParams{}, errfmt.Errorf("session %q has been revoked", sessionID)
 	}
 
-	ctx, sec, sp := procStorageTuple(proc)
 	if sp != nil {
 		sessionObj, readErr := sp.Read(ctx, sec, sessionID)
 		if readErr == nil && sessionObj != nil {
 			if err := validateActiveSessionObj(sessionID, sessionObj); err != nil {
-				return err
+				return ctx, certIssueParams{}, err
 			}
 			if accountID == "" {
 				if acc, ok := sessionObj[objects.FieldKeyAccountID].(string); ok {
@@ -211,19 +207,47 @@ func runCertIssue(cmd *cobra.Command, proc *cli.Processor, openStore certSecretS
 				}
 			}
 		} else if readErr != nil && !errors.Is(readErr, storage.ErrObjectNotFound) && accountID == "" {
-			return errfmt.Errorf("read session %q: %w", sessionID, readErr)
+			return ctx, certIssueParams{}, errfmt.Errorf("read session %q: %w", sessionID, readErr)
 		}
 	}
-
 	if accountID == "" {
-		return errfmt.Errorf("account ID is required (--account)")
+		return ctx, certIssueParams{}, errfmt.Errorf("account ID is required (--account)")
 	}
 
+	projectID := strings.TrimSpace(flags.String(cmd, certFlagProject))
 	if projectID == "" {
+		var err error
 		projectID, err = authcred.EnsureProjectID(projectRoot)
 		if err != nil {
-			return errfmt.Errorf("resolve project ID: %w", err)
+			return ctx, certIssueParams{}, errfmt.Errorf("resolve project ID: %w", err)
 		}
+	}
+	outDir := strings.TrimSpace(flags.String(cmd, certFlagOutDir))
+	if outDir == "" {
+		outDir = filepath.Join(projectRoot, paths.ProjectDataDir, "pki", "certs", sessionID)
+	}
+	return ctx, certIssueParams{
+		accountID: accountID,
+		seatID:    seatID,
+		roles:     flags.StringSliceTrimmed(cmd, certFlagRoles),
+		ttl:       ttl,
+		projectID: projectID,
+		outDir:    outDir,
+	}, nil
+}
+
+func runCertIssue(cmd *cobra.Command, proc *cli.Processor, openStore certSecretStoreOpener) error {
+	projectRoot, sessionID, format, flags, err := resolveCertProjectAndFormat(cmd, proc)
+	if err != nil {
+		return err
+	}
+	if sessionID == "" {
+		return errfmt.Errorf("session ID is required (--session)")
+	}
+
+	ctx, params, err := resolveCertIssueParams(proc, projectRoot, sessionID, cmd, flags)
+	if err != nil {
+		return err
 	}
 
 	store, err := openStore(ctx)
@@ -232,31 +256,20 @@ func runCertIssue(cmd *cobra.Command, proc *cli.Processor, openStore certSecretS
 	}
 
 	issued, err := pki.IssueAgentCert(ctx, store, projectRoot, pki.AgentCertRequest{
-		ProjectID: projectID,
-		AccountID: accountID,
-		SeatID:    seatID,
+		ProjectID: params.projectID,
+		AccountID: params.accountID,
+		SeatID:    params.seatID,
 		SessionID: sessionID,
-		Roles:     roles,
-		TTL:       ttl,
+		Roles:     params.roles,
+		TTL:       params.ttl,
 	})
 	if err != nil {
 		return errfmt.Errorf("issue agent certificate: %w", err)
 	}
 
-	if outDir == "" {
-		outDir = filepath.Join(projectRoot, paths.ProjectDataDir, "pki", "certs", sessionID)
-	}
-	if err := fileutil.MkdirAll(outDir, paths.DirPerm700); err != nil {
-		return errfmt.Errorf("create certificate output directory: %w", err)
-	}
-
-	certPath := filepath.Join(outDir, certFileName)
-	keyPath := filepath.Join(outDir, keyFileName)
-	if err := fileutil.WriteFileAtomic(certPath, issued.CertPEM, paths.FilePerm644); err != nil {
-		return errfmt.Errorf("write certificate file: %w", err)
-	}
-	if err := fileutil.WriteFileAtomic(keyPath, issued.KeyPEM, paths.FilePerm600); err != nil {
-		return errfmt.Errorf("write private key file: %w", err)
+	certPath, keyPath, err := writeIssuedCertFiles(params.outDir, issued)
+	if err != nil {
+		return err
 	}
 
 	claims, err := pki.ParseAgentCertClaims(issued.Certificate)
@@ -280,6 +293,21 @@ func runCertIssue(cmd *cobra.Command, proc *cli.Processor, openStore certSecretS
 	return writeCertIssueOutput(cmd.OutOrStdout(), format, payload)
 }
 
+func writeIssuedCertFiles(outDir string, issued *pki.IssuedAgentCert) (string, string, error) {
+	if err := fileutil.MkdirAll(outDir, paths.DirPerm700); err != nil {
+		return "", "", errfmt.Errorf("create certificate output directory: %w", err)
+	}
+	certPath := filepath.Join(outDir, certFileName)
+	keyPath := filepath.Join(outDir, keyFileName)
+	if err := fileutil.WriteFileAtomic(certPath, issued.CertPEM, paths.FilePerm644); err != nil {
+		return "", "", errfmt.Errorf("write certificate file: %w", err)
+	}
+	if err := fileutil.WriteFileAtomic(keyPath, issued.KeyPEM, paths.FilePerm600); err != nil {
+		return "", "", errfmt.Errorf("write private key file: %w", err)
+	}
+	return certPath, keyPath, nil
+}
+
 func runCertInspect(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	var flags clipkg.FlagBag
 	format, err := normalizeCertFormat(flags.String(cmd, certFlagFormat))
@@ -293,9 +321,9 @@ func runCertInspect(cmd *cobra.Command, args []string, proc *cli.Processor) erro
 		return errfmt.Errorf("read certificate %q: %w", certPath, err)
 	}
 
-	block, _ := pem.Decode(raw)
+	block, rest := pem.Decode(raw)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return errfmt.Errorf("invalid PEM certificate in %q", certPath)
+		return errfmt.Errorf("invalid PEM certificate in %q (unparsed bytes=%d)", certPath, len(rest))
 	}
 
 	leaf, err := x509.ParseCertificate(block.Bytes)
