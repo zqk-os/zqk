@@ -163,6 +163,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [paths](./paths/) | `github.com/zqk-os/zqk/pkg/paths` | 22+35 | 35 | - | ❌ - | Canonical project directory paths, file location resolvers, and path safety. |
 | [pipeline](./pipeline/) | `github.com/zqk-os/zqk/pkg/pipeline` | 26+27 | 27 | plugins | ✅ [README](./pipeline/README.md) | This package provides a robust builder and runtime for the standardized data pipeline lifecycle, enabling structured, multi-sta... |
 | [pipelinepack](./pipelinepack/) | `github.com/zqk-os/zqk/pkg/pipelinepack` | 1+1 | 1 | - | ❌ - | Pipeline and task workflow step pack. |
+| [pki](./pki/) | `github.com/zqk-os/zqk/pkg/pki` | 1+1 | 1 | - | ❌ - | Human-controlled Project CA initialization and session-bound agent X.509 certificate issuance, claim extraction, and verification. |
 | [pm](./pm/) | `github.com/zqk-os/zqk/pkg/pm` | 2+5 | 5 | - | ❌ - | Program and project management models, milestones, and deliverables. |
 | [policy](./policy/) | `github.com/zqk-os/zqk/pkg/policy` | 2+3 | 3 | - | ❌ - | Kernel policy definitions, enforcement hooks, and rule evaluation. |
 | [policyinterrupt](./policyinterrupt/) | `github.com/zqk-os/zqk/pkg/policyinterrupt` | 1+4 | 4 | - | ❌ - | Emergency policy interrupts, execution halting, and safety interlocks. |
@@ -498,6 +499,7 @@ pkg/
 ├── pipeline/          # This package provides a robust builder and runtime for the s
 │   └── plugins/
 ├── pipelinepack/          # Pipeline and task workflow step pack.
+├── pki/          # Human-controlled Project CA initialization and session-bound
 ├── pm/          # Program and project management models, milestones, and deliv
 ├── policy/          # Kernel policy definitions, enforcement hooks, and rule evalu
 ├── policyinterrupt/          # Emergency policy interrupts, execution halting, and safety i

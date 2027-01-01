@@ -1,0 +1,232 @@
+package pki
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zqk-os/zqk/pkg/secretstore"
+)
+
+func TestInitProjectCAAndLoad(t *testing.T) {
+	ctx := context.Background()
+	projectRoot := t.TempDir()
+	projectID := "PRJ-TEST-001"
+	store := secretstore.NewMemoryStore()
+
+	caCert, err := InitProjectCA(ctx, store, projectRoot, projectID)
+	require.NoError(t, err)
+	require.NotNil(t, caCert)
+	assert.True(t, caCert.IsCA)
+	assert.Equal(t, x509.KeyUsageCertSign|x509.KeyUsageCRLSign, caCert.KeyUsage)
+
+	// Public CA certificate must exist at .zqk/pki/ca.crt
+	certPath := ProjectCACertPath(projectRoot)
+	_, err = os.Stat(certPath)
+	require.NoError(t, err)
+
+	// No private key file should be written under .zqk/pki/
+	entries, err := os.ReadDir(filepath.Dir(certPath))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "ca.crt", entries[0].Name())
+
+	// Private key must be stored in SecretStore under pki/project_ca/key
+	secretKey, err := secretstore.FormatKey(projectID, SecretNamespacePKI, SecretKeyProjectCAKey)
+	require.NoError(t, err)
+	keyPEM, err := store.Get(ctx, secretKey)
+	require.NoError(t, err)
+	assert.Contains(t, keyPEM, "EC PRIVATE KEY")
+
+	loadedCert, pool, err := LoadProjectCA(projectRoot)
+	require.NoError(t, err)
+	require.NotNil(t, loadedCert)
+	require.NotNil(t, pool)
+	assert.Equal(t, caCert.SerialNumber, loadedCert.SerialNumber)
+}
+
+func TestIssueAndVerifyAgentCert(t *testing.T) {
+	ctx := context.Background()
+	projectRoot := t.TempDir()
+	projectID := "PRJ-TEST-002"
+	store := secretstore.NewMemoryStore()
+
+	_, err := InitProjectCA(ctx, store, projectRoot, projectID)
+	require.NoError(t, err)
+
+	req := AgentCertRequest{
+		ProjectID: projectID,
+		AccountID: "ACC-123",
+		SeatID:    "seat-worker-1",
+		SessionID: "SES-456",
+		Roles:     []string{"tpm", "worker", "tpm"},
+		TTL:       2 * time.Hour,
+	}
+
+	issued, err := IssueAgentCert(ctx, store, projectRoot, req)
+	require.NoError(t, err)
+	require.NotNil(t, issued)
+	require.NotNil(t, issued.Certificate)
+	assert.NotEmpty(t, issued.CertPEM)
+	assert.NotEmpty(t, issued.KeyPEM)
+
+	// Ensure cert + key form a valid TLS keypair
+	_, err = tls.X509KeyPair(issued.CertPEM, issued.KeyPEM)
+	require.NoError(t, err)
+
+	// Ensure String()/GoString() redacts private key material
+	assert.Contains(t, issued.String(), secretstore.RedactedPlaceholder)
+	assert.NotContains(t, issued.String(), "EC PRIVATE KEY")
+	assert.NotContains(t, issued.GoString(), "EC PRIVATE KEY")
+
+	// Verify SAN URIs
+	var gotURIs []string
+	for _, u := range issued.Certificate.URIs {
+		gotURIs = append(gotURIs, u.String())
+	}
+	assert.Equal(t, []string{
+		"zqk://account/ACC-123",
+		"zqk://session/SES-456",
+		"zqk://seat/seat-worker-1",
+	}, gotURIs)
+
+	// Verify claims parsing & CA chain verification
+	claims, err := ParseAgentCertClaims(issued.Certificate)
+	require.NoError(t, err)
+	assert.Equal(t, AgentCertClaims{
+		ProjectID: projectID,
+		AccountID: "ACC-123",
+		SeatID:    "seat-worker-1",
+		SessionID: "SES-456",
+		Roles:     []string{"tpm", "worker"},
+	}, claims)
+
+	_, pool, err := LoadProjectCA(projectRoot)
+	require.NoError(t, err)
+
+	verifiedClaims, err := VerifyAgentCert(issued.Certificate, pool, time.Now().UTC())
+	require.NoError(t, err)
+	assert.Equal(t, claims, verifiedClaims)
+
+	// Expired cert must be rejected
+	_, err = VerifyAgentCert(issued.Certificate, pool, time.Now().UTC().Add(3*time.Hour))
+	require.ErrorIs(t, err, ErrInvalidAgentCert)
+
+	// Untrusted CA pool must be rejected
+	otherRoot := t.TempDir()
+	otherStore := secretstore.NewMemoryStore()
+	_, err = InitProjectCA(ctx, otherStore, otherRoot, "PRJ-OTHER")
+	require.NoError(t, err)
+	_, otherPool, err := LoadProjectCA(otherRoot)
+	require.NoError(t, err)
+
+	_, err = VerifyAgentCert(issued.Certificate, otherPool, time.Now().UTC())
+	require.ErrorIs(t, err, ErrInvalidAgentCert)
+}
+
+func TestIssueAgentCert_FailClosedMissingFieldsAndCA(t *testing.T) {
+	ctx := context.Background()
+	projectRoot := t.TempDir()
+	projectID := "PRJ-TEST-003"
+	store := secretstore.NewMemoryStore()
+
+	// Missing CA key & cert
+	_, err := IssueAgentCert(ctx, store, projectRoot, AgentCertRequest{
+		ProjectID: projectID,
+		AccountID: "ACC-1",
+		SeatID:    "seat-1",
+		SessionID: "SES-1",
+	})
+	require.ErrorIs(t, err, ErrMissingProjectCA)
+
+	_, err = InitProjectCA(ctx, store, projectRoot, projectID)
+	require.NoError(t, err)
+
+	// Missing required fields
+	cases := []struct {
+		name string
+		req  AgentCertRequest
+	}{
+		{
+			name: "missing project_id",
+			req:  AgentCertRequest{AccountID: "ACC-1", SeatID: "seat-1", SessionID: "SES-1"},
+		},
+		{
+			name: "missing account_id",
+			req:  AgentCertRequest{ProjectID: projectID, SeatID: "seat-1", SessionID: "SES-1"},
+		},
+		{
+			name: "missing seat_id",
+			req:  AgentCertRequest{ProjectID: projectID, AccountID: "ACC-1", SessionID: "SES-1"},
+		},
+		{
+			name: "missing session_id",
+			req:  AgentCertRequest{ProjectID: projectID, AccountID: "ACC-1", SeatID: "seat-1"},
+		},
+		{
+			name: "negative ttl",
+			req:  AgentCertRequest{ProjectID: projectID, AccountID: "ACC-1", SeatID: "seat-1", SessionID: "SES-1", TTL: -time.Second},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := IssueAgentCert(ctx, store, projectRoot, tc.req)
+			require.ErrorIs(t, err, ErrInvalidCertRequest)
+		})
+	}
+
+	// Missing CA key in store even when ca.crt exists on disk
+	emptyStore := secretstore.NewMemoryStore()
+	_, err = IssueAgentCert(ctx, emptyStore, projectRoot, AgentCertRequest{
+		ProjectID: projectID,
+		AccountID: "ACC-1",
+		SeatID:    "seat-1",
+		SessionID: "SES-1",
+	})
+	require.ErrorIs(t, err, ErrMissingProjectCA)
+}
+
+func TestParseAgentCertClaims_RejectsMissingOrMismatchedClaims(t *testing.T) {
+	_, err := ParseAgentCertClaims(nil)
+	require.ErrorIs(t, err, ErrInvalidAgentCert)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	exts, err := buildAgentExtensions("ACC-1", "worker", "SES-1", "PRJ-1")
+	require.NoError(t, err)
+
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(42),
+		Subject:      pkix.Name{CommonName: "ACC-1"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		URIs: []*url.URL{
+			{Scheme: "zqk", Host: "account", Path: "/ACC-DIFFERENT"},
+			{Scheme: "zqk", Host: "session", Path: "/SES-1"},
+			{Scheme: "zqk", Host: "seat", Path: "/seat-1"},
+		},
+		ExtraExtensions: exts,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	_, err = ParseAgentCertClaims(cert)
+	require.ErrorIs(t, err, ErrInvalidAgentCert)
+}
