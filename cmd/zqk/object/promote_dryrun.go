@@ -504,6 +504,14 @@ func buildFixHintFromBlockerText(id, blocker string) string {
 		strings.Contains(lower, "priority_plan_ref target must be in active") ||
 		strings.Contains(lower, "promote the plan first"):
 		return "promote the referenced priority_plan to active or in_progress first via '" + paths.CLIUsage("object", "promote", "<plan-id>") + "'"
+	case strings.Contains(lower, strings.ToLower(validation.PrecondAllLinkedBacklogReadyOrLater)):
+		return fmt.Sprintf(
+			"mixed-status plan %s: promote remaining exploring/originated child backlog_items to 'planned' via '%s' (or park/defer them, or move unready items to another plan via '%s') before re-running '%s'",
+			id,
+			paths.CLIUsage("object", "promote", "<bli-id>", "--to", objects.ObjectStatusPlanned),
+			paths.CLIUsage("pplan", "add", "<new-plan-id>", "<bli-id>"),
+			paths.CLIUsage("object", "promote", id, "--to", objects.ObjectStatusInProgress),
+		)
 	case strings.Contains(lower, "not found"):
 		return fmt.Sprintf("verify object ID '%s' exists via '%s' or create it via '%s'", id, paths.CLIUsage("object", "list"), paths.CLIUsage("new", "<kind>"))
 	case strings.Contains(lower, "missing required field"):

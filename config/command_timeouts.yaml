@@ -424,4 +424,36 @@ rules:
     child_max_timeout_exempt: true
     child_max_timeout_exempt_if_explicit: true
 
+  # Feed watcher (feed watch / agent feed watch): long-lived subscriber or bounded --once --timeout wait;
+  # honors explicit --timeout past the 2m non-zqk parent childMaxTimeout cap (#3808).
+  - pattern: "agent feed watch"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "feed watch"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
+
+  # Feed steer / wake: honors explicit --timeout past the 2m non-zqk parent childMaxTimeout cap
+  # when waiting (e.g. --await-peer-ack) (#3808).
+  - pattern: "agent feed steer"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "feed steer"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "agent feed wake"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "feed wake"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+    child_max_timeout_exempt_if_explicit: true
+
 
