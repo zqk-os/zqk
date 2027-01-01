@@ -39,6 +39,17 @@ func (e *AmbientEngine) Recover() error {
 	return nil
 }
 
+type faultIsolatorClient interface {
+	State() CircuitBreakerState
+	Allow() error
+	RecordFailure() error
+	RecordSuccess() error
+}
+
+type intentStreamPusher interface {
+	Push(IntentEvent) error
+}
+
 // SubmitIntent validates, evaluates admission and circuit protection, and pushes an intent event.
 func (e *AmbientEngine) SubmitIntent(event IntentEvent) error {
 	if e == nil {
@@ -57,6 +68,18 @@ func (e *AmbientEngine) SubmitIntent(event IntentEvent) error {
 	stream := e.intentStream
 	e.mu.RUnlock()
 
+	var isoClient faultIsolatorClient
+	if iso != nil {
+		isoClient = iso
+	}
+	var pusher intentStreamPusher
+	if stream != nil {
+		pusher = stream
+	}
+	return submitIntentWithDeps(event, isoClient, reg, pusher)
+}
+
+func submitIntentWithDeps(event IntentEvent, iso faultIsolatorClient, reg *BackpressureRegulator, stream intentStreamPusher) error {
 	if iso != nil {
 		if iso.State() == StateOpen {
 			return ErrCircuitTripped

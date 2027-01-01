@@ -1,11 +1,14 @@
 package ambient
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -107,5 +110,30 @@ func TestWakeContext_NonExistentFile(t *testing.T) {
 	_, err := WakeContext(t.TempDir(), "missing-agent", logger)
 	if err == nil {
 		t.Error("expected error for non-existent snapshot file")
+	}
+}
+
+func TestSuspendAndWakeContext_SnapshotErrorBranches(t *testing.T) {
+	logger := logging.GetLoggerFromProfile("test")
+	root := t.TempDir()
+
+	createErr := errors.New("create snapshot boom")
+	_, err := suspendContextWith(root, "agent-err", map[string]any{"k": "v"}, logger, func([]map[string]any, time.Time, logging.Logger) (*storage.CompressedSnapshot, error) {
+		return nil, createErr
+	})
+	if !errors.Is(err, createErr) {
+		t.Fatalf("expected createErr, got %v", err)
+	}
+
+	if _, err := SuspendContext(root, "agent-ok", map[string]any{"k": "v"}, logger); err != nil {
+		t.Fatalf("SuspendContext failed: %v", err)
+	}
+
+	expandErr := errors.New("expand snapshot boom")
+	_, err = wakeContextWith(root, "agent-ok", logger, func(*storage.CompressedSnapshot) ([]map[string]any, error) {
+		return nil, expandErr
+	})
+	if !errors.Is(err, expandErr) {
+		t.Fatalf("expected expandErr, got %v", err)
 	}
 }

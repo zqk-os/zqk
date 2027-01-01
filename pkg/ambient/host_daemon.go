@@ -11,13 +11,21 @@ import (
 // HostDaemonEnabled reports whether the ambient host daemon should start for root.
 // Go test binaries must not detach Setsid children that outlive the test process.
 func HostDaemonEnabled(projectRoot string) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
+	}
+	return hostDaemonEnabled(projectRoot, testing.Testing() || zqkenv.IsInTest(), exe)
+}
+
+func hostDaemonEnabled(projectRoot string, inTest bool, executablePath string) bool {
 	if strings.TrimSpace(projectRoot) == "" {
 		return false
 	}
-	if testing.Testing() || zqkenv.IsInTest() {
+	if inTest {
 		return false
 	}
-	if exe, err := os.Executable(); err == nil && zqkenv.IsGoTestBinary(exe) {
+	if executablePath != "" && zqkenv.IsGoTestBinary(executablePath) {
 		return false
 	}
 	return true

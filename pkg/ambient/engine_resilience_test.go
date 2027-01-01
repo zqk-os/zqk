@@ -273,3 +273,88 @@ func TestAmbientEngine_NegativeBoundaries(t *testing.T) {
 		}
 	})
 }
+
+type stubFaultIsolator struct {
+	state      CircuitBreakerState
+	allowErr   error
+	failErr    error
+	successErr error
+	failures   int
+	successes  int
+}
+
+func (s *stubFaultIsolator) State() CircuitBreakerState { return s.state }
+func (s *stubFaultIsolator) Allow() error               { return s.allowErr }
+func (s *stubFaultIsolator) RecordFailure() error {
+	s.failures++
+	return s.failErr
+}
+func (s *stubFaultIsolator) RecordSuccess() error {
+	s.successes++
+	return s.successErr
+}
+
+type stubIntentPusher struct {
+	err error
+}
+
+func (s *stubIntentPusher) Push(IntentEvent) error { return s.err }
+
+func TestSubmitIntentWithDeps_ErrorBranches(t *testing.T) {
+	evt := IntentEvent{
+		ID:        "evt-dep-1",
+		AgentID:   "agent-1",
+		Intent:    "dep.test",
+		Timestamp: time.Now().UTC(),
+	}
+
+	t.Run("AllowReturnsError", func(t *testing.T) {
+		iso := &stubFaultIsolator{state: StateHalfOpen, allowErr: errors.New("probe limit")}
+		err := submitIntentWithDeps(evt, iso, nil, nil)
+		if !errors.Is(err, ErrCircuitTripped) {
+			t.Fatalf("expected ErrCircuitTripped, got %v", err)
+		}
+	})
+
+	t.Run("RegulatorRejectWithRecordFailureError", func(t *testing.T) {
+		iso := &stubFaultIsolator{state: StateClosed, failErr: errors.New("iso closed")}
+		engine, err := DefaultAmbientEngine()
+		if err != nil {
+			t.Fatalf("default engine: %v", err)
+		}
+		reg := engine.BackpressureRegulator()
+		if err := reg.Close(); err != nil {
+			t.Fatalf("close reg: %v", err)
+		}
+		err = submitIntentWithDeps(evt, iso, reg, nil)
+		if !errors.Is(err, ErrEventRejected) {
+			t.Fatalf("expected ErrEventRejected, got %v", err)
+		}
+		if iso.failures != 1 {
+			t.Fatalf("expected 1 failure recorded, got %d", iso.failures)
+		}
+	})
+
+	t.Run("StreamPushErrorRecordsFailure", func(t *testing.T) {
+		iso := &stubFaultIsolator{state: StateClosed, failErr: errors.New("iso closed")}
+		pushErr := errors.New("stream push failed")
+		err := submitIntentWithDeps(evt, iso, nil, &stubIntentPusher{err: pushErr})
+		if !errors.Is(err, pushErr) {
+			t.Fatalf("expected %v, got %v", pushErr, err)
+		}
+		if iso.failures != 1 {
+			t.Fatalf("expected 1 failure recorded, got %d", iso.failures)
+		}
+	})
+
+	t.Run("SuccessWithRecordSuccessError", func(t *testing.T) {
+		iso := &stubFaultIsolator{state: StateClosed, successErr: errors.New("iso closed")}
+		err := submitIntentWithDeps(evt, iso, nil, &stubIntentPusher{})
+		if err != nil {
+			t.Fatalf("expected nil, got %v", err)
+		}
+		if iso.successes != 1 {
+			t.Fatalf("expected 1 success recorded, got %d", iso.successes)
+		}
+	})
+}

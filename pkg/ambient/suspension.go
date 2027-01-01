@@ -13,6 +13,15 @@ import (
 // SuspendContext packages an agent's state into a .csnap file for later resumption.
 // Returns the file path of the saved snapshot.
 func SuspendContext(projectRoot, agentID string, state map[string]any, logger logging.Logger) (string, error) {
+	return suspendContextWith(projectRoot, agentID, state, logger, storage.CreateCompressedSnapshot)
+}
+
+func suspendContextWith(
+	projectRoot, agentID string,
+	state map[string]any,
+	logger logging.Logger,
+	createFn func([]map[string]any, time.Time, logging.Logger) (*storage.CompressedSnapshot, error),
+) (string, error) {
 	if projectRoot == "" {
 		return "", errfmt.Errorf("project root is required")
 	}
@@ -24,7 +33,7 @@ func SuspendContext(projectRoot, agentID string, state map[string]any, logger lo
 	}
 
 	timestamp := time.Now()
-	cs, err := storage.CreateCompressedSnapshot([]map[string]any{state}, timestamp, logger)
+	cs, err := createFn([]map[string]any{state}, timestamp, logger)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to create compressed snapshot", err).
 			String("agent_id", agentID).
@@ -53,6 +62,14 @@ func SuspendContext(projectRoot, agentID string, state map[string]any, logger lo
 
 // WakeContext re-hydrates an agent's state from a .csnap file.
 func WakeContext(projectRoot, agentID string, logger logging.Logger) (map[string]any, error) {
+	return wakeContextWith(projectRoot, agentID, logger, (*storage.CompressedSnapshot).Expand)
+}
+
+func wakeContextWith(
+	projectRoot, agentID string,
+	logger logging.Logger,
+	expandFn func(*storage.CompressedSnapshot) ([]map[string]any, error),
+) (map[string]any, error) {
 	if projectRoot == "" {
 		return nil, errfmt.Errorf("project root is required")
 	}
@@ -72,7 +89,7 @@ func WakeContext(projectRoot, agentID string, logger logging.Logger) (map[string
 		return nil, errfmt.Errorf("failed to read compressed snapshot from %s: %w", filePath, err)
 	}
 
-	objects, err := cs.Expand()
+	objects, err := expandFn(cs)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to expand compressed snapshot", err).
 			String("agent_id", agentID).
