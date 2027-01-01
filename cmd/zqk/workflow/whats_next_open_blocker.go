@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -138,26 +139,63 @@ func blockerBacklogRefs(obj map[string]any) []string {
 	return out
 }
 
+func remainingUnblockedWorkCount(counts map[string]int) int {
+	if counts == nil {
+		return 0
+	}
+	return counts[objects.ObjectStatusPlanned] +
+		counts[objects.ObjectStatusInProgress] +
+		counts[objects.ObjectStatusPendingVerification] +
+		counts[objects.ObjectStatusAwaitingVerification] +
+		counts[objects.ObjectStatusExploring] +
+		counts[objects.ObjectStatusValidated]
+}
+
+func feedWaitRegisterHint() string {
+	return paths.CLIUsage(
+		"feed", "wait", "register",
+		"--agent-id", "<seat>",
+		"--kind", "person",
+		"--expires-at", "<RFC3339>",
+		"--cleared-by", "<who>",
+		"--reason", "<text>",
+	)
+}
+
 func overlayOpenBlockerGuidingStep(out *whatsNextOut) {
-	if out == nil || len(out.OpenBlockerIDs) == 0 {
+	if out == nil {
+		return
+	}
+	blockedCount := 0
+	if out.BacklogCountsByStatus != nil {
+		blockedCount = out.BacklogCountsByStatus[objects.ObjectStatusBlocked]
+	}
+	if len(out.OpenBlockerIDs) == 0 && blockedCount == 0 {
 		return
 	}
 	if out.GuidingStep == nil {
 		out.GuidingStep = &whatsNextGuidingStep{}
 	}
-	names := strings.Join(out.OpenBlockerIDs, ", ")
-	note := fmt.Sprintf(" Open blocker %s holds planned backlog items that are not shovel-ready.", names)
-	if !strings.Contains(out.GuidingStep.GuidingStep, names) {
-		out.GuidingStep.GuidingStep = strings.TrimSpace(out.GuidingStep.GuidingStep + note)
-	}
-	planned := 0
-	if out.BacklogCountsByStatus != nil {
-		planned = out.BacklogCountsByStatus[objects.ObjectStatusPlanned]
-	}
-	if planned == 0 {
-		out.GuidingStep.CommandHint = ""
-		if strings.Contains(out.GuidingStep.GuidingStep, "Shovel-ready batch detected") {
+	if len(out.OpenBlockerIDs) > 0 {
+		names := strings.Join(out.OpenBlockerIDs, ", ")
+		note := fmt.Sprintf(" Open blocker %s holds planned backlog items that are not shovel-ready.", names)
+		if !strings.Contains(out.GuidingStep.GuidingStep, names) {
+			out.GuidingStep.GuidingStep = strings.TrimSpace(out.GuidingStep.GuidingStep + note)
+		}
+		planned := 0
+		if out.BacklogCountsByStatus != nil {
+			planned = out.BacklogCountsByStatus[objects.ObjectStatusPlanned]
+		}
+		if planned == 0 && strings.Contains(out.GuidingStep.GuidingStep, "Shovel-ready batch detected") {
 			out.GuidingStep.GuidingStep = strings.TrimSpace("Planned backlog items are blocked." + note)
+		}
+	}
+	if remainingUnblockedWorkCount(out.BacklogCountsByStatus) == 0 {
+		waitHint := feedWaitRegisterHint()
+		out.GuidingStep.CommandHint = waitHint
+		waitNote := fmt.Sprintf(" If blocked on an external party, register a wait with `%s`.", waitHint)
+		if !strings.Contains(out.GuidingStep.GuidingStep, "feed wait register") {
+			out.GuidingStep.GuidingStep = strings.TrimSpace(out.GuidingStep.GuidingStep + waitNote)
 		}
 	}
 }

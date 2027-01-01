@@ -1,0 +1,33 @@
+$schema: "../_schemas/command_spec.schema.json"
+
+name: "wait"
+short: "Register, list, and clear first-class waiting states on seats or objects"
+description: |
+  Manages first-class waiting states (message, job, date, or person) on swarm seats
+  or kernel objects so autonomous continuation hooks pause cleanly until an external
+  condition clears or expires.
+
+help:
+  examples:
+    - comment: "Register a wait on an external partner"
+      command: "%s feed wait register --agent-id worker-1 --object BLI-123 --kind person --expires-at 2026-12-31T23:59:59Z --cleared-by operator --reason \"awaiting partner review\""
+    - comment: "List registered waits for a seat"
+      command: "%s feed wait list --agent-id worker-1 -f json"
+    - comment: "Clear a registered wait"
+      command: "%s feed wait clear WAIT-123 --reason \"partner approved\""
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false
+subcommands:
+  - name: register
+    spec_ref: wait/register_command.yaml
+  - name: list
+    spec_ref: wait/list_command.yaml
+  - name: clear
+    spec_ref: wait/clear_command.yaml

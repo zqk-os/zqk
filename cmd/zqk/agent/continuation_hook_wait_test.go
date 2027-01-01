@@ -191,3 +191,44 @@ func TestContinuationHook_UnchangedIdleStateAllowsStop(t *testing.T) {
 	require.Equal(t, decisionContinue, runWaitHookDecision(t, fs, opts))
 	require.Equal(t, decisionAllow, runWaitHookDecision(t, fs, opts))
 }
+
+func TestContinuationHook_LiveWaitClearedResumesOnActivePlan(t *testing.T) {
+	now := time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC)
+	root, fs, markerPath := setupWaitHookCAPProject(t, "hook_wait_clear_active_plan", "PRI-WAIT-CLR", "BLI-WAIT-CLR")
+
+	w, err := agentfeed.RegisterWait(root, agentfeed.WaitInput{
+		SeatID:        "worker-1",
+		ObjectID:      "BLI-WAIT-CLR",
+		ConditionKind: agentfeed.WaitConditionPerson,
+		ClearedBy:     "operator",
+		ExpiresAt:     now.Add(30 * time.Minute),
+		Now:           now,
+	})
+	require.NoError(t, err)
+
+	allowResp := runWaitHookJSON(t, fs, continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorGeneric,
+		MarkerPath:  markerPath,
+		AgentID:     "worker-1",
+		Now:         func() time.Time { return now.Add(5 * time.Minute) },
+	})
+	require.Equal(t, decisionAllow, allowResp.Decision)
+
+	_, err = agentfeed.ClearWait(root, agentfeed.ClearWaitInput{
+		WaitID: w.ID,
+		Actor:  "operator",
+		Reason: "approved",
+		Now:    now.Add(6 * time.Minute),
+	})
+	require.NoError(t, err)
+
+	contResp := runWaitHookJSON(t, fs, continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorGeneric,
+		MarkerPath:  markerPath,
+		AgentID:     "worker-1",
+		Now:         func() time.Time { return now.Add(7 * time.Minute) },
+	})
+	require.Equal(t, decisionContinue, contResp.Decision)
+}

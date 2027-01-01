@@ -42,6 +42,14 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "system truth-sentinel", args: []string{"system", "truth-sentinel", "--once"}},
 		{name: "feed tail", args: []string{"feed", "tail", "--event-type", "steering,chat", "--limit", "1"}},
 		{name: "agent feed tail", args: []string{"agent", "feed", "tail", "--event-type", "steering,chat", "--limit", "1"}},
+		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "worker-1", "--kind", "person", "--expires-at", "2026-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,qa"}},
+		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "worker-1", "--kind", "person", "--expires-at", "2026-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,qa"}},
+		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--expires-at", "2099-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,engineer"}},
+		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--expires-at", "2099-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,engineer"}},
+		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--expires-at", "2099-01-01T00:00:00Z", "--cleared-by", "operator", "--subscriber", "tpm,qa"}},
+		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--expires-at", "2099-01-01T00:00:00Z", "--cleared-by", "operator", "--subscriber", "tpm,qa"}},
+		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "worker-1", "--kind", "person", "--expires-at", "2027-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,architect"}},
+		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "worker-1", "--kind", "person", "--expires-at", "2027-12-31T23:59:59Z", "--cleared-by", "operator", "--subscriber", "tpm,architect"}},
 		{name: "grep lang", args: []string{"grep", "--lang", "go,python", "--max-count", "1", "zqk"}},
 		{name: "grep ext", args: []string{"grep", "--ext", ".go,.yaml", "--max-count", "1", "zqk"}},
 		{name: "grep callers lang", args: []string{"grep", "--callers", "zqk", "--lang", "go,python"}},
@@ -63,6 +71,8 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "utility scenario-builder", args: []string{"utility", "scenario-builder", "--kinds", "backlog_item"}},
 		{name: "inbox ask", args: []string{"inbox", "ask", "--question", "Proceed?", "--action-class", "test", "--option", "yes,no", "--checked", "vet"}},
 		{name: "inbox answer", args: []string{"inbox", "answer", "--id", "QST-1", "--answer", "yes", "--seat-scope", "tpm", "--delegated-to", "engineer"}},
+		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--cleared-by", "operator", "--reason", "wait test"}},
+		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--cleared-by", "operator", "--reason", "wait test"}},
 	}
 
 	sliceCommands := sliceFlagCommandPaths(app.NewRootCommand())
