@@ -764,7 +764,27 @@ func (h *TimeoutHook) resolveWrapCommandTimeout(normalizedCmd string, args []str
 			source:   timeoutSourceSchedulerStopWait,
 		}
 	}
+	if adjusted := adjustOuterTimeoutForFeedWatch(normalizedCmd, res.duration, timeoutExplicitlySet); adjusted != res.duration {
+		res.duration = adjusted
+	}
 	return res, timeoutExplicitlySet
+}
+
+// adjustOuterTimeoutForFeedWatch adds a small tail slack to the outer hook timeout when
+// `feed watch` runs with an explicit --timeout > 0 so the inner watch deadline expires cleanly
+// with its distinct exit code instead of racing with the outer hook's exit 124 (#3808).
+func adjustOuterTimeoutForFeedWatch(normalizedCmd string, timeout time.Duration, timeoutExplicitlySet bool) time.Duration {
+	if !timeoutExplicitlySet || timeout <= 0 {
+		return timeout
+	}
+	if !matchesCommandPrefix(normalizedCmd, feedWatchCommandFragment) &&
+		!matchesCommandPrefix(normalizedCmd, agentFeedWatchCommandFragment) {
+		return timeout
+	}
+	if timeout > time.Duration(math.MaxInt64)-feedWatchOuterTailSlack {
+		return time.Duration(math.MaxInt64)
+	}
+	return timeout + feedWatchOuterTailSlack
 }
 
 func (h *TimeoutHook) applyChildMaxTimeoutCap(normalizedCmd string, args []string, res timeoutResolution, timeoutExplicitlySet bool) timeoutResolution {
