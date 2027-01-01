@@ -82,6 +82,7 @@ func NewBridgeCmd() *cobra.Command {
 	cmd.AddCommand(NewBridgeMetricsCmd())
 	cmd.AddCommand(NewBridgeRulesCmd())
 	cmd.AddCommand(NewBridgeNotifyTestCmd())
+	cmd.AddCommand(NewBridgeSetupCmd())
 	return cmd
 }
 

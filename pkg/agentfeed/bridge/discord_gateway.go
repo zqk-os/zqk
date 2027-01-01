@@ -152,6 +152,122 @@ type DiscordGatewayState struct {
 	Sequence         int64
 }
 
+// DiscordGatewayProbeResult reports the outcome of a single Discord Gateway v10
+// Hello -> Identify -> READY handshake probe.
+type DiscordGatewayProbeResult struct {
+	Reachable         bool          `json:"reachable"`
+	GatewayURL        string        `json:"gateway_url"`
+	SelfBotUserID     string        `json:"self_bot_user_id,omitempty"`
+	SessionID         string        `json:"session_id,omitempty"`
+	HeartbeatInterval time.Duration `json:"heartbeat_interval_ns,omitempty"`
+	Intents           int           `json:"intents"`
+	Latency           time.Duration `json:"latency_ns,omitempty"`
+}
+
+// ProbeDiscordGateway connects to Discord Gateway v10, awaits Hello, sends Identify
+// with the configured intents, and waits for READY (or a fatal close code such as
+// 4004 auth failure or 4014 disallowed intents), then closes the socket cleanly.
+func ProbeDiscordGateway(ctx context.Context, botToken, gatewayURL string, intents int) (DiscordGatewayProbeResult, error) {
+	token := strings.TrimSpace(botToken)
+	if token == "" {
+		return DiscordGatewayProbeResult{}, errfmt.Errorf("discord gateway probe: bot token is required")
+	}
+	gwURL := strings.TrimSpace(gatewayURL)
+	if gwURL == "" {
+		gwURL = DefaultDiscordGatewayURL
+	}
+	if err := validateGatewayURL(gwURL); err != nil {
+		return DiscordGatewayProbeResult{}, redactTokenError(err, token)
+	}
+	if intents <= 0 {
+		intents = DefaultDiscordGatewayIntents
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, defaultGatewayDialTimeout)
+	defer cancel()
+
+	started := time.Now()
+	ws, err := dialWebSocket(probeCtx, gwURL, defaultGatewayDialTimeout)
+	if err != nil {
+		return DiscordGatewayProbeResult{}, redactTokenError(err, token)
+	}
+	defer func() {
+		if closeErr := ws.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+
+	var watchWG sync.WaitGroup
+	doneCh := make(chan struct{})
+	goroutinelabels.NewGoroutine(gatewayGoroutineCtxWatch, gatewayCtxWatchPurpose).
+		WithWaitGroup(&watchWG).
+		StartSimple(func() {
+			select {
+			case <-probeCtx.Done():
+				if closeErr := ws.Close(); closeErr != nil {
+					logging.LogSwallowedError(closeErr)
+				}
+			case <-doneCh:
+			}
+		})
+	defer func() {
+		close(doneCh)
+		watchWG.Wait()
+	}()
+
+	client := &DiscordGatewayClient{
+		botToken:   token,
+		gatewayURL: gwURL,
+		intents:    intents,
+	}
+	heartbeatInterval, err := client.awaitHello(probeCtx, ws)
+	if err != nil {
+		return DiscordGatewayProbeResult{}, redactTokenError(err, token)
+	}
+	if err := client.sendHandshake(ws); err != nil {
+		return DiscordGatewayProbeResult{}, redactTokenError(err, token)
+	}
+
+	for {
+		raw, err := ws.readMessage()
+		if err != nil {
+			return DiscordGatewayProbeResult{}, redactTokenError(client.classifyReadError(err), token)
+		}
+		var frame gatewayPayload
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			return DiscordGatewayProbeResult{}, errfmt.Newf("discord gateway probe payload").Wrap(err)
+		}
+		if frame.Op == discordGatewayOpDispatch && frame.T == discordEventReady {
+			var ready gatewayReadyData
+			if err := json.Unmarshal(frame.D, &ready); err != nil {
+				return DiscordGatewayProbeResult{}, errfmt.Newf("discord gateway probe READY payload").Wrap(err)
+			}
+			var botID string
+			if ready.User != nil {
+				botID = strings.TrimSpace(ready.User.ID)
+			}
+			if closeErr := ws.writeClose(discordCloseNormal, "probe complete"); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+			return DiscordGatewayProbeResult{
+				Reachable:         true,
+				GatewayURL:        gwURL,
+				SelfBotUserID:     botID,
+				SessionID:         strings.TrimSpace(ready.SessionID),
+				HeartbeatInterval: heartbeatInterval,
+				Intents:           intents,
+				Latency:           time.Since(started),
+			}, nil
+		}
+		if frame.Op == discordGatewayOpInvalidSession {
+			return DiscordGatewayProbeResult{}, errfmt.Errorf("discord gateway probe received invalid session")
+		}
+	}
+}
+
 // DiscordGatewayClient maintains a persistent Discord Gateway v10 WebSocket session
 // with Hello/Identify/Heartbeat/Resume lifecycle and fail-closed MESSAGE_CREATE filtering.
 type DiscordGatewayClient struct {

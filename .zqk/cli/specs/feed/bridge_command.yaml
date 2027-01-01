@@ -40,3 +40,5 @@ subcommands:
     spec_ref: bridge/rules_command.yaml
   - name: notify-test
     spec_ref: bridge/notify_test_command.yaml
+  - name: setup
+    spec_ref: bridge/setup_command.yaml

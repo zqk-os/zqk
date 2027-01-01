@@ -657,3 +657,73 @@ func trimLeadingDiscordSpaces(runes []rune) []rune {
 	}
 	return runes[i:]
 }
+
+// DiscordBotUser describes the authenticated bot identity returned by Discord GET /users/@me.
+type DiscordBotUser struct {
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Discriminator string `json:"discriminator,omitempty"`
+	GlobalName    string `json:"global_name,omitempty"`
+	Bot           bool   `json:"bot,omitempty"`
+}
+
+// ValidateDiscordBotToken verifies a Discord Bot token against GET <baseURL>/users/@me
+// using bounded timeouts and redacts the token from any returned error.
+func ValidateDiscordBotToken(ctx context.Context, baseURL, botToken string, client *http.Client) (DiscordBotUser, error) {
+	token := strings.TrimSpace(botToken)
+	if token == "" {
+		return DiscordBotUser{}, errfmt.Errorf("discord bot token is required")
+	}
+	resolvedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if resolvedBase == "" {
+		resolvedBase = DefaultDiscordAPIBaseURL
+	}
+	parsed, err := url.ParseRequestURI(resolvedBase)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != httpSchemeHTTP && parsed.Scheme != httpSchemeHTTPS) {
+		return DiscordBotUser{}, errfmt.Errorf("invalid discord API base URL")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	httpClient := client
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: DefaultDiscordHTTPTimeout}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolvedBase+"/users/@me", nil)
+	if err != nil {
+		return DiscordBotUser{}, errfmt.Errorf("build discord /users/@me request: %s", strings.ReplaceAll(err.Error(), token, redactedSecretToken))
+	}
+	req.Header.Set("Authorization", discordBotAuthPrefix+token)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return DiscordBotUser{}, errfmt.Errorf("discord /users/@me request failed: %s", strings.ReplaceAll(err.Error(), token, redactedSecretToken))
+	}
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+	}()
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxDiscordResponseBytes))
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		snippet := strings.TrimSpace(strings.ReplaceAll(string(body), token, redactedSecretToken))
+		if snippet == "" {
+			return DiscordBotUser{}, errfmt.Errorf("discord /users/@me returned HTTP %d", resp.StatusCode)
+		}
+		return DiscordBotUser{}, errfmt.Errorf("discord /users/@me returned HTTP %d: %s", resp.StatusCode, snippet)
+	}
+	if readErr != nil {
+		return DiscordBotUser{}, errfmt.Errorf("read discord /users/@me response: %s", strings.ReplaceAll(readErr.Error(), token, redactedSecretToken))
+	}
+
+	var user DiscordBotUser
+	if err := json.Unmarshal(body, &user); err != nil {
+		return DiscordBotUser{}, errfmt.Newf("decode discord /users/@me response").Wrap(err)
+	}
+	if strings.TrimSpace(user.ID) == "" {
+		return DiscordBotUser{}, errfmt.Errorf("discord /users/@me response missing user id")
+	}
+	return user, nil
+}

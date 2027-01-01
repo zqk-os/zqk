@@ -42,6 +42,10 @@ flags:
     type: "bool"
     default: false
     description: "With --refresh-seats or --prune-stale-awaits, report changes without writing files"
+  - name: "check-discord"
+    type: "bool"
+    default: false
+    description: "Probe live Discord REST (/users/@me) and Gateway v10 reachability when Discord credentials are configured"
 
 help:
   examples:

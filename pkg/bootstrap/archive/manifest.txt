@@ -230,6 +230,9 @@
 ./cli_specs/feed/bridge/metrics_command.yaml
 ./cli_specs/feed/bridge/notify_test_command.yaml
 ./cli_specs/feed/bridge/rules_command.yaml
+./cli_specs/feed/bridge/setup/
+./cli_specs/feed/bridge/setup/discord_command.yaml
+./cli_specs/feed/bridge/setup_command.yaml
 ./cli_specs/feed/bridge/status_command.yaml
 ./cli_specs/feed/bridge/test_webhook_command.yaml
 ./cli_specs/feed/bridge_command.yaml

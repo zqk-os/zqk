@@ -1,0 +1,24 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "setup"
+short: "Guided setup for omnichannel bridge providers"
+description: |
+  Validates and stores external bridge provider credentials in the OS Keychain /
+  SecretStore, records non-secret routing metadata, and verifies provider readiness.
+
+help:
+  examples:
+    - comment: "Validate Discord bot token, store in OS Keychain, and probe Gateway"
+      command: "%s feed bridge setup discord --bot-token \"$DISCORD_BOT_TOKEN\" --guild-id 123456 --channel-id 789012"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false
+subcommands:
+  - name: discord
+    spec_ref: setup/discord_command.yaml
