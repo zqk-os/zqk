@@ -78,3 +78,53 @@ func TestWhatsNext_ShowsStandingDecisionsAndDelegationsForSeat(t *testing.T) {
 	assert.Empty(t, outBeta.StandingDecisions)
 	assert.Empty(t, outBeta.Delegations)
 }
+
+func TestWhatsNext_SurfacesOpenQuestionsCount(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	store := proj.FileStorage
+	ctx := context.Background()
+	projectScope := filepath.Base(proj.Root)
+	now := time.Now().UTC()
+
+	// Empty project: open_questions_count is 0 and omitted.
+	outEmpty := whatsNextOut{Schema: whatsNextSchema}
+	applyWhatsNextStandingDecisions(ctx, store, &outEmpty, proj.Root, "seat-alpha", nil)
+	assert.Equal(t, 0, outEmpty.OpenQuestionsCount)
+	rawEmpty, err := json.Marshal(outEmpty)
+	require.NoError(t, err)
+	assert.NotContains(t, string(rawEmpty), `"open_questions_count"`)
+	assert.NotContains(t, formatWhatsNextTable(outEmpty), "Open questions:")
+
+	// Ask a question (status: open).
+	qRes, err := decisioninbox.AskQuestion(ctx, store, decisioninbox.AskInput{
+		QuestionText: "Sync CLI specs?",
+		ActionClass:  "sync-specs",
+		SafetyClass:  decisioninbox.SafetyClassReversible,
+		ProjectScope: projectScope,
+		SeatID:       "seat-alpha",
+		Now:          now,
+	})
+	require.NoError(t, err)
+	require.True(t, qRes.Asked)
+
+	outWithQ := whatsNextOut{Schema: whatsNextSchema}
+	applyWhatsNextStandingDecisions(ctx, store, &outWithQ, proj.Root, "seat-alpha", nil)
+	assert.Equal(t, 1, outWithQ.OpenQuestionsCount)
+	rawWithQ, err := json.Marshal(outWithQ)
+	require.NoError(t, err)
+	assert.Contains(t, string(rawWithQ), `"open_questions_count":1`)
+	assert.Contains(t, formatWhatsNextTable(outWithQ), "Open questions: 1")
+
+	// Answer the question -> open_questions_count returns to 0.
+	_, err = decisioninbox.AnswerQuestion(ctx, store, decisioninbox.AnswerInput{
+		QuestionID: qRes.QuestionID,
+		Answer:     "approve",
+		DecidedBy:  "operator",
+		Now:        now,
+	})
+	require.NoError(t, err)
+
+	outAfter := whatsNextOut{Schema: whatsNextSchema}
+	applyWhatsNextStandingDecisions(ctx, store, &outAfter, proj.Root, "seat-alpha", nil)
+	assert.Equal(t, 0, outAfter.OpenQuestionsCount)
+}

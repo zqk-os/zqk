@@ -77,6 +77,23 @@ const (
 	feedServeDefaultTimeout       = 4 * time.Hour
 	feedServeDefaultIdleShutdown  = 4 * time.Hour
 
+	// feedWatchCommandFragment identifies `zqk feed watch` (and alias `zqk agent feed watch`)
+	// invocations so explicit --timeout values bypass the 2m childMaxTimeout cap (#3808).
+	feedWatchCommandFragment      = "feed watch"
+	agentFeedWatchCommandFragment = "agent feed watch"
+	feedWatchDefaultTimeout       = 4 * time.Hour
+	feedWatchDefaultIdleShutdown  = 4 * time.Hour
+	feedWatchOuterTailSlack       = 5 * time.Second
+
+	// feedSteer/feedWake fragments allow explicit --timeout past the 2m childMaxTimeout cap
+	// when waiting on peer acks (#3808).
+	feedSteerCommandFragment        = "feed steer"
+	agentFeedSteerCommandFragment   = "agent feed steer"
+	feedWakeCommandFragment         = "feed wake"
+	agentFeedWakeCommandFragment    = "agent feed wake"
+	feedPeerWaitDefaultTimeout      = 2 * time.Minute
+	feedPeerWaitDefaultIdleShutdown = 2 * time.Minute
+
 	// agentBootCommandFragment and goCommandFragment identify `zqk agent boot` and its
 	// top-level alias `zqk go`. Boot composes whats-next, feed correspondence, and skill
 	// seal verification without emitting output, so under host load the 10s idle watchdog
@@ -219,6 +236,44 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		timeout:                         feedServeDefaultTimeout,
 		idleShutdown:                    feedServeDefaultIdleShutdown,
 		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        agentFeedWatchCommandFragment,
+		timeout:                         feedWatchDefaultTimeout,
+		idleShutdown:                    feedWatchDefaultIdleShutdown,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        feedWatchCommandFragment,
+		timeout:                         feedWatchDefaultTimeout,
+		idleShutdown:                    feedWatchDefaultIdleShutdown,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        agentFeedSteerCommandFragment,
+		timeout:                         feedPeerWaitDefaultTimeout,
+		idleShutdown:                    feedPeerWaitDefaultIdleShutdown,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        feedSteerCommandFragment,
+		timeout:                         feedPeerWaitDefaultTimeout,
+		idleShutdown:                    feedPeerWaitDefaultIdleShutdown,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        agentFeedWakeCommandFragment,
+		timeout:                         feedPeerWaitDefaultTimeout,
+		idleShutdown:                    feedPeerWaitDefaultIdleShutdown,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        feedWakeCommandFragment,
+		timeout:                         feedPeerWaitDefaultTimeout,
+		idleShutdown:                    feedPeerWaitDefaultIdleShutdown,
 		childMaxTimeoutExemptIfExplicit: true,
 	},
 	{

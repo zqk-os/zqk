@@ -75,6 +75,8 @@ func TestCICmd_ReleaseNotes_DryRunHumanJSONAndYAML(t *testing.T) {
 	assert.Contains(t, humanOut, "### Features")
 	assert.Contains(t, humanOut, "### Fixes")
 	assert.Contains(t, humanOut, "### Performance & CI")
+	assert.Contains(t, humanOut, `--certificate-identity "https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v0.13.0"`)
+	assert.Contains(t, humanOut, `--certificate-oidc-issuer "https://token.actions.githubusercontent.com"`)
 	assert.Contains(t, humanOut, "BLI-1797213245639976000-2752885f")
 	assert.False(t, fileutil.Exists(defaultOutPath), "dry-run must not write output file")
 

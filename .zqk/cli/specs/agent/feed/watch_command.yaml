@@ -15,6 +15,14 @@ description: |
   ZQK_MCP_TLS_KEY, ZQK_MCP_TLS_CA); the daemon authenticates the client
   certificate without requiring a local loopback daemon token file.
 
+  Timeout & Exit Codes:
+  Explicit --timeout values bypass the 2m non-parent child-command cap (up to
+  the configured default_max ceiling, 4h by default in config/command_timeouts.yaml;
+  0 disables the timeout). Exit code 0 indicates a matching event was delivered
+  (with --once) or clean interrupt; exit code 1 indicates --timeout elapsed
+  without a matching event; exit code 124 indicates the outer command timeout cap
+  killed the process.
+
 flags:
   - name: "tcp"
     type: "string"
@@ -56,7 +64,7 @@ flags:
   - name: "timeout"
     type: "duration"
     default: "0s"
-    description: "Maximum duration to wait for a matching event (0 = no timeout)"
+    description: "Maximum duration to wait for a matching event (0 = no timeout; exempt from 2m child cap up to 4h default_max; exits 1 on wait timeout vs 124 on command cap)"
   - name: "exec"
     type: "string"
     default: ""
