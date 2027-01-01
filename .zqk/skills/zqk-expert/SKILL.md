@@ -6,11 +6,11 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 5c55782a20f0182c869d2202719395acb6dc3370b58168dc1c9f37e6aab95cdc
+seal_hash: 303d079505ad402acf6eefa76e7f165636077a54adfec5c56d090972b50ea14c
 seal_companions_hash: 744db38ac4dcadf52578048637ebec11a5ffb4b4e3e05fbab608f7a88532f832
 seal_version: 1.2.0
 seal_issuer: system:cli
-seal_date: 2026-12-27T06:37:48-08:00
+seal_date: 2027-01-01T03:03:11-08:00
 ---
 
 # ZQK Expert
@@ -94,6 +94,8 @@ Before writing any custom Python or shell harness, ALWAYS check `zqk --help` (`e
 | Human-in-the-loop SHA-256 approval & tamper gates | `zqk gate stage\|review\|approve\|reject` | Custom JSON receipt / approval scripts |
 | Test registration, lineage binding & execution | `zqk test discover`, `zqk test bind`, `zqk test run --all`, `zqk test dashboard` | Unbound `python3 -m unittest` / ad-hoc runners |
 | Custom domain schemas & packs | `zqk new object-spec`, `zqk pack` | Ad-hoc schema/validator scripts |
+| Project-scoped secrets | `zqk secret set\|get\|list\|delete` | Plaintext keys in `.zqk/`, config, or git |
+| Project CA & agent mTLS | `zqk ca init\|status`, `zqk agent cert issue\|inspect\|revoke` | Self-signed ad-hoc certs or plaintext CA keys |
 
 ## Session boot (do this first)
 
@@ -151,7 +153,8 @@ Before claiming stage progress: name `stage` + `chunk_id`, show `rubric_ref` / `
 
 ```bash
 ./bin/zqk mcp ensure --tcp 127.0.0.1:8443
-./bin/zqk feed doctor --format json                    # feed_health; peer_wake needs subscribers
+./bin/zqk feed doctor --format json                    # feed_health; peer_wake needs subscribers; add --check-discord for Discord REST/Gateway v10 probe
+./bin/zqk feed bridge setup discord                    # configure Discord Gateway v10 / webhook secrets in SecretStore + .zqk/state/bridge/discord.json
 ./bin/zqk feed watch --agent-id <seat> --persona-ref PER-DEFAULT-OPERATOR   # long-lived; use dedicated terminal (or --timeout 24h)
 ./bin/zqk feed steer --agent-id <from> --to-agent-id <peer> --message "…"
 ./bin/zqk feed ack --in-reply-to AFE-… --agent-id <seat> --persona-ref PER-…
@@ -285,3 +288,4 @@ zqk system snapshot-verify <file.csnap> --max-objects 0        # verify snapshot
 - **Done means evidence.** Claim completion only with passing tests, `zqk system check` clean of blocking issues, and the object's status re-read.
 - **Do not update one object from several processes at once.** Concurrent `zqk object update` on one CAS object can fail with `"failed to commit live CAS identity"` or lose updates. Serialize writers.
 - **Skills live in the kernel.** The canonical copy is `.zqk/skills/<name>/SKILL.md`; `zqk system agent-onboard` symlinks every skill there into `.claude/skills/`, `.agent/skills/`, `.cursor/skills/`, and `.ide/skills/`. Edit only the kernel copy, re-seal it with `zqk skill seal <name>` (and verify with `zqk skill verify <name>`), then re-run `zqk system agent-onboard`. Vendor copies are derived.
+- **OS/arch-scoped binary store & container coexistence.** `install.sh` and `zqk system upgrade` install binaries into `~/.zqk/<os>-<arch>/bin` and maintain `~/.zqk/bin -> <os>-<arch>/bin`. `zqk system init` and `zqk system agent-onboard` provision project `./bin/zqk*` symlinks (never clobbering real binaries); startup repair and `IsHostCompatibleBinary` keep macOS host and Linux container binaries from colliding.

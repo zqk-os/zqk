@@ -1,10 +1,10 @@
 ---
 name: community-feed-correspondence
 description: Agent feed ack/steer/emit-status with community personas.
-seal_hash: 365203547063673cac50c5743cbbdd54ecfac58cd8840c0a2338addb842c155a
+seal_hash: b8b259d103e6ae99c272a50905b1672d347d7c38f8b59cb7edd6183cf9bd76c4
 seal_version: 1.0.0
 seal_issuer: system:cli
-seal_date: 2026-12-04T17:04:14-08:00
+seal_date: 2027-01-01T03:03:12-08:00
 ---
 
 # Agent Feed Correspondence
@@ -50,4 +50,9 @@ Do **not** treat Terminal chat paste or `scripts/wake-cursor-tpm.sh` as the prim
 - `--agent-id` is the unique swarm **seat** (many seats may share one persona).
 - Prefer MCP `zqk_chat_send` / `zqk feed` over ad-hoc JSONL files and over AppleScript wake scripts.
 - Ack inbox before starting work; emit-status when finishing a task.
+
+## Omnichannel Discord Bridge
+
+- Configure credentials securely in SecretStore (OS Keychain / encrypted vault) via `zqk feed bridge setup discord` (`--bot-token`, `--webhook-url`, `--public-key`, `--guild-id`, `--channel-id`, `--skip-verify`, `--probe-gateway`). Non-secret guild/channel metadata is stored in `.zqk/state/bridge/discord.json`.
+- Verify Gateway v10 WebSocket and REST `/users/@me` reachability with `zqk feed doctor --check-discord`.
 

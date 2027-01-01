@@ -41,6 +41,7 @@ var knownBuiltinZQKExpertSealHashes = map[string]bool{
 	"53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9": true, // v1.0.0 / v0.11.3
 	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1
 	"b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0": true, // v1.2.0 pre-csnap
+	"49aa074bda602816bd407c1e45b75a08536f2670c4440eb9944988c3cf9ca556": true, // v1.2.0 pre-secretstore/pki/binstore
 }
 
 // knownBuiltinZQKExpertBodyHashes lists historical body SHA-256 digests shipped in official
@@ -52,6 +53,7 @@ var knownBuiltinZQKExpertBodyHashes = map[string]bool{
 	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1 original body
 	"a40eaec1da78ab421b15196ac192043ad88525da1f4ed91ebdeafa12373a89a6": true, // v1.1.1 repo body
 	"b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0": true, // v1.2.0 pre-csnap body
+	"49aa074bda602816bd407c1e45b75a08536f2670c4440eb9944988c3cf9ca556": true, // v1.2.0 pre-secretstore/pki/binstore body
 }
 
 // isRefreshableBuiltinZQKExpert returns true when existingContent is either a legacy
@@ -382,7 +384,7 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 49aa074bda602816bd407c1e45b75a08536f2670c4440eb9944988c3cf9ca556
+seal_hash: d85ecc27ad36a2f0ecd660b686849884562eb1b97bca7ab14d4fdf7e632950de
 seal_version: 1.2.0
 seal_issuer: system:cli
 seal_date: 2026-12-04T17:00:00-08:00
@@ -448,6 +450,9 @@ Before writing any custom Python or shell harness, ALWAYS check ` + "`zqk --help
 | Human-in-the-loop SHA-256 approval & tamper gates | ` + "`zqk gate stage|review|approve|reject`" + ` | Custom JSON receipt / approval scripts |
 | Test registration, lineage binding & execution | ` + "`zqk test discover`" + `, ` + "`zqk test bind`" + `, ` + "`zqk test run --all`" + `, ` + "`zqk test dashboard`" + ` | Unbound ` + "`python3 -m unittest`" + ` / ad-hoc runners |
 | Custom domain schemas & packs | ` + "`zqk new object-spec`" + `, ` + "`zqk pack`" + ` | Ad-hoc schema/validator scripts |
+| Project-scoped secrets | ` + "`zqk secret set|get|list|delete`" + ` | Plaintext keys in ` + "`.zqk/`" + `, config, or git |
+| Project CA & agent mTLS | ` + "`zqk ca init|status`" + `, ` + "`zqk agent cert issue|inspect|revoke`" + ` | Self-signed ad-hoc certs or plaintext CA keys |
+| Discord bridge & diagnostics | ` + "`zqk feed bridge setup discord`" + `, ` + "`zqk feed doctor --check-discord`" + ` | Plaintext bot tokens or manual webhook plumbing |
 
 
 ## Session boot (do this first)
@@ -524,4 +529,5 @@ zqk system snapshot-verify <file.csnap> --max-objects 0        # verify snapshot
 - **Done means evidence.** Claim completion only with passing tests, ` + "`zqk system check`" + ` clean of blocking issues, and the object's status re-read.
 - **Do not update one object from several processes at once.** Concurrent ` + "`zqk object update`" + ` on one CAS object can fail with "failed to commit live CAS identity" or lose updates. Serialize writers.
 - **Skills live in the kernel.** The canonical copy is ` + "`.zqk/skills/<name>/SKILL.md`" + `; ` + "`zqk system agent-onboard`" + ` symlinks every skill there into ` + "`.claude/skills/`" + `, ` + "`.agent/skills/`" + `, ` + "`.cursor/skills/`" + `, and ` + "`.ide/skills/`" + `. Edit only the kernel copy, re-seal it with ` + "`zqk skill seal <name>`" + ` (and verify with ` + "`zqk skill verify <name>`" + `), then re-run ` + "`zqk system agent-onboard`" + `. Vendor copies are derived.
+- **OS/arch-scoped binary store & container coexistence.** ` + "`install.sh`" + ` and ` + "`zqk system upgrade`" + ` install binaries into ` + "`~/.zqk/<os>-<arch>/bin`" + ` and maintain ` + "`~/.zqk/bin -> <os>-<arch>/bin`" + `. ` + "`zqk system init`" + ` and ` + "`zqk system agent-onboard`" + ` provision project ` + "`./bin/zqk*`" + ` symlinks (never clobbering real binaries); startup repair and ` + "`IsHostCompatibleBinary`" + ` keep macOS host and Linux container binaries from colliding.
 `
