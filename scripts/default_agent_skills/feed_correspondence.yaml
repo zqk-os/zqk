@@ -49,3 +49,8 @@ instructions: |
   - `--agent-id` is the unique swarm **seat** (many seats may share one persona).
   - Prefer MCP `zqk_chat_send` / `zqk feed` over ad-hoc JSONL files and over AppleScript wake scripts.
   - Ack inbox before starting work; emit-status when finishing a task.
+
+  ## Omnichannel Discord Bridge
+
+  - Configure credentials securely in SecretStore (OS Keychain / encrypted vault) via `zqk feed bridge setup discord` (`--bot-token`, `--webhook-url`, `--public-key`, `--guild-id`, `--channel-id`, `--skip-verify`, `--probe-gateway`). Non-secret guild/channel metadata is stored in `.zqk/state/bridge/discord.json`.
+  - Verify Gateway v10 WebSocket and REST `/users/@me` reachability with `zqk feed doctor --check-discord`.

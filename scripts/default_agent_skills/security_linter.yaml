@@ -20,3 +20,10 @@ instructions: |
      - Validate CPCP boundary contracts for non-deterministic agents interacting with deterministic storage.
   3. **Path Sanitization**:
      - Guard against directory traversal in file path inputs.
+  4. **Secrets & Keychain Hygiene (`pkg/secretstore`, `zqk secret`)**:
+     - Never store plaintext API keys, bot tokens, or credentials in `.zqk/`, config YAML, or git; use `zqk secret set|get|list|delete` (OS Keychain or Argon2id + AES-256-GCM vault fallback).
+  5. **Project CA & Session-Bound Agent mTLS (`pkg/pki`, `zqk ca`, `zqk agent cert`)**:
+     - Keep the Project CA private key strictly in SecretStore (only `.zqk/pki/ca.crt` is public).
+     - Agent mTLS client certs (`zqk agent cert issue`) must embed `account_id`, `roles`, `session_id` (`SES-*`), `project_id`, and `seat_id`, and internode mTLS must verify live `SES-*` session status + `.zqk/pki/revoked.json`.
+  6. **Binary Store & Symlink Safety (`pkg/paths`)**:
+     - Project `./bin/zqk*` symlinks must never clobber real binaries and must enforce `IsHostCompatibleBinary` across macOS host / Linux container boundaries.
