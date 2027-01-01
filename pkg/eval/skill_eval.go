@@ -87,10 +87,9 @@ type ArmBundle struct {
 	IncludesSeated bool    `json:"includes_seated"`
 }
 
-// HashSkillText returns a deterministic SHA-256 hex digest of normalized skill text.
+// HashSkillText returns the SHA-256 hex digest of the exact skill text bytes (matching shasum -a 256).
 func HashSkillText(skillText string) string {
-	normalized := strings.TrimSpace(strings.ReplaceAll(skillText, "\r\n", "\n"))
-	sum := sha256.Sum256([]byte(normalized))
+	sum := sha256.Sum256([]byte(skillText))
 	return hex.EncodeToString(sum[:])
 }
 

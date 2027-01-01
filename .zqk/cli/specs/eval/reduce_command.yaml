@@ -23,6 +23,9 @@ description: |
   Pre-Executed Runs Layout (--runs-dir):
     <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)
     Arms: baseline, skill_text, candidate_reduced (add run-1/, run-2/, ... when --repeats >= 2)
+    Each `eval harness` run writes .zqk-harness-meta.json recording the SHA-256 hash of the
+    executed skill_text and candidate_reduced bytes. `eval reduce --runs-dir` verifies these hashes
+    across all run folders; missing records emit a warning (pass --require-run-record to fail).
 
   Minimal Scenario-Set Example:
     id: SET-DEMO
@@ -81,6 +84,11 @@ flags:
     default: false
     required: false
     description: "Bypass reduction guardrails (permitted only for non-imported skills)"
+  - name: require-run-record
+    type: bool
+    default: false
+    required: false
+    description: "Fail instead of warning when .zqk-harness-meta.json is missing from any --runs-dir folder"
   - name: save-snapshot
     type: bool
     default: true

@@ -254,6 +254,7 @@ func TestCoverageElevation_ReduceFlagParseErrors(t *testing.T) {
 		"format",
 		"validate-only",
 		"print-example",
+		"require-run-record",
 	}
 	for _, flagName := range flags {
 		t.Run("missing_"+flagName, func(t *testing.T) {

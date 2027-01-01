@@ -336,7 +336,20 @@ func wave5CollectObjectCountSnapshot(
 	return nil
 }
 
+func hasSystemSubcommand(name string) bool {
+	sysCmd := NewSystemCmd()
+	for _, sub := range sysCmd.Commands() {
+		if sub.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 func wave5CollectRetentionSnapshot(ctx context.Context, zqkBin, projectRoot string) map[string]any {
+	if !hasSystemSubcommand("retention-status") {
+		return nil
+	}
 	retCtx, cancel := context.WithTimeout(ctx, improvementReportRetentionTimeout)
 	defer cancel()
 	retCmd := execwrap.CommandContext(retCtx, zqkBin, "system", "retention-status", "--format", "json")

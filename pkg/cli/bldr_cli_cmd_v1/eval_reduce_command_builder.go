@@ -13,43 +13,39 @@ func NewEvalReduceCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("reduce")
 	builder.WithShort("Reduce a skill to behavior-changing text with baseline probe, held-out verification, and ambiguity checks")
 	help := clipkg.DynamicHelpBuilder("Reduce a skill to behavior-changing text with baseline probe, held-out verification, and ambiguity checks")
-	help.WithDescriptionLines("Evaluates skill size and behavioral effect using a first-class baseline probe (no skill vs with_skill),")
-	help.WithDescriptionLines("verifies shorter candidate skill text on held-out scenarios, checks repeated-run ambiguity/disagreement,")
-	help.WithDescriptionLines("preserves recoverable snapshots of earlier text, and enforces import parity ordering for imported skills.")
-	help.WithDescriptionLines("Under --runs-dir, repeat folders use 1-based numbering (run-1..run-N, even at --repeats 1; base folder is not repeat 0).")
-	help.WithDescriptionLines("text_present/text_absent regexes match against the whole file, so per-line ^/$ anchors require (?m).")
-	help.WithDescriptionLines("")
-	help.WithDescriptionLines("Scenario-Set YAML Schema (--scenario-set):")
-	help.WithDescriptionLines("  Top-level keys: schema_version, kind, id, title, scenarios (required), rubrics (optional)")
-	help.WithDescriptionLines("  scenarios[]:")
-	help.WithDescriptionLines("    id, title, task, fixtures_dir, protected_files, held_out,")
-	help.WithDescriptionLines("    rubric_id (required; matches rubrics[].id or starter: review, reporting_from_sources, owner_constraint)")
-	help.WithDescriptionLines("  rubrics[]:")
-	help.WithDescriptionLines("    id, title, skill_type, description, items[]")
-	help.WithDescriptionLines("  rubrics[].items[]:")
-	help.WithDescriptionLines("    id, description, critical, check_type, target, pattern, max_lines, max_words")
-	help.WithDescriptionLines("  Supported check_type values:")
-	help.WithDescriptionLines("    text_present, text_absent, file_unchanged, new_file_matching, line_limit, word_limit")
-	help.WithDescriptionLines("")
-	help.WithDescriptionLines("Pre-Executed Runs Layout (--runs-dir):")
-	help.WithDescriptionLines("  <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)")
-	help.WithDescriptionLines("  Arms: baseline, skill_text, candidate_reduced (add run-1/, run-2/, ... when --repeats >= 2)")
-	help.WithDescriptionLines("")
-	help.WithDescriptionLines("Minimal Scenario-Set Example:")
-	help.WithDescriptionLines("  id: SET-DEMO")
-	help.WithDescriptionLines("  scenarios:")
-	help.WithDescriptionLines("    - id: SCN-1")
-	help.WithDescriptionLines("      task: Write review.md")
-	help.WithDescriptionLines("      held_out: true")
-	help.WithDescriptionLines("      rubric_id: RUBRIC-DEMO")
-	help.WithDescriptionLines("  rubrics:")
-	help.WithDescriptionLines("    - id: RUBRIC-DEMO")
-	help.WithDescriptionLines("      items:")
-	help.WithDescriptionLines("        - id: i-finding")
-	help.WithDescriptionLines("          critical: true")
-	help.WithDescriptionLines("          check_type: text_present")
-	help.WithDescriptionLines("          target: review.md")
-	help.WithDescriptionLines("          pattern: \"Finding:\"")
+	help.WithDescriptionLines("Evaluates skill size and behavioral effect using a first-class baseline probe (no skill vs with_skill), verifies shorter candidate skill text on held-out scenarios, checks repeated-run ambiguity/disagreement, preserves recoverable snapshots of earlier text, and enforces import parity ordering for imported skills. Under --runs-dir, repeat folders use 1-based numbering (run-1..run-N, even at --repeats 1; base folder is not repeat 0). text_present/text_absent regexes match against the whole file, so per-line ^/$ anchors require (?m).")
+	help.WithDescriptionLines("Scenario-Set YAML Schema (--scenario-set):\n" +
+		"  Top-level keys: schema_version, kind, id, title, scenarios (required), rubrics (optional)\n" +
+		"  scenarios[]:\n" +
+		"    id, title, task, fixtures_dir, protected_files, held_out,\n" +
+		"    rubric_id (required; matches rubrics[].id or starter: review, reporting_from_sources, owner_constraint)\n" +
+		"  rubrics[]:\n" +
+		"    id, title, skill_type, description, items[]\n" +
+		"  rubrics[].items[]:\n" +
+		"    id, description, critical, check_type, target, pattern, max_lines, max_words\n" +
+		"  Supported check_type values:\n" +
+		"    text_present, text_absent, file_unchanged, new_file_matching, line_limit, word_limit")
+	help.WithDescriptionLines("Pre-Executed Runs Layout (--runs-dir):\n" +
+		"  <runs-dir>/<skill-id>/<arm>/<scenario-id>/  (or <runs-dir>/<arm>/<scenario-id>/)\n" +
+		"  Arms: baseline, skill_text, candidate_reduced (add run-1/, run-2/, ... when --repeats >= 2)\n" +
+		"  Each `eval harness` run writes .zqk-harness-meta.json recording the SHA-256 hash of the\n" +
+		"  executed skill_text and candidate_reduced bytes. `eval reduce --runs-dir` verifies these hashes\n" +
+		"  across all run folders; missing records emit a warning (pass --require-run-record to fail).")
+	help.WithDescriptionLines("Minimal Scenario-Set Example:\n" +
+		"  id: SET-DEMO\n" +
+		"  scenarios:\n" +
+		"    - id: SCN-1\n" +
+		"      task: Write review.md\n" +
+		"      held_out: true\n" +
+		"      rubric_id: RUBRIC-DEMO\n" +
+		"  rubrics:\n" +
+		"    - id: RUBRIC-DEMO\n" +
+		"      items:\n" +
+		"        - id: i-finding\n" +
+		"          critical: true\n" +
+		"          check_type: text_present\n" +
+		"          target: review.md\n" +
+		"          pattern: \"Finding:\"")
 	help.AddExample("Run baseline probe to see which rubric items a skill moves", "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --baseline-probe")
 	help.AddExample("Evaluate a shorter candidate skill text with ambiguity checking", "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --candidate-file ./candidate.md --repeats 3 -f json")
 	help.AddExample("Validate a scenario-set YAML file without running grading", "%s eval reduce --scenario-set ./scenarios.yaml --validate-only")
@@ -63,6 +59,7 @@ func NewEvalReduceCommandBuilder() *cobra.Command {
 	builder.AddIntFlag("repeats", "", 1, "Number of repeated runs per scenario (1-based run-1..run-N under --runs-dir; >= 2 enables ambiguity check)")
 	builder.AddBoolFlag("imported", "", false, "Treat skill as imported (requires parity_shown gate before reduction)")
 	builder.AddBoolFlag("force", "", false, "Bypass reduction guardrails (permitted only for non-imported skills)")
+	builder.AddBoolFlag("require-run-record", "", false, "Fail instead of warning when .zqk-harness-meta.json is missing from any --runs-dir folder")
 	builder.AddBoolFlag("save-snapshot", "", true, "Preserve versioned recoverable snapshot of earlier skill text when reduction is accepted")
 	builder.AddBoolFlag("validate-only", "", false, "Validate --scenario-set (and --runs-dir if provided) without grading and exit 0 on valid")
 	builder.AddBoolFlag("print-example", "", false, "Print a minimal working scenario-set YAML example (and --runs-dir layout note) that passes --validate-only")
