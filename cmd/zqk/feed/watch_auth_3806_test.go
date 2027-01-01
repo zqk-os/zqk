@@ -12,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -29,7 +30,7 @@ func startLoopbackMCPTestServer(t *testing.T, root string, explicitToken string)
 
 	srv := mcp.NewServer()
 	if root != "" {
-		srv.SetProjectRoot(root)
+		srv.SetCliInitializationContext(&pkgctx.CliInitializationContext{ProjectRoot: root})
 	}
 	if explicitToken != "" {
 		srv.SetLoopbackToken(explicitToken)
