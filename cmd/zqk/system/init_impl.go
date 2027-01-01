@@ -438,6 +438,12 @@ func runPostInitIntegrations(
 		logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook on init").WithError(err).Log()
 	}
 
+	// Provision ./bin/<brand> and ./bin/<brand>-* symlinks pointing to ~/.zqk/bin (or host OS/arch dir)
+	// and repair any stale or mismatched OS/arch symlinks before ensuring service role differentiators.
+	if _, err := paths.ProvisionProjectBinSymlinks(projectRoot); err != nil {
+		logging.Fluent(logger).Warn("Failed to provision project bin symlinks on init").WithError(err).Log()
+	}
+
 	// Ensure daemon role differentiator symlinks (bin/<brand>-sched, bin/<brand>-amb, bin/<brand>-pw, bin/<brand>-overseer, bin/<brand>-mcp-ide-adapter)
 	// so developers running standalone binaries get distinguishable process names across process tables and supervisors automatically.
 	if err := hostservice.EnsureAllServiceRoleSymlinks(projectRoot); err != nil {

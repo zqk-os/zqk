@@ -84,52 +84,76 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("Kernel is not yet initialized in %s; run '%s' to complete setup", root, paths.CLIUsage("init")))
 		}
 		if !detectOnly && !dryRun {
-			if !skipPrime {
-				if mcpVendors := resolveOnboardMCPVendorIDs(res, vendorsRaw, allVendors, headless); len(mcpVendors) > 0 {
-					if err := mcp.AutoInstallProjectOnlyForVendors(root, mcpVendors, logger); err != nil {
-						logging.Fluent(logger).Warn("Failed to sync project MCP configs during agent-onboard").WithError(err).Log()
-					}
-				}
-			}
-			if !skipSeat {
-				if _, err := agentfeed.RefreshPeerSeatsFromLivePIDs(root, false); err != nil {
-					logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
-				}
-			}
-			if err := EnsureGitHooks(root, logger); err != nil {
-				logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook during agent-onboard").WithError(err).Log()
-			}
-			if err := ensureSupervisedDaemonRegistry(cmd.Context(), root, logger); err != nil {
-				logging.Fluent(logger).Warn("Failed to configure overseer daemon registry during agent-onboard").WithError(err).Log()
-			}
-			if _, err := vds.EnsureDefaultProfilePack(root); err != nil {
-				logging.Fluent(logger).Warn("Failed to seed default VDS profile pack during agent-onboard").WithError(err).Log()
-			}
-			provisionOnboardPerSeatAccounts(cmd, root, proc, seatPlan, logger, res)
-			if sp := proc.Storage(); sp != nil {
-				if warmErr := WarmTestDashboard(context.Background(), root, sp); warmErr != nil {
-					logging.Fluent(logger).Debug("Failed to warm test dashboard during agent-onboard (non-critical)").WithError(warmErr).Log()
-				}
-			}
+			applyAgentOnboardPostActions(cmd, root, proc, res, seatPlan, vendorsRaw, skipPrime, skipSeat, allVendors, headless, logger)
 		}
 		// Dry-run and apply both report the seat plan resolved before any mutation: scoped
 		// ACC-AGENT-<SEAT> accounts under ROL-AGENT-SEAT with no write:*.
 		if !detectOnly {
 			attachOnboardSeatPlanStage(res, seatPlan, dryRun)
 		}
-		format := cli.GetFormat(cmd)
-		if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
-			if err := cli.FormatOutput(cmd, res); err != nil {
-				return err
-			}
-		} else {
-			renderAgentOnboardSummary(cmd, res)
-		}
-		if res.Status == agentonboard.ResultBlocked || res.Status == agentonboard.ResultFailed {
-			return errfmt.Errorf("agent-onboard %s", res.Status)
+		if err := renderAgentOnboardOutput(cmd, res); err != nil {
+			return err
 		}
 		return nil
 	})(cmd, nil)
+}
+
+func renderAgentOnboardOutput(cmd *cobra.Command, res *agentonboard.Result) error {
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
+		if err := cli.FormatOutput(cmd, res); err != nil {
+			return err
+		}
+	} else {
+		renderAgentOnboardSummary(cmd, res)
+	}
+	if res.Status == agentonboard.ResultBlocked || res.Status == agentonboard.ResultFailed {
+		return errfmt.Errorf("agent-onboard %s", res.Status)
+	}
+	return nil
+}
+
+func applyAgentOnboardPostActions(
+	cmd *cobra.Command,
+	root string,
+	proc *cli.Processor,
+	res *agentonboard.Result,
+	seatPlan onboardSeatPlan,
+	vendorsRaw string,
+	skipPrime, skipSeat, allVendors, headless bool,
+	logger logging.Logger,
+) {
+	if !skipPrime {
+		if mcpVendors := resolveOnboardMCPVendorIDs(res, vendorsRaw, allVendors, headless); len(mcpVendors) > 0 {
+			if err := mcp.AutoInstallProjectOnlyForVendors(root, mcpVendors, logger); err != nil {
+				logging.Fluent(logger).Warn("Failed to sync project MCP configs during agent-onboard").WithError(err).Log()
+			}
+		}
+	}
+	if !skipSeat {
+		if _, err := agentfeed.RefreshPeerSeatsFromLivePIDs(root, false); err != nil {
+			logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
+		}
+	}
+	ensureInitGitignore(root, logger)
+	if _, err := paths.ProvisionProjectBinSymlinks(root); err != nil {
+		logging.Fluent(logger).Warn("Failed to provision project bin symlinks during agent-onboard").WithError(err).Log()
+	}
+	if err := EnsureGitHooks(root, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook during agent-onboard").WithError(err).Log()
+	}
+	if err := ensureSupervisedDaemonRegistry(cmd.Context(), root, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to configure overseer daemon registry during agent-onboard").WithError(err).Log()
+	}
+	if _, err := vds.EnsureDefaultProfilePack(root); err != nil {
+		logging.Fluent(logger).Warn("Failed to seed default VDS profile pack during agent-onboard").WithError(err).Log()
+	}
+	provisionOnboardPerSeatAccounts(cmd, root, proc, seatPlan, logger, res)
+	if sp := proc.Storage(); sp != nil {
+		if warmErr := WarmTestDashboard(context.Background(), root, sp); warmErr != nil {
+			logging.Fluent(logger).Debug("Failed to warm test dashboard during agent-onboard (non-critical)").WithError(warmErr).Log()
+		}
+	}
 }
 
 func resolveOnboardMCPVendorIDs(res *agentonboard.Result, vendorsRaw string, allVendors, headless bool) []string {

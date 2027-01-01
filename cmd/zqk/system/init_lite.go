@@ -145,6 +145,11 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 		return fmt.Errorf("failed updating .gitignore: %w", err)
 	}
 
+	// Provision ./bin/<brand> and ./bin/<brand>-* symlinks pointing to ~/.zqk/bin (graceful fallback if absent).
+	if _, err := paths.ProvisionProjectBinSymlinks(projectRoot); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(systemProfileHuman)).Warn("Failed to provision project bin symlinks on lite init").WithError(err).Log()
+	}
+
 	res, err := agentrules.GenerateRules(projectRoot, agentrules.RulesGenerateOptions{
 		Hosts: []string{"all"},
 		Force: force,
