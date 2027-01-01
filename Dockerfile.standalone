@@ -38,7 +38,24 @@ RUN apk add --no-cache ca-certificates git bash curl libstdc++ libgomp \
     && mkdir -p /workspace /home/zqk/.zqk /models \
     && chown -R zqk:zqk /workspace /home/zqk /models
 
-COPY --from=zqk-builder /build/bin/zqk /usr/local/bin/zqk
+ARG TARGETARCH
+COPY --from=zqk-builder /build/bin/zqk /home/zqk/.zqk/zqk-staging
+RUN ARCH="${TARGETARCH:-}"; \
+    if [ -z "${ARCH}" ]; then \
+      case "$(uname -m)" in \
+        x86_64|amd64) ARCH="amd64" ;; \
+        aarch64|arm64) ARCH="arm64" ;; \
+        *) ARCH="$(uname -m)" ;; \
+      esac; \
+    fi; \
+    mkdir -p "/home/zqk/.zqk/linux-${ARCH}/bin" "/root/.zqk/linux-${ARCH}/bin" && \
+    mv /home/zqk/.zqk/zqk-staging "/home/zqk/.zqk/linux-${ARCH}/bin/zqk" && \
+    chmod 0755 "/home/zqk/.zqk/linux-${ARCH}/bin/zqk" && \
+    ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin" /home/zqk/.zqk/bin && \
+    ln -sfn "/home/zqk/.zqk/linux-${ARCH}/bin/zqk" "/root/.zqk/linux-${ARCH}/bin/zqk" && \
+    ln -sfn "/root/.zqk/linux-${ARCH}/bin" /root/.zqk/bin && \
+    ln -sfn /home/zqk/.zqk/bin/zqk /usr/local/bin/zqk && \
+    chown -R zqk:zqk /home/zqk/.zqk
 COPY --from=llama-builder /src/build/bin/llama-server /usr/local/bin/llama-server
 COPY scripts/open-core/entrypoint-standalone.sh /usr/local/bin/entrypoint-standalone.sh
 RUN chmod +x /usr/local/bin/entrypoint-standalone.sh
@@ -46,6 +63,7 @@ RUN chmod +x /usr/local/bin/entrypoint-standalone.sh
 USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/zqk
+ENV PATH="/home/zqk/.zqk/bin:${PATH}"
 ENV ZQK_CONTEXT=ai-agent
 ENV ZQK_LLM_PROVIDER=openai_compatible
 ENV ZQK_LLM_ENDPOINT=http://127.0.0.1:8080/v1

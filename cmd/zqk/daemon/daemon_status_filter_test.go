@@ -2,12 +2,16 @@ package daemon
 
 import (
 	"encoding/json"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -356,4 +360,66 @@ func TestDaemonStatusStrict_FailsOnStoppedEnabledOrStaleBinary(t *testing.T) {
 		assert.Contains(t, err.Error(), "overseer is not running")
 		assert.Contains(t, err.Error(), `enabled daemon "offline-enabled" is stopped`)
 	})
+}
+
+func TestDaemonStatusStrict_MultiHopOSArchSymlinkStore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink bin store test requires unix symlinks")
+	}
+	projectRoot := setupTestProject(t)
+	homeDir := t.TempDir()
+
+	osArchBinDir := filepath.Join(homeDir, ".zqk", runtime.GOOS+"-"+runtime.GOARCH, "bin")
+	require.NoError(t, fileutil.MkdirAll(osArchBinDir, paths.DirPerm755))
+	realBinV1 := filepath.Join(osArchBinDir, "zqk")
+	require.NoError(t, fileutil.WriteFile(realBinV1, []byte("#!/bin/sh\necho v1\n"), paths.FilePerm755))
+
+	// ~/.zqk/bin -> ~/.zqk/<os>-<arch>/bin
+	userBinLink := filepath.Join(homeDir, ".zqk", "bin")
+	require.NoError(t, fileutil.Symlink(osArchBinDir, userBinLink))
+
+	// project/bin/zqk -> ~/.zqk/bin/zqk
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(projectRoot, "bin"), paths.DirPerm755))
+	projectBinLink := filepath.Join(projectRoot, "bin", "zqk")
+	require.NoError(t, fileutil.Symlink(filepath.Join(userBinLink, "zqk"), projectBinLink))
+
+	// Fingerprinting via project/bin/zqk resolves to the exact OS/arch binary.
+	fpProject := overseer.FingerprintExecutable(projectBinLink, "v1.0.0")
+	fpCanonical := overseer.FingerprintExecutable(realBinV1, "v1.0.0")
+	canonReal, err := filepath.EvalSymlinks(realBinV1)
+	require.NoError(t, err)
+	assert.Equal(t, canonReal, fpProject.Path)
+	assert.Equal(t, fpCanonical.SHA256, fpProject.SHA256)
+	assert.False(t, overseer.IsBinaryStale(fpCanonical, time.Time{}, fpProject))
+
+	// When a daemon runs on the current binary via the symlinked store, --strict passes.
+	current := overseer.CurrentBinaryFingerprint()
+	setupMockIPCServerWithHandler(t, projectRoot, func(_ overseer.IPCRequest) overseer.IPCResponse {
+		return overseer.IPCResponse{
+			Success: true,
+			Daemons: []overseer.DaemonStatus{
+				{
+					Name:          "scheduler",
+					DesiredState:  overseer.DesiredStateEnabled,
+					ActualState:   overseer.ActualStateRunning,
+					Supervised:    true,
+					PID:           1234,
+					BinaryPath:    current.Path,
+					BinaryVersion: current.Version,
+					BinaryMtime:   current.Mtime,
+					BinarySHA256:  current.SHA256,
+				},
+			},
+		}
+	})
+	_, err = executeDaemonCmd(t, projectRoot, "status", "--strict", "--format", "json")
+	require.NoError(t, err)
+
+	// Repointing ~/.zqk/bin to an upgraded binary triggers stale detection.
+	altBinDir := filepath.Join(homeDir, ".zqk", "alt-"+runtime.GOOS+"-"+runtime.GOARCH, "bin")
+	require.NoError(t, fileutil.MkdirAll(altBinDir, paths.DirPerm755))
+	realBinV2 := filepath.Join(altBinDir, "zqk")
+	require.NoError(t, fileutil.WriteFile(realBinV2, []byte("#!/bin/sh\necho v2-upgraded\n"), paths.FilePerm755))
+	fpV2 := overseer.FingerprintExecutable(realBinV2, "v1.0.1")
+	assert.True(t, overseer.IsBinaryStale(fpCanonical, time.Time{}, fpV2))
 }

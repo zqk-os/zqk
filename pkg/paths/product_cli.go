@@ -1,8 +1,10 @@
 package paths
 
 import (
+	"io"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -72,7 +74,7 @@ func resolveProductCLI(projectRoot string) string {
 
 	if root != emptyValue {
 		for _, candidate := range ProductCLICandidates(root) {
-			if existingFile(candidate) {
+			if IsHostCompatibleBinary(candidate) {
 				return candidate
 			}
 		}
@@ -141,6 +143,46 @@ func existingFile(path string) bool {
 	}
 	info, err := fileutil.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// IsHostCompatibleBinary reports whether path exists as a non-directory file
+// and does not carry a foreign-OS executable magic header (e.g. Mach-O on Linux
+// or ELF on macOS/Windows), so shared host/container checkouts fall back cleanly.
+func IsHostCompatibleBinary(path string) bool {
+	if !existingFile(path) {
+		return false
+	}
+	f, err := fileutil.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			fileutil.ObserveSwallowedError(closeErr)
+		}
+	}()
+
+	var hdr [4]byte
+	n, readErr := io.ReadFull(f, hdr[:])
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		return false
+	}
+	if n >= 4 {
+		// ELF executable: foreign on macOS and Windows.
+		if hdr[0] == 0x7f && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F' {
+			return runtime.GOOS != "darwin" && runtime.GOOS != "windows"
+		}
+		// Mach-O 32/64-bit or fat/universal binary: foreign outside macOS.
+		if (hdr[0] == 0xfe && hdr[1] == 0xed && hdr[2] == 0xfa && (hdr[3] == 0xce || hdr[3] == 0xcf)) ||
+			((hdr[0] == 0xce || hdr[0] == 0xcf) && hdr[1] == 0xfa && hdr[2] == 0xed && hdr[3] == 0xfe) ||
+			(hdr[0] == 0xca && hdr[1] == 0xfe && hdr[2] == 0xba && hdr[3] == 0xbe) {
+			return runtime.GOOS == "darwin"
+		}
+	}
+	if n >= 2 && hdr[0] == 'M' && hdr[1] == 'Z' {
+		return runtime.GOOS == "windows"
+	}
+	return true
 }
 
 func isUnsafeProductCLI(path string) bool {
