@@ -52,22 +52,24 @@ func generateStreamSegmentNonce() string {
 	return strconv.FormatInt(time.Now().UnixNano(), 16)
 }
 
-func (w *streamWriterIdentity) currentNonce() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+func (w *streamWriterIdentity) ensureNonceLocked() string {
 	if w.nonce == "" {
 		w.nonce = generateStreamSegmentNonce()
 	}
 	return w.nonce
 }
 
+func (w *streamWriterIdentity) currentNonce() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ensureNonceLocked()
+}
+
 func (w *streamWriterIdentity) resolveSegmentPath(dir, date string, pid int) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.nonce == "" {
-		w.nonce = generateStreamSegmentNonce()
-	}
+	w.ensureNonceLocked()
 	if w.owned == nil {
 		w.owned = make(map[string]bool)
 	}
