@@ -995,3 +995,62 @@ func matchesSeatOrAnyPersona(g *DelegationGrant, seat string, personas []string)
 	}
 	return g.DelegateSeat != emptyValue || g.DelegatePersona != emptyValue
 }
+
+// OverrideInstructionClasses returns the delegation instruction classes that
+// authorize a guard override.
+func OverrideInstructionClasses(lifecycle bool) []string {
+	classes := []string{"override", "object:override"}
+	if lifecycle {
+		classes = append(classes, "lifecycle:override")
+	}
+	return classes
+}
+
+// AuthorizeDelegationOverride checks whether seat (or any of personas) holds an active,
+// verified delegation grant in projectRoot covering guard overrides.
+func AuthorizeDelegationOverride(projectRoot, seat string, personas []string, lifecycle bool, now time.Time) (*DelegationGrant, error) {
+	root := strings.TrimSpace(projectRoot)
+	trimmedSeat := strings.TrimSpace(seat)
+	if root == emptyValue || (trimmedSeat == emptyValue && len(personas) == 0) {
+		return nil, nil
+	}
+	store, err := NewDelegationGrantStore(root)
+	if err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	results, err := store.ApplicableDelegationsForSeat(trimmedSeat, personas, now)
+	if err != nil {
+		return nil, err
+	}
+	classes := OverrideInstructionClasses(lifecycle)
+	for _, res := range results {
+		if res == nil || !res.Valid || res.Grant == nil {
+			continue
+		}
+		if grantAllowsAnyOverrideClass(res.Grant, classes) {
+			return res.Grant, nil
+		}
+	}
+	return nil, nil
+}
+
+func grantAllowsAnyOverrideClass(g *DelegationGrant, classes []string) bool {
+	if g == nil {
+		return false
+	}
+	for _, ex := range g.Exclusions {
+		norm := strings.ToLower(strings.TrimSpace(ex))
+		if norm == delegationWildcardClass || slices.Contains(classes, norm) {
+			return false
+		}
+	}
+	for _, cls := range classes {
+		if ok, reason := g.AllowsInstructionClass(cls); ok && reason == emptyValue {
+			return true
+		}
+	}
+	return false
+}

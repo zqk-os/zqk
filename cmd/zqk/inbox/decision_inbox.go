@@ -187,7 +187,7 @@ func runInboxAsk(cmd *cobra.Command, _ []string) error {
 	return renderStructuredOrText(cmd, res, text)
 }
 
-func runInboxAnswer(cmd *cobra.Command, _ []string) error {
+func runInboxAnswer(cmd *cobra.Command, args []string) error {
 	var flags clipkg.FlagBag
 	qid := flags.String(cmd, "id")
 	answer := flags.String(cmd, "answer")
@@ -198,9 +198,25 @@ func runInboxAnswer(cmd *cobra.Command, _ []string) error {
 	expiresAt := flags.String(cmd, "expires-at")
 	delegation := flags.Bool(cmd, "delegation")
 	delegatedTo := flags.StringSlice(cmd, "delegated-to")
+	once := flags.Bool(cmd, "once")
 	_, store, err := resolveInboxStore(cmd, &flags)
 	if err != nil {
 		return err
+	}
+
+	qidTrimmed := strings.TrimSpace(qid)
+	var posID string
+	if len(args) > 0 {
+		posID = strings.TrimSpace(args[0])
+	}
+	if qidTrimmed != "" && posID != "" && qidTrimmed != posID {
+		return errfmt.Errorf("conflicting question IDs: positional %q and --id %q", posID, qidTrimmed)
+	}
+	if qidTrimmed == "" {
+		qidTrimmed = posID
+	}
+	if qidTrimmed == "" {
+		return errfmt.Errorf("question_id is required (pass as positional argument or via --id)")
 	}
 
 	var ttl time.Duration
@@ -209,11 +225,17 @@ func runInboxAnswer(cmd *cobra.Command, _ []string) error {
 		if parseErr != nil {
 			return errfmt.Newf("invalid --ttl %q", ttlStr).Wrap(parseErr)
 		}
+		if parsed < 0 {
+			return errfmt.Errorf("invalid --ttl %q: must be >= 0", ttlStr)
+		}
 		ttl = parsed
+	}
+	if cmd.Flags().Changed("ttl") && ttl == 0 && strings.TrimSpace(expiresAt) == "" {
+		once = true
 	}
 
 	res, err := decisioninbox.AnswerQuestion(cmd.Context(), store, decisioninbox.AnswerInput{
-		QuestionID:   qid,
+		QuestionID:   qidTrimmed,
 		Answer:       answer,
 		DecidedBy:    decidedBy,
 		ProjectScope: strings.TrimSpace(projectFlag),
@@ -222,13 +244,19 @@ func runInboxAnswer(cmd *cobra.Command, _ []string) error {
 		ExpiresAt:    expiresAt,
 		Delegation:   delegation,
 		DelegatedTo:  delegatedTo,
+		Once:         once,
 		Now:          time.Now().UTC(),
 	})
 	if err != nil {
 		return err
 	}
 
-	text := fmt.Sprintf("Answered %s -> minted standing decision %s (expires: %s)\n", res.QuestionID, res.DecisionID, res.ExpiresAt)
+	var text string
+	if res.Once {
+		text = fmt.Sprintf("Answered %s (one-off, no standing decision minted)\n", res.QuestionID)
+	} else {
+		text = fmt.Sprintf("Answered %s -> minted standing decision %s (expires: %s)\n", res.QuestionID, res.DecisionID, res.ExpiresAt)
+	}
 	return renderStructuredOrText(cmd, res, text)
 }
 
