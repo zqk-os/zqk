@@ -107,3 +107,25 @@ func TestExecute_OrderingCaseBranchTreatsNullAsNotTrue(t *testing.T) {
 		{"p.id": "PLAN-NULL", "size": "other"},
 	}, res.Rows)
 }
+
+func TestExecute_EqualityAndInequalityAreNullSafe(t *testing.T) {
+	cases := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{"neq excludes unset and null", `MATCH (p:priority_plan) WHERE p.active_order != 5 RETURN p.id`, []string{"PLAN-BOOL", "PLAN-FLOAT", "PLAN-HIGH", "PLAN-NUMSTR", "PLAN-WORD"}},
+		{"diamond neq excludes unset and null", `MATCH (p:priority_plan) WHERE p.active_order <> 5 RETURN p.id`, []string{"PLAN-BOOL", "PLAN-FLOAT", "PLAN-HIGH", "PLAN-NUMSTR", "PLAN-WORD"}},
+		{"not eq excludes unset and null", `MATCH (p:priority_plan) WHERE NOT (p.active_order = 5) RETURN p.id`, []string{"PLAN-BOOL", "PLAN-FLOAT", "PLAN-HIGH", "PLAN-NUMSTR", "PLAN-WORD"}},
+		{"eq null literal never matches", `MATCH (p:priority_plan) WHERE p.active_order = null RETURN p.id`, []string{}},
+		{"neq null literal never matches", `MATCH (p:priority_plan) WHERE p.active_order != null RETURN p.id`, []string{}},
+		{"not eq null literal never matches", `MATCH (p:priority_plan) WHERE NOT (p.active_order = null) RETURN p.id`, []string{}},
+		{"inline pushdown null literal never matches", `MATCH (p:priority_plan {active_order: null}) RETURN p.id`, []string{}},
+	}
+	idx := nullSafeOrderingIndex()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, sortedColumn(t, idx, tc.query, "p.id"))
+		})
+	}
+}
