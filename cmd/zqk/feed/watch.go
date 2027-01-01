@@ -27,6 +27,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
@@ -164,7 +165,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		for {
 			delivered, err := runSubscriberLoopWithOptions(watchCtx, logger, target.tcpAddr, target.tlsOpts, root, opts)
 			if isFatalWatchTLSOrAuthErr(err) {
-				return errfmt.Newf("feed watch").Wrap(err)
+				return formatWatchAuthError(err, opts.AgentID)
 			}
 			if opts.Once && delivered > 0 {
 				return nil
@@ -306,17 +307,32 @@ func waitWatchRPCResponse(scanner *bufio.Scanner, wantID float64, method string)
 	return errfmt.Errorf("connection closed waiting for %s response", method)
 }
 
+func formatWatchAuthError(err error, agentID string) error {
+	seat := strings.TrimSpace(agentID)
+	if seat == "" {
+		seat = "<seat>"
+	}
+	return fmt.Errorf(
+		"feed watch: %w\nTo fix local daemon auth: run `%s` (provisions .zqk/mcp/daemon.token and .zqk/mcp/stdio.token, or set ZQK_MCP_STDIO_TOKEN).\nFor remote/mTLS daemons: pass --tcp together with --tls-cert, --tls-key, and --tls-ca.\nFallback without a daemon: %s",
+		err,
+		paths.CLIUsage("mcp", "ensure"),
+		paths.CLIUsage("feed", "watch", "--no-daemon", "--agent-id", seat),
+	)
+}
+
 func performWatchHandshake(conn net.Conn, scanner *bufio.Scanner, logger logging.Logger, tlsOpts mcp.ClientTLSOptions, root string) error {
+	return performWatchHandshakeWithAutoProvision(conn, scanner, logger, tlsOpts, root, false)
+}
+
+func performWatchHandshakeWithAutoProvision(conn net.Conn, scanner *bufio.Scanner, logger logging.Logger, tlsOpts mcp.ClientTLSOptions, root string, autoProvision bool) error {
 	caps := map[string]any{}
 	if !tlsOpts.HasClientCert() {
 		tokenRoot := root
 		if tokenRoot == "" {
 			tokenRoot = cli.ResolveProjectRoot(".")
 		}
-		if tokenRoot != "" {
-			if tok := mcp.ReadLoopbackDaemonToken(tokenRoot); tok != "" {
-				caps["daemon_token"] = tok
-			}
+		if tok, source, tokenFile := mcp.ResolveLoopbackWatchToken(tokenRoot, autoProvision); tok != "" && (source != "" || tokenFile != "") {
+			caps["daemon_token"] = tok
 		}
 	}
 	if err := writeWatchJSONRPC(conn, map[string]any{
@@ -389,7 +405,7 @@ func runSubscriberLoopWithOptions(ctx context.Context, logger logging.Logger, tc
 	logging.Fluent(logger).Info("Connected to MCP daemon. Initializing...").Log()
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 0, initFeedScannerBufBytes), maxFeedScannerLineBytes)
-	if err := performWatchHandshake(conn, scanner, logger, tlsOpts, root); err != nil {
+	if err := performWatchHandshakeWithAutoProvision(conn, scanner, logger, tlsOpts, root, mcp.IsLoopbackAddr(tcpAddr)); err != nil {
 		if ctx.Err() == nil {
 			logging.Fluent(logger).Warn("MCP daemon handshake failed").WithError(err).Addr(tcpAddr).Log()
 		}

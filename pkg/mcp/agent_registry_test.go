@@ -846,3 +846,34 @@ func verifyAntigravityNegativeBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveLoopbackWatchToken(t *testing.T) {
+	t.Setenv(zqkenv.MCPStdioToken().Name(), "")
+
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(paths.ProjectDataDirPath(root)); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+
+	// 1. No token on disk and autoProvision=false returns none.
+	if tok, src, file := ResolveLoopbackWatchToken(root, false); tok != "" || src != "none" || file != "" {
+		t.Fatalf("expected empty token before provision, got (%q, %q, %q)", tok, src, file)
+	}
+
+	// 2. ZQK_MCP_STDIO_TOKEN env fallback works when no file exists.
+	t.Setenv(zqkenv.MCPStdioToken().Name(), "env-watch-token")
+	if tok, src, file := ResolveLoopbackWatchToken(root, false); tok != "env-watch-token" || src != "stdio_token_env" || file != "" {
+		t.Fatalf("expected env fallback, got (%q, %q, %q)", tok, src, file)
+	}
+	t.Setenv(zqkenv.MCPStdioToken().Name(), "")
+
+	// 3. autoProvision=true provisions .zqk/mcp/daemon.token and subsequent calls read daemon_token_file.
+	tok, src, file := ResolveLoopbackWatchToken(root, true)
+	if tok == "" || src != "auto_provisioned" || file == "" {
+		t.Fatalf("expected auto_provisioned token, got (%q, %q, %q)", tok, src, file)
+	}
+	tok2, src2, file2 := ResolveLoopbackWatchToken(root, false)
+	if tok2 != tok || src2 != "daemon_token_file" || file2 != file {
+		t.Fatalf("expected daemon_token_file=%q, got (%q, %q, %q)", tok, tok2, src2, file2)
+	}
+}
