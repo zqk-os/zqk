@@ -58,7 +58,7 @@ func NewEvalReduceCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("skill", "", "", "Skill ID or path to skill markdown/YAML file")
 	builder.AddStringFlag("scenario-set", "s", "", "Path to scenario set YAML file or directory")
 	builder.AddBoolFlag("baseline-probe", "", false, "Run baseline (no skill) vs with_skill probe and report items moved")
-	builder.AddStringFlag("candidate-file", "", "", "Path to shorter candidate skill text file to evaluate against held-out scenarios")
+	builder.AddStringFlag("candidate-file", "", "", "Path to shorter candidate skill file to evaluate against held-out scenarios (replaces SKILL.md wholesale; include YAML front matter if needed)")
 	builder.AddStringFlag("runs-dir", "", "", "Optional directory containing pre-executed arm run folders")
 	builder.AddIntFlag("repeats", "", 1, "Number of repeated runs per scenario (1-based run-1..run-N under --runs-dir; >= 2 enables ambiguity check)")
 	builder.AddBoolFlag("imported", "", false, "Treat skill as imported (requires parity_shown gate before reduction)")

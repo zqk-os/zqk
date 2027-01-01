@@ -76,6 +76,12 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 	if cfg.SkillSourceDir == "" {
 		cfg.SkillSourceDir = resolveHarnessSkillSourceDir(skillFlag)
 	}
+	if candidateFile != "" && cfg.SkillSourceDir != "" {
+		if rel, inside := eval.ResolveRelPathInsideDir(cfg.SkillSourceDir, candidateFile); inside {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: --candidate-file %s is inside the staged skill directory %s; excluding it from staged skill files\n", candidateFile, cfg.SkillSourceDir)
+			cfg.ExcludeSkillFiles = append(cfg.ExcludeSkillFiles, rel)
+		}
+	}
 	if !strings.Contains(cfg.CommandTemplate, "{prompt}") {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: harness command template %q does not contain {prompt}; prompt will be piped via stdin\n", cfg.CommandTemplate)
 	}
@@ -91,6 +97,9 @@ func runEvalHarness(cmd *cobra.Command, _ []string) error {
 	skillID, skillText, _, err := loadSkillForReduction(cmd, root, skillFlag)
 	if err != nil {
 		return err
+	}
+	if candidateFile != "" && eval.HasYAMLFrontMatter(skillText) && !eval.HasYAMLFrontMatter(candidateText) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: original skill has YAML front matter (---) but --candidate-file %s does not; candidate replaces SKILL.md wholesale and may not be discovered by agent CLIs\n", candidateFile)
 	}
 
 	ctx := concurrency.ContextOrBackground(cmd.Context())

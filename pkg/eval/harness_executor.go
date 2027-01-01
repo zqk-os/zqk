@@ -3,6 +3,7 @@ package eval
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,8 @@ const (
 	DefaultHarnessTimeout = 5 * time.Minute
 	// DefaultHarnessTranscriptFile is the default transcript filename written per arm run.
 	DefaultHarnessTranscriptFile = "transcript.md"
+	// DefaultHarnessMetaFile is the metadata filename written per arm run recording staged skill hashes.
+	DefaultHarnessMetaFile = ".zqk-harness-meta.json"
 )
 
 // HarnessConfig configures a headless CLI harness executor for evaluation arms without API keys.
@@ -39,7 +42,21 @@ type HarnessConfig struct {
 	Timeout            time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	SkillTargetDir     string        `yaml:"skill_target_dir,omitempty" json:"skill_target_dir,omitempty"`
 	SkillSourceDir     string        `yaml:"skill_source_dir,omitempty" json:"skill_source_dir,omitempty"`
+	ExcludeSkillFiles  []string      `yaml:"exclude_skill_files,omitempty" json:"exclude_skill_files,omitempty"`
 	TranscriptFilename string        `yaml:"transcript_filename,omitempty" json:"transcript_filename,omitempty"`
+}
+
+// HarnessRunMetadata records what skill text and staged files were provided to a harness arm run.
+type HarnessRunMetadata struct {
+	SchemaVersion int               `json:"schema_version"`
+	ScenarioID    string            `json:"scenario_id"`
+	Arm           string            `json:"arm"`
+	Repeat        int               `json:"repeat"`
+	SkillID       string            `json:"skill_id"`
+	SkillStaged   bool              `json:"skill_staged"`
+	SkillTextHash string            `json:"skill_text_hash,omitempty"`
+	StagedFiles   map[string]string `json:"staged_files,omitempty"`
+	RecordedAt    string            `json:"recorded_at"`
 }
 
 // HarnessArmResult captures execution metadata and transcript location for one scenario arm run.
@@ -192,6 +209,8 @@ func (e *HarnessExecutor) ExecuteArm(ctx context.Context, req ScenarioRunRequest
 
 	var stagedPath string
 	var cleanupSkill func()
+	var skillTextHash string
+	var stagedFiles map[string]string
 	if ShouldStageSkill(req.Arm) && strings.TrimSpace(skillText) != "" {
 		var stageErr error
 		stagedPath, cleanupSkill, stageErr = e.stageSkill(workDir, req.ObjectID, skillText)
@@ -199,6 +218,10 @@ func (e *HarnessExecutor) ExecuteArm(ctx context.Context, req ScenarioRunRequest
 			return HarnessArmResult{}, stageErr
 		}
 		defer cleanupSkill()
+		skillTextHash = HashSkillText(skillText)
+		if hashes, hashErr := ComputeDirectoryHashes(filepath.Dir(stagedPath), nil); hashErr == nil {
+			stagedFiles = hashes
+		}
 	}
 
 	prompt := strings.TrimSpace(req.Prompt)
@@ -235,6 +258,24 @@ func (e *HarnessExecutor) ExecuteArm(ctx context.Context, req ScenarioRunRequest
 	transcriptPath := filepath.Join(workDir, e.cfg.TranscriptFilename)
 	if writeErr := fileutil.WriteFile(transcriptPath, stdout, paths.FilePerm644); writeErr != nil {
 		return HarnessArmResult{}, errfmt.Errorf("failed to write transcript %s: %w", transcriptPath, writeErr)
+	}
+
+	meta := HarnessRunMetadata{
+		SchemaVersion: 1,
+		ScenarioID:    req.Scenario.ID,
+		Arm:           string(req.Arm),
+		Repeat:        req.RepeatIdx,
+		SkillID:       req.ObjectID,
+		SkillStaged:   stagedPath != "",
+		SkillTextHash: skillTextHash,
+		StagedFiles:   stagedFiles,
+		RecordedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	if metaBytes, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+		metaPath := filepath.Join(workDir, DefaultHarnessMetaFile)
+		if writeErr := fileutil.WriteFile(metaPath, metaBytes, paths.FilePerm644); writeErr != nil {
+			return HarnessArmResult{}, errfmt.Errorf("failed to write harness metadata %s: %w", metaPath, writeErr)
+		}
 	}
 
 	return HarnessArmResult{
@@ -394,11 +435,12 @@ func (e *HarnessExecutor) stageSkill(workDir, skillID, skillText string) (string
 		return "", nil, errfmt.Errorf("failed to create skill staging dir %s: %w", skillDir, err)
 	}
 	if srcDir := strings.TrimSpace(e.cfg.SkillSourceDir); srcDir != "" {
-		if _, prepErr := PrepareRunFolder(srcDir, skillDir, nil); prepErr != nil {
+		excludeRel := buildExcludedSkillRelSet(srcDir, e.cfg.ExcludeSkillFiles)
+		if copyErr := copySkillSourceDir(srcDir, skillDir, excludeRel); copyErr != nil {
 			if rmErr := fileutil.RemoveAll(skillDir); rmErr != nil && !os.IsNotExist(rmErr) {
 				logging.LogSwallowedError(rmErr)
 			}
-			return "", nil, fmt.Errorf("failed to stage skill directory %s: %w", srcDir, prepErr)
+			return "", nil, fmt.Errorf("failed to stage skill directory %s: %w", srcDir, copyErr)
 		}
 	}
 	stagedFile := filepath.Join(skillDir, "SKILL.md")
@@ -589,4 +631,103 @@ func splitCommandTemplate(tmpl string) ([]string, error) {
 		tokens = append(tokens, cur.String())
 	}
 	return tokens, nil
+}
+
+// ResolveRelPathInsideDir reports whether targetPath resolves to a path strictly inside baseDir
+// (not equal to baseDir itself) and returns the slash-normalized relative path within baseDir.
+func ResolveRelPathInsideDir(baseDir, targetPath string) (string, bool) {
+	trimmedBase := strings.TrimSpace(baseDir)
+	trimmedTarget := strings.TrimSpace(targetPath)
+	if trimmedBase == "" || trimmedTarget == "" {
+		return "", false
+	}
+	absBase, err := filepath.Abs(trimmedBase)
+	if err != nil {
+		return "", false
+	}
+	absTarget, err := filepath.Abs(trimmedTarget)
+	if err != nil {
+		return "", false
+	}
+	if realBase, rErr := filepath.EvalSymlinks(absBase); rErr == nil {
+		absBase = realBase
+	}
+	if realTarget, rErr := filepath.EvalSymlinks(absTarget); rErr == nil {
+		absTarget = realTarget
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil {
+		return "", false
+	}
+	slashRel := filepath.ToSlash(filepath.Clean(rel))
+	if slashRel == "." || slashRel == ".." || strings.HasPrefix(slashRel, "../") {
+		return "", false
+	}
+	return slashRel, true
+}
+
+// HasYAMLFrontMatter reports whether content begins with a YAML front matter block delimited by "---".
+func HasYAMLFrontMatter(content string) bool {
+	trimmed := strings.TrimPrefix(content, "\xef\xbb\xbf")
+	trimmed = strings.ReplaceAll(trimmed, "\r\n", "\n")
+	lines := strings.Split(trimmed, "\n")
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return false
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildExcludedSkillRelSet(srcDir string, excludePaths []string) map[string]bool {
+	if len(excludePaths) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(excludePaths))
+	for _, p := range excludePaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if rel, ok := ResolveRelPathInsideDir(srcDir, trimmed); ok {
+			out[rel] = true
+			continue
+		}
+		if !filepath.IsAbs(trimmed) {
+			norm := filepath.ToSlash(filepath.Clean(trimmed))
+			if norm != "." && norm != ".." && !strings.HasPrefix(norm, "../") {
+				out[norm] = true
+			}
+		}
+	}
+	return out
+}
+
+func copySkillSourceDir(srcDir, destDir string, excludeRel map[string]bool) error {
+	files, err := listRelativeFiles(srcDir)
+	if err != nil {
+		return errfmt.Errorf("failed to read skill dir %s: %w", srcDir, err)
+	}
+	for _, rel := range files {
+		norm := filepath.ToSlash(filepath.Clean(rel))
+		if excludeRel[norm] {
+			continue
+		}
+		srcPath := filepath.Join(srcDir, filepath.FromSlash(rel))
+		dstPath := filepath.Join(destDir, filepath.FromSlash(rel))
+		if mkErr := fileutil.MkdirAll(filepath.Dir(dstPath), paths.DirPerm755); mkErr != nil {
+			return errfmt.Errorf("failed to create parent dir for %s: %w", rel, mkErr)
+		}
+		data, readErr := fileutil.ReadFile(srcPath)
+		if readErr != nil {
+			return errfmt.Errorf("failed to read skill file %s: %w", rel, readErr)
+		}
+		if writeErr := fileutil.WriteFile(dstPath, data, paths.FilePerm644); writeErr != nil {
+			return errfmt.Errorf("failed to write skill file %s: %w", rel, writeErr)
+		}
+	}
+	return nil
 }

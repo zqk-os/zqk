@@ -60,7 +60,7 @@ flags:
     type: string
     default: ""
     required: false
-    description: "Path to shorter candidate skill text file to evaluate against held-out scenarios"
+    description: "Path to shorter candidate skill file to evaluate against held-out scenarios (replaces SKILL.md wholesale; include YAML front matter if needed)"
   - name: runs-dir
     type: string
     default: ""

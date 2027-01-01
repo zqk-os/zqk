@@ -5,6 +5,9 @@ description: |
   Runs baseline (clean workdir), with-skill (skill staged into arm workdir), and optional
   candidate_reduced (--candidate-file) evaluation arms using a wrappable headless CLI command
   template (e.g. claude -p {prompt}), without requiring API keys or hosted HTTP servers.
+  When --skill points to a skill folder (or SKILL.md inside one), the whole skill folder is staged
+  into the arm workdir (excluding --candidate-file if it resides in that folder). In candidate_reduced,
+  --candidate-file replaces SKILL.md wholesale and must include YAML front matter (---) if required.
   Writes output transcripts in the 1-based run-1..run-N --runs-dir folder layout consumed by
   `zqk eval reduce --runs-dir`. --timeout bounds each arm individually (default 5m).
 
@@ -60,12 +63,12 @@ flags:
     type: string
     default: ""
     required: false
-    description: "Relative directory inside arm workdir where the skill is staged for with-skill (required when staging a skill unless set in --config)"
+    description: "Relative directory inside arm workdir where the whole skill folder is staged for with-skill (required when staging a skill unless set in --config)"
   - name: candidate-file
     type: string
     default: ""
     required: false
-    description: "Optional path to reduced candidate skill text file to also execute as the candidate_reduced arm"
+    description: "Optional path to reduced candidate skill file to execute as candidate_reduced (replaces SKILL.md wholesale; include YAML front matter if needed)"
   - name: repeats
     type: int
     default: 1
