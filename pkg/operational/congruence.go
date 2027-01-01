@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -52,18 +53,19 @@ const (
 
 // CongruenceReport holds disk, object, and internal counts and derived disparity/alert data.
 type CongruenceReport struct {
-	GeneratedAt         time.Time      `json:"generated_at"`
-	ProjectRoot         string         `json:"project_root"`
-	DiskCountByDir      map[string]int `json:"disk_count_by_dir"`                // top-level dir under .zqk/process -> YAML file count (0 for stream-backed dirs; authoritative count from stream)
-	ObjectCountByKind   map[string]int `json:"object_count_by_kind"`             // kind -> object count (index)
-	InternalCountByKind map[string]int `json:"internal_count_by_kind,omitempty"` // kind -> internal count (subprocess)
-	ObjectCountByDir    map[string]int `json:"object_count_by_dir"`              // dir -> sum of object counts for kinds in that dir
-	DisparityByDir      map[string]int `json:"disparity_by_dir"`                 // dir -> disk - object (positive = more files than index)
-	TotalDisk           int            `json:"total_disk"`
-	TotalObject         int            `json:"total_object"`
-	TotalInternal       int            `json:"total_internal,omitempty"`
-	Alerts              []string       `json:"alerts,omitempty"`
-	KindsWithDisparity  []string       `json:"kinds_with_disparity,omitempty"` // dirs with disparity > threshold
+	GeneratedAt                time.Time      `json:"generated_at"`
+	ProjectRoot                string         `json:"project_root"`
+	DiskCountByDir             map[string]int `json:"disk_count_by_dir"`                // top-level dir under .zqk/process -> YAML file count (0 for stream-backed dirs; authoritative count from stream)
+	ObjectCountByKind          map[string]int `json:"object_count_by_kind"`             // kind -> object count (index)
+	InternalCountByKind        map[string]int `json:"internal_count_by_kind,omitempty"` // kind -> internal count (subprocess)
+	InternalCountSkippedReason string         `json:"internal_count_skipped_reason,omitempty"`
+	ObjectCountByDir           map[string]int `json:"object_count_by_dir"` // dir -> sum of object counts for kinds in that dir
+	DisparityByDir             map[string]int `json:"disparity_by_dir"`    // dir -> disk - object (positive = more files than index)
+	TotalDisk                  int            `json:"total_disk"`
+	TotalObject                int            `json:"total_object"`
+	TotalInternal              int            `json:"total_internal,omitempty"`
+	Alerts                     []string       `json:"alerts,omitempty"`
+	KindsWithDisparity         []string       `json:"kinds_with_disparity,omitempty"` // dirs with disparity > threshold
 	// StrayDirs: top-level process dirs that have YAML but do not map to a kind
 	// (e.g. .zqk/process/decision/ vs canonical decisions/). Alert at count >= 1.
 	StrayDirs []string `json:"stray_dirs,omitempty"`
@@ -128,11 +130,19 @@ func Run(ctx context.Context, storageProvider storage.ObjectStorageProvider, sec
 	}
 
 	// 3) Optional internal count (subprocess)
-	if opts.IncludeInternal && opts.ZQKBin != emptyValue {
-		internal, total, err := getInternalCountByKind(ctx, opts.ProjectRoot, opts.ZQKBin, opts.InternalTimeout)
-		if err == nil {
-			report.InternalCountByKind = internal
-			report.TotalInternal = total
+	if opts.IncludeInternal {
+		if opts.ZQKBin == emptyValue {
+			report.InternalCountSkippedReason = "internal count skipped: command not available in this build"
+		} else if _, lookErr := exec.LookPath(opts.ZQKBin); lookErr != nil {
+			report.InternalCountSkippedReason = "internal count skipped: binary not found"
+		} else {
+			internal, total, err := getInternalCountByKind(ctx, opts.ProjectRoot, opts.ZQKBin, opts.InternalTimeout)
+			if err == nil {
+				report.InternalCountByKind = internal
+				report.TotalInternal = total
+			} else {
+				report.InternalCountSkippedReason = fmt.Sprintf("internal count skipped: %v", err)
+			}
 		}
 	}
 

@@ -362,6 +362,19 @@ func isDaemonCommand(normalizedCmd string) bool {
 	return isMCPLongLivedCommand(normalizedCmd) || containsAnyCommand(normalizedCmd, otherDaemonCommands)
 }
 
+var longRunningServerExtraCommands = []string{
+	"broker serve",
+	"system ambient-daemon",
+	"system semantic-bridge-daemon",
+	"system fs-watcher-daemon",
+}
+
+// isLongRunningServerCommand reports whether the command is a long-running server/daemon
+// whose wall-clock lifetime must not distort command duration metrics (#3824).
+func isLongRunningServerCommand(normalizedCmd string) bool {
+	return isDaemonCommand(normalizedCmd) || containsAnyCommand(normalizedCmd, longRunningServerExtraCommands)
+}
+
 // containsAnyCommand reports whether normalizedCmd matches any of the given command fragments on
 // command-prefix token boundaries.
 func containsAnyCommand(normalizedCmd string, fragments []string) bool {
@@ -855,6 +868,9 @@ func (h *TimeoutHook) startChildIdleWatchdog(execCtx context.Context, normalized
 }
 
 func (h *TimeoutHook) recordExecutionMetric(command, normalizedCmd string, args []string, cmdCtx *CommandContext, startTime time.Time, execErr error, timedOut bool, exitCode int) {
+	if isLongRunningServerCommand(normalizedCmd) {
+		return
+	}
 	endTime := time.Now()
 	metric := h.buildCommandMetric(command, normalizedCmd, args, cmdCtx, startTime, endTime, execErr, timedOut, exitCode)
 	h.recordMetricsAsync(metric, normalizedCmd)

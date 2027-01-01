@@ -131,6 +131,7 @@ type evalReduceOptions struct {
 	repeats           int
 	importedFlag      bool
 	forceFlag         bool
+	requireRunRecord  bool
 	saveSnapshot      bool
 	formatFlag        string
 	validateOnly      bool
@@ -175,6 +176,9 @@ func parseEvalReduceOptions(cmd *cobra.Command) (evalReduceOptions, error) {
 	}
 	if opts.printExample, err = cmd.Flags().GetBool("print-example"); err != nil {
 		return opts, errfmt.Errorf("failed to parse --print-example: %w", err)
+	}
+	if opts.requireRunRecord, err = cmd.Flags().GetBool("require-run-record"); err != nil {
+		return opts, errfmt.Errorf("failed to parse --require-run-record: %w", err)
 	}
 	return opts, nil
 }
@@ -258,25 +262,29 @@ func runSkillReductionMode(ctx context.Context, cmd *cobra.Command, opts evalRed
 			return errfmt.Errorf("failed to read --candidate-file %s: %w", opts.candidateFile, readErr)
 		}
 		candidateText = string(data)
-		if eval.HasYAMLFrontMatter(originalText) && !eval.HasYAMLFrontMatter(candidateText) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: original skill has YAML front matter (---) but --candidate-file %s does not; candidate replaces SKILL.md wholesale and may not be discovered by agent CLIs\n", opts.candidateFile)
-		}
 	}
 
 	result, err := eval.EvaluateSkillReduction(ctx, eval.SkillReductionInput{
-		ProjectRoot:   projectRoot,
-		SkillID:       skillID,
-		OriginalText:  originalText,
-		CandidateText: candidateText,
-		Imported:      isImported,
-		Force:         opts.forceFlag,
-		ScenarioSet:   set,
-		RunsDir:       strings.TrimSpace(opts.runsDir),
-		Repeats:       opts.repeats,
-		SaveSnapshot:  saveSnapshot,
+		ProjectRoot:      projectRoot,
+		SkillID:          skillID,
+		OriginalText:     originalText,
+		CandidateText:    candidateText,
+		Imported:         isImported,
+		Force:            opts.forceFlag,
+		RequireRunRecord: opts.requireRunRecord,
+		ScenarioSet:      set,
+		RunsDir:          strings.TrimSpace(opts.runsDir),
+		Repeats:          opts.repeats,
+		SaveSnapshot:     saveSnapshot,
 	})
 	if err != nil {
 		return err
+	}
+
+	if !strings.EqualFold(strings.TrimSpace(opts.formatFlag), "json") {
+		for _, w := range result.Warnings {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+		}
 	}
 
 	if renderErr := renderReductionReport(cmd.OutOrStdout(), opts.formatFlag, result); renderErr != nil {

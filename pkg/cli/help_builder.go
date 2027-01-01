@@ -515,7 +515,13 @@ func (b *HelpBuilder) wrapText(text string, width int, indent string) string {
 		// Preserve single newlines within paragraphs (e.g., in code blocks)
 		if strings.Contains(para, "\n") && !strings.HasPrefix(strings.TrimSpace(para), "```") {
 			// This might be a code block or preformatted text, preserve as-is
-			wrappedParagraphs = append(wrappedParagraphs, indent+para)
+			paraLines := strings.Split(para, "\n")
+			for i, l := range paraLines {
+				if l != "" {
+					paraLines[i] = indent + l
+				}
+			}
+			wrappedParagraphs = append(wrappedParagraphs, strings.Join(paraLines, "\n"))
 			continue
 		}
 
