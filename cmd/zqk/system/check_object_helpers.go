@@ -276,7 +276,7 @@ func performAllChecks(checkCtx *CheckObjectContext, objMap map[string]any) Check
 	// 5. Policy compliance
 	logValidationPhaseStart(checkCtx, objects.KindPolicy)
 	t0 = time.Now()
-	result.Issues = append(result.Issues, checkPolicy(checkCtx.Obj, checkCtx.Kind)...)
+	result.Issues = append(result.Issues, checkPolicyWithStorage(checkCtx.StdCtx, checkCtx.StorageProvider, checkCtx.Obj, objMap, checkCtx.Kind)...)
 	logValidationPhaseDuration(checkCtx, objects.KindPolicy, time.Since(t0))
 
 	// 5. Reference integrity

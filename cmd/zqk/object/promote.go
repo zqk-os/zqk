@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
+	"github.com/zqk-os/zqk/pkg/verification"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -675,6 +676,12 @@ func probeNextPromoteStatusWithOverlay(
 			blockingConfig := storage.GetGlobalBlockingCheckConfig()
 			blockingErrors := blockingConfig.GetBlockingValidationErrors(valResult.Errors, target.kind, "")
 			if len(blockingErrors) == 0 {
+				if policyFailures := filterBlockingPolicyOverlayFailures(
+					verification.EvaluateAutomatedPolicyOverlays(tc.ctx, tc.secCtx, proc.Storage(), candidateObj, target.kind),
+				); len(policyFailures) > 0 {
+					probe.recordRejection(candidate, verification.FormatPolicyOverlayFailures(policyFailures))
+					continue
+				}
 				probe.bestStatus = candidate
 				break
 			}
@@ -684,6 +691,16 @@ func probeNextPromoteStatusWithOverlay(
 		probe.recordRejection(candidate, formatCandidateValidationFailure(valErr, valResult))
 	}
 	return probe
+}
+
+func filterBlockingPolicyOverlayFailures(failures []verification.PolicyOverlayFailure) []verification.PolicyOverlayFailure {
+	var blocking []verification.PolicyOverlayFailure
+	for _, f := range failures {
+		if verification.IsBlockingSeverity(f.Severity) {
+			blocking = append(blocking, f)
+		}
+	}
+	return blocking
 }
 
 func applyArchivePromoteHop(

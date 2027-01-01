@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/systemcheck"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/verification"
 )
 
 func checkRegistration(obj *parser.ParsedObject, kind string) []Issue {
@@ -444,11 +445,44 @@ func requirementHasDocumentationCriteria(critRefs []string, options *validation.
 	return false
 }
 func checkPolicy(obj *parser.ParsedObject, kind string) []Issue {
-	var issues []Issue
+	return checkPolicyWithStorage(stdcontext.Background(), nil, obj, nil, kind)
+}
 
-	// TODO: Implement policy compliance checking
-	// This requires loading policy rules and validating against them
-
+func checkPolicyWithStorage(
+	ctx stdcontext.Context,
+	sp storage.ObjectStorageProvider,
+	obj *parser.ParsedObject,
+	objMap map[string]any,
+	kind string,
+) []Issue {
+	if sp == nil || obj == nil {
+		return nil
+	}
+	targetMap := objMap
+	if targetMap == nil {
+		targetMap = map[string]any{
+			objects.FieldKeyID:     obj.ID,
+			objects.FieldKeyKind:   kind,
+			objects.FieldKeyStatus: obj.Status,
+		}
+	}
+	failures := verification.EvaluateAutomatedPolicyOverlays(ctx, pkgctx.NewSystemSecurityContext(), sp, targetMap, kind)
+	if len(failures) == 0 {
+		return nil
+	}
+	issues := make([]Issue, 0, len(failures))
+	for _, f := range failures {
+		tier := 2
+		if verification.IsBlockingSeverity(f.Severity) {
+			tier = 1
+		}
+		issues = append(issues, Issue{
+			Tier:        tier,
+			Category:    "policy_compliance",
+			Message:     fmt.Sprintf("Policy %s (%s) overlay %s failed: %s", f.PolicyID, f.Severity, f.OverlayLabel(), strings.TrimSpace(f.Feedback)),
+			AutoFixable: false,
+		})
+	}
 	return issues
 }
 func checkReferencesWithCache(ctx *cli.Context, obj *parser.ParsedObject, kind string, objectIDCache *ObjectIDCache, storageProvider storage.ObjectStorageProvider) []Issue {

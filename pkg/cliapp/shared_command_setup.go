@@ -10,9 +10,31 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 const sharedCommandEmptyValue = ""
+
+// RequireInitializedProjectRoot resolves the active project root and verifies that
+// an initialized kernel directory (.zqk) exists, refusing before any storage or
+// processor initialization can create a stray .zqk directory in a non-project dir.
+func RequireInitializedProjectRoot(cmd *cobra.Command) (string, error) {
+	if cmd != nil {
+		if ctx := GetContext(cmd); ctx != nil {
+			if explicit := strings.TrimSpace(ctx.ProjectRoot); explicit != sharedCommandEmptyValue && explicit != "." {
+				if paths.IsValidProjectRoot(explicit) {
+					return explicit, nil
+				}
+				return sharedCommandEmptyValue, errfmt.Errorf("kernel not initialized: run '%s' to initialize project kernel (project root %q has no %s directory)", paths.CLIUsage("system", "init"), explicit, paths.ProjectDataDir)
+			}
+		}
+	}
+	root := strings.TrimSpace(ResolveProjectRoot("."))
+	if root == sharedCommandEmptyValue || !paths.IsValidProjectRoot(root) {
+		return sharedCommandEmptyValue, errfmt.Errorf("kernel not initialized: run '%s' to initialize project kernel (project root not found; run inside a ZQK project)", paths.CLIUsage("system", "init"))
+	}
+	return root, nil
+}
 
 // ResolveContextProjectRoot returns the project root from the command context,
 // falling back to the project discovered from the current directory.

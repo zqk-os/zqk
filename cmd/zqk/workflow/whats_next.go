@@ -122,6 +122,9 @@ func NewWhatsNextCmd() *cobra.Command {
 // Cap stage selection is owned by pkg/workflow/whatsnext (peek + starve→grooming).
 
 func runWhatsNext(cmd *cobra.Command, args []string) error {
+	if _, err := cli.RequireInitializedProjectRoot(cmd); err != nil {
+		return err
+	}
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		var flags clipkg.FlagBag
 		priFlag := flags.String(cmd, "priority-plan")
