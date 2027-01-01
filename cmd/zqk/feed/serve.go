@@ -67,11 +67,12 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			return errfmt.Newf("feed serve token identities").Wrap(err)
 		}
 
-		bridgeSecurity, secChannels, err := buildBridgeSecurityFromEnv(os.Getenv)
+		secretStore := openDefaultBridgeSecretStore()
+		bridgeSecurity, secChannels, err := buildBridgeSecurityWithStore(cmd.Context(), secretStore, os.Getenv)
 		if err != nil {
 			return errfmt.Newf("feed serve bridge security").Wrap(err)
 		}
-		egressRouter, egressChannels, err := buildEgressRouterFromEnv(os.Getenv)
+		egressRouter, egressChannels, err := buildEgressRouterWithStore(cmd.Context(), secretStore, os.Getenv)
 		if err != nil {
 			return errfmt.Newf("feed serve bridge egress").Wrap(err)
 		}
