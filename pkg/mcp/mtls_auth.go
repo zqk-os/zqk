@@ -379,15 +379,8 @@ func (s *Server) authenticateFromVerifiedMTLS(ctx context.Context, clientInfo ma
 		}
 	}
 
-	resolvedAccountID, roles, permissions, err := s.resolveVerifiedMTLSAccount(identity, projectRoot)
+	resolvedAccountID, roles, permissions, err := s.resolveAndVerifyMTLSAccount(identity, projectRoot, clientInfo, initParams)
 	if err != nil {
-		return nil, emptyValue, true, &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: fmt.Sprintf("Authentication failed: %v", err),
-		}
-	}
-
-	if err := verifyClaimedAccountMatchesMTLS(projectRoot, resolvedAccountID, clientInfo, initParams); err != nil {
 		return nil, emptyValue, true, err
 	}
 
@@ -421,15 +414,8 @@ func (s *Server) authenticateAgentCertMTLS(
 		}
 	}
 
-	resolvedAccountID, accountRoles, permissions, err := s.resolveVerifiedMTLSAccount(claims.AccountID, projectRoot)
+	resolvedAccountID, accountRoles, permissions, err := s.resolveAndVerifyMTLSAccount(claims.AccountID, projectRoot, clientInfo, initParams)
 	if err != nil {
-		return nil, emptyValue, true, &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: fmt.Sprintf("Authentication failed: %v", err),
-		}
-	}
-
-	if err := verifyClaimedAccountMatchesMTLS(projectRoot, resolvedAccountID, clientInfo, initParams); err != nil {
 		return nil, emptyValue, true, err
 	}
 
@@ -448,6 +434,25 @@ func (s *Server) authenticateAgentCertMTLS(
 			resolvedAccountID, claims.SessionID, claims.ProjectID)
 	}
 	return clientInfo, resolvedAccountID, true, nil
+}
+
+func (s *Server) resolveAndVerifyMTLSAccount(
+	identityOrAccount string,
+	projectRoot string,
+	clientInfo map[string]any,
+	initParams InitializeParams,
+) (string, []string, []string, error) {
+	resolvedAccountID, roles, permissions, err := s.resolveVerifiedMTLSAccount(identityOrAccount, projectRoot)
+	if err != nil {
+		return emptyValue, nil, nil, &JSONRPCError{
+			Code:    Unauthenticated,
+			Message: fmt.Sprintf("Authentication failed: %v", err),
+		}
+	}
+	if err := verifyClaimedAccountMatchesMTLS(projectRoot, resolvedAccountID, clientInfo, initParams); err != nil {
+		return emptyValue, nil, nil, err
+	}
+	return resolvedAccountID, roles, permissions, nil
 }
 
 func applyAuthenticatedClientInfo(clientInfo map[string]any, accountID string, roles, permissions []string) map[string]any {

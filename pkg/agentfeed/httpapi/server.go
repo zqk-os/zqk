@@ -403,9 +403,9 @@ func loadHTTPAPIProjectCAPool(cfg Config) (*x509.CertPool, bool, error) {
 		if err != nil {
 			return nil, false, errfmt.Errorf("httpapi: read project CA certificate %q: %w", caPath, err)
 		}
-		block, _ := pem.Decode(certPEM)
+		block, rest := pem.Decode(certPEM)
 		if block == nil || block.Type != "CERTIFICATE" {
-			return nil, false, errfmt.Errorf("httpapi: invalid PEM block in project CA %q", caPath)
+			return nil, false, errfmt.Errorf("httpapi: invalid PEM block in project CA %q (trailing bytes=%d)", caPath, len(rest))
 		}
 		caCert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
