@@ -239,3 +239,82 @@ func TestDecisionInbox_ExpiryRevocationScopeAndDelegations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, afterRevoke)
 }
+
+func TestDecisionInbox_OneOffAnswerDoesNotMintStandingDecision(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	store := proj.FileStorage
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	now := time.Date(2026, 12, 31, 4, 0, 0, 0, time.UTC)
+
+	qRes, err := decisioninbox.AskQuestion(ctx, store, decisioninbox.AskInput{
+		QuestionText: "Publish v0.15.7 release?",
+		ActionClass:  "publish_release",
+		SafetyClass:  decisioninbox.SafetyClassPublishing,
+		ProjectScope: "repo-x",
+		SeatID:       "seat-alpha",
+		Options:      []string{"approve", "reject"},
+		Now:          now,
+	})
+	require.NoError(t, err)
+	require.True(t, qRes.Asked)
+
+	// Combining Once with Delegation is rejected.
+	_, err = decisioninbox.AnswerQuestion(ctx, store, decisioninbox.AnswerInput{
+		QuestionID: qRes.QuestionID,
+		Answer:     "approve",
+		DecidedBy:  "operator-1",
+		Delegation: true,
+		Once:       true,
+		Now:        now.Add(1 * time.Minute),
+	})
+	require.Error(t, err)
+
+	// One-off answer resolves the question without minting a standing decision.
+	ansRes, err := decisioninbox.AnswerQuestion(ctx, store, decisioninbox.AnswerInput{
+		QuestionID: qRes.QuestionID,
+		Answer:     "approve",
+		DecidedBy:  "operator-1",
+		Once:       true,
+		Now:        now.Add(2 * time.Minute),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, qRes.QuestionID, ansRes.QuestionID)
+	assert.True(t, ansRes.Once)
+	assert.Empty(t, ansRes.DecisionID)
+	assert.Empty(t, ansRes.ExpiresAt)
+
+	qObj, err := store.Read(ctx, secCtx, qRes.QuestionID)
+	require.NoError(t, err)
+	assert.Equal(t, objects.ObjectStatusResolved, objects.GetString(qObj, objects.FieldKeyStatus))
+	assert.Equal(t, "approve", objects.GetString(qObj, objects.FieldKeyAnswer))
+	assert.Empty(t, objects.GetString(qObj, objects.FieldKeyAnswerRef))
+
+	open, err := decisioninbox.ListOpenQuestions(ctx, store)
+	require.NoError(t, err)
+	assert.Empty(t, open)
+
+	found, err := decisioninbox.LookupDecisions(ctx, store, decisioninbox.LookupQuery{
+		ActionClass:  "publish_release",
+		ProjectScope: "repo-x",
+		SeatID:       "seat-beta",
+		Now:          now.Add(3 * time.Minute),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, found)
+
+	// A subsequent question of the same action class must still be asked, not auto-resolved.
+	nextRes, err := decisioninbox.AskQuestion(ctx, store, decisioninbox.AskInput{
+		QuestionText: "Publish v0.15.8 release?",
+		ActionClass:  "publish_release",
+		SafetyClass:  decisioninbox.SafetyClassPublishing,
+		ProjectScope: "repo-x",
+		SeatID:       "seat-beta",
+		Options:      []string{"approve", "reject"},
+		Now:          now.Add(4 * time.Minute),
+	})
+	require.NoError(t, err)
+	assert.True(t, nextRes.Asked)
+	assert.NotEmpty(t, nextRes.QuestionID)
+	assert.Nil(t, nextRes.ReusedDecision)
+}
