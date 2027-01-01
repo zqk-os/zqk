@@ -74,6 +74,17 @@ type UpgradeMCPResult struct {
 	MCPReconnectNote string   `json:"mcp_reconnect_note,omitempty" yaml:"mcp_reconnect_note,omitempty"`
 }
 
+// UpgradeBinaryStoreResult summarizes OS/arch-scoped binary store synchronization during upgrade.
+type UpgradeBinaryStoreResult struct {
+	Skipped        bool   `json:"skipped,omitempty" yaml:"skipped,omitempty"`
+	StoreDir       string `json:"store_dir,omitempty" yaml:"store_dir,omitempty"`
+	SymlinkPath    string `json:"symlink_path,omitempty" yaml:"symlink_path,omitempty"`
+	BinaryPath     string `json:"binary_path,omitempty" yaml:"binary_path,omitempty"`
+	Updated        bool   `json:"updated,omitempty" yaml:"updated,omitempty"`
+	SymlinkUpdated bool   `json:"symlink_updated,omitempty" yaml:"symlink_updated,omitempty"`
+	Warning        string `json:"warning,omitempty" yaml:"warning,omitempty"`
+}
+
 // SystemUpgradeResult is the structured output of `system upgrade`.
 type SystemUpgradeResult struct {
 	ProjectRoot    string                     `json:"project_root" yaml:"project_root"`
@@ -85,6 +96,7 @@ type SystemUpgradeResult struct {
 	SeededObjects  *SyncSeededObjectsResult   `json:"seeded_objects,omitempty" yaml:"seeded_objects,omitempty"`
 	GitHooks       *UpgradeGitHooksResult     `json:"git_hooks,omitempty" yaml:"git_hooks,omitempty"`
 	AgentOnboard   *UpgradeOnboardResult      `json:"agent_onboard,omitempty" yaml:"agent_onboard,omitempty"`
+	BinaryStore    *UpgradeBinaryStoreResult  `json:"binary_store,omitempty" yaml:"binary_store,omitempty"`
 	Daemons        *UpgradeDaemonResult       `json:"daemons,omitempty" yaml:"daemons,omitempty"`
 	MCP            *UpgradeMCPResult          `json:"mcp,omitempty" yaml:"mcp,omitempty"`
 	SelfTest       *systempkg.SelfTestReport  `json:"self_test,omitempty" yaml:"self_test,omitempty"`
@@ -226,6 +238,18 @@ func runSystemUpgradeRuntimeSteps(
 		result.PendingCount += len(onboardRes.Files)
 		result.PendingActions = append(result.PendingActions,
 			fmt.Sprintf("sync %d agent-onboard file(s): %s", len(onboardRes.Files), strings.Join(onboardRes.Files, ", ")))
+	}
+
+	// 5b. Sync OS/arch-scoped binary store (~/.zqk/<os>-<arch>/bin) and ~/.zqk/bin symlink.
+	binStoreRes := syncUpgradeBinaryStore(emptyValue, emptyValue, opts.dryRun)
+	result.BinaryStore = binStoreRes
+	if binStoreRes != nil && binStoreRes.Warning != emptyValue {
+		result.Warnings = append(result.Warnings, binStoreRes.Warning)
+	}
+	if opts.dryRun && binStoreRes != nil && !binStoreRes.Skipped && (binStoreRes.Updated || binStoreRes.SymlinkUpdated) {
+		result.PendingCount++
+		result.PendingActions = append(result.PendingActions,
+			fmt.Sprintf("sync OS/arch binary store (%s) and active symlink (%s)", binStoreRes.StoreDir, binStoreRes.SymlinkPath))
 	}
 
 	// 6. Check binary staleness / recycle supervised daemons onto the new binary.
@@ -685,6 +709,17 @@ func appendUpgradeRuntimeSummary(b *strings.Builder, res *SystemUpgradeResult) {
 			}
 		default:
 			fmt.Fprintf(b, "Agent onboard:  %s (%d file(s) synced)\n", res.AgentOnboard.Status, len(res.AgentOnboard.Files))
+		}
+	}
+
+	if res.BinaryStore != nil && !res.BinaryStore.Skipped {
+		switch {
+		case res.DryRun && (res.BinaryStore.Updated || res.BinaryStore.SymlinkUpdated):
+			fmt.Fprintf(b, "Binary store:   would update (%s -> %s)\n", res.BinaryStore.SymlinkPath, res.BinaryStore.StoreDir)
+		case res.BinaryStore.Updated || res.BinaryStore.SymlinkUpdated:
+			fmt.Fprintf(b, "Binary store:   updated (%s -> %s)\n", res.BinaryStore.SymlinkPath, res.BinaryStore.StoreDir)
+		default:
+			fmt.Fprintf(b, "Binary store:   up to date (%s)\n", res.BinaryStore.StoreDir)
 		}
 	}
 

@@ -37,6 +37,10 @@ func TestUpdateHomebrewFormulaScript_DryRunAndFailClosed(t *testing.T) {
 		assert.Contains(t, formula, `sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"`)
 		assert.Contains(t, formula, `sha256 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"`)
 		assert.Contains(t, formula, `sha256 "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"`)
+		assert.Contains(t, formula, `def caveats`)
+		assert.Contains(t, formula, `~/.zqk/<os>-<arch>/bin`)
+		assert.Contains(t, formula, `~/.zqk/bin`)
+		assert.Contains(t, formula, `bin.install_symlink "zqk" => "zgrep"`)
 	})
 
 	t.Run("missing_checksum_fails_closed", func(t *testing.T) {
