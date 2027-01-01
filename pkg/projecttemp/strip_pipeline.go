@@ -1,17 +1,19 @@
 package projecttemp
 
 import (
-	"github.com/zqk-os/zqk/pkg/datacell"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func discardLogger() logging.Logger {
@@ -64,6 +66,37 @@ func outcomeSkipStrip(pctx *pipeline.Context) bool {
 	return false
 }
 
+func isRetryableDirNotEmptyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.EBUSY) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "directory not empty") || strings.Contains(msg, "file exists") || strings.Contains(msg, "resource busy")
+}
+
+func removeAllWithRetry(target string, maxAttempts int, backoff time.Duration) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	if backoff <= 0 {
+		backoff = 25 * time.Millisecond
+	}
+	var err error
+	for attempt := range maxAttempts {
+		err = fileutil.RemoveAll(target)
+		if err == nil || !isRetryableDirNotEmptyError(err) {
+			return err
+		}
+		if attempt < maxAttempts-1 {
+			time.Sleep(backoff)
+		}
+	}
+	return err
+}
+
 func stageStripZQKLayout() pipeline.StageFunc {
 	return func(pctx *pipeline.Context, payload any) (any, error) {
 		if outcomeSkipStrip(pctx) {
@@ -73,10 +106,10 @@ func stageStripZQKLayout() pipeline.StageFunc {
 		if !ok || root == emptyValue {
 			return nil, nil
 		}
-		if err := fileutil.RemoveAll(datacell.ProcessPrimaryDir(root)); err != nil {
+		if err := removeAllWithRetry(datacell.ProcessPrimaryDir(root), 10, 25*time.Millisecond); err != nil {
 			return nil, err
 		}
-		if err := fileutil.RemoveAll(filepath.Join(root, paths.ProjectDataDir)); err != nil {
+		if err := removeAllWithRetry(filepath.Join(root, paths.ProjectDataDir), 10, 25*time.Millisecond); err != nil {
 			return nil, err
 		}
 		return nil, nil
