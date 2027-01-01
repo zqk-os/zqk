@@ -745,7 +745,7 @@ func (e *QueryExecutor) nodeMatches(nodeID string, pattern NodePattern) bool {
 	}
 	for k, expected := range pattern.Filters {
 		actual, ok := node[k]
-		if !ok || !valuesEqual(actual, expected) {
+		if !ok || actual == nil || expected == nil || !valuesEqual(actual, expected) {
 			return false
 		}
 	}
@@ -1043,7 +1043,7 @@ func (e *QueryExecutor) evaluateComparisonTruthWithScope(bindings map[string]str
 	if isOrderingOp(x.Op) {
 		return orderingTruth(actualVal, x.Op, expected), nil
 	}
-	if (actualVal == nil || expected == nil) && requiresStringOperand(x.Op) {
+	if (actualVal == nil || expected == nil) && (requiresStringOperand(x.Op) || x.Op == OpEq || x.Op == OpNotEq) {
 		return truthUnknown, nil
 	}
 	matched, err := compareValues(actualVal, x.Op, expected)

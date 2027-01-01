@@ -60,7 +60,7 @@ func NodeMatchesPushdownFilters(node map[string]any, filters map[string]any) boo
 			return false
 		}
 		actual, ok := node[k]
-		if !ok || !valuesEqual(actual, expected) {
+		if !ok || actual == nil || expected == nil || !valuesEqual(actual, expected) {
 			return false
 		}
 	}
