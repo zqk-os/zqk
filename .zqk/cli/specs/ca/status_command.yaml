@@ -1,0 +1,29 @@
+$schema: ../_schemas/command_spec.schema.json
+name: status
+short: Inspect the Project CA certificate, fingerprint, and keychain status
+description: |
+  Loads the public Project CA certificate from .zqk/pki/ca.crt, computes its
+  SHA-256 fingerprint, displays subject/serial/expiry metadata, and checks
+  whether the CA private key is present in SecretStore.
+args:
+  type: no_args
+flags:
+  - name: project
+    type: string
+    default: ""
+    description: "Project ID to check in SecretStore (defaults to CA OU or workspace project_id)"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: Show Project CA status
+      command: "%s ca status"
+    - comment: Show Project CA status as JSON
+      command: "%s ca status --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

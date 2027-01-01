@@ -1,0 +1,52 @@
+$schema: ../../schemas/command_spec.schema.json
+name: issue
+short: Issue a short-lived session-bound agent client certificate
+description: |
+  Issues an ECDSA P-256 X.509 client certificate signed by the Project CA,
+  embedding zqk:// SAN URIs and ZQK private OIDs for account_id, roles,
+  session_id, and project_id.
+args:
+  type: no_args
+flags:
+  - name: session
+    type: string
+    default: ""
+    description: "Knowledge Kernel session ID (SES-*) to bind to the certificate"
+  - name: account
+    type: string
+    default: ""
+    description: "Account ID (ACC-*) for the certificate subject and claims"
+  - name: seat
+    type: string
+    default: "default"
+    description: "Agent seat ID for the certificate OU and zqk://seat SAN"
+  - name: roles
+    type: stringSlice
+    description: "Comma-separated RBAC roles to embed in the certificate"
+  - name: ttl
+    type: string
+    default: "24h"
+    description: "Certificate lifetime duration (e.g. 24h, 30m)"
+  - name: project
+    type: string
+    default: ""
+    description: "Project ID (defaults to workspace project_id)"
+  - name: out-dir
+    type: string
+    default: ""
+    description: "Output directory for cert.pem and key.pem (defaults to .zqk/pki/certs/<session>)"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: Issue a 24h certificate for a session
+      command: "%s agent cert issue --session SES-123 --account ACC-456 --roles worker"
+    - comment: Issue a 2h certificate to a custom directory as JSON
+      command: "%s agent cert issue --session SES-123 --account ACC-456 --ttl 2h --out-dir /tmp/certs --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
