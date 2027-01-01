@@ -38,6 +38,7 @@ func NewFeedDoctorCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("stale-threshold", "", "10m", "Age threshold for stale open peer-ack awaits (e.g. 10m, 1h)")
 	builder.AddStringFlag("auto-expire-ttl", "", "24h", "Safe TTL beyond which open peer-ack awaits are auto-expired during doctor inspection (set negative e.g. -1s to disable)")
 	builder.AddBoolFlag("dry-run", "", false, "With --refresh-seats or --prune-stale-awaits, report changes without writing files")
+	builder.AddBoolFlag("check-discord", "", false, "Probe live Discord REST (/users/@me) and Gateway v10 reachability when Discord credentials are configured")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

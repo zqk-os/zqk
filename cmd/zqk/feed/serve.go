@@ -72,7 +72,7 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Newf("feed serve bridge security").Wrap(err)
 		}
-		egressRouter, egressChannels, err := buildEgressRouterWithStore(cmd.Context(), secretStore, os.Getenv)
+		egressRouter, egressChannels, err := buildEgressRouterWithStoreAndRoot(cmd.Context(), secretStore, root, os.Getenv)
 		if err != nil {
 			return errfmt.Newf("feed serve bridge egress").Wrap(err)
 		}

@@ -274,6 +274,13 @@ func buildEgressRouterFromEnv(getenv func(string) string) (*bridge.EgressRouter,
 // buildEgressRouterWithStore constructs an optional isolated bridge.EgressRouter
 // resolving provider credentials from store first, then falling back to getenv.
 func buildEgressRouterWithStore(ctx context.Context, store secretstore.Store, getenv func(string) string) (*bridge.EgressRouter, []string, error) {
+	return buildEgressRouterWithStoreAndRoot(ctx, store, "", getenv)
+}
+
+// buildEgressRouterWithStoreAndRoot constructs an optional isolated bridge.EgressRouter
+// resolving provider credentials from store first, then falling back to getenv and
+// non-secret project bridge metadata under .zqk/state/bridge/.
+func buildEgressRouterWithStoreAndRoot(ctx context.Context, store secretstore.Store, projectRoot string, getenv func(string) string) (*bridge.EgressRouter, []string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
@@ -283,7 +290,9 @@ func buildEgressRouterWithStore(ctx context.Context, store secretstore.Store, ge
 		registerSMSEgress,
 		registerSlackEgress,
 		registerTelegramEgress,
-		registerDiscordEgress,
+		func(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+			return registerDiscordEgressWithRoot(ctx, store, projectRoot, getenv, reg)
+		},
 	}
 
 	registered := 0
@@ -400,7 +409,7 @@ func registerTelegramEgress(ctx context.Context, store secretstore.Store, getenv
 	return true, nil
 }
 
-func registerDiscordEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+func registerDiscordEgressWithRoot(ctx context.Context, store secretstore.Store, projectRoot string, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
 	discordWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordWebhookURL, envBridgeDiscordWebhookURL, getenv)
 	if err != nil {
 		return false, err
@@ -412,10 +421,14 @@ func registerDiscordEgress(ctx context.Context, store secretstore.Store, getenv 
 	if discordWebhook == "" && discordBotToken == "" {
 		return false, nil
 	}
+	defaultChannelID := strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID))
+	if defaultChannelID == "" && strings.TrimSpace(projectRoot) != "" {
+		defaultChannelID = strings.TrimSpace(loadDiscordBridgeMetadata(projectRoot).DefaultChannelID)
+	}
 	adapter, err := bridge.NewDiscordEgressAdapter(bridge.DiscordEgressConfig{
 		WebhookURL:       discordWebhook,
 		BotToken:         discordBotToken,
-		DefaultChannelID: strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID)),
+		DefaultChannelID: defaultChannelID,
 		BaseURL:          strings.TrimSpace(getenv(envBridgeDiscordBaseURL)),
 	})
 	if err != nil {
