@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/pki"
 )
 
 const (
@@ -33,8 +34,18 @@ type TokenIdentity struct {
 }
 
 type httpAuthIdentityKey struct{}
+type httpMTLSClaimsKey struct{}
 
 var errPayloadTooLarge = errors.New("request payload exceeds maximum allowed size")
+
+// RequestMTLSClaims returns the verified Project CA agent certificate claims attached to r, if any.
+func RequestMTLSClaims(r *http.Request) (pki.AgentCertClaims, bool) {
+	if r == nil {
+		return pki.AgentCertClaims{}, false
+	}
+	claims, ok := r.Context().Value(httpMTLSClaimsKey{}).(pki.AgentCertClaims)
+	return claims, ok
+}
 
 func httpAuthIdentity(r *http.Request) (TokenIdentity, bool) {
 	if r == nil {
