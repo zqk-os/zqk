@@ -40,8 +40,7 @@ func HostOSArch() string {
 	return runtime.GOOS + "-" + runtime.GOARCH
 }
 
-// UserBinDir returns the canonical user-level bin directory (~/.zqk/bin).
-func UserBinDir() (string, error) {
+func userDataSubdir(parts ...string) (string, error) {
 	home, err := fileutil.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == emptyValue {
 		if err != nil {
@@ -49,19 +48,20 @@ func UserBinDir() (string, error) {
 		}
 		return emptyValue, nil
 	}
-	return filepath.Join(home, ProjectDataDir, RepoBinDir), nil
+	all := make([]string, 0, len(parts)+2)
+	all = append(all, home, ProjectDataDir)
+	all = append(all, parts...)
+	return filepath.Join(all...), nil
+}
+
+// UserBinDir returns the canonical user-level bin directory (~/.zqk/bin).
+func UserBinDir() (string, error) {
+	return userDataSubdir(RepoBinDir)
 }
 
 // UserOSArchBinDir returns the OS/arch-scoped user-level bin directory (~/.zqk/<os>-<arch>/bin).
 func UserOSArchBinDir(goos, goarch string) (string, error) {
-	home, err := fileutil.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == emptyValue {
-		if err != nil {
-			return emptyValue, err
-		}
-		return emptyValue, nil
-	}
-	return filepath.Join(home, ProjectDataDir, goos+"-"+goarch, RepoBinDir), nil
+	return userDataSubdir(goos+"-"+goarch, RepoBinDir)
 }
 
 // ResolveHostBinDir locates the active user binary store (~/.zqk/bin or ~/.zqk/<os>-<arch>/bin)
