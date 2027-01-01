@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge/notify"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/secretstore"
 )
 
 // Environment variable names configuring optional bridge SecurityGate and EgressRouter wiring.
@@ -24,23 +26,42 @@ const (
 	envBridgeReplayWindowSeconds  = "ZQK_BRIDGE_REPLAY_WINDOW_SECONDS"
 	envBridgeAllowlist            = "ZQK_BRIDGE_ALLOWLIST"
 
-	envBridgeTwilioAccountSID      = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeTwilioFromNumber      = "ZQK_BRIDGE_TWILIO_FROM_NUMBER"
-	envBridgeTwilioBaseURL         = "ZQK_BRIDGE_TWILIO_BASE_URL"
-	envBridgeSMSEndpointURL        = "ZQK_BRIDGE_SMS_ENDPOINT_URL"
-	envBridgeSMSFromNumber         = "ZQK_BRIDGE_SMS_FROM_NUMBER"
-	envBridgeSMSBearerToken        = "ZQK_BRIDGE_SMS_BEARER_TOKEN"  //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackWebhookURL       = "ZQK_BRIDGE_SLACK_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackBotToken         = "ZQK_BRIDGE_SLACK_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackDefaultChannel   = "ZQK_BRIDGE_SLACK_DEFAULT_CHANNEL"
-	envBridgeSlackBaseURL          = "ZQK_BRIDGE_SLACK_BASE_URL"
-	envBridgeTelegramBotToken      = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeTelegramDefaultChatID = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
-	envBridgeTelegramBaseURL       = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
-	envBridgeEgressDLQPath         = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
-	envBridgeApproverAllowlist     = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
-	envBridgeCommandAllowlist      = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
-	envBridgeAlertRulesFile        = "ZQK_BRIDGE_ALERT_RULES_FILE"
+	envBridgeTwilioAccountSID        = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeTwilioFromNumber        = "ZQK_BRIDGE_TWILIO_FROM_NUMBER"
+	envBridgeTwilioBaseURL           = "ZQK_BRIDGE_TWILIO_BASE_URL"
+	envBridgeSMSEndpointURL          = "ZQK_BRIDGE_SMS_ENDPOINT_URL"
+	envBridgeSMSFromNumber           = "ZQK_BRIDGE_SMS_FROM_NUMBER"
+	envBridgeSMSBearerToken          = "ZQK_BRIDGE_SMS_BEARER_TOKEN"  //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackWebhookURL         = "ZQK_BRIDGE_SLACK_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackBotToken           = "ZQK_BRIDGE_SLACK_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackDefaultChannel     = "ZQK_BRIDGE_SLACK_DEFAULT_CHANNEL"
+	envBridgeSlackBaseURL            = "ZQK_BRIDGE_SLACK_BASE_URL"
+	envBridgeTelegramBotToken        = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeTelegramDefaultChatID   = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
+	envBridgeTelegramBaseURL         = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
+	envBridgeDiscordBotToken         = "ZQK_BRIDGE_DISCORD_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordWebhookURL       = "ZQK_BRIDGE_DISCORD_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordPublicKey        = "ZQK_BRIDGE_DISCORD_PUBLIC_KEY"  //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordDefaultChannelID = "ZQK_BRIDGE_DISCORD_DEFAULT_CHANNEL_ID"
+	envBridgeDiscordGuildID          = "ZQK_BRIDGE_DISCORD_GUILD_ID"
+	envBridgeDiscordBaseURL          = "ZQK_BRIDGE_DISCORD_BASE_URL"
+	envBridgeEgressDLQPath           = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
+	envBridgeApproverAllowlist       = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
+	envBridgeCommandAllowlist        = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
+	envBridgeAlertRulesFile          = "ZQK_BRIDGE_ALERT_RULES_FILE"
+
+	// SecretStore relative keys for bridge provider credentials (keychain-first resolution).
+	secretKeyBridgeTwilioAuthToken      = "bridge/twilio/auth_token"      //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeSMSBearerToken       = "bridge/sms/bearer_token"       //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeSlackSigningSecret   = "bridge/slack/signing_secret"   //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeSlackWebhookURL      = "bridge/slack/webhook_url"      //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeSlackBotToken        = "bridge/slack/bot_token"        //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeTelegramBotToken     = "bridge/telegram/bot_token"     //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeGenericSigningSecret = "bridge/generic/signing_secret" //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeDiscordBotToken      = "bridge/discord/bot_token"      //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeDiscordWebhookURL    = "bridge/discord/webhook_url"    //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeDiscordPublicKey     = "bridge/discord/public_key"     //nolint:gosec // secretstore key name, not a hardcoded credential
+	defaultBridgeSecretProjectID        = "default"
 
 	allowlistEntrySeparator   = ","
 	allowlistKVAssigner       = "="
@@ -61,21 +82,105 @@ const (
 	bridgeReplyMsgResumed          = "Autonomous execution resumed"
 )
 
+// openDefaultBridgeSecretStore attempts to resolve the default OS keychain or
+// encrypted vault backend, returning nil if no store backend is unlocked.
+func openDefaultBridgeSecretStore() secretstore.Store {
+	store, err := secretstore.ResolveBackend(secretstore.BackendConfig{
+		ProjectID: defaultBridgeSecretProjectID,
+	})
+	if err != nil {
+		return nil
+	}
+	return store
+}
+
+// resolveBridgeSecret resolves a bridge credential with SecretStore keychain-first
+// precedence, falling back to getenv(envVar) when the key is absent or store is nil.
+// Errors from the SecretStore are redacted to prevent secret leakage.
+func resolveBridgeSecret(
+	ctx context.Context,
+	store secretstore.Store,
+	secretKey string,
+	envVar string,
+	getenv func(string) string,
+) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	} else if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+	}
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if store != nil && secretKey != "" {
+		sv, err := secretstore.ResolveSecret(ctx, store, secretKey, "")
+		if err == nil {
+			if val := strings.TrimSpace(sv.Expose()); val != "" {
+				return val, nil
+			}
+		} else if !errors.Is(err, secretstore.ErrSecretNotFound) {
+			var redactedErr *secretstore.RedactedError
+			if errors.As(err, &redactedErr) {
+				return "", errfmt.Errorf("resolve bridge secret %q: %s", secretKey, redactedErr.Error())
+			}
+			return "", errfmt.Errorf("resolve bridge secret %q: secret store backend error", secretKey)
+		}
+	}
+	if envVar != "" {
+		return strings.TrimSpace(getenv(envVar)), nil
+	}
+	return "", nil
+}
+
+func redactBridgeSecretsInError(err error, secrets ...string) string {
+	if err == nil {
+		return ""
+	}
+	msg := bridge.RedactString(err.Error())
+	for _, s := range secrets {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, secretstore.RedactedPlaceholder)
+		}
+	}
+	return msg
+}
+
 // buildBridgeSecurityFromEnv constructs an optional fail-closed bridge.SecurityGate
 // from ZQK_BRIDGE_* environment variables. Returns (nil, nil, nil) when no bridge
 // security variables are configured, preserving Bearer-authenticated bridge mode.
 func buildBridgeSecurityFromEnv(getenv func(string) string) (*bridge.SecurityGate, []string, error) {
+	return buildBridgeSecurityWithStore(context.Background(), nil, getenv)
+}
+
+// buildBridgeSecurityWithStore constructs an optional fail-closed bridge.SecurityGate
+// resolving provider signing secrets from store first, then falling back to getenv.
+func buildBridgeSecurityWithStore(ctx context.Context, store secretstore.Store, getenv func(string) string) (*bridge.SecurityGate, []string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
 
-	twilioToken := strings.TrimSpace(getenv(envBridgeTwilioAuthToken))
-	slackSecret := strings.TrimSpace(getenv(envBridgeSlackSigningSecret))
-	genericSecret := strings.TrimSpace(getenv(envBridgeGenericSigningSecret))
+	twilioToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTwilioAuthToken, envBridgeTwilioAuthToken, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	slackSecret, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackSigningSecret, envBridgeSlackSigningSecret, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	discordPublicKey, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordPublicKey, envBridgeDiscordPublicKey, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	genericSecret, err := resolveBridgeSecret(ctx, store, secretKeyBridgeGenericSigningSecret, envBridgeGenericSigningSecret, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
 	rawAllowlist := strings.TrimSpace(getenv(envBridgeAllowlist))
 	rawReplaySecs := strings.TrimSpace(getenv(envBridgeReplayWindowSeconds))
 
-	if twilioToken == "" && slackSecret == "" && genericSecret == "" && rawAllowlist == "" {
+	if twilioToken == "" && slackSecret == "" && discordPublicKey == "" && genericSecret == "" && rawAllowlist == "" {
 		return nil, nil, nil
 	}
 
@@ -105,6 +210,10 @@ func buildBridgeSecurityFromEnv(getenv func(string) string) (*bridge.SecurityGat
 	if slackSecret != "" {
 		verifiers = append(verifiers, bridge.NewSlackSignatureVerifier(slackSecret, replay))
 		channels = append(channels, string(bridge.ChannelSlack))
+	}
+	if discordPublicKey != "" {
+		verifiers = append(verifiers, bridge.NewDiscordSignatureVerifier(discordPublicKey, replay))
+		channels = append(channels, string(bridge.ChannelDiscord))
 	}
 	if genericSecret != "" {
 		verifiers = append(verifiers, bridge.NewGenericHMACVerifier(genericSecret, replay))
@@ -159,74 +268,33 @@ func populateAllowlistFromEnv(allowlist *bridge.SenderAllowlist, raw string) err
 // from ZQK_BRIDGE_* environment variables. Returns (nil, nil, nil) when no outbound
 // channel credentials are configured.
 func buildEgressRouterFromEnv(getenv func(string) string) (*bridge.EgressRouter, []string, error) {
+	return buildEgressRouterWithStore(context.Background(), nil, getenv)
+}
+
+// buildEgressRouterWithStore constructs an optional isolated bridge.EgressRouter
+// resolving provider credentials from store first, then falling back to getenv.
+func buildEgressRouterWithStore(ctx context.Context, store secretstore.Store, getenv func(string) string) (*bridge.EgressRouter, []string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
 
 	reg := bridge.NewEgressRegistry()
+	registrars := []func(context.Context, secretstore.Store, func(string) string, *bridge.EgressRegistry) (bool, error){
+		registerSMSEgress,
+		registerSlackEgress,
+		registerTelegramEgress,
+		registerDiscordEgress,
+	}
+
 	registered := 0
-
-	// 1. Outbound SMS: Twilio takes precedence when AccountSID is set; otherwise Generic SMS endpoint.
-	twilioSID := strings.TrimSpace(getenv(envBridgeTwilioAccountSID))
-	genericSMSEndpoint := strings.TrimSpace(getenv(envBridgeSMSEndpointURL))
-	switch {
-	case twilioSID != "":
-		sender, err := bridge.NewTwilioSMSSender(bridge.TwilioSMSConfig{
-			AccountSID: twilioSID,
-			AuthToken:  strings.TrimSpace(getenv(envBridgeTwilioAuthToken)),
-			FromNumber: strings.TrimSpace(getenv(envBridgeTwilioFromNumber)),
-			BaseURL:    strings.TrimSpace(getenv(envBridgeTwilioBaseURL)),
-		})
+	for _, fn := range registrars {
+		ok, err := fn(ctx, store, getenv, reg)
 		if err != nil {
-			return nil, nil, errfmt.Newf("bridge egress twilio sms").Wrap(err)
-		}
-		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
 			return nil, nil, err
 		}
-		registered++
-	case genericSMSEndpoint != "":
-		sender, err := bridge.NewGenericSMSSender(bridge.GenericSMSConfig{
-			EndpointURL: genericSMSEndpoint,
-			FromNumber:  strings.TrimSpace(getenv(envBridgeSMSFromNumber)),
-			BearerToken: strings.TrimSpace(getenv(envBridgeSMSBearerToken)),
-		})
-		if err != nil {
-			return nil, nil, errfmt.Newf("bridge egress generic sms").Wrap(err)
+		if ok {
+			registered++
 		}
-		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	}
-
-	// 2. Outbound Slack: Incoming Webhook URL or Bot Token.
-	slackWebhook := strings.TrimSpace(getenv(envBridgeSlackWebhookURL))
-	slackBotToken := strings.TrimSpace(getenv(envBridgeSlackBotToken))
-	if slackWebhook != "" || slackBotToken != "" {
-		sender := bridge.NewSlackEgressSender(bridge.SlackEgressConfig{
-			WebhookURL:     slackWebhook,
-			BotToken:       slackBotToken,
-			DefaultChannel: strings.TrimSpace(getenv(envBridgeSlackDefaultChannel)),
-			BaseURL:        strings.TrimSpace(getenv(envBridgeSlackBaseURL)),
-		})
-		if err := reg.Register(bridge.NewSlackEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
-	}
-
-	// 3. Outbound Telegram: Bot Token.
-	telegramToken := strings.TrimSpace(getenv(envBridgeTelegramBotToken))
-	if telegramToken != "" {
-		sender := bridge.NewTelegramEgressSender(bridge.TelegramEgressConfig{
-			BotToken:      telegramToken,
-			DefaultChatID: strings.TrimSpace(getenv(envBridgeTelegramDefaultChatID)),
-			BaseURL:       strings.TrimSpace(getenv(envBridgeTelegramBaseURL)),
-		})
-		if err := reg.Register(bridge.NewTelegramEgressAdapter(sender)); err != nil {
-			return nil, nil, err
-		}
-		registered++
 	}
 
 	if registered == 0 {
@@ -243,6 +311,120 @@ func buildEgressRouterFromEnv(getenv func(string) string) (*bridge.EgressRouter,
 		channels = append(channels, string(ch))
 	}
 	return router, channels, nil
+}
+
+func registerSMSEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	twilioSID := strings.TrimSpace(getenv(envBridgeTwilioAccountSID))
+	genericSMSEndpoint := strings.TrimSpace(getenv(envBridgeSMSEndpointURL))
+	switch {
+	case twilioSID != "":
+		twilioAuthToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTwilioAuthToken, envBridgeTwilioAuthToken, getenv)
+		if err != nil {
+			return false, err
+		}
+		sender, err := bridge.NewTwilioSMSSender(bridge.TwilioSMSConfig{
+			AccountSID: twilioSID,
+			AuthToken:  twilioAuthToken,
+			FromNumber: strings.TrimSpace(getenv(envBridgeTwilioFromNumber)),
+			BaseURL:    strings.TrimSpace(getenv(envBridgeTwilioBaseURL)),
+		})
+		if err != nil {
+			return false, errfmt.Errorf("bridge egress twilio sms: %s", redactBridgeSecretsInError(err, twilioAuthToken))
+		}
+		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
+			return false, err
+		}
+		return true, nil
+	case genericSMSEndpoint != "":
+		smsBearer, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSMSBearerToken, envBridgeSMSBearerToken, getenv)
+		if err != nil {
+			return false, err
+		}
+		sender, err := bridge.NewGenericSMSSender(bridge.GenericSMSConfig{
+			EndpointURL: genericSMSEndpoint,
+			FromNumber:  strings.TrimSpace(getenv(envBridgeSMSFromNumber)),
+			BearerToken: smsBearer,
+		})
+		if err != nil {
+			return false, errfmt.Errorf("bridge egress generic sms: %s", redactBridgeSecretsInError(err, smsBearer))
+		}
+		if err := reg.Register(bridge.NewSMSEgressAdapter(sender)); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func registerSlackEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	slackWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackWebhookURL, envBridgeSlackWebhookURL, getenv)
+	if err != nil {
+		return false, err
+	}
+	slackBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeSlackBotToken, envBridgeSlackBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if slackWebhook == "" && slackBotToken == "" {
+		return false, nil
+	}
+	sender := bridge.NewSlackEgressSender(bridge.SlackEgressConfig{
+		WebhookURL:     slackWebhook,
+		BotToken:       slackBotToken,
+		DefaultChannel: strings.TrimSpace(getenv(envBridgeSlackDefaultChannel)),
+		BaseURL:        strings.TrimSpace(getenv(envBridgeSlackBaseURL)),
+	})
+	if err := reg.Register(bridge.NewSlackEgressAdapter(sender)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func registerTelegramEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	telegramToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeTelegramBotToken, envBridgeTelegramBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if telegramToken == "" {
+		return false, nil
+	}
+	sender := bridge.NewTelegramEgressSender(bridge.TelegramEgressConfig{
+		BotToken:      telegramToken,
+		DefaultChatID: strings.TrimSpace(getenv(envBridgeTelegramDefaultChatID)),
+		BaseURL:       strings.TrimSpace(getenv(envBridgeTelegramBaseURL)),
+	})
+	if err := reg.Register(bridge.NewTelegramEgressAdapter(sender)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func registerDiscordEgress(ctx context.Context, store secretstore.Store, getenv func(string) string, reg *bridge.EgressRegistry) (bool, error) {
+	discordWebhook, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordWebhookURL, envBridgeDiscordWebhookURL, getenv)
+	if err != nil {
+		return false, err
+	}
+	discordBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
+	if err != nil {
+		return false, err
+	}
+	if discordWebhook == "" && discordBotToken == "" {
+		return false, nil
+	}
+	adapter, err := bridge.NewDiscordEgressAdapter(bridge.DiscordEgressConfig{
+		WebhookURL:       discordWebhook,
+		BotToken:         discordBotToken,
+		DefaultChannelID: strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID)),
+		BaseURL:          strings.TrimSpace(getenv(envBridgeDiscordBaseURL)),
+	})
+	if err != nil {
+		return false, errfmt.Errorf("bridge egress discord: %s", redactBridgeSecretsInError(err, discordWebhook, discordBotToken))
+	}
+	if err := reg.Register(adapter); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type bridgeCommandEnvSummary struct {
@@ -292,8 +474,9 @@ func buildCommandDispatcherFromEnv(projectRoot string, getenv func(string) strin
 
 func isKnownBridgeChannel(raw string) bool {
 	switch bridge.Channel(strings.ToLower(strings.TrimSpace(raw))) {
-	case bridge.ChannelSMS, bridge.ChannelSlack, bridge.ChannelTeams,
-		bridge.ChannelTelegram, bridge.ChannelSignal, bridge.ChannelGeneric:
+	case bridge.ChannelSMS, bridge.ChannelSlack, bridge.ChannelDiscord,
+		bridge.ChannelTeams, bridge.ChannelTelegram, bridge.ChannelSignal,
+		bridge.ChannelGeneric:
 		return true
 	default:
 		return false
