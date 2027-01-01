@@ -559,6 +559,12 @@
 ./cli_specs/schemas/swarm_package_spec.schema.json
 ./cli_specs/schemas/trait_spec.schema.json
 ./cli_specs/schemas/tray_config.schema.json
+./cli_specs/secret/
+./cli_specs/secret/delete_command.yaml
+./cli_specs/secret/get_command.yaml
+./cli_specs/secret/list_command.yaml
+./cli_specs/secret/set_command.yaml
+./cli_specs/secret_command.yaml
 ./cli_specs/semantic/
 ./cli_specs/semantic/assess_command.yaml
 ./cli_specs/semantic/infer_command.yaml
