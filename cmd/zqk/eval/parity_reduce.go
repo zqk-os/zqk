@@ -258,6 +258,9 @@ func runSkillReductionMode(ctx context.Context, cmd *cobra.Command, opts evalRed
 			return errfmt.Errorf("failed to read --candidate-file %s: %w", opts.candidateFile, readErr)
 		}
 		candidateText = string(data)
+		if eval.HasYAMLFrontMatter(originalText) && !eval.HasYAMLFrontMatter(candidateText) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: original skill has YAML front matter (---) but --candidate-file %s does not; candidate replaces SKILL.md wholesale and may not be discovered by agent CLIs\n", opts.candidateFile)
+		}
 	}
 
 	result, err := eval.EvaluateSkillReduction(ctx, eval.SkillReductionInput{

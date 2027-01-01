@@ -2,8 +2,10 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -614,6 +616,14 @@ func runHeldOutComparison(
 			if err != nil {
 				return nil, nil, err
 			}
+			if strings.TrimSpace(input.RunsDir) != "" {
+				if verifyErr := verifyHarnessRunMetadataHash(candDir, candHash, EvalArmCandidateReduced, sc.ID, rep); verifyErr != nil {
+					if candCleanup != nil {
+						candCleanup()
+					}
+					return nil, nil, verifyErr
+				}
+			}
 			candGrade, err := GradeRunBlind(BlindGradeRequest{
 				RunDir:         candDir,
 				BaselineDir:    fixturesDir,
@@ -631,6 +641,29 @@ func runHeldOutComparison(
 		}
 	}
 	return origRows, candRows, nil
+}
+
+func verifyHarnessRunMetadataHash(runDir, expectedHash string, arm EvalArm, scenarioID string, rep int) error {
+	metaPath := filepath.Join(runDir, DefaultHarnessMetaFile)
+	data, err := fileutil.ReadFile(metaPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return errfmt.Errorf("failed to read harness metadata %s: %w", metaPath, err)
+	}
+	var meta HarnessRunMetadata
+	if uErr := json.Unmarshal(data, &meta); uErr != nil {
+		return errfmt.Errorf("failed to parse harness metadata %s: %w", metaPath, uErr)
+	}
+	if !meta.SkillStaged || strings.TrimSpace(meta.SkillTextHash) == "" {
+		return errfmt.Errorf("harness run %s/%s (run %d) in %s has no staged skill hash recorded", scenarioID, arm, rep, metaPath)
+	}
+	if meta.SkillTextHash != expectedHash {
+		return errfmt.Errorf("candidate skill hash mismatch for %s/%s (run %d): --candidate-file hash %s does not match executed hash %s in %s; re-run `zqk eval harness` with the current --candidate-file",
+			scenarioID, arm, rep, expectedHash, meta.SkillTextHash, metaPath)
+	}
+	return nil
 }
 
 // SaveSkillSnapshot writes a versioned, recoverable copy of earlier skill text under .zqk/eval/reductions/<skill_id>/snapshots/.

@@ -386,7 +386,7 @@ func evalNewFileMatching(runDir, baselineDir string, baselineHashes map[string]s
 		if baselineFiles[norm] {
 			continue
 		}
-		if !explicitTranscript && isHarnessTranscriptRel(norm) {
+		if !explicitTranscript && (isHarnessTranscriptRel(norm) || isHarnessMetaRel(norm)) {
 			continue
 		}
 		if matchesFilePattern(norm, pattern) {
@@ -526,7 +526,7 @@ func resolveRunFiles(runDir, target string) ([]string, error) {
 	explicitTranscript := isExplicitTranscriptRef(trimmed)
 	var out []string
 	for _, rel := range all {
-		if !explicitTranscript && isHarnessTranscriptRel(rel) {
+		if !explicitTranscript && (isHarnessTranscriptRel(rel) || isHarnessMetaRel(rel)) {
 			continue
 		}
 		if matchesFilePattern(rel, trimmed) {
@@ -541,6 +541,10 @@ func isHarnessTranscriptRel(rel string) bool {
 	return strings.EqualFold(filepath.Base(filepath.ToSlash(filepath.Clean(rel))), DefaultHarnessTranscriptFile)
 }
 
+func isHarnessMetaRel(rel string) bool {
+	return strings.EqualFold(filepath.Base(filepath.ToSlash(filepath.Clean(rel))), DefaultHarnessMetaFile)
+}
+
 func isExplicitTranscriptRef(patternOrTarget string) bool {
 	norm := strings.TrimSpace(filepath.ToSlash(filepath.Clean(patternOrTarget)))
 	if strings.EqualFold(norm, DefaultHarnessTranscriptFile) {
@@ -553,7 +557,7 @@ func isExplicitTranscriptRef(patternOrTarget string) bool {
 func filterOutTranscriptFiles(files []string) []string {
 	out := make([]string, 0, len(files))
 	for _, rel := range files {
-		if isHarnessTranscriptRel(rel) {
+		if isHarnessTranscriptRel(rel) || isHarnessMetaRel(rel) {
 			continue
 		}
 		out = append(out, rel)
