@@ -1106,10 +1106,12 @@ func (w *wsConn) writeClose(code uint16, reason string) error {
 	if len(reasonBytes) > maxReason {
 		reasonBytes = reasonBytes[:maxReason]
 	}
-	payload := make([]byte, wsCloseCodeBytes+len(reasonBytes))
-	binary.BigEndian.PutUint16(payload[:wsCloseCodeBytes], code)
-	copy(payload[wsCloseCodeBytes:], reasonBytes)
-	return w.writeFrame(wsOpClose, payload)
+	var payload bytes.Buffer
+	var codeBuf [wsCloseCodeBytes]byte
+	binary.BigEndian.PutUint16(codeBuf[:], code)
+	payload.Write(codeBuf[:])
+	payload.Write(reasonBytes)
+	return w.writeFrame(wsOpClose, payload.Bytes())
 }
 
 func (w *wsConn) writeFrame(opcode byte, payload []byte) error {
