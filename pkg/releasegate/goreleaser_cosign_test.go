@@ -99,6 +99,11 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Contains(t, content, "sigstore/cosign-installer")
 	})
 
+	t.Run("release_workflow_signs_only_on_tag_ref", func(t *testing.T) {
+		t.Parallel()
+		verifyReleaseWorkflowSignsOnlyOnTagRef(t, root)
+	})
+
 	t.Run("release_workflow_automates_main_dispatch_end_to_end", func(t *testing.T) {
 		t.Parallel()
 		releaseData, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
@@ -555,6 +560,24 @@ func loadReleaseWorkflowYAML(t *testing.T, root string, out any) string {
 	require.NoError(t, err)
 	require.NoError(t, yaml.Unmarshal(wfBytes, out), "release.yml must parse as valid YAML")
 	return string(wfBytes)
+}
+
+func verifyReleaseWorkflowSignsOnlyOnTagRef(t *testing.T, root string) {
+	t.Helper()
+	var wf releaseRerunWorkflowDoc
+	wfContent := loadReleaseWorkflowYAML(t, root, &wf)
+	for _, job := range []string{"goreleaser", "docs-portal", "publish-containers"} {
+		assert.Contains(t, wf.Jobs[job].If, "startsWith(github.ref, 'refs/tags/')", "%s must only run on refs/tags/ so OIDC signing names the release tag", job)
+	}
+	assert.Contains(t, wfContent, "actions: write", "prepare job must have actions: write to dispatch the tag-pinned workflow run")
+	assert.Contains(t, wfContent, `gh workflow run release.yml`, "main dispatch must trigger release.yml on refs/tags/<tag>")
+	assert.Contains(t, wfContent, `--ref "refs/tags/${RELEASE_TAG}"`, "dispatched workflow run must target refs/tags/${RELEASE_TAG}")
+
+	runbookBytes, err := fileutil.ReadFile(filepath.Join(root, "docs", "guides", "RELEASE_OPERATIONS.md"))
+	require.NoError(t, err)
+	runbook := string(runbookBytes)
+	assert.Contains(t, runbook, `--certificate-identity "https://github.com/zqk-os/zqk/.github/workflows/release.yml@refs/tags/v`)
+	assert.Contains(t, runbook, `--certificate-oidc-issuer "https://token.actions.githubusercontent.com"`)
 }
 
 func verifyReleaseWorkflowInstallerIdentityAlignment(t *testing.T, root string) {
