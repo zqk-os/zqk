@@ -331,7 +331,7 @@ func performWatchHandshakeWithAutoProvision(conn net.Conn, scanner *bufio.Scanne
 		if tokenRoot == "" {
 			tokenRoot = cli.ResolveProjectRoot(".")
 		}
-		if tok, _, _ := mcp.ResolveLoopbackWatchToken(tokenRoot, autoProvision); tok != "" {
+		if tok, source, tokenFile := mcp.ResolveLoopbackWatchToken(tokenRoot, autoProvision); tok != "" && (source != "" || tokenFile != "") {
 			caps["daemon_token"] = tok
 		}
 	}

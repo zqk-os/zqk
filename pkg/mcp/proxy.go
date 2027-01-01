@@ -148,7 +148,7 @@ func (p *ProxyDaemon) resolveDaemonToken() string {
 	if tok != "" {
 		return tok
 	}
-	if tok, _, _ := ResolveLoopbackWatchToken(root, false); tok != "" {
+	if tok, source, tokenFile := ResolveLoopbackWatchToken(root, false); tok != "" && (source != "" || tokenFile != "") {
 		return tok
 	}
 	return ""

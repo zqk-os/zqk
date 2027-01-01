@@ -89,16 +89,7 @@ func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 			out["expired_awaits"] = res.ExpiredAwaits
 		}
 
-		// Community default seating (init pack). Ghost PER-DEFAULT-* breaks feed ack.
-		missingSeating := []string{}
-		ctx := pkgctx.NewSystemContext()
-		sec := pkgctx.NewSystemSecurityContext()
-		for _, id := range communityDefaultSeatingIDs {
-			if _, rerr := proc.Storage().Read(ctx, sec, id); rerr != nil {
-				missingSeating = append(missingSeating, id)
-				res.Issues = append(res.Issues, "missing_default_seating: "+id+paths.RewriteCanonicalCLIInvocations(" (run: zqk system seed-default-agent-seating)"))
-			}
-		}
+		missingSeating := collectMissingDefaultSeating(proc, &res.Issues)
 		out["default_seating_ok"] = len(missingSeating) == 0
 		if len(missingSeating) > 0 {
 			out["missing_default_seating"] = missingSeating
@@ -147,7 +138,21 @@ func isMCPAuthProbeError(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "Authentication required") ||
 		strings.Contains(msg, "Authentication failed") ||
-		strings.Contains(msg, "CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001")
+		strings.Contains(msg, "daemon_token") ||
+		strings.Contains(msg, "loopback auth")
+}
+
+func collectMissingDefaultSeating(proc *cli.Processor, issues *[]string) []string {
+	missingSeating := []string{}
+	ctx := pkgctx.NewSystemContext()
+	sec := pkgctx.NewSystemSecurityContext()
+	for _, id := range communityDefaultSeatingIDs {
+		if _, rerr := proc.Storage().Read(ctx, sec, id); rerr != nil {
+			missingSeating = append(missingSeating, id)
+			*issues = append(*issues, "missing_default_seating: "+id+paths.RewriteCanonicalCLIInvocations(" (run: zqk system seed-default-agent-seating)"))
+		}
+	}
+	return missingSeating
 }
 
 func buildDaemonWatchAuthSummary(projectRoot string, target feedMCPClientTarget, queryErr error) (map[string]any, string) {
