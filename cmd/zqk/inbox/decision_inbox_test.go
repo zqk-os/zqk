@@ -166,3 +166,167 @@ func TestInboxCLI_ListShowsOpenQuestions(t *testing.T) {
 	assert.Contains(t, afterOut, "Inbox is empty")
 	assert.NotContains(t, afterOut, askRes.QuestionID)
 }
+
+func TestInboxCLI_AnswerPositionalIDAndMissingIDError(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+
+	// 1. Missing both positional ID and --id returns actionable error naming --id.
+	_, err := executeInbox(t, proj.Root,
+		"answer",
+		"--answer", "approve",
+		"--decided-by", "operator",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "question_id is required")
+	assert.Contains(t, err.Error(), "--id")
+
+	// 2. Ask a question and answer it using a positional ID.
+	askOut, err := executeInbox(t, proj.Root,
+		"ask",
+		"--seat", "seat-alpha",
+		"--action-class", "pos_arg_test",
+		"--safety-class", "reversible",
+		"--question", "Approve positional arg test?",
+		"--option", "approve",
+		"--option", "reject",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox ask failed: %s", askOut)
+	var askRes decisioninbox.AskResult
+	require.NoError(t, json.Unmarshal([]byte(askOut), &askRes))
+	require.True(t, askRes.Asked)
+
+	// Conflicting positional ID and --id is rejected.
+	_, err = executeInbox(t, proj.Root,
+		"answer",
+		askRes.QuestionID,
+		"--id", "QUE-OTHER",
+		"--answer", "approve",
+		"--decided-by", "operator",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "conflicting question IDs")
+
+	// Positional ID works.
+	ansOut, err := executeInbox(t, proj.Root,
+		"answer",
+		askRes.QuestionID,
+		"--answer", "approve",
+		"--decided-by", "operator",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox answer with positional id failed: %s", ansOut)
+	var ansRes decisioninbox.AnswerResult
+	require.NoError(t, json.Unmarshal([]byte(ansOut), &ansRes))
+	assert.Equal(t, askRes.QuestionID, ansRes.QuestionID)
+	assert.NotEmpty(t, ansRes.DecisionID)
+
+	listOut, err := executeInbox(t, proj.Root, "list")
+	require.NoError(t, err)
+	assert.Contains(t, listOut, "Inbox is empty")
+}
+
+func TestInboxCLI_AnswerOnceAndTTLZeroDoNotMintStandingDecision(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+
+	// 1. Ask a publishing question.
+	ask1Out, err := executeInbox(t, proj.Root,
+		"ask",
+		"--seat", "seat-alpha",
+		"--action-class", "publish_artifact",
+		"--safety-class", "publishing",
+		"--project", "proj-oneoff",
+		"--question", "Publish artifact #1?",
+		"--option", "approve",
+		"--option", "reject",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox ask #1 failed: %s", ask1Out)
+	var ask1 decisioninbox.AskResult
+	require.NoError(t, json.Unmarshal([]byte(ask1Out), &ask1))
+	require.True(t, ask1.Asked)
+
+	// 2. Answer with positional ID and --once.
+	ans1Out, err := executeInbox(t, proj.Root,
+		"answer",
+		ask1.QuestionID,
+		"--answer", "approve",
+		"--decided-by", "operator",
+		"--once",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox answer --once failed: %s", ans1Out)
+	var ans1 decisioninbox.AnswerResult
+	require.NoError(t, json.Unmarshal([]byte(ans1Out), &ans1))
+	assert.Equal(t, ask1.QuestionID, ans1.QuestionID)
+	assert.True(t, ans1.Once)
+	assert.Empty(t, ans1.DecisionID)
+
+	// Question #1 is closed in inbox list, and no standing decision was minted.
+	listOut, err := executeInbox(t, proj.Root, "list")
+	require.NoError(t, err)
+	assert.Contains(t, listOut, "Inbox is empty")
+
+	lookupOut, err := executeInbox(t, proj.Root,
+		"lookup",
+		"--action-class", "publish_artifact",
+		"--project", "proj-oneoff",
+		"--format", "json",
+	)
+	require.NoError(t, err)
+	var lookedUp []decisioninbox.StandingDecision
+	require.NoError(t, json.Unmarshal([]byte(lookupOut), &lookedUp))
+	assert.Empty(t, lookedUp)
+
+	// 3. Subsequent question of the same action class is NOT auto-resolved.
+	ask2Out, err := executeInbox(t, proj.Root,
+		"ask",
+		"--seat", "seat-beta",
+		"--action-class", "publish_artifact",
+		"--safety-class", "publishing",
+		"--project", "proj-oneoff",
+		"--question", "Publish artifact #2?",
+		"--option", "approve",
+		"--option", "reject",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox ask #2 failed: %s", ask2Out)
+	var ask2 decisioninbox.AskResult
+	require.NoError(t, json.Unmarshal([]byte(ask2Out), &ask2))
+	assert.True(t, ask2.Asked, "subsequent question must not auto-resolve from --once answer")
+	assert.Nil(t, ask2.ReusedDecision)
+	assert.NotEmpty(t, ask2.QuestionID)
+
+	// 4. Answer question #2 with --ttl 0 -> also treated as one-off.
+	ans2Out, err := executeInbox(t, proj.Root,
+		"answer",
+		ask2.QuestionID,
+		"--answer", "approve",
+		"--decided-by", "operator",
+		"--ttl", "0",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox answer --ttl 0 failed: %s", ans2Out)
+	var ans2 decisioninbox.AnswerResult
+	require.NoError(t, json.Unmarshal([]byte(ans2Out), &ans2))
+	assert.True(t, ans2.Once)
+	assert.Empty(t, ans2.DecisionID)
+
+	// 5. Question #3 of the same action class is still asked.
+	ask3Out, err := executeInbox(t, proj.Root,
+		"ask",
+		"--seat", "seat-gamma",
+		"--action-class", "publish_artifact",
+		"--safety-class", "publishing",
+		"--project", "proj-oneoff",
+		"--question", "Publish artifact #3?",
+		"--option", "approve",
+		"--option", "reject",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox ask #3 failed: %s", ask3Out)
+	var ask3 decisioninbox.AskResult
+	require.NoError(t, json.Unmarshal([]byte(ask3Out), &ask3))
+	assert.True(t, ask3.Asked, "subsequent question must not auto-resolve from --ttl 0 answer")
+	assert.Nil(t, ask3.ReusedDecision)
+}
