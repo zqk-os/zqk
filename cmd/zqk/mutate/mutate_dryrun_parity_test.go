@@ -187,6 +187,29 @@ func TestMutateCmd_DryRunMultiStatementOverlayParity(t *testing.T) {
 	assert.Contains(t, commitOut, `"committed": true`)
 }
 
+func TestMutateCmd_DryRunPriorityPlanActivePreconditionParity(t *testing.T) {
+	setupMutateTestProject(t)
+
+	const planID = "PRI-1798323767000000000-p385a001"
+
+	seedScript := "BEGIN; UPSERT priority_plan { id: '" + planID + "', title: 'Plan 385 Precondition Check', description: '" + gh3533Desc + "', status: 'conceptual' }; COMMIT;"
+	seedOut, seedErr := executeMutateScript(t, "", seedScript, "-f", "json")
+	require.NoError(t, seedErr, "seed failed: %s", seedOut)
+
+	promoteScript := "BEGIN; UPSERT priority_plan { id: '" + planID + "', status: 'active' }; COMMIT;"
+	_, dryErr := assertDryRunRejected(t, []string{promoteScript, "--dry-run", "-f", "json"}, "mutate --dry-run must reject priority_plan -> active without preconditions")
+	assert.NotEmpty(t, dryErr.Error())
+
+	_, commitErr := executeMutateScript(t, "", promoteScript, "-f", "json")
+	require.Error(t, commitErr, "commit mode must also reject priority_plan -> active without preconditions")
+
+	proc := newMutateTestProcessor(t)
+	t.Cleanup(func() { assert.NoError(t, proc.Close()) })
+	obj, err := proc.Storage().Read(context.Background(), proc.SecurityContext(), planID)
+	require.NoError(t, err)
+	assert.Equal(t, objects.ObjectStatusConceptual, objects.GetString(obj, objects.FieldKeyStatus))
+}
+
 func TestMutateCmd_MintedIDsMatchRegistryForDivergentKinds(t *testing.T) {
 	setupMutateTestProject(t)
 
