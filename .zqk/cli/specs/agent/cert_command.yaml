@@ -1,0 +1,18 @@
+$schema: ../../schemas/command_spec.schema.json
+name: cert
+short: Issue, inspect, and revoke session-bound agent mTLS certificates
+description: |
+  Manages short-lived X.509 client certificates signed by the Project CA and
+  bound to Knowledge Kernel sessions (SES-*), accounts (ACC-*), seats, and RBAC roles.
+help:
+  examples:
+    - comment: Issue a short-lived client certificate for an active session
+      command: "%s agent cert issue --session SES-123 --account ACC-456 --roles tpm,worker"
+    - comment: Inspect an agent client certificate
+      command: "%s agent cert inspect .zqk/pki/certs/SES-123/cert.pem"
+    - comment: Revoke a session or certificate serial
+      command: "%s agent cert revoke --session SES-123"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

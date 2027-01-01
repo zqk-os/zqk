@@ -1,0 +1,20 @@
+$schema: _schemas/command_spec.schema.json
+name: ca
+short: Manage the human-controlled Project Certificate Authority (PKI)
+description: |
+  Initializes and inspects the human-controlled Project CA used to sign
+  short-lived, session-bound agent mTLS client certificates.
+
+  The CA private key is stored strictly in the operator's OS Keychain or
+  encrypted SecretStore vault, while the public CA certificate is stored
+  at .zqk/pki/ca.crt.
+help:
+  examples:
+    - comment: Initialize the Project CA for the current workspace
+      command: "%s ca init"
+    - comment: Inspect the Project CA status and fingerprint
+      command: "%s ca status --format json"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

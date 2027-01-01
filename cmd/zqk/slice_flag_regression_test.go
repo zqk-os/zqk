@@ -62,6 +62,8 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "scheduler escalate", args: []string{"scheduler", "escalate", "--issue", "x"}},
 		{name: "scheduler skip-window set", args: []string{"scheduler", "skip-window", "set", "--for", "1m", "--job-type", "test", "--trigger-type", "timer"}},
 		{name: "agent cap start", args: []string{"agent", "cap", "start", "--allowed-tools", "Read,Edit"}},
+		{name: "agent cert issue", args: []string{"agent", "cert", "issue", "--session", "SES-1", "--account", "ACC-1", "--roles", "tpm,engineer"}},
+		{name: "agent cert issue", args: []string{"agent", "cert", "issue", "--session", "SES-1", "--account", "ACC-1", "--roles", "tpm,engineer"}},
 		{name: "docman register", args: []string{"docman", "register", "--dry-run", "--subtrees", "docs"}},
 		{name: "system clean-branches", args: []string{"system", "clean-branches", "--dry-run"}},
 		{name: "system disk-maintenance only", args: []string{"system", "disk-maintenance", "--dry-run", "--only", "worktrees"}},
