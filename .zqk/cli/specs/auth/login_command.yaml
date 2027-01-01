@@ -1,6 +1,6 @@
 $schema: ../_schemas/command_spec.schema.json
 name: login
-short: Create or reuse a CLI session (persisted for multiple terminals)
+short: Create or reuse a CLI session, or authenticate a named cloud/SSO profile
 description: |
   Creates a new session or reuses the current one if still active.
   The active session ID is stored in .zqk/state/session (under lock) and
@@ -10,13 +10,59 @@ description: |
   Optionally set ZQK_SESSION_ID in your shell environment to pin the session
   to the current process tree, and ZQK_AGENT_ID / ZQK_PERSONA to bind agent
   and persona identity on the session object.
+
+  When --provider (or --profile) is specified, performs an OAuth 2.0 PKCE S256
+  login via ephemeral localhost callback (or RFC 8628 Device Flow fallback),
+  stores tokens directly in OS Keychain SecretStore, and writes non-secret
+  profile metadata to ~/.zqk/profiles.yaml.
 args:
   type: no_args
+flags:
+  - name: provider
+    type: string
+    default: ""
+    description: OAuth provider for profile login (google, github, microsoft, sso)
+  - name: profile
+    type: string
+    default: ""
+    description: Named profile to authenticate and persist in ~/.zqk/profiles.yaml
+  - name: scopes
+    type: stringSlice
+    default: []
+    description: OAuth scopes to request (overrides provider defaults)
+  - name: client-id
+    type: string
+    default: ""
+    description: OAuth client ID (overrides ZQK_OAUTH_*_CLIENT_ID / ZQK_OAUTH_CLIENT_ID)
+  - name: issuer
+    type: string
+    default: ""
+    description: OIDC issuer URL for discovery (used with --provider sso)
+  - name: auth-url
+    type: string
+    default: ""
+    description: Override OAuth authorization endpoint URL
+  - name: token-url
+    type: string
+    default: ""
+    description: Override OAuth token endpoint URL
+  - name: device-auth-url
+    type: string
+    default: ""
+    description: Override RFC 8628 device authorization endpoint URL
+  - name: device-flow
+    type: bool
+    default: false
+    description: Use RFC 8628 Device Authorization Grant instead of localhost browser callback
 help:
   examples:
     - comment: "Establish or reuse an active CLI operator session"
       command: "%s auth login"
+    - comment: "Authenticate a named Google profile via PKCE S256"
+      command: "%s auth login --provider google --profile work"
+    - comment: "Authenticate an SSO profile via RFC 8628 Device Flow"
+      command: "%s auth login --provider sso --profile corp --issuer https://sso.example.com --device-flow"
 common_flags: true
-requires_storage: true
+requires_storage: false
 requires_session: false
 requires_scheduler_check: false
