@@ -34,6 +34,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [architecture](./architecture/) | `github.com/zqk-os/zqk/pkg/architecture` | 1+3 | 3 | - | ❌ - | Codebase architectural boundaries, layering rules, and static AST governance checks. |
 | [audit](./audit/) | `github.com/zqk-os/zqk/pkg/audit` | 2+6 | 6 | - | ❌ - | High-volume audit log streaming, event persistence, and validation policies. |
 | [authcred](./authcred/) | `github.com/zqk-os/zqk/pkg/authcred` | 20+26 | 26 | - | ❌ - | Secure credential storage, token management, and authentication provider integration. |
+| [authprofile](./authprofile/) | `github.com/zqk-os/zqk/pkg/authprofile` | 2+1 | 1 | - | ❌ - | Manages named cloud/provider authentication profiles (~/.zqk/profiles.yaml) and OAuth 2.0 PKCE / RFC 8628 Device Flow token acq... |
 | [batchaf](./batchaf/) | `github.com/zqk-os/zqk/pkg/batchaf` | 2+4 | 4 | - | ❌ - | Batch aggregation and resolution for orphaned requirements, goals, and backlog items. |
 | [bootstrap](./bootstrap/) | `github.com/zqk-os/zqk/pkg/bootstrap` | 7+14 | 14 | - | ✅ [README](./bootstrap/README.md) | Embedded bootstrap archive for zqk system init. |
 | [brand](./brand/) | `github.com/zqk-os/zqk/pkg/brand` | 2+6 | 6 | substitution | ❌ - | Product branding, executable names, channel flags, and environment variable namespace configuration. |
@@ -305,6 +306,7 @@ pkg/
 ├── architecture/          # Codebase architectural boundaries, layering rules, and stati
 ├── audit/          # High-volume audit log streaming, event persistence, and vali
 ├── authcred/          # Secure credential storage, token management, and authenticat
+├── authprofile/          # Manages named cloud/provider authentication profiles (~/.zqk
 ├── batchaf/          # Batch aggregation and resolution for orphaned requirements, 
 ├── bootstrap/          # Embedded bootstrap archive for zqk system init.
 ├── brand/          # Product branding, executable names, channel flags, and envir

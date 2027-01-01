@@ -1,0 +1,20 @@
+$schema: ../_schemas/command_spec.schema.json
+name: profiles
+short: List configured non-secret cloud/SSO auth profiles
+description: |
+  Lists all named authentication profiles persisted in ~/.zqk/profiles.yaml.
+  Only non-secret metadata (provider, issuer, scopes, keychain reference,
+  subject/email, expiration) is stored and displayed; tokens remain in the
+  OS Keychain SecretStore.
+args:
+  type: no_args
+help:
+  examples:
+    - comment: "List configured authentication profiles"
+      command: "%s auth profiles"
+    - comment: "List configured authentication profiles as JSON"
+      command: "%s auth profiles -f json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

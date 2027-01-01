@@ -51,33 +51,16 @@ func NewAuthCmd() *cobra.Command {
 	authCmd.AddCommand(NewAuthPersonaCmd())
 	authCmd.AddCommand(NewAuthWhoamiCmd())
 	authCmd.AddCommand(NewAuthRebindCmd())
+	authCmd.AddCommand(NewAuthProfilesCmd())
 	return authCmd
 }
 
 // NewLoginCmd returns the login command.
 func NewLoginCmd() *cobra.Command {
-	loginCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAuthLoginCommandBuilder(), &cobra.Command{
-		Use:   "login",
-		Short: "Create or reuse a CLI session (persisted for multiple terminals)",
-		Long: fmt.Sprintf(
-			"Creates a new session or reuses the current one if still active.\n"+
-				"The active session ID is stored in %s (under lock) and materialized as a zqk_session object in kernel storage.\n"+
-				"List active sessions with: %s\n"+
-				"Optionally set %s in your shell to pin the session to this process tree. Set %s / %s to bind agent and persona identity on the session object.",
-			paths.SessionStateRel(),
-			paths.CLIUsage("object", "list", "zqk_session"),
-			zqkenv.SessionID().Name(),
-			zqkenv.AgentID().Name(),
-			zqkenv.Persona().Name(),
-		),
-	})
-	cli.RequireSession(loginCmd, false) // login owns create/reuse; root must not start session
-	cli.BindAsyncProgress(loginCmd, runLogin)
-	cli.AddCommonFlags(loginCmd)
-	return loginCmd
+	return NewLoginCmdWithProfileOptions(defaultProfileAuthOptions())
 }
 
-func runLogin(cmd *cobra.Command, _ []string) error {
+func runSessionLogin(cmd *cobra.Command) error {
 	return withAuthCommandStorage(cmd, func(projectRoot string, sp storage.ObjectStorageProvider) error {
 		ctx := concurrency.ContextOrBackground(cmd.Context())
 		title := cmd.CommandPath()

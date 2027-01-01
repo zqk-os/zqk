@@ -75,6 +75,7 @@ func TestGeneratedSliceFlagsReadableByCommandHandlers(t *testing.T) {
 		{name: "inbox answer", args: []string{"inbox", "answer", "--id", "QST-1", "--answer", "yes", "--seat-scope", "tpm", "--delegated-to", "engineer"}},
 		{name: "feed wait register", args: []string{"feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--cleared-by", "operator", "--reason", "wait test"}},
 		{name: "agent feed wait register", args: []string{"agent", "feed", "wait", "register", "--agent-id", "tpm", "--kind", "person", "--cleared-by", "operator", "--reason", "wait test"}},
+		{name: "auth login scopes", args: []string{"auth", "login", "--provider", "invalid", "--profile", "test-prof", "--scopes", "openid,email"}},
 	}
 
 	sliceCommands := sliceFlagCommandPaths(app.NewRootCommand())
