@@ -2,7 +2,6 @@ package guard
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,8 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"fmt"
-	"math/big"
 	"path"
 	"path/filepath"
 	"strings"
@@ -25,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -217,50 +215,9 @@ func SignPayload(priv *ecdsa.PrivateKey, payload []byte) (string, error) {
 	return hex.EncodeToString(sig), nil
 }
 
-const (
-	p256CoordBytes       = 32
-	p256RawPubKeyBytes   = p256CoordBytes * 2
-	p256RawPubKeyHexLen  = p256RawPubKeyBytes * 2
-	p256UncompressedFlag = 0x04
-)
-
-// VerifyRawP256Signature verifies that the given hex-encoded ASN.1 signature is valid
-// for the given data bytes against a hex-encoded P-256 public key.
-func VerifyRawP256Signature(pubHex string, data []byte, sigHex string) error {
-	sig, err := hex.DecodeString(sigHex)
-	if err != nil {
-		return fmt.Errorf("invalid signature hex: %w", err)
-	}
-	if len(pubHex) != p256RawPubKeyHexLen {
-		return fmt.Errorf("invalid public key length: expected %d hex chars, got %d", p256RawPubKeyHexLen, len(pubHex))
-	}
-	pubBytes, err := hex.DecodeString(pubHex)
-	if err != nil || len(pubBytes) != p256RawPubKeyBytes {
-		return fmt.Errorf("invalid public key hex: %w", err)
-	}
-	var uncompressed [1 + p256RawPubKeyBytes]byte
-	uncompressed[0] = p256UncompressedFlag
-	copy(uncompressed[1:], pubBytes)
-	if _, err := ecdh.P256().NewPublicKey(uncompressed[:]); err != nil {
-		return fmt.Errorf("invalid P-256 public key point: %w", err)
-	}
-	x := new(big.Int).SetBytes(pubBytes[:p256CoordBytes])
-	y := new(big.Int).SetBytes(pubBytes[p256CoordBytes:])
-	pub := &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     x,
-		Y:     y,
-	}
-	hash := sha256.Sum256(data)
-	if !ecdsa.VerifyASN1(pub, hash[:], sig) {
-		return fmt.Errorf("invalid signature")
-	}
-	return nil
-}
-
 // VerifyPayloadSignature verifies a hex ASN.1 signature against a P-256 public key hex.
 func VerifyPayloadSignature(pubHex string, payload []byte, sigHex string) error {
-	return VerifyRawP256Signature(strings.TrimSpace(pubHex), payload, strings.TrimSpace(sigHex))
+	return qa.VerifySignature(strings.TrimSpace(pubHex), payload, strings.TrimSpace(sigHex))
 }
 
 // SaveApproversConfig persists approver key bindings to .zqk/config/approvers.yaml.

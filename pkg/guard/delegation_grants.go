@@ -1048,7 +1048,7 @@ func grantAllowsAnyOverrideClass(g *DelegationGrant, classes []string) bool {
 		}
 	}
 	for _, cls := range classes {
-		if ok, _ := g.AllowsInstructionClass(cls); ok {
+		if ok, reason := g.AllowsInstructionClass(cls); ok && reason == emptyValue {
 			return true
 		}
 	}
