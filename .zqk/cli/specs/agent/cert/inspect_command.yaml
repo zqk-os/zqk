@@ -1,0 +1,25 @@
+$schema: ../../schemas/command_spec.schema.json
+name: inspect
+short: Inspect a PEM-encoded agent client certificate and its ZQK claims
+description: |
+  Parses a PEM-encoded X.509 client certificate using pkg/pki.ParseAgentCertClaims
+  and displays account_id, roles, session_id, seat_id, project_id, serial, and expiry.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: Inspect an agent client certificate
+      command: "%s agent cert inspect .zqk/pki/certs/SES-123/cert.pem"
+    - comment: Inspect an agent client certificate as JSON
+      command: "%s agent cert inspect .zqk/pki/certs/SES-123/cert.pem --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -38,6 +38,11 @@
 ./cli_specs/agent/cap/stop_command.yaml
 ./cli_specs/agent/cap/wait_command.yaml
 ./cli_specs/agent/cap_command.yaml
+./cli_specs/agent/cert/
+./cli_specs/agent/cert/inspect_command.yaml
+./cli_specs/agent/cert/issue_command.yaml
+./cli_specs/agent/cert/revoke_command.yaml
+./cli_specs/agent/cert_command.yaml
 ./cli_specs/agent/chat-responder_command.yaml
 ./cli_specs/agent/claim_command.yaml
 ./cli_specs/agent/claim_gate_command.yaml
@@ -158,6 +163,10 @@
 ./cli_specs/bundle/validate_command.yaml
 ./cli_specs/bundle/verify_command.yaml
 ./cli_specs/bundle_command.yaml
+./cli_specs/ca/
+./cli_specs/ca/init_command.yaml
+./cli_specs/ca/status_command.yaml
+./cli_specs/ca_command.yaml
 ./cli_specs/callback/
 ./cli_specs/callback/notify_command.yaml
 ./cli_specs/callback_command.yaml

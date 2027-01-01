@@ -1,0 +1,37 @@
+$schema: ../../schemas/command_spec.schema.json
+name: revoke
+short: Revoke an agent session or certificate serial
+description: |
+  Marks a Knowledge Kernel session (SES-*) as revoked when CAS storage is
+  available and records the revoked session ID and/or certificate serial in
+  .zqk/pki/revoked.json.
+args:
+  type: no_args
+flags:
+  - name: session
+    type: string
+    default: ""
+    description: "Session ID (SES-*) to revoke"
+  - name: serial
+    type: string
+    default: ""
+    description: "Certificate serial number to revoke"
+  - name: reason
+    type: string
+    default: "revoked by operator"
+    description: "Revocation reason recorded in the revocation list and session object"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: Revoke a session and its bound certificates
+      command: "%s agent cert revoke --session SES-123"
+    - comment: Revoke a certificate serial with a reason
+      command: "%s agent cert revoke --serial 123456789 --reason \"key compromise\" --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

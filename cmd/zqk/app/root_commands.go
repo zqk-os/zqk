@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/autopilot"
 	brokercmd "github.com/zqk-os/zqk/cmd/zqk/broker"
 	bundlecmd "github.com/zqk-os/zqk/cmd/zqk/bundle"
+	cacmd "github.com/zqk-os/zqk/cmd/zqk/ca"
 	"github.com/zqk-os/zqk/cmd/zqk/callback"
 	capabilitycmd "github.com/zqk-os/zqk/cmd/zqk/capability"
 	cicmd "github.com/zqk-os/zqk/cmd/zqk/ci"
@@ -245,6 +246,7 @@ func registerIntegrationCommands(adminCmds *adminBinaryCommands) {
 	registerRootCmd(synccmd.NewSyncCmd(), "integrations")
 	registerRootCmd(skillcmd.NewSkillCmd(), "integrations")
 	adminCmds.keystore = registerRootCmd(keystore.NewKeystoreCmd(), "integrations")
+	registerRootCmd(cacmd.NewCACmd(), "integrations")
 	registerRootCmd(scheduler.NewSchedulerCmd(), "integrations")
 	registerRootCmd(daemon.NewDaemonCmd(), "integrations")
 	registerRootCmd(kernel.NewKernelCmd(), "integrations")

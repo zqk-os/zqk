@@ -1,0 +1,33 @@
+$schema: ../_schemas/command_spec.schema.json
+name: init
+short: Initialize the Project CA keypair and public certificate
+description: |
+  Generates an ECDSA P-256 Project CA keypair and self-signed CA certificate.
+  Stores the CA private key strictly in SecretStore (OS Keychain or encrypted
+  vault) and writes the public certificate to .zqk/pki/ca.crt.
+args:
+  type: no_args
+flags:
+  - name: project
+    type: string
+    default: ""
+    description: "Project ID for the CA subject and secret namespace (defaults to workspace project_id)"
+  - name: force
+    type: bool
+    default: false
+    description: "Overwrite an existing Project CA certificate and private key"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: Initialize the Project CA
+      command: "%s ca init"
+    - comment: Re-initialize the Project CA and output JSON
+      command: "%s ca init --force --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
