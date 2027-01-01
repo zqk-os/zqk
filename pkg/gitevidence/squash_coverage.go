@@ -58,14 +58,36 @@ func rejectDuplicateImplementations(root, bli, branchRef string, accepted []stri
 	return nil
 }
 
-// namingCommits lists commits on any ref whose message names bli. It is empty when root is not a
-// git repository, as with cross-repo "<repo_path>:<sha>" evidence cited from a non-repo project root.
+// namingCommits lists commits on branch/remote refs whose message names bli, skipping
+// git-generated stash subjects ("index on ...", "WIP on ..."). It is empty when root
+// is not a git repository, as with cross-repo "<repo_path>:<sha>" evidence cited from
+// a non-repo project root.
 func namingCommits(root, bli string) []string {
-	out, err := gitOutput(root, "log", "--all", "--format=%H", "--fixed-strings", "--grep="+bli, fmt.Sprintf("--max-count=%d", maxNamingCommitsScanned))
+	out, err := gitOutput(root, "log", "--branches", "--remotes", "--format=%H%x00%s", "--fixed-strings", "--grep="+bli, fmt.Sprintf("--max-count=%d", maxNamingCommitsScanned))
 	if err != nil {
 		return nil
 	}
-	return strings.Fields(out)
+	var shas []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		sha, subject, ok := strings.Cut(line, "\x00")
+		if !ok {
+			shas = append(shas, line)
+			continue
+		}
+		if isGitGeneratedStashSubject(subject) {
+			continue
+		}
+		shas = append(shas, strings.TrimSpace(sha))
+	}
+	return shas
+}
+
+func isGitGeneratedStashSubject(subject string) bool {
+	return strings.HasPrefix(subject, "index on ") || strings.HasPrefix(subject, "WIP on ")
 }
 
 func duplicateTarget(root, branchRef string) string {
@@ -80,8 +102,16 @@ func duplicateTarget(root, branchRef string) string {
 
 func duplicateImplementationError(root, bli, commit, branchRef, target string) error {
 	refs := "no ref"
-	if out, err := gitOutput(root, "for-each-ref", "--contains", commit, "--format=%(refname)", fmt.Sprintf("--count=%d", maxContainingRefsReported)); err == nil && strings.TrimSpace(out) != "" {
-		refs = strings.Join(strings.Fields(out), ", ")
+	if out, err := gitOutput(root, "for-each-ref", "--contains", commit, "--format=%(refname) (last committer: %(committername) <%(committeremail)>)", fmt.Sprintf("--count=%d", maxContainingRefsReported), "refs/heads", "refs/remotes"); err == nil && strings.TrimSpace(out) != "" {
+		var formatted []string
+		for _, line := range strings.Split(out, "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				formatted = append(formatted, trimmed)
+			}
+		}
+		if len(formatted) > 0 {
+			refs = strings.Join(formatted, ", ")
+		}
 	}
 	against := target
 	if target != branchRef {
@@ -104,7 +134,7 @@ func loadMainlineCoverageWithTies(root string, in itemTies, accepted []string) *
 			if strings.TrimSpace(term) == "" {
 				continue
 			}
-			out, err := gitOutput(root, "log", "--first-parent", "--format=%H", "--fixed-strings", "--grep="+term, fmt.Sprintf("--max-count=%d", maxCoveringCandidates), def)
+			out, err := gitOutput(root, "log", "--format=%H", "--fixed-strings", "--grep="+term, fmt.Sprintf("--max-count=%d", maxCoveringCandidates), def)
 			if err == nil {
 				shas = append(shas, strings.Fields(out)...)
 			}

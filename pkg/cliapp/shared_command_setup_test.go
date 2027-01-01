@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	clictx "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -40,6 +42,39 @@ func TestResolveContextProjectRoot_PrecedenceAndFallback(t *testing.T) {
 	_, err = ResolveContextProjectRoot(cmdNoCtx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project root not found")
+}
+
+func TestRequireInitializedProjectRoot_RefusesNonProjectDir(t *testing.T) {
+	t.Setenv(zqkenv.ProjectRoot().Key, "")
+	t.Setenv(zqkenv.TestRoot().Key, "")
+
+	parent := t.TempDir()
+	child := filepath.Join(parent, "one")
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(child, paths.ProjectDataDir), 0o755))
+	t.Chdir(parent)
+
+	cmd := &cobra.Command{Use: "probe"}
+	SetContext(cmd, ContextForProjectRoot("."))
+	_, err := RequireInitializedProjectRoot(cmd)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kernel not initialized")
+	assert.False(t, fileutil.Exists(filepath.Join(parent, paths.ProjectDataDir)), "must not create .zqk in non-project parent")
+
+	// Explicit uninitialized context root also refuses.
+	SetContext(cmd, ContextForProjectRoot(parent))
+	_, err = RequireInitializedProjectRoot(cmd)
+	require.Error(t, err)
+
+	// Child project succeeds when cwd is inside child.
+	t.Chdir(child)
+	SetContext(cmd, nil)
+	got, err := RequireInitializedProjectRoot(cmd)
+	require.NoError(t, err)
+	wantChild, err := filepath.EvalSymlinks(child)
+	require.NoError(t, err)
+	gotEval, err := filepath.EvalSymlinks(got)
+	require.NoError(t, err)
+	assert.Equal(t, wantChild, gotEval)
 }
 
 func TestProcessorWithProjectRoot_AllPaths(t *testing.T) {

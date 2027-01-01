@@ -376,6 +376,9 @@ func executeMCPServeLifecycle(server *mcp.Server, initCtx *pkgctx.CliInitializat
 }
 
 func runServe(cmd *cobra.Command, _ []string) error {
+	if _, err := cli.RequireInitializedProjectRoot(cmd); err != nil {
+		return err
+	}
 	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
 	server, logger, err := prepareMCPServeServer(cmd, initCtx)
 	if err != nil {
