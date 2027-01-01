@@ -401,6 +401,15 @@ func runAgentHookDoctor(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	for _, msg := range zqksession.DetectSeatBindingAmbiguities(in.paths.ProjectRoot) {
+		report.Findings = append(report.Findings, agentonboard.HostHookFinding{
+			Code:     "ambiguous_seat_binding",
+			Severity: "error",
+			Vendor:   "zqk",
+			Summary:  "ambiguous seat session binding",
+			Message:  msg,
+		})
+	}
 	if err := emitHostHookOutput(cmd, report, tabulate(func(w io.Writer) { renderHostHookDoctor(w, report) })); err != nil {
 		return err
 	}

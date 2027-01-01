@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/community"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -45,6 +46,7 @@ const (
 	CAPHeartbeatOutcomeSkippedWindow          = "skipped_window"
 	CAPHeartbeatOutcomeSkippedBusy            = "skipped_busy"
 	CAPHeartbeatOutcomeSkippedBudgetExhausted = "skipped_budget_exhausted"
+	CAPHeartbeatOutcomeSkippedDuplicateWake   = "skipped_duplicate_wake"
 	CAPHeartbeatOutcomeError                  = "error"
 )
 
@@ -58,6 +60,7 @@ const (
 	capHeartbeatContinuationBudgetSuffix    = ".json"
 	capHeartbeatOperatorActivityFile        = "operator_activity.json"
 	capHeartbeatBudgetFileName              = "cap_heartbeat_budget.json"
+	capHeartbeatWakeDedupFileName           = "cap_heartbeat_wake_dedup.json"
 	capHeartbeatActiveTurnLockFile          = "active_turn.lock"
 	capHeartbeatMetadataSkipWindowsKey      = "skip_windows"
 	capHeartbeatDefaultNextStep             = "run zqk workflow whats-next"
@@ -88,6 +91,8 @@ type CAPHeartbeatEvidence struct {
 	StageAdvancedTo   string `json:"stage_advanced_to,omitempty"`
 	StageHoldReason   string `json:"stage_hold_reason,omitempty"`
 	NextStep          string `json:"next_step,omitempty"`
+	SuppressedCount   int    `json:"suppressed_count,omitempty"`
+	UpdatedAt         string `json:"updated_at,omitempty"`
 }
 
 type capHeartbeatContinuationBudget struct {
@@ -318,13 +323,36 @@ func (h *CapHeartbeatHandler) dispatchCAPHeartbeatWake(
 
 	// 6. Compute next step summary (best-effort; never fails if storage is nil).
 	planID, nextStep := h.computeNextStepForStage(ctx, gov, currentStage, stageHoldReason)
+	wakeMsg := buildCAPHeartbeatWakeMessageForStage(planID, currentStage, stageHoldReason, nextStep)
+
+	// 6b. Suppress identical unacknowledged CAP heartbeat wakes so the feed is not
+	// flooded while stage/hold/plan are unchanged (#3825).
+	if suppressed, dedup := h.shouldSuppressDuplicateWake(now, binding.AgentID, currentStage, planID, stageHoldReason, nextStep, wakeMsg); suppressed {
+		h.recordAndLog(CAPHeartbeatEvidence{
+			Timestamp:       ts,
+			JobID:           jobID,
+			Outcome:         CAPHeartbeatOutcomeSkippedDuplicateWake,
+			Reason:          fmt.Sprintf("identical CAP heartbeat wake unacknowledged in feed (suppressed_count=%d, first_seen_at=%s, updated_at=%s)", dedup.SuppressedCount, dedup.FirstSeenAt, dedup.UpdatedAt),
+			Vendor:          binding.Adapter,
+			AgentID:         binding.AgentID,
+			DispatchMode:    binding.DispatchMode,
+			PlanID:          planID,
+			Stage:           currentStage,
+			StageAdvancedTo: advancedTo,
+			StageHoldReason: stageHoldReason,
+			NextStep:        nextStep,
+			SuppressedCount: dedup.SuppressedCount,
+			UpdatedAt:       dedup.UpdatedAt,
+		}, nil)
+		return nil
+	}
 
 	// 7. Dispatch wake through the resolved primaryorch.Binding adapter.
 	req := primaryorch.WakeRequest{
 		TaskID:  jobID,
 		Persona: binding.AgentID,
 		PlanID:  planID,
-		Message: buildCAPHeartbeatWakeMessageForStage(planID, currentStage, stageHoldReason, nextStep),
+		Message: wakeMsg,
 	}
 
 	wakeFn := h.wakeFn
@@ -351,8 +379,9 @@ func (h *CapHeartbeatHandler) dispatchCAPHeartbeatWake(
 		return err
 	}
 
-	// 8. Persist rolling dispatch budget window and record dispatched evidence.
+	// 8. Persist rolling dispatch budget window, dedup baseline, and record dispatched evidence.
 	h.recordDispatchTimestamp(recentDispatches, now)
+	h.recordWakeDispatched(now, binding.AgentID, currentStage, planID, stageHoldReason, nextStep, wakeMsg)
 
 	dispatchReason := emptyValue
 	if stageHoldReason != emptyValue {
@@ -963,6 +992,112 @@ func buildCAPHeartbeatWakeMessageForStage(planID, stage, holdReason, nextStep st
 
 func (h *CapHeartbeatHandler) evidencePath() string {
 	return filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, community.CAPHeartbeatLastFileName)
+}
+
+type capHeartbeatWakeDedupState struct {
+	AgentID          string `json:"agent_id"`
+	Stage            string `json:"stage,omitempty"`
+	PlanID           string `json:"plan_id,omitempty"`
+	StageHoldReason  string `json:"stage_hold_reason,omitempty"`
+	NextStep         string `json:"next_step,omitempty"`
+	Message          string `json:"message"`
+	FirstSeenAt      string `json:"first_seen_at"`
+	UpdatedAt        string `json:"updated_at"`
+	LastDispatchedAt string `json:"last_dispatched_at"`
+	SuppressedCount  int    `json:"suppressed_count"`
+}
+
+func (h *CapHeartbeatHandler) wakeDedupPath() string {
+	return filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatWakeDedupFileName)
+}
+
+func (h *CapHeartbeatHandler) loadWakeDedupState() (capHeartbeatWakeDedupState, bool) {
+	data, err := fileutil.ReadFile(h.wakeDedupPath())
+	if err != nil {
+		return capHeartbeatWakeDedupState{}, false
+	}
+	var st capHeartbeatWakeDedupState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return capHeartbeatWakeDedupState{}, false
+	}
+	return st, true
+}
+
+func (h *CapHeartbeatHandler) persistWakeDedupState(st capHeartbeatWakeDedupState) {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	if err := fileutil.WriteDurableStandardFile(h.wakeDedupPath(), data); err != nil && h.logger != nil {
+		h.logger.Warn("cap_heartbeat_dedup_persist_failed",
+			logging.String("path", h.wakeDedupPath()),
+			logging.ErrorTextField(err.Error()),
+		)
+	}
+}
+
+func (h *CapHeartbeatHandler) hasUnackedIdenticalCAPWake(agentID, wakeMsg string) bool {
+	target := strings.TrimSpace(wakeMsg)
+	if target == emptyValue || strings.TrimSpace(h.projectRoot) == emptyValue {
+		return false
+	}
+	items, err := agentfeed.ListInboxUnacked(h.projectRoot, agentfeed.Seat{AgentID: strings.TrimSpace(agentID)}, 0)
+	if err != nil {
+		return false
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.Message) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *CapHeartbeatHandler) shouldSuppressDuplicateWake(
+	now time.Time,
+	agentID, stage, planID, holdReason, nextStep, wakeMsg string,
+) (bool, capHeartbeatWakeDedupState) {
+	if !h.hasUnackedIdenticalCAPWake(agentID, wakeMsg) {
+		return false, capHeartbeatWakeDedupState{}
+	}
+	ts := now.UTC().Format(time.RFC3339)
+	st, ok := h.loadWakeDedupState()
+	if !ok || strings.TrimSpace(st.AgentID) != strings.TrimSpace(agentID) || strings.TrimSpace(st.Message) != strings.TrimSpace(wakeMsg) {
+		st = capHeartbeatWakeDedupState{
+			AgentID:          strings.TrimSpace(agentID),
+			Stage:            strings.TrimSpace(stage),
+			PlanID:           strings.TrimSpace(planID),
+			StageHoldReason:  strings.TrimSpace(holdReason),
+			NextStep:         strings.TrimSpace(nextStep),
+			Message:          strings.TrimSpace(wakeMsg),
+			FirstSeenAt:      ts,
+			UpdatedAt:        ts,
+			LastDispatchedAt: ts,
+			SuppressedCount:  1,
+		}
+	} else {
+		st.SuppressedCount++
+		st.UpdatedAt = ts
+	}
+	h.persistWakeDedupState(st)
+	return true, st
+}
+
+func (h *CapHeartbeatHandler) recordWakeDispatched(now time.Time, agentID, stage, planID, holdReason, nextStep, wakeMsg string) {
+	ts := now.UTC().Format(time.RFC3339)
+	h.persistWakeDedupState(capHeartbeatWakeDedupState{
+		AgentID:          strings.TrimSpace(agentID),
+		Stage:            strings.TrimSpace(stage),
+		PlanID:           strings.TrimSpace(planID),
+		StageHoldReason:  strings.TrimSpace(holdReason),
+		NextStep:         strings.TrimSpace(nextStep),
+		Message:          strings.TrimSpace(wakeMsg),
+		FirstSeenAt:      ts,
+		UpdatedAt:        ts,
+		LastDispatchedAt: ts,
+		SuppressedCount:  0,
+	})
 }
 
 func (h *CapHeartbeatHandler) persistEvidence(ev CAPHeartbeatEvidence) error {

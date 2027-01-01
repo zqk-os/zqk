@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/strutil"
@@ -340,7 +341,7 @@ func validatePlanAssociationGate(cmd *cobra.Command, childKind, childID, childSt
 	}
 	if planStatus == objects.ObjectStatusInProgress || planStatus == objects.ObjectStatusActive {
 		if !opts.override {
-			return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is '%s' (sealed / execution-facing); open a grooming plan for new work instead of stuffing the locked column", planID, planStatus)).Return()
+			return "", cli.Guard(cmd).Err(errfmt.Errorf("association denied: priority plan %s is '%s' (sealed / execution-facing); pass --override --reason-code <reason> to attach with a recorded reason, reopen grooming with '%s', or open a grooming plan for new work instead of stuffing the locked column", planID, planStatus, paths.CLIUsage("object", "demote", planID, "--to", "grooming"))).Return()
 		}
 		if opts.reasonCode == "" {
 			return "", cli.Guard(cmd).Require(false, "--reason-code is required when using --override on sealed priority plans").Return()

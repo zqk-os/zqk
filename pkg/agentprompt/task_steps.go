@@ -73,6 +73,11 @@ func FormatTaskStepsPromptSectionWithConstraints(stepsRaw any, workClass WorkCla
 		if !workClass.IsCode() {
 			return ""
 		}
+		if constraints.NoKernelWrites {
+			return strings.TrimSpace(`## Clone Worker Mode (No Kernel Writes)
+- Parent constraint (` + "`no_kernel_writes`" + `) is active: do NOT mutate ` + "`.zqk/process`" + ` or kernel CAS objects from this clone.
+- Ignore kernel mutation/evidence-persistence mandates; implement and test your changes in this working tree/clone and return changed paths, commit SHAs, and test output to the orchestrator.`)
+		}
 		return formatDefaultCodeTaskSteps(host, projectRoot)
 	}
 

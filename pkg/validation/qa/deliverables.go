@@ -1,10 +1,13 @@
 package qa
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/safepath"
@@ -103,6 +106,10 @@ func IsDeliverableBearingKind(kind string) bool {
 // ValidateArtifactFiles verifies that all artifact paths exist on disk, are regular files, and are readable.
 // If projectRoot is non-empty, relative paths are resolved against it.
 func ValidateArtifactFiles(paths []string, projectRoot string) error {
+	return validateArtifactFilesWithGitFallback(paths, projectRoot, nil)
+}
+
+func validateArtifactFilesWithGitFallback(paths []string, projectRoot string, gitRefs []string) error {
 	for _, p := range paths {
 		targetPath := p
 		if !filepath.IsAbs(targetPath) && projectRoot != "" {
@@ -114,6 +121,9 @@ func ValidateArtifactFiles(paths []string, projectRoot string) error {
 		}
 		info, err := fileutil.Stat(targetPath)
 		if err != nil || info.IsDir() {
+			if !filepath.IsAbs(p) && projectRoot != "" && len(gitRefs) > 0 && artifactExistsInGitRefs(projectRoot, p, gitRefs) {
+				continue
+			}
 			return fmt.Errorf("artifact file does not exist or cannot be read: %s", p)
 		}
 		f, openErr := fileutil.Open(targetPath)
@@ -127,7 +137,51 @@ func ValidateArtifactFiles(paths []string, projectRoot string) error {
 	return nil
 }
 
-// ValidateDeliverableArtifacts verifies that all artifacts declared on the object exist on disk and are readable.
+func artifactExistsInGitRefs(projectRoot, relPath string, refs []string) bool {
+	cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(relPath)), "./")
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "../") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, ref := range refs {
+		r := strings.TrimSpace(ref)
+		if r == "" || strings.HasPrefix(r, "-") {
+			continue
+		}
+		cmd := exec.CommandContext(ctx, "git", "-C", projectRoot, "cat-file", "-e", r+":"+cleanRel)
+		if err := cmd.Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func collectArtifactGitFallbackRefs(obj map[string]any) []string {
+	var refs []string
+	seen := make(map[string]struct{})
+	add := func(r string) {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return
+		}
+		if _, ok := seen[r]; ok {
+			return
+		}
+		seen[r] = struct{}{}
+		refs = append(refs, r)
+	}
+	for _, h := range ExtractArtifactList(obj[objects.FieldKeyCommitHashes]) {
+		add(h)
+	}
+	for _, branchRef := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
+		add(branchRef)
+	}
+	return refs
+}
+
+// ValidateDeliverableArtifacts verifies that all artifacts declared on the object exist on disk
+// (or at cited commit_hashes / default branch refs in git) and are readable.
 // For deliverable-bearing kinds (backlog_item, agent_task), at least one artifact is required.
 // If projectRoot is non-empty, relative artifact paths are resolved against projectRoot.
 func ValidateDeliverableArtifacts(obj map[string]any, projectRoot string) ([]string, error) {
@@ -145,7 +199,7 @@ func ValidateDeliverableArtifacts(obj map[string]any, projectRoot string) ([]str
 		return nil, ErrMissingDeliverables
 	}
 
-	if err := ValidateArtifactFiles(paths, projectRoot); err != nil {
+	if err := validateArtifactFilesWithGitFallback(paths, projectRoot, collectArtifactGitFallbackRefs(obj)); err != nil {
 		return paths, err
 	}
 

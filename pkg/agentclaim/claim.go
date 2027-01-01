@@ -92,6 +92,9 @@ func buildClaimUpdates(task map[string]any, status, claimant, now string, opts [
 		opt := opts[0]
 		if opt.ForRef != "" {
 			updates["for_ref"] = opt.ForRef
+			if filtered, changed := removeRefFromList(task[objects.FieldKeyRelatedObjectRefs], opt.ForRef); changed {
+				updates[objects.FieldKeyRelatedObjectRefs] = filtered
+			}
 		}
 		if opt.CVSRef != "" {
 			updates["cvs_ref"] = opt.CVSRef
@@ -104,6 +107,37 @@ func buildClaimUpdates(task map[string]any, status, claimant, now string, opts [
 		}
 	}
 	return updates
+}
+
+func removeRefFromList(raw any, target string) ([]string, bool) {
+	target = strings.TrimSpace(target)
+	if target == "" || raw == nil {
+		return nil, false
+	}
+	var items []string
+	switch v := raw.(type) {
+	case []string:
+		items = v
+	case []any:
+		items = make([]string, 0, len(v))
+		for _, el := range v {
+			if s, ok := el.(string); ok {
+				items = append(items, s)
+			}
+		}
+	default:
+		return nil, false
+	}
+	filtered := make([]string, 0, len(items))
+	changed := false
+	for _, s := range items {
+		if strings.TrimSpace(s) == target {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, s)
+	}
+	return filtered, changed
 }
 
 func TryClaim(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, taskID, claimant string, opts ...ClaimOptions) (Result, error) {

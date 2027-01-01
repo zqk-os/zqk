@@ -1,0 +1,26 @@
+$schema: ../../schemas/command_spec.schema.json
+name: bind
+short: Bind the current terminal/process session to a kernel seat
+description: |
+  Records a seat binding in .zqk/state/seat_session_bindings.json keyed by terminal/process anchors
+  so hooks do not depend solely on the host session_id.
+flags:
+  - name: agent-id
+    type: string
+    default: ""
+    description: "Seat / agent ID to bind to this session"
+  - name: persona-ref
+    type: string
+    default: ""
+    description: "Optional persona reference (PER-*) for this seat"
+  - name: session-id
+    type: string
+    default: ""
+    description: "Optional host session_id to record alongside the terminal/process anchor"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Bind current terminal session to seat-a
+      command: '%s agent seat bind --agent-id seat-a --persona-ref PER-COMMUNITY-SOFTWARE-ENGINEER'
+common_flags: true

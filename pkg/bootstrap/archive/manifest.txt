@@ -97,6 +97,10 @@
 ./cli_specs/agent/roster/export_command.yaml
 ./cli_specs/agent/roster_command.yaml
 ./cli_specs/agent/scoreboard_command.yaml
+./cli_specs/agent/seat/
+./cli_specs/agent/seat/bind_command.yaml
+./cli_specs/agent/seat/whoami_command.yaml
+./cli_specs/agent/seat_command.yaml
 ./cli_specs/agent/seat_worker_command.yaml
 ./cli_specs/agent/status_command.yaml
 ./cli_specs/agent/swarm/

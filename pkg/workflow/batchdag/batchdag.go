@@ -9,6 +9,7 @@ package batchdag
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -67,6 +68,7 @@ type Plan struct {
 	TotalTasks int         `json:"total_tasks" yaml:"total_tasks"`
 	TotalWaves int         `json:"total_waves" yaml:"total_waves"`
 	Waves      []BatchWave `json:"waves" yaml:"waves"`
+	Warnings   []string    `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 // Batches returns the wave-partitioned tasks as a 2D slice ([][]BatchTask).
@@ -169,7 +171,8 @@ func Build(projectRoot, planID string, inputs []TaskInput) *Plan {
 		waveTasks := make([]BatchTask, 0, len(ready))
 		var waveDomains []string
 		for _, in := range ready {
-			if domainsConflict(in.ConflictDomains, waveDomains) {
+			if overlap := overlappingDomains(in.ConflictDomains, waveDomains); len(overlap) > 0 {
+				plan.Warnings = append(plan.Warnings, "path/domain overlap: "+in.ID+" shares ["+strings.Join(overlap, ", ")+"] with an earlier wave-"+itoa(waveNum)+" task")
 				continue
 			}
 			worktreeKey := strings.TrimSpace(in.AgentTaskID)
@@ -228,6 +231,7 @@ func TaskInputFromObject(obj map[string]any, agentTaskID string) TaskInput {
 		extractStringSlice(obj["depends_on"]),
 		extractStringSlice(obj[objects.FieldKeyDependencies]),
 		extractStringSlice(obj[objects.FieldKeyBlockedByRefs]),
+		extractStringSlice(obj["dependency_refs"]),
 	)
 	targetFiles := mergeUniqueStrings(
 		extractStringSlice(obj["target_files"]),
@@ -325,18 +329,24 @@ func normalizeDomain(d string) string {
 	return cleaned
 }
 
-func domainsConflict(candidateDomains, waveDomains []string) bool {
+func overlappingDomains(candidateDomains, waveDomains []string) []string {
 	if len(candidateDomains) == 0 || len(waveDomains) == 0 {
-		return false
+		return nil
 	}
+	var overlaps []string
 	for _, a := range candidateDomains {
 		for _, b := range waveDomains {
 			if singleDomainConflicts(a, b) {
-				return true
+				overlaps = append(overlaps, a)
+				break
 			}
 		}
 	}
-	return false
+	return dedupeSorted(overlaps)
+}
+
+func itoa(n int) string {
+	return strconv.Itoa(n)
 }
 
 func singleDomainConflicts(a, b string) bool {

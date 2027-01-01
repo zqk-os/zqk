@@ -36,13 +36,23 @@ func formatParallelBatchPlanText(planTitle string, plan *batchdag.Plan) string {
 		for _, task := range wave.Tasks {
 			fmt.Fprintf(&b, "    - %s: %s\n", task.ID, task.Title)
 			fmt.Fprintf(&b, "      branch   : %s\n", task.Branch)
-			fmt.Fprintf(&b, "      worktree : %s\n", task.WorktreePath)
+			if task.AgentTaskID == "" {
+				fmt.Fprintf(&b, "      worktree : %s (planned; not created in dry-run)\n", task.WorktreePath)
+			} else {
+				fmt.Fprintf(&b, "      worktree : %s\n", task.WorktreePath)
+			}
 			if len(task.ConflictDomains) > 0 {
 				fmt.Fprintf(&b, "      domains  : %s\n", strings.Join(task.ConflictDomains, ", "))
 			}
 			if len(task.DependsOn) > 0 {
 				fmt.Fprintf(&b, "      depends  : %s\n", strings.Join(task.DependsOn, ", "))
 			}
+		}
+	}
+	if len(plan.Warnings) > 0 {
+		fmt.Fprintf(&b, "\n  Warnings (%d):\n", len(plan.Warnings))
+		for _, w := range plan.Warnings {
+			fmt.Fprintf(&b, "    - %s\n", w)
 		}
 	}
 	b.WriteByte('\n')

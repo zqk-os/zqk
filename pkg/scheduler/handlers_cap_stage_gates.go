@@ -747,6 +747,7 @@ func (h *CapOrchestratorHandler) maybeAdvanceCAPStage(ctx context.Context, stage
 	}
 	arts := h.readReceiptArtifactIDs()
 	next := whatsnext.AdvanceCAPStageFromOrchestrator(h.projectRoot, stage, cvsID, focus, arts)
+	h.removeStateFilePair(capHoldWakeFile, fileutil.Remove)
 	h.logger.Info("cap_stage_advanced",
 		logging.String("completed", stage),
 		logging.String("next", next),
@@ -784,6 +785,15 @@ type CAPStageStatusSnapshot struct {
 	Quarantined     bool
 }
 
+// CAPStageHoldReport describes the live CAP stage hold reason, remediation, and
+// any stage-pinning note without mutating kernel state.
+type CAPStageHoldReport struct {
+	Evaluated   bool
+	Reason      string
+	Remediation string
+	PinnedNote  string
+}
+
 // InspectCAPStageState reads pending stage attempts and quarantine status for currentStage.
 func InspectCAPStageState(projectRoot, currentStage string) CAPStageStatusSnapshot {
 	if strings.TrimSpace(projectRoot) == emptyValue {
@@ -807,6 +817,114 @@ func InspectCAPStageState(projectRoot, currentStage string) CAPStageStatusSnapsh
 		}
 	}
 	return snap
+}
+
+// InspectCAPStageHold evaluates live CAP stage-gate readiness and returns the current
+// hold reason and remediation hint without mutating pending state or sending wakes (#3843).
+func InspectCAPStageHold(ctx context.Context, sp storagepkg.ObjectStorageProvider, projectRoot, currentStage, activePlanID string) CAPStageHoldReport {
+	if strings.TrimSpace(projectRoot) == emptyValue {
+		return CAPStageHoldReport{}
+	}
+	probe := &CapOrchestratorHandler{
+		storage:     sp,
+		projectRoot: projectRoot,
+		logger:      logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)),
+	}
+	var report CAPStageHoldReport
+
+	if strings.HasPrefix(currentStage, "cap_stage_") && sp != nil {
+		report.Evaluated = true
+		pending, pendingErr := probe.readPendingStage()
+		if pendingErr == nil && pending.Stage == currentStage && probe.capStageQuarantineActive(pending) {
+			report.Reason = fmt.Sprintf("stage quarantined after %d failure attempts", pending.FailureAttempts)
+			report.Remediation = fmt.Sprintf("resolve the underlying stage blocker or clear %s after fixing the root cause", filepath.Join(paths.ProjectDataDir, paths.StateDir, capQuarantineFile))
+			return report
+		}
+
+		planID := strings.TrimSpace(activePlanID)
+		if planID == "" && pendingErr == nil && pending.Stage == currentStage {
+			planID = strings.TrimSpace(pending.PlanID)
+		}
+
+		var cvsID string
+		if pendingErr == nil && pending.Stage == currentStage && pending.CvsID != "" {
+			cvsID = probe.liveCVSOrEmpty(ctx, pending.CvsID)
+		}
+		if cvsID == "" {
+			if resolved, focusChild := probe.resolveBoundCVS(ctx, planID); resolved != "" || focusChild == "" {
+				cvsID = resolved
+			}
+		}
+		if cvsID == "" {
+			report.Reason = "unbound parent convergence_session"
+			report.Remediation = formatUnboundCVSRemediation(planID)
+			return report
+		}
+
+		if ok, detail := probe.stageDeliveryComplete(ctx, currentStage); !ok {
+			report.Reason = strings.TrimSpace(detail)
+			report.Remediation = formatStageHoldRemediation(currentStage, report.Reason)
+		}
+		if currentStage == "cap_stage_grooming" && hasNoActionableBacklog(ctx, sp) {
+			report.PinnedNote = "SelectCAPInstruction pins stage to cap_stage_grooming when actionable backlog is empty"
+		}
+		return report
+	}
+
+	if raw, err := probe.readStateFile(capHoldWakeFile); err == nil {
+		if m, ok := raw.(map[string]any); ok {
+			wakeStage, _ := m["stage"].(string)
+			wakeReason, _ := m[objects.FieldKeyReason].(string)
+			if strings.TrimSpace(wakeReason) != "" && (currentStage == emptyValue || wakeStage == currentStage) {
+				report.Reason = strings.TrimSpace(wakeReason)
+				if report.Reason == "unbound parent convergence_session" {
+					report.Remediation = formatUnboundCVSRemediation(activePlanID)
+				}
+			}
+		}
+	}
+	return report
+}
+
+func formatUnboundCVSRemediation(planID string) string {
+	targetPlan := strings.TrimSpace(planID)
+	if targetPlan == "" {
+		targetPlan = "<PRI-ID>"
+	}
+	return fmt.Sprintf(
+		"create an active convergence_session that lists %s in related_object_refs (e.g. %s)",
+		targetPlan,
+		paths.CLIUsage(fmt.Sprintf("new convergence_session --title \"CAP session for %s\" --related-object-refs %s --status active", targetPlan, targetPlan)),
+	)
+}
+
+func formatStageHoldRemediation(stage, reason string) string {
+	if strings.Contains(reason, "unbound parent convergence_session") {
+		return formatUnboundCVSRemediation("")
+	}
+	if stage == "cap_stage_review" && strings.Contains(reason, capReviewResultFile) {
+		return fmt.Sprintf("write %s with timestamp, system_check=true, scheduler_health=true, tests_passed=true", filepath.Join(paths.ProjectDataDir, paths.StateDir, capReviewResultFile))
+	}
+	return ""
+}
+
+func hasNoActionableBacklog(ctx context.Context, sp storagepkg.ObjectStorageProvider) bool {
+	if sp == nil {
+		return false
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	res, err := sp.List(ctx, secCtx, pkgctx.GetStorageContext(), storagepkg.ListFilter{Kind: objects.KindBacklogItem})
+	if err != nil || res == nil {
+		return false
+	}
+	counts := make(map[string]int)
+	for _, obj := range res.Objects {
+		st, _ := obj[objects.FieldKeyStatus].(string)
+		if st != "" {
+			counts[st]++
+		}
+	}
+	return whatsnext.SwarmStarved(counts)
 }
 
 type capHoldWakeState struct {
