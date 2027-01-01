@@ -78,6 +78,10 @@ func isRetryableDirNotEmptyError(err error) bool {
 }
 
 func removeAllWithRetry(target string, maxAttempts int, backoff time.Duration) error {
+	return removeAllWithRetryFn(target, maxAttempts, backoff, fileutil.RemoveAll)
+}
+
+func removeAllWithRetryFn(target string, maxAttempts int, backoff time.Duration, removeFn func(string) error) error {
 	if maxAttempts <= 0 {
 		maxAttempts = 10
 	}
@@ -86,7 +90,7 @@ func removeAllWithRetry(target string, maxAttempts int, backoff time.Duration) e
 	}
 	var err error
 	for attempt := range maxAttempts {
-		err = fileutil.RemoveAll(target)
+		err = removeFn(target)
 		if err == nil || !isRetryableDirNotEmptyError(err) {
 			return err
 		}
