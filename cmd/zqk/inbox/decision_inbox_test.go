@@ -113,3 +113,56 @@ func TestInboxCLI_DecisionInboxLifecycle(t *testing.T) {
 	)
 	require.Error(t, err)
 }
+
+func TestInboxCLI_ListShowsOpenQuestions(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+
+	askOut, err := executeInbox(t, proj.Root,
+		"ask",
+		"--seat", "seat-alpha",
+		"--action-class", "sync-specs",
+		"--safety-class", "reversible",
+		"--question", "Sync CLI specs now?",
+		"--option", "approve",
+		"--option", "skip",
+		"--recommendation", "approve",
+		"--format", "json",
+	)
+	require.NoError(t, err, "inbox ask failed: %s", askOut)
+
+	var askRes decisioninbox.AskResult
+	require.NoError(t, json.Unmarshal([]byte(askOut), &askRes))
+	require.True(t, askRes.Asked)
+	require.NotEmpty(t, askRes.QuestionID)
+
+	listOut, err := executeInbox(t, proj.Root, "list")
+	require.NoError(t, err, "inbox list failed: %s", listOut)
+	assert.NotContains(t, listOut, "Inbox is empty")
+	assert.Contains(t, listOut, askRes.QuestionID)
+	assert.Contains(t, listOut, "seat-alpha")
+	assert.Contains(t, listOut, "sync-specs")
+	assert.Contains(t, listOut, "reversible")
+	assert.Contains(t, listOut, "Sync CLI specs now?")
+	assert.Contains(t, listOut, "approve")
+	assert.Contains(t, listOut, "skip")
+	assert.Contains(t, listOut, "zqk inbox answer --id "+askRes.QuestionID)
+
+	jsonOut, err := executeInbox(t, proj.Root, "list", "--format", "json")
+	require.NoError(t, err, "inbox list --format json failed: %s", jsonOut)
+	assert.Contains(t, jsonOut, askRes.QuestionID)
+	assert.Contains(t, jsonOut, "Sync CLI specs now?")
+
+	// Answering the question clears it from open questions in inbox list.
+	_, err = executeInbox(t, proj.Root,
+		"answer",
+		"--id", askRes.QuestionID,
+		"--answer", "approve",
+		"--decided-by", "operator",
+	)
+	require.NoError(t, err)
+
+	afterOut, err := executeInbox(t, proj.Root, "list")
+	require.NoError(t, err)
+	assert.Contains(t, afterOut, "Inbox is empty")
+	assert.NotContains(t, afterOut, askRes.QuestionID)
+}

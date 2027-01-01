@@ -89,6 +89,23 @@ type StandingDecision struct {
 	Status       string   `json:"status,omitempty" yaml:"status,omitempty"`
 }
 
+// OpenQuestion represents an unanswered approval question in the decision inbox.
+type OpenQuestion struct {
+	ID              string   `json:"id" yaml:"id"`
+	Status          string   `json:"status" yaml:"status"`
+	SeatID          string   `json:"seat_id,omitempty" yaml:"seat_id,omitempty"`
+	ProjectScope    string   `json:"project_scope,omitempty" yaml:"project_scope,omitempty"`
+	ActionClass     string   `json:"action_class" yaml:"action_class"`
+	SafetyClass     string   `json:"safety_class" yaml:"safety_class"`
+	QuestionText    string   `json:"question_text" yaml:"question_text"`
+	Options         []string `json:"options,omitempty" yaml:"options,omitempty"`
+	Checked         []string `json:"checked,omitempty" yaml:"checked,omitempty"`
+	Recommendation  string   `json:"recommendation,omitempty" yaml:"recommendation,omitempty"`
+	DefaultOption   string   `json:"default_option,omitempty" yaml:"default_option,omitempty"`
+	DefaultDeadline string   `json:"default_deadline,omitempty" yaml:"default_deadline,omitempty"`
+	CreatedAt       string   `json:"created_at,omitempty" yaml:"created_at,omitempty"`
+}
+
 // LookupQuery specifies the filter criteria for finding applicable standing decisions.
 type LookupQuery struct {
 	ActionClass  string
@@ -271,6 +288,51 @@ func ListStandingForSeat(ctx context.Context, store storage.ObjectStorageProvide
 		}
 	}
 	return all, delegations, nil
+}
+
+// ListOpenQuestions returns all open approval questions ordered newest first.
+func ListOpenQuestions(ctx context.Context, store storage.ObjectStorageProvider) ([]OpenQuestion, error) {
+	objs, err := listObjectsByKind(ctx, store, objects.KindQuestion)
+	if err != nil {
+		return nil, err
+	}
+	var out []OpenQuestion
+	for _, obj := range objs {
+		kind := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyKind)))
+		if kind != "" && kind != objects.KindQuestion {
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus)))
+		if status != objects.ObjectStatusOpen {
+			continue
+		}
+		qText := objects.GetString(obj, objects.FieldKeyQuestionText)
+		if qText == "" {
+			qText = objects.GetString(obj, objects.FieldKeyTitle)
+		}
+		out = append(out, OpenQuestion{
+			ID:              objects.GetString(obj, objects.FieldKeyID),
+			Status:          status,
+			SeatID:          objects.GetString(obj, objects.FieldKeySeatID),
+			ProjectScope:    objects.GetString(obj, objects.FieldKeyProjectScope),
+			ActionClass:     objects.GetString(obj, objects.FieldKeyActionClass),
+			SafetyClass:     objects.GetString(obj, objects.FieldKeySafetyClass),
+			QuestionText:    qText,
+			Options:         stringSliceFromAny(obj[objects.FieldKeyOptions]),
+			Checked:         stringSliceFromAny(obj[objects.FieldKeyChecked]),
+			Recommendation:  objects.GetString(obj, objects.FieldKeyRecommendation),
+			DefaultOption:   objects.GetString(obj, objects.FieldKeyDefaultOption),
+			DefaultDeadline: objects.GetString(obj, objects.FieldKeyDefaultDeadline),
+			CreatedAt:       objects.GetString(obj, objects.FieldKeyCreatedAt),
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out, nil
 }
 
 // AskQuestion checks for an applicable standing decision (unless ForceAsk is true), validates
