@@ -281,6 +281,34 @@ func EnsureLoopbackDaemonToken(projectRoot string) (string, error) {
 	return ensureProjectTokenFile(projectRoot, daemonTokenFilename, ReadLoopbackDaemonToken, false)
 }
 
+// ResolveLoopbackWatchToken resolves a local loopback daemon credential for projectRoot.
+// Precedence: .zqk/mcp/daemon.token, .zqk/mcp/stdio.token, ZQK_MCP_STDIO_TOKEN, and
+// (when autoProvision is true and .zqk exists) auto-provisioning .zqk/mcp/daemon.token.
+func ResolveLoopbackWatchToken(projectRoot string, autoProvision bool) (token, source, tokenFile string) {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	if trimmedRoot != emptyValue {
+		mcpDir := filepath.Dir(paths.MCPConfigPath(trimmedRoot))
+		daemonPath := filepath.Join(mcpDir, daemonTokenFilename)
+		if tok := readTrimmedTokenFile(daemonPath); tok != emptyValue {
+			return tok, "daemon_token_file", daemonPath
+		}
+		stdioPath := filepath.Join(mcpDir, stdioTokenFilename)
+		if tok := readTrimmedTokenFile(stdioPath); tok != emptyValue {
+			return tok, "stdio_token_file", stdioPath
+		}
+	}
+	if envTok := strings.TrimSpace(zqkenv.MCPStdioToken().Get()); envTok != emptyValue {
+		return envTok, "stdio_token_env", ""
+	}
+	if autoProvision && trimmedRoot != emptyValue && fileutil.Exists(paths.ProjectDataDirPath(trimmedRoot)) {
+		if tok, err := EnsureLoopbackDaemonToken(trimmedRoot); err == nil && tok != emptyValue {
+			daemonPath := filepath.Join(filepath.Dir(paths.MCPConfigPath(trimmedRoot)), daemonTokenFilename)
+			return tok, "auto_provisioned", daemonPath
+		}
+	}
+	return "", "none", ""
+}
+
 func (s *Server) ensureLoopbackToken() string {
 	if s == nil {
 		return ""

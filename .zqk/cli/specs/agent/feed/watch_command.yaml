@@ -10,6 +10,12 @@ description: |
   Optionally appends peer_ack lines with --auto-ack.
   Runs until interrupted (long-lived; prefer a dedicated terminal or supervisor).
 
+  For local loopback daemons (127.0.0.1), feed watch authenticates automatically using
+  .zqk/mcp/daemon.token, .zqk/mcp/stdio.token, or ZQK_MCP_STDIO_TOKEN (auto-provisioning
+  .zqk/mcp/daemon.token when .zqk exists). If a local daemon rejects authentication,
+  run "zqk mcp ensure" to align local daemon credentials or pass --no-daemon to follow
+  the feed JSONL directly.
+
   For container-to-host or remote mTLS daemons, pass --tcp (or ZQK_MCP_TCP)
   together with --tls-cert, --tls-key, and --tls-ca (or ZQK_MCP_TLS_CERT,
   ZQK_MCP_TLS_KEY, ZQK_MCP_TLS_CA); the daemon authenticates the client
