@@ -41,6 +41,23 @@ const (
 
 var errWatchExecFailed = errors.New("feed watch --exec command failed")
 
+const watchTimeoutExitCode = 1
+
+type watchTimeoutError struct {
+	timeout time.Duration
+}
+
+func (e *watchTimeoutError) Error() string {
+	if e != nil && e.timeout > 0 {
+		return fmt.Sprintf("feed watch: timed out after %s waiting for matching event", e.timeout)
+	}
+	return "feed watch: timed out waiting for matching event"
+}
+
+func (e *watchTimeoutError) ExitCode() int {
+	return watchTimeoutExitCode
+}
+
 type watchOptions struct {
 	AgentID    string
 	PersonaRef string
@@ -131,7 +148,12 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		}
 
 		if noDaemon {
-			return runDaemonlessWatchLoopWithOptions(watchCtx, logger, root, opts, feedFollowReadyFromContext(baseCtx))
+			err := runDaemonlessWatchLoopWithOptions(watchCtx, logger, root, opts, feedFollowReadyFromContext(baseCtx))
+			var wtErr *watchTimeoutError
+			if errors.As(err, &wtErr) && wtErr.timeout == 0 && timeout > 0 {
+				return &watchTimeoutError{timeout: timeout}
+			}
+			return err
 		}
 		if err := mcp.ValidateClientDialConfig(target.tcpAddr, target.tlsOpts); err != nil {
 			return errfmt.Newf("feed watch").Wrap(err)
@@ -151,7 +173,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 				return err
 			}
 			if errors.Is(watchCtx.Err(), context.DeadlineExceeded) && sigCtx.Err() == nil {
-				return errfmt.Errorf("feed watch: timed out after %s waiting for matching event", timeout)
+				return &watchTimeoutError{timeout: timeout}
 			}
 
 			if !reconnectTimer.Stop() {
@@ -166,7 +188,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 				return nil
 			case <-watchCtx.Done():
 				if errors.Is(watchCtx.Err(), context.DeadlineExceeded) {
-					return errfmt.Errorf("feed watch: timed out after %s waiting for matching event", timeout)
+					return &watchTimeoutError{timeout: timeout}
 				}
 				return nil
 			case <-reconnectTimer.C:
@@ -232,7 +254,7 @@ func runDaemonlessWatchLoopWithOptions(ctx context.Context, logger logging.Logge
 		return nil
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errfmt.Errorf("feed watch: timed out waiting for matching event")
+		return &watchTimeoutError{}
 	}
 	return nil
 }
