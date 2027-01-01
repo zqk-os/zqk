@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -122,20 +121,22 @@ func recordForStream(projectRoot, kind string, obj map[string]any) map[string]an
 	return out
 }
 
-// getSegmentPath returns the segment file path for the given kind and creation time (daily window).
+// getSegmentPathWithWriter returns the segment file path for the given kind and creation time (daily window).
 // Dir comes from stream path resolver (cache built at pre-warm); filename follows the convention:
 //
-//	<yyyy-mm-dd>_stream.json
+//	<yyyy-mm-dd>_pid<pid>_<nonce>_stream.json
 //
 // The kind is expressed by the directory (.zqk/streams/<kind>/), so filenames stay short.
-func getSegmentPath(projectRoot, kind string, createdAt time.Time) (string, error) {
+func getSegmentPathWithWriter(writer *streamWriterIdentity, projectRoot, kind string, createdAt time.Time) (string, error) {
+	if writer == nil {
+		writer = defaultStreamWriter
+	}
 	dir, err := GetStreamSegmentDir(projectRoot, kind)
 	if err != nil {
 		return "", err
 	}
 	date := zqktime.FormatLayoutUTC(createdAt, zqktime.LayoutDate)
-	filename := fmt.Sprintf("%s_pid%d%s", date, os.Getpid(), streamFileSuffix)
-	return filepath.Join(dir, filename), nil
+	return writer.resolveSegmentPath(dir, date, os.Getpid())
 }
 
 func lockStreamKind(kind string) func() {
@@ -149,10 +150,14 @@ func lockStreamKind(kind string) func() {
 // Safe to call from multiple goroutines (per-kind mutex). Creates directory and file if needed.
 // Returns ErrPathAliasNotInCache if path cache is not built—run path-cache check or pre-warm first.
 func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt time.Time) (segmentPath string, offset int64, err error) {
+	return appendToStreamWithWriter(defaultStreamWriter, projectRoot, kind, id, obj, createdAt)
+}
+
+func appendToStreamWithWriter(writer *streamWriterIdentity, projectRoot, kind, id string, obj map[string]any, createdAt time.Time) (segmentPath string, offset int64, err error) {
 	if projectRoot == emptyValue || kind == emptyValue || id == emptyValue {
 		return "", 0, errfmt.Errorf(ConstStreamStreamProjectrootKindAndIdRequired)
 	}
-	segmentPath, err = getSegmentPath(projectRoot, kind, createdAt)
+	segmentPath, err = getSegmentPathWithWriter(writer, projectRoot, kind, createdAt)
 
 	if err != nil {
 		return "", 0, err
@@ -245,6 +250,10 @@ type preparedStreamBatchRecord struct {
 // AppendBatchToStream appends multiple records for the same kind in a single lock/open/write/sync
 // per target segment file, preserving cryptographic stream chain hashing across all records.
 func AppendBatchToStream(projectRoot, kind string, records []StreamBatchRecord) ([]StreamBatchResult, error) {
+	return appendBatchToStreamWithWriter(defaultStreamWriter, projectRoot, kind, records)
+}
+
+func appendBatchToStreamWithWriter(writer *streamWriterIdentity, projectRoot, kind string, records []StreamBatchRecord) ([]StreamBatchResult, error) {
 	if projectRoot == emptyValue || kind == emptyValue {
 		return nil, errfmt.Errorf(ConstStreamStreamProjectrootKindAndIdRequired)
 	}
@@ -252,7 +261,7 @@ func AppendBatchToStream(projectRoot, kind string, records []StreamBatchRecord) 
 		return nil, nil
 	}
 
-	segOrder, bySeg, err := prepareStreamBatchBySegment(projectRoot, kind, records)
+	segOrder, bySeg, err := prepareStreamBatchBySegment(writer, projectRoot, kind, records)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +279,7 @@ func AppendBatchToStream(projectRoot, kind string, records []StreamBatchRecord) 
 	return results, nil
 }
 
-func prepareStreamBatchBySegment(projectRoot, kind string, records []StreamBatchRecord) ([]string, map[string][]preparedStreamBatchRecord, error) {
+func prepareStreamBatchBySegment(writer *streamWriterIdentity, projectRoot, kind string, records []StreamBatchRecord) ([]string, map[string][]preparedStreamBatchRecord, error) {
 	policy := GetCompressionPolicy(projectRoot, kind)
 	compressKeys := policy != nil && policy.CompressFieldKeys
 	var fieldReg *FieldRegistry
@@ -284,7 +293,7 @@ func prepareStreamBatchBySegment(projectRoot, kind string, records []StreamBatch
 		if item.ID == emptyValue {
 			return nil, nil, errfmt.Errorf(ConstStreamStreamProjectrootKindAndIdRequired)
 		}
-		segPath, err := getSegmentPath(projectRoot, kind, item.CreatedAt)
+		segPath, err := getSegmentPathWithWriter(writer, projectRoot, kind, item.CreatedAt)
 		if err != nil {
 			return nil, nil, err
 		}

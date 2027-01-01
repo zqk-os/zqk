@@ -30,7 +30,7 @@ func TestAppendToStream_AuditEvent(t *testing.T) {
 		t.Fatalf("AppendToStream: %v", err)
 	}
 	expectedDir := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "audit_event")
-	if segmentPath != filepath.Join(expectedDir, fmt.Sprintf("2030-02-27_pid%d_stream.json", os.Getpid())) {
+	if segmentPath != filepath.Join(expectedDir, fmt.Sprintf("2030-02-27_pid%d_%s_stream.json", os.Getpid(), defaultStreamWriter.currentNonce())) {
 		t.Errorf("segment path = %s", segmentPath)
 	}
 	if offset != 0 {
@@ -66,7 +66,7 @@ func TestAppendToStream_ChangeJournal_DeltaOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendToStream: %v", err)
 	}
-	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "change_journal_entry", fmt.Sprintf("2030-02-27_pid%d_stream.json", os.Getpid()))
+	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "change_journal_entry", fmt.Sprintf("2030-02-27_pid%d_%s_stream.json", os.Getpid(), defaultStreamWriter.currentNonce()))
 	if segmentPath != expectedPath {
 		t.Errorf("segment path = %s", segmentPath)
 	}
@@ -123,7 +123,7 @@ func TestAppendToStream_MetricKind_DeltaStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendToStream: %v", err)
 	}
-	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "audit_aggregation_metric", fmt.Sprintf("2030-02-27_pid%d_stream.json", os.Getpid()))
+	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "audit_aggregation_metric", fmt.Sprintf("2030-02-27_pid%d_%s_stream.json", os.Getpid(), defaultStreamWriter.currentNonce()))
 	if segmentPath != expectedPath {
 		t.Errorf("segment path = %s", segmentPath)
 	}
@@ -159,7 +159,7 @@ func TestAppendToStream_BaseMetric_RuntimeDeltaFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AppendToStream: %v", err)
 	}
-	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "base_metric", fmt.Sprintf("2030-02-27_pid%d_stream.json", os.Getpid()))
+	expectedPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "base_metric", fmt.Sprintf("2030-02-27_pid%d_%s_stream.json", os.Getpid(), defaultStreamWriter.currentNonce()))
 	if segmentPath != expectedPath {
 		t.Errorf("segment path = %s", segmentPath)
 	}
@@ -209,7 +209,7 @@ func TestAppendToStream_OffsetIncrements(t *testing.T) {
 		t.Errorf("offsets should increase: %d, %d", off0, off1)
 	}
 
-	segmentPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "audit_event", fmt.Sprintf("2030-02-27_pid%d_stream.json", os.Getpid()))
+	segmentPath := filepath.Join(dir, paths.ProjectDataDir, paths.StreamsDir, "audit_event", fmt.Sprintf("2030-02-27_pid%d_%s_stream.json", os.Getpid(), defaultStreamWriter.currentNonce()))
 	f, err := fileutil.Open(segmentPath)
 	if err != nil {
 		t.Fatalf("open: %v", err)
