@@ -23,7 +23,9 @@ func NewAgentSeatCmd() *cobra.Command {
 
 func newAgentSeatBindCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentSeatBindCommandBuilder()
-	_ = cmd.MarkFlagRequired("agent-id")
+	if err := cmd.MarkFlagRequired("agent-id"); err != nil {
+		panic(err)
+	}
 	cmd.RunE = cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		var flags clipkg.FlagBag
 		agentID := flags.String(cmd, "agent-id")

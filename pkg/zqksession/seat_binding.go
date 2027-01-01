@@ -226,6 +226,10 @@ func ResolveSessionSeat(projectRoot, flagAgentID, hostSessionID string) SeatReso
 	if len(bindings) == 0 {
 		return res
 	}
+	return resolveSeatFromBindings(res, bindings, termKey, pgrp, ppid, hostSessionID)
+}
+
+func resolveSeatFromBindings(res SeatResolution, bindings []SeatSessionBinding, termKey string, pgrp, ppid int, hostSessionID string) SeatResolution {
 
 	// 1. Terminal key match (strongest per-session disambiguator).
 	if termKey != "" {

@@ -851,7 +851,9 @@ func InspectCAPStageHold(ctx context.Context, sp storagepkg.ObjectStorageProvide
 			cvsID = probe.liveCVSOrEmpty(ctx, pending.CvsID)
 		}
 		if cvsID == "" {
-			cvsID, _ = probe.resolveBoundCVS(ctx, planID)
+			if resolved, focusChild := probe.resolveBoundCVS(ctx, planID); resolved != "" || focusChild == "" {
+				cvsID = resolved
+			}
 		}
 		if cvsID == "" {
 			report.Reason = "unbound parent convergence_session"

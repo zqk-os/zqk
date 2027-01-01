@@ -104,6 +104,7 @@ Flags:
       --unresolvable-only[=true|false]       Filter output to only show unresolvable violations
       --validate-specs[=true|false]          Validate object specifications: check that all fields have complete checklists with criteria traceability
   -v, --verbose[=true|false]                 Verbose output
+      --warnings-only[=true|false]           Filter output to only show non-blocking warnings (Tier 2)
       --workers int                          Number of worker goroutines for async validation (0 = auto-detect based on CPU cores, default: NumCPU * 2, max: 32)
       --write-failing-ids string             After check, write object IDs with Tier 1 issues to this file (use with --ids-from-file for fast iteration)
 

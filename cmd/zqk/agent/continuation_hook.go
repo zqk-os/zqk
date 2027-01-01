@@ -270,37 +270,23 @@ func runContinuationHookWithOptions(
 		return emit(decisionAllow, budgetReasonSubagentStop, budgetReasonSubagentStop)
 	}
 
-	seatRes := resolveContinuationSeatWithSession(opts.ProjectRoot, opts.AgentID, hookIn.SessionID)
+	explicitSeat := strings.TrimSpace(opts.AgentID)
+	seatRes := applyContinuationSeatResolution(&opts, hookIn.SessionID)
 	if seatRes.Ambiguous {
 		return emit(decisionContinue, "Refusing ambiguous seat resolution: "+seatRes.AmbiguityReason, "ambiguous_seat_binding")
 	}
-	if strings.TrimSpace(opts.AgentID) == "" && seatRes.AgentID != "" {
-		opts.AgentID = seatRes.AgentID
-	}
-	if strings.TrimSpace(opts.PersonaRef) == "" && seatRes.PersonaRef != "" {
-		opts.PersonaRef = seatRes.PersonaRef
-	}
 
-	budgetSeat := strings.TrimSpace(opts.AgentID)
+	budgetSeat := explicitSeat
+	if budgetSeat == "" && !strings.HasPrefix(seatRes.Source, "default:") {
+		budgetSeat = strings.TrimSpace(seatRes.AgentID)
+	}
 	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
 	gateLoaded = true
 	operatorEngaged = gatePresent && gate.OperatorEngaged
-	if hookIn.StopHookActive && !grokCAPContinuesOnStopHookActive(normalizedVendor, gate, gatePresent) {
-		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
-		return emit(decisionAllow, "", budgetReasonStopHookActive)
-	}
-	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
-		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
-		return emit(decisionAllow, "", earlyReason)
-	}
-
-	waitSeat := seatRes.AgentID
-	if waitSeat == "" {
-		waitSeat = resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
-	}
-	if agentfeed.HasLiveSeatWait(opts.ProjectRoot, waitSeat, now) {
-		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
-		return emit(decisionAllow, "", budgetReasonWaiting)
+	if earlyDecision, earlyReason, earlyBudget, stop := evaluateContinuationPreChecks(
+		opts, normalizedVendor, budgetSeat, nowStr, maxCont, now, hookIn, seatRes, gate, gatePresent,
+	); stop {
+		return emit(earlyDecision, earlyReason, earlyBudget)
 	}
 
 	reasonOut, budgetReasonOut, err := evaluateContinuationSignalsAndBudget(
@@ -313,6 +299,53 @@ func runContinuationHookWithOptions(
 		return emit(decisionAllow, "", budgetReasonOut)
 	}
 	return emit(decisionContinue, reasonOut, budgetReasonOut)
+}
+
+func applyContinuationSeatResolution(opts *continuationHookOptions, hostSessionID string) zqksession.SeatResolution {
+	seatRes := resolveContinuationSeatWithSession(opts.ProjectRoot, opts.AgentID, hostSessionID)
+	if seatRes.Ambiguous {
+		return seatRes
+	}
+	// Preserve empty opts.AgentID when only the default fallback seat matched so
+	// un-seated callers continue using the legacy continuation_budget.json file.
+	if !strings.HasPrefix(seatRes.Source, "default:") {
+		if strings.TrimSpace(opts.AgentID) == "" && seatRes.AgentID != "" {
+			opts.AgentID = seatRes.AgentID
+		}
+		if strings.TrimSpace(opts.PersonaRef) == "" && seatRes.PersonaRef != "" {
+			opts.PersonaRef = seatRes.PersonaRef
+		}
+	}
+	return seatRes
+}
+
+func evaluateContinuationPreChecks(
+	opts continuationHookOptions,
+	normalizedVendor, budgetSeat, nowStr string,
+	maxCont int,
+	now time.Time,
+	hookIn continuationHookInput,
+	seatRes zqksession.SeatResolution,
+	gate community.CAPGateState,
+	gatePresent bool,
+) (string, string, string, bool) {
+	if hookIn.StopHookActive && !grokCAPContinuesOnStopHookActive(normalizedVendor, gate, gatePresent) {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonStopHookActive, maxCont, normalizedVendor)
+		return decisionAllow, "", budgetReasonStopHookActive, true
+	}
+	if earlyReason, stop := evaluateContinuationGateEarlyStop(opts, gate, gatePresent); stop {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, earlyReason, maxCont, normalizedVendor)
+		return decisionAllow, "", earlyReason, true
+	}
+	waitSeat := seatRes.AgentID
+	if waitSeat == "" {
+		waitSeat = resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
+	}
+	if agentfeed.HasLiveSeatWait(opts.ProjectRoot, waitSeat, now) {
+		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
+		return decisionAllow, "", budgetReasonWaiting, true
+	}
+	return "", "", "", false
 }
 
 func evaluateContinuationSignalsAndBudget(
