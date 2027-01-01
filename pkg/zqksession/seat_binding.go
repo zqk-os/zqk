@@ -2,13 +2,11 @@ package zqksession
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -67,14 +65,6 @@ func CurrentTerminalKey() string {
 	return ""
 }
 
-func currentProcessGroup() int {
-	pgrp := syscall.Getpgrp()
-	if pgrp <= 1 {
-		return 0
-	}
-	return pgrp
-}
-
 func seatSessionBindingsPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, seatSessionBindingsFile)
 }
@@ -108,14 +98,6 @@ func saveSeatSessionBindings(projectRoot string, bindings []SeatSessionBinding) 
 	}
 	data = append(data, '\n')
 	return fileutil.WriteDurableStandardFile(p, data)
-}
-
-func processAlive(pid int) bool {
-	if pid <= 1 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func pruneDeadSeatBindings(bindings []SeatSessionBinding) []SeatSessionBinding {

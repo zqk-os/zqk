@@ -265,7 +265,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [zqkcli](./zqkcli/) | `github.com/zqk-os/zqk/pkg/zqkcli` | 30+26 | 26 | - | ❌ - | Cobra command integration, flag binding, and CLI command dispatch. |
 | [zqkdev](./zqkdev/) | `github.com/zqk-os/zqk/pkg/zqkdev` | 14+7 | 7 | - | ❌ - | Developer tooling, local test fixtures, and environment setup aids. |
 | [zqkenv](./zqkenv/) | `github.com/zqk-os/zqk/pkg/zqkenv` | 9+14 | 14 | agentguard | ❌ - | Environment variable configuration, test mode detection, and runtime switches. |
-| [zqksession](./zqksession/) | `github.com/zqk-os/zqk/pkg/zqksession` | 6+13 | 13 | - | ❌ - | Manages persisted ZQK session lifecycle state. |
+| [zqksession](./zqksession/) | `github.com/zqk-os/zqk/pkg/zqksession` | 8+13 | 13 | - | ❌ - | Manages persisted ZQK session lifecycle state. |
 | [zqktime](./zqktime/) | `github.com/zqk-os/zqk/pkg/zqktime` | 1+4 | 4 | - | ❌ - | Deterministic UTC time helpers and RFC3339 compliance enforcement. |
 
 ## Package Structure

@@ -329,10 +329,6 @@ func normalizeDomain(d string) string {
 	return cleaned
 }
 
-func domainsConflict(candidateDomains, waveDomains []string) bool {
-	return len(overlappingDomains(candidateDomains, waveDomains)) > 0
-}
-
 func overlappingDomains(candidateDomains, waveDomains []string) []string {
 	if len(candidateDomains) == 0 || len(waveDomains) == 0 {
 		return nil
