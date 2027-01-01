@@ -291,12 +291,10 @@ func formatWatchAuthError(err error, agentID string) error {
 		seat = "<seat>"
 	}
 	return fmt.Errorf(
-		"feed watch: %w\n%s",
+		"feed watch: %w\nTo fix local daemon auth: run `%s` (provisions .zqk/mcp/daemon.token and .zqk/mcp/stdio.token, or set ZQK_MCP_STDIO_TOKEN).\nFor remote/mTLS daemons: pass --tcp together with --tls-cert, --tls-key, and --tls-ca.\nFallback without a daemon: %s",
 		err,
-		paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
-			"To fix local daemon auth: run `zqk mcp ensure` (provisions .zqk/mcp/daemon.token and .zqk/mcp/stdio.token, or set ZQK_MCP_STDIO_TOKEN).\nFor remote/mTLS daemons: pass --tcp together with --tls-cert, --tls-key, and --tls-ca.\nFallback without a daemon: zqk feed watch --no-daemon --agent-id %s",
-			seat,
-		)),
+		paths.CLIUsage("mcp", "ensure"),
+		paths.CLIUsage("feed", "watch", "--no-daemon", "--agent-id", seat),
 	)
 }
 

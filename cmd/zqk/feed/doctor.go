@@ -169,7 +169,7 @@ func buildDaemonWatchAuthSummary(projectRoot string, target feedMCPClientTarget,
 			summary["daemon_reachable"] = true
 			summary["daemon_authed"] = false
 			summary["detail"] = "daemon rejected mTLS authentication"
-			summary["remedy"] = paths.RewriteCanonicalCLIInvocations("verify --tls-cert/--tls-key/--tls-ca (or ZQK_MCP_TLS_*), or pass --no-daemon to 'zqk feed watch'")
+			summary["remedy"] = "verify --tls-cert/--tls-key/--tls-ca (or ZQK_MCP_TLS_*), or pass --no-daemon to '" + paths.CLIUsage("feed", "watch") + "'"
 			return summary, "daemon_watch_auth_failed: " + queryErr.Error()
 		}
 		summary["can_authenticate"] = true
@@ -211,7 +211,7 @@ func buildDaemonWatchAuthSummary(projectRoot string, target feedMCPClientTarget,
 	summary["can_authenticate"] = false
 	if !mcp.IsLoopbackAddr(target.tcpAddr) {
 		summary["detail"] = "remote TCP target requires mTLS (--tls-cert, --tls-key, --tls-ca)"
-		summary["remedy"] = paths.RewriteCanonicalCLIInvocations("pass --tls-cert/--tls-key/--tls-ca (or ZQK_MCP_TLS_*), or pass --no-daemon to 'zqk feed watch'")
+		summary["remedy"] = "pass --tls-cert/--tls-key/--tls-ca (or ZQK_MCP_TLS_*), or pass --no-daemon to '" + paths.CLIUsage("feed", "watch") + "'"
 	} else {
 		summary["detail"] = "no local loopback daemon token found (.zqk/mcp/daemon.token, .zqk/mcp/stdio.token, or ZQK_MCP_STDIO_TOKEN)"
 		summary["remedy"] = daemonWatchAuthRemedy
