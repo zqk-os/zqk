@@ -77,6 +77,8 @@ type capStatusPayload struct {
 	Stage                  string                            `json:"stage,omitempty" yaml:"stage,omitempty"`
 	StageDriver            string                            `json:"stage_driver" yaml:"stage_driver"`
 	StageHoldReason        string                            `json:"stage_hold_reason,omitempty" yaml:"stage_hold_reason,omitempty"`
+	StageHoldRemediation   string                            `json:"stage_hold_remediation,omitempty" yaml:"stage_hold_remediation,omitempty"`
+	StageNote              string                            `json:"stage_note,omitempty" yaml:"stage_note,omitempty"`
 	Attempts               int                               `json:"attempts" yaml:"attempts"`
 	Quarantined            bool                              `json:"quarantined" yaml:"quarantined"`
 	LastAdvance            *whatsnext.CapAdvanceJournalEntry `json:"last_advance,omitempty" yaml:"last_advance,omitempty"`
@@ -343,38 +345,51 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		healthWarn = overdueWarn
 	}
 
-	var stageHoldReason string
-	if hbMap, ok := lastHB.(map[string]any); ok {
-		if r, ok := hbMap["stage_hold_reason"].(string); ok {
-			stageHoldReason = strings.TrimSpace(r)
+	holdReport := scheduler.InspectCAPStageHold(ctx, sp, projectRoot, stage, activePlanID)
+	var stageHoldReason, stageHoldRemediation string
+	if gate.Enabled {
+		stageHoldReason = holdReport.Reason
+		stageHoldRemediation = holdReport.Remediation
+	}
+	if stageHoldReason == "" {
+		if hbMap, ok := lastHB.(map[string]any); ok {
+			if r, ok := hbMap["stage_hold_reason"].(string); ok {
+				stageHoldReason = strings.TrimSpace(r)
+			}
 		}
+	}
+	if stageHoldReason == "" && !gate.Enabled {
+		stageHoldReason = holdReport.Reason
+		stageHoldRemediation = holdReport.Remediation
 	}
 
 	payload := capStatusPayload{
-		Enabled:          gate.Enabled,
-		OperatorEngaged:  gate.OperatorEngaged,
-		Vendor:           gate.Vendor,
-		AgentID:          gate.AgentID,
-		SessionID:        gate.SessionID,
-		DispatchMode:     gate.DispatchMode,
-		PermissionMode:   gate.PermissionMode,
-		AllowedTools:     gate.AllowedTools,
-		StartedBy:        gate.StartedBy,
-		StoppedBy:        gate.StoppedBy,
-		Reason:           gate.Reason,
-		UpdatedAt:        gate.UpdatedAt,
-		MarkerPresent:    gov.IsActive(),
-		ActivePlanID:     activePlanID,
-		Stage:            stage,
-		StageDriver:      stageDriver,
-		StageHoldReason:  stageHoldReason,
-		Attempts:         stageState.Attempts,
-		Quarantined:      stageState.Quarantined,
-		LastHeartbeat:    lastHB,
-		SchedulerRunning: schedulerRunning,
-		HeartbeatStale:   hbStale,
-		HeartbeatOverdue: hbOverdue,
-		HealthWarning:    healthWarn,
+		Enabled:              gate.Enabled,
+		OperatorEngaged:      gate.OperatorEngaged,
+		Vendor:               gate.Vendor,
+		AgentID:              gate.AgentID,
+		SessionID:            gate.SessionID,
+		DispatchMode:         gate.DispatchMode,
+		PermissionMode:       gate.PermissionMode,
+		AllowedTools:         gate.AllowedTools,
+		StartedBy:            gate.StartedBy,
+		StoppedBy:            gate.StoppedBy,
+		Reason:               gate.Reason,
+		UpdatedAt:            gate.UpdatedAt,
+		MarkerPresent:        gov.IsActive(),
+		ActivePlanID:         activePlanID,
+		Stage:                stage,
+		StageDriver:          stageDriver,
+		StageHoldReason:      stageHoldReason,
+		StageHoldRemediation: stageHoldRemediation,
+		StageNote:            holdReport.PinnedNote,
+		Attempts:             stageState.Attempts,
+		Quarantined:          stageState.Quarantined,
+		LastHeartbeat:        lastHB,
+		SchedulerRunning:     schedulerRunning,
+		HeartbeatStale:       hbStale,
+		HeartbeatOverdue:     hbOverdue,
+		HealthWarning:        healthWarn,
 	}
 	if lastAdv, ok := whatsnext.LastCapAdvanceJournalEntry(projectRoot); ok {
 		payload.LastAdvance = &lastAdv
@@ -675,6 +690,12 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	}
 	if st.StageHoldReason != "" {
 		fmt.Fprintf(&b, "  stage_hold_reason: %s\n", st.StageHoldReason)
+	}
+	if st.StageHoldRemediation != "" {
+		fmt.Fprintf(&b, "  stage_hold_remediation: %s\n", st.StageHoldRemediation)
+	}
+	if st.StageNote != "" {
+		fmt.Fprintf(&b, "  stage_note:       %s\n", st.StageNote)
 	}
 	fmt.Fprintf(&b, "  attempts:         %d\n", st.Attempts)
 	fmt.Fprintf(&b, "  quarantined:      %t\n", st.Quarantined)

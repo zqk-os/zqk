@@ -42,6 +42,15 @@ func NewPrepareContextCmd() *cobra.Command {
 	if cmd.Flags().Lookup("max-tokens") == nil {
 		cmd.Flags().Int("max-tokens", 0, "Optional fail-closed token budget ceiling for composed context")
 	}
+	if cmd.Flags().Lookup("compact") == nil {
+		cmd.Flags().Bool("compact", false, "Emit a compact brief (skill refs/paths only, without inlining full linked skill bodies)")
+	}
+	if cmd.Flags().Lookup("read-only") == nil {
+		cmd.Flags().Bool("read-only", false, "Assemble a read-only brief (omits mandatory mutation steps and mutation-only skills)")
+	}
+	if cmd.Flags().Lookup("no-kernel-write") == nil {
+		cmd.Flags().Bool("no-kernel-write", false, "Assemble a clone-worker brief that omits kernel mutation mandates and instructs the worker not to write to the kernel")
+	}
 	cmd.RunE = cli.WithProcessor(runPrepareContext)
 	return cmd
 }
@@ -81,6 +90,9 @@ func parsePrepareContextInput(cmd *cobra.Command, args []string, projectRoot str
 	breadthFlag := flags.String(cmd, "breadth")
 	templateFlag := flags.String(cmd, "template")
 	maxTokensFlag := flags.Int(cmd, "max-tokens")
+	compactFlag := flags.Bool(cmd, "compact")
+	readOnlyFlag := flags.Bool(cmd, "read-only")
+	noKernelWriteFlag := flags.Bool(cmd, "no-kernel-write")
 	if err := flags.Err(); err != nil {
 		return PreparedContextInput{}, err
 	}
@@ -96,24 +108,40 @@ func parsePrepareContextInput(cmd *cobra.Command, args []string, projectRoot str
 	if err != nil {
 		return PreparedContextInput{}, err
 	}
+	if compactFlag && strings.TrimSpace(scopeFlag) == "" && strings.TrimSpace(breadthFlag) == "" {
+		resolvedScope = agentprompt.ContextScopeNarrow
+	}
 	taskID, err := resolvePrepareContextTaskID(args, taskFlag, taskIDFlag)
 	if err != nil {
 		return PreparedContextInput{}, err
 	}
+	var constraints agentprompt.SeatConstraints
+	var workClass agentprompt.WorkClass
+	if readOnlyFlag {
+		constraints.ReadOnly = true
+		workClass = agentprompt.WorkClassReadOnly
+	}
+	if noKernelWriteFlag {
+		constraints.NoKernelWrites = true
+	}
 	return PreparedContextInput{
-		TaskID:         taskID,
-		Persona:        strings.TrimSpace(personaRef),
-		Description:    strings.TrimSpace(taskDesc),
-		ProjectRoot:    projectRoot,
-		Depth:          depth,
-		IncludeTDD:     includeTDD,
-		Host:           strings.TrimSpace(hostFlag),
-		Tier:           strings.TrimSpace(tierFlag),
-		Model:          strings.TrimSpace(modelFlag),
-		Scope:          resolvedScope,
-		TemplateID:     strings.TrimSpace(templateFlag),
-		MaxTokens:      maxTokensFlag,
-		RequirePersona: true,
+		TaskID:              taskID,
+		Persona:             strings.TrimSpace(personaRef),
+		Description:         strings.TrimSpace(taskDesc),
+		ProjectRoot:         projectRoot,
+		Depth:               depth,
+		IncludeTDD:          includeTDD,
+		Host:                strings.TrimSpace(hostFlag),
+		Tier:                strings.TrimSpace(tierFlag),
+		Model:               strings.TrimSpace(modelFlag),
+		Scope:               resolvedScope,
+		WorkClass:           workClass,
+		CompactContext:      compactFlag,
+		OmitMutationMandate: noKernelWriteFlag,
+		Constraints:         constraints,
+		TemplateID:          strings.TrimSpace(templateFlag),
+		MaxTokens:           maxTokensFlag,
+		RequirePersona:      true,
 	}, nil
 }
 

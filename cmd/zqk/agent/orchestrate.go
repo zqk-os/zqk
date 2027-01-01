@@ -51,7 +51,7 @@ func NewOrchestrateCmd() *cobra.Command {
 		cmd.Flags().Bool("no-execute", false, "Mint task envelopes and return JSON without launching agent execution processes")
 	}
 	if cmd.Flags().Lookup("batch-plan") == nil {
-		cmd.Flags().Bool("batch-plan", false, "Emit a conflict-partitioned parallel batch DAG without launching agent execution processes")
+		cmd.Flags().Bool("batch-plan", false, "Dry-run: emit a conflict-partitioned parallel batch DAG (honours dependencies/blocked_by_refs/dependency_refs and target_files/conflict_domains) without minting envelopes or launching execution")
 	}
 	if cmd.Flags().Lookup("plan-id") == nil {
 		cmd.Flags().String("plan-id", "", "Explicit priority_plan, pipeline, or strategic_plan ID to orchestrate")

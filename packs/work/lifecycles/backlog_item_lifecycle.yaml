@@ -130,6 +130,17 @@ transitions:
     class_vs_specialty: class-agnostic
     shockwave:
       mode: propagate
+  - from: originated
+    to: deferred
+    description: Park an originated item as deferred (for example, superseded by another item) without requiring full planning fields.
+    manual: true
+    auto: false
+    postconditions:
+      - role is realign
+    catalyst: Duplicate or early deferral
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
   - from: exploring
     to: validated
     description: Idea reviewed and approved for deeper planning

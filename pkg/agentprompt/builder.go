@@ -118,6 +118,8 @@ type TaskPromptOptions struct {
 	Layer PromptLayer
 	// InlineBodies inlines policy descriptions and skill instruction bodies into the execution prompt.
 	InlineBodies bool
+	// Compact emits skill refs/paths without inlining full linked skill markdown bodies.
+	Compact bool
 	// IncludeObserver adds a live, task-scoped AST hint. Default is the tool-access
 	// pointer only. Never persist the hint on agent_task.
 	IncludeObserver      bool
@@ -304,6 +306,9 @@ func loadPromptFeedbackSection(ctx context.Context, sp storage.ObjectStorageProv
 func renderSkillEnforcementSection(skillEnforcement *SkillEnforcement, opts TaskPromptOptions) string {
 	if opts.WorkClass.IsReadOnly() && len(skillEnforcement.RelevantSkills) == 0 {
 		return ""
+	}
+	if opts.Compact {
+		return skillEnforcement.GeneratePromptSectionRefs()
 	}
 	if opts.InlineBodies {
 		return skillEnforcement.GeneratePromptSectionOpts(0)

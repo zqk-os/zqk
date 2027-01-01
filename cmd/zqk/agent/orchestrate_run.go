@@ -439,7 +439,7 @@ func runOrchestrateDispatchParallel(pctx *pipeline.Context, payload any, effecti
 	state := payload.(*orchestratorState)
 	numItems := len(state.items)
 
-	if state.opts.BatchPlan && !state.opts.NoExecute {
+	if state.opts.BatchPlan {
 		state.routingPlan = buildOrchestrateBatchPlanRouting(state)
 		return state, nil
 	}
@@ -516,6 +516,8 @@ func buildOrchestrateBatchPlanRouting(state *orchestratorState) map[string]any {
 		"dispatched_items":        0,
 		"candidate_items":         len(state.items),
 		"delivery_result":         "batch_plan_emitted",
+		"envelopes_minted":        false,
+		"worktrees_created":       false,
 		"parallel_batch_plan":     batchPlan,
 	}
 }
@@ -549,6 +551,9 @@ func dispatchOrchestrateNoExecute(ctx context.Context, state *orchestratorState)
 		"dispatched_items":        len(taskIDs),
 		"candidate_items":         len(state.items),
 		"delivery_result":         "envelopes_minted",
+		"envelopes_minted":        true,
+		"worktrees_created":       false,
+		"note":                    "task envelopes minted; worktrees were not created",
 		"parallel_batch_plan":     batchPlan,
 	}, nil
 }

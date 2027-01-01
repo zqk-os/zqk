@@ -33,6 +33,7 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vendorregistry"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
+	"github.com/zqk-os/zqk/pkg/zqksession"
 )
 
 const (
@@ -269,6 +270,17 @@ func runContinuationHookWithOptions(
 		return emit(decisionAllow, budgetReasonSubagentStop, budgetReasonSubagentStop)
 	}
 
+	seatRes := resolveContinuationSeatWithSession(opts.ProjectRoot, opts.AgentID, hookIn.SessionID)
+	if seatRes.Ambiguous {
+		return emit(decisionContinue, "Refusing ambiguous seat resolution: "+seatRes.AmbiguityReason, "ambiguous_seat_binding")
+	}
+	if strings.TrimSpace(opts.AgentID) == "" && seatRes.AgentID != "" {
+		opts.AgentID = seatRes.AgentID
+	}
+	if strings.TrimSpace(opts.PersonaRef) == "" && seatRes.PersonaRef != "" {
+		opts.PersonaRef = seatRes.PersonaRef
+	}
+
 	budgetSeat := strings.TrimSpace(opts.AgentID)
 	gate, gatePresent := loadContinuationGateState(opts, normalizedVendor)
 	gateLoaded = true
@@ -282,7 +294,10 @@ func runContinuationHookWithOptions(
 		return emit(decisionAllow, "", earlyReason)
 	}
 
-	waitSeat := resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
+	waitSeat := seatRes.AgentID
+	if waitSeat == "" {
+		waitSeat = resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
+	}
 	if agentfeed.HasLiveSeatWait(opts.ProjectRoot, waitSeat, now) {
 		resetContinuationBudget(opts.ProjectRoot, budgetSeat, nowStr, budgetReasonWaiting, maxCont, normalizedVendor)
 		return emit(decisionAllow, "", budgetReasonWaiting)
@@ -933,24 +948,29 @@ func loadBacklogStatusCountsWithWaits(
 }
 
 func resolveContinuationSeatID(projectRoot, agentID string) string {
-	if id := strings.TrimSpace(agentID); id != "" {
-		return id
-	}
-	if id := strings.TrimSpace(os.Getenv("ZQK_AGENT_ID")); id != "" {
-		return id
-	}
-	if id := strings.TrimSpace(os.Getenv("ZQK_SEAT_ID")); id != "" {
-		return id
+	return resolveContinuationSeatWithSession(projectRoot, agentID, "").AgentID
+}
+
+func resolveContinuationSeatWithSession(projectRoot, agentID, hostSessionID string) zqksession.SeatResolution {
+	res := zqksession.ResolveSessionSeat(projectRoot, agentID, hostSessionID)
+	if res.Ambiguous || strings.TrimSpace(res.AgentID) != "" {
+		return res
 	}
 	if projectRoot != "" {
 		if id := strings.TrimSpace(agentfeed.CoordinatorSeatID(projectRoot)); id != "" {
-			return id
+			res.AgentID = id
+			res.Source = "default:coordinator_seat"
+			return res
 		}
 		if id := strings.TrimSpace(agentfeed.WorkerSeatID(projectRoot)); id != "" {
-			return id
+			res.AgentID = id
+			res.Source = "default:worker_seat"
+			return res
 		}
 	}
-	return "coordinator"
+	res.AgentID = "coordinator"
+	res.Source = "default:coordinator"
+	return res
 }
 
 // emitContinuationDecision maps the generic continue/allow decision onto host

@@ -178,7 +178,7 @@ func backlogItemOverlay() []Rule {
 			Config: map[string]any{
 				"plan_field":    objects.FieldKeyPriorityPlanRef,
 				"refuse_when":   []any{objects.ObjectStatusActive, objects.ObjectStatusInProgress},
-				"message_fmt":   "cannot assign priority_plan_ref %s: priority plan is '%s' (execution-facing / sealed); open a grooming plan for new work instead of stuffing the locked column",
+				"message_fmt":   "cannot assign priority_plan_ref %s: priority plan is '%s' (execution-facing / sealed); use 'object ref add <item> <plan> --override --reason-code <reason>', demote the plan with 'object demote <plan> --to grooming', or open a grooming plan for new work instead of stuffing the locked column",
 				"new_link_only": true,
 			},
 		},

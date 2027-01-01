@@ -240,6 +240,9 @@ func AssemblePreparedContext(
 	persona = loadedPersona
 
 	target, personaObj, constraints := resolvePreparedTargetAndConstraints(ctx, sec, sp, in, persona, out.Task)
+	if in.OmitMutationMandate {
+		constraints.NoKernelWrites = true
+	}
 	out.Constraints = constraints
 
 	workClass, includeTDD, includeObserver := resolvePreparedExecutionMode(in, persona, personaObj, out.Task, out.Title, desc, constraints, &out)
@@ -287,6 +290,7 @@ func AssemblePreparedContext(
 		RoutingSource:        string(routingSource),
 		HostModel:            strings.TrimSpace(in.HostModel),
 		Scope:                scope,
+		Compact:              in.CompactContext,
 		Constraints:          constraints,
 		PromptTemplateID:     templateID,
 		TokenBudget:          in.MaxTokens,

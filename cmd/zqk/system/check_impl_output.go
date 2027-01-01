@@ -197,6 +197,9 @@ func applyPostCheckResultActions(cmd *cobra.Command, ctx *cli.Context, results [
 		}
 		results = filteredSnapshot.Results
 	}
+	if checkBoolFlag(cmd, "warnings-only") {
+		results = filterWarningsOnlyResults(results)
+	}
 	if dispatchTo := checkStringFlag(cmd, "dispatch-to"); dispatchTo != "" {
 		if err := dispatchViolationsToInbox(ctx.ProjectRoot, results, dispatchTo); err != nil {
 			logger := logging.GetLoggerFromProfile(ctx.Profile)
@@ -325,6 +328,9 @@ func maybePersistSystemCheckCache(cmd *cobra.Command, projectRoot string, result
 			return
 		}
 		if unresolvableOnly, err := cmd.Flags().GetBool("unresolvable-only"); err == nil && unresolvableOnly {
+			return
+		}
+		if warningsOnly, err := cmd.Flags().GetBool("warnings-only"); err == nil && warningsOnly {
 			return
 		}
 	}
@@ -977,6 +983,7 @@ type pristineTally struct {
 	tier1Count     int
 	warningsCount  int
 	errorStatusIDs []string
+	warningIDs     []string
 }
 
 func tallyPristineResults(results []CheckResult) pristineTally {
@@ -1008,6 +1015,9 @@ func tallyPristineResults(results []CheckResult) pristineTally {
 				tally.tier1Count++
 			case issue.Tier == 2:
 				tally.warningsCount++
+				if id := strings.TrimSpace(r.ObjectID); id != "" {
+					tally.warningIDs = append(tally.warningIDs, id)
+				}
 			}
 		}
 	}
@@ -1084,14 +1094,64 @@ func evaluateSystemCheckPristine(results []CheckResult, runIssues *ValidationRun
 	}
 
 	if tally.warningsCount > 0 && !shouldIgnorePristineWarnings(opts) {
+		msg := fmt.Sprintf("system check failed with exit code 3: %d non-blocking warning(s) found", tally.warningsCount)
+		if summary := formatUniqueWarningIDsSummary(tally.warningIDs, 10); summary != "" {
+			msg += fmt.Sprintf(" [%s]", summary)
+		}
 		return &SystemCheckError{
 			ExitCodeVal:   3,
-			Message:       fmt.Sprintf("system check failed with exit code 3: %d non-blocking warning(s) found", tally.warningsCount),
+			Message:       msg,
 			WarningsCount: tally.warningsCount,
 		}
 	}
 
 	return nil
+}
+
+func formatUniqueWarningIDsSummary(ids []string, limit int) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return ""
+	}
+	if limit > 0 && len(unique) > limit {
+		return fmt.Sprintf("%s (+%d more)", strings.Join(unique[:limit], ", "), len(unique)-limit)
+	}
+	return strings.Join(unique, ", ")
+}
+
+func filterWarningsOnlyResults(results []CheckResult) []CheckResult {
+	filtered := make([]CheckResult, 0)
+	for _, r := range results {
+		var warnIssues []Issue
+		for _, iss := range r.Issues {
+			if iss.Tier == 2 {
+				warnIssues = append(warnIssues, iss)
+			}
+		}
+		if len(warnIssues) == 0 {
+			continue
+		}
+		cp := r
+		cp.Issues = warnIssues
+		cp.Status = "warning"
+		filtered = append(filtered, cp)
+	}
+	return filtered
 }
 
 // EvaluateSystemCheckPristine evaluates check results against integrity and compliance gates,

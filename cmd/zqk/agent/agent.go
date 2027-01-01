@@ -74,6 +74,7 @@ Enables task routing, context delegation to specialized sub-agents, and shared s
 	cmd.AddCommand(NewValidateCmd())
 	cmd.AddCommand(NewScoreboardCmd())
 	cmd.AddCommand(NewSeatWorkerCmd())
+	cmd.AddCommand(NewAgentSeatCmd())
 	cmd.AddCommand(NewInstallSeatWorkersCmd())
 	cmd.AddCommand(NewGuidingStepCmd())
 	swarmInitSubCmd := swarm.NewAgentSwarmInitCmd()

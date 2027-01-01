@@ -108,6 +108,7 @@ func registerCheckCommandFlags(cmd *cobra.Command) {
 	cmd.Flags().String("ids-from-file", "", "Read object IDs from file (one per line, # ignored) and validate only those objects (fast re-check after fixes)")
 	cmd.Flags().String("write-failing-ids", "", "After check, write object IDs with Tier 1 issues to this file (use with --ids-from-file for fast iteration)")
 	cmd.Flags().Bool("unresolvable-only", false, "Filter output to only show unresolvable violations")
+	cmd.Flags().Bool("warnings-only", false, "Filter output to only show non-blocking warnings (Tier 2)")
 	cmd.Flags().Bool("cache-only", false, "Show cached validation results only (do not run validation, trigger background scan)")
 	cmd.Flags().String("dispatch-to", "", "Dispatch health violations/issues as inbox items to the specified agent/role (e.g. 'QA-Engineer', 'Security-Engineer', 'technical-program-manager', or 'auto')")
 	cmd.Flags().Bool("ignore-warnings", false, "Ignore advisory warnings (exit code 3) and exit with code 0 if no blockers exist")
