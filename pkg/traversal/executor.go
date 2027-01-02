@@ -611,9 +611,9 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 	}
 
 	// Find candidate nodes for first node pattern, applying plan-pushed Filters
-	// so non-matching seeds never enter EdgeExpand.
+	// and PushdownPredicates so non-matching seeds never enter EdgeExpand.
 	firstNodePattern := mergeNodePatternFilters(p.Nodes[0], seedFiltersFromPlan(e.lastPlan))
-	candidates := e.findCandidateNodes(firstNodePattern)
+	candidates := e.findCandidateNodesWithPredicates(firstNodePattern, seedPushdownPredicatesFromPlan(e.lastPlan))
 	e.lastSeedCandidates = len(candidates)
 
 	var currentPaths [][]string
@@ -666,6 +666,10 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	return e.findCandidateNodesWithPredicates(pattern, nil)
+}
+
+func (e *QueryExecutor) findCandidateNodesWithPredicates(pattern NodePattern, preds []PushdownPredicate) []string {
 	seedStart := time.Now()
 	e.lastSeedInspections = 0
 	e.lastSeedElapsedMs = 0
@@ -679,7 +683,7 @@ func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
 	if idVal, ok := pattern.Filters["id"]; ok {
 		if startID, ok := idVal.(string); ok && startID != "" {
 			e.lastSeedInspections = 1
-			if e.nodeMatches(startID, pattern) {
+			if e.nodeMatches(startID, pattern) && e.nodeMatchesSeedPredicates(startID, preds) {
 				return []string{startID}
 			}
 			return nil
@@ -697,11 +701,30 @@ func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
 	var matched []string
 	for _, id := range candidates {
 		e.lastSeedInspections++
-		if e.nodeMatches(id, pattern) {
+		if e.nodeMatches(id, pattern) && e.nodeMatchesSeedPredicates(id, preds) {
 			matched = append(matched, id)
 		}
 	}
 	return matched
+}
+
+func seedPushdownPredicatesFromPlan(plan *PhysicalPlan) []PushdownPredicate {
+	op := SeedOperator(plan)
+	if op == nil {
+		return nil
+	}
+	return op.PushdownPredicates
+}
+
+func (e *QueryExecutor) nodeMatchesSeedPredicates(nodeID string, preds []PushdownPredicate) bool {
+	if len(preds) == 0 {
+		return true
+	}
+	node, exists := e.index.GetNode(nodeID)
+	if !exists {
+		return false
+	}
+	return NodeMatchesPushdownPredicates(node, preds)
 }
 
 func seedFiltersFromPlan(plan *PhysicalPlan) map[string]any {
@@ -1194,6 +1217,8 @@ func compareValues(actual any, op ComparisonOp, expected any) (bool, error) {
 		return compareStringAffix(actual, expected, OpEndsWith, strings.HasSuffix)
 	case OpRegex:
 		return compareRegex(actual, expected)
+	case OpLike:
+		return compareLike(actual, expected)
 	case OpIsNull:
 		return actual == nil, nil
 	case OpIsNotNull:
@@ -1436,6 +1461,44 @@ func compareRegex(actual, expected any) (bool, error) {
 		return false, fmt.Errorf("%s invalid pattern: %w", OpRegex, err)
 	}
 	return re.MatchString(actualStr), nil
+}
+
+func compareLike(actual, expected any) (bool, error) {
+	actualStr, actualOK := actual.(string)
+	expectedStr, expectedOK := expected.(string)
+	if !actualOK || !expectedOK {
+		return false, fmt.Errorf("%s requires string operands", OpLike)
+	}
+	re, err := regexp.Compile(likePatternToRegex(expectedStr))
+	if err != nil {
+		return false, fmt.Errorf("%s invalid pattern: %w", OpLike, err)
+	}
+	return re.MatchString(actualStr), nil
+}
+
+func likePatternToRegex(pattern string) string {
+	var b strings.Builder
+	b.WriteString("^(?s:")
+	runes := []rune(pattern)
+	for i := 0; i < len(runes); i++ {
+		switch runes[i] {
+		case '\\':
+			if i+1 < len(runes) {
+				i++
+				b.WriteString(regexp.QuoteMeta(string(runes[i])))
+			} else {
+				b.WriteString(regexp.QuoteMeta(`\`))
+			}
+		case '%':
+			b.WriteString(".*")
+		case '_':
+			b.WriteByte('.')
+		default:
+			b.WriteString(regexp.QuoteMeta(string(runes[i])))
+		}
+	}
+	b.WriteString(")$")
+	return b.String()
 }
 
 func valuesEqual(a, b any) bool {

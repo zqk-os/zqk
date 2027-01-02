@@ -39,6 +39,7 @@ var supportedFunctionNames = []string{
 const (
 	keywordStarts   = "STARTS"
 	keywordEnds     = "ENDS"
+	keywordLike     = "LIKE"
 	keywordIs       = "IS"
 	keywordEmpty    = "EMPTY"
 	keywordWith     = "WITH"
@@ -1000,6 +1001,16 @@ func (p *Parser) parsePredicateComparison(prop PropertyRef, sf *ScalarFuncExpr) 
 		p.advance() // IN
 		return p.parseComparisonRightHandWithScalar(prop, sf, OpNotIn, opTok)
 	}
+	if p.current().Type == TokenNot && p.peek().Type == TokenIdent && strings.EqualFold(p.peek().Value, keywordLike) {
+		p.advance() // NOT
+		opTok := p.current()
+		p.advance() // LIKE
+		expr, err := p.parseComparisonRightHandWithScalar(prop, sf, OpLike, opTok)
+		if err != nil {
+			return nil, err
+		}
+		return NotExpr{Inner: expr}, nil
+	}
 
 	opTok := p.current()
 	op, err := p.parseComparisonOp(opTok)
@@ -1177,6 +1188,10 @@ func (p *Parser) parseOptionalWithPredicate(opTok Token) (ComparisonOp, bool, er
 		op, err := p.parseWithPredicate(keywordEnds, OpEndsWith)
 		return op, true, err
 	}
+	if strings.EqualFold(opTok.Value, keywordLike) {
+		p.advance()
+		return OpLike, true, nil
+	}
 	return "", false, nil
 }
 
@@ -1192,7 +1207,7 @@ func (p *Parser) parseWithPredicate(keyword string, op ComparisonOp) (Comparison
 }
 
 func requiresStringOperand(op ComparisonOp) bool {
-	return op == OpContains || op == OpStartsWith || op == OpEndsWith || op == OpRegex
+	return op == OpContains || op == OpStartsWith || op == OpEndsWith || op == OpRegex || op == OpLike
 }
 
 func (p *Parser) parsePropertyRef() (PropertyRef, error) {

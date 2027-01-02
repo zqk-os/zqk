@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -186,12 +187,13 @@ const WildcardRelation = "*"
 
 // PhysicalOperator represents an individual executable step in a query plan.
 type PhysicalOperator struct {
-	Type         OperatorType        `json:"type" yaml:"type"`
-	TargetKind   string              `json:"target_kind,omitempty" yaml:"target_kind,omitempty"`
-	Predicate    string              `json:"predicate,omitempty" yaml:"predicate,omitempty"`
-	Filters      map[string]any      `json:"filters,omitempty" yaml:"filters,omitempty"`
-	CostEstimate int                 `json:"cost_estimate" yaml:"cost_estimate"`
-	Children     []*PhysicalOperator `json:"children,omitempty" yaml:"children,omitempty"`
+	Type               OperatorType        `json:"type" yaml:"type"`
+	TargetKind         string              `json:"target_kind,omitempty" yaml:"target_kind,omitempty"`
+	Predicate          string              `json:"predicate,omitempty" yaml:"predicate,omitempty"`
+	Filters            map[string]any      `json:"filters,omitempty" yaml:"filters,omitempty"`
+	PushdownPredicates []PushdownPredicate `json:"pushdown_predicates,omitempty" yaml:"pushdown_predicates,omitempty"`
+	CostEstimate       int                 `json:"cost_estimate" yaml:"cost_estimate"`
+	Children           []*PhysicalOperator `json:"children,omitempty" yaml:"children,omitempty"`
 }
 
 // PhysicalPlan represents an optimized execution plan.
@@ -236,11 +238,12 @@ type PhysicalPlan struct {
 
 // QuerySpec specifies graph query parameters for planning.
 type QuerySpec struct {
-	StartID      string
-	TargetKind   string
-	Relation     string
-	MaxDepth     int
-	FieldFilters map[string]any
+	StartID            string
+	TargetKind         string
+	Relation           string
+	MaxDepth           int
+	FieldFilters       map[string]any
+	PushdownPredicates []PushdownPredicate
 }
 
 // QueryPlanner constructs optimized physical execution plans from query specs.
@@ -256,16 +259,17 @@ func NewQueryPlanner(idx *GraphIndex) *QueryPlanner {
 // Plan generates a physical execution plan applying index seek and predicate pushdown.
 func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 	pushedFilters := copyFilters(query.FieldFilters)
+	pushedPreds := slices.Clone(query.PushdownPredicates)
 	plan := &PhysicalPlan{
 		TotalCost:    1,
-		PushdownDone: len(pushedFilters) > 0,
+		PushdownDone: len(pushedFilters) > 0 || len(pushedPreds) > 0,
 	}
 
 	switch {
 	case query.StartID != "":
-		p.planIndexSeek(plan, query, pushedFilters)
+		p.planIndexSeek(plan, query, pushedFilters, pushedPreds)
 	case query.TargetKind != "":
-		p.planKindScan(plan, query, pushedFilters)
+		p.planKindScan(plan, query, pushedFilters, pushedPreds)
 	default:
 		return nil, errors.New("query spec must specify StartID or TargetKind")
 	}
@@ -273,27 +277,29 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 	return plan, nil
 }
 
-func (p *QueryPlanner) planIndexSeek(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any) {
+func (p *QueryPlanner) planIndexSeek(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any, pushedPreds []PushdownPredicate) {
 	plan.IndexSeekUsed = true
 	seekOp := &PhysicalOperator{
-		Type:         OpIndexSeek,
-		Predicate:    fmt.Sprintf("id == %q", query.StartID),
-		Filters:      pushedFilters,
-		CostEstimate: 1,
+		Type:               OpIndexSeek,
+		Predicate:          fmt.Sprintf("id == %q", query.StartID),
+		Filters:            pushedFilters,
+		PushdownPredicates: pushedPreds,
+		CostEstimate:       1,
 	}
-	if propPred := formatFiltersPredicate(pushedFilters); propPred != "" {
+	if propPred := formatPushdownPredicate(pushedFilters, pushedPreds); propPred != "" {
 		seekOp.Predicate = seekOp.Predicate + " AND " + propPred
 	}
 	attachRelationExpand(plan, seekOp, query.Relation, 1)
 }
 
-func (p *QueryPlanner) planKindScan(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any) {
+func (p *QueryPlanner) planKindScan(plan *PhysicalPlan, query QuerySpec, pushedFilters map[string]any, pushedPreds []PushdownPredicate) {
 	scanOp := &PhysicalOperator{
-		Type:         OpKindScan,
-		TargetKind:   query.TargetKind,
-		Filters:      pushedFilters,
-		Predicate:    formatFiltersPredicate(pushedFilters),
-		CostEstimate: 5,
+		Type:               OpKindScan,
+		TargetKind:         query.TargetKind,
+		Filters:            pushedFilters,
+		PushdownPredicates: pushedPreds,
+		Predicate:          formatPushdownPredicate(pushedFilters, pushedPreds),
+		CostEstimate:       5,
 	}
 	attachRelationExpand(plan, scanOp, query.Relation, 5)
 }
@@ -335,6 +341,9 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	}
 	pattern := withPushedSeedFilters(ast.Patterns[0], ast.Where)
 	spec, ok := querySpecFromPathPattern(pattern)
+	if ok && len(pattern.Nodes) > 0 {
+		spec.PushdownPredicates = ExtractPredicatePushdown(ast.Where, pattern.Nodes[0].Variable)
+	}
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
 		return wrapLimit(wrapSort(wrapDistinct(wrapProjection(wrapResidualFilter(&PhysicalPlan{
@@ -507,6 +516,36 @@ func copyFilters(in map[string]any) map[string]any {
 	return out
 }
 
+func formatPushdownPredicate(filters map[string]any, preds []PushdownPredicate) string {
+	base := formatFiltersPredicate(filters)
+	if len(preds) == 0 {
+		return base
+	}
+	var parts []string
+	if base != "" {
+		parts = append(parts, base)
+	}
+	for _, pred := range preds {
+		if formatted := formatSinglePushdownPredicate(pred); formatted != "" {
+			parts = append(parts, formatted)
+		}
+	}
+	return strings.Join(parts, " AND ")
+}
+
+func formatSinglePushdownPredicate(pred PushdownPredicate) string {
+	switch pred.Op {
+	case OpEndsWith:
+		return fmt.Sprintf("%s ENDS WITH %s", pred.Field, formatPredicateValue(pred.Value))
+	case OpIsNull:
+		return fmt.Sprintf("%s IS NULL", pred.Field)
+	case OpBetween:
+		return fmt.Sprintf("%s BETWEEN %s AND %s", pred.Field, formatPredicateValue(pred.Low), formatPredicateValue(pred.High))
+	default:
+		return ""
+	}
+}
+
 func formatFiltersPredicate(filters map[string]any) string {
 	if len(filters) == 0 {
 		return ""
@@ -566,8 +605,8 @@ func collectPushableEqualities(expr Expr, seedVar string, out map[string]any) bo
 			return collectPushableEqualities(e.Left, seedVar, out) &&
 				collectPushableEqualities(e.Right, seedVar, out)
 		}
-		// Disjunctions over seed equalities are not collapsed into a single filter map.
-		if op == "OR" && logicalExprTouchesSeed(e, seedVar) {
+		// Disjunctions / XOR over seed equalities are not collapsed into a single filter map.
+		if logicalExprTouchesSeed(e, seedVar) {
 			return false
 		}
 		return true

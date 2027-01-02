@@ -49,6 +49,8 @@ const (
 	OpIsNull     ComparisonOp = "IS NULL"
 	OpIsNotNull  ComparisonOp = "IS NOT NULL"
 	OpRegex      ComparisonOp = "=~"
+	OpLike       ComparisonOp = "LIKE"
+	OpBetween    ComparisonOp = "BETWEEN"
 	OpIsEmpty    ComparisonOp = "IS EMPTY"
 	OpIsNotEmpty ComparisonOp = "IS NOT EMPTY"
 )
