@@ -249,7 +249,15 @@ func (h *RetentionToleranceHandler) processKindRetention(
 	tol config.ParsedKindTolerance,
 	batchSize, maxBatches, bulkDeleteWorkers int,
 ) (kindArchived, kindDeleted int, err error) {
-	if tol.ArchiveEnabled {
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, asStorageContext(storageCtx))
+		if !ok || len(coverage) == 0 {
+			h.emitProgress("Skipping audit_event retention: no audit_aggregation_metric aggregates exist yet.")
+			return 0, 0, nil
+		}
+	}
+
+	if tol.ArchiveEnabled && kind != objects.KindAuditEvent {
 		if skipArchiveForOldestIDsPath(kind, tol.ProtectStatuses) {
 			h.emitProgress(fmt.Sprintf("Skipping archive for %s (empty protect_statuses → OldestIDs cleanup/enforce)", kind))
 			RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceSkippedArchiveOldestIDsPath).
@@ -686,6 +694,12 @@ func (h *RetentionToleranceHandler) archiveOldObjects(
 	if ctx.Err() != nil {
 		return 0
 	}
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, asStorageContext(storageCtx))
+		if !ok || len(coverage) == 0 {
+			return 0
+		}
+	}
 	archiveStatus, ok := objects.ArchiveStatusForKind(kind)
 	if !ok {
 		RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceArchiveSkippedNoLifecycleStatus).
@@ -722,6 +736,16 @@ func (h *RetentionToleranceHandler) archiveListedObjects(
 ) int {
 	if len(objs) == 0 {
 		return 0
+	}
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
+		if !ok || len(coverage) == 0 {
+			return 0
+		}
+		objs = coverage.filterObjects(objs)
+		if len(objs) == 0 {
+			return 0
+		}
 	}
 	var toUpdate []storagepkg.BulkUpdateItem
 	archived := 0

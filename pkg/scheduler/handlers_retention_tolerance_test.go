@@ -219,8 +219,23 @@ func TestRetentionToleranceHandler_Execute_StreamBackedWithLongLivedContext(t *t
 	ctx, cancel := context.WithTimeout(baseCtx, 2*time.Hour)
 	defer cancel()
 
-	// Handler should have reduced audit_event count to at most max_count.
+	// Handler should have reduced audit_event count to at most max_count once covered by an aggregate.
 	secCtx := env.SecurityContext
+	aggMetric := map[string]any{
+		objects.FieldKeyID:                     "AAM-ret-ctx-test",
+		objects.FieldKeyKind:                   objects.KindAuditAggregationMetric,
+		objects.FieldKeySchemaVersion:          objects.DefaultSchemaVersion,
+		objects.FieldKeyAggregationWindowStart: createdAt.Add(-time.Hour).Format(time.RFC3339),
+		objects.FieldKeyAggregationWindowEnd:   createdAt.Add(time.Hour).Format(time.RFC3339),
+		objects.FieldKeyStatus:                 objects.ObjectStatusCompleted,
+	}
+	aggSeg, aggOff, aggErr := storagepkg.AppendToStream(projectRoot, objects.KindAuditAggregationMetric, "AAM-ret-ctx-test", aggMetric, createdAt)
+	if aggErr != nil {
+		t.Fatalf("AppendToStream audit_aggregation_metric: %v", aggErr)
+	}
+	if err := storagepkg.AppendStreamLocationToRegistry(projectRoot, objects.KindAuditAggregationMetric, "AAM-ret-ctx-test", storagepkg.FormatStreamLocation(aggSeg, aggOff)); err != nil {
+		t.Fatalf("AppendStreamLocationToRegistry audit_aggregation_metric: %v", err)
+	}
 	filter := storagepkg.ListFilter{Kind: "audit_event"}
 
 	countBefore, _ := env.Storage.(storagepkg.ObjectStorageProvider).Count(ctx, secCtx, filter)

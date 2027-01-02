@@ -20,16 +20,17 @@ type wave2AuditStorageCtx = pkgctx.StorageContext
 
 type wave2AuditMockStorage struct {
 	storagepkg.ObjectStorageProvider
-	mu             sync.Mutex
-	countByKind    map[string]int
-	countErrByKind map[string]error
-	listFn         func(filter storagepkg.ListFilter) (*storagepkg.QueryResult, error)
-	bulkDeleteFn   func(ids []string, cascade bool) (*storagepkg.BulkResult, error)
-	bulkUpdateFn   func(items []storagepkg.BulkUpdateItem) (*storagepkg.BulkResult, error)
-	createFn       func(obj map[string]any) error
-	listCalls      int
-	deleteCalls    int
-	updateCalls    int
+	mu               sync.Mutex
+	countByKind      map[string]int
+	countErrByKind   map[string]error
+	listFn           func(filter storagepkg.ListFilter) (*storagepkg.QueryResult, error)
+	bulkDeleteFn     func(ids []string, cascade bool) (*storagepkg.BulkResult, error)
+	bulkUpdateFn     func(items []storagepkg.BulkUpdateItem) (*storagepkg.BulkResult, error)
+	createFn         func(obj map[string]any) error
+	coverAuditEvents bool
+	listCalls        int
+	deleteCalls      int
+	updateCalls      int
 }
 
 func (m *wave2AuditMockStorage) Count(_ context.Context, _ *pkgctx.SecurityContext, filter storagepkg.ListFilter) (int, error) {
@@ -43,13 +44,41 @@ func (m *wave2AuditMockStorage) Count(_ context.Context, _ *pkgctx.SecurityConte
 
 func (m *wave2AuditMockStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *wave2AuditStorageCtx, filter storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 	m.mu.Lock()
-	m.listCalls++
+	cover := m.coverAuditEvents
+	if !cover || filter.Kind != objects.KindAuditAggregationMetric {
+		m.listCalls++
+	}
 	fn := m.listFn
 	m.mu.Unlock()
+	if cover && filter.Kind == objects.KindAuditAggregationMetric {
+		return &storagepkg.QueryResult{
+			Objects: []map[string]any{{
+				objects.FieldKeyID:                     "AAM-wave2-cover",
+				objects.FieldKeyKind:                   objects.KindAuditAggregationMetric,
+				objects.FieldKeySource:                 storagepkg.AuditAggregationMetricSource,
+				objects.FieldKeyAggregationWindowStart: time.Now().UTC().Add(-365 * 24 * time.Hour).Format(time.RFC3339),
+				objects.FieldKeyAggregationWindowEnd:   time.Now().UTC().Add(365 * 24 * time.Hour).Format(time.RFC3339),
+			}},
+		}, nil
+	}
 	if fn != nil {
 		return fn(filter)
 	}
 	return &storagepkg.QueryResult{}, nil
+}
+
+func (m *wave2AuditMockStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, id string) (map[string]any, error) {
+	m.mu.Lock()
+	cover := m.coverAuditEvents
+	m.mu.Unlock()
+	if cover {
+		return map[string]any{
+			objects.FieldKeyID:        id,
+			objects.FieldKeyKind:      objects.KindAuditEvent,
+			objects.FieldKeyCreatedAt: time.Now().UTC().Add(-3 * time.Hour).Format(time.RFC3339),
+		}, nil
+	}
+	return nil, storagepkg.ErrObjectNotFound
 }
 
 func (m *wave2AuditMockStorage) BulkDelete(_ context.Context, _ *pkgctx.SecurityContext, ids []string, cascade bool) (*storagepkg.BulkResult, error) {
@@ -371,6 +400,7 @@ func TestWave2_AuditAggregation_RetentionFirstPassBranches(t *testing.T) {
 	// 4. Multi-batch progress (>5 batches) then partial batch break.
 	batchNum := 0
 	multiStore := &wave2AuditMockStorage{
+		coverAuditEvents: true,
 		listFn: func(_ storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 			batchNum++
 			if batchNum <= 6 {
@@ -427,7 +457,8 @@ func TestWave2_AuditAggregation_CatchUpBranches(t *testing.T) {
 	// 2. Over-limit multi-batch progress (>5 batches) down below auditEventLimit.
 	batchNum := 0
 	multiStore := &wave2AuditMockStorage{
-		countByKind: map[string]int{objects.KindAuditEvent: 1012},
+		coverAuditEvents: true,
+		countByKind:      map[string]int{objects.KindAuditEvent: 1012},
 		listFn: func(_ storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 			batchNum++
 			return &storagepkg.QueryResult{Objects: makeWave2AuditObjs("AUD", 2)}, nil
@@ -481,6 +512,7 @@ func TestWave2_AuditAggregation_AggressiveAndProactiveCleanup(t *testing.T) {
 	// 1. Aggressive cleanup with high metrics + high audit events (query ok & delete ok).
 	listStep := 0
 	aggStore := &wave2AuditMockStorage{
+		coverAuditEvents: true,
 		countByKind: map[string]int{
 			objects.KindAuditAggregationMetric: MaxAggregationObjectCountPerKind + 5,
 			objects.KindAuditEvent:             1500,
@@ -657,6 +689,7 @@ func TestWave2_AuditAggregation_RetentionSecondPassBranches(t *testing.T) {
 
 	// 5. Partial batch stops loop and records retentionSecondPass count.
 	partialStore := &wave2AuditMockStorage{
+		coverAuditEvents: true,
 		listFn: func(_ storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 			return &storagepkg.QueryResult{Objects: makeWave2AuditObjs("AUD", 3)}, nil
 		},
