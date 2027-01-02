@@ -208,23 +208,23 @@ func TestWave2_AuditAggregation_DetermineEffectiveRetentionTiers(t *testing.T) {
 		wantCatchUp    int
 	}{
 		{
-			name:           "critical threshold shortens to 10m",
+			name:           "critical threshold preserves configured retention",
 			count:          150000,
-			wantRetention:  10 * time.Minute,
+			wantRetention:  2 * time.Hour,
 			wantRetBatches: 25,
 			wantCatchUp:    12,
 		},
 		{
-			name:           "very high threshold shortens to 15m",
+			name:           "very high threshold preserves configured retention",
 			count:          25000,
-			wantRetention:  15 * time.Minute,
+			wantRetention:  2 * time.Hour,
 			wantRetBatches: 12,
 			wantCatchUp:    6,
 		},
 		{
-			name:           "high threshold shortens to 30m",
+			name:           "high threshold preserves configured retention",
 			count:          7500,
-			wantRetention:  30 * time.Minute,
+			wantRetention:  2 * time.Hour,
 			wantRetBatches: 10,
 			wantCatchUp:    6,
 		},
