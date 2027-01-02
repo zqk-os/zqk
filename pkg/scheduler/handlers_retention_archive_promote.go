@@ -39,6 +39,9 @@ func retentionArchiveCandidate(
 		return false
 	}
 	switch kind {
+	case objects.KindAuditEvent:
+		// Only audit_event_aggregation may mark audit_event objects archived after summarizing them.
+		return false
 	case objects.KindPriorityPlan:
 		return status == objects.ObjectStatusComplete
 	case objects.KindBacklogItem:

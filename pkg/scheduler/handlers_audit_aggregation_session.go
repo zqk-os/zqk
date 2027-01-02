@@ -334,6 +334,10 @@ func (s *auditAggregationSession) runRetentionFirstPass() {
 		if err != nil || len(oldEventIDs) == 0 {
 			break
 		}
+		oldEventIDs = s.filterCoveredAuditEventIDs(s.preAggCtx, oldEventIDs)
+		if len(oldEventIDs) == 0 {
+			break
+		}
 		processedCount, err := s.service.CleanupAggregatedEvents(s.preAggCtx, s.secCtx, oldEventIDs, s.archiveEnabled && !s.deleteEnabled)
 		if err != nil {
 			AuditAggregationLog(s.handler.logger).Warn(LogEventAuditAggregationRetentionFirstPassBatchFailed).
@@ -417,6 +421,10 @@ func (s *auditAggregationSession) runCatchUp() {
 			if queryErr != nil || len(oldIDs) == 0 {
 				break
 			}
+			oldIDs = s.filterCoveredAuditEventIDs(s.preAggCtx, oldIDs)
+			if len(oldIDs) == 0 {
+				break
+			}
 			processed, delErr := s.service.CleanupAggregatedEvents(s.preAggCtx, s.secCtx, oldIDs, s.archiveEnabled && !s.deleteEnabled)
 			if delErr != nil {
 				AuditAggregationLog(s.handler.logger).Warn(LogEventAuditAggregationCatchUpBatchFailed).
@@ -478,13 +486,16 @@ func (s *auditAggregationSession) runAggressiveCleanup() {
 
 		oldEventIDs, queryErr := s.service.QueryOldAggregatedEvents(s.preAggCtx, s.secCtx, s.storageCtx, cutoffTime)
 		if queryErr == nil && len(oldEventIDs) > 0 {
-			processedCount, delErr := s.service.CleanupAggregatedEvents(s.preAggCtx, s.secCtx, oldEventIDs, s.archiveEnabled && !s.deleteEnabled)
-			if delErr == nil {
-				AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggressiveCleanupArchivedCompleted).
-					JobID(s.job.ID).
-					Int(aggLogKeyProcessedCount, processedCount).
-					Bool(aggLogKeyArchived, s.archiveEnabled && !s.deleteEnabled).
-					Log()
+			oldEventIDs = s.filterCoveredAuditEventIDs(s.preAggCtx, oldEventIDs)
+			if len(oldEventIDs) > 0 {
+				processedCount, delErr := s.service.CleanupAggregatedEvents(s.preAggCtx, s.secCtx, oldEventIDs, s.archiveEnabled && !s.deleteEnabled)
+				if delErr == nil {
+					AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggressiveCleanupArchivedCompleted).
+						JobID(s.job.ID).
+						Int(aggLogKeyProcessedCount, processedCount).
+						Bool(aggLogKeyArchived, s.archiveEnabled && !s.deleteEnabled).
+						Log()
+				}
 			}
 		}
 
@@ -505,6 +516,7 @@ func (s *auditAggregationSession) runAggressiveCleanup() {
 			if errQuery != nil {
 				AuditAggregationLog(s.handler.logger).Warn("Failed to query old audit events by age for aggressive cleanup").WithError(errQuery).Log()
 			}
+			oldIDs = s.filterCoveredAuditEventIDs(s.preAggCtx, oldIDs)
 			if len(oldIDs) > 0 {
 				deleted, errCleanup := s.service.CleanupAggregatedEvents(s.preAggCtx, s.secCtx, oldIDs, s.archiveEnabled && !s.deleteEnabled)
 				if errCleanup == nil && deleted > 0 {
@@ -737,6 +749,17 @@ func (s *auditAggregationSession) aggregatePreWindowEvents() *storagepkg.AuditAg
 	return res
 }
 
+func (s *auditAggregationSession) filterCoveredAuditEventIDs(ctx context.Context, ids []string) []string {
+	if len(ids) == 0 || s.handler == nil || s.handler.storage == nil {
+		return nil
+	}
+	coverage, ok := loadAuditAggregationCoverage(ctx, s.handler.storage, s.secCtx, s.storageCtx)
+	if !ok || len(coverage) == 0 {
+		return nil
+	}
+	return coverage.filterIDs(ctx, s.handler.storage, s.secCtx, ids)
+}
+
 func (s *auditAggregationSession) runPostAggregationCleanup(result *storagepkg.AuditAggregationResult) {
 	s.startPhase("post_aggregation_cleanup")
 	defer s.endPhase("post_aggregation_cleanup")
@@ -798,6 +821,10 @@ func (s *auditAggregationSession) runRetentionSecondPass() {
 		}
 		oldEventIDs, err := s.service.QueryOldAuditEventsByAge(s.ctx, s.secCtx, s.storageCtx, cutoffTime, catchUpBatchSize)
 		if err != nil || len(oldEventIDs) == 0 {
+			break
+		}
+		oldEventIDs = s.filterCoveredAuditEventIDs(s.ctx, oldEventIDs)
+		if len(oldEventIDs) == 0 {
 			break
 		}
 		processedCount, err := s.service.CleanupAggregatedEvents(s.ctx, s.secCtx, oldEventIDs, s.archiveEnabled && !s.deleteEnabled)

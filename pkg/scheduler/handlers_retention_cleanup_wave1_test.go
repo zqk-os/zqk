@@ -39,6 +39,17 @@ func (s *wave1RetentionStorageStub) Count(_ context.Context, _ *pkgctx.SecurityC
 
 //nolint:gocritic // Interface requires value semantics for ListFilter.
 func (s *wave1RetentionStorageStub) List(_ context.Context, _ *pkgctx.SecurityContext, _ wave1StorageCtx, filter storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
+	if filter.Kind == objects.KindAuditAggregationMetric {
+		return &storagepkg.QueryResult{
+			Objects: []map[string]any{{
+				objects.FieldKeyID:                     "AAM-wave1-cover",
+				objects.FieldKeyKind:                   objects.KindAuditAggregationMetric,
+				objects.FieldKeySource:                 storagepkg.AuditAggregationMetricSource,
+				objects.FieldKeyAggregationWindowStart: time.Now().UTC().Add(-365 * 24 * time.Hour).Format(time.RFC3339),
+				objects.FieldKeyAggregationWindowEnd:   time.Now().UTC().Add(365 * 24 * time.Hour).Format(time.RFC3339),
+			}},
+		}, nil
+	}
 	s.mu.Lock()
 	s.listCalls++
 	fn := s.listFn
@@ -56,7 +67,10 @@ func (s *wave1RetentionStorageStub) Read(_ context.Context, _ *pkgctx.SecurityCo
 	if fn != nil {
 		return fn(id)
 	}
-	return nil, storagepkg.ErrObjectNotFound
+	return map[string]any{
+		objects.FieldKeyID:        id,
+		objects.FieldKeyCreatedAt: time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339),
+	}, nil
 }
 
 func (s *wave1RetentionStorageStub) BulkDelete(_ context.Context, _ *pkgctx.SecurityContext, ids []string, force bool) (*storagepkg.BulkResult, error) {
@@ -183,53 +197,53 @@ func TestWave1_RetentionCleanup_HVCacheFastPath(t *testing.T) {
 	env := newWave1RetentionEnv(t)
 
 	t.Run("no_entries_older_than_cutoff_returns_zero_without_fallback", func(t *testing.T) {
-		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusCompleted, []string{"AUD-recent-1"}, time.Now().UTC()))
+		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusCompleted, []string{"CMD-recent-1"}, time.Now().UTC()))
 		stub := newWave1RetentionStub()
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: env.root}
-		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-none", objects.KindAuditEvent, time.Now().UTC().Add(-24*time.Hour), nil, 5, 2, 2)
+		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-none", objects.KindCommandMetric, time.Now().UTC().Add(-24*time.Hour), nil, 5, 2, 2)
 		if got != 0 || stub.listCalls != 0 {
 			t.Fatalf("expected 0 deleted and 0 slow-path list calls, got del=%d lists=%d", got, stub.listCalls)
 		}
 	})
 
 	t.Run("all_protected_returns_zero_without_fallback", func(t *testing.T) {
-		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusActive, []string{"AUD-prot-1"}, env.oldTime))
+		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusActive, []string{"CMD-prot-1"}, env.oldTime))
 		stub := newWave1RetentionStub()
 		stub.readFn = func(id string) (map[string]any, error) {
 			return map[string]any{objects.FieldKeyID: id, objects.FieldKeyStatus: objects.ObjectStatusActive}, nil
 		}
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: env.root}
-		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-prot", objects.KindAuditEvent, time.Now().UTC().Add(-1*time.Hour), []string{objects.ObjectStatusActive}, 5, 2, 2)
+		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-prot", objects.KindCommandMetric, time.Now().UTC().Add(-1*time.Hour), []string{objects.ObjectStatusActive}, 5, 2, 2)
 		if got != 0 || stub.listCalls != 0 {
 			t.Fatalf("expected 0 deleted and 0 list calls, got del=%d lists=%d", got, stub.listCalls)
 		}
 	})
 
 	t.Run("mixed_protected_deletable_phantom_and_interrupt", func(t *testing.T) {
-		ids := []string{"AUD-mix-1", "AUD-mix-2", "AUD-mix-3", "AUD-mix-4", "AUD-mix-5"}
-		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusCompleted, ids, env.oldTime))
+		ids := []string{"CMD-mix-1", "CMD-mix-2", "CMD-mix-3", "CMD-mix-4", "CMD-mix-5"}
+		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusCompleted, ids, env.oldTime))
 		stub := newWave1RetentionStub()
 		stub.readFn = func(id string) (map[string]any, error) {
 			switch id {
-			case "AUD-mix-1":
+			case "CMD-mix-1":
 				return map[string]any{objects.FieldKeyID: id, objects.FieldKeyStatus: objects.ObjectStatusActive}, nil
-			case "AUD-mix-3", "AUD-mix-4":
+			case "CMD-mix-3", "CMD-mix-4":
 				return nil, storagepkg.ErrObjectNotFound
 			default:
-				return map[string]any{objects.FieldKeyID: id, objects.FieldKeyStatus: objects.ObjectStatusCompleted}, nil
+				return map[string]any{objects.FieldKeyID: id, objects.FieldKeyStatus: objects.ObjectStatusCompleted, objects.FieldKeyCreatedAt: env.oldTime.Format(time.RFC3339)}, nil
 			}
 		}
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: env.root}
-		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-mix", objects.KindAuditEvent, time.Now().UTC().Add(-1*time.Hour), []string{objects.ObjectStatusActive}, 2, 1, 2)
+		got := h.cleanupOldObjects(env.ctx, env.secCtx, env.storageCtx, "SCH-hv-mix", objects.KindCommandMetric, time.Now().UTC().Add(-1*time.Hour), []string{objects.ObjectStatusActive}, 2, 1, 2)
 		if got != 2 {
 			t.Fatalf("expected 2 deleted capped by toDelete=2, got %d", got)
 		}
 
 		// Unlimited maxBatches with interrupt firing on batch 2.
-		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusCompleted, ids, env.oldTime))
+		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusCompleted, ids, env.oldTime))
 		cancelCtx, cancel := context.WithCancel(env.ctx)
 		stub.bulkDeleteFn = wave1CancelAfterFirstBulkDelete(cancel)
-		gotInt := h.cleanupOldObjects(cancelCtx, env.secCtx, env.storageCtx, "SCH-hv-int", objects.KindAuditEvent, time.Now().UTC().Add(-1*time.Hour), nil, 1, -1, 2)
+		gotInt := h.cleanupOldObjects(cancelCtx, env.secCtx, env.storageCtx, "SCH-hv-int", objects.KindCommandMetric, time.Now().UTC().Add(-1*time.Hour), nil, 1, -1, 2)
 		if gotInt != 1 {
 			t.Fatalf("expected 1 deleted before interrupt break, got %d", gotInt)
 		}
@@ -296,23 +310,23 @@ func TestWave1_RetentionCleanup_SlowPathFallbackListLoop(t *testing.T) {
 		stub.listFn = func(storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 			return &storagepkg.QueryResult{Objects: []map[string]any{{objects.FieldKeyID: ""}}}, nil
 		}
-		if got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-emptyid", objects.KindAuditEvent, nil, 2, 2, 2, cutoffStr); got != 0 {
+		if got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-emptyid", objects.KindCommandMetric, nil, 2, 2, 2, cutoffStr); got != 0 {
 			t.Fatalf("expected 0 on empty IDs, got %d", got)
 		}
 
 		stub.listFn = func(storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
-			return &storagepkg.QueryResult{Objects: []map[string]any{{objects.FieldKeyID: "AUD-fb-1"}}}, nil
+			return &storagepkg.QueryResult{Objects: []map[string]any{{objects.FieldKeyID: "CMD-fb-1", objects.FieldKeyCreatedAt: env.oldTime.Format(time.RFC3339)}}}, nil
 		}
 		stub.bulkDeleteFn = func([]string, bool) (*storagepkg.BulkResult, error) {
 			return nil, errors.New("fallback bulk delete error")
 		}
-		if got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-delerr", objects.KindAuditEvent, nil, 2, retentionToleranceUnlimitedMaxBatches, 2, cutoffStr); got != 0 {
+		if got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-delerr", objects.KindCommandMetric, nil, 2, retentionToleranceUnlimitedMaxBatches, 2, cutoffStr); got != 0 {
 			t.Fatalf("expected 0 on BulkDelete error, got %d", got)
 		}
 
 		cancelCtx, cancel := context.WithCancel(env.ctx)
 		stub.bulkDeleteFn = wave1CancelAfterFirstBulkDelete(cancel)
-		if got := h.cleanupOldObjectsSlowPath(cancelCtx, env.secCtx, env.storageCtx, "SCH-fb-int", objects.KindAuditEvent, nil, 1, 5, 2, cutoffStr); got != 1 {
+		if got := h.cleanupOldObjectsSlowPath(cancelCtx, env.secCtx, env.storageCtx, "SCH-fb-int", objects.KindCommandMetric, nil, 1, 5, 2, cutoffStr); got != 1 {
 			t.Fatalf("expected 1 deleted before interrupt break, got %d", got)
 		}
 	})
@@ -322,8 +336,8 @@ func TestWave1_RetentionCleanup_SlowPathFallbackListLoop(t *testing.T) {
 		stub.listFn = func(storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 			return &storagepkg.QueryResult{
 				Objects: []map[string]any{
-					{objects.FieldKeyID: "AUD-fb-a"},
-					{objects.FieldKeyID: "AUD-fb-b"},
+					{objects.FieldKeyID: "CMD-fb-a", objects.FieldKeyCreatedAt: env.oldTime.Format(time.RFC3339)},
+					{objects.FieldKeyID: "CMD-fb-b", objects.FieldKeyCreatedAt: env.oldTime.Format(time.RFC3339)},
 				},
 			}, nil
 		}
@@ -331,7 +345,7 @@ func TestWave1_RetentionCleanup_SlowPathFallbackListLoop(t *testing.T) {
 			return &storagepkg.BulkResult{SuccessCount: 1, FailureCount: 1}, nil
 		}
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: env.root}
-		got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-partial", objects.KindAuditEvent, nil, 2, 5, 2, cutoffStr)
+		got := h.cleanupOldObjectsSlowPath(env.ctx, env.secCtx, env.storageCtx, "SCH-fb-partial", objects.KindCommandMetric, nil, 2, 5, 2, cutoffStr)
 		if got != 1 {
 			t.Fatalf("expected 1 deleted before partial break, got %d", got)
 		}

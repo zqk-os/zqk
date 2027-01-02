@@ -128,44 +128,44 @@ func TestWave1_RetentionMaxCount_HVWithProtectPaths(t *testing.T) {
 		stub := newWave1RetentionStub()
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: env.root}
 
-		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-unpop", objects.KindAuditEvent, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
+		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-unpop", objects.KindCommandMetric, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
 			t.Fatalf("expected (0, false) when unpopulated, got (%d, %v)", del, handled)
 		}
 
-		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusActive, []string{"AUD-p-1"}, env.oldTime))
-		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-none", objects.KindAuditEvent, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
+		wave1PopulateHVCacheEntries(t, env.root, wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusActive, []string{"CMD-p-1"}, env.oldTime))
+		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-none", objects.KindCommandMetric, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
 			t.Fatalf("expected (0, false) when all protected, got (%d, %v)", del, handled)
 		}
 
 		entries := append(
-			wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusActive, []string{"AUD-p-1"}, env.oldTime),
-			wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusCompleted, []string{"AUD-p-2", "AUD-p-3", "AUD-p-4"}, env.oldTime)...,
+			wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusActive, []string{"CMD-p-1"}, env.oldTime),
+			wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusCompleted, []string{"CMD-p-2", "CMD-p-3", "CMD-p-4"}, env.oldTime)...,
 		)
 		wave1PopulateHVCacheEntries(t, env.root, entries)
 
 		stub.bulkDeleteFn = func([]string, bool) (*storagepkg.BulkResult, error) {
 			return nil, errors.New("hv protect bulk delete failed")
 		}
-		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-err", objects.KindAuditEvent, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
+		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-err", objects.KindCommandMetric, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
 			t.Fatalf("expected (0, false) on BulkDelete err, got (%d, %v)", del, handled)
 		}
 
 		stub.bulkDeleteFn = func([]string, bool) (*storagepkg.BulkResult, error) {
 			return &storagepkg.BulkResult{SuccessCount: 0}, nil
 		}
-		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-zero", objects.KindAuditEvent, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
+		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-zero", objects.KindCommandMetric, 2, 1, 2, 1, []string{objects.ObjectStatusActive}); del != 0 || handled {
 			t.Fatalf("expected (0, false) on zero progress, got (%d, %v)", del, handled)
 		}
 
 		cancelCtx, cancel := context.WithCancel(env.ctx)
 		stub.bulkDeleteFn = wave1CancelAfterFirstBulkDelete(cancel)
-		if del, handled := h.enforceMaxCountViaHVWithProtect(cancelCtx, env.secCtx, "SCH-hvp-int", objects.KindAuditEvent, 3, 1, 2, 1, []string{objects.ObjectStatusActive}); !handled || del != 1 {
+		if del, handled := h.enforceMaxCountViaHVWithProtect(cancelCtx, env.secCtx, "SCH-hvp-int", objects.KindCommandMetric, 3, 1, 2, 1, []string{objects.ObjectStatusActive}); !handled || del != 1 {
 			t.Fatalf("expected (1, true) before interrupt break, got (%d, %v)", del, handled)
 		}
 
 		wave1PopulateHVCacheEntries(t, env.root, entries)
 		stub.bulkDeleteFn = nil
-		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-ok", objects.KindAuditEvent, 2, 3, 2, 1, []string{objects.ObjectStatusActive}); !handled || del != 2 {
+		if del, handled := h.enforceMaxCountViaHVWithProtect(env.ctx, env.secCtx, "SCH-hvp-ok", objects.KindCommandMetric, 2, 3, 2, 1, []string{objects.ObjectStatusActive}); !handled || del != 2 {
 			t.Fatalf("expected (2, true) excluding protected status, got (%d, %v)", del, handled)
 		}
 	})
@@ -204,14 +204,14 @@ func TestWave1_RetentionMaxCount_EnforceDispatchAndCASFastPath(t *testing.T) {
 	t.Run("hv_with_protect_dispatch_and_count_error_noop", func(t *testing.T) {
 		root := t.TempDir()
 		entries := append(
-			wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusCompleted, []string{"AUD-disp-1", "AUD-disp-2"}, env.oldTime),
-			wave1BuildHVEntries(objects.KindAuditEvent, objects.ObjectStatusActive, []string{"AUD-disp-3"}, env.oldTime)...,
+			wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusCompleted, []string{"CMD-disp-1", "CMD-disp-2"}, env.oldTime),
+			wave1BuildHVEntries(objects.KindCommandMetric, objects.ObjectStatusActive, []string{"CMD-disp-3"}, env.oldTime)...,
 		)
 		wave1PopulateHVCacheEntries(t, root, entries)
 		stub := newWave1RetentionStub()
 		h := &RetentionToleranceHandler{storage: stub, logger: env.logger, projectRoot: root}
 
-		if del, err := h.enforceMaxCount(env.ctx, env.secCtx, env.storageCtx, "SCH-mc-disp", objects.KindAuditEvent, 1, []string{objects.ObjectStatusActive}, 0, -1, 2); err != nil || del != 2 {
+		if del, err := h.enforceMaxCount(env.ctx, env.secCtx, env.storageCtx, "SCH-mc-disp", objects.KindCommandMetric, 1, []string{objects.ObjectStatusActive}, 0, -1, 2); err != nil || del != 2 {
 			t.Fatalf("expected (2, nil) via HVWithProtect, got (%d, %v)", del, err)
 		}
 

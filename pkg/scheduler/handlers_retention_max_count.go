@@ -149,6 +149,16 @@ func (h *RetentionToleranceHandler) enforceMaxCountViaHVNoProtect(
 	if len(idsToDelete) == 0 {
 		return 0, false
 	}
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
+		if !ok || len(coverage) == 0 {
+			return 0, true
+		}
+		idsToDelete = coverage.filterIDs(ctx, h.storage, secCtx, idsToDelete)
+		if len(idsToDelete) == 0 {
+			return 0, true
+		}
+	}
 	totalDeleted = h.deleteMaxCountIDBatches(
 		ctx, secCtx, jobID, kind, idsToDelete, toDelete, batchSize, bulkDeleteWorkers,
 		true, LogEventRetentionToleranceBulkDeleteMaxCountPathFailed,
@@ -185,6 +195,16 @@ func (h *RetentionToleranceHandler) enforceMaxCountViaHVWithProtect(
 	idsToDelete := cache.QueryOldestByKindExcludingStatus(kind, toDelete, protectStatuses)
 	if len(idsToDelete) == 0 {
 		return 0, false
+	}
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
+		if !ok || len(coverage) == 0 {
+			return 0, true
+		}
+		idsToDelete = coverage.filterIDs(ctx, h.storage, secCtx, idsToDelete)
+		if len(idsToDelete) == 0 {
+			return 0, true
+		}
 	}
 	RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceUsingHVCacheExcludeProtectMaxCount).
 		JobID(jobID).
@@ -292,6 +312,16 @@ func (h *RetentionToleranceHandler) enforceMaxCountCASFastPath(
 	allIDs []string,
 	toDelete, batchSize, bulkDeleteWorkers int,
 ) int {
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
+		if !ok || len(coverage) == 0 {
+			return 0
+		}
+		allIDs = coverage.filterIDs(ctx, h.storage, secCtx, allIDs)
+		if len(allIDs) == 0 {
+			return 0
+		}
+	}
 	RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceFastPathCASDelete).
 		JobID(jobID).
 		Kind(kind).
@@ -379,6 +409,12 @@ func (h *RetentionToleranceHandler) enforceMaxCount(
 	batchSize, maxBatches, bulkDeleteWorkers int,
 ) (int, error) {
 	batchSize, maxBatches = normalizeMaxCountBatchConfig(batchSize, maxBatches)
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, asStorageContext(storageCtx))
+		if !ok || len(coverage) == 0 {
+			return 0, nil
+		}
+	}
 	h.emitProgress(fmt.Sprintf("Enforcing max_count for %s (max=%d)...", kind, maxCount))
 
 	count, allIDs, err := h.resolveKindCountForMaxCount(ctx, secCtx, jobID, kind)
@@ -504,7 +540,18 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedListByIDs(
 		if err != nil || len(result.Objects) == 0 {
 			continue
 		}
-		batchToDelete := objects.ExtractNonEmptyObjectIDs(result.Objects)
+		objs := result.Objects
+		if kind == objects.KindAuditEvent {
+			coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, asStorageContext(storageCtx))
+			if !ok || len(coverage) == 0 {
+				return 0, nil
+			}
+			objs = coverage.filterObjects(objs)
+			if len(objs) == 0 {
+				continue
+			}
+		}
+		batchToDelete := objects.ExtractNonEmptyObjectIDs(objs)
 		if len(batchToDelete) == 0 {
 			continue
 		}
@@ -519,6 +566,9 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedListByIDs(
 		storagepkg.InvalidateListCacheForKind(kind)
 	}
 	if totalDeleted == 0 && len(allIDs) > 0 && toDelete > 0 {
+		if kind == objects.KindAuditEvent {
+			return 0, nil
+		}
 		return 0, h.logOverfillError(jobID, kind, count, maxCount)
 	}
 	return totalDeleted, nil
@@ -576,7 +626,18 @@ func (h *RetentionToleranceHandler) enforceMaxCountBatchedList(
 			listErr = err
 			break
 		}
-		ids := objects.ExtractNonEmptyObjectIDs(result.Objects)
+		objs := result.Objects
+		if kind == objects.KindAuditEvent {
+			coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, asStorageContext(storageCtx))
+			if !ok || len(coverage) == 0 {
+				return 0, nil
+			}
+			objs = coverage.filterObjects(objs)
+			if len(objs) == 0 {
+				break
+			}
+		}
+		ids := objects.ExtractNonEmptyObjectIDs(objs)
 		if len(ids) == 0 {
 			if totalDeleted == 0 {
 				return 0, h.logOverfillError(jobID, kind, count, maxCount)

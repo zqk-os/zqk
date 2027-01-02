@@ -80,6 +80,16 @@ func (h *RetentionToleranceHandler) cleanupOldObjectsFastPath(
 		// If cache is populated but QueryOlderThan returned 0 items, DO NOT fall back.
 		return 0, true
 	}
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
+		if !ok || len(coverage) == 0 {
+			return 0, true
+		}
+		idsToDelete = coverage.filterIDs(ctx, h.storage, secCtx, idsToDelete)
+		if len(idsToDelete) == 0 {
+			return 0, true
+		}
+	}
 
 	if len(protectStatuses) > 0 {
 		idsToDelete = h.filterProtectedRetentionIDs(ctx, secCtx, idsToDelete, protectStatuses, toDelete)
@@ -231,10 +241,18 @@ func (h *RetentionToleranceHandler) cleanupOldObjectsSlowPath(
 	batchSize, maxBatches, bulkDeleteWorkers int,
 	cutoffStr string,
 ) int {
-	if allIDs := h.collectCASOldestRetentionIDs(kind, batchSize, maxBatches); len(allIDs) > 0 {
-		totalDeleted := h.cleanupOldObjectsByIDChunks(ctx, secCtx, storageCtx, jobID, kind, protectStatuses, batchSize, maxBatches, bulkDeleteWorkers, cutoffStr, allIDs)
-		h.invalidateHighVolumeCacheIfNeeded(kind, totalDeleted)
-		return totalDeleted
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, resolveRetentionStorageContext(storageCtx))
+		if !ok || len(coverage) == 0 {
+			return 0
+		}
+	}
+	if !storagepkg.StreamStorageEnabledForKind(kind) {
+		if allIDs := h.collectCASOldestRetentionIDs(kind, batchSize, maxBatches); len(allIDs) > 0 {
+			totalDeleted := h.cleanupOldObjectsByIDChunks(ctx, secCtx, storageCtx, jobID, kind, protectStatuses, batchSize, maxBatches, bulkDeleteWorkers, cutoffStr, allIDs)
+			h.invalidateHighVolumeCacheIfNeeded(kind, totalDeleted)
+			return totalDeleted
+		}
 	}
 
 	filters := buildStatusExclusionFilter(protectStatuses)
@@ -260,7 +278,18 @@ func (h *RetentionToleranceHandler) listAndDeleteRetentionBatch(
 	if err != nil || len(result.Objects) == 0 {
 		return 0, 0, true
 	}
-	ids := objects.ExtractNonEmptyObjectIDs(result.Objects)
+	objs := result.Objects
+	if kind == objects.KindAuditEvent {
+		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, resolveRetentionStorageContext(storageCtx))
+		if !ok || len(coverage) == 0 {
+			return 0, 0, true
+		}
+		objs = coverage.filterObjects(objs)
+		if len(objs) == 0 {
+			return 0, 0, true
+		}
+	}
+	ids := objects.ExtractNonEmptyObjectIDs(objs)
 	if len(ids) == 0 {
 		return 0, 0, true
 	}
