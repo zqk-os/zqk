@@ -1,7 +1,10 @@
 package crud
 
 import (
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -43,6 +46,17 @@ func ParseTimestampForFilter(value any) (time.Time, error) {
 	// Try date only (YYYY-MM-DD)
 	if t, err := time.Parse("2006-01-02", timeStr); err == nil {
 		return t, nil
+	}
+
+	// Try Unix seconds (integer or float string)
+	trimmed := strings.TrimSpace(timeStr)
+	if sec, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		return time.Unix(sec, 0).UTC(), nil
+	}
+	if secF, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(secF) && !math.IsInf(secF, 0) {
+		sec := int64(secF)
+		nsec := int64((secF - float64(sec)) * 1e9)
+		return time.Unix(sec, nsec).UTC(), nil
 	}
 
 	return time.Time{}, errfmt.Errorf("unable to parse timestamp: %s", timeStr)

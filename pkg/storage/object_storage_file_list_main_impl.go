@@ -76,6 +76,12 @@ func (f *FileObjectStorage) listStreamBackedOnly(ctx context.Context, secCtx *pk
 	if filter.Offset > 0 {
 		scanLimit += filter.Offset
 	}
+	if (filter.SortBy != "" || filter.Offset > 0 || effectiveLimit == 0) && f.extractTimeRangeFromFilters(filter.Filters) != nil {
+		// Time-windowed stream queries (such as audit_event aggregation) already bound
+		// segment files by date; scan all matching records in those segments before
+		// sorting and slicing so pagination never drops or duplicates events.
+		scanLimit = -1
+	}
 
 	// Use memory-efficient parallel stream segment scan
 	objectsList, total, err := f.listStreamSegmentsWithLimit(ctx, secCtx, filter, scanLimit)

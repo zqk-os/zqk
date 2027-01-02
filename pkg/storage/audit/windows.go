@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 )
 
 // WindowsOverlap reports whether [start1, end1) overlaps [start2, end2).
@@ -15,13 +16,8 @@ func WindowsOverlap(start1, end1, start2, end2 time.Time) bool {
 // overlaps [windowStart, windowEnd). Empty when none match or times are invalid.
 func FirstOverlappingID(objs []map[string]any, windowStart, windowEnd time.Time) string {
 	for _, obj := range objs {
-		objStartStr, _ := obj[objects.FieldKeyAggregationWindowStart].(string)
-		objEndStr, _ := obj[objects.FieldKeyAggregationWindowEnd].(string)
-		if objStartStr == "" || objEndStr == "" {
-			continue
-		}
-		objStart, err1 := time.Parse(time.RFC3339, objStartStr)
-		objEnd, err2 := time.Parse(time.RFC3339, objEndStr)
+		objStart, err1 := crud.ParseTimestampForFilter(obj[objects.FieldKeyAggregationWindowStart])
+		objEnd, err2 := crud.ParseTimestampForFilter(obj[objects.FieldKeyAggregationWindowEnd])
 		if err1 != nil || err2 != nil {
 			continue
 		}

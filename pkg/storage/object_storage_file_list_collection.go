@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -29,16 +30,22 @@ func (f *FileObjectStorage) extractTimeRangeFromFilters(filters map[string]any) 
 	var start, end time.Time
 	var hasRange bool
 
-	if gte := objects.GetString(createdAtFilter, "$gte"); gte != "" {
-		if t, err := time.Parse(time.RFC3339, gte); err == nil {
-			start = t
-			hasRange = true
+	for _, key := range []string{"$gte", "$gt"} {
+		if raw, ok := createdAtFilter[key]; ok {
+			if t, err := crud.ParseTimestampForFilter(raw); err == nil {
+				start = t
+				hasRange = true
+				break
+			}
 		}
 	}
-	if lte := objects.GetString(createdAtFilter, "$lte"); lte != "" {
-		if t, err := time.Parse(time.RFC3339, lte); err == nil {
-			end = t
-			hasRange = true
+	for _, key := range []string{"$lte", "$lt"} {
+		if raw, ok := createdAtFilter[key]; ok {
+			if t, err := crud.ParseTimestampForFilter(raw); err == nil {
+				end = t
+				hasRange = true
+				break
+			}
 		}
 	}
 

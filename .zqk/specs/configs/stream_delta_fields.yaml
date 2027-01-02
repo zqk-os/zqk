@@ -26,13 +26,51 @@ metric:
   - created_by
   - window_start
   - window_end
+  - aggregation_window_start
+  - aggregation_window_end
+  - source
   - aggregated_entry_count
   - event_count
+  - event_type_counts
+  - status_counts
+  - object_kind_counts
+  - operation_counts
+  - error_event_count
+  - error_rate
+  - aggregated_event_ids
   - title
   - description
   - summary
   - collection_count
   - last_seen
+
+audit_aggregation_metric:
+  - id
+  - kind
+  - status
+  - created_at
+  - created_by
+  - updated_at
+  - updated_by
+  - title
+  - description
+  - summary
+  - metric_type
+  - source
+  - collection_count
+  - first_seen
+  - last_seen
+  - aggregation_window_start
+  - aggregation_window_end
+  - event_count
+  - aggregated_entry_count
+  - aggregated_event_ids
+  - event_type_counts
+  - status_counts
+  - object_kind_counts
+  - operation_counts
+  - error_event_count
+  - error_rate
 
 # command_metric needs identity + command keys so Create/Update tier-2 validation matches stream SSOT.
 # TRACK: kernel-backlog — stream delta vs draft/CAS visibility contracts.

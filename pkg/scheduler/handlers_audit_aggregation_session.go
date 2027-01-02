@@ -11,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/audit"
 	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -112,13 +113,48 @@ func (s *auditAggregationSession) loadConfiguration() error {
 	}
 
 	if s.windowEnd.IsZero() {
-		s.windowEnd = time.Now().UTC()
+		s.windowEnd = time.Now().UTC().Truncate(time.Second)
 	}
 	if s.windowStart.IsZero() {
-		s.windowStart = s.windowEnd.Add(-s.windowDuration)
+		if prevEnd, ok := s.latestAuditAggregationWindowEnd(); ok && prevEnd.Before(s.windowEnd) {
+			s.windowStart = prevEnd.UTC().Truncate(time.Second)
+		} else {
+			s.windowStart = s.windowEnd.Add(-s.windowDuration)
+		}
 	}
 
 	return nil
+}
+
+func (s *auditAggregationSession) latestAuditAggregationWindowEnd() (time.Time, bool) {
+	if s.handler == nil || s.handler.storage == nil {
+		return time.Time{}, false
+	}
+	res, err := s.handler.storage.List(s.ctx, s.secCtx, s.storageCtx, storagepkg.ListFilter{
+		Kind: objects.KindAuditAggregationMetric,
+	})
+	if err != nil || res == nil {
+		return time.Time{}, false
+	}
+	var latest time.Time
+	found := false
+	for _, metric := range res.Objects {
+		if metric == nil {
+			continue
+		}
+		if strings.TrimSpace(objects.GetString(metric, objects.FieldKeySource)) == storagepkg.ChangeJournalAggregationMetricSource {
+			continue
+		}
+		end, ok := parseAuditCoverageTimestamp(metric[objects.FieldKeyAggregationWindowEnd])
+		if !ok {
+			continue
+		}
+		if !found || end.After(latest) {
+			latest = end
+			found = true
+		}
+	}
+	return latest, found
 }
 
 func (s *auditAggregationSession) cleanup() {
@@ -704,49 +740,162 @@ func (s *auditAggregationSession) mergePreWindowAndCompleteAggregation(result, p
 	return result, nil
 }
 
+type existingAuditMetricWindow struct {
+	id     string
+	start  time.Time
+	end    time.Time
+	metric map[string]any
+}
+
+func (s *auditAggregationSession) listAuditMetricWindows() []existingAuditMetricWindow {
+	res, err := s.handler.storage.List(s.ctx, s.secCtx, s.storageCtx, storagepkg.ListFilter{
+		Kind: objects.KindAuditAggregationMetric,
+	})
+	if err != nil || res == nil {
+		return nil
+	}
+	out := make([]existingAuditMetricWindow, 0, len(res.Objects))
+	for _, m := range res.Objects {
+		if m == nil {
+			continue
+		}
+		if strings.TrimSpace(objects.GetString(m, objects.FieldKeySource)) == storagepkg.ChangeJournalAggregationMetricSource {
+			continue
+		}
+		id := objects.GetString(m, objects.FieldKeyID)
+		start, okStart := parseAuditCoverageTimestamp(m[objects.FieldKeyAggregationWindowStart])
+		end, okEnd := parseAuditCoverageTimestamp(m[objects.FieldKeyAggregationWindowEnd])
+		if id == emptyValue || !okStart || !okEnd || end.Before(start) {
+			continue
+		}
+		out = append(out, existingAuditMetricWindow{id: id, start: start, end: end, metric: m})
+	}
+	return out
+}
+
+func findCoveringMetricWindow(ts time.Time, windows []existingAuditMetricWindow) (existingAuditMetricWindow, bool) {
+	utc := ts.UTC()
+	for _, w := range windows {
+		if !utc.Before(w.start) && !utc.After(w.end) {
+			return w, true
+		}
+	}
+	return existingAuditMetricWindow{}, false
+}
+
+func mergeAuditAggResults(dst, src *storagepkg.AuditAggregationResult) *storagepkg.AuditAggregationResult {
+	if src == nil {
+		return dst
+	}
+	if dst == nil {
+		cp := *src
+		cp.EventsProcessed = append([]string(nil), src.EventsProcessed...)
+		return &cp
+	}
+	dst.EventCount += src.EventCount
+	dst.MetricsCreated += src.MetricsCreated
+	dst.EventsProcessed = append(dst.EventsProcessed, src.EventsProcessed...)
+	if dst.MetricID == emptyValue {
+		dst.MetricID = src.MetricID
+	}
+	return dst
+}
+
 func (s *auditAggregationSession) aggregatePreWindowEvents() *storagepkg.AuditAggregationResult {
 	if s.windowStart.IsZero() || s.handler == nil || s.handler.storage == nil || s.service == nil {
 		return nil
 	}
 	preWindowFilter := storagepkg.ListFilter{
-		Kind: objects.KindAuditEvent,
-		Filters: map[string]any{
-			objects.FieldKeyCreatedAt: map[string]any{aggFilterOpLessThan: s.windowStart.Format(time.RFC3339)},
-			objects.FieldKeyStatus:    map[string]any{"$in": []string{"completed", objects.FieldKeyFailed, "reverted", "error"}},
-		},
+		Kind:    objects.KindAuditEvent,
+		Filters: audit.WithStatusIn(audit.CreatedAtBefore(s.windowStart), audit.EligibleAggregationStatuses),
 		SortBy:  objects.FieldKeyCreatedAt,
 		SortAsc: true,
-		Limit:   1,
+		Limit:   0,
 	}
 	preList, err := s.handler.storage.List(s.ctx, s.secCtx, s.storageCtx, preWindowFilter)
 	if err != nil || preList == nil || len(preList.Objects) == 0 {
 		return nil
 	}
-	createdAtStr := objects.GetString(preList.Objects[0], objects.FieldKeyCreatedAt)
-	if createdAtStr == emptyValue {
-		return nil
+
+	existingWindows := s.listAuditMetricWindows()
+	lateByMetricID := make(map[string][]map[string]any)
+	metricByID := make(map[string]map[string]any, len(existingWindows))
+	for _, w := range existingWindows {
+		metricByID[w.id] = w.metric
 	}
-	oldestTime, parseErr := time.Parse(time.RFC3339Nano, createdAtStr)
-	if parseErr != nil {
-		oldestTime, parseErr = time.Parse(time.RFC3339, createdAtStr)
-		if parseErr != nil {
-			return nil
+
+	type uncoveredItem struct {
+		ts time.Time
+	}
+	var uncovered []uncoveredItem
+	for _, ev := range preList.Objects {
+		createdAt, ok := parseAuditCoverageTimestamp(ev[objects.FieldKeyCreatedAt])
+		if !ok {
+			continue
 		}
+		if w, covered := findCoveringMetricWindow(createdAt, existingWindows); covered {
+			lateByMetricID[w.id] = append(lateByMetricID[w.id], ev)
+			continue
+		}
+		uncovered = append(uncovered, uncoveredItem{ts: createdAt})
 	}
-	oldestTime = oldestTime.UTC()
-	catchUpEnd := s.windowStart.UTC().Add(-time.Second)
-	if oldestTime.After(catchUpEnd) {
-		return nil
+
+	var combined *storagepkg.AuditAggregationResult
+	for metricID, lateEvents := range lateByMetricID {
+		foldRes, foldErr := s.service.FoldEventsIntoExistingMetric(s.ctx, s.secCtx, metricByID[metricID], lateEvents)
+		if foldErr != nil {
+			AuditAggregationLog(s.handler.logger).Warn("Late-arriving pre-window audit event fold failed").
+				JobID(s.job.ID).
+				String("metric_id", metricID).
+				WithError(foldErr).
+				Log()
+			continue
+		}
+		combined = mergeAuditAggResults(combined, foldRes)
 	}
-	res, aggErr := s.service.AggregateAuditEvents(s.ctx, s.secCtx, s.storageCtx, oldestTime, catchUpEnd)
-	if aggErr != nil {
-		AuditAggregationLog(s.handler.logger).Warn("Pre-window audit event aggregation failed").
-			JobID(s.job.ID).
-			WithError(aggErr).
-			Log()
-		return nil
+
+	// Aggregate uncovered historical events in contiguous intervals that do not overlap existing metric windows.
+	for i := 0; i < len(uncovered); {
+		gapStart := uncovered[i].ts.UTC().Truncate(time.Second)
+		gapEnd := uncovered[i].ts.UTC().Truncate(time.Second).Add(time.Second)
+		if gapEnd.After(s.windowStart) {
+			gapEnd = s.windowStart
+		}
+		j := i + 1
+		for j < len(uncovered) {
+			candEnd := uncovered[j].ts.UTC().Truncate(time.Second).Add(time.Second)
+			if candEnd.After(s.windowStart) {
+				candEnd = s.windowStart
+			}
+			overlapsExisting := false
+			for _, w := range existingWindows {
+				if audit.WindowsOverlap(gapStart, candEnd, w.start, w.end) {
+					overlapsExisting = true
+					break
+				}
+			}
+			if overlapsExisting {
+				break
+			}
+			gapEnd = candEnd
+			j++
+		}
+		if !gapEnd.After(gapStart) {
+			i = j
+			continue
+		}
+		res, aggErr := s.service.AggregateAuditEvents(s.ctx, s.secCtx, s.storageCtx, gapStart, gapEnd)
+		if aggErr != nil {
+			AuditAggregationLog(s.handler.logger).Warn("Pre-window audit event aggregation failed").
+				JobID(s.job.ID).
+				WithError(aggErr).
+				Log()
+		} else {
+			combined = mergeAuditAggResults(combined, res)
+		}
+		i = j
 	}
-	return res
+	return combined
 }
 
 func (s *auditAggregationSession) filterCoveredAuditEventIDs(ctx context.Context, ids []string) []string {

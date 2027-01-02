@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/storage/audit"
+	"github.com/zqk-os/zqk/pkg/storage/crud"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -204,12 +205,62 @@ func (s *AuditAggregationService) commitAuditAggregation(
 		}
 	}
 
+	updatedCount := s.markEventsAggregatedBestEffort(ctx, secCtx, eventIDs)
+	return audit.CompletedAggregationResult(metricID, eventIDs, updatedCount, windowStart, windowEnd), nil
+}
+
+func (s *AuditAggregationService) markEventsAggregatedBestEffort(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	eventIDs []string,
+) int {
 	updatedCount, err := s.markEventsAsAggregated(ctx, secCtx, eventIDs)
 	if err != nil {
-		// Log error but don't fail - metric was created successfully.
+		// Log error but don't fail - metric was created/updated successfully.
 		logging.LogSwallowedError(err)
 	}
-	return audit.CompletedAggregationResult(metricID, eventIDs, updatedCount, windowStart, windowEnd), nil
+	return updatedCount
+}
+
+// FoldEventsIntoExistingMetric merges late-arriving audit_event records into an
+// existing audit_aggregation_metric without creating an overlapping metric window,
+// then marks those events as archived.
+func (s *AuditAggregationService) FoldEventsIntoExistingMetric(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	existingMetric map[string]any,
+	events []map[string]any,
+) (*AuditAggregationResult, error) {
+	if len(events) == 0 || existingMetric == nil {
+		return nil, nil
+	}
+	existingID := objects.GetString(existingMetric, objects.FieldKeyID)
+	if existingID == emptyValue {
+		return nil, errfmt.Errorf("existing audit_aggregation_metric missing id")
+	}
+	if full, readErr := s.storage.Read(ctx, secCtx, existingID); readErr == nil && full != nil {
+		existingMetric = full
+	}
+	windowStart, err1 := crud.ParseTimestampForFilter(existingMetric[objects.FieldKeyAggregationWindowStart])
+	windowEnd, err2 := crud.ParseTimestampForFilter(existingMetric[objects.FieldKeyAggregationWindowEnd])
+	if err1 != nil || err2 != nil {
+		return nil, errfmt.Errorf("existing audit_aggregation_metric %s has invalid window bounds", existingID)
+	}
+
+	deltaMetric, eventIDs, err := s.aggregateEvents(ctx, secCtx, events, windowStart, windowEnd)
+	if err != nil {
+		return nil, err
+	}
+	merged := audit.MergeMetrics(PrefixAudit, SeparatorRange, existingMetric, deltaMetric)
+	updates := audit.MetricUpdateFields(merged, "", "")
+	updateCtx := pkgctx.WithLifecycleBreakGlass(WithSkipWriteBehind(ctx), "audit_aggregation late-arriving event fold")
+	if err := s.metrics().Update(updateCtx, secCtx, existingID, updates); err != nil {
+		return nil, errfmt.Errorf(ErrMsgUpdateAggMetricWin, windowStart.Format(time.RFC3339), windowEnd.Format(time.RFC3339), err)
+	}
+
+	updatedCount := s.markEventsAggregatedBestEffort(ctx, secCtx, eventIDs)
+	s.eventsAggregatedTotal.Add(int64(len(events)))
+	return audit.CompletedAggregationResult(existingID, eventIDs, updatedCount, windowStart, windowEnd), nil
 }
 
 // queryAuditEventsInWindow queries audit events within a time window
