@@ -419,29 +419,36 @@ func TestDiscordGatewayE2E_MessageCreateSteerAndEgressReplyCorrelation(t *testin
 
 	// Wait for the steered event in agent_feed.
 	var matchedEvent *agentfeed.TailEvent
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
+	checkFeed := func() bool {
 		res, readErr := agentfeed.TailEvents(root, agentfeed.TailFilter{Limit: 50})
-		if readErr == nil {
-			for i := range res.Events {
-				if res.Events[i].InReplyTo == "ext:discord:"+triggerMsgID {
-					ev := res.Events[i]
-					matchedEvent = &ev
-					break
-				}
-				if strings.Contains(res.Events[i].Message, "unauthorized steer attempt") ||
-					strings.Contains(res.Events[i].Message, "wrong channel message") {
-					t.Fatalf("unexpected unauthorized/filtered message steered into feed: %+v", res.Events[i])
-				}
+		if readErr != nil {
+			return false
+		}
+		for i := range res.Events {
+			if res.Events[i].InReplyTo == "ext:discord:"+triggerMsgID {
+				ev := res.Events[i]
+				matchedEvent = &ev
+				return true
+			}
+			if strings.Contains(res.Events[i].Message, "unauthorized steer attempt") ||
+				strings.Contains(res.Events[i].Message, "wrong channel message") {
+				t.Fatalf("unexpected unauthorized/filtered message steered into feed: %+v", res.Events[i])
 			}
 		}
-		if matchedEvent != nil {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
+		return false
 	}
-	if matchedEvent == nil {
-		t.Fatal("timed out waiting for MESSAGE_CREATE to steer into agent_feed")
+
+	for !checkFeed() {
+		select {
+		case <-timeout.C:
+			t.Fatal("timed out waiting for MESSAGE_CREATE to steer into agent_feed")
+		case <-ticker.C:
+		}
 	}
 	if matchedEvent.AgentID != "discord_agent" || matchedEvent.PersonaRef != "PER-ops" {
 		t.Fatalf("unexpected steered event attributes: %+v", *matchedEvent)
