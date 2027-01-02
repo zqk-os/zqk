@@ -12,6 +12,7 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/quality"
@@ -150,6 +151,12 @@ func (h *AutoTransitionHandler) processAutoTransitionParent(ctx context.Context,
 	if err := h.storage.Update(ctx, secCtx, parentID, parentObj); err != nil {
 		SLog(h.logger).Error("failed_to_auto_transition", err).ParentID(parentID).Log()
 		errs = append(errs, errfmt.Errorf("failed to auto transition %s: %w", parentID, err))
+	} else {
+		projectRoot := ""
+		if getter, ok := h.storage.(interface{ GetProjectRoot() string }); ok {
+			projectRoot = getter.GetProjectRoot()
+		}
+		lifecycle.EnsureStatusTransitionInWAL(projectRoot, parentKind, parentID, parentStatus, "complete")
 	}
 	return errs
 }

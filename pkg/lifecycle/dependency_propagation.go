@@ -445,6 +445,7 @@ func flushAndPropagateDependencyTransition(
 	if newStatus == currentStatus {
 		return
 	}
+	EnsureStatusTransitionInWAL(projectRoot, kind, targetID, currentStatus, newStatus)
 	if updatedObj, readErr := provider.Read(ctx, secCtx, targetID); readErr == nil && updatedObj != nil {
 		ApplyDependencyRefEvents(ctx, logger, provider, projectRoot, kind, targetID, currentStatus, newStatus, updatedObj)
 	}
@@ -579,7 +580,8 @@ func commitPriorityPlanShockwave(ctx context.Context, logger *logging.EventLogge
 		return
 	}
 	// Cold path: seed remaining_open_count once when execution-locking (member List, no sidecar).
-	if newStatus, _ := updates[objects.FieldKeyStatus].(string); newStatus == statusInProgress {
+	newStatus, _ := updates[objects.FieldKeyStatus].(string)
+	if newStatus == statusInProgress {
 		if seedErr := SeedRemainingOpenCountFromMembers(ctx, provider, ev.TargetID, false); seedErr != nil {
 			logging.FluentEvent(logger).Debug("dependency propagation: seed remaining_open_count failed").
 				String("target_id", ev.TargetID).
@@ -587,6 +589,7 @@ func commitPriorityPlanShockwave(ctx context.Context, logger *logging.EventLogge
 				Log()
 		}
 	}
+	EnsureStatusTransitionInWAL(ev.ProjectRoot, objects.KindPriorityPlan, ev.TargetID, currentStatus, newStatus)
 	// Shockwave is in-process side effect of BLI promote; flush plan CAS index so the next
 	// CLI process can Read the plan. TRACK
 	if ev.ProjectRoot != emptyValue {
