@@ -1,0 +1,43 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "toggle <job-id>"
+short: "Toggle a scheduler job enabled/disabled"
+description: |
+  Toggle the enabled state of a scheduler job by ID.
+
+  Flips the job's enabled flag (disabled -> enabled, or enabled -> disabled)
+  unless --enable or --disable is specified.
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "enable"
+    type: "bool"
+    default: false
+    description: "Explicitly enable the job instead of toggling"
+  - name: "disable"
+    type: "bool"
+    default: false
+    description: "Explicitly disable the job instead of toggling"
+
+help:
+  examples:
+    - comment: "Toggle a scheduler job's enabled state"
+      command: "%s scheduler toggle SCH-001"
+    - comment: "Explicitly enable a job via toggle"
+      command: "%s scheduler toggle SCH-001 --enable"
+    - comment: "Output toggle result as JSON"
+      command: "%s scheduler toggle SCH-001 --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+run_e: "runToggle"
+async: true
+common_flags: true
