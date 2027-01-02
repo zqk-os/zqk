@@ -108,6 +108,11 @@ func (u *Updater) apply(ctx context.Context, req TransitionRequest) error {
 		}
 	}
 
+	var fromStatus string
+	if curObj, readErr := provider.Read(ctx, secCtx, req.ID); readErr == nil && curObj != nil {
+		fromStatus, _ = curObj[objects.FieldKeyStatus].(string)
+	}
+
 	updates := map[string]any{objects.FieldKeyStatus: req.ToStatus}
 	opCtx := completionOverrideContext(ctx, secCtx, req)
 
@@ -125,6 +130,7 @@ func (u *Updater) apply(ctx context.Context, req TransitionRequest) error {
 				"error_detail":            metrics.TruncateProcessLifecycleDetail(updErr.Error(), 512),
 			})
 		} else {
+			EnsureStatusTransitionInWAL(u.projectRoot, req.Kind, req.ID, fromStatus, req.ToStatus)
 			var variance float64
 			if v, ok := updates[objects.FieldKeyEffortVariance].(float64); ok {
 				variance = v

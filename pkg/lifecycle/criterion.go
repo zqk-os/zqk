@@ -45,6 +45,7 @@ func completeObjectWithUpdatesAndEmitShockwaves(ctx context.Context, provider st
 	if updateErr := provider.Update(trustedCtx, secCtx, id, updates); updateErr != nil {
 		return nil, false
 	}
+	EnsureStatusTransitionInWAL(projectRoot, kind, id, oldStatus, objects.ObjectStatusComplete)
 	if flushErr := storage.FlushListingIndexForProjectRoot(projectRoot, kind); flushErr != nil {
 		logging.LogSwallowedError(flushErr)
 	}

@@ -114,6 +114,26 @@ func AppendStatusTransition(projectRoot, kind, id, fromStatus, toStatus string) 
 	})
 }
 
+// EnsureStatusTransitionInWAL appends a status_transition event if the lifecycle WAL
+// does not already record toStatus as the latest status for (kind, id).
+// Storage's lifecycle hook normally journals transitions when cmd/zqk/app is bootstrapped;
+// this fallback guarantees WAL parity for auto-completion and shockwave paths even when
+// invoked without that hook.
+func EnsureStatusTransitionInWAL(projectRoot, kind, id, fromStatus, toStatus string) {
+	if strings.TrimSpace(projectRoot) == emptyValue ||
+		strings.TrimSpace(kind) == emptyValue ||
+		strings.TrimSpace(id) == emptyValue ||
+		strings.TrimSpace(toStatus) == emptyValue ||
+		strings.EqualFold(strings.TrimSpace(fromStatus), strings.TrimSpace(toStatus)) {
+		return
+	}
+	InvalidateWALStatusCache(projectRoot)
+	if st, found, err := LookupLatestWALState(projectRoot, kind, id); err == nil && found && strings.EqualFold(st.Status, toStatus) {
+		return
+	}
+	AppendStatusTransition(projectRoot, kind, id, fromStatus, toStatus)
+}
+
 // AppendReferenceLinked appends a reference_linked event to the lifecycle WAL for projectRoot.
 func AppendReferenceLinked(projectRoot, sourceKind, sourceID, targetKind, targetID, fieldName string) {
 	appendLifecycleEvent(projectRoot, &LifecycleEvent{
