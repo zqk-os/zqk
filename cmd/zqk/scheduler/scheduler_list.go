@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -30,16 +29,13 @@ func listJobs(ctx *cli.Context, cmd *cobra.Command) error {
 	}
 
 	// Use global storage cache so we don't create a new storage instance (avoids blocking init and extra load)
-	storageCtx, cancel := context.WithTimeout(pkgctx.NewSystemContext(), 30*time.Second)
+	storageCtx, cancel, storageProvider, secCtx, err := openSchedulerStorage(projectRoot, 30*time.Second)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 
-	storageProvider, err := storagepkg.GetGlobalStorageProviderCache().GetOrCreate(storageCtx, projectRoot)
-	if err != nil {
-		return errfmt.Newf("failed to get storage").Wrap(err)
-	}
-
-	// Create security and storage contexts
-	secCtx := pkgctx.NewSystemSecurityContext()
+	// Create storage context
 	storageCtxObj := ctx.GetStorageContext()
 
 	// List all scheduler_job objects

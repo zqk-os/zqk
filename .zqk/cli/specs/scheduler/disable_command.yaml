@@ -1,0 +1,28 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "disable <job-id>"
+short: "Disable a scheduler job"
+description: |
+  Disable a scheduler job by ID so it will not be dispatched on schedule.
+
+args:
+  type: "exact"
+  count: 1
+
+help:
+  examples:
+    - comment: "Disable a scheduler job"
+      command: "%s scheduler disable SCH-001"
+    - comment: "Disable a scheduler job and output JSON"
+      command: "%s scheduler disable SCH-001 --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+run_e: "runDisable"
+async: true
+common_flags: true
