@@ -434,9 +434,10 @@ func (e *ZQLExecutor) execDeleteStatement(stmt Statement, tx *Transaction, bindi
 	if err != nil {
 		return err
 	}
+	targetKind := normalizeMutationKind(stmt.DeleteKind)
 	mut := Mutation{
 		Action:      ActionRemoveEdge,
-		TargetKind:  stmt.DeleteKind,
+		TargetKind:  targetKind,
 		TargetID:    fmt.Sprintf("%v", idVal),
 		SafetyClass: SafetyDestructive,
 	}
@@ -535,6 +536,7 @@ func (e *ZQLExecutor) execRefPatchStatement(ctx context.Context, stmt Statement,
 	if kind == "" {
 		kind = objects.GetString(existing, objects.FieldKeyKind)
 	}
+	kind = normalizeMutationKind(kind)
 
 	patchFields := make(map[string]any, len(stmt.RefPatch.Payload.Fields))
 	for k, fExpr := range stmt.RefPatch.Payload.Fields {
@@ -868,6 +870,7 @@ func (e *ZQLExecutor) execPromoteStatement(ctx context.Context, stmt Statement, 
 	if kind == "" {
 		kind = objects.GetString(existing, objects.FieldKeyKind)
 	}
+	kind = normalizeMutationKind(kind)
 	currentStatus := objects.GetString(existing, objects.FieldKeyStatus)
 	if strings.EqualFold(currentStatus, targetStatus) {
 		return nil
@@ -1008,7 +1011,7 @@ func (e *ZQLExecutor) buildMutation(u *UpsertExpr, bindings map[string]any) (Mut
 
 	return Mutation{
 		Action:      action,
-		TargetKind:  u.Kind,
+		TargetKind:  normalizeMutationKind(u.Kind),
 		TargetID:    targetID,
 		Fields:      fields,
 		SafetyClass: SafetyWrite,
@@ -1097,7 +1100,7 @@ func (e *ZQLExecutor) resolveExpression(expr ZQLExpression, bindings map[string]
 			res["id"] = targetID
 		}
 		if _, ok := res["kind"]; !ok {
-			res["kind"] = x.Kind
+			res["kind"] = normalizeMutationKind(x.Kind)
 		}
 		return res, nil
 	}
@@ -1105,8 +1108,19 @@ func (e *ZQLExecutor) resolveExpression(expr ZQLExpression, bindings map[string]
 	return nil, fmt.Errorf("unsupported expression type %T", expr)
 }
 
+func normalizeMutationKind(kind string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(kind))
+	if trimmed == "" {
+		return ""
+	}
+	if canonical := objects.GetCanonicalKind(trimmed); strings.TrimSpace(canonical) != "" {
+		return strings.ToLower(strings.TrimSpace(canonical))
+	}
+	return trimmed
+}
+
 func resolveKindIDPrefix(kind string) string {
-	normalized := strings.ToLower(strings.TrimSpace(kind))
+	normalized := normalizeMutationKind(kind)
 	if normalized == "" {
 		return "OBJ"
 	}

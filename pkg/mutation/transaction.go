@@ -487,7 +487,11 @@ func runTransactionPreCheck(ctx context.Context, tx *Transaction, validator Pref
 		if !receipt.Valid {
 			msgs := make([]string, 0, len(receipt.Violations))
 			for _, v := range receipt.Violations {
-				msgs = append(msgs, fmt.Sprintf("%s (%s: %s)", v.FieldPath, v.FailingConstraint, v.Actual))
+				if v.FailingConstraint == "id_pattern_mismatch" && v.Remediation != "" {
+					msgs = append(msgs, v.Remediation)
+				} else {
+					msgs = append(msgs, fmt.Sprintf("%s (%s: %s)", v.FieldPath, v.FailingConstraint, v.Actual))
+				}
 			}
 			return fmt.Errorf("%w: %s", ErrValidationFailed, strings.Join(msgs, "; "))
 		}

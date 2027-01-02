@@ -12,6 +12,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 var defaultMutationIDPattern = regexp.MustCompile(`^[a-zA-Z0-9]+(-[a-zA-Z0-9_-]+)+$`)
@@ -60,6 +61,7 @@ type DefaultPreflightValidator struct {
 	validStatuses      map[string]bool
 	systemFields       map[string]bool
 	idPattern          *regexp.Regexp
+	idValidator        *validation.IDValidator
 	specLoader         *objects.SpecLoader
 	lifecycleLoader    *objects.LifecycleLoader
 	statusResolver     StatusResolverFunc
@@ -118,6 +120,7 @@ func NewDefaultPreflightValidator() *DefaultPreflightValidator {
 			"hash":            true,
 		},
 		idPattern:       defaultMutationIDPattern,
+		idValidator:     validation.NewIDValidator(""),
 		specLoader:      objects.GetGlobalSpecLoader(),
 		lifecycleLoader: objects.GetGlobalLifecycleLoader(),
 	}
@@ -147,6 +150,15 @@ func (v *DefaultPreflightValidator) WithLifecycleLoader(ll *objects.LifecycleLoa
 		return nil
 	}
 	v.lifecycleLoader = ll
+	return v
+}
+
+// WithIDValidator sets the ID validator used for kind-aware ID format validation.
+func (v *DefaultPreflightValidator) WithIDValidator(iv *validation.IDValidator) *DefaultPreflightValidator {
+	if v == nil {
+		return nil
+	}
+	v.idValidator = iv
 	return v
 }
 
@@ -248,15 +260,7 @@ func (v *DefaultPreflightValidator) validateEnvelope(mut *Mutation, receipt *Pre
 	}
 
 	// 3. Validate TargetID format
-	if mut.TargetID != "" && !v.idPattern.MatchString(mut.TargetID) {
-		receipt.Violations = append(receipt.Violations, SchemaViolation{
-			FieldPath:         "target_id",
-			FailingConstraint: "id_pattern_mismatch",
-			Expected:          "formatted identifier conforming to KIND-XXXX or PREFIX-XXXX pattern",
-			Actual:            mut.TargetID,
-			Remediation:       "Ensure target_id follows standard hyphenated prefix format (e.g. BLI-1001)",
-		})
-	}
+	v.validateTargetID(mut, receipt)
 
 	// 4. Validate SafetyClass if present
 	if mut.SafetyClass != "" && !v.validSafetyClasses[mut.SafetyClass] {
@@ -268,6 +272,62 @@ func (v *DefaultPreflightValidator) validateEnvelope(mut *Mutation, receipt *Pre
 			Remediation:       "Use a valid safety class constant or leave unset for default",
 		})
 	}
+}
+
+func (v *DefaultPreflightValidator) validateTargetID(mut *Mutation, receipt *PreflightDiagnosticReceipt) {
+	if mut.TargetID == "" {
+		return
+	}
+	if !v.idPattern.MatchString(mut.TargetID) {
+		receipt.Violations = append(receipt.Violations, SchemaViolation{
+			FieldPath:         "target_id",
+			FailingConstraint: "id_pattern_mismatch",
+			Expected:          "formatted identifier conforming to KIND-XXXX or PREFIX-XXXX pattern",
+			Actual:            mut.TargetID,
+			Remediation:       "Ensure target_id follows standard hyphenated prefix format (e.g. BLI-1001)",
+		})
+		return
+	}
+	if mut.Action != ActionCreateNode && mut.Action != ActionUpdateNode {
+		return
+	}
+	normalizedKind := normalizeMutationKind(mut.TargetKind)
+	if v.idValidator == nil || normalizedKind == "" {
+		return
+	}
+	valid, err := v.idValidator.ValidateID(mut.TargetID, normalizedKind)
+	if err == nil && valid {
+		return
+	}
+	expected := formatExpectedIDPrefixes(v.idValidator.GetValidPrefixes(normalizedKind))
+	msg := formatInvalidIDFormatMessage(normalizedKind, mut.TargetID, expected, err)
+	receipt.Violations = append(receipt.Violations, SchemaViolation{
+		FieldPath:         "target_id",
+		FailingConstraint: "id_pattern_mismatch",
+		Expected:          expected,
+		Actual:            mut.TargetID,
+		Remediation:       msg,
+	})
+}
+
+func formatExpectedIDPrefixes(prefixes []string) string {
+	if len(prefixes) == 1 {
+		return prefixes[0] + "<suffix>"
+	}
+	if len(prefixes) > 1 {
+		return strings.Join(prefixes, ", ")
+	}
+	return "valid kernel ID prefix"
+}
+
+func formatInvalidIDFormatMessage(kind, id, expected string, err error) string {
+	if err != nil {
+		return fmt.Sprintf("invalid ID format for kind %s: %s (%v)", kind, id, err)
+	}
+	if expected != "" && expected != "valid kernel ID prefix" {
+		return fmt.Sprintf("invalid ID format for kind %s: %s (expected %s)", kind, id, expected)
+	}
+	return fmt.Sprintf("invalid ID format for kind %s: %s", kind, id)
 }
 
 func (v *DefaultPreflightValidator) validateFields(ctx context.Context, mut *Mutation, receipt *PreflightDiagnosticReceipt) {
