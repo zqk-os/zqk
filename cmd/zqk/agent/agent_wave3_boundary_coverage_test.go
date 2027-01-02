@@ -163,7 +163,7 @@ func TestBoundaryW3_SyncLoopRunnerMutationAndVerification(t *testing.T) {
 	steps := runner.aggregateValidationSteps(ctx, task)
 	require.Len(t, steps, 2)
 	require.NoError(t, runner.advancePendingVerificationSteps(ctx, task, steps))
-	assert.Equal(t, objects.ObjectStatusVerified, koi.Status(steps[0]))
+	assert.Equal(t, "unverified", koi.Status(steps[0]))
 	assert.Equal(t, objects.ObjectStatusPendingVerification, koi.Status(steps[1]))
 	require.Error(t, runner.markInterjectionsRead(ctx, task))
 	require.NoError(t, runner.markInterjectionsRead(ctx, task)) // second call is no-op

@@ -11,11 +11,12 @@ import (
 // NewAgentNextCommandBuilder creates a new agent_next command
 func NewAgentNextCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("next [task_id]")
-	builder.WithShort("Push an agent task to its next lifecycle state")
-	help := clipkg.DynamicHelpBuilder("Push an agent task to its next lifecycle state")
-	help.WithDescriptionLines("Evaluates the task and advances it via auto-transitions (for example to")
-	help.WithDescriptionLines("pending_verification). On validation failure the default action is wake so")
-	help.WithDescriptionLines("the worker is not left idle.")
+	builder.WithShort("Push an agent task to pending_verification (then finish with agent sync-loop)")
+	help := clipkg.DynamicHelpBuilder("Push an agent task to pending_verification (then finish with agent sync-loop)")
+	help.WithDescriptionLines("Evaluates the task and advances it via auto-transitions to")
+	help.WithDescriptionLines("pending_verification. To verify and finish a pending_verification task")
+	help.WithDescriptionLines("(advancing it to implemented), run `zqk agent sync-loop <task-id>`. On")
+	help.WithDescriptionLines("validation failure the default action is wake so the worker is not left idle.")
 	help.AddExample("Advance a finished task and wake on validation failure", "%s agent next <task-id> --on-validation-failure wake")
 	help.AddExample("Advance with JSON result", "%s agent next <task-id> --format json")
 	help.ExcludeFlag("columns")

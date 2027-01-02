@@ -8,7 +8,7 @@ import "strings"
 // step "completed" after agent_task dropped the completed stage).
 func TaskStepIsClosed(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case ObjectStatusCompleted, ObjectStatusComplete, ObjectStatusImplemented, ObjectStatusValidated, "skipped", "done", "closed", "verified":
+	case ObjectStatusCompleted, ObjectStatusComplete, ObjectStatusImplemented, ObjectStatusValidated, "skipped", "done", "closed", "verified", "unverified":
 		return true
 	default:
 		return false

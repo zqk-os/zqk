@@ -4,7 +4,7 @@ import "testing"
 
 func TestTaskStepIsClosed(t *testing.T) {
 	t.Parallel()
-	closed := []string{"completed", "complete", "implemented", "skipped", "done", "verified", "CLOSED", " Completed "}
+	closed := []string{"completed", "complete", "implemented", "skipped", "done", "verified", "unverified", "CLOSED", " Completed "}
 	for _, s := range closed {
 		if !TaskStepIsClosed(s) {
 			t.Fatalf("TaskStepIsClosed(%q)=false, want true", s)
