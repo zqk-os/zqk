@@ -1,0 +1,28 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "enable <job-id>"
+short: "Enable a scheduler job"
+description: |
+  Enable a scheduler job by ID so it is eligible for scheduled execution.
+
+args:
+  type: "exact"
+  count: 1
+
+help:
+  examples:
+    - comment: "Enable a scheduler job"
+      command: "%s scheduler enable SCH-001"
+    - comment: "Enable a scheduler job and output JSON"
+      command: "%s scheduler enable SCH-001 --format json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+run_e: "runEnable"
+async: true
+common_flags: true

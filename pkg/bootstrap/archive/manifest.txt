@@ -516,7 +516,9 @@
 ./cli_specs/scheduler/convergence/promotion_readiness_command.yaml
 ./cli_specs/scheduler/convergence/record_overseer_run_command.yaml
 ./cli_specs/scheduler/convergence_command.yaml
+./cli_specs/scheduler/disable_command.yaml
 ./cli_specs/scheduler/dump_command.yaml
+./cli_specs/scheduler/enable_command.yaml
 ./cli_specs/scheduler/escalate_command.yaml
 ./cli_specs/scheduler/events/
 ./cli_specs/scheduler/events/health_command.yaml
@@ -554,6 +556,7 @@
 ./cli_specs/scheduler/test_failures/list_command.yaml
 ./cli_specs/scheduler/test_failures/rerun_command.yaml
 ./cli_specs/scheduler/test_failures_command.yaml
+./cli_specs/scheduler/toggle_command.yaml
 ./cli_specs/scheduler/trigger_command.yaml
 ./cli_specs/scheduler/wait_command.yaml
 ./cli_specs/scheduler_command.yaml
