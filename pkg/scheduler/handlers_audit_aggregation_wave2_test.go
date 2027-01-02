@@ -45,7 +45,7 @@ func (m *wave2AuditMockStorage) Count(_ context.Context, _ *pkgctx.SecurityConte
 func (m *wave2AuditMockStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *wave2AuditStorageCtx, filter storagepkg.ListFilter) (*storagepkg.QueryResult, error) {
 	m.mu.Lock()
 	cover := m.coverAuditEvents
-	if !(cover && filter.Kind == objects.KindAuditAggregationMetric) {
+	if !cover || filter.Kind != objects.KindAuditAggregationMetric {
 		m.listCalls++
 	}
 	fn := m.listFn

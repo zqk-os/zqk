@@ -250,8 +250,18 @@ func TestReleaseCoverageExtraRetentionStrategyTolerance(t *testing.T) {
 			t.Fatalf("create audit event %d: %v", i, err)
 		}
 	}
+	aam := map[string]any{
+		objects.FieldKeyID:                     "AAM-retention-coverage",
+		objects.FieldKeyKind:                   objects.KindAuditAggregationMetric,
+		objects.FieldKeySource:                 storagepkg.AuditAggregationMetricSource,
+		objects.FieldKeyAggregationWindowStart: time.Now().UTC().Add(-401 * 24 * time.Hour).Format(time.RFC3339),
+		objects.FieldKeyAggregationWindowEnd:   time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := store.Create(ctx, secCtx, aam); err != nil {
+		t.Fatalf("create audit aggregation metric: %v", err)
+	}
 	if queue := caspkg.GetListingIndexWriteQueueForProjectRoot(root); queue != nil {
-		for _, kind := range []string{objects.KindBucketingStrategy, objects.KindAuditEvent} {
+		for _, kind := range []string{objects.KindBucketingStrategy, objects.KindAuditEvent, objects.KindAuditAggregationMetric} {
 			if err := queue.FlushKind(kind, 5*time.Second); err != nil {
 				t.Fatalf("flush %s listing index: %v", kind, err)
 			}
