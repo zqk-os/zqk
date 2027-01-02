@@ -111,6 +111,13 @@ func (s *auditAggregationSession) loadConfiguration() error {
 		}
 	}
 
+	if s.windowEnd.IsZero() {
+		s.windowEnd = time.Now().UTC()
+	}
+	if s.windowStart.IsZero() {
+		s.windowStart = s.windowEnd.Add(-s.windowDuration)
+	}
+
 	return nil
 }
 
@@ -255,9 +262,6 @@ func (s *auditAggregationSession) determineEffectiveRetention() {
 	const auditEventCountCriticalThreshold = 100000
 	const auditEventCountVeryHighThreshold = 20000
 	const auditEventCountHighThreshold = 5000
-	const aggressiveRetentionCritical = 10 * time.Minute
-	const aggressiveRetentionVeryHigh = 15 * time.Minute
-	const aggressiveRetentionHigh = 30 * time.Minute
 
 	s.effectiveRetention = s.deleteAfterDuration
 	eventFilter := storagepkg.ListFilter{Kind: objects.KindAuditEvent}
@@ -266,7 +270,6 @@ func (s *auditAggregationSession) determineEffectiveRetention() {
 	if s.earlyCountErr == nil && s.deleteAfterDuration > 0 {
 		switch {
 		case s.earlyEventCount > auditEventCountCriticalThreshold:
-			s.effectiveRetention = aggressiveRetentionCritical
 			if s.retentionMaxBatches < 25 {
 				s.retentionMaxBatches = 25
 			}
@@ -274,25 +277,14 @@ func (s *auditAggregationSession) determineEffectiveRetention() {
 				s.catchUpMaxBatches = 12
 			}
 		case s.earlyEventCount > auditEventCountVeryHighThreshold:
-			s.effectiveRetention = aggressiveRetentionVeryHigh
 			if s.retentionMaxBatches < 12 {
 				s.retentionMaxBatches = 12
 			}
 		case s.earlyEventCount > auditEventCountHighThreshold:
-			s.effectiveRetention = aggressiveRetentionHigh
 			if s.retentionMaxBatches < 10 {
 				s.retentionMaxBatches = 10
 			}
 		}
-	}
-
-	if s.effectiveRetention != s.deleteAfterDuration {
-		AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationCountBasedShortenedRetention).
-			JobID(s.job.ID).
-			Int("audit_event_count", s.earlyEventCount).
-			String("effective_retention", s.effectiveRetention.String()).
-			String("configured_retention", s.deleteAfterDuration.String()).
-			Log()
 	}
 
 	s.retentionOutcomeFields = auditAggregationRetentionOutcomeFields(
@@ -608,6 +600,10 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 		String("window_end", s.windowEnd.Format(time.RFC3339)).
 		Log()
 
+	// Aggregate any unaggregated eligible events older than s.windowStart before retention runs,
+	// so events older than the retention cutoff are summarized before being deleted.
+	preWindowRes := s.aggregatePreWindowEvents()
+
 	result, err := s.service.AggregateAuditEvents(s.ctx, s.secCtx, s.storageCtx, s.windowStart, s.windowEnd)
 	if err != nil {
 		errStr := err.Error()
@@ -628,7 +624,7 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 				return nil, errfmt.Newf("aggregation failed with hash mismatch, will retry").Wrap(err)
 			}
 			s.aggregationDegradedNote = OutcomeDegradedNoteHashMismatchPartial
-		case strings.Contains(errStr, "object already exists") || strings.Contains(errStr, "stale CAS index"):
+		case strings.Contains(errStr, "object already exists") || strings.Contains(errStr, "stale CAS index") || strings.Contains(errStr, "overlapping audit_aggregation_metric window"):
 			AuditAggregationLog(s.handler.logger).Warn(LogEventAuditAggregationAggregationMetricStaleCASOK).
 				WithFields(jobLogFieldsWithErr(s.job, err)...).
 				Log()
@@ -656,7 +652,20 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 		}
 	}
 
+	return s.mergePreWindowAndCompleteAggregation(result, preWindowRes)
+}
+
+func (s *auditAggregationSession) mergePreWindowAndCompleteAggregation(result, preWindowRes *storagepkg.AuditAggregationResult) (*storagepkg.AuditAggregationResult, error) {
 	if result == nil {
+		if preWindowRes != nil {
+			AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggregationCompleted).
+				JobID(s.job.ID).
+				Int("events_processed", preWindowRes.EventCount).
+				Int("metrics_created", preWindowRes.MetricsCreated).
+				String("metric_id", preWindowRes.MetricID).
+				Log()
+			return preWindowRes, nil
+		}
 		AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggregationCompletedNoEvents).
 			JobID(s.job.ID).
 			Log()
@@ -667,6 +676,12 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 		return nil, nil
 	}
 
+	if preWindowRes != nil {
+		result.EventCount += preWindowRes.EventCount
+		result.MetricsCreated += preWindowRes.MetricsCreated
+		result.EventsProcessed = append(result.EventsProcessed, preWindowRes.EventsProcessed...)
+	}
+
 	AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggregationCompleted).
 		JobID(s.job.ID).
 		Int("events_processed", result.EventCount).
@@ -675,6 +690,51 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 		Log()
 
 	return result, nil
+}
+
+func (s *auditAggregationSession) aggregatePreWindowEvents() *storagepkg.AuditAggregationResult {
+	if s.windowStart.IsZero() || s.handler == nil || s.handler.storage == nil || s.service == nil {
+		return nil
+	}
+	preWindowFilter := storagepkg.ListFilter{
+		Kind: objects.KindAuditEvent,
+		Filters: map[string]any{
+			objects.FieldKeyCreatedAt: map[string]any{aggFilterOpLessThan: s.windowStart.Format(time.RFC3339)},
+			objects.FieldKeyStatus:    map[string]any{"$in": []string{"completed", objects.FieldKeyFailed, "reverted", "error"}},
+		},
+		SortBy:  objects.FieldKeyCreatedAt,
+		SortAsc: true,
+		Limit:   1,
+	}
+	preList, err := s.handler.storage.List(s.ctx, s.secCtx, s.storageCtx, preWindowFilter)
+	if err != nil || preList == nil || len(preList.Objects) == 0 {
+		return nil
+	}
+	createdAtStr := objects.GetString(preList.Objects[0], objects.FieldKeyCreatedAt)
+	if createdAtStr == emptyValue {
+		return nil
+	}
+	oldestTime, parseErr := time.Parse(time.RFC3339Nano, createdAtStr)
+	if parseErr != nil {
+		oldestTime, parseErr = time.Parse(time.RFC3339, createdAtStr)
+		if parseErr != nil {
+			return nil
+		}
+	}
+	oldestTime = oldestTime.UTC()
+	catchUpEnd := s.windowStart.UTC().Add(-time.Second)
+	if oldestTime.After(catchUpEnd) {
+		return nil
+	}
+	res, aggErr := s.service.AggregateAuditEvents(s.ctx, s.secCtx, s.storageCtx, oldestTime, catchUpEnd)
+	if aggErr != nil {
+		AuditAggregationLog(s.handler.logger).Warn("Pre-window audit event aggregation failed").
+			JobID(s.job.ID).
+			WithError(aggErr).
+			Log()
+		return nil
+	}
+	return res
 }
 
 func (s *auditAggregationSession) runPostAggregationCleanup(result *storagepkg.AuditAggregationResult) {

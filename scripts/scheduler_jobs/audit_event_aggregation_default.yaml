@@ -3,7 +3,8 @@
 id: SCH-audit-event-aggregation
 title: Audit Event Aggregation and Cleanup
 description: |
-  Aggregates audit events into audit_aggregation_metric and optionally archives/deletes source events.
+  Aggregates audit events into audit_aggregation_metric before running retention, and optionally archives/deletes source events.
+  Retention applies after aggregation to aged/unaggregated source events (e.g. events that were never aggregated).
   Uses AGGREGATION_WINDOW (e.g. 1h), RETENTION_DURATION, DELETE_ENABLED from environment_variables.
 job_type: audit_event_aggregation
 trigger_type: timer

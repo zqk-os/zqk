@@ -41,12 +41,12 @@ func RunAuditAggregationViaPipeline(
 		AddStage("INGEST_AND_CONFIG", stageAuditAggIngest).
 		AddStage("PRE_CHECKS", stageAuditAggPreChecks).
 		AddStage("SETUP_PHASES", stageAuditAggSetupPhases).
+		AddStage("AGGREGATION", stageAuditAggAggregation).
+		AddStage("POST_CLEANUP", stageAuditAggPostCleanup).
 		AddStage("RETENTION_FIRST_PASS", stageAuditAggRetentionFirst).
 		AddStage("CATCH_UP", stageAuditAggCatchUp).
 		AddStage("AGGRESSIVE_CLEANUP", stageAuditAggAggressiveCleanup).
 		AddStage("PROACTIVE_CLEANUP", stageAuditAggProactiveCleanup).
-		AddStage("AGGREGATION", stageAuditAggAggregation).
-		AddStage("POST_CLEANUP", stageAuditAggPostCleanup).
 		AddStage("RETENTION_SECOND_PASS", stageAuditAggRetentionSecond).
 		AddStage("FINALIZE", stageAuditAggFinalize).
 		Build()
