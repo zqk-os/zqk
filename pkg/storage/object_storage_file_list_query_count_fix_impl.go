@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -172,7 +173,9 @@ func (f *FileObjectStorage) runStreamListWorker(
 
 func (f *FileObjectStorage) prepareStreamListInputs(filter ListFilter, limit int) (int, []string, error) {
 	effectiveLimit := limit
-	if effectiveLimit <= 0 {
+	if effectiveLimit < 0 {
+		effectiveLimit = math.MaxInt32
+	} else if effectiveLimit == 0 {
 		effectiveLimit = DefaultMaxStreamListLimit
 	}
 	segDir, err := GetStreamSegmentDir(f.projectRoot, filter.Kind)

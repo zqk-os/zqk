@@ -77,14 +77,46 @@ func MapIntToAny(m map[string]int) map[string]any {
 	return out
 }
 
+func intMapFromAny(v any) map[string]int {
+	if v == nil {
+		return nil
+	}
+	if m, ok := v.(map[string]int); ok {
+		return m
+	}
+	if m, ok := v.(map[string]any); ok {
+		return MapFromAnyToInt(m)
+	}
+	return nil
+}
+
+func stringSliceFromAny(v any) []string {
+	if v == nil {
+		return nil
+	}
+	if sl, ok := v.([]string); ok {
+		return sl
+	}
+	if sl, ok := v.([]any); ok {
+		out := make([]string, 0, len(sl))
+		for _, item := range sl {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // mergeIntCountMapField sums integer map counts stored under key across metric1 and metric2 into merged.
 func mergeIntCountMapField(merged, metric1, metric2 map[string]any, key string) {
-	counts1, _ := metric1[key].(map[string]int)
-	counts2, _ := metric2[key].(map[string]int)
+	counts1 := intMapFromAny(metric1[key])
+	counts2 := intMapFromAny(metric2[key])
 	if counts1 == nil && counts2 == nil {
 		return
 	}
-	merged[key] = MergeIntMaps(counts1, counts2)
+	merged[key] = MapIntToAny(MergeIntMaps(counts1, counts2))
 }
 
 func mergeEventAndStatusCounts(merged, metric1, metric2 map[string]any, totalEvents int) {
@@ -106,8 +138,8 @@ func mergeEventAndStatusCounts(merged, metric1, metric2 map[string]any, totalEve
 }
 
 func mergeAggregatedIDsAndWindow(prefix, separator string, merged, metric1, metric2 map[string]any) {
-	ids1, _ := metric1[MergeKeyAggregatedEventIDs].([]string)
-	ids2, _ := metric2[MergeKeyAggregatedEventIDs].([]string)
+	ids1 := stringSliceFromAny(metric1[MergeKeyAggregatedEventIDs])
+	ids2 := stringSliceFromAny(metric2[MergeKeyAggregatedEventIDs])
 	expandedIDs := ExpandIDRanges(prefix, separator, slices.Concat(ids1, ids2))
 	eventsForCompression := make([]map[string]any, len(expandedIDs))
 	for i, id := range expandedIDs {
@@ -115,9 +147,15 @@ func mergeAggregatedIDsAndWindow(prefix, separator string, merged, metric1, metr
 	}
 	merged[MergeKeyAggregatedEventIDs] = CompressEventIDs(prefix, separator, eventsForCompression)
 
-	collectionCount1, _ := metric1[MergeKeyCollectionCount].(int)
-	collectionCount2, _ := metric2[MergeKeyCollectionCount].(int)
+	collectionCount1 := IntFromAny(metric1[MergeKeyCollectionCount])
+	collectionCount2 := IntFromAny(metric2[MergeKeyCollectionCount])
 	merged[MergeKeyCollectionCount] = collectionCount1 + collectionCount2
+
+	firstSeen1, _ := metric1[objects.FieldKeyFirstSeen].(string)
+	firstSeen2, _ := metric2[objects.FieldKeyFirstSeen].(string)
+	if firstSeen1 == "" && firstSeen2 != "" {
+		merged[objects.FieldKeyFirstSeen] = firstSeen2
+	}
 
 	lastSeen1, _ := metric1[MergeKeyLastSeen].(string)
 	lastSeen2, _ := metric2[MergeKeyLastSeen].(string)
@@ -137,7 +175,7 @@ func populateErrorStatsAndTitle(merged map[string]any) {
 	}
 	merged[MergeKeyErrorEventCount] = errorCount
 
-	eventCount, _ := merged[MergeKeyEventCount].(int)
+	eventCount := IntFromAny(merged[MergeKeyEventCount])
 	if eventCount > 0 {
 		merged[MergeKeyErrorRate] = float64(errorCount) / float64(eventCount)
 	} else {
@@ -154,8 +192,8 @@ func MergeMetrics(prefix, separator string, metric1, metric2 map[string]any) map
 	merged := make(map[string]any)
 	maps.Copy(merged, metric1)
 
-	count1, _ := metric1[MergeKeyEventCount].(int)
-	count2, _ := metric2[MergeKeyEventCount].(int)
+	count1 := IntFromAny(metric1[MergeKeyEventCount])
+	count2 := IntFromAny(metric2[MergeKeyEventCount])
 	totalEvents := count1 + count2
 	merged[MergeKeyEventCount] = totalEvents
 

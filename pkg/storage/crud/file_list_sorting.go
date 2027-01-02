@@ -50,6 +50,9 @@ func SortObjects(objList []map[string]any, sortBy string, sortAsc bool) {
 		valJ := objList[j][sortBy]
 
 		if valI == nil && valJ == nil {
+			if sortBy != objects.FieldKeyID {
+				return compareOrderedValues(objList[i][objects.FieldKeyID], objList[j][objects.FieldKeyID], true)
+			}
 			return false
 		}
 		if valI == nil {
@@ -59,7 +62,16 @@ func SortObjects(objList []map[string]any, sortBy string, sortAsc bool) {
 			return true
 		}
 
-		return compareOrderedValues(valI, valJ, sortAsc)
+		if compareOrderedValues(valI, valJ, sortAsc) {
+			return true
+		}
+		if compareOrderedValues(valJ, valI, sortAsc) {
+			return false
+		}
+		if sortBy != objects.FieldKeyID {
+			return compareOrderedValues(objList[i][objects.FieldKeyID], objList[j][objects.FieldKeyID], true)
+		}
+		return false
 	})
 }
 

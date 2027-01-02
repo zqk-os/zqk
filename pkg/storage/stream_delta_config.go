@@ -53,7 +53,28 @@ func getStreamDeltaFieldsForKind(projectRoot, kind string) []string {
 		fromSpec := getRuntimeDeltaFieldsFromSpec(projectRoot, kind)
 		base = mergeSpecRuntimeDeltaInto(base, fromSpec)
 	}
+	if kind == objects.KindAuditAggregationMetric {
+		base = mergeSpecRuntimeDeltaInto(base, builtinAuditAggregationMetricDeltaFields())
+	}
 	return base
+}
+
+func builtinAuditAggregationMetricDeltaFields() []string {
+	return []string{
+		objects.FieldKeyAggregationWindowStart,
+		objects.FieldKeyAggregationWindowEnd,
+		objects.FieldKeyFirstSeen,
+		objects.FieldKeyLastSeen,
+		objects.FieldKeySource,
+		objects.FieldKeyEventCount,
+		objects.FieldKeyAggregatedEventIDs,
+		objects.FieldKeyEventTypeCounts,
+		objects.FieldKeyStatusCounts,
+		objects.FieldKeyObjectKindCounts,
+		objects.FieldKeyOperationCounts,
+		objects.FieldKeyErrorEventCount,
+		objects.FieldKeyErrorRate,
+	}
 }
 
 func resolveConfiguredStreamDeltaFields(cfg streamDeltaFieldsByKind, kind string) []string {
@@ -138,6 +159,8 @@ func builtinMetricDeltaFields() []string {
 		objects.FieldKeyWindowStart, objects.FieldKeyWindowEnd, objects.FieldKeyFirstSeen, objects.FieldKeyLastSeen,
 		objects.FieldKeyAggregationWindowStart, objects.FieldKeyAggregationWindowEnd,
 		ConstStreamAggregatedEntryCount, objects.FieldKeyEventCount, objects.FieldKeyEventTypeCounts, objects.FieldKeyMetricType,
+		objects.FieldKeyStatusCounts, objects.FieldKeyObjectKindCounts, objects.FieldKeyOperationCounts,
+		objects.FieldKeyErrorEventCount, objects.FieldKeyErrorRate, objects.FieldKeyAggregatedEventIDs,
 		objects.FieldKeyTitle, objects.FieldKeyDescription, objects.FieldKeySummary,
 		objects.FieldKeyCollectionCount,
 		objects.FieldKeySource,

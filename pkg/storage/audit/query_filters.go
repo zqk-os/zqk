@@ -20,8 +20,8 @@ const (
 func CreatedAtInclusiveWindow(start, end time.Time) map[string]any {
 	return map[string]any{
 		objects.FieldKeyCreatedAt: map[string]any{
-			FilterOpGte: start.Format(time.RFC3339),
-			FilterOpLte: end.Format(time.RFC3339),
+			FilterOpGte: start.UTC().Format(time.RFC3339Nano),
+			FilterOpLte: end.UTC().Format(time.RFC3339Nano),
 		},
 	}
 }
@@ -30,7 +30,7 @@ func CreatedAtInclusiveWindow(start, end time.Time) map[string]any {
 func CreatedAtBefore(cutoff time.Time) map[string]any {
 	return map[string]any{
 		objects.FieldKeyCreatedAt: map[string]any{
-			FilterOpLt: cutoff.Format(time.RFC3339),
+			FilterOpLt: cutoff.UTC().Format(time.RFC3339Nano),
 		},
 	}
 }
