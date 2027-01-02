@@ -24,6 +24,10 @@ func NewFeedPendingCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("agent-id", "", "", "Swarm seat id")
 	builder.AddStringFlag("persona-ref", "", "", "Optional persona id for seat matching")
 	builder.AddIntFlag("limit", "", 20, "Max items per inbox/outbox list")
+	builder.AddStringFlag("server", "", "", "Remote feed HTTP API base URL (e.g. https://127.0.0.1:8787)")
+	builder.AddStringFlag("tls-cert", "", "", "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)")
+	builder.AddStringFlag("tls-key", "", "", "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)")
+	builder.AddStringFlag("tls-ca", "", "", "Path to CA certificate PEM file for verifying the remote server (env: ZQK_MCP_TLS_CA)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

@@ -311,6 +311,28 @@ Launch the private HTTP server for IDE sidecar integration:
 zqk feed serve --listen "127.0.0.1:8787" --token "secret-token-key"
 ```
 
+### Recipe 5: Internode Project CA mTLS (`zqk feed serve --require-mtls`)
+
+Authenticate remote feed clients (`steer`, `pending`, `ack`, `wake`) using session-bound X.509 certificates signed by the Project CA:
+
+```bash
+# 1. Initialize human-controlled Project CA (.zqk/pki/ca.crt, CA key in SecretStore)
+zqk ca init
+
+# 2. Issue a session-bound client certificate for a remote worker seat
+zqk agent cert issue --session SES-123 --account ACC-123 --seat worker-01 --roles worker --out-dir /certs/worker-01
+
+# 3. Start feed serve requiring Project CA mTLS (disables bearer-token fallback)
+zqk feed serve --listen "0.0.0.0:8787" --tls-cert /certs/server.crt --tls-key /certs/server.key --require-mtls
+
+# 4. Invoke remote feed client commands over mTLS
+zqk feed steer --server https://host:8787 --tls-cert /certs/worker-01/cert.pem --tls-key /certs/worker-01/key.pem --tls-ca .zqk/pki/ca.crt --agent-id worker-01 --to-agent-id worker-01 --message "mTLS steer"
+zqk feed pending --server https://host:8787 --tls-cert /certs/worker-01/cert.pem --tls-key /certs/worker-01/key.pem --tls-ca .zqk/pki/ca.crt --agent-id worker-01
+
+# 5. Revoke session/cert (fail-closed rejection on subsequent requests)
+zqk agent cert revoke --session SES-123 --reason "session ended"
+```
+
 ---
 
 ## Verification & Statement Coverage Invariant

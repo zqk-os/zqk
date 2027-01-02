@@ -34,6 +34,10 @@ func NewFeedSteerCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("reprime", "", false, "Tag steering guidance for in-flight agent context re-priming")
 	builder.AddStringFlag("delegation-id", "", "", "Signed delegation grant ID (DGR-...) authorizing this steering instruction")
 	builder.AddStringFlag("instruction-class", "", "", "Instruction class checked against the delegation grant (defaults to steering when --delegation-id is set)")
+	builder.AddStringFlag("server", "", "", "Remote feed HTTP API base URL (e.g. https://127.0.0.1:8787)")
+	builder.AddStringFlag("tls-cert", "", "", "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)")
+	builder.AddStringFlag("tls-key", "", "", "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)")
+	builder.AddStringFlag("tls-ca", "", "", "Path to CA certificate PEM file for verifying the remote server (env: ZQK_MCP_TLS_CA)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +27,35 @@ func NewSteerCmd() *cobra.Command {
 }
 
 func runFeedSteer(cmd *cobra.Command, _ []string) error {
+	var preFlags clipkg.FlagBag
+	httpTarget, err := resolveFeedHTTPClientTarget(cmd, &preFlags)
+	if err != nil {
+		return err
+	}
+	if httpTarget.explicit {
+		p, err := parsePeerEventFlags(cmd, &preFlags)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(p.message) == "" {
+			return errfmt.Errorf("missing required parameter: message")
+		}
+		if strings.TrimSpace(p.agentID) == "" {
+			return errfmt.Errorf("--agent-id is required for remote feed steer")
+		}
+		resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, "/v1/feed/steer", map[string]any{
+			"message":        p.message,
+			"agent_id":       strings.TrimSpace(p.agentID),
+			"feed_id":        strings.TrimSpace(p.feedID),
+			"to_agent_id":    strings.TrimSpace(p.toAgentID),
+			"no_ack":         p.noAck,
+			"await_peer_ack": p.awaitPeerAck,
+		})
+		if err != nil {
+			return errfmt.Newf("feed steer").Wrap(err)
+		}
+		return cli.FormatOutput(cmd, resp)
+	}
 	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		p, err := parsePeerEventFlags(cmd, flags)
 		if err != nil {

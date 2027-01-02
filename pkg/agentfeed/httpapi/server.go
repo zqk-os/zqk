@@ -438,6 +438,17 @@ func (s *Server) authenticateMTLSRequest(r *http.Request) (pki.AgentCertClaims, 
 	if expectedProj := strings.TrimSpace(s.cfg.ExpectedProjectID); expectedProj != "" && claims.ProjectID != expectedProj {
 		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate project_id %q does not match expected %q", claims.ProjectID, expectedProj)
 	}
+	var serialStr string
+	if leaf.SerialNumber != nil {
+		serialStr = leaf.SerialNumber.String()
+	}
+	revoked, revErr := pki.IsCertRevoked(s.cfg.ProjectRoot, claims.SessionID, serialStr)
+	if revErr != nil {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS revocation check failed: %v", revErr)
+	}
+	if revoked {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate or session %q is revoked", claims.SessionID)
+	}
 	if s.cfg.SessionVerifier != nil {
 		if err := s.cfg.SessionVerifier.VerifySession(r.Context(), claims.SessionID, claims.AccountID); err != nil {
 			return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS session verification failed: %v", err)

@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -21,6 +22,42 @@ func NewAckCmd() *cobra.Command {
 }
 
 func runFeedAck(cmd *cobra.Command, args []string) error {
+	var preFlags clipkg.FlagBag
+	httpTarget, err := resolveFeedHTTPClientTarget(cmd, &preFlags)
+	if err != nil {
+		return err
+	}
+	if httpTarget.explicit {
+		inReplyTo := strings.TrimSpace(preFlags.String(cmd, "in-reply-to"))
+		agentID := strings.TrimSpace(preFlags.String(cmd, "agent-id"))
+		personaRef := strings.TrimSpace(preFlags.String(cmd, "persona-ref"))
+		summary := preFlags.String(cmd, "summary")
+		if err := preFlags.Err(); err != nil {
+			return err
+		}
+		if inReplyTo == "" {
+			return errfmt.Errorf("--in-reply-to is required")
+		}
+		if agentID == "" {
+			return errfmt.Errorf("--agent-id is required")
+		}
+		if personaRef == "" {
+			return errfmt.Errorf("--persona-ref is required")
+		}
+		if err := agentfeed.ValidateFeedEventID(inReplyTo); err != nil {
+			return err
+		}
+		resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, "/v1/feed/ack", map[string]any{
+			"in_reply_to": inReplyTo,
+			"agent_id":    agentID,
+			"persona_ref": personaRef,
+			"summary":     summary,
+		})
+		if err != nil {
+			return errfmt.Newf("feed ack").Wrap(err)
+		}
+		return cli.FormatOutput(cmd, resp)
+	}
 	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		inReplyTo := strings.TrimSpace(flags.String(cmd, "in-reply-to"))
 		agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))

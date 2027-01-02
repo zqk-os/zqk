@@ -1,6 +1,9 @@
 package feed
 
 import (
+	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,6 +23,35 @@ func NewPendingCmd() *cobra.Command {
 }
 
 func runFeedPending(cmd *cobra.Command, args []string) error {
+	var preFlags clipkg.FlagBag
+	httpTarget, err := resolveFeedHTTPClientTarget(cmd, &preFlags)
+	if err != nil {
+		return err
+	}
+	if httpTarget.explicit {
+		agentID := strings.TrimSpace(preFlags.String(cmd, "agent-id"))
+		personaRef := strings.TrimSpace(preFlags.String(cmd, "persona-ref"))
+		limit := preFlags.Int(cmd, "limit")
+		if err := preFlags.Err(); err != nil {
+			return err
+		}
+		if agentID == "" {
+			return errfmt.Errorf("--agent-id is required")
+		}
+		q := url.Values{}
+		q.Set("agent_id", agentID)
+		if personaRef != "" {
+			q.Set("persona_ref", personaRef)
+		}
+		if limit > 0 {
+			q.Set("limit", fmt.Sprintf("%d", limit))
+		}
+		resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodGet, "/v1/feed/pending?"+q.Encode(), nil)
+		if err != nil {
+			return errfmt.Newf("feed pending").Wrap(err)
+		}
+		return cli.FormatOutput(cmd, resp)
+	}
 	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		agentID := strings.TrimSpace(flags.String(cmd, "agent-id"))
 		personaRef := flags.String(cmd, "persona-ref")
