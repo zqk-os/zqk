@@ -16,6 +16,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 const (
@@ -138,15 +139,19 @@ func doRemoteFeedJSON(ctx context.Context, target feedHTTPClientTarget, method, 
 		return nil, errfmt.Newf("read remote feed response").Wrap(err)
 	}
 	var parsed map[string]any
+	var parseErr error
 	if len(bytes.TrimSpace(raw)) > 0 {
-		_ = json.Unmarshal(raw, &parsed)
+		parseErr = json.Unmarshal(raw, &parsed)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errMsg := strings.TrimSpace(string(raw))
-		if msg, ok := parsed["error"].(string); ok && strings.TrimSpace(msg) != "" {
+		if msg := strings.TrimSpace(objects.GetString(parsed, "error")); msg != "" {
 			errMsg = msg
 		}
 		return nil, errfmt.Errorf("remote feed %s %s returned HTTP %d: %s", method, path, resp.StatusCode, errMsg)
+	}
+	if parseErr != nil {
+		return nil, errfmt.Newf("decode remote feed response").Wrap(parseErr)
 	}
 	if parsed == nil {
 		parsed = map[string]any{}

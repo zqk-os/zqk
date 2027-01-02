@@ -34,23 +34,31 @@ func runFeedWake(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if httpTarget.explicit {
-		p, err := parsePeerEventFlags(cmd, &preFlags)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(p.message) == "" {
-			return errfmt.Errorf("missing required parameter: message")
-		}
-		resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, "/v1/feed/wake", map[string]any{
-			"message":     p.message,
-			"agent_id":    strings.TrimSpace(p.agentID),
-			"to_agent_id": strings.TrimSpace(p.toAgentID),
-		})
-		if err != nil {
-			return errfmt.Newf("feed wake").Wrap(err)
-		}
-		return cli.FormatOutput(cmd, resp)
+		return runRemoteFeedWake(cmd, &preFlags, httpTarget)
 	}
+	return runLocalFeedWake(cmd)
+}
+
+func runRemoteFeedWake(cmd *cobra.Command, flags *clipkg.FlagBag, httpTarget feedHTTPClientTarget) error {
+	p, err := parsePeerEventFlags(cmd, flags)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.message) == "" {
+		return errfmt.Errorf("missing required parameter: message")
+	}
+	resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, "/v1/feed/wake", map[string]any{
+		"message":     p.message,
+		"agent_id":    strings.TrimSpace(p.agentID),
+		"to_agent_id": strings.TrimSpace(p.toAgentID),
+	})
+	if err != nil {
+		return errfmt.Newf("feed wake").Wrap(err)
+	}
+	return cli.FormatOutput(cmd, resp)
+}
+
+func runLocalFeedWake(cmd *cobra.Command) error {
 	root, profile, err := resolveFeedWakeRootAndProfile(cmd)
 	if err != nil {
 		return err
