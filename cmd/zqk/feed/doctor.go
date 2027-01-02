@@ -344,9 +344,11 @@ func buildDiscordHealthSummary(
 			"webhook_url_source": webhookSrc,
 			"public_key_source":  pubSrc,
 		},
-		"channel_configured":   channelID != "",
-		"guild_configured":     guildID != "",
-		"allowlist_configured": allowlistOK,
+		"channel_configured":        channelID != "",
+		"guild_configured":          guildID != "",
+		"allowlist_configured":      allowlistOK,
+		"gateway_ready":             botSrc != discordSourceMissing,
+		"gateway_filter_configured": guildID != "" || channelID != "" || allowlistOK,
 	}
 	if channelID != "" {
 		summary["default_channel_id"] = channelID
@@ -413,7 +415,8 @@ func probeDiscordLiveHealth(
 		summary["bot_user"] = user
 	}
 
-	if gwRes, gerr := probeGateway(ctx, botToken, "", bridge.DefaultDiscordGatewayIntents); gerr != nil {
+	gwURL := strings.TrimSpace(getenv(envBridgeDiscordGatewayURL))
+	if gwRes, gerr := probeGateway(ctx, botToken, gwURL, bridge.DefaultDiscordGatewayIntents); gerr != nil {
 		redacted := redactBridgeSecretsInError(gerr, botToken)
 		summary["gateway_ok"] = false
 		summary["gateway_error"] = redacted
