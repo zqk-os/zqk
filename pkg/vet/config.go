@@ -16,6 +16,14 @@ type GatesConfig struct {
 	Payload     PayloadConfig     `yaml:"payload"`
 	DocScrutiny DocScrutinyConfig `yaml:"doc_scrutiny"`
 	ConfigSync  ConfigSyncConfig  `yaml:"config_sync"`
+	QAAST       QAASTConfig       `yaml:"qa_ast"`
+}
+
+// QAASTConfig configures default targets for the qa_ast verification suite
+// when invoked without explicit file or package arguments.
+type QAASTConfig struct {
+	DefaultTargets []string `yaml:"default_targets"`
+	ExcludeTests   bool     `yaml:"exclude_tests"`
 }
 
 // ConfigSyncConfig configures the config_sync verification suite.
@@ -188,5 +196,19 @@ func DefaultConfig() *GatesConfig {
 		ConfigSync: ConfigSyncConfig{
 			Enabled: true,
 		},
+		QAAST: QAASTConfig{
+			DefaultTargets: defaultQAASTTargets(),
+			ExcludeTests:   true,
+		},
+	}
+}
+
+func defaultQAASTTargets() []string {
+	return []string{
+		"pkg/vet",
+		"pkg/releasegate",
+		"pkg/community",
+		"pkg/validation/qa",
+		"cmd/zqk-vet",
 	}
 }

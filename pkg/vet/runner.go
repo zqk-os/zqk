@@ -68,7 +68,7 @@ func (r *Runner) Run(opts RunOptions) (*Report, error) {
 		case "config_sync":
 			findings, err = CheckConfigSync(r.Root, r.Config, r.RootCommand)
 		case suiteQAAST:
-			findings, err = CheckQAAST(r.Root, opts.Files)
+			findings, err = checkQAASTWithConfig(r.Root, r.Config, opts.Files)
 		default:
 			return nil, fmt.Errorf("unknown vet suite: %s", suite)
 		}
@@ -361,10 +361,14 @@ func (r *Runner) normalizeSuites(suites []string) []string {
 	var res []string
 	for _, s := range suites {
 		s = strings.TrimSpace(strings.ToLower(s))
-		if s == "all" {
-			return []string{"hygiene", "tree_police", "payload", "config_sync"}
+		switch s {
+		case "all":
+			return []string{"hygiene", "tree_police", "payload", "docs", "config_sync", "qa_ast"}
+		case "default":
+			res = append(res, "hygiene", "tree_police", "payload", "config_sync")
+		default:
+			res = append(res, s)
 		}
-		res = append(res, s)
 	}
 	return res
 }
