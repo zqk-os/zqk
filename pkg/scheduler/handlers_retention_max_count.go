@@ -136,16 +136,17 @@ func (h *RetentionToleranceHandler) lookupOldestIDsNoProtect(jobID, kind string,
 	return nil
 }
 
-// enforceMaxCountViaHVNoProtect uses CAS OldestIDs or high-volume cache when protect_statuses is empty.
-// Returns handled=true when this path completed enforcement (caller should return totalDeleted, nil).
-func (h *RetentionToleranceHandler) enforceMaxCountViaHVNoProtect(
+// enforceMaxCountHVWithIDs filters audit_event candidates by aggregation coverage,
+// deletes batches up to toDelete, and invalidates/logs on progress.
+func (h *RetentionToleranceHandler) enforceMaxCountHVWithIDs(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
 	jobID, kind string,
-	toDelete, batchSize int,
-	bulkDeleteWorkers, maxCount int,
+	idsToDelete []string,
+	toDelete, batchSize, bulkDeleteWorkers, maxCount int,
+	skipProtect bool,
+	candidateEvent, errEvent, successEvent string,
 ) (totalDeleted int, handled bool) {
-	idsToDelete := h.lookupOldestIDsNoProtect(jobID, kind, toDelete)
 	if len(idsToDelete) == 0 {
 		return 0, false
 	}
@@ -159,15 +160,22 @@ func (h *RetentionToleranceHandler) enforceMaxCountViaHVNoProtect(
 			return 0, true
 		}
 	}
+	if candidateEvent != emptyValue {
+		RetentionToleranceLog(h.logger).Info(candidateEvent).
+			JobID(jobID).
+			Kind(kind).
+			CandidateCount(len(idsToDelete)).
+			Log()
+	}
 	totalDeleted = h.deleteMaxCountIDBatches(
 		ctx, secCtx, jobID, kind, idsToDelete, toDelete, batchSize, bulkDeleteWorkers,
-		true, LogEventRetentionToleranceBulkDeleteMaxCountPathFailed,
+		skipProtect, errEvent,
 	)
 	if totalDeleted > 0 {
 		if cache := storagepkg.GetGlobalHighVolumeEventCache(); cache != nil {
 			cache.InvalidateForProject(h.projectRoot)
 		}
-		RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceEnforcedMaxCountDeletedOldestObjects).
+		RetentionToleranceLog(h.logger).Info(successEvent).
 			JobID(jobID).
 			Kind(kind).
 			Deleted(totalDeleted).
@@ -176,6 +184,26 @@ func (h *RetentionToleranceHandler) enforceMaxCountViaHVNoProtect(
 		return totalDeleted, true
 	}
 	return 0, false
+}
+
+// enforceMaxCountViaHVNoProtect uses CAS OldestIDs or high-volume cache when protect_statuses is empty.
+// Returns handled=true when this path completed enforcement (caller should return totalDeleted, nil).
+func (h *RetentionToleranceHandler) enforceMaxCountViaHVNoProtect(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	jobID, kind string,
+	toDelete, batchSize int,
+	bulkDeleteWorkers, maxCount int,
+) (totalDeleted int, handled bool) {
+	idsToDelete := h.lookupOldestIDsNoProtect(jobID, kind, toDelete)
+	return h.enforceMaxCountHVWithIDs(
+		ctx, secCtx, jobID, kind, idsToDelete,
+		toDelete, batchSize, bulkDeleteWorkers, maxCount,
+		true,
+		emptyValue,
+		LogEventRetentionToleranceBulkDeleteMaxCountPathFailed,
+		LogEventRetentionToleranceEnforcedMaxCountDeletedOldestObjects,
+	)
 }
 
 // enforceMaxCountViaHVWithProtect uses the high-volume cache excluding protect_statuses when populated.
@@ -193,41 +221,14 @@ func (h *RetentionToleranceHandler) enforceMaxCountViaHVWithProtect(
 		return 0, false
 	}
 	idsToDelete := cache.QueryOldestByKindExcludingStatus(kind, toDelete, protectStatuses)
-	if len(idsToDelete) == 0 {
-		return 0, false
-	}
-	if kind == objects.KindAuditEvent {
-		coverage, ok := loadAuditAggregationCoverage(ctx, h.storage, secCtx, nil)
-		if !ok || len(coverage) == 0 {
-			return 0, true
-		}
-		idsToDelete = coverage.filterIDs(ctx, h.storage, secCtx, idsToDelete)
-		if len(idsToDelete) == 0 {
-			return 0, true
-		}
-	}
-	RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceUsingHVCacheExcludeProtectMaxCount).
-		JobID(jobID).
-		Kind(kind).
-		CandidateCount(len(idsToDelete)).
-		Log()
-	totalDeleted = h.deleteMaxCountIDBatches(
-		ctx, secCtx, jobID, kind, idsToDelete, toDelete, batchSize, bulkDeleteWorkers,
-		false, LogEventRetentionToleranceBulkDeleteMaxCountCachePathFailed,
+	return h.enforceMaxCountHVWithIDs(
+		ctx, secCtx, jobID, kind, idsToDelete,
+		toDelete, batchSize, bulkDeleteWorkers, maxCount,
+		false,
+		LogEventRetentionToleranceUsingHVCacheExcludeProtectMaxCount,
+		LogEventRetentionToleranceBulkDeleteMaxCountCachePathFailed,
+		LogEventRetentionToleranceEnforcedMaxCountDeletedOldestCacheExcludeProtect,
 	)
-	if totalDeleted > 0 {
-		if c := storagepkg.GetGlobalHighVolumeEventCache(); c != nil {
-			c.InvalidateForProject(h.projectRoot)
-		}
-		RetentionToleranceLog(h.logger).Info(LogEventRetentionToleranceEnforcedMaxCountDeletedOldestCacheExcludeProtect).
-			JobID(jobID).
-			Kind(kind).
-			Deleted(totalDeleted).
-			MaxCount(maxCount).
-			Log()
-		return totalDeleted, true
-	}
-	return 0, false
 }
 
 func (h *RetentionToleranceHandler) resolveKindCountForMaxCount(
