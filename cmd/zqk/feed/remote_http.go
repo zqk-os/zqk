@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -31,29 +32,81 @@ type feedHTTPClientTarget struct {
 	explicit bool
 }
 
+func resolveFeedClientTLSOptions(cmd *cobra.Command, flags *clipkg.FlagBag) (mcp.ClientTLSOptions, error) {
+	var certFlag, keyFlag, caFlag string
+	if cmd != nil {
+		if cmd.Flags().Lookup("tls-cert") != nil {
+			certFlag = strings.TrimSpace(flags.String(cmd, "tls-cert"))
+		}
+		if cmd.Flags().Lookup("tls-key") != nil {
+			keyFlag = strings.TrimSpace(flags.String(cmd, "tls-key"))
+		}
+		if cmd.Flags().Lookup("tls-ca") != nil {
+			caFlag = strings.TrimSpace(flags.String(cmd, "tls-ca"))
+		}
+	}
+	if err := flags.Err(); err != nil {
+		return mcp.ClientTLSOptions{}, err
+	}
+	return mcp.ResolveClientTLSOptions(certFlag, keyFlag, caFlag), nil
+}
+
 func resolveFeedHTTPClientTarget(cmd *cobra.Command, flags *clipkg.FlagBag) (feedHTTPClientTarget, error) {
-	var serverURL, certFlag, keyFlag, caFlag string
+	var serverURL string
 	if cmd != nil && cmd.Flags().Lookup(feedClientFlagServer) != nil {
 		serverURL = strings.TrimSpace(flags.String(cmd, feedClientFlagServer))
 	}
-	if cmd != nil && cmd.Flags().Lookup("tls-cert") != nil {
-		certFlag = strings.TrimSpace(flags.String(cmd, "tls-cert"))
-	}
-	if cmd != nil && cmd.Flags().Lookup("tls-key") != nil {
-		keyFlag = strings.TrimSpace(flags.String(cmd, "tls-key"))
-	}
-	if cmd != nil && cmd.Flags().Lookup("tls-ca") != nil {
-		caFlag = strings.TrimSpace(flags.String(cmd, "tls-ca"))
-	}
-	if err := flags.Err(); err != nil {
+	tlsOpts, err := resolveFeedClientTLSOptions(cmd, flags)
+	if err != nil {
 		return feedHTTPClientTarget{}, err
 	}
-	tlsOpts := mcp.ResolveClientTLSOptions(certFlag, keyFlag, caFlag)
 	return feedHTTPClientTarget{
 		baseURL:  strings.TrimRight(serverURL, "/"),
 		tlsOpts:  tlsOpts,
 		explicit: serverURL != "",
 	}, nil
+}
+
+func dispatchRemoteOrLocalFeed(
+	cmd *cobra.Command,
+	remoteFn func(cmd *cobra.Command, flags *clipkg.FlagBag, target feedHTTPClientTarget) error,
+	localFn func() error,
+) error {
+	var preFlags clipkg.FlagBag
+	httpTarget, err := resolveFeedHTTPClientTarget(cmd, &preFlags)
+	if err != nil {
+		return err
+	}
+	if httpTarget.explicit {
+		return remoteFn(cmd, &preFlags, httpTarget)
+	}
+	return localFn()
+}
+
+func executeRemotePeerEventPost(
+	cmd *cobra.Command,
+	flags *clipkg.FlagBag,
+	httpTarget feedHTTPClientTarget,
+	opName string,
+	endpoint string,
+	buildPayload func(p peerEventFlags) (map[string]any, error),
+) error {
+	p, err := parsePeerEventFlags(cmd, flags)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.message) == "" {
+		return errfmt.Errorf("missing required parameter: message")
+	}
+	payload, err := buildPayload(p)
+	if err != nil {
+		return err
+	}
+	resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, endpoint, payload)
+	if err != nil {
+		return errfmt.Newf("%s", opName).Wrap(err)
+	}
+	return cli.FormatOutput(cmd, resp)
 }
 
 func (t feedHTTPClientTarget) buildHTTPClient() (*http.Client, string, error) {

@@ -1,7 +1,6 @@
 package feed
 
 import (
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -27,42 +26,38 @@ func NewSteerCmd() *cobra.Command {
 }
 
 func runFeedSteer(cmd *cobra.Command, _ []string) error {
-	var preFlags clipkg.FlagBag
-	httpTarget, err := resolveFeedHTTPClientTarget(cmd, &preFlags)
-	if err != nil {
-		return err
-	}
-	if httpTarget.explicit {
-		return runRemoteFeedSteer(cmd, &preFlags, httpTarget)
-	}
-	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
-		return runLocalFeedSteer(cmd, proc, root, flags)
-	})(cmd, nil)
+	return dispatchRemoteOrLocalFeed(
+		cmd,
+		runRemoteFeedSteer,
+		func() error {
+			return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
+				return runLocalFeedSteer(cmd, proc, root, flags)
+			})(cmd, nil)
+		},
+	)
 }
 
 func runRemoteFeedSteer(cmd *cobra.Command, flags *clipkg.FlagBag, httpTarget feedHTTPClientTarget) error {
-	p, err := parsePeerEventFlags(cmd, flags)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(p.message) == "" {
-		return errfmt.Errorf("missing required parameter: message")
-	}
-	if strings.TrimSpace(p.agentID) == "" {
-		return errfmt.Errorf("--agent-id is required for remote feed steer")
-	}
-	resp, err := doRemoteFeedJSON(cmd.Context(), httpTarget, http.MethodPost, "/v1/feed/steer", map[string]any{
-		"message":        p.message,
-		"agent_id":       strings.TrimSpace(p.agentID),
-		"feed_id":        strings.TrimSpace(p.feedID),
-		"to_agent_id":    strings.TrimSpace(p.toAgentID),
-		"no_ack":         p.noAck,
-		"await_peer_ack": p.awaitPeerAck,
-	})
-	if err != nil {
-		return errfmt.Newf("feed steer").Wrap(err)
-	}
-	return cli.FormatOutput(cmd, resp)
+	return executeRemotePeerEventPost(
+		cmd,
+		flags,
+		httpTarget,
+		"feed steer",
+		"/v1/feed/steer",
+		func(p peerEventFlags) (map[string]any, error) {
+			if strings.TrimSpace(p.agentID) == "" {
+				return nil, errfmt.Errorf("--agent-id is required for remote feed steer")
+			}
+			return map[string]any{
+				"message":        p.message,
+				"agent_id":       strings.TrimSpace(p.agentID),
+				"feed_id":        strings.TrimSpace(p.feedID),
+				"to_agent_id":    strings.TrimSpace(p.toAgentID),
+				"no_ack":         p.noAck,
+				"await_peer_ack": p.awaitPeerAck,
+			}, nil
+		},
+	)
 }
 
 func runLocalFeedSteer(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {

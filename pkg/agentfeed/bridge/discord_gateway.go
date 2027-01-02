@@ -292,6 +292,11 @@ type DiscordGatewayClient struct {
 	hasSeq           bool
 }
 
+// NewDiscordGateway is an alias for NewDiscordGatewayClient.
+func NewDiscordGateway(cfg DiscordGatewayConfig) (*DiscordGatewayClient, error) {
+	return NewDiscordGatewayClient(cfg)
+}
+
 // NewDiscordGatewayClient validates cfg and constructs a DiscordGatewayClient.
 func NewDiscordGatewayClient(cfg DiscordGatewayConfig) (*DiscordGatewayClient, error) {
 	token := strings.TrimSpace(cfg.BotToken)

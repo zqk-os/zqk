@@ -26,29 +26,32 @@ const (
 	envBridgeReplayWindowSeconds  = "ZQK_BRIDGE_REPLAY_WINDOW_SECONDS"
 	envBridgeAllowlist            = "ZQK_BRIDGE_ALLOWLIST"
 
-	envBridgeTwilioAccountSID        = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeTwilioFromNumber        = "ZQK_BRIDGE_TWILIO_FROM_NUMBER"
-	envBridgeTwilioBaseURL           = "ZQK_BRIDGE_TWILIO_BASE_URL"
-	envBridgeSMSEndpointURL          = "ZQK_BRIDGE_SMS_ENDPOINT_URL"
-	envBridgeSMSFromNumber           = "ZQK_BRIDGE_SMS_FROM_NUMBER"
-	envBridgeSMSBearerToken          = "ZQK_BRIDGE_SMS_BEARER_TOKEN"  //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackWebhookURL         = "ZQK_BRIDGE_SLACK_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackBotToken           = "ZQK_BRIDGE_SLACK_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeSlackDefaultChannel     = "ZQK_BRIDGE_SLACK_DEFAULT_CHANNEL"
-	envBridgeSlackBaseURL            = "ZQK_BRIDGE_SLACK_BASE_URL"
-	envBridgeTelegramBotToken        = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeTelegramDefaultChatID   = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
-	envBridgeTelegramBaseURL         = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
-	envBridgeDiscordBotToken         = "ZQK_BRIDGE_DISCORD_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeDiscordWebhookURL       = "ZQK_BRIDGE_DISCORD_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeDiscordPublicKey        = "ZQK_BRIDGE_DISCORD_PUBLIC_KEY"  //nolint:gosec // env var name, not a hardcoded credential
-	envBridgeDiscordDefaultChannelID = "ZQK_BRIDGE_DISCORD_DEFAULT_CHANNEL_ID"
-	envBridgeDiscordGuildID          = "ZQK_BRIDGE_DISCORD_GUILD_ID"
-	envBridgeDiscordBaseURL          = "ZQK_BRIDGE_DISCORD_BASE_URL"
-	envBridgeEgressDLQPath           = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
-	envBridgeApproverAllowlist       = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
-	envBridgeCommandAllowlist        = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
-	envBridgeAlertRulesFile          = "ZQK_BRIDGE_ALERT_RULES_FILE"
+	envBridgeTwilioAccountSID         = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeTwilioFromNumber         = "ZQK_BRIDGE_TWILIO_FROM_NUMBER"
+	envBridgeTwilioBaseURL            = "ZQK_BRIDGE_TWILIO_BASE_URL"
+	envBridgeSMSEndpointURL           = "ZQK_BRIDGE_SMS_ENDPOINT_URL"
+	envBridgeSMSFromNumber            = "ZQK_BRIDGE_SMS_FROM_NUMBER"
+	envBridgeSMSBearerToken           = "ZQK_BRIDGE_SMS_BEARER_TOKEN"  //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackWebhookURL          = "ZQK_BRIDGE_SLACK_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackBotToken            = "ZQK_BRIDGE_SLACK_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackDefaultChannel      = "ZQK_BRIDGE_SLACK_DEFAULT_CHANNEL"
+	envBridgeSlackBaseURL             = "ZQK_BRIDGE_SLACK_BASE_URL"
+	envBridgeTelegramBotToken         = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeTelegramDefaultChatID    = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
+	envBridgeTelegramBaseURL          = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
+	envBridgeDiscordBotToken          = "ZQK_BRIDGE_DISCORD_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordWebhookURL        = "ZQK_BRIDGE_DISCORD_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordPublicKey         = "ZQK_BRIDGE_DISCORD_PUBLIC_KEY"  //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeDiscordDefaultChannelID  = "ZQK_BRIDGE_DISCORD_DEFAULT_CHANNEL_ID"
+	envBridgeDiscordGuildID           = "ZQK_BRIDGE_DISCORD_GUILD_ID"
+	envBridgeDiscordBaseURL           = "ZQK_BRIDGE_DISCORD_BASE_URL"
+	envBridgeDiscordGatewayURL        = "ZQK_BRIDGE_DISCORD_GATEWAY_URL"
+	envBridgeDiscordAllowedGuildIDs   = "ZQK_BRIDGE_DISCORD_ALLOWED_GUILD_IDS"
+	envBridgeDiscordAllowedChannelIDs = "ZQK_BRIDGE_DISCORD_ALLOWED_CHANNEL_IDS"
+	envBridgeEgressDLQPath            = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
+	envBridgeApproverAllowlist        = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
+	envBridgeCommandAllowlist         = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
+	envBridgeAlertRulesFile           = "ZQK_BRIDGE_ALERT_RULES_FILE"
 
 	// SecretStore relative keys for bridge provider credentials (keychain-first resolution).
 	secretKeyBridgeTwilioAuthToken      = "bridge/twilio/auth_token"      //nolint:gosec // secretstore key name, not a hardcoded credential
@@ -651,4 +654,198 @@ func buildAlertRouterFromEnv(rulesFileOverride string, egressRouter *bridge.Egre
 		return nil, 0, errfmt.Errorf("bridge alert router: %s", bridge.RedactString(err.Error()))
 	}
 	return router, len(rs.Rules), nil
+}
+
+type discordGatewayEnvSummary struct {
+	GatewayURL        string
+	AllowedGuildIDs   []string
+	AllowedChannelIDs []string
+	AllowlistFiltered bool
+}
+
+func parseCommaSeparatedIDs(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, allowlistEntrySeparator)
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		if id := strings.TrimSpace(part); id != "" {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				out = append(out, id)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func resolveDiscordGatewayFilterIDs(
+	multiEnvVar string,
+	singleEnvVar string,
+	metaFallback string,
+	getenv func(string) string,
+) []string {
+	if ids := parseCommaSeparatedIDs(getenv(multiEnvVar)); len(ids) > 0 {
+		return ids
+	}
+	if single := strings.TrimSpace(getenv(singleEnvVar)); single != "" {
+		return []string{single}
+	}
+	if fallback := strings.TrimSpace(metaFallback); fallback != "" {
+		return []string{fallback}
+	}
+	return nil
+}
+
+// buildDiscordGatewayWithStoreAndRoot constructs an optional Discord Gateway v10
+// WebSocket ingress client when a Discord bot token is configured via SecretStore
+// or ZQK_BRIDGE_DISCORD_BOT_TOKEN. Returns (nil, zero, nil) when no bot token is set.
+func buildDiscordGatewayWithStoreAndRoot(
+	ctx context.Context,
+	store secretstore.Store,
+	projectRoot string,
+	securityGate *bridge.SecurityGate,
+	egressRouter *bridge.EgressRouter,
+	cmdDispatcher *bridge.CommandDispatcher,
+	threadStore bridge.ThreadStore,
+	getenv func(string) string,
+) (*bridge.DiscordGatewayClient, discordGatewayEnvSummary, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	botToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
+	if err != nil {
+		return nil, discordGatewayEnvSummary{}, err
+	}
+	if botToken == "" {
+		return nil, discordGatewayEnvSummary{}, nil
+	}
+
+	var meta discordBridgeMetadata
+	if strings.TrimSpace(projectRoot) != "" {
+		meta = loadDiscordBridgeMetadata(projectRoot)
+	}
+	allowedGuilds := resolveDiscordGatewayFilterIDs(envBridgeDiscordAllowedGuildIDs, envBridgeDiscordGuildID, meta.GuildID, getenv)
+	allowedChannels := resolveDiscordGatewayFilterIDs(envBridgeDiscordAllowedChannelIDs, envBridgeDiscordDefaultChannelID, meta.DefaultChannelID, getenv)
+	gwURL := strings.TrimSpace(getenv(envBridgeDiscordGatewayURL))
+
+	onMessage := newDiscordGatewayMessageHandler(projectRoot, securityGate, egressRouter, cmdDispatcher, threadStore)
+	client, err := bridge.NewDiscordGateway(bridge.DiscordGatewayConfig{
+		BotToken:          botToken,
+		GatewayURL:        gwURL,
+		AllowedGuildIDs:   allowedGuilds,
+		AllowedChannelIDs: allowedChannels,
+		SecurityGate:      securityGate,
+		ProjectRoot:       projectRoot,
+		OnMessage:         onMessage,
+	})
+	if err != nil {
+		return nil, discordGatewayEnvSummary{}, errfmt.Errorf("discord gateway: %s", redactBridgeSecretsInError(err, botToken))
+	}
+
+	resolvedURL := gwURL
+	if resolvedURL == "" {
+		resolvedURL = bridge.DefaultDiscordGatewayURL
+	}
+	return client, discordGatewayEnvSummary{
+		GatewayURL:        resolvedURL,
+		AllowedGuildIDs:   allowedGuilds,
+		AllowedChannelIDs: allowedChannels,
+		AllowlistFiltered: securityGate != nil,
+	}, nil
+}
+
+const discordGatewayEgressTimeout = 10 * time.Second
+
+func newDiscordGatewayMessageHandler(
+	projectRoot string,
+	securityGate *bridge.SecurityGate,
+	egressRouter *bridge.EgressRouter,
+	cmdDispatcher *bridge.CommandDispatcher,
+	threadStore bridge.ThreadStore,
+) func(context.Context, bridge.IngressMessage) error {
+	root := strings.TrimSpace(projectRoot)
+	return func(ctx context.Context, msg bridge.IngressMessage) error {
+		var binding bridge.IdentityBinding
+		if securityGate != nil {
+			resolved, err := securityGate.ResolveSender(bridge.ChannelDiscord, msg.FromUser)
+			if err == nil {
+				binding = resolved
+			}
+		}
+
+		if cmdDispatcher != nil {
+			if _, isCmd, parseCmdErr := bridge.ParseCommand(msg.Text); isCmd || parseCmdErr != nil {
+				var identityPtr *bridge.IdentityBinding
+				if binding.AccountID != "" {
+					bCopy := binding
+					identityPtr = &bCopy
+				}
+				cmdReq := bridge.NewCommandRequestFromIngress(msg, true, identityPtr)
+				cmdRes, dispatchErr := cmdDispatcher.Dispatch(ctx, cmdReq)
+				if dispatchErr != nil && strings.TrimSpace(cmdRes.ReplyText) == "" {
+					cmdRes.ReplyText = dispatchErr.Error()
+				}
+				replyText := bridge.RedactString(cmdRes.ReplyText)
+				if egressRouter != nil && strings.TrimSpace(replyText) != "" {
+					reply := cmdRes.Reply
+					reply.Text = replyText
+					egressMsg := reply.ToEgressMessage(cmdRes.AuditEntry.TargetID)
+					if egressMsg.Target == "" {
+						egressMsg.Target = strings.TrimSpace(msg.Metadata[bridge.MetaKeyDiscordChannelID])
+					}
+					dCtx, cancel := context.WithTimeout(ctx, discordGatewayEgressTimeout)
+					defer cancel()
+					if derr := egressRouter.Dispatch(dCtx, egressMsg); derr != nil {
+						return errfmt.Errorf("discord gateway command egress: %s", bridge.RedactString(derr.Error()))
+					}
+				}
+				return nil
+			}
+		}
+
+		in, err := bridge.ToSteerInput(root, msg)
+		if err != nil {
+			return err
+		}
+		if binding.AccountID != "" {
+			in.Sender = binding.AccountID
+			if binding.PersonaRef != "" {
+				in.PersonaRef = binding.PersonaRef
+			}
+		}
+		if threadStore != nil && strings.TrimSpace(msg.ThreadID) != "" {
+			rec, created, terr := threadStore.ResolveOrCreate(
+				string(bridge.ChannelDiscord),
+				msg.ThreadID,
+				msg.ExternalID,
+				msg.FromUser,
+				msg.Metadata,
+			)
+			if terr != nil {
+				return terr
+			}
+			in.FeedThreadID = rec.FeedThreadID
+			feedMeta := map[string]any{
+				agentfeed.JSONFieldFeedThreadID:  rec.FeedThreadID,
+				agentfeed.JSONFieldThreadCreated: created,
+				"channel":                        rec.Channel,
+				"thread_id":                      rec.ExternalThreadID,
+			}
+			for k, v := range rec.ReplyMetadata {
+				if _, reserved := feedMeta[k]; !reserved {
+					feedMeta[k] = v
+				}
+			}
+			in.Metadata = feedMeta
+		}
+
+		_, err = agentfeed.AppendEvent(in)
+		return err
+	}
 }
