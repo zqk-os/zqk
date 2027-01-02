@@ -31,6 +31,7 @@ func NewFeedServeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("tls-cert", "", "", "Path to TLS server certificate PEM file (enables HTTPS/TLS when paired with --tls-key)")
 	builder.AddStringFlag("tls-key", "", "", "Path to TLS server private key PEM file")
 	builder.AddStringFlag("tls-ca", "", "", "Path to Project CA certificate PEM file for mTLS client verification (defaults to .zqk/pki/ca.crt when --require-mtls is set)")
+	builder.AddStringFlag("mtls-crl", "", "", "Path to Project CA revocation list (JSON revoked.json or PEM/DER X.509 CRL; defaults to .zqk/pki/revoked.json)")
 	builder.AddBoolFlag("require-mtls", "", false, "Require verified Project CA mTLS client certificate on all authenticated requests (disables bearer-token fallback)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output"})
 	cmd := builder.Build()

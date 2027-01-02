@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -26,8 +27,10 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pki"
 	"github.com/zqk-os/zqk/pkg/secretstore"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 type httpapiMockSessionStorage struct {
@@ -434,4 +437,91 @@ func TestHTTPAPI_ProjectCA_MTLS_And_SessionVerification(t *testing.T) {
 		perSrv.Handler().ServeHTTP(rrPer, reqRole)
 		assert.Equal(t, http.StatusUnauthorized, rrPer.Code)
 	})
+}
+
+func TestMTLSAuth_ProjectCACRLRevocation(t *testing.T) {
+	root := t.TempDir()
+	projectID := "PRJ-MTLS-CRL-001"
+	accountID := "ACC-CRL-001"
+	sessionID := "SES-CRL-001"
+
+	store := secretstore.NewMemoryStore()
+	caCert, err := pki.InitProjectCA(context.Background(), store, root, projectID)
+	require.NoError(t, err)
+
+	issued, err := pki.IssueAgentCert(context.Background(), store, root, pki.AgentCertRequest{
+		ProjectID: projectID,
+		AccountID: accountID,
+		SeatID:    "worker-crl-1",
+		SessionID: sessionID,
+		Roles:     []string{"agent"},
+		TTL:       2 * time.Hour,
+	})
+	require.NoError(t, err)
+
+	secretKey, err := secretstore.FormatKey(projectID, pki.SecretNamespacePKI, pki.SecretKeyProjectCAKey)
+	require.NoError(t, err)
+	caKeyPEM, err := store.Get(context.Background(), secretKey)
+	require.NoError(t, err)
+	block, _ := pem.Decode([]byte(caKeyPEM))
+	require.NotNil(t, block)
+	caKey, err := x509.ParseECPrivateKey(block.Bytes)
+	require.NoError(t, err)
+
+	// Missing explicit CRL file fails closed at server creation.
+	_, err = New(Config{
+		ProjectRoot:         root,
+		EnableProjectCAMTLS: true,
+		RequireClientCert:   true,
+		ProjectCACRLFile:    filepath.Join(t.TempDir(), "missing.crl"),
+		DisableRateLimit:    true,
+		SkipMCPProbe:        true,
+	})
+	require.Error(t, err)
+
+	// Write empty PEM CRL initially -> request succeeds.
+	crlPath := filepath.Join(t.TempDir(), "project.crl.pem")
+	now := time.Now().UTC()
+	emptyCRL, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+	}, caCert, caKey)
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFileAtomic(crlPath, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: emptyCRL}), paths.FilePerm644))
+
+	srv, err := New(Config{
+		ProjectRoot:         root,
+		EnableProjectCAMTLS: true,
+		RequireClientCert:   true,
+		ProjectCACRLFile:    crlPath,
+		DisableRateLimit:    true,
+		SkipMCPProbe:        true,
+	})
+	require.NoError(t, err)
+
+	req := newLoopbackRequest(http.MethodGet, pathFeedPending+"?agent_id=worker-crl-1", nil)
+	req.TLS = &tls.ConnectionState{
+		HandshakeComplete: true,
+		VerifiedChains:    [][]*x509.Certificate{{issued.Certificate}},
+	}
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusOK, rr.Code)
+
+	// Revoke the leaf serial in the CRL -> rejected with 401 before expiry.
+	revokedCRL, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(2),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+		RevokedCertificateEntries: []x509.RevocationListEntry{
+			{SerialNumber: issued.Certificate.SerialNumber, RevocationTime: now},
+		},
+	}, caCert, caKey)
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFileAtomic(crlPath, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: revokedCRL}), paths.FilePerm644))
+
+	rrRevoked := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrRevoked, req)
+	assert.Equal(t, http.StatusUnauthorized, rrRevoked.Code)
 }

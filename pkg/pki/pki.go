@@ -3,6 +3,7 @@
 package pki
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -637,30 +638,92 @@ func RevocationListPath(projectRoot string) string {
 
 // LoadRevocationList reads and parses .zqk/pki/revoked.json, returning an empty list when absent.
 func LoadRevocationList(path string) (RevocationList, error) {
-	data, err := fileutil.ReadFile(path)
+	list, err := LoadProjectRevocations(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return RevocationList{}, nil
 		}
-		return RevocationList{}, fmt.Errorf("read revocation list: %w", err)
-	}
-	var list RevocationList
-	if len(data) == 0 {
-		return list, nil
-	}
-	if err := json.Unmarshal(data, &list); err != nil {
-		return RevocationList{}, fmt.Errorf("parse revocation list: %w", err)
+		return RevocationList{}, err
 	}
 	return list, nil
+}
+
+// LoadProjectRevocations reads and parses a Project CA revocation file (either JSON
+// RevocationList from .zqk/pki/revoked.json or a PEM/DER-encoded X.509 CRL).
+func LoadProjectRevocations(path string) (RevocationList, error) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return RevocationList{}, fmt.Errorf("read revocation list: %w", err)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return RevocationList{}, nil
+	}
+	if block, _ := pem.Decode(trimmed); block != nil {
+		if block.Type != "X509 CRL" {
+			return RevocationList{}, fmt.Errorf("parse revocation list: unexpected PEM block %q", block.Type)
+		}
+		crl, err := x509.ParseRevocationList(block.Bytes)
+		if err != nil {
+			return RevocationList{}, fmt.Errorf("parse X.509 CRL: %w", err)
+		}
+		return revocationListFromX509CRL(crl), nil
+	}
+	if trimmed[0] == '{' {
+		var list RevocationList
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return RevocationList{}, fmt.Errorf("parse revocation list: %w", err)
+		}
+		return list, nil
+	}
+	if crl, err := x509.ParseRevocationList(data); err == nil {
+		return revocationListFromX509CRL(crl), nil
+	}
+	return RevocationList{}, fmt.Errorf("parse revocation list: unrecognized format in %q", path)
+}
+
+func revocationListFromX509CRL(crl *x509.RevocationList) RevocationList {
+	if crl == nil || len(crl.RevokedCertificateEntries) == 0 {
+		return RevocationList{}
+	}
+	entries := make([]RevocationEntry, 0, len(crl.RevokedCertificateEntries))
+	for _, entry := range crl.RevokedCertificateEntries {
+		if entry.SerialNumber == nil {
+			continue
+		}
+		revAt := ""
+		if !entry.RevocationTime.IsZero() {
+			revAt = entry.RevocationTime.UTC().Format(time.RFC3339)
+		}
+		entries = append(entries, RevocationEntry{
+			Serial:    entry.SerialNumber.String(),
+			RevokedAt: revAt,
+		})
+	}
+	return RevocationList{Entries: entries}
 }
 
 // IsCertRevoked reports whether either sessionID or serial appears in .zqk/pki/revoked.json.
 // Fail-closed: returns an error if the revocation list exists but cannot be read or parsed.
 func IsCertRevoked(projectRoot, sessionID, serial string) (bool, error) {
-	if strings.TrimSpace(projectRoot) == "" {
-		return false, nil
+	return IsCertRevokedWithCRL(projectRoot, "", sessionID, serial)
+}
+
+// IsCertRevokedWithCRL reports whether either sessionID or serial appears in crlPath
+// (when non-empty, fail-closed if missing/corrupt) or the project's default .zqk/pki/revoked.json.
+func IsCertRevokedWithCRL(projectRoot, crlPath, sessionID, serial string) (bool, error) {
+	var (
+		list RevocationList
+		err  error
+	)
+	if trimmedCRL := strings.TrimSpace(crlPath); trimmedCRL != "" {
+		list, err = LoadProjectRevocations(trimmedCRL)
+	} else {
+		if strings.TrimSpace(projectRoot) == "" {
+			return false, nil
+		}
+		list, err = LoadRevocationList(RevocationListPath(projectRoot))
 	}
-	list, err := LoadRevocationList(RevocationListPath(projectRoot))
 	if err != nil {
 		return false, err
 	}

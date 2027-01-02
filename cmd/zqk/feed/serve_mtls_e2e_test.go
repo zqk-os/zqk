@@ -2,9 +2,11 @@ package feed
 
 import (
 	stdctx "context"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -82,7 +84,7 @@ func TestFeedServeAndRemoteClients_MTLSFlagParityAndValidation(t *testing.T) {
 	for _, tc := range serveCases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := tc.buildCmd()
-			for _, flagName := range []string{"tls-cert", "tls-key", "tls-ca", "require-mtls"} {
+			for _, flagName := range []string{"tls-cert", "tls-key", "tls-ca", "mtls-crl", "require-mtls"} {
 				require.NotNil(t, cmd.Flags().Lookup(flagName), "%s missing --%s", tc.name, flagName)
 			}
 			assertSpecBuilderFlagParity(t, filepath.Join(repoRoot, tc.specRel), cmd)
@@ -325,6 +327,147 @@ func TestFeedServe_ProjectCAMTLS_E2E(t *testing.T) {
 	}, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, fileutil.WriteFileAtomic(pki.RevocationListPath(tempDir), revokedList, paths.FilePerm644))
+
+	_, err = executeFeedCommand(
+		t, t.TempDir(), provider,
+		"pending",
+		"--server", serverURL,
+		"--tls-cert", clientCert,
+		"--tls-key", clientKey,
+		"--tls-ca", caPath,
+		"--agent-id", seatID,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "401")
+}
+
+func TestFeedServe_MTLSCRLFlagValidationAndLiveRejection(t *testing.T) {
+	tempDir, provider := initSeededFeedTestProject(t)
+
+	// Negative flag validation: --mtls-crl requires --tls-cert/--tls-key and --tls-ca/--require-mtls.
+	_, err := executeFeedCommand(t, tempDir, provider, "serve", "--mtls-crl", "/tmp/ca.crl")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--mtls-crl")
+
+	_, err = executeFeedCommand(t, tempDir, provider, "serve", "--tls-cert", "/tmp/c.crt", "--tls-key", "/tmp/c.key", "--mtls-crl", "/tmp/ca.crl")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--require-mtls")
+
+	// E2E: feed serve --mtls-crl with X.509 PEM CRL rejects revoked serial with 401.
+	projectID := "PRJ-SERVE-CRL-394"
+	sessionID := "ZS-SERVE-CRL-394"
+	accountID := "ACC-SERVE-CRL-394"
+	seatID := "worker-crl-394"
+	seedFeedServeMTLSProject(t, tempDir, provider, projectID, sessionID, accountID)
+
+	store := secretstore.NewMemoryStore()
+	caCert, err := pki.InitProjectCA(stdctx.Background(), store, tempDir, projectID)
+	require.NoError(t, err)
+	caPath := pki.ProjectCACertPath(tempDir)
+
+	secretKey, err := secretstore.FormatKey(projectID, pki.SecretNamespacePKI, pki.SecretKeyProjectCAKey)
+	require.NoError(t, err)
+	caKeyPEM, err := store.Get(stdctx.Background(), secretKey)
+	require.NoError(t, err)
+	block, _ := pem.Decode([]byte(caKeyPEM))
+	require.NotNil(t, block)
+	caKey, err := x509.ParseECPrivateKey(block.Bytes)
+	require.NoError(t, err)
+
+	certDir := t.TempDir()
+	srvCert, srvKey := issueServerCertFromProjectCA(t, store, tempDir, projectID, certDir)
+	issued, err := pki.IssueAgentCert(stdctx.Background(), store, tempDir, pki.AgentCertRequest{
+		ProjectID:  projectID,
+		AccountID:  accountID,
+		SeatID:     seatID,
+		SessionID:  sessionID,
+		PersonaRef: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		Roles:      []string{"agent"},
+		TTL:        2 * time.Hour,
+	})
+	require.NoError(t, err)
+	clientDir := filepath.Join(certDir, "client")
+	require.NoError(t, fileutil.MkdirAll(clientDir, paths.DirPerm755))
+	clientCert := filepath.Join(clientDir, "cert.pem")
+	clientKey := filepath.Join(clientDir, "key.pem")
+	require.NoError(t, fileutil.WriteFileAtomic(clientCert, issued.CertPEM, paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFileAtomic(clientKey, issued.KeyPEM, paths.FilePerm600))
+
+	// Write empty CRL first.
+	crlPath := filepath.Join(certDir, "project.crl.pem")
+	now := time.Now().UTC()
+	emptyCRL, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+	}, caCert, caKey)
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFileAtomic(crlPath, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: emptyCRL}), paths.FilePerm644))
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	listenAddr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	serverURL := "https://" + listenAddr
+
+	serveCtx, serveCancel := stdctx.WithCancel(stdctx.Background())
+	serveErrCh := make(chan error, 1)
+	goroutinelabels.NewGoroutine("test_feed_serve_mtls_crl_e2e", "feed serve mTLS CRL E2E").
+		StartSimple(func() {
+			_, sErr := executeFeedCommandWithContext(
+				t, serveCtx, tempDir, provider,
+				"serve",
+				"--listen", listenAddr,
+				"--tls-cert", srvCert,
+				"--tls-key", srvKey,
+				"--mtls-crl", crlPath,
+				"--require-mtls",
+			)
+			serveErrCh <- sErr
+		})
+	t.Cleanup(func() {
+		serveCancel()
+		select {
+		case sErr := <-serveErrCh:
+			assert.NoError(t, sErr)
+		case <-time.After(5 * time.Second):
+			t.Errorf("feed serve did not exit cleanly")
+		}
+	})
+
+	testkit.Eventually(t, 3*time.Second, 15*time.Millisecond, func() bool {
+		c, dialErr := net.DialTimeout("tcp", listenAddr, 100*time.Millisecond)
+		if dialErr != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	})
+
+	// Before revocation: pending succeeds.
+	_, err = executeFeedCommand(
+		t, t.TempDir(), provider,
+		"pending",
+		"--server", serverURL,
+		"--tls-cert", clientCert,
+		"--tls-key", clientKey,
+		"--tls-ca", caPath,
+		"--agent-id", seatID,
+		"--format", "json",
+	)
+	require.NoError(t, err)
+
+	// Update CRL with client serial -> rejected with 401 before expiry.
+	revokedCRL, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(2),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+		RevokedCertificateEntries: []x509.RevocationListEntry{
+			{SerialNumber: issued.Certificate.SerialNumber, RevocationTime: now},
+		},
+	}, caCert, caKey)
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFileAtomic(crlPath, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: revokedCRL}), paths.FilePerm644))
 
 	_, err = executeFeedCommand(
 		t, t.TempDir(), provider,

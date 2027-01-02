@@ -22,6 +22,7 @@ func NewFeedCmd() *cobra.Command {
 	cmd.AddCommand(NewDoctorCmd())
 	cmd.AddCommand(NewBridgeCmd())
 	cmd.AddCommand(NewBridgeIngestCmd())
+	cmd.AddCommand(NewBridgeSecretCmd())
 	cmd.AddCommand(NewServeCmd())
 	cmd.AddCommand(NewWatchCmd())
 	cmd.AddCommand(NewWakeCmd())

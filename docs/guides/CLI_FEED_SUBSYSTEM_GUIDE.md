@@ -29,9 +29,10 @@ The `zqk feed` command family provides a complete CLI toolkit for agent correspo
 | `zqk feed pending` | Diagnostic Inspection | Inspects inbox and outbox message queues, unacknowledged items, and next-action hints | `--agent-id`, `--persona-ref`, `--limit` |
 | `zqk feed tail` | Diagnostic Inspection | Read-only, bounded tail of `agent_feed` events (oldest first) with identical table/json/yaml payloads; fails closed with a usage hint on out-of-range input | `--limit` (1..500, default 20), `--since` (>0..720h, default 24h), `--event-type`, `--agent-id`, `--to-agent-id` |
 | `zqk feed watch` | Event Streaming Loop | Subscribes to the live MCP daemon TCP socket, tailing events and executing auto-ack loops | `--agent-id`, `--persona-ref`, `--tcp`, `--auto-ack` |
-| `zqk feed serve` | Network Membrane | Hosts a private, authenticated HTTP/JSON server exposing feed operations to IDE sidecars | `--listen`, `--token` |
+| `zqk feed serve` | Network Membrane | Hosts a private, authenticated HTTP/JSON server exposing feed operations to IDE sidecars | `--listen`, `--token`, `--token-file`, `--tls-cert`, `--tls-key`, `--tls-ca`, `--mtls-crl`, `--require-mtls` |
 | `zqk feed doctor` | Health & Self-Healing | Inspects feed health, validates default persona seating, audits live process PIDs, and auto-expires stale peer-ack awaits so `feed_health` recovers | `--refresh-seats`, `--prune-stale-awaits`, `--auto-expire`, `--stale-threshold`, `--auto-expire-ttl`, `--dry-run` |
 | `zqk feed bridge-ingest` | Ingress Normalization | Ingests external webhook payloads (Slack, Teams, Telegram, Signal, Generic) into feed events | `--channel`, `--payload`, `--payload-file`, `--agent-id`, `--to-agent-id`, `--feed-id`, `--no-ack`, `--no-wake` |
+| `zqk feed bridge-secret` | Credential Hygiene | Stores (`set`), inspects redacted (`status`), and deletes (`delete`) omnichannel bridge tokens in OS keychain/keyring via `pkg/secretstore` without echoing secrets | `set --from-stdin`, `set --env`, `status --channel`, `delete` |
 
 ---
 
@@ -322,8 +323,8 @@ zqk ca init
 # 2. Issue a session-bound client certificate for a remote worker seat
 zqk agent cert issue --session SES-123 --account ACC-123 --seat worker-01 --roles worker --out-dir /certs/worker-01
 
-# 3. Start feed serve requiring Project CA mTLS (disables bearer-token fallback)
-zqk feed serve --listen "0.0.0.0:8787" --tls-cert /certs/server.crt --tls-key /certs/server.key --require-mtls
+# 3. Start feed serve requiring Project CA mTLS (disables bearer-token fallback; enforces .zqk/pki/revoked.json or --mtls-crl)
+zqk feed serve --listen "0.0.0.0:8787" --tls-cert /certs/server.crt --tls-key /certs/server.key --require-mtls --mtls-crl .zqk/pki/revoked.json
 
 # 4. Invoke remote feed client commands over mTLS
 zqk feed steer --server https://host:8787 --tls-cert /certs/worker-01/cert.pem --tls-key /certs/worker-01/key.pem --tls-ca .zqk/pki/ca.crt --agent-id worker-01 --to-agent-id worker-01 --message "mTLS steer"
@@ -336,6 +337,15 @@ zqk agent cert revoke --session SES-123 --reason "session ended"
 ---
 
 ## Keychain-First Bridge Credentials & Project CA mTLS Claims
+
+Manage omnichannel bridge credentials in OS keychain/keyring (`pkg/secretstore`) without echoing secrets:
+
+```bash
+printf '%s' "$DISCORD_BOT_TOKEN" | zqk feed bridge-secret set bridge/discord/bot_token --from-stdin
+zqk feed bridge-secret set slack_bot_token --env ZQK_BRIDGE_SLACK_BOT_TOKEN
+zqk feed bridge-secret status -f json
+zqk feed bridge-secret delete bridge/discord/bot_token
+```
 
 - **Project CA Extended Claims (`pkg/pki`, `pkg/agentfeed/httpapi`):** Verified client certificates carry `agent_id`/seat, `session_id`, `persona_ref`, `account_id`, and `roles` claims enforced by `httpapi` mTLS middleware (rejecting revoked sessions, project/account/persona/role mismatches, and seat/persona impersonation while preserving backward compatibility for non-mTLS local mode).
 - **Keychain-First Bridge Credentials (`pkg/secretstore`):** Omnichannel bridge credentials (Discord `ZQK_BRIDGE_DISCORD_BOT_TOKEN` / `ZQK_DISCORD_BOT_TOKEN`, Slack, Twilio, SMS, Telegram, and Generic HMAC) are resolved from OS keychain/keyring before environment variable fallback. Run `zqk feed doctor` to inspect `secretstore` availability and per-credential source (`secretstore`, `env`, or `missing`) without exposing secret values.

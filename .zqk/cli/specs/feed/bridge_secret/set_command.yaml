@@ -1,0 +1,36 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "set <key>"
+short: "Store a bridge credential in SecretStore without echoing"
+description: |
+  Stores a bridge credential (by secretstore key, short name, or env var name) in
+  the OS keychain or encrypted vault. Reads from --from-stdin, --env, piped stdin,
+  or a hidden interactive terminal prompt. Secret values are never echoed.
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "from-stdin"
+    type: "bool"
+    default: false
+    description: "Read secret value from stdin"
+  - name: "env"
+    type: "string"
+    default: ""
+    description: "Read secret value from the named environment variable"
+
+help:
+  examples:
+    - comment: "Store Discord bot token from stdin"
+      command: "printf '%s' \"$DISCORD_BOT_TOKEN\" | %s feed bridge-secret set bridge/discord/bot_token --from-stdin"
+    - comment: "Store Slack signing secret from an environment variable"
+      command: "%s feed bridge-secret set slack_signing_secret --env ZQK_BRIDGE_SLACK_SIGNING_SECRET"
+    - comment: "Store Telegram bot token interactively"
+      command: "%s feed bridge-secret set bridge/telegram/bot_token"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+common_flags: true

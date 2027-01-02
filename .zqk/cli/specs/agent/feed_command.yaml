@@ -50,6 +50,8 @@ subcommands:
     spec_ref: feed/bridge_command.yaml
   - name: bridge-ingest
     spec_ref: feed/bridge_ingest_command.yaml
+  - name: bridge-secret
+    spec_ref: feed/bridge_secret_command.yaml
   - name: serve
     spec_ref: feed/serve_command.yaml
   - name: watch

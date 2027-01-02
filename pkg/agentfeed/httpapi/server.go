@@ -88,6 +88,8 @@ type Config struct {
 	TLSKeyFile  string
 	// ProjectCACertFile optionally overrides .zqk/pki/ca.crt for internode mTLS client-cert verification.
 	ProjectCACertFile string
+	// ProjectCACRLFile optionally overrides .zqk/pki/revoked.json with an explicit JSON revocation list or X.509 CRL file.
+	ProjectCACRLFile string
 	// EnableProjectCAMTLS enables Project CA mTLS client-cert verification using .zqk/pki/ca.crt
 	// (or ProjectCACertFile when set).
 	EnableProjectCAMTLS bool
@@ -208,6 +210,14 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	caPool, hasMTLS, err := loadHTTPAPIProjectCAPool(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if crlPath := strings.TrimSpace(cfg.ProjectCACRLFile); crlPath != "" {
+		if !hasMTLS {
+			return nil, errfmt.Errorf("httpapi: ProjectCACRLFile requires Project CA mTLS to be enabled")
+		}
+		if _, err := pki.LoadProjectRevocations(crlPath); err != nil {
+			return nil, errfmt.Errorf("httpapi: load project CRL %q: %w", crlPath, err)
+		}
 	}
 	hasAuth := hasToken || hasMTLS
 	if !hasAuth {
@@ -465,7 +475,7 @@ func (s *Server) authenticateMTLSRequest(r *http.Request) (pki.AgentCertClaims, 
 	if leaf.SerialNumber != nil {
 		serialStr = leaf.SerialNumber.String()
 	}
-	revoked, revErr := pki.IsCertRevoked(s.cfg.ProjectRoot, claims.SessionID, serialStr)
+	revoked, revErr := pki.IsCertRevokedWithCRL(s.cfg.ProjectRoot, s.cfg.ProjectCACRLFile, claims.SessionID, serialStr)
 	if revErr != nil {
 		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS revocation check failed: %v", revErr)
 	}
