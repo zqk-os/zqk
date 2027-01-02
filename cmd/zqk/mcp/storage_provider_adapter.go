@@ -27,6 +27,11 @@ func NewStorageProviderAdapter(s storage.ObjectStorageProvider) pkgmcp.StoragePr
 	return &storageProviderAdapter{storage: s}
 }
 
+// ProvideStorageProvider adapts storage.ObjectStorageProvider to pkg/mcp.StorageProvider for DI callers.
+func ProvideStorageProvider(s storage.ObjectStorageProvider) pkgmcp.StorageProvider {
+	return NewStorageProviderAdapter(s)
+}
+
 // List implements pkgmcp.StorageProvider.
 func (a *storageProviderAdapter) List(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *mcpStorageContext, filter any) (any, error) {
 	lf := a.filterToListFilter(filter)

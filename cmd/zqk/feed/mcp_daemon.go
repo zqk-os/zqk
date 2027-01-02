@@ -22,7 +22,7 @@ func resolveFeedMCPTCP(raw string) string {
 }
 
 func resolveFeedMCPClientTarget(cmd *cobra.Command, flags *clipkg.FlagBag) (feedMCPClientTarget, error) {
-	var rawTCP, certFlag, keyFlag, caFlag string
+	var rawTCP string
 	tcpChanged := false
 	if cmd != nil && cmd.Flags().Lookup("tcp") != nil {
 		tcpChanged = cmd.Flags().Changed("tcp")
@@ -32,21 +32,12 @@ func resolveFeedMCPClientTarget(cmd *cobra.Command, flags *clipkg.FlagBag) (feed
 			rawTCP = strings.TrimSpace(flags.String(cmd, "tcp"))
 		}
 	}
-	if cmd != nil && cmd.Flags().Lookup("tls-cert") != nil {
-		certFlag = strings.TrimSpace(flags.String(cmd, "tls-cert"))
-	}
-	if cmd != nil && cmd.Flags().Lookup("tls-key") != nil {
-		keyFlag = strings.TrimSpace(flags.String(cmd, "tls-key"))
-	}
-	if cmd != nil && cmd.Flags().Lookup("tls-ca") != nil {
-		caFlag = strings.TrimSpace(flags.String(cmd, "tls-ca"))
-	}
-	if err := flags.Err(); err != nil {
+	tlsOpts, err := resolveFeedClientTLSOptions(cmd, flags)
+	if err != nil {
 		return feedMCPClientTarget{}, err
 	}
 
 	tcpAddr := mcp.ResolveDaemonTCPWithEnv(rawTCP)
-	tlsOpts := mcp.ResolveClientTLSOptions(certFlag, keyFlag, caFlag)
 	explicit := tcpChanged || rawTCP != "" || strings.TrimSpace(zqkenv.MCPTCP().Get()) != "" || tlsOpts.Enabled()
 	return feedMCPClientTarget{
 		tcpAddr:  tcpAddr,

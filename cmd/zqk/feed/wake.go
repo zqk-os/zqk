@@ -27,6 +27,33 @@ func NewWakeCmd() *cobra.Command {
 }
 
 func runFeedWake(cmd *cobra.Command, _ []string) error {
+	return dispatchRemoteOrLocalFeed(
+		cmd,
+		runRemoteFeedWake,
+		func() error {
+			return runLocalFeedWake(cmd)
+		},
+	)
+}
+
+func runRemoteFeedWake(cmd *cobra.Command, flags *clipkg.FlagBag, httpTarget feedHTTPClientTarget) error {
+	return executeRemotePeerEventPost(
+		cmd,
+		flags,
+		httpTarget,
+		"feed wake",
+		"/v1/feed/wake",
+		func(p peerEventFlags) (map[string]any, error) {
+			return map[string]any{
+				"message":     p.message,
+				"agent_id":    strings.TrimSpace(p.agentID),
+				"to_agent_id": strings.TrimSpace(p.toAgentID),
+			}, nil
+		},
+	)
+}
+
+func runLocalFeedWake(cmd *cobra.Command) error {
 	root, profile, err := resolveFeedWakeRootAndProfile(cmd)
 	if err != nil {
 		return err

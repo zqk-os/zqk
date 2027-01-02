@@ -32,6 +32,10 @@ func NewAgentFeedSteerCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("await-peer-ack", "", false, "Register a peer-ack await callback (rings From agent when peer feed-acks this event_id)")
 	builder.AddBoolFlag("non-interrupting", "", false, "Deliver non-interrupting steering guidance to active agents without process disruption")
 	builder.AddBoolFlag("reprime", "", false, "Tag steering guidance for in-flight agent context re-priming")
+	builder.AddStringFlag("server", "", "", "Remote feed HTTP API base URL (e.g. https://127.0.0.1:8787)")
+	builder.AddStringFlag("tls-cert", "", "", "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)")
+	builder.AddStringFlag("tls-key", "", "", "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)")
+	builder.AddStringFlag("tls-ca", "", "", "Path to CA certificate PEM file for verifying the remote server (env: ZQK_MCP_TLS_CA)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

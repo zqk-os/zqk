@@ -24,6 +24,22 @@ flags:
     type: "string"
     default: ""
     description: "Optional path to alert rules JSON/YAML file (overrides ZQK_BRIDGE_ALERT_RULES_FILE)"
+  - name: "tls-cert"
+    type: "string"
+    default: ""
+    description: "Path to TLS server certificate PEM file (enables HTTPS/TLS when paired with --tls-key)"
+  - name: "tls-key"
+    type: "string"
+    default: ""
+    description: "Path to TLS server private key PEM file"
+  - name: "tls-ca"
+    type: "string"
+    default: ""
+    description: "Path to Project CA certificate PEM file for mTLS client verification (defaults to .zqk/pki/ca.crt when --require-mtls is set)"
+  - name: "require-mtls"
+    type: "bool"
+    default: false
+    description: "Require verified Project CA mTLS client certificate on all authenticated requests (disables bearer-token fallback)"
 
 args:
   type: "no_args"

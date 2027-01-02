@@ -21,6 +21,22 @@ flags:
     type: "int"
     default: 20
     description: "Max items per inbox/outbox list"
+  - name: "server"
+    type: "string"
+    default: ""
+    description: "Remote feed HTTP API base URL (e.g. https://127.0.0.1:8787)"
+  - name: "tls-cert"
+    type: "string"
+    default: ""
+    description: "Path to client TLS certificate PEM file for mTLS (env: ZQK_MCP_TLS_CERT)"
+  - name: "tls-key"
+    type: "string"
+    default: ""
+    description: "Path to client TLS private key PEM file for mTLS (env: ZQK_MCP_TLS_KEY)"
+  - name: "tls-ca"
+    type: "string"
+    default: ""
+    description: "Path to CA certificate PEM file for verifying the remote server (env: ZQK_MCP_TLS_CA)"
 
 args:
   type: "no_args"

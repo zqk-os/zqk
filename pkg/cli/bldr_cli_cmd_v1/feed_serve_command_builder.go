@@ -28,6 +28,10 @@ func NewFeedServeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("token", "", "", "Deprecated: bearer token on argv exposes secret in process list; use ZQK_FEED_TOKEN or --token-file")
 	builder.AddStringFlag("token-file", "", "", "Path to file containing bearer token (requires 0600 or 0400 permissions)")
 	builder.AddStringFlag("alert-rules-file", "", "", "Optional path to alert rules JSON/YAML file (overrides ZQK_BRIDGE_ALERT_RULES_FILE)")
+	builder.AddStringFlag("tls-cert", "", "", "Path to TLS server certificate PEM file (enables HTTPS/TLS when paired with --tls-key)")
+	builder.AddStringFlag("tls-key", "", "", "Path to TLS server private key PEM file")
+	builder.AddStringFlag("tls-ca", "", "", "Path to Project CA certificate PEM file for mTLS client verification (defaults to .zqk/pki/ca.crt when --require-mtls is set)")
+	builder.AddBoolFlag("require-mtls", "", false, "Require verified Project CA mTLS client certificate on all authenticated requests (disables bearer-token fallback)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output"})
 	cmd := builder.Build()
 	return cmd

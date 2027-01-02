@@ -26,88 +26,121 @@ func NewSteerCmd() *cobra.Command {
 }
 
 func runFeedSteer(cmd *cobra.Command, _ []string) error {
-	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
-		p, err := parsePeerEventFlags(cmd, flags)
-		if err != nil {
-			return err
-		}
-		delegationID := flags.String(cmd, "delegation-id")
-		instructionClass := flags.String(cmd, "instruction-class")
-		if err := flags.Err(); err != nil {
-			return err
-		}
-		if strings.TrimSpace(p.message) == "" {
-			return errfmt.Errorf("missing required parameter: message")
-		}
+	return dispatchRemoteOrLocalFeed(
+		cmd,
+		runRemoteFeedSteer,
+		func() error {
+			return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
+				return runLocalFeedSteer(cmd, proc, root, flags)
+			})(cmd, nil)
+		},
+	)
+}
 
-		agentID, err := resolveSteerAgentID(proc, p.agentID)
-		if err != nil {
-			return err
-		}
-		p.agentID = agentID
-
-		// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
-		if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
-			return err
-		}
-		if err := agentfeed.ValidateExpectedFeedID(root, p.feedID); err != nil {
-			return err
-		}
-
-		// POL-AGENT-PLANNER-DOER-001: directed peer steer is planner-lane only.
-		if err := authcred.DenyPeerSteerIfDoer(proc.SecurityContext(), p.toAgentID); err != nil {
-			return err
-		}
-
-		res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
-			ProjectRoot:      root,
-			Message:          p.message,
-			AgentID:          p.agentID,
-			ToAgentID:        p.toAgentID,
-			Sender:           agentfeed.FeedSenderHumanSteer,
-			EventType:        agentfeed.FeedEventTypeSteering,
-			SelfACK:          !p.noAck,
-			NonInterrupting:  p.nonInterrupting,
-			InFlightRePrime:  p.reprime,
-			DelegationID:     delegationID,
-			InstructionClass: instructionClass,
-		})
-		if err != nil {
-			return errfmt.Newf("feed steer").Wrap(err)
-		}
-		if err := validateLiteFeedID(res.FeedID, p.feedID); err != nil {
-			return err
-		}
-
-		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		logging.Fluent(logger).Info("feed steer appended").
-			Path(res.EventPath).
-			String("feed_id", res.FeedID).
-			String("event_id", res.EventID).
-			String("delivery_mode", res.DeliveryMode).
-			Log()
-
-		var awaitID string
-		if p.awaitPeerAck {
-			awaitID, err = registerPeerAckAwaitHelper(logger, root, res, p.agentID, p.toAgentID, agentfeed.AwaitActionWake, "steer")
-			if err != nil {
-				return err
+func runRemoteFeedSteer(cmd *cobra.Command, flags *clipkg.FlagBag, httpTarget feedHTTPClientTarget) error {
+	return executeRemotePeerEventPost(
+		cmd,
+		flags,
+		httpTarget,
+		"feed steer",
+		"/v1/feed/steer",
+		func(p peerEventFlags) (map[string]any, error) {
+			if strings.TrimSpace(p.agentID) == "" {
+				return nil, errfmt.Errorf("--agent-id is required for remote feed steer")
 			}
-		}
+			return map[string]any{
+				"message":        p.message,
+				"agent_id":       strings.TrimSpace(p.agentID),
+				"feed_id":        strings.TrimSpace(p.feedID),
+				"to_agent_id":    strings.TrimSpace(p.toAgentID),
+				"no_ack":         p.noAck,
+				"await_peer_ack": p.awaitPeerAck,
+			}, nil
+		},
+	)
+}
 
-		wakePtr, mcpSubscribers := dispatchPeerWake(
-			cmd.Context(),
-			logger,
-			root,
-			p.message,
-			res,
-			p.agentID,
-			p.toAgentID,
-			p.noWake,
-			"steer",
-		)
-		return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
-	})(cmd, nil)
+func runLocalFeedSteer(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
+	p, err := parsePeerEventFlags(cmd, flags)
+	if err != nil {
+		return err
+	}
+	delegationID := flags.String(cmd, "delegation-id")
+	instructionClass := flags.String(cmd, "instruction-class")
+	if err := flags.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.message) == "" {
+		return errfmt.Errorf("missing required parameter: message")
+	}
+
+	agentID, err := resolveSteerAgentID(proc, p.agentID)
+	if err != nil {
+		return err
+	}
+	p.agentID = agentID
+
+	// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
+	if err := validateAndAuthorizeCallerSeat(proc, p.agentID); err != nil {
+		return err
+	}
+	if err := agentfeed.ValidateExpectedFeedID(root, p.feedID); err != nil {
+		return err
+	}
+
+	// POL-AGENT-PLANNER-DOER-001: directed peer steer is planner-lane only.
+	if err := authcred.DenyPeerSteerIfDoer(proc.SecurityContext(), p.toAgentID); err != nil {
+		return err
+	}
+
+	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		ProjectRoot:      root,
+		Message:          p.message,
+		AgentID:          p.agentID,
+		ToAgentID:        p.toAgentID,
+		Sender:           agentfeed.FeedSenderHumanSteer,
+		EventType:        agentfeed.FeedEventTypeSteering,
+		SelfACK:          !p.noAck,
+		NonInterrupting:  p.nonInterrupting,
+		InFlightRePrime:  p.reprime,
+		DelegationID:     delegationID,
+		InstructionClass: instructionClass,
+	})
+	if err != nil {
+		return errfmt.Newf("feed steer").Wrap(err)
+	}
+	if err := validateLiteFeedID(res.FeedID, p.feedID); err != nil {
+		return err
+	}
+
+	logger := logging.GetLoggerFromProfile(proc.Context().Profile)
+	logging.Fluent(logger).Info("feed steer appended").
+		Path(res.EventPath).
+		String("feed_id", res.FeedID).
+		String("event_id", res.EventID).
+		String("delivery_mode", res.DeliveryMode).
+		Log()
+
+	var awaitID string
+	if p.awaitPeerAck {
+		awaitID, err = registerPeerAckAwaitHelper(logger, root, res, p.agentID, p.toAgentID, agentfeed.AwaitActionWake, "steer")
+		if err != nil {
+			return err
+		}
+	}
+
+	wakePtr, mcpSubscribers := dispatchPeerWake(
+		cmd.Context(),
+		logger,
+		root,
+		p.message,
+		res,
+		p.agentID,
+		p.toAgentID,
+		p.noWake,
+		"steer",
+	)
+	return formatPeerWakeOutput(cmd, res, wakePtr, awaitID, mcpSubscribers)
 }
 
 func resolveSteerAgentID(proc *cli.Processor, rawAgentID string) (string, error) {

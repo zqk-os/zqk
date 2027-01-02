@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -38,8 +39,9 @@ const (
 	// DefaultProjectCACertTTL is the default lifetime for a newly initialized Project CA certificate.
 	DefaultProjectCACertTTL = 10 * 365 * 24 * time.Hour
 
-	caDirName      = "pki"
-	caCertFileName = "ca.crt"
+	caDirName       = "pki"
+	caCertFileName  = "ca.crt"
+	revokedFileName = "revoked.json"
 
 	uriSchemeZQK   = "zqk"
 	uriHostAccount = "account"
@@ -579,4 +581,64 @@ func splitRolesCSV(csv string) []string {
 		}
 	}
 	return out
+}
+
+// RevocationEntry records a revoked agent certificate serial or session.
+type RevocationEntry struct {
+	SessionID string `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	Serial    string `json:"serial,omitempty" yaml:"serial,omitempty"`
+	Reason    string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	RevokedAt string `json:"revoked_at" yaml:"revoked_at"`
+}
+
+// RevocationList stores revoked agent certificate entries in .zqk/pki/revoked.json.
+type RevocationList struct {
+	Entries []RevocationEntry `json:"entries" yaml:"entries"`
+}
+
+// RevocationListPath returns the canonical path to .zqk/pki/revoked.json.
+func RevocationListPath(projectRoot string) string {
+	return filepath.Join(projectRoot, paths.ProjectDataDir, caDirName, revokedFileName)
+}
+
+// LoadRevocationList reads and parses .zqk/pki/revoked.json, returning an empty list when absent.
+func LoadRevocationList(path string) (RevocationList, error) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return RevocationList{}, nil
+		}
+		return RevocationList{}, fmt.Errorf("read revocation list: %w", err)
+	}
+	var list RevocationList
+	if len(data) == 0 {
+		return list, nil
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return RevocationList{}, fmt.Errorf("parse revocation list: %w", err)
+	}
+	return list, nil
+}
+
+// IsCertRevoked reports whether either sessionID or serial appears in .zqk/pki/revoked.json.
+// Fail-closed: returns an error if the revocation list exists but cannot be read or parsed.
+func IsCertRevoked(projectRoot, sessionID, serial string) (bool, error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return false, nil
+	}
+	list, err := LoadRevocationList(RevocationListPath(projectRoot))
+	if err != nil {
+		return false, err
+	}
+	sid := strings.TrimSpace(sessionID)
+	ser := strings.TrimSpace(serial)
+	for _, entry := range list.Entries {
+		if sid != "" && entry.SessionID != "" && entry.SessionID == sid {
+			return true, nil
+		}
+		if ser != "" && entry.Serial != "" && entry.Serial == ser {
+			return true, nil
+		}
+	}
+	return false, nil
 }

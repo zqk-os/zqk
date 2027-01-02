@@ -18,7 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/secretstore"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestInitProjectCAAndLoad(t *testing.T) {
@@ -229,4 +231,45 @@ func TestParseAgentCertClaims_RejectsMissingOrMismatchedClaims(t *testing.T) {
 
 	_, err = ParseAgentCertClaims(cert)
 	require.ErrorIs(t, err, ErrInvalidAgentCert)
+}
+
+func TestIsCertRevoked(t *testing.T) {
+	projectRoot := t.TempDir()
+
+	// Missing revoked.json -> false, nil.
+	revoked, err := IsCertRevoked(projectRoot, "SES-1", "12345")
+	require.NoError(t, err)
+	assert.False(t, revoked)
+
+	// Empty projectRoot -> false, nil.
+	revoked, err = IsCertRevoked("", "SES-1", "12345")
+	require.NoError(t, err)
+	assert.False(t, revoked)
+
+	// Write revoked.json with a session entry and a serial entry.
+	revPath := RevocationListPath(projectRoot)
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(revPath), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(revPath, []byte(`{
+  "entries": [
+    {"session_id": "SES-REV-1", "revoked_at": "2027-01-01T00:00:00Z"},
+    {"serial": "998877", "revoked_at": "2027-01-01T00:00:00Z"}
+  ]
+}`), paths.FilePerm644))
+
+	revoked, err = IsCertRevoked(projectRoot, "SES-REV-1", "111")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	revoked, err = IsCertRevoked(projectRoot, "SES-ACTIVE", "998877")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	revoked, err = IsCertRevoked(projectRoot, "SES-ACTIVE", "111")
+	require.NoError(t, err)
+	assert.False(t, revoked)
+
+	// Corrupt revoked.json -> fail closed with error.
+	require.NoError(t, fileutil.WriteFile(revPath, []byte(`{invalid-json`), paths.FilePerm644))
+	_, err = IsCertRevoked(projectRoot, "SES-ACTIVE", "111")
+	require.Error(t, err)
 }
