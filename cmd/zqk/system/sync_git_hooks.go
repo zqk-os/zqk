@@ -428,9 +428,29 @@ if [ -z "$ZQK_BIN" ]; then
 fi
 
 # 0. Branch Protection Gate (POL-WORKFLOW-002)
-# Committing directly to protected branches (main, master) is strictly prohibited.
+# Committing directly to protected branches (main, master, or configured default) is strictly prohibited.
+DEFAULT_BRANCH="${ZQK_DEFAULT_BRANCH:-}"
+if [ -z "$DEFAULT_BRANCH" ]; then
+	DEFAULT_BRANCH="$(git config --get zqk.defaultBranch 2>/dev/null || true)"
+fi
+if [ -z "$DEFAULT_BRANCH" ]; then
+	ORIGIN_HEAD_REF="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+	case "$ORIGIN_HEAD_REF" in
+		origin/*) DEFAULT_BRANCH="${ORIGIN_HEAD_REF#origin/}" ;;
+	esac
+fi
+if [ -z "$DEFAULT_BRANCH" ]; then
+	if git rev-parse --verify origin/main >/dev/null 2>&1; then
+		DEFAULT_BRANCH="main"
+	elif git rev-parse --verify origin/master >/dev/null 2>&1; then
+		DEFAULT_BRANCH="master"
+	else
+		DEFAULT_BRANCH="$(git config --get init.defaultBranch 2>/dev/null || echo "")"
+		[ -z "$DEFAULT_BRANCH" ] && DEFAULT_BRANCH="main"
+	fi
+fi
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
-if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
+if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ] || [ "$CURRENT_BRANCH" = "$DEFAULT_BRANCH" ]; then
 	if [ "${ZQK_ALLOW_MAIN_COMMIT}" != "1" ]; then
 		echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 		echo "❌ [ZQK PRE-COMMIT] FAIL-CLOSED BRANCH PROTECTION VIOLATION" >&2
@@ -453,38 +473,36 @@ if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
 fi
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
-# Any integration/feature branch MUST be rooted on the latest tip of origin/main.
-# Exception: an active merge commit whose MERGE_HEAD already incorporates origin/main
+# Any integration/feature branch MUST be rooted on the latest tip of origin/<default>.
+# Exception: an active merge commit whose MERGE_HEAD already incorporates origin/<default>
 # is the exact operation bringing the branch into sync and must be allowed.
-if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
-	if git rev-parse --verify origin/main >/dev/null 2>&1; then
-		BEHIND_COUNT="$(git rev-list --count HEAD..origin/main 2>/dev/null || echo "0")"
+if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ] && [ "$CURRENT_BRANCH" != "$DEFAULT_BRANCH" ]; then
+	if git rev-parse --verify "origin/$DEFAULT_BRANCH" >/dev/null 2>&1; then
+		BEHIND_COUNT="$(git rev-list --count "HEAD..origin/$DEFAULT_BRANCH" 2>/dev/null || echo "0")"
 		if [ "$BEHIND_COUNT" -gt 0 ]; then
-			MERGE_INCORPORATES_ORIGIN_MAIN=0
+			MERGE_INCORPORATES_DEFAULT=0
 			MERGE_HEAD_FILE="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || true)"
 			if [ -n "$MERGE_HEAD_FILE" ] && [ -f "$MERGE_HEAD_FILE" ]; then
 				while IFS= read -r MERGE_PARENT || [ -n "$MERGE_PARENT" ]; do
-					if [ -n "$MERGE_PARENT" ] && git merge-base --is-ancestor origin/main "$MERGE_PARENT" >/dev/null 2>&1; then
-						MERGE_INCORPORATES_ORIGIN_MAIN=1
+					if [ -n "$MERGE_PARENT" ] && git merge-base --is-ancestor "origin/$DEFAULT_BRANCH" "$MERGE_PARENT" >/dev/null 2>&1; then
+						MERGE_INCORPORATES_DEFAULT=1
 						break
 					fi
 				done < "$MERGE_HEAD_FILE"
 			fi
-			if [ "$MERGE_INCORPORATES_ORIGIN_MAIN" -eq 1 ]; then
-				echo "ℹ️  [ZQK PRE-COMMIT] Allowing merge commit on '$CURRENT_BRANCH': MERGE_HEAD already incorporates origin/main (POL-WORKFLOW-003)." >&2
+			if [ "$MERGE_INCORPORATES_DEFAULT" -eq 1 ]; then
+				echo "ℹ️  [ZQK PRE-COMMIT] Allowing merge commit on '$CURRENT_BRANCH': MERGE_HEAD already incorporates origin/$DEFAULT_BRANCH (POL-WORKFLOW-003)." >&2
 			elif [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				echo "❌ [ZQK PRE-COMMIT] FAIL-CLOSED UPSTREAM SYNC VIOLATION (POL-WORKFLOW-003)" >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
-				echo "Branch '$CURRENT_BRANCH' is behind 'origin/main' by $BEHIND_COUNT commit(s)." >&2
+				echo "Branch '$CURRENT_BRANCH' is behind 'origin/$DEFAULT_BRANCH' by $BEHIND_COUNT commit(s)." >&2
 				echo "Committing on a stale base causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 				echo "" >&2
-				echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
+				echo "Remediation (bring '$CURRENT_BRANCH' up to date with '$DEFAULT_BRANCH' via merge or rebase, per project policy; e.g. merge without switching branches):" >&2
 				echo "  1. git stash push   (merge refuses to run over staged changes)" >&2
-				echo "  2. git fetch origin" >&2
-				echo "  3. git merge --no-edit origin/main" >&2
-				echo "  4. git stash pop, re-run your tests, then commit again." >&2
-				echo "Never rebase or force-push to sync; merge origin/main instead." >&2
+				echo "  2. git fetch origin && git merge --no-edit origin/$DEFAULT_BRANCH" >&2
+				echo "  3. git stash pop, re-run your tests, then commit again." >&2
 				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 				exit 1
 			fi
@@ -848,6 +866,32 @@ set -e
 remote="$1"
 url="$2"
 
+# Resolve the repository's default branch without hardcoding 'main':
+# 1. Explicit git config zqk.defaultBranch (or ZQK_DEFAULT_BRANCH env override)
+# 2. Remote symbolic ref refs/remotes/origin/HEAD (e.g. origin/main -> main)
+# 3. Existing origin/main or origin/master remote-tracking ref
+# 4. git config init.defaultBranch, falling back to 'main'
+DEFAULT_BRANCH="${ZQK_DEFAULT_BRANCH:-}"
+if [ -z "$DEFAULT_BRANCH" ]; then
+	DEFAULT_BRANCH="$(git config --get zqk.defaultBranch 2>/dev/null || true)"
+fi
+if [ -z "$DEFAULT_BRANCH" ]; then
+	ORIGIN_HEAD_REF="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+	case "$ORIGIN_HEAD_REF" in
+		origin/*) DEFAULT_BRANCH="${ORIGIN_HEAD_REF#origin/}" ;;
+	esac
+fi
+if [ -z "$DEFAULT_BRANCH" ]; then
+	if git rev-parse --verify origin/main >/dev/null 2>&1; then
+		DEFAULT_BRANCH="main"
+	elif git rev-parse --verify origin/master >/dev/null 2>&1; then
+		DEFAULT_BRANCH="master"
+	else
+		DEFAULT_BRANCH="$(git config --get init.defaultBranch 2>/dev/null || echo "")"
+		[ -z "$DEFAULT_BRANCH" ] && DEFAULT_BRANCH="main"
+	fi
+fi
+
 zero="0000000000000000000000000000000000000000"
 PUSHED_OIDS=""
 
@@ -855,15 +899,15 @@ while read -r local_ref local_oid remote_ref remote_oid; do
 	# Check if deleting remote ref
 	if [ "$local_oid" = "$zero" ]; then
 		# Remote branch deletion
-		if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
+		if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ] || [ "$remote_ref" = "refs/heads/$DEFAULT_BRANCH" ]; then
 			echo "❌ [ZQK PRE-PUSH] Prohibited: Deleting protected branch '$remote_ref' is forbidden." >&2
 			exit 1
 		fi
 		continue
 	fi
 
-	# Target branch is main or master
-	if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
+	# Target branch is main, master, or configured default branch
+	if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ] || [ "$remote_ref" = "refs/heads/$DEFAULT_BRANCH" ]; then
 		if [ "${ZQK_ALLOW_MAIN_PUSH}" = "1" ]; then
 			echo "⚠️  [ZQK PRE-PUSH] Warning: Direct push to protected branch '$remote_ref' permitted via ZQK_ALLOW_MAIN_PUSH=1." >&2
 			continue
@@ -892,34 +936,34 @@ while read -r local_ref local_oid remote_ref remote_oid; do
 done
 
 # 0b. Upstream Base-Synchronization Gate (POL-WORKFLOW-003)
-# Any integration/feature branch push MUST be rooted on the latest tip of origin/main.
-# origin/main is fetched first: a stale local ref would let a behind branch through.
+# Any integration/feature branch push MUST be rooted on the latest tip of origin/<default>.
+# origin/<default> is fetched first: a stale local ref would let a behind branch through.
 # A failed fetch (offline, auth) only warns; the push itself needs the network anyway.
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
-if [ -z "$PUSHED_OIDS" ] && [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
-	PUSHED_OIDS="HEAD"
+if [ -z "$PUSHED_OIDS" ] && [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ] && [ "$CURRENT_BRANCH" != "$DEFAULT_BRANCH" ]; then
+	HEAD_OID="$(git rev-parse HEAD 2>/dev/null || echo "")"
+	[ -n "$HEAD_OID" ] && PUSHED_OIDS="$HEAD_OID"
 fi
 if [ -n "$PUSHED_OIDS" ]; then
 	if git config --get remote.origin.url >/dev/null 2>&1; then
-		if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; then
-			echo "⚠️  [ZQK PRE-PUSH] Warning: could not fetch origin main; upstream sync check is using the last-fetched origin/main." >&2
+		if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH" >/dev/null 2>&1; then
+			echo "⚠️  [ZQK PRE-PUSH] Warning: could not fetch origin $DEFAULT_BRANCH; upstream sync check is using the last-fetched origin/$DEFAULT_BRANCH." >&2
 		fi
 	fi
-	if git rev-parse --verify origin/main >/dev/null 2>&1; then
+	if git rev-parse --verify "origin/$DEFAULT_BRANCH" >/dev/null 2>&1; then
 		for oid in $PUSHED_OIDS; do
-			BEHIND_COUNT="$(git rev-list --count "$oid..origin/main" 2>/dev/null || echo "0")"
+			BEHIND_COUNT="$(git rev-list --count "$oid..origin/$DEFAULT_BRANCH" 2>/dev/null || echo "0")"
 			if [ "$BEHIND_COUNT" -gt 0 ]; then
 				if [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then
 					echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 					echo "❌ [ZQK PRE-PUSH] FAIL-CLOSED UPSTREAM SYNC VIOLATION (POL-WORKFLOW-003)" >&2
 					echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
-					echo "Pushed commit '$oid' (branch '$CURRENT_BRANCH') is behind 'origin/main' by $BEHIND_COUNT commit(s)." >&2
+					echo "Pushed commit '$oid' (branch '$CURRENT_BRANCH') is behind 'origin/$DEFAULT_BRANCH' by $BEHIND_COUNT commit(s)." >&2
 					echo "Pushing a stale branch causes PR merge conflicts and triggers redundant 40m CI builds." >&2
 					echo "" >&2
-					echo "Remediation (on branch '$CURRENT_BRANCH'):" >&2
-					echo "  1. make sync-main   (or: git fetch origin && git merge --no-edit origin/main)" >&2
+					echo "Remediation (bring '$CURRENT_BRANCH' up to date with '$DEFAULT_BRANCH' via merge or rebase, per project policy; e.g. merge without switching branches):" >&2
+					echo "  1. git fetch origin && git merge --no-edit origin/$DEFAULT_BRANCH" >&2
 					echo "  2. Re-run affected tests, then push again." >&2
-					echo "Never rebase or force-push to sync; merge origin/main instead." >&2
 					echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
 					exit 1
 				fi

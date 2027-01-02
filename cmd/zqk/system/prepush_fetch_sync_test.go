@@ -15,7 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
-const prePushFetchCommand = `GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main"`
+const prePushFetchCommand = `GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"`
 
 type hookVariant struct {
 	name  string
@@ -37,13 +37,13 @@ func TestPrePushHooks_FetchOriginMainBeforeBehindCheck(t *testing.T) {
 	for _, hv := range prePushHookVariants(t) {
 		script := string(hv.bytes)
 		fetchIdx := strings.Index(script, prePushFetchCommand)
-		behindIdx := strings.Index(script, `BEHIND_COUNT="$(git rev-list --count "$oid..origin/main"`)
-		require.GreaterOrEqual(t, fetchIdx, 0, "%s must fetch origin main before the upstream-sync check", hv.name)
+		behindIdx := strings.Index(script, `BEHIND_COUNT="$(git rev-list --count "$oid..origin/$DEFAULT_BRANCH"`)
+		require.GreaterOrEqual(t, fetchIdx, 0, "%s must fetch origin default branch before the upstream-sync check", hv.name)
 		require.GreaterOrEqual(t, behindIdx, 0, "%s must compute BEHIND_COUNT", hv.name)
 		assert.Less(t, fetchIdx, behindIdx, "%s must fetch before computing BEHIND_COUNT", hv.name)
-		assert.Contains(t, script, "upstream sync check is using the last-fetched origin/main", hv.name)
+		assert.Contains(t, script, "upstream sync check is using the last-fetched origin/$DEFAULT_BRANCH", hv.name)
 		assert.Contains(t, script, `if [ "${ZQK_ALLOW_STALE_BASE}" != "1" ]; then`, hv.name)
-		assert.Contains(t, script, "git merge --no-edit origin/main", hv.name)
+		assert.Contains(t, script, "git fetch origin && git merge --no-edit origin/$DEFAULT_BRANCH", hv.name)
 	}
 }
 
@@ -62,14 +62,15 @@ func TestGitHookRemediation_NeverSuggestsRebase(t *testing.T) {
 		scripts[rel] = string(data)
 	}
 	for name, script := range scripts {
-		assert.NotContains(t, script, "git rebase", "%s must not recommend rebasing (POL-WORKFLOW-003)", name)
-		for _, line := range strings.Split(script, "\n") {
-			if strings.Contains(strings.ToLower(line), "rebase") {
-				assert.Contains(t, line, "Never rebase", "%s mentions rebase outside the prohibition line: %q", name, line)
-			}
-		}
+		assert.NotContains(t, script, "git rebase", "%s must not advise git rebase (POL-WORKFLOW-003 / #3855)", name)
+		assert.NotContains(t, script, "git checkout main", "%s must not advise switching to main (#3855)", name)
+		assert.NotContains(t, script, "git checkout master", "%s must not advise switching to master (#3855)", name)
+		assert.NotContains(t, script, "git checkout $DEFAULT_BRANCH", "%s must not advise switching to default branch (#3855)", name)
 	}
-	assert.Contains(t, defaultPreCommitHookScript, "git merge --no-edit origin/main")
+	for _, script := range []string{defaultPreCommitHookScript, defaultPrePushHookScript} {
+		assert.Contains(t, script, "merge or rebase, per project policy")
+		assert.Contains(t, script, "git fetch origin && git merge --no-edit origin/$DEFAULT_BRANCH")
+	}
 }
 
 func runPrePushGit(t *testing.T, dir string, args ...string) string {
@@ -81,30 +82,7 @@ func runPrePushGit(t *testing.T, dir string, args ...string) string {
 // local origin/main is stale: main advanced on the remote through a second clone.
 func setupBehindRemoteClone(t *testing.T) (cloneDir, originDir string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Fatalf("git not available: %v", err)
-	}
-	baseDir := t.TempDir()
-	originDir = filepath.Join(baseDir, "origin.git")
-	seedDir := filepath.Join(baseDir, "seed")
-	cloneDir = filepath.Join(baseDir, "clone")
-	require.NoError(t, fileutil.EnsureDir(originDir))
-	runGitStrict(t, originDir, "init", "--bare", "--initial-branch=main")
-	runGitStrict(t, baseDir, "clone", "--quiet", originDir, seedDir)
-	configurePrePushIdentity(t, seedDir)
-	writeAndCommitFile(t, seedDir, "base.txt", "base\n", "base commit")
-	runGitStrict(t, seedDir, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-
-	runGitStrict(t, baseDir, "clone", "--quiet", originDir, cloneDir)
-	configurePrePushIdentity(t, cloneDir)
-	runGitStrict(t, cloneDir, "checkout", "--quiet", "-b", "feature/topic")
-	writeAndCommitFile(t, cloneDir, "feature.txt", "feature\n", "feature commit")
-
-	writeAndCommitFile(t, seedDir, "upstream.txt", "upstream\n", "upstream commit")
-	runGitStrict(t, seedDir, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-	require.Equal(t, "0", runPrePushGit(t, cloneDir, "rev-list", "--count", "HEAD..origin/main"),
-		"clone must not have fetched the upstream commit yet")
-	return cloneDir, originDir
+	return setupBehindRemoteCloneWithDefaultBranch(t, "main")
 }
 
 func configurePrePushIdentity(t *testing.T, dir string) {
@@ -171,6 +149,92 @@ func TestPrePushHook_FetchFailureWarnsAndUsesLocalRef(t *testing.T) {
 			require.NoError(t, err, "a failed fetch must not block the push; output:\n%s", out)
 			assert.Contains(t, out, "could not fetch origin main; upstream sync check is using the last-fetched origin/main")
 			assert.NotContains(t, out, "FAIL-CLOSED UPSTREAM SYNC VIOLATION")
+		})
+	}
+}
+
+func setupBehindRemoteCloneWithDefaultBranch(t *testing.T, defaultBranch string) (cloneDir, originDir string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Fatalf("git not available: %v", err)
+	}
+	baseDir := t.TempDir()
+	originDir = filepath.Join(baseDir, "origin.git")
+	seedDir := filepath.Join(baseDir, "seed")
+	cloneDir = filepath.Join(baseDir, "clone")
+	require.NoError(t, fileutil.EnsureDir(originDir))
+	runGitStrict(t, originDir, "init", "--bare", "--initial-branch="+defaultBranch)
+	runGitStrict(t, baseDir, "clone", "--quiet", originDir, seedDir)
+	configurePrePushIdentity(t, seedDir)
+	writeAndCommitFile(t, seedDir, "base.txt", "base\n", "base commit")
+	runGitStrict(t, seedDir, "push", "--quiet", "origin", "HEAD:refs/heads/"+defaultBranch)
+
+	runGitStrict(t, baseDir, "clone", "--quiet", originDir, cloneDir)
+	configurePrePushIdentity(t, cloneDir)
+	runGitStrict(t, cloneDir, "checkout", "--quiet", "-b", "feature/topic")
+	writeAndCommitFile(t, cloneDir, "feature.txt", "feature\n", "feature commit")
+
+	writeAndCommitFile(t, seedDir, "upstream.txt", "upstream\n", "upstream commit")
+	runGitStrict(t, seedDir, "push", "--quiet", "origin", "HEAD:refs/heads/"+defaultBranch)
+	require.Equal(t, "0", runPrePushGit(t, cloneDir, "rev-list", "--count", "HEAD..origin/"+defaultBranch),
+		"clone must not have fetched the upstream commit yet")
+	return cloneDir, originDir
+}
+
+func assertNeutralCustomDefaultBranchRemediation(t *testing.T, out, defaultBranch string) {
+	t.Helper()
+	assert.Contains(t, out, "behind 'origin/"+defaultBranch+"' by 1 commit(s)")
+	assert.Contains(t, out, "merge or rebase, per project policy")
+	assert.Contains(t, out, "git fetch origin && git merge --no-edit origin/"+defaultBranch)
+	assert.NotContains(t, out, "git rebase")
+	assert.NotContains(t, out, "git checkout "+defaultBranch)
+	assert.NotContains(t, out, "git checkout main")
+}
+
+func TestPrePushHook_CustomDefaultBranchNeutralRemediation(t *testing.T) {
+	t.Parallel()
+	for _, hv := range prePushHookVariants(t) {
+		t.Run(hv.name, func(t *testing.T) {
+			t.Parallel()
+			cloneDir, originDir := setupBehindRemoteCloneWithDefaultBranch(t, "trunk")
+			runGitStrict(t, cloneDir, "remote", "set-head", "origin", "trunk")
+
+			out, err := runPrePushHook(t, cloneDir, hv.bytes, originDir)
+			require.Error(t, err, "pre-push must refuse a branch behind origin/trunk; output:\n%s", out)
+			assertNeutralCustomDefaultBranchRemediation(t, out, "trunk")
+		})
+	}
+}
+
+func TestPreCommitHook_CustomDefaultBranchNeutralRemediation(t *testing.T) {
+	t.Parallel()
+	repoRoot := testRepoRootFromCaller(t)
+	toolsHook, err := fileutil.ReadFile(filepath.Join(repoRoot, "tools", "git-hooks", "pre-commit"))
+	require.NoError(t, err)
+	variants := []hookVariant{
+		{name: "builtin_defaultPreCommitHookScript", bytes: []byte(defaultPreCommitHookScript)},
+		{name: "tools_git_hooks_pre_commit", bytes: toolsHook},
+	}
+	for _, hv := range variants {
+		t.Run(hv.name, func(t *testing.T) {
+			t.Parallel()
+			cloneDir, _ := setupBehindRemoteCloneWithDefaultBranch(t, "trunk")
+			runGitStrict(t, cloneDir, "remote", "set-head", "origin", "trunk")
+			runGitStrict(t, cloneDir, "fetch", "--quiet", "origin", "trunk")
+
+			require.NoError(t, fileutil.EnsureDir(filepath.Join(cloneDir, paths.ProjectDataDir)))
+			binDir := filepath.Join(cloneDir, "bin")
+			require.NoError(t, fileutil.EnsureDir(binDir))
+			require.NoError(t, fileutil.WriteFile(filepath.Join(binDir, "zqk"), []byte("#!/bin/sh\nexit 0\n"), paths.DirPerm755))
+
+			hookPath := filepath.Join(t.TempDir(), "pre-commit")
+			require.NoError(t, fileutil.WriteFile(hookPath, hv.bytes, paths.DirPerm755))
+			require.NoError(t, fileutil.WriteStandardFile(filepath.Join(cloneDir, "extra.txt"), []byte("change\n")))
+			runGitStrict(t, cloneDir, "add", "extra.txt")
+
+			out, hookErr := runGate0bHookClean(t, cloneDir, hookPath)
+			require.Error(t, hookErr, "pre-commit must refuse a branch behind origin/trunk; output:\n%s", out)
+			assertNeutralCustomDefaultBranchRemediation(t, out, "trunk")
 		})
 	}
 }
