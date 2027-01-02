@@ -59,16 +59,7 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 				logging.Int("public_blockers", publicBlockers))
 		}
 	}
-	if checkErr != nil && !warningsOnly {
-		h.logger.Error("cap_review_system_check_failed", checkErr,
-			logging.OutputField(truncateOutput(string(checkOut), 500)))
-		errs = append(errs, fmt.Sprintf("system check: %v", checkErr))
-	} else if warningsOnly && systemCheckOK {
-		h.logger.Warn("cap_review_system_check_warnings_only",
-			logging.OutputField(truncateOutput(string(checkOut), 500)))
-	} else if systemCheckOK {
-		h.logger.Info("cap_review_system_check_passed")
-	}
+	errs = append(errs, h.recordReviewSystemCheckOutcome(checkErr, warningsOnly, systemCheckOK, checkOut)...)
 
 	// 2. Run scheduler health check
 	healthCmd := execwrap.CommandContext(ctx, exe, "scheduler", "health-check")
@@ -456,4 +447,21 @@ func (h *CapOrchestratorHandler) capStageAGIInstruction(ctx context.Context, sta
 		return stage
 	}
 	return body
+}
+
+func (h *CapOrchestratorHandler) recordReviewSystemCheckOutcome(checkErr error, warningsOnly, systemCheckOK bool, checkOut []byte) []string {
+	if checkErr != nil && !warningsOnly {
+		h.logger.Error("cap_review_system_check_failed", checkErr,
+			logging.OutputField(truncateOutput(string(checkOut), 500)))
+		return []string{fmt.Sprintf("system check: %v", checkErr)}
+	}
+	if warningsOnly && systemCheckOK {
+		h.logger.Warn("cap_review_system_check_warnings_only",
+			logging.OutputField(truncateOutput(string(checkOut), 500)))
+		return nil
+	}
+	if systemCheckOK {
+		h.logger.Info("cap_review_system_check_passed")
+	}
+	return nil
 }
