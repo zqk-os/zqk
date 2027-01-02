@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -118,12 +119,20 @@ func runIsolatedTempProjectPipeline(tb testing.TB, root string, opts *IsolatedTe
 		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
+	var fs *storage.FileObjectStorage
 	// Always force-remove after storage teardown so t.TempDir() cleanup does not
 	// FAIL with unlinkat ENOTEMPTY under CI coverage (GOTMPDIR=RUNNER_TEMP, -cover -p 2).
 	// ForceRemoveRootOnCleanup remains for callers that set it explicitly; behavior is now default-on.
 	// TRACK: coverage gate after storage teardown #977 — system TempDir flakes.
 	tb.Cleanup(func() {
+		if fs != nil {
+			if closeErr := fs.Close(); closeErr != nil {
+				logging.LogSwallowedError(closeErr)
+			}
+		}
 		objects.DrainPrewarmForTesting()
+		storage.WaitChangeNotificationsForTest(3 * time.Second)
+		metricsrecording.WaitForAsyncAuditMetricsEvents()
 		for i := 0; i < 25; i++ {
 			if walkErr := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 				if err == nil {
@@ -178,7 +187,6 @@ func runIsolatedTempProjectPipeline(tb testing.TB, root string, opts *IsolatedTe
 		return IsolatedTempProject{Root: root}
 	}
 
-	var fs *storage.FileObjectStorage
 	var err error
 	if opts.UsePlainFileObjectStorage {
 		fs, err = storage.GetFileObjectStorage(root)

@@ -43,12 +43,14 @@ func scheduleHighVolumeEventCachePersist(projectRoot string) {
 	hvePersistMu.Lock()
 	defer hvePersistMu.Unlock()
 	if hvePersistTimer != nil {
-		hvePersistTimer.Stop()
+		if hvePersistTimer.Stop() {
+			hvePersistWg.Done()
+		}
 		hvePersistTimer = nil
 	}
+	hvePersistWg.Add(1)
 	timerReady := make(chan *time.Timer, 1)
 	hvePersistTimer = time.AfterFunc(highVolumeEventPersistDebounce, func() {
-		hvePersistWg.Add(1)
 		defer hvePersistWg.Done()
 
 		<-timerReady
@@ -78,7 +80,9 @@ func StopHighVolumeEventCachePersistForTest(projectRoot string) {
 	highVolumeEventSaveMu.Unlock()
 	hvePersistMu.Lock()
 	if hvePersistTimer != nil {
-		hvePersistTimer.Stop()
+		if hvePersistTimer.Stop() {
+			hvePersistWg.Done()
+		}
 		hvePersistTimer = nil
 	}
 	hvePersistMu.Unlock()
@@ -97,6 +101,7 @@ func FlushPendingHighVolumeEventCachePersist() {
 		return
 	}
 	if old.Stop() {
+		hvePersistWg.Done()
 		if root := resolveHighVolumeEventProjectRoot(emptyValue); root != emptyValue {
 			SaveHighVolumeEventCache(root)
 		}

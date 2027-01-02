@@ -10,7 +10,38 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+var validationBatchTeardownOnce sync.Once
+
+func drainValidationBatch(projectRoot string, removeRoot bool) []validationItem {
+	validationBatchMu.Lock()
+	pb := validationBatchByRoot[projectRoot]
+	if removeRoot {
+		delete(validationBatchByRoot, projectRoot)
+	}
+	validationBatchMu.Unlock()
+	if pb == nil {
+		return nil
+	}
+	pb.mu.Lock()
+	items := pb.items
+	pb.items = nil
+	if pb.timer != nil {
+		pb.timer.Stop()
+		pb.timer = nil
+	}
+	pb.mu.Unlock()
+	return items
+}
+
+func clearValidationBatchForTest(projectRoot string) {
+	if projectRoot == EmptyValue {
+		return
+	}
+	_ = drainValidationBatch(projectRoot, true)
+}
 
 const (
 	validationBatchMaxSize = 20              // flush when this many items queued per project
@@ -60,6 +91,9 @@ func AddValidationTrigger(projectRoot string, kind, id, operation string) {
 	if projectRoot == EmptyValue {
 		return
 	}
+	validationBatchTeardownOnce.Do(func() {
+		storage.RegisterProjectTestTeardownHook(clearValidationBatchForTest)
+	})
 	if schedulerpkg.ShouldSkipBackgroundValidationBatchForKind(kind) {
 		return
 	}
@@ -93,21 +127,7 @@ func AddValidationTrigger(projectRoot string, kind, id, operation string) {
 // flushValidationBatch takes the current buffer for projectRoot, clears it, stops the timer,
 // and triggers the object_validation job once with eventData {"items": [...]}.
 func flushValidationBatch(projectRoot string) {
-	validationBatchMu.Lock()
-	pb := validationBatchByRoot[projectRoot]
-	validationBatchMu.Unlock()
-	if pb == nil {
-		return
-	}
-
-	pb.mu.Lock()
-	items := pb.items
-	pb.items = nil
-	if pb.timer != nil {
-		pb.timer.Stop()
-		pb.timer = nil
-	}
-	pb.mu.Unlock()
+	items := drainValidationBatch(projectRoot, false)
 
 	if len(items) == 0 {
 		return

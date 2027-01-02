@@ -324,9 +324,9 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 	}
 	revRefPendingRoot.Store(root)
 	revRefMutationSeq.Add(1)
+	revRefPersistWg.Add(1)
 	timerReady := make(chan *time.Timer, 1)
 	t := time.AfterFunc(reverseReferencePersistDebounce, func() {
-		revRefPersistWg.Add(1)
 		defer revRefPersistWg.Done()
 
 		readyT := <-timerReady
@@ -346,8 +346,19 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 	})
 	timerReady <- t
 	if old := revRefPersistTimer.Swap(t); old != nil {
-		old.Stop()
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
 	}
+}
+
+func cancelAndDrainRevRefPersistTimer() {
+	if old := revRefPersistTimer.Swap(nil); old != nil {
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
+	}
+	revRefPersistWg.Wait()
 }
 
 // FlushReverseReferenceIndexPersist runs any pending SaveCache immediately (tests).
@@ -356,10 +367,7 @@ func FlushReverseReferenceIndexPersist() {
 	if root == emptyValue || isTestProjectRootUnbound(root) {
 		return
 	}
-	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
-	}
-	revRefPersistWg.Wait()
+	cancelAndDrainRevRefPersistTimer()
 	if err := persistReverseReferenceIndexSnapshot(root, true); err != nil {
 		logReverseReferenceSaveErr(err)
 	}
@@ -369,10 +377,7 @@ func FlushReverseReferenceIndexPersist() {
 // mutation is pending persistence for projectRoot (or the bound root when empty), keeping
 // read-only paths side-effect free while eliminating timer-firing races.
 func FlushPendingReverseReferenceIndexPersistForProject(projectRoot string) error {
-	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
-	}
-	revRefPersistWg.Wait()
+	cancelAndDrainRevRefPersistTimer()
 	if revRefPersistedSeq.Load() >= revRefMutationSeq.Load() {
 		return nil
 	}
@@ -403,8 +408,12 @@ func afterReverseReferenceIndexMutationForProject(projectRoot string) {
 	// until a full rebuild.
 	idx := resolveReverseReferenceIndexForSave(root)
 	if idx == nil || !idx.IsReady() {
-		if pending := revRefPersistTimer.Swap(nil); pending != nil && !pending.Stop() {
-			revRefPersistWg.Wait()
+		if pending := revRefPersistTimer.Swap(nil); pending != nil {
+			if pending.Stop() {
+				revRefPersistWg.Done()
+			} else {
+				revRefPersistWg.Wait()
+			}
 		}
 		return
 	}
@@ -447,10 +456,7 @@ func StopReverseReferenceIndexPersistForTest(projectRoot string) {
 		revRefBoundRoot.Store(emptyValue)
 	}
 	reverseReferenceSaveMu.Unlock()
-	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
-	}
-	revRefPersistWg.Wait()
+	cancelAndDrainRevRefPersistTimer()
 	revRefPersistedSeq.Store(revRefMutationSeq.Load())
 	revRefPendingRoot.Store(emptyValue)
 }
