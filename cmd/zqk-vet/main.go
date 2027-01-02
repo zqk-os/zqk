@@ -35,7 +35,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 
 	fs.StringVar(&rootDir, "root", ".", "repository root directory")
 	fs.StringVar(&cfgFile, "config", "", "path to gates.yaml config file (default: <root>/config/gates.yaml)")
-	fs.StringVar(&suiteFlag, "suite", "all", "comma-separated list of suites to run: hygiene, tree, payload, docs, config_sync, qa_ast, all")
+	fs.StringVar(&suiteFlag, "suite", "all", "comma-separated list of suites to run: hygiene, tree, payload, docs, config_sync, qa_ast, default, all")
 	fs.BoolVar(&jsonOut, "json", false, "output report as JSON")
 	fs.BoolVar(&failFast, "fail-fast", false, "stop execution on first suite failure")
 

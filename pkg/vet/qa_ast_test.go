@@ -160,7 +160,15 @@ func TestQAAST_StaticFloorAndSelfAuditParity(t *testing.T) {
 
 	runner := NewRunner(repoRoot, nil)
 	assert.NotContains(t, runner.normalizeSuites(nil), suiteQAAST)
-	assert.NotContains(t, runner.normalizeSuites([]string{"all"}), suiteQAAST)
+	assert.NotContains(t, runner.normalizeSuites([]string{"default"}), suiteQAAST)
+	assert.Equal(t, []string{"hygiene", "tree_police", "payload", "docs", "config_sync", "qa_ast"}, runner.normalizeSuites([]string{"all"}))
+	assert.Contains(t, runner.normalizeSuites([]string{"all"}), suiteDocs)
+	assert.Contains(t, runner.normalizeSuites([]string{"all"}), suiteQAAST)
+
+	defaultTargets, err := expandQAASTTargets(repoRoot, DefaultConfig().QAAST.DefaultTargets, true)
+	require.NoError(t, err)
+	assert.NotEmpty(t, defaultTargets, "expected gate-aligned default qa_ast targets to resolve non-zero Go files")
+	assertQAASTPasses(t, repoRoot, nil)
 	assert.Equal(t, suiteQAAST, qaASTCheckID(""))
 	assert.True(t, isBlockingQAASTSeverity("HIGH"))
 	assert.True(t, isBlockingQAASTSeverity("medium"))
@@ -280,11 +288,25 @@ func TestQAAST_NegativeAdversarialBoundaries(t *testing.T) {
 		assertQAASTError(t, runner, []string{"README.md/..."}, "is not a directory")
 	})
 
-	t.Run("empty_and_non_go_files_ignored", func(t *testing.T) {
+	t.Run("empty_default_targets_fail_closed_when_zero_files_scanned", func(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, fileutil.WriteFile(filepath.Join(root, "README.md"), []byte("# doc\n"), fileutil.StandardFilePerm))
 		require.NoError(t, fileutil.WriteFile(filepath.Join(root, "config.yaml"), []byte("k: v\n"), fileutil.StandardFilePerm))
-		assertQAASTPasses(t, root, nil)
+		assertQAASTError(t, NewRunner(root, nil), nil, "scanned 0 Go files")
 		assertQAASTPasses(t, root, []string{"", "   ", "README.md", "config.yaml", "missing.yaml"})
+	})
+
+	t.Run("default_targets_audit_production_files_and_exclude_tests", func(t *testing.T) {
+		root := t.TempDir()
+		badSrc := "package vet\n\nfunc spawn() {\n\tgo " + "func() {}()\n}\n"
+		writeTempGoFile(t, root, "pkg/vet/bad_test.go", badSrc)
+		assertQAASTError(t, NewRunner(root, nil), nil, "scanned 0 Go files")
+
+		writeTempGoFile(t, root, "pkg/vet/bad.go", badSrc)
+		findings, err := CheckQAAST(root, nil)
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Equal(t, "pkg/vet/bad.go", findings[0].File)
+		assert.Equal(t, "qa_ast/concurrency_violation", findings[0].CheckID)
 	})
 }
