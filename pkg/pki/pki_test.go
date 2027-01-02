@@ -209,7 +209,7 @@ func TestParseAgentCertClaims_RejectsMissingOrMismatchedClaims(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	exts, err := buildAgentExtensions("ACC-1", "worker", "SES-1", "PRJ-1")
+	exts, err := buildAgentExtensions("ACC-1", "worker", "SES-1", "PRJ-1", "")
 	require.NoError(t, err)
 
 	tmpl := &x509.Certificate{
@@ -272,4 +272,66 @@ func TestIsCertRevoked(t *testing.T) {
 	require.NoError(t, fileutil.WriteFile(revPath, []byte(`{invalid-json`), paths.FilePerm644))
 	_, err = IsCertRevoked(projectRoot, "SES-ACTIVE", "111")
 	require.Error(t, err)
+}
+
+func TestIssueAndVerifyAgentCert_WithPersonaRef(t *testing.T) {
+	ctx := context.Background()
+	projectRoot := t.TempDir()
+	projectID := "PRJ-PERSONA-001"
+	store := secretstore.NewMemoryStore()
+
+	_, err := InitProjectCA(ctx, store, projectRoot, projectID)
+	require.NoError(t, err)
+
+	issued, err := IssueAgentCert(ctx, store, projectRoot, AgentCertRequest{
+		ProjectID:  projectID,
+		AccountID:  "ACC-999",
+		SeatID:     "seat-persona-1",
+		SessionID:  "SES-999",
+		PersonaRef: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		Roles:      []string{"engineer"},
+	})
+	require.NoError(t, err)
+
+	_, pool, err := LoadProjectCA(projectRoot)
+	require.NoError(t, err)
+	claims, err := VerifyAgentCert(issued.Certificate, pool, time.Now().UTC())
+	require.NoError(t, err)
+	assert.Equal(t, "PER-COMMUNITY-SOFTWARE-ENGINEER", claims.PersonaRef)
+	assert.Equal(t, []string{"engineer"}, claims.Roles)
+
+	// Invalid persona_ref rejected on issuance.
+	_, err = IssueAgentCert(ctx, store, projectRoot, AgentCertRequest{
+		ProjectID:  projectID,
+		AccountID:  "ACC-999",
+		SeatID:     "seat-persona-1",
+		SessionID:  "SES-999",
+		PersonaRef: "PER/INVALID",
+	})
+	require.ErrorIs(t, err, ErrInvalidCertRequest)
+
+	// Mismatched SAN vs OID persona_ref rejected on ParseAgentCertClaims.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	exts, err := buildAgentExtensions("ACC-1", "worker", "SES-1", "PRJ-1", "PER-OID")
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(77),
+		Subject:      pkix.Name{CommonName: "ACC-1"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		URIs: []*url.URL{
+			{Scheme: "zqk", Host: "account", Path: "/ACC-1"},
+			{Scheme: "zqk", Host: "session", Path: "/SES-1"},
+			{Scheme: "zqk", Host: "seat", Path: "/seat-1"},
+			{Scheme: "zqk", Host: "persona", Path: "/PER-SAN-OTHER"},
+		},
+		ExtraExtensions: exts,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	_, err = ParseAgentCertClaims(cert)
+	require.ErrorIs(t, err, ErrInvalidAgentCert)
 }

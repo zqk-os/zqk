@@ -40,6 +40,7 @@ const (
 	envBridgeTelegramDefaultChatID    = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
 	envBridgeTelegramBaseURL          = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
 	envBridgeDiscordBotToken          = "ZQK_BRIDGE_DISCORD_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
+	envDiscordBotTokenAlias           = "ZQK_DISCORD_BOT_TOKEN"          //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeDiscordWebhookURL        = "ZQK_BRIDGE_DISCORD_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeDiscordPublicKey         = "ZQK_BRIDGE_DISCORD_PUBLIC_KEY"  //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeDiscordDefaultChannelID  = "ZQK_BRIDGE_DISCORD_DEFAULT_CHANNEL_ID"
@@ -107,6 +108,19 @@ func resolveBridgeSecret(
 	envVar string,
 	getenv func(string) string,
 ) (string, error) {
+	return resolveBridgeSecretWithAliases(ctx, store, secretKey, []string{envVar}, getenv)
+}
+
+// resolveBridgeSecretWithAliases resolves a bridge credential with SecretStore
+// keychain-first precedence, falling back through envVars in order when absent.
+// Errors from the SecretStore are redacted to prevent secret leakage.
+func resolveBridgeSecretWithAliases(
+	ctx context.Context,
+	store secretstore.Store,
+	secretKey string,
+	envVars []string,
+	getenv func(string) string,
+) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	} else if ctx.Err() != nil {
@@ -131,8 +145,13 @@ func resolveBridgeSecret(
 			return "", errfmt.Errorf("resolve bridge secret %q: secret store backend error", secretKey)
 		}
 	}
-	if envVar != "" {
-		return strings.TrimSpace(getenv(envVar)), nil
+	for _, envVar := range envVars {
+		if envVar == "" {
+			continue
+		}
+		if val := strings.TrimSpace(getenv(envVar)); val != "" {
+			return val, nil
+		}
 	}
 	return "", nil
 }
@@ -417,7 +436,7 @@ func registerDiscordEgressWithRoot(ctx context.Context, store secretstore.Store,
 	if err != nil {
 		return false, err
 	}
-	discordBotToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
+	discordBotToken, err := resolveBridgeSecretWithAliases(ctx, store, secretKeyBridgeDiscordBotToken, []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}, getenv)
 	if err != nil {
 		return false, err
 	}
@@ -718,7 +737,7 @@ func buildDiscordGatewayWithStoreAndRoot(
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	botToken, err := resolveBridgeSecret(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
+	botToken, err := resolveBridgeSecretWithAliases(ctx, store, secretKeyBridgeDiscordBotToken, []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}, getenv)
 	if err != nil {
 		return nil, discordGatewayEnvSummary{}, err
 	}

@@ -36,6 +36,51 @@ type TokenIdentity struct {
 type httpAuthIdentityKey struct{}
 type httpMTLSClaimsKey struct{}
 
+type httpAuthStatusError struct {
+	code int
+	msg  string
+}
+
+func (e *httpAuthStatusError) Error() string {
+	return e.msg
+}
+
+func hasAnyRequiredRole(have, required []string) bool {
+	if len(required) == 0 {
+		return true
+	}
+	haveSet := make(map[string]struct{}, len(have))
+	for _, r := range have {
+		if trimmed := strings.ToLower(strings.TrimSpace(r)); trimmed != "" {
+			haveSet[trimmed] = struct{}{}
+		}
+	}
+	for _, req := range required {
+		if trimmed := strings.ToLower(strings.TrimSpace(req)); trimmed != "" {
+			if _, ok := haveSet[trimmed]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func resolveRequestPersonaRef(r *http.Request, requestedPersonaRef string) (string, int, string) {
+	requested := strings.TrimSpace(requestedPersonaRef)
+	if claims, ok := RequestMTLSClaims(r); ok {
+		bound := strings.TrimSpace(claims.PersonaRef)
+		if bound != "" {
+			if requested == "" {
+				return bound, 0, ""
+			}
+			if !strings.EqualFold(requested, bound) {
+				return "", http.StatusForbidden, fmt.Sprintf("forbidden: mTLS certificate is bound to persona_ref %q and cannot act as %q", bound, requested)
+			}
+		}
+	}
+	return requested, 0, ""
+}
+
 var errPayloadTooLarge = errors.New("request payload exceeds maximum allowed size")
 
 // RequestMTLSClaims returns the verified Project CA agent certificate claims attached to r, if any.

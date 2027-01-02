@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -153,6 +154,12 @@ func runFeedDoctorWithOptions(cmd *cobra.Command, _ []string, discordOpts doctor
 			res.Issues = append(res.Issues, discordIssues...)
 		}
 
+		ssHealth, ssIssues := buildBridgeSecretStoreHealth(cmd.Context(), discordOpts)
+		out["secretstore"] = ssHealth
+		if len(ssIssues) > 0 {
+			res.Issues = append(res.Issues, ssIssues...)
+		}
+
 		watchAuthErr := probeDaemonWatchAuth(cmd.Context(), target, proc.ProjectRoot())
 		watchAuth, watchAuthIssue := buildDaemonWatchAuthSummary(proc.ProjectRoot(), target, watchAuthErr)
 		out["daemon_watch_auth"] = watchAuth
@@ -269,23 +276,102 @@ func buildDaemonWatchAuthSummary(projectRoot string, target feedMCPClientTarget,
 	return summary, "daemon_watch_auth_unavailable: " + summary["detail"].(string)
 }
 
-func resolveDiscordCredentialSource(ctx context.Context, store secretstore.Store, secretKey, envVar string, getenv func(string) string) (string, string, error) {
+func redactSecretStoreBackendError(err error) string {
+	var redactedErr *secretstore.RedactedError
+	if errors.As(err, &redactedErr) {
+		return bridge.RedactString(redactedErr.Error())
+	}
+	return "secret store backend error"
+}
+
+func resolveCredentialSourceWithAliases(ctx context.Context, store secretstore.Store, secretKey string, getenv func(string) string, envVars ...string) (string, string, error) {
 	if store != nil && secretKey != "" {
 		inStore, err := hasSecretStoreKey(ctx, store, secretKey)
 		if err != nil {
 			return "", "", err
 		}
 		if inStore {
-			val, rerr := resolveBridgeSecret(ctx, store, secretKey, envVar, getenv)
+			val, rerr := resolveBridgeSecretWithAliases(ctx, store, secretKey, envVars, getenv)
 			return val, discordSourceSecretStore, rerr
 		}
 	}
-	if envVar != "" {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	for _, envVar := range envVars {
+		if envVar == "" {
+			continue
+		}
 		if envVal := strings.TrimSpace(getenv(envVar)); envVal != "" {
 			return envVal, discordSourceEnv, nil
 		}
 	}
 	return "", discordSourceMissing, nil
+}
+
+type bridgeCredentialSpec struct {
+	name      string
+	secretKey string
+	envVars   []string
+}
+
+var omnichannelBridgeCredentialSpecs = []bridgeCredentialSpec{
+	{name: "twilio_auth_token", secretKey: secretKeyBridgeTwilioAuthToken, envVars: []string{envBridgeTwilioAuthToken}},
+	{name: "sms_bearer_token", secretKey: secretKeyBridgeSMSBearerToken, envVars: []string{envBridgeSMSBearerToken}},
+	{name: "slack_signing_secret", secretKey: secretKeyBridgeSlackSigningSecret, envVars: []string{envBridgeSlackSigningSecret}},
+	{name: "slack_webhook_url", secretKey: secretKeyBridgeSlackWebhookURL, envVars: []string{envBridgeSlackWebhookURL}},
+	{name: "slack_bot_token", secretKey: secretKeyBridgeSlackBotToken, envVars: []string{envBridgeSlackBotToken}},
+	{name: "telegram_bot_token", secretKey: secretKeyBridgeTelegramBotToken, envVars: []string{envBridgeTelegramBotToken}},
+	{name: "generic_signing_secret", secretKey: secretKeyBridgeGenericSigningSecret, envVars: []string{envBridgeGenericSigningSecret}},
+	{name: "discord_bot_token", secretKey: secretKeyBridgeDiscordBotToken, envVars: []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}},
+	{name: "discord_webhook_url", secretKey: secretKeyBridgeDiscordWebhookURL, envVars: []string{envBridgeDiscordWebhookURL}},
+	{name: "discord_public_key", secretKey: secretKeyBridgeDiscordPublicKey, envVars: []string{envBridgeDiscordPublicKey}},
+}
+
+func resolveDoctorStoreAndEnv(opts doctorDiscordOptions) (secretstore.Store, func(string) string) {
+	openStore := opts.OpenStore
+	if openStore == nil {
+		openStore = openDefaultBridgeSecretStore
+	}
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	return openStore(), getenv
+}
+
+func buildBridgeSecretStoreHealth(ctx context.Context, opts doctorDiscordOptions) (map[string]any, []string) {
+	store, getenv := resolveDoctorStoreAndEnv(opts)
+
+	sources := make(map[string]string, len(omnichannelBridgeCredentialSpecs))
+	var ssCount, envCount, missingCount int
+	var issues []string
+	for _, spec := range omnichannelBridgeCredentialSpecs {
+		_, src, err := resolveCredentialSourceWithAliases(ctx, store, spec.secretKey, getenv, spec.envVars...)
+		if err != nil {
+			sources[spec.name] = "error"
+			issues = append(issues, "bridge_secretstore_error: "+spec.name+": "+redactSecretStoreBackendError(err))
+			continue
+		}
+		sources[spec.name] = src
+		switch src {
+		case discordSourceSecretStore:
+			ssCount++
+		case discordSourceEnv:
+			envCount++
+		default:
+			missingCount++
+		}
+	}
+
+	return map[string]any{
+		"available":            store != nil,
+		"credentials_redacted": true,
+		"sources":              sources,
+		"secretstore_count":    ssCount,
+		"env_count":            envCount,
+		"missing_count":        missingCount,
+	}, issues
 }
 
 func hasDiscordAllowlistEntry(raw string) bool {
@@ -304,19 +390,11 @@ func buildDiscordHealthSummary(
 	checkLive bool,
 	opts doctorDiscordOptions,
 ) (map[string]any, []string) {
-	openStore := opts.OpenStore
-	if openStore == nil {
-		openStore = openDefaultBridgeSecretStore
-	}
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	store := openStore()
+	store, getenv := resolveDoctorStoreAndEnv(opts)
 
-	botToken, botSrc, botErr := resolveDiscordCredentialSource(ctx, store, secretKeyBridgeDiscordBotToken, envBridgeDiscordBotToken, getenv)
-	webhookURL, webhookSrc, webhookErr := resolveDiscordCredentialSource(ctx, store, secretKeyBridgeDiscordWebhookURL, envBridgeDiscordWebhookURL, getenv)
-	_, pubSrc, pubErr := resolveDiscordCredentialSource(ctx, store, secretKeyBridgeDiscordPublicKey, envBridgeDiscordPublicKey, getenv)
+	botToken, botSrc, botErr := resolveCredentialSourceWithAliases(ctx, store, secretKeyBridgeDiscordBotToken, getenv, envBridgeDiscordBotToken, envDiscordBotTokenAlias)
+	_, webhookSrc, webhookErr := resolveCredentialSourceWithAliases(ctx, store, secretKeyBridgeDiscordWebhookURL, getenv, envBridgeDiscordWebhookURL)
+	_, pubSrc, pubErr := resolveCredentialSourceWithAliases(ctx, store, secretKeyBridgeDiscordPublicKey, getenv, envBridgeDiscordPublicKey)
 
 	meta := loadDiscordBridgeMetadata(projectRoot)
 	channelID := strings.TrimSpace(getenv(envBridgeDiscordDefaultChannelID))
@@ -360,7 +438,7 @@ func buildDiscordHealthSummary(
 	var issues []string
 	for _, cerr := range []error{botErr, webhookErr, pubErr} {
 		if cerr != nil {
-			issues = append(issues, "discord_secretstore_error: "+redactBridgeSecretsInError(cerr, botToken, webhookURL))
+			issues = append(issues, "discord_secretstore_error: "+redactSecretStoreBackendError(cerr))
 		}
 	}
 
