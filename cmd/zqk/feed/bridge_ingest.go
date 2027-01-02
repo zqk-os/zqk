@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -172,7 +173,7 @@ func verifyBridgeIngestAuth(
 	allowUnverified bool,
 	getenv func(string) string,
 ) (bool, bridge.IdentityBinding, error) {
-	gate, _, err := buildBridgeSecurityFromEnv(getenv)
+	gate, _, err := buildBridgeSecurityWithStore(context.Background(), openDefaultBridgeSecretStore(), getenv)
 	if err != nil {
 		return false, bridge.IdentityBinding{}, errfmt.Newf("feed bridge-ingest auth").Wrap(err)
 	}

@@ -325,4 +325,113 @@ func TestHTTPAPI_ProjectCA_MTLS_And_SessionVerification(t *testing.T) {
 		srv.Handler().ServeHTTP(rrExp, reqExp)
 		assert.Equal(t, http.StatusUnauthorized, rrExp.Code)
 	})
+
+	t.Run("extended_claims_persona_account_and_required_roles", func(t *testing.T) {
+		issued, err := pki.IssueAgentCert(context.Background(), store, root, pki.AgentCertRequest{
+			ProjectID:  projectID,
+			AccountID:  "ACC-HTTP-1",
+			SeatID:     "worker-mtls-1",
+			SessionID:  "SES-HTTP-ACTIVE",
+			PersonaRef: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+			Roles:      []string{"engineer", "worker"},
+		})
+		require.NoError(t, err)
+		pair, err := tls.X509KeyPair(issued.CertPEM, issued.KeyPEM)
+		require.NoError(t, err)
+
+		strictSrv, err := New(Config{
+			ProjectRoot:         root,
+			EnableProjectCAMTLS: true,
+			RequireClientCert:   true,
+			ExpectedProjectID:   projectID,
+			ExpectedAccountID:   "ACC-HTTP-1",
+			ExpectedPersonaRef:  "PER-COMMUNITY-SOFTWARE-ENGINEER",
+			RequiredRoles:       []string{"engineer"},
+			StorageProvider:     sessionStore,
+			DisableRateLimit:    true,
+			SkipMCPProbe:        true,
+		})
+		require.NoError(t, err)
+
+		strictTS := httptest.NewUnstartedServer(strictSrv.Handler())
+		strictTS.TLS = newHTTPAPIServerTLSConfig(t, strictSrv.HTTPServer().TLSConfig, store, root, projectID)
+		strictTS.StartTLS()
+		t.Cleanup(strictTS.Close)
+
+		client := newMTLSClient(pair)
+		pendingResp, err := client.Get(strictTS.URL + pathFeedPending + "?agent_id=worker-mtls-1&persona_ref=PER-COMMUNITY-SOFTWARE-ENGINEER")
+		require.NoError(t, err)
+		_ = pendingResp.Body.Close()
+		assert.Equal(t, http.StatusOK, pendingResp.StatusCode)
+
+		// Mismatched persona_ref in pending query is rejected with 403 Forbidden.
+		badPendingResp, err := client.Get(strictTS.URL + pathFeedPending + "?agent_id=worker-mtls-1&persona_ref=PER-OTHER")
+		require.NoError(t, err)
+		_ = badPendingResp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, badPendingResp.StatusCode)
+
+		// Mismatched persona_ref in ack payload is rejected with 403 Forbidden.
+		spoofPersonaBody, err := json.Marshal(map[string]any{
+			"in_reply_to": "AFE-EXT-1",
+			"agent_id":    "worker-mtls-1",
+			"persona_ref": "PER-OTHER",
+			"summary":     "spoof",
+		})
+		require.NoError(t, err)
+		spoofResp, err := client.Post(strictTS.URL+pathFeedAck, "application/json", bytes.NewReader(spoofPersonaBody))
+		require.NoError(t, err)
+		_ = spoofResp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, spoofResp.StatusCode)
+
+		// Missing required role is rejected with 403 Forbidden.
+		roleSrv, err := New(Config{
+			ProjectRoot:         root,
+			EnableProjectCAMTLS: true,
+			RequireClientCert:   true,
+			ExpectedProjectID:   projectID,
+			RequiredRoles:       []string{"admin"},
+			StorageProvider:     sessionStore,
+			DisableRateLimit:    true,
+			SkipMCPProbe:        true,
+		})
+		require.NoError(t, err)
+		reqRole := newLoopbackRequest(http.MethodGet, pathFeedPending+"?agent_id=worker-mtls-1", nil)
+		reqRole.TLS = &tls.ConnectionState{
+			HandshakeComplete: true,
+			VerifiedChains:    [][]*x509.Certificate{{issued.Certificate}},
+		}
+		rrRole := httptest.NewRecorder()
+		roleSrv.Handler().ServeHTTP(rrRole, reqRole)
+		assert.Equal(t, http.StatusForbidden, rrRole.Code)
+
+		// Mismatched ExpectedAccountID is rejected with 401 Unauthorized.
+		accSrv, err := New(Config{
+			ProjectRoot:         root,
+			EnableProjectCAMTLS: true,
+			RequireClientCert:   true,
+			ExpectedAccountID:   "ACC-OTHER",
+			StorageProvider:     sessionStore,
+			DisableRateLimit:    true,
+			SkipMCPProbe:        true,
+		})
+		require.NoError(t, err)
+		rrAcc := httptest.NewRecorder()
+		accSrv.Handler().ServeHTTP(rrAcc, reqRole)
+		assert.Equal(t, http.StatusUnauthorized, rrAcc.Code)
+
+		// Mismatched ExpectedPersonaRef is rejected with 401 Unauthorized.
+		perSrv, err := New(Config{
+			ProjectRoot:         root,
+			EnableProjectCAMTLS: true,
+			RequireClientCert:   true,
+			ExpectedPersonaRef:  "PER-OTHER",
+			StorageProvider:     sessionStore,
+			DisableRateLimit:    true,
+			SkipMCPProbe:        true,
+		})
+		require.NoError(t, err)
+		rrPer := httptest.NewRecorder()
+		perSrv.Handler().ServeHTTP(rrPer, reqRole)
+		assert.Equal(t, http.StatusUnauthorized, rrPer.Code)
+	})
 }

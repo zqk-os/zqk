@@ -47,6 +47,7 @@ const (
 	uriHostAccount = "account"
 	uriHostSession = "session"
 	uriHostSeat    = "seat"
+	uriHostPersona = "persona"
 
 	clockSkewAllowance = 1 * time.Minute
 )
@@ -60,6 +61,8 @@ var (
 	OIDSessionID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 61999, 1, 3}
 	// OIDProjectID is the ZQK X.509 extension OID for project_id (1.3.6.1.4.1.61999.1.4).
 	OIDProjectID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 61999, 1, 4}
+	// OIDPersonaRef is the ZQK X.509 extension OID for persona_ref (1.3.6.1.4.1.61999.1.5).
+	OIDPersonaRef = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 61999, 1, 5}
 
 	// ErrMissingProjectCA indicates the Project CA certificate or private key is absent.
 	ErrMissingProjectCA = errors.New("project CA not found")
@@ -71,12 +74,13 @@ var (
 
 // AgentCertRequest describes parameters for issuing a session-bound agent client certificate.
 type AgentCertRequest struct {
-	ProjectID string
-	AccountID string
-	SeatID    string
-	SessionID string
-	Roles     []string
-	TTL       time.Duration
+	ProjectID  string
+	AccountID  string
+	SeatID     string
+	SessionID  string
+	PersonaRef string
+	Roles      []string
+	TTL        time.Duration
 }
 
 // IssuedAgentCert holds the signed leaf certificate and its PEM-encoded cert and private key.
@@ -100,14 +104,15 @@ func (c IssuedAgentCert) GoString() string {
 	return c.String()
 }
 
-// AgentCertClaims holds the verified ZQK identity, session, seat, project, and role claims
+// AgentCertClaims holds the verified ZQK identity, session, seat, persona, project, and role claims
 // extracted from an agent X.509 client certificate.
 type AgentCertClaims struct {
-	ProjectID string
-	AccountID string
-	SeatID    string
-	SessionID string
-	Roles     []string
+	ProjectID  string
+	AccountID  string
+	SeatID     string
+	SessionID  string
+	PersonaRef string
+	Roles      []string
 }
 
 // ProjectCACertPath returns the canonical path to the public Project CA certificate (.zqk/pki/ca.crt).
@@ -275,7 +280,7 @@ func IssueAgentCert(ctx context.Context, store secretstore.Store, projectRoot st
 	}
 
 	rolesCSV := normalizeRolesCSV(req.Roles)
-	extensions, err := buildAgentExtensions(req.AccountID, rolesCSV, req.SessionID, req.ProjectID)
+	extensions, err := buildAgentExtensions(req.AccountID, rolesCSV, req.SessionID, req.ProjectID, req.PersonaRef)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +289,9 @@ func IssueAgentCert(ctx context.Context, store secretstore.Store, projectRoot st
 		{Scheme: uriSchemeZQK, Host: uriHostAccount, Path: "/" + req.AccountID},
 		{Scheme: uriSchemeZQK, Host: uriHostSession, Path: "/" + req.SessionID},
 		{Scheme: uriSchemeZQK, Host: uriHostSeat, Path: "/" + req.SeatID},
+	}
+	if req.PersonaRef != "" {
+		sanURIs = append(sanURIs, &url.URL{Scheme: uriSchemeZQK, Host: uriHostPersona, Path: "/" + req.PersonaRef})
 	}
 
 	now := time.Now().UTC()
@@ -326,19 +334,19 @@ func IssueAgentCert(ctx context.Context, store secretstore.Store, projectRoot st
 	}, nil
 }
 
-// ParseAgentCertClaims extracts and validates AccountID, Roles, SessionID, SeatID, and ProjectID
+// ParseAgentCertClaims extracts and validates AccountID, Roles, SessionID, SeatID, PersonaRef, and ProjectID
 // from a leaf certificate's ZQK SAN URIs and custom X.509 OID extensions.
 func ParseAgentCertClaims(leaf *x509.Certificate) (AgentCertClaims, error) {
 	if leaf == nil {
 		return AgentCertClaims{}, fmt.Errorf("%w: certificate must not be nil", ErrInvalidAgentCert)
 	}
 
-	sanAccount, sanSession, sanSeat, err := parseSANClaims(leaf.URIs)
+	sanAccount, sanSession, sanSeat, sanPersona, err := parseSANClaims(leaf.URIs)
 	if err != nil {
 		return AgentCertClaims{}, err
 	}
 
-	extAccount, extRoles, extSession, extProject, err := parseOIDClaims(leaf.Extensions)
+	extAccount, extRoles, extSession, extProject, extPersona, err := parseOIDClaims(leaf.Extensions)
 	if err != nil {
 		return AgentCertClaims{}, err
 	}
@@ -355,13 +363,21 @@ func ParseAgentCertClaims(leaf *x509.Certificate) (AgentCertClaims, error) {
 	if sanSession != extSession {
 		return AgentCertClaims{}, fmt.Errorf("%w: session_id mismatch between SAN (%s) and OID (%s)", ErrInvalidAgentCert, sanSession, extSession)
 	}
+	if sanPersona != "" && extPersona != "" && sanPersona != extPersona {
+		return AgentCertClaims{}, fmt.Errorf("%w: persona_ref mismatch between SAN (%s) and OID (%s)", ErrInvalidAgentCert, sanPersona, extPersona)
+	}
+	personaRef := extPersona
+	if personaRef == "" {
+		personaRef = sanPersona
+	}
 
 	return AgentCertClaims{
-		ProjectID: extProject,
-		AccountID: extAccount,
-		SeatID:    sanSeat,
-		SessionID: extSession,
-		Roles:     splitRolesCSV(extRoles),
+		ProjectID:  extProject,
+		AccountID:  extAccount,
+		SeatID:     sanSeat,
+		SessionID:  extSession,
+		PersonaRef: personaRef,
+		Roles:      splitRolesCSV(extRoles),
 	}, nil
 }
 
@@ -401,6 +417,11 @@ func validateCertRequest(req AgentCertRequest) error {
 	}
 	if err := validateIdentifier(req.SessionID, "session_id"); err != nil {
 		return err
+	}
+	if req.PersonaRef != "" {
+		if err := validateIdentifier(req.PersonaRef, "persona_ref"); err != nil {
+			return err
+		}
 	}
 	if req.TTL < 0 {
 		return fmt.Errorf("%w: ttl must not be negative", ErrInvalidCertRequest)
@@ -459,7 +480,7 @@ func parseECPrivateKeyPEM(keyPEM string) (*ecdsa.PrivateKey, error) {
 	return ecKey, nil
 }
 
-func buildAgentExtensions(accountID, rolesCSV, sessionID, projectID string) ([]pkix.Extension, error) {
+func buildAgentExtensions(accountID, rolesCSV, sessionID, projectID, personaRef string) ([]pkix.Extension, error) {
 	items := []struct {
 		oid asn1.ObjectIdentifier
 		val string
@@ -468,6 +489,12 @@ func buildAgentExtensions(accountID, rolesCSV, sessionID, projectID string) ([]p
 		{oid: OIDRoles, val: rolesCSV},
 		{oid: OIDSessionID, val: sessionID},
 		{oid: OIDProjectID, val: projectID},
+	}
+	if personaRef != "" {
+		items = append(items, struct {
+			oid asn1.ObjectIdentifier
+			val string
+		}{oid: OIDPersonaRef, val: personaRef})
 	}
 
 	exts := make([]pkix.Extension, 0, len(items))
@@ -485,40 +512,45 @@ func buildAgentExtensions(accountID, rolesCSV, sessionID, projectID string) ([]p
 	return exts, nil
 }
 
-func parseSANClaims(uris []*url.URL) (accountID, sessionID, seatID string, err error) {
+func parseSANClaims(uris []*url.URL) (accountID, sessionID, seatID, personaRef string, err error) {
 	for _, u := range uris {
 		if u == nil || !strings.EqualFold(u.Scheme, uriSchemeZQK) {
 			continue
 		}
 		if u.RawQuery != "" || u.Fragment != "" {
-			return "", "", "", fmt.Errorf("%w: malformed SAN URI %q", ErrInvalidAgentCert, u.String())
+			return "", "", "", "", fmt.Errorf("%w: malformed SAN URI %q", ErrInvalidAgentCert, u.String())
 		}
 		val := strings.TrimPrefix(u.Path, "/")
 		if val == "" || strings.ContainsAny(val, "/ \t\r\n") {
-			return "", "", "", fmt.Errorf("%w: malformed SAN URI %q", ErrInvalidAgentCert, u.String())
+			return "", "", "", "", fmt.Errorf("%w: malformed SAN URI %q", ErrInvalidAgentCert, u.String())
 		}
 		switch strings.ToLower(u.Host) {
 		case uriHostAccount:
 			if accountID != "" && accountID != val {
-				return "", "", "", fmt.Errorf("%w: conflicting account SAN URIs", ErrInvalidAgentCert)
+				return "", "", "", "", fmt.Errorf("%w: conflicting account SAN URIs", ErrInvalidAgentCert)
 			}
 			accountID = val
 		case uriHostSession:
 			if sessionID != "" && sessionID != val {
-				return "", "", "", fmt.Errorf("%w: conflicting session SAN URIs", ErrInvalidAgentCert)
+				return "", "", "", "", fmt.Errorf("%w: conflicting session SAN URIs", ErrInvalidAgentCert)
 			}
 			sessionID = val
 		case uriHostSeat:
 			if seatID != "" && seatID != val {
-				return "", "", "", fmt.Errorf("%w: conflicting seat SAN URIs", ErrInvalidAgentCert)
+				return "", "", "", "", fmt.Errorf("%w: conflicting seat SAN URIs", ErrInvalidAgentCert)
 			}
 			seatID = val
+		case uriHostPersona:
+			if personaRef != "" && personaRef != val {
+				return "", "", "", "", fmt.Errorf("%w: conflicting persona SAN URIs", ErrInvalidAgentCert)
+			}
+			personaRef = val
 		}
 	}
-	return accountID, sessionID, seatID, nil
+	return accountID, sessionID, seatID, personaRef, nil
 }
 
-func parseOIDClaims(exts []pkix.Extension) (accountID, rolesCSV, sessionID, projectID string, err error) {
+func parseOIDClaims(exts []pkix.Extension) (accountID, rolesCSV, sessionID, projectID, personaRef string, err error) {
 	for _, ext := range exts {
 		switch {
 		case ext.Id.Equal(OIDAccountID):
@@ -529,14 +561,16 @@ func parseOIDClaims(exts []pkix.Extension) (accountID, rolesCSV, sessionID, proj
 			sessionID, err = decodeASN1String(ext.Value)
 		case ext.Id.Equal(OIDProjectID):
 			projectID, err = decodeASN1String(ext.Value)
+		case ext.Id.Equal(OIDPersonaRef):
+			personaRef, err = decodeASN1String(ext.Value)
 		default:
 			continue
 		}
 		if err != nil {
-			return "", "", "", "", fmt.Errorf("%w: invalid OID extension %s: %v", ErrInvalidAgentCert, ext.Id.String(), err)
+			return "", "", "", "", "", fmt.Errorf("%w: invalid OID extension %s: %v", ErrInvalidAgentCert, ext.Id.String(), err)
 		}
 	}
-	return accountID, rolesCSV, sessionID, projectID, nil
+	return accountID, rolesCSV, sessionID, projectID, personaRef, nil
 }
 
 func decodeASN1String(raw []byte) (string, error) {

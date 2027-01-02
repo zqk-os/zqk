@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -212,5 +213,93 @@ func TestBuildEgressRouterWithStoreDiscordKeychainAndEnvFallback(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), badWebhook) {
 		t.Fatalf("webhook secret leaked in error: %v", err)
+	}
+}
+
+func TestDiscordBotTokenAliasAndDoctorSecretStoreHealth(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := newScopedMemoryStore(t)
+	const (
+		aliasToken   = "discord-alias-token-secret-111"
+		keychainTok  = "discord-keychain-token-secret-222"
+		slackSec     = "slack-env-secret-333"
+		leakedErrSec = "do-not-leak-this-secret-444"
+	)
+
+	// 1. ZQK_DISCORD_BOT_TOKEN alias is used when ZQK_BRIDGE_DISCORD_BOT_TOKEN and keychain are absent.
+	gotAlias, err := resolveBridgeSecretWithAliases(ctx, store, secretKeyBridgeDiscordBotToken, []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}, mapEnv(map[string]string{
+		envDiscordBotTokenAlias: aliasToken,
+	}))
+	if err != nil {
+		t.Fatalf("resolveBridgeSecretWithAliases alias: %v", err)
+	}
+	if gotAlias != aliasToken {
+		t.Fatalf("gotAlias=%q want %q", gotAlias, aliasToken)
+	}
+
+	// 2. Keychain takes precedence over ZQK_DISCORD_BOT_TOKEN alias.
+	if err := store.Set(ctx, secretKeyBridgeDiscordBotToken, keychainTok); err != nil {
+		t.Fatalf("store.Set discord bot token: %v", err)
+	}
+	gotKeychain, err := resolveBridgeSecretWithAliases(ctx, store, secretKeyBridgeDiscordBotToken, []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}, mapEnv(map[string]string{
+		envDiscordBotTokenAlias: aliasToken,
+	}))
+	if err != nil {
+		t.Fatalf("resolveBridgeSecretWithAliases keychain: %v", err)
+	}
+	if gotKeychain != keychainTok {
+		t.Fatalf("gotKeychain=%q want %q", gotKeychain, keychainTok)
+	}
+
+	// 3. Doctor secretstore health reports credential sources without ever printing secret values.
+	health, issues := buildBridgeSecretStoreHealth(ctx, doctorDiscordOptions{
+		OpenStore: func() secretstore.Store { return store },
+		Getenv: mapEnv(map[string]string{
+			envBridgeSlackSigningSecret: slackSec,
+		}),
+	})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected issues: %v", issues)
+	}
+	if avail, _ := health["available"].(bool); !avail {
+		t.Fatalf("expected secretstore available=true, got %v", health["available"])
+	}
+	if redacted, _ := health["credentials_redacted"].(bool); !redacted {
+		t.Fatalf("expected credentials_redacted=true, got %v", health["credentials_redacted"])
+	}
+	sources, _ := health["sources"].(map[string]string)
+	if sources["discord_bot_token"] != discordSourceSecretStore {
+		t.Fatalf("discord_bot_token source=%q want %q", sources["discord_bot_token"], discordSourceSecretStore)
+	}
+	if sources["slack_signing_secret"] != discordSourceEnv {
+		t.Fatalf("slack_signing_secret source=%q want %q", sources["slack_signing_secret"], discordSourceEnv)
+	}
+	if sources["telegram_bot_token"] != discordSourceMissing {
+		t.Fatalf("telegram_bot_token source=%q want %q", sources["telegram_bot_token"], discordSourceMissing)
+	}
+	rawJSON, err := json.Marshal(health)
+	if err != nil {
+		t.Fatalf("json.Marshal(health): %v", err)
+	}
+	if strings.Contains(string(rawJSON), keychainTok) || strings.Contains(string(rawJSON), slackSec) {
+		t.Fatalf("secret value leaked in doctor secretstore health: %s", string(rawJSON))
+	}
+
+	// 4. Failing secretstore surfaces redacted issue without leaking secrets.
+	_, errIssues := buildBridgeSecretStoreHealth(ctx, doctorDiscordOptions{
+		OpenStore: func() secretstore.Store {
+			return failingSecretStore{err: errors.New("keychain locked: " + leakedErrSec)}
+		},
+		Getenv: mapEnv(map[string]string{}),
+	})
+	if len(errIssues) == 0 {
+		t.Fatal("expected issues from failingSecretStore")
+	}
+	for _, iss := range errIssues {
+		if strings.Contains(iss, leakedErrSec) {
+			t.Fatalf("secret leaked in issue: %s", iss)
+		}
 	}
 }

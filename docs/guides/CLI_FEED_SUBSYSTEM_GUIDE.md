@@ -335,6 +335,13 @@ zqk agent cert revoke --session SES-123 --reason "session ended"
 
 ---
 
+## Keychain-First Bridge Credentials & Project CA mTLS Claims
+
+- **Project CA Extended Claims (`pkg/pki`, `pkg/agentfeed/httpapi`):** Verified client certificates carry `agent_id`/seat, `session_id`, `persona_ref`, `account_id`, and `roles` claims enforced by `httpapi` mTLS middleware (rejecting revoked sessions, project/account/persona/role mismatches, and seat/persona impersonation while preserving backward compatibility for non-mTLS local mode).
+- **Keychain-First Bridge Credentials (`pkg/secretstore`):** Omnichannel bridge credentials (Discord `ZQK_BRIDGE_DISCORD_BOT_TOKEN` / `ZQK_DISCORD_BOT_TOKEN`, Slack, Twilio, SMS, Telegram, and Generic HMAC) are resolved from OS keychain/keyring before environment variable fallback. Run `zqk feed doctor` to inspect `secretstore` availability and per-credential source (`secretstore`, `env`, or `missing`) without exposing secret values.
+
+---
+
 ## Verification & Statement Coverage Invariant
 
 The Agent Feed Subsystem maintains a mandatory **>= 85.0% Statement Coverage Invariant** across all routines in `cmd/zqk/feed`:

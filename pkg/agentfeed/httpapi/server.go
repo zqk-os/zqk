@@ -96,6 +96,12 @@ type Config struct {
 	RequireClientCert bool
 	// ExpectedProjectID optionally enforces that verified agent certificates carry a matching project_id claim.
 	ExpectedProjectID string
+	// ExpectedAccountID optionally enforces that verified agent certificates carry a matching account_id claim.
+	ExpectedAccountID string
+	// ExpectedPersonaRef optionally enforces that verified agent certificates carry a matching persona_ref claim.
+	ExpectedPersonaRef string
+	// RequiredRoles optionally enforces that verified agent certificates carry at least one matching role claim.
+	RequiredRoles []string
 	// SessionVerifier optionally verifies that the SES-* session bound to a client certificate
 	// is active and not revoked/expired.
 	SessionVerifier mcp.SessionVerifier
@@ -364,7 +370,12 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			if r.TLS != nil && (len(r.TLS.VerifiedChains) > 0 || len(r.TLS.PeerCertificates) > 0) {
 				claims, id, authErr := s.authenticateMTLSRequest(r)
 				if authErr != nil {
-					writeErr(w, http.StatusUnauthorized, authErr.Error())
+					status := http.StatusUnauthorized
+					var statusErr *httpAuthStatusError
+					if errors.As(authErr, &statusErr) {
+						status = statusErr.code
+					}
+					writeErr(w, status, authErr.Error())
 					return
 				}
 				ctx := context.WithValue(r.Context(), httpAuthVerifiedKey{}, true)
@@ -437,6 +448,18 @@ func (s *Server) authenticateMTLSRequest(r *http.Request) (pki.AgentCertClaims, 
 	}
 	if expectedProj := strings.TrimSpace(s.cfg.ExpectedProjectID); expectedProj != "" && claims.ProjectID != expectedProj {
 		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate project_id %q does not match expected %q", claims.ProjectID, expectedProj)
+	}
+	if expectedAcc := strings.TrimSpace(s.cfg.ExpectedAccountID); expectedAcc != "" && claims.AccountID != expectedAcc {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate account_id %q does not match expected %q", claims.AccountID, expectedAcc)
+	}
+	if expectedPersona := strings.TrimSpace(s.cfg.ExpectedPersonaRef); expectedPersona != "" && claims.PersonaRef != expectedPersona {
+		return pki.AgentCertClaims{}, TokenIdentity{}, errfmt.Errorf("unauthorized: mTLS certificate persona_ref %q does not match expected %q", claims.PersonaRef, expectedPersona)
+	}
+	if len(s.cfg.RequiredRoles) > 0 && !hasAnyRequiredRole(claims.Roles, s.cfg.RequiredRoles) {
+		return pki.AgentCertClaims{}, TokenIdentity{}, &httpAuthStatusError{
+			code: http.StatusForbidden,
+			msg:  "forbidden: mTLS certificate lacks required role",
+		}
 	}
 	var serialStr string
 	if leaf.SerialNumber != nil {
@@ -796,6 +819,13 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "in_reply_to, agent_id, and persona_ref are required")
 		return
 	}
+	var pStatus int
+	var pErrMsg string
+	personaRef, pStatus, pErrMsg = resolveRequestPersonaRef(r, personaRef)
+	if pStatus != 0 {
+		writeErr(w, pStatus, pErrMsg)
+		return
+	}
 	if err := s.checkReceiverAllowList(agentfeed.FeedSenderPeerAck, agentfeed.FeedEventTypePeerAck); err != nil {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
@@ -856,9 +886,14 @@ func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, errMsg)
 		return
 	}
+	personaRef, pStatus, pErrMsg := resolveRequestPersonaRef(r, strings.TrimSpace(q.Get(objects.FieldKeyPersonaRef)))
+	if pStatus != 0 {
+		writeErr(w, pStatus, pErrMsg)
+		return
+	}
 	snap, err := agentfeed.LoadCorrespondence(s.cfg.ProjectRoot, agentfeed.Seat{
 		AgentID:    agentID,
-		PersonaRef: strings.TrimSpace(q.Get(objects.FieldKeyPersonaRef)),
+		PersonaRef: personaRef,
 	}, limit)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

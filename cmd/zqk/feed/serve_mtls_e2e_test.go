@@ -153,11 +153,12 @@ func TestFeedServe_ProjectCAMTLS_E2E(t *testing.T) {
 	srvCert, srvKey := issueServerCertFromProjectCA(t, store, tempDir, projectID, certDir)
 
 	issued, err := pki.IssueAgentCert(stdctx.Background(), store, tempDir, pki.AgentCertRequest{
-		ProjectID: projectID,
-		AccountID: accountID,
-		SeatID:    seatID,
-		SessionID: sessionID,
-		Roles:     []string{"tpm", "worker"},
+		ProjectID:  projectID,
+		AccountID:  accountID,
+		SeatID:     seatID,
+		SessionID:  sessionID,
+		PersonaRef: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		Roles:      []string{"tpm", "worker"},
 	})
 	require.NoError(t, err)
 	clientCert := filepath.Join(certDir, "client.crt")
@@ -279,6 +280,20 @@ func TestFeedServe_ProjectCAMTLS_E2E(t *testing.T) {
 		"--tls-ca", caPath,
 		"--agent-id", "other-seat",
 		"--message", "spoofed seat",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "403")
+
+	// Persona impersonation over mTLS is also rejected (403).
+	_, err = executeFeedCommand(
+		t, t.TempDir(), provider,
+		"pending",
+		"--server", serverURL,
+		"--tls-cert", clientCert,
+		"--tls-key", clientKey,
+		"--tls-ca", caPath,
+		"--agent-id", seatID,
+		"--persona-ref", "PER-OTHER-IMPERSONATED",
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")
