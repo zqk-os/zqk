@@ -48,7 +48,7 @@ func TestFeedBridgeSecret_SetStdinEnvPromptDeleteStatus_NeverEchoes(t *testing.T
 	assert.Equal(t, discordSecret, got)
 
 	// 2. Store Slack bot token via --env (short spec name).
-	slackSecret := "xoxb-slack-secret-token-12345"
+	slackSecret := "test-slack-placeholder"
 	bsCmd = newBridgeSecretCmdWithOptions(bridgeSecretOptions{
 		OpenStore: func() secretstore.Store { return store },
 		Getenv: func(k string) string {

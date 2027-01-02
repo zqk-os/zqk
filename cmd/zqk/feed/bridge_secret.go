@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -33,20 +32,13 @@ type bridgeSecretOptions struct {
 }
 
 func defaultBridgeSecretOptions() bridgeSecretOptions {
+	ti := cli.DefaultTerminalInputOptions()
 	return bridgeSecretOptions{
-		OpenStore: openDefaultBridgeSecretStore,
-		Getenv:    os.Getenv,
-		Stdin:     os.Stdin,
-		IsStdinTTY: func() bool {
-			return term.IsTerminal(int(os.Stdin.Fd())) //nolint:gosec // G115: file descriptor fits in int on supported platforms
-		},
-		ReadPassword: func() (string, error) {
-			raw, err := term.ReadPassword(int(os.Stdin.Fd())) //nolint:gosec // G115: file descriptor fits in int on supported platforms
-			if err != nil {
-				return "", err
-			}
-			return string(raw), nil
-		},
+		OpenStore:    openDefaultBridgeSecretStore,
+		Getenv:       os.Getenv,
+		Stdin:        ti.Stdin,
+		IsStdinTTY:   ti.IsStdinTTY,
+		ReadPassword: ti.ReadPassword,
 	}
 }
 
@@ -58,15 +50,7 @@ func normalizeBridgeSecretOptions(opts bridgeSecretOptions) bridgeSecretOptions 
 	if opts.Getenv == nil {
 		opts.Getenv = def.Getenv
 	}
-	if opts.Stdin == nil {
-		opts.Stdin = def.Stdin
-	}
-	if opts.IsStdinTTY == nil {
-		opts.IsStdinTTY = def.IsStdinTTY
-	}
-	if opts.ReadPassword == nil {
-		opts.ReadPassword = def.ReadPassword
-	}
+	cli.NormalizeTerminalInput(&opts.Stdin, &opts.IsStdinTTY, &opts.ReadPassword)
 	return opts
 }
 
