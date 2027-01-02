@@ -182,14 +182,14 @@ func (b *BootOutput) ToOutputMap() map[string]any {
 // NewBootCmd creates the `zqk agent boot` command (also aliased top-level as `zqk go`).
 func NewBootCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentBootCommandBuilder()
-	cmd.RunE = cli.WithProcessor(runBoot)
+	cmd.RunE = cli.WithInitializedProcessor(runBoot)
 	return cmd
 }
 
 // NewGoCmd creates the top-level `zqk go` alias for `zqk agent boot`.
 func NewGoCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGoCommandBuilder()
-	cmd.RunE = cli.WithProcessor(runBoot)
+	cmd.RunE = cli.WithInitializedProcessor(runBoot)
 	return cmd
 }
 

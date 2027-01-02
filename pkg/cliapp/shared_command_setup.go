@@ -49,6 +49,18 @@ func ResolveContextProjectRoot(cmd *cobra.Command) (string, error) {
 	return root, nil
 }
 
+// WithInitializedProcessor verifies an initialized project root (.zqk) before
+// constructing a Processor, preventing non-project directories from being polluted
+// with .zqk/wal, .zqk/state, or .zqk/process.
+func WithInitializedProcessor(handler func(cmd *cobra.Command, args []string, proc *Processor) error) func(cmd *cobra.Command, args []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		if _, err := RequireInitializedProjectRoot(cmd); err != nil {
+			return err
+		}
+		return WithProcessor(handler)(cmd, args)
+	}
+}
+
 // ProcessorWithProjectRoot initializes a command processor and resolves its project root.
 // fallback supplies the project root when the processor does not have one.
 func ProcessorWithProjectRoot(cmd *cobra.Command, fallback func(*cobra.Command) (string, error)) (*Processor, string, error) {
