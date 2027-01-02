@@ -433,3 +433,67 @@ func TestSyncLoop_MaxLoopLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, objects.ObjectStatusFailed, updated[objects.FieldKeyStatus])
 }
+
+func TestSyncLoop_PendingImplementationWithoutCheck_MarkedUnverified(t *testing.T) {
+	root, store := setupSyncLoopTestProject(t)
+	commitHash := initGitRepoInDir(t, root)
+
+	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
+	ctx = storage.WithSkipWriteBehind(ctx)
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	taskID := "ATK-NO-CHECK-UNVERIFIED"
+	task := map[string]any{
+		objects.FieldKeyID:                 taskID,
+		objects.FieldKeyKind:               objects.KindAgentTask,
+		objects.FieldKeyTitle:              "No Check Task",
+		objects.FieldKeyStatus:             objects.ObjectStatusPendingVerification,
+		objects.FieldKeySchemaVersion:      "2.0.0",
+		objects.FieldKeyAssigneePersonaRef: objects.ConstPersonaOrchestratorAlpha,
+		objects.FieldKeyEstimatedEffort:    "1h",
+		objects.FieldKeyCommitHash:         commitHash,
+		objects.FieldKeyTaskSteps: []any{
+			map[string]any{
+				objects.FieldKeyName:        "ImplStep",
+				objects.FieldKeyTitle:       "Implementation Phase",
+				objects.FieldKeyStatus:      objects.ObjectStatusPendingImplementation,
+				objects.FieldKeyDescription: "Step with no check attached",
+			},
+		},
+	}
+	storage.CreateCASVisible(t, store, ctx, secCtx, task, objects.ObjectStatusPendingVerification)
+
+	cmd := NewSyncLoopCmd()
+	cmd.SetArgs([]string{taskID})
+	errChan := make(chan error, 1)
+	goroutinelabels.NewGoroutine("sync_loop_test", "runSyncLoop no-check unverified").StartSimple(func() {
+		errChan <- cmd.ExecuteContext(context.Background())
+	})
+
+	select {
+	case loopErr := <-errChan:
+		require.NoError(t, loopErr)
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for runSyncLoop to finish no-check task")
+	}
+
+	bypassCtx := pkgctx.WithBypassCache(context.Background())
+	updated, err := store.Read(bypassCtx, secCtx, taskID)
+	require.NoError(t, err)
+	assert.Equal(t, objects.ObjectStatusImplemented, updated[objects.FieldKeyStatus])
+
+	steps, ok := updated[objects.FieldKeyTaskSteps].([]any)
+	require.True(t, ok)
+	require.Len(t, steps, 1)
+	step0, ok := steps[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "unverified", step0[objects.FieldKeyStatus])
+	assert.NotEqual(t, objects.ObjectStatusVerified, step0[objects.FieldKeyStatus])
+
+	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(root)
+	if writeQueue != nil {
+		require.NoError(t, writeQueue.FlushAll(1*time.Second))
+		require.NoError(t, writeQueue.Shutdown())
+	}
+	require.NoError(t, storage.RunProjectTestTeardown(storage.TempProjectTeardown(root, nil)))
+}

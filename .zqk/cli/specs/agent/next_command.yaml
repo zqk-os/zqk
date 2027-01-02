@@ -1,11 +1,12 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "next [task_id]"
-short: "Push an agent task to its next lifecycle state"
+short: "Push an agent task to pending_verification (then finish with agent sync-loop)"
 description: |
-  Evaluates the task and advances it via auto-transitions (for example to
-  pending_verification). On validation failure the default action is wake so
-  the worker is not left idle.
+  Evaluates the task and advances it via auto-transitions to
+  pending_verification. To verify and finish a pending_verification task
+  (advancing it to implemented), run `zqk agent sync-loop <task-id>`. On
+  validation failure the default action is wake so the worker is not left idle.
 
 flags:
   - name: "on-validation-failure"

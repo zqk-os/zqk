@@ -11,11 +11,13 @@ import (
 // NewAgentSyncLoopCommandBuilder creates a new agent_sync_loop command
 func NewAgentSyncLoopCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("sync-loop")
-	builder.WithShort("Run a sync-loop worker that executes an agent_task via the configured LLM")
-	help := clipkg.DynamicHelpBuilder("Run a sync-loop worker that executes an agent_task via the configured LLM")
-	help.WithDescriptionLines("Spawns a graph-state sync-loop that executes an agent_task through the")
-	help.WithDescriptionLines("configured LLM provider. Adapters are selected at runtime; this command")
-	help.WithDescriptionLines("does not bind to a specific inference vendor.")
+	builder.WithShort("Verify/finish a pending_verification agent_task or run it via the configured LLM")
+	help := clipkg.DynamicHelpBuilder("Verify/finish a pending_verification agent_task or run it via the configured LLM")
+	help.WithDescriptionLines("Spawns a graph-state sync-loop for an agent_task. For tasks in")
+	help.WithDescriptionLines("pending_verification, it runs any attached programmatic verification checks")
+	help.WithDescriptionLines("and advances the task to implemented without invoking an LLM when no")
+	help.WithDescriptionLines("implementation steps remain. Otherwise it executes the task through the")
+	help.WithDescriptionLines("configured LLM provider (adapters selected at runtime).")
 	help.AddExample("Start the sync-loop worker", "%s agent sync-loop <task-id>")
 	help.AddExample("JSON worker result", "%s agent sync-loop <task-id> --format json")
 	help.ExcludeFlag("columns")

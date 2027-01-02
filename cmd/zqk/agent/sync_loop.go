@@ -605,15 +605,31 @@ func (r *syncLoopRunner) prepareTaskInProgress(
 	return nil
 }
 
+func stepHasVerificationCheck(stepMap map[string]any) bool {
+	if strings.TrimSpace(objects.GetString(stepMap, "verification_strategy")) != "" {
+		return true
+	}
+	if strings.TrimSpace(objects.GetString(stepMap, "type")) != "" {
+		return true
+	}
+	return strings.TrimSpace(objects.GetString(stepMap, objects.FieldKeyCommand)) != ""
+}
+
 func (r *syncLoopRunner) advancePendingVerificationSteps(ctx context.Context, currentTask map[string]any, steps []map[string]any) error {
 	// The Doer completed its implementation via zqk_agent_next and wants verification.
-	// 1. Mark any 'pending_implementation' step as 'verified' (since they are now done)
+	// 1. Transition 'pending_implementation' steps with a check to 'pending_verification';
+	//    steps without a check are marked 'unverified' (never falsely 'verified').
 	// 2. Transition the first 'pending' validation step to 'pending_verification'.
 	updated := false
 	for i, stepMap := range steps {
 		st := koi.Status(stepMap)
 		if st == objects.ObjectStatusPendingImplementation {
-			koi.SetStatus(stepMap, objects.ObjectStatusVerified)
+			if stepHasVerificationCheck(stepMap) {
+				koi.SetStatus(stepMap, objects.ObjectStatusPendingVerification)
+			} else {
+				koi.SetStatus(stepMap, "unverified")
+				koi.Set(stepMap, objects.FieldKeyVerificationFeedback, "No verification check attached; marked unverified.")
+			}
 			steps[i] = stepMap
 			updated = true
 		} else if st == objects.ObjectStatusPending || st == objects.ObjectStatusRejected || st == "" {

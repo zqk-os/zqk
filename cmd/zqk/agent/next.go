@@ -43,10 +43,23 @@ func runNext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
 
+	onVF, err := parseOnValidationFailureFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	// Read the current object to ensure it exists
 	task, err := proc.Storage().Read(ctx, secCtx, id)
 	if err != nil {
 		return errfmt.Newf("failed to read task %s", id).Wrap(err)
+	}
+
+	syncLoopCmd := paths.CLIInvocation(fmt.Sprintf("agent sync-loop %s", id))
+	if currentStatus := strings.TrimSpace(objects.GetString(task, objects.FieldKeyStatus)); currentStatus == objects.ObjectStatusPendingVerification {
+		return cli.WriteOutput(cmd, []byte(fmt.Sprintf(
+			"Task %s is already in status: %s (no transition performed). Run '%s' to verify and finish this task.\n",
+			id, objects.ObjectStatusPendingVerification, syncLoopCmd,
+		)))
 	}
 
 	// Force transition to pending_verification (system context overrides r--)
@@ -83,11 +96,35 @@ func runNext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	// Emit verification_signal to health.jsonl
 	emitVerificationSignal(proc.ProjectRoot(), id, task)
 
-	if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Successfully transitioned task %s to status: pending_verification\n", id))); err != nil {
+	if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf(
+		"Successfully transitioned task %s to status: pending_verification\nNext step: run '%s' to verify and finish this task.\n",
+		id, syncLoopCmd,
+	))); err != nil {
 		return err
 	}
 
-	return registerValidationFailureCallback(ctx, secCtx, cmd, proc, id)
+	return registerValidationFailureCallback(ctx, secCtx, cmd, proc, id, onVF)
+}
+
+func parseOnValidationFailureFlag(cmd *cobra.Command) (string, error) {
+	var onValidationFailure string
+	if cmd.Flags().Lookup("on-validation-failure") != nil {
+		val, err := cmd.Flags().GetString("on-validation-failure")
+		if err != nil {
+			return "", err
+		}
+		onValidationFailure = val
+	}
+	onVF := strings.TrimSpace(onValidationFailure)
+	if onVF == "" {
+		onVF = "wake"
+	}
+	if strings.EqualFold(onVF, "none") || strings.EqualFold(onVF, "off") {
+		return "", errfmt.Errorf(
+			"agent next requires --on-validation-failure wake (none/off refused; no env override)",
+		)
+	}
+	return onVF, nil
 }
 
 func resolveNextTestPattern(id string, task map[string]any) string {
@@ -118,27 +155,8 @@ func registerValidationFailureCallback(
 	cmd *cobra.Command,
 	proc *cli.Processor,
 	id string,
+	onVF string,
 ) error {
-	// Workers must register wake-on-validation-failure.
-	// Default to wake so omitting the flag is not fire-and-forget.
-	// none/off is refused — no env privilege override.
-	var onValidationFailure string
-	if cmd.Flags().Lookup("on-validation-failure") != nil {
-		val, err := cmd.Flags().GetString("on-validation-failure")
-		if err != nil {
-			return err
-		}
-		onValidationFailure = val
-	}
-	onVF := strings.TrimSpace(onValidationFailure)
-	if onVF == "" {
-		onVF = "wake"
-	}
-	if strings.EqualFold(onVF, "none") || strings.EqualFold(onVF, "off") {
-		return errfmt.Errorf(
-			"agent next requires --on-validation-failure wake (none/off refused; no env override)",
-		)
-	}
 	// Register a callback via a scheduler_job
 	jobID := fmt.Sprintf("SCH-%s-cb-%d", id, time.Now().Unix())
 	job := map[string]any{

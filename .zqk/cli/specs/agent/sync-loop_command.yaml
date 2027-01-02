@@ -1,11 +1,13 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "sync-loop"
-short: "Run a sync-loop worker that executes an agent_task via the configured LLM"
+short: "Verify/finish a pending_verification agent_task or run it via the configured LLM"
 description: |
-  Spawns a graph-state sync-loop that executes an agent_task through the
-  configured LLM provider. Adapters are selected at runtime; this command
-  does not bind to a specific inference vendor.
+  Spawns a graph-state sync-loop for an agent_task. For tasks in
+  pending_verification, it runs any attached programmatic verification checks
+  and advances the task to implemented without invoking an LLM when no
+  implementation steps remain. Otherwise it executes the task through the
+  configured LLM provider (adapters selected at runtime).
 
 args:
   type: "maximum"
