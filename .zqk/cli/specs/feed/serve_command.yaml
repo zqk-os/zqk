@@ -36,6 +36,10 @@ flags:
     type: "string"
     default: ""
     description: "Path to Project CA certificate PEM file for mTLS client verification (defaults to .zqk/pki/ca.crt when --require-mtls is set)"
+  - name: "mtls-crl"
+    type: "string"
+    default: ""
+    description: "Path to Project CA revocation list (JSON revoked.json or PEM/DER X.509 CRL; defaults to .zqk/pki/revoked.json)"
   - name: "require-mtls"
     type: "bool"
     default: false

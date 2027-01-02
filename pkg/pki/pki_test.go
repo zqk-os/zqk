@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
 	"net/url"
 	"os"
@@ -334,4 +335,67 @@ func TestIssueAndVerifyAgentCert_WithPersonaRef(t *testing.T) {
 	require.NoError(t, err)
 	_, err = ParseAgentCertClaims(cert)
 	require.ErrorIs(t, err, ErrInvalidAgentCert)
+}
+
+func TestLoadProjectRevocations_JSONAndX509CRL(t *testing.T) {
+	ctx := context.Background()
+	projectRoot := t.TempDir()
+	projectID := "PRJ-CRL-001"
+	store := secretstore.NewMemoryStore()
+
+	caCert, err := InitProjectCA(ctx, store, projectRoot, projectID)
+	require.NoError(t, err)
+
+	secretKey, err := secretstore.FormatKey(projectID, SecretNamespacePKI, SecretKeyProjectCAKey)
+	require.NoError(t, err)
+	caKeyPEM, err := store.Get(ctx, secretKey)
+	require.NoError(t, err)
+	block, _ := pem.Decode([]byte(caKeyPEM))
+	require.NotNil(t, block)
+	caKey, err := x509.ParseECPrivateKey(block.Bytes)
+	require.NoError(t, err)
+
+	// 1. Missing explicit CRL file -> fail closed.
+	missingCRL := filepath.Join(t.TempDir(), "missing.crl")
+	_, err = LoadProjectRevocations(missingCRL)
+	require.Error(t, err)
+	_, err = IsCertRevokedWithCRL(projectRoot, missingCRL, "SES-1", "100")
+	require.Error(t, err)
+
+	// 2. X.509 PEM CRL revokes serial 424242.
+	now := time.Now().UTC()
+	crlDER, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+		RevokedCertificateEntries: []x509.RevocationListEntry{
+			{SerialNumber: big.NewInt(424242), RevocationTime: now},
+		},
+	}, caCert, caKey)
+	require.NoError(t, err)
+
+	crlPEMPath := filepath.Join(t.TempDir(), "ca.crl.pem")
+	crlPEM := pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: crlDER})
+	require.NoError(t, fileutil.WriteFile(crlPEMPath, crlPEM, paths.FilePerm644))
+
+	revoked, err := IsCertRevokedWithCRL(projectRoot, crlPEMPath, "SES-ACTIVE", "424242")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	revoked, err = IsCertRevokedWithCRL(projectRoot, crlPEMPath, "SES-ACTIVE", "999999")
+	require.NoError(t, err)
+	assert.False(t, revoked)
+
+	// 3. X.509 DER CRL also supported.
+	crlDERPath := filepath.Join(t.TempDir(), "ca.crl.der")
+	require.NoError(t, fileutil.WriteFile(crlDERPath, crlDER, paths.FilePerm644))
+	revoked, err = IsCertRevokedWithCRL(projectRoot, crlDERPath, "SES-ACTIVE", "424242")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	// 4. Corrupt CRL file -> fail closed.
+	corruptCRL := filepath.Join(t.TempDir(), "corrupt.crl")
+	require.NoError(t, fileutil.WriteFile(corruptCRL, []byte("not-a-crl-or-json"), paths.FilePerm644))
+	_, err = LoadProjectRevocations(corruptCRL)
+	require.Error(t, err)
 }

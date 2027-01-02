@@ -39,6 +39,7 @@ const (
 	envBridgeTelegramBotToken         = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeTelegramDefaultChatID    = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
 	envBridgeTelegramBaseURL          = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
+	envBridgeSignalAuthToken          = "ZQK_BRIDGE_SIGNAL_AUTH_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeDiscordBotToken          = "ZQK_BRIDGE_DISCORD_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
 	envDiscordBotTokenAlias           = "ZQK_DISCORD_BOT_TOKEN"          //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeDiscordWebhookURL        = "ZQK_BRIDGE_DISCORD_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
@@ -61,6 +62,7 @@ const (
 	secretKeyBridgeSlackWebhookURL      = "bridge/slack/webhook_url"      //nolint:gosec // secretstore key name, not a hardcoded credential
 	secretKeyBridgeSlackBotToken        = "bridge/slack/bot_token"        //nolint:gosec // secretstore key name, not a hardcoded credential
 	secretKeyBridgeTelegramBotToken     = "bridge/telegram/bot_token"     //nolint:gosec // secretstore key name, not a hardcoded credential
+	secretKeyBridgeSignalAuthToken      = "bridge/signal/auth_token"      //nolint:gosec // secretstore key name, not a hardcoded credential
 	secretKeyBridgeGenericSigningSecret = "bridge/generic/signing_secret" //nolint:gosec // secretstore key name, not a hardcoded credential
 	secretKeyBridgeDiscordBotToken      = "bridge/discord/bot_token"      //nolint:gosec // secretstore key name, not a hardcoded credential
 	secretKeyBridgeDiscordWebhookURL    = "bridge/discord/webhook_url"    //nolint:gosec // secretstore key name, not a hardcoded credential

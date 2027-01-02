@@ -369,6 +369,7 @@ var omnichannelBridgeCredentialSpecs = []bridgeCredentialSpec{
 	{name: "slack_webhook_url", secretKey: secretKeyBridgeSlackWebhookURL, envVars: []string{envBridgeSlackWebhookURL}},
 	{name: "slack_bot_token", secretKey: secretKeyBridgeSlackBotToken, envVars: []string{envBridgeSlackBotToken}},
 	{name: "telegram_bot_token", secretKey: secretKeyBridgeTelegramBotToken, envVars: []string{envBridgeTelegramBotToken}},
+	{name: "signal_auth_token", secretKey: secretKeyBridgeSignalAuthToken, envVars: []string{envBridgeSignalAuthToken}},
 	{name: "generic_signing_secret", secretKey: secretKeyBridgeGenericSigningSecret, envVars: []string{envBridgeGenericSigningSecret}},
 	{name: "discord_bot_token", secretKey: secretKeyBridgeDiscordBotToken, envVars: []string{envBridgeDiscordBotToken, envDiscordBotTokenAlias}},
 	{name: "discord_webhook_url", secretKey: secretKeyBridgeDiscordWebhookURL, envVars: []string{envBridgeDiscordWebhookURL}},

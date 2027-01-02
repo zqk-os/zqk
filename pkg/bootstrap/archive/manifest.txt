@@ -251,6 +251,11 @@
 ./cli_specs/feed/bridge/test_webhook_command.yaml
 ./cli_specs/feed/bridge_command.yaml
 ./cli_specs/feed/bridge_ingest_command.yaml
+./cli_specs/feed/bridge_secret/
+./cli_specs/feed/bridge_secret/delete_command.yaml
+./cli_specs/feed/bridge_secret/set_command.yaml
+./cli_specs/feed/bridge_secret/status_command.yaml
+./cli_specs/feed/bridge_secret_command.yaml
 ./cli_specs/feed/doctor_command.yaml
 ./cli_specs/feed/emit_status_command.yaml
 ./cli_specs/feed/pending_command.yaml

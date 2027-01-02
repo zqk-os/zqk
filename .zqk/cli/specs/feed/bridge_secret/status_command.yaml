@@ -1,0 +1,29 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "status"
+short: "Show redacted resolution status for bridge credentials"
+description: |
+  Reports whether each omnichannel bridge credential is stored in SecretStore,
+  falling back to an environment variable, or missing. Secret values are never
+  printed.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "channel"
+    type: "string"
+    default: ""
+    description: "Filter credentials by bridge channel (discord, slack, telegram, signal, twilio, sms, generic)"
+
+help:
+  examples:
+    - comment: "Show redacted status for all bridge credentials"
+      command: "%s feed bridge-secret status -f json"
+    - comment: "Filter redacted status to Discord credentials"
+      command: "%s feed bridge-secret status --channel discord"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+common_flags: true
