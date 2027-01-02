@@ -1,20 +1,25 @@
 package feed
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/agentfeed/httpapi"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -84,6 +89,23 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Newf("feed serve bridge alert router").Wrap(err)
 		}
+		threadStore, err := bridge.NewBoundedThreadStore(bridge.ThreadStoreConfig{})
+		if err != nil {
+			return errfmt.Newf("feed serve bridge thread store").Wrap(err)
+		}
+		discordGW, gwSummary, err := buildDiscordGatewayWithStoreAndRoot(
+			cmd.Context(),
+			secretStore,
+			root,
+			bridgeSecurity,
+			egressRouter,
+			cmdDispatcher,
+			threadStore,
+			os.Getenv,
+		)
+		if err != nil {
+			return errfmt.Newf("feed serve discord gateway").Wrap(err)
+		}
 
 		var srvOpts []httpapi.ServerOption
 		if cmdDispatcher != nil {
@@ -99,6 +121,7 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			BridgeSecurity:  bridgeSecurity,
 			EgressRouter:    egressRouter,
 			AlertRouter:     alertRouter,
+			ThreadStore:     threadStore,
 		}, srvOpts...)
 		if err != nil {
 			return errfmt.Newf("feed serve").Wrap(err)
@@ -118,17 +141,42 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			Int(logFieldBridgeCommandOperatorCount, cmdSummary.OperatorCount).
 			Bool("bridge_alert_router_enabled", alertRouter != nil).
 			Int("bridge_alert_rule_count", alertRuleCount).
+			Bool("discord_gateway_enabled", discordGW != nil).
+			Int("discord_gateway_guild_filter_count", len(gwSummary.AllowedGuildIDs)).
+			Int("discord_gateway_channel_filter_count", len(gwSummary.AllowedChannelIDs)).
+			Bool("discord_gateway_allowlist_filtered", gwSummary.AllowlistFiltered).
 			Log()
 
 		ctx, stop := cli.CommandSignalContext(cmd)
 		defer stop()
 
-		if err := srv.ListenAndServe(ctx); err != nil {
+		if err := runFeedServeLoop(ctx, srv, discordGW, logger); err != nil {
 			return errfmt.Newf("feed serve").Wrap(err)
 		}
 		logging.Fluent(logger).Info("feed HTTP API stopped").Log()
 		return nil
 	})(cmd, nil)
+}
+
+func runFeedServeLoop(
+	ctx context.Context,
+	srv *httpapi.Server,
+	discordGW *bridge.DiscordGatewayClient,
+	logger logging.Logger,
+) error {
+	var gwWG sync.WaitGroup
+	if discordGW != nil {
+		goroutinelabels.NewGoroutine("feed_discord_gateway", "Discord Gateway v10 WebSocket ingress").
+			WithWaitGroup(&gwWG).
+			StartSimple(func() {
+				if gwErr := discordGW.Run(ctx); gwErr != nil && !errors.Is(gwErr, context.Canceled) && ctx.Err() == nil {
+					logging.Fluent(logger).Error("discord gateway ingress stopped with error", errfmt.Errorf("%s", bridge.RedactString(gwErr.Error()))).Log()
+				}
+			})
+	}
+	err := srv.ListenAndServe(ctx)
+	gwWG.Wait()
+	return err
 }
 
 func resolveFeedServeToken(
