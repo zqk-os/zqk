@@ -652,6 +652,10 @@ func (s *auditAggregationSession) runAggregation() (*storagepkg.AuditAggregation
 		}
 	}
 
+	return s.mergePreWindowAndCompleteAggregation(result, preWindowRes)
+}
+
+func (s *auditAggregationSession) mergePreWindowAndCompleteAggregation(result, preWindowRes *storagepkg.AuditAggregationResult) (*storagepkg.AuditAggregationResult, error) {
 	if result == nil {
 		if preWindowRes != nil {
 			AuditAggregationLog(s.handler.logger).Info(LogEventAuditAggregationAggregationCompleted).
