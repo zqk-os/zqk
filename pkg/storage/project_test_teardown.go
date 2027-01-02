@@ -16,6 +16,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/pipeline"
 	"github.com/zqk-os/zqk/pkg/projecttemp"
 	"github.com/zqk-os/zqk/pkg/validation"
@@ -179,6 +180,7 @@ func drainStorageAsyncComponents(projectRoot string) {
 	validation.StopSharedValidationCacheForTest(projectRoot)
 	ShutdownHashRegistriesForProjectTesting(projectRoot)
 	ShutdownAllAuditBuffersForTesting()
+	metricsrecording.WaitForAsyncAuditMetricsEvents()
 	logging.LogSwallowedError(filecas.DrainDarwinSyncQueue(2 * time.Second))
 	WaitChangeNotificationsForTest(3 * time.Second)
 	if projectRoot != emptyValue {

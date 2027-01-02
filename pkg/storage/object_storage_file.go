@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/metricsrecording"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
@@ -410,6 +411,9 @@ func (f *FileObjectStorage) shutdownInternal(ctx context.Context) error {
 	// recreate .zqk/cache files while t.TempDir removes the temporary project.
 	if zqkenv.IsInTest() {
 		stopDebouncedCachePersistenceForTestShutdown(f.projectRoot)
+		WaitChangeNotificationsForTest(3 * time.Second)
+		metricsrecording.WaitForAsyncAuditMetricsEvents()
+		objects.DrainPrewarmForTesting()
 	}
 	return shutdownErr
 }

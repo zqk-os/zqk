@@ -324,9 +324,9 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 	}
 	revRefPendingRoot.Store(root)
 	revRefMutationSeq.Add(1)
+	revRefPersistWg.Add(1)
 	timerReady := make(chan *time.Timer, 1)
 	t := time.AfterFunc(reverseReferencePersistDebounce, func() {
-		revRefPersistWg.Add(1)
 		defer revRefPersistWg.Done()
 
 		readyT := <-timerReady
@@ -346,7 +346,9 @@ func scheduleReverseReferenceIndexPersist(projectRoot string) {
 	})
 	timerReady <- t
 	if old := revRefPersistTimer.Swap(t); old != nil {
-		old.Stop()
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
 	}
 }
 
@@ -357,7 +359,9 @@ func FlushReverseReferenceIndexPersist() {
 		return
 	}
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
 	}
 	revRefPersistWg.Wait()
 	if err := persistReverseReferenceIndexSnapshot(root, true); err != nil {
@@ -370,7 +374,9 @@ func FlushReverseReferenceIndexPersist() {
 // read-only paths side-effect free while eliminating timer-firing races.
 func FlushPendingReverseReferenceIndexPersistForProject(projectRoot string) error {
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
 	}
 	revRefPersistWg.Wait()
 	if revRefPersistedSeq.Load() >= revRefMutationSeq.Load() {
@@ -403,8 +409,12 @@ func afterReverseReferenceIndexMutationForProject(projectRoot string) {
 	// until a full rebuild.
 	idx := resolveReverseReferenceIndexForSave(root)
 	if idx == nil || !idx.IsReady() {
-		if pending := revRefPersistTimer.Swap(nil); pending != nil && !pending.Stop() {
-			revRefPersistWg.Wait()
+		if pending := revRefPersistTimer.Swap(nil); pending != nil {
+			if pending.Stop() {
+				revRefPersistWg.Done()
+			} else {
+				revRefPersistWg.Wait()
+			}
 		}
 		return
 	}
@@ -448,7 +458,9 @@ func StopReverseReferenceIndexPersistForTest(projectRoot string) {
 	}
 	reverseReferenceSaveMu.Unlock()
 	if old := revRefPersistTimer.Swap(nil); old != nil {
-		old.Stop()
+		if old.Stop() {
+			revRefPersistWg.Done()
+		}
 	}
 	revRefPersistWg.Wait()
 	revRefPersistedSeq.Store(revRefMutationSeq.Load())
