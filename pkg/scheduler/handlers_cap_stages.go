@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -22,6 +24,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
+const systemCheckWarningsOnlyExitCode = 3
+
+func isSystemCheckWarningsOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == systemCheckWarningsOnlyExitCode
+}
+
 // CAP review/metrics/grooming stages extracted from handlers_cap_orchestrator.go
 // (BLI-CEF-R2-ARCH-GOD-SCHEDULER).
 func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe string) error {
@@ -34,7 +46,8 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 	checkCmd := execwrap.CommandContext(ctx, exe, "system", "check", "--format", "json", "--quiet")
 	checkCmd = h.prepareCmd(checkCmd)
 	checkOut, checkErr := checkCmd.CombinedOutput()
-	systemCheckOK := checkErr == nil
+	warningsOnly := isSystemCheckWarningsOnly(checkErr)
+	systemCheckOK := checkErr == nil || warningsOnly
 	publicBlockers := 0
 	if parsed, perr := parseSystemCheckPublicBlockers(checkOut); perr == nil {
 		publicBlockers = parsed
@@ -46,13 +59,7 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 				logging.Int("public_blockers", publicBlockers))
 		}
 	}
-	if checkErr != nil {
-		h.logger.Error("cap_review_system_check_failed", checkErr,
-			logging.OutputField(truncateOutput(string(checkOut), 500)))
-		errs = append(errs, fmt.Sprintf("system check: %v", checkErr))
-	} else if systemCheckOK {
-		h.logger.Info("cap_review_system_check_passed")
-	}
+	errs = append(errs, h.recordReviewSystemCheckOutcome(checkErr, warningsOnly, systemCheckOK, checkOut)...)
 
 	// 2. Run scheduler health check
 	healthCmd := execwrap.CommandContext(ctx, exe, "scheduler", "health-check")
@@ -104,6 +111,9 @@ func (h *CapOrchestratorHandler) executeReviewStage(ctx context.Context, exe str
 	}
 	if checkErr != nil {
 		reviewResult["system_check_detail"] = truncateOutput(string(checkOut), 400)
+	}
+	if warningsOnly {
+		reviewResult["system_check_warnings"] = true
 	}
 	if healthErr != nil {
 		reviewResult["scheduler_health_detail"] = truncateOutput(string(healthOut), 400)
@@ -437,4 +447,21 @@ func (h *CapOrchestratorHandler) capStageAGIInstruction(ctx context.Context, sta
 		return stage
 	}
 	return body
+}
+
+func (h *CapOrchestratorHandler) recordReviewSystemCheckOutcome(checkErr error, warningsOnly, systemCheckOK bool, checkOut []byte) []string {
+	if checkErr != nil && !warningsOnly {
+		h.logger.Error("cap_review_system_check_failed", checkErr,
+			logging.OutputField(truncateOutput(string(checkOut), 500)))
+		return []string{fmt.Sprintf("system check: %v", checkErr)}
+	}
+	if warningsOnly && systemCheckOK {
+		h.logger.Warn("cap_review_system_check_warnings_only",
+			logging.OutputField(truncateOutput(string(checkOut), 500)))
+		return nil
+	}
+	if systemCheckOK {
+		h.logger.Info("cap_review_system_check_passed")
+	}
+	return nil
 }
