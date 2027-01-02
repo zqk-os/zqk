@@ -102,9 +102,11 @@ func Execute() {
 	hook := clitool.GetTimeoutHook()
 	args := os.Args[1:]
 	isHelpOrVersion := rootruntime.IsHelpOrVersionArgs(args)
-	if !isHelpOrVersion {
-		if err := rootruntime.SetupMetricsStore(cli.ResolveProjectRoot("."), hook); err != nil {
-			logging.LogSwallowedError(err)
+	if !isHelpOrVersion && !rootruntime.IsInitCommandArgs(os.Args) {
+		if metricsRoot := cli.ResolveProjectRoot("."); paths.IsValidProjectRoot(metricsRoot) {
+			if err := rootruntime.SetupMetricsStore(metricsRoot, hook); err != nil {
+				logging.LogSwallowedError(err)
+			}
 		}
 	}
 

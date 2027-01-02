@@ -44,7 +44,8 @@ func TestResolveContextProjectRoot_PrecedenceAndFallback(t *testing.T) {
 	assert.Contains(t, err.Error(), "project root not found")
 }
 
-func TestRequireInitializedProjectRoot_RefusesNonProjectDir(t *testing.T) {
+func setupNonProjectParentWithChild(t *testing.T) (string, string) {
+	t.Helper()
 	t.Setenv(zqkenv.ProjectRoot().Key, "")
 	t.Setenv(zqkenv.TestRoot().Key, "")
 
@@ -52,6 +53,11 @@ func TestRequireInitializedProjectRoot_RefusesNonProjectDir(t *testing.T) {
 	child := filepath.Join(parent, "one")
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(child, paths.ProjectDataDir), 0o755))
 	t.Chdir(parent)
+	return parent, child
+}
+
+func TestRequireInitializedProjectRoot_RefusesNonProjectDir(t *testing.T) {
+	parent, child := setupNonProjectParentWithChild(t)
 
 	cmd := &cobra.Command{Use: "probe"}
 	SetContext(cmd, ContextForProjectRoot("."))
@@ -75,6 +81,24 @@ func TestRequireInitializedProjectRoot_RefusesNonProjectDir(t *testing.T) {
 	gotEval, err := filepath.EvalSymlinks(got)
 	require.NoError(t, err)
 	assert.Equal(t, wantChild, gotEval)
+}
+
+func TestWithInitializedProcessor_RefusesNonProjectDir(t *testing.T) {
+	parent, _ := setupNonProjectParentWithChild(t)
+
+	called := false
+	wrapped := WithInitializedProcessor(func(*cobra.Command, []string, *Processor) error {
+		called = true
+		return nil
+	})
+
+	cmd := &cobra.Command{Use: "probe"}
+	SetContext(cmd, ContextForProjectRoot("."))
+	err := wrapped(cmd, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kernel not initialized")
+	assert.False(t, called, "handler must not execute without initialized project root")
+	assert.False(t, fileutil.Exists(filepath.Join(parent, paths.ProjectDataDir)), "must not create .zqk in non-project parent")
 }
 
 func TestProcessorWithProjectRoot_AllPaths(t *testing.T) {
