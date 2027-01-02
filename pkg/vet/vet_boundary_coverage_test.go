@@ -297,10 +297,10 @@ func seedOkAndBrokenGoPackage(t *testing.T) string {
 func TestVetBoundary_QAASTScanCacheConfigAndPayloadDefaults(t *testing.T) {
 	root := seedOkAndBrokenGoPackage(t)
 
-	// QAAST edge paths: empty, non-.go/blank, missing recursive, non-dir recursive, directory target, dedup, audit error.
-	fEmpty, err := CheckQAAST(root, nil)
-	require.NoError(t, err)
-	assert.Empty(t, fEmpty)
+	// QAAST edge paths: default targets fail closed when 0 files found, non-.go/blank skipped, missing recursive, non-dir recursive, directory target, dedup, audit error.
+	_, err := CheckQAAST(root, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scanned 0 Go files")
 	fSkip, err := CheckQAAST(root, []string{"  ", "notes.txt", "missing_dir"})
 	require.NoError(t, err)
 	assert.Empty(t, fSkip)

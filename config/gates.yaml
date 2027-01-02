@@ -281,3 +281,12 @@ doc_scrutiny:
 config_sync:
   enabled: true
 
+qa_ast:
+  exclude_tests: true
+  default_targets:
+    - "pkg/vet"
+    - "pkg/releasegate"
+    - "pkg/community"
+    - "pkg/validation/qa"
+    - "cmd/zqk-vet"
+

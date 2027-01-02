@@ -29,18 +29,41 @@ type qaASTTarget struct {
 // blocking severities ("high", "medium", "error") into vet error findings
 // while ignoring low-severity advisories.
 //
-// When files is empty, CheckQAAST returns no findings so opt-in shift-left
-// runs remain scoped to explicit targets. Non-.go regular files and missing
-// non-.go paths without /... are skipped. Missing/unreadable/unparseable .go
-// files and missing or non-directory /... base directories fail closed.
+// When files is empty, CheckQAAST falls back to DefaultConfig().QAAST.DefaultTargets
+// and fails closed if zero Go files are scanned. Non-.go regular files and missing
+// non-.go paths without /... are skipped when explicit targets are provided.
+// Missing/unreadable/unparseable .go files and missing or non-directory /...
+// base directories fail closed.
 func CheckQAAST(projectRoot string, files []string) ([]Finding, error) {
-	if len(files) == 0 {
-		return nil, nil
+	return checkQAASTWithConfig(projectRoot, DefaultConfig(), files)
+}
+
+func checkQAASTWithConfig(projectRoot string, cfg *GatesConfig, files []string) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
 	}
 
-	targets, err := expandQAASTTargets(projectRoot, files)
-	if err != nil {
-		return nil, err
+	var (
+		targets []qaASTTarget
+		err     error
+	)
+	if len(files) == 0 {
+		defaultTargets := cfg.QAAST.DefaultTargets
+		if len(defaultTargets) == 0 {
+			return nil, nil
+		}
+		targets, err = expandQAASTTargets(projectRoot, defaultTargets, cfg.QAAST.ExcludeTests)
+		if err != nil {
+			return nil, err
+		}
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("qa_ast default targets (%s) scanned 0 Go files under %s", strings.Join(defaultTargets, ", "), projectRoot)
+		}
+	} else {
+		targets, err = expandQAASTTargets(projectRoot, files, false)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	auditor := qa.NewASTAuditor()
@@ -69,7 +92,7 @@ func CheckQAAST(projectRoot string, files []string) ([]Finding, error) {
 	return findings, nil
 }
 
-func expandQAASTTargets(projectRoot string, files []string) ([]qaASTTarget, error) {
+func expandQAASTTargets(projectRoot string, files []string, excludeTests bool) ([]qaASTTarget, error) {
 	seen := make(map[string]struct{}, len(files))
 	targets := make([]qaASTTarget, 0, len(files))
 	appendUnique := func(candidate qaASTTarget) {
@@ -85,7 +108,7 @@ func expandQAASTTargets(projectRoot string, files []string) ([]qaASTTarget, erro
 		if trimmed == "" {
 			continue
 		}
-		expanded, err := expandSingleQAASTTarget(projectRoot, trimmed)
+		expanded, err := expandSingleQAASTTarget(projectRoot, trimmed, excludeTests)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +119,7 @@ func expandQAASTTargets(projectRoot string, files []string) ([]qaASTTarget, erro
 	return targets, nil
 }
 
-func expandSingleQAASTTarget(projectRoot, trimmed string) ([]qaASTTarget, error) {
+func expandSingleQAASTTarget(projectRoot, trimmed string, excludeTests bool) ([]qaASTTarget, error) {
 	if baseDir, isRecursive := parseQAASTRecursiveTarget(trimmed); isRecursive {
 		absDir, displayDir := resolveQAASTTarget(projectRoot, baseDir)
 		info, err := fileutil.Stat(absDir)
@@ -106,7 +129,7 @@ func expandSingleQAASTTarget(projectRoot, trimmed string) ([]qaASTTarget, error)
 		if !info.IsDir() {
 			return nil, fmt.Errorf("qa_ast target %s: %s is not a directory", trimmed, displayDir)
 		}
-		return walkQAASTGoFiles(projectRoot, absDir)
+		return walkQAASTGoFilesFiltered(projectRoot, absDir, excludeTests)
 	}
 
 	if strings.HasSuffix(trimmed, qaASTGoSuffix) {
@@ -117,7 +140,7 @@ func expandSingleQAASTTarget(projectRoot, trimmed string) ([]qaASTTarget, error)
 	absPath, _ := resolveQAASTTarget(projectRoot, trimmed)
 	info, err := fileutil.Stat(absPath)
 	if err == nil && info.IsDir() {
-		return walkQAASTGoFiles(projectRoot, absPath)
+		return walkQAASTGoFilesFiltered(projectRoot, absPath, excludeTests)
 	}
 	return nil, nil
 }
@@ -139,6 +162,10 @@ func parseQAASTRecursiveTarget(raw string) (string, bool) {
 }
 
 func walkQAASTGoFiles(projectRoot, absDir string) ([]qaASTTarget, error) {
+	return walkQAASTGoFilesFiltered(projectRoot, absDir, false)
+}
+
+func walkQAASTGoFilesFiltered(projectRoot, absDir string, excludeTests bool) ([]qaASTTarget, error) {
 	var found []qaASTTarget
 	err := filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -150,7 +177,11 @@ func walkQAASTGoFiles(projectRoot, absDir string) ([]qaASTTarget, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(d.Name(), qaASTGoSuffix) {
+		name := d.Name()
+		if !strings.HasSuffix(name, qaASTGoSuffix) {
+			return nil
+		}
+		if excludeTests && strings.HasSuffix(name, "_test.go") {
 			return nil
 		}
 		absPath, displayPath := resolveQAASTTarget(projectRoot, path)
