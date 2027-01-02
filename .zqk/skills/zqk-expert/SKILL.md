@@ -6,11 +6,11 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 303d079505ad402acf6eefa76e7f165636077a54adfec5c56d090972b50ea14c
+seal_hash: 885f78f598596531b82b33663fe878b071a5bdf7176c92245c51d6a181a267ef
 seal_companions_hash: 744db38ac4dcadf52578048637ebec11a5ffb4b4e3e05fbab608f7a88532f832
 seal_version: 1.2.0
 seal_issuer: system:cli
-seal_date: 2027-01-01T03:03:11-08:00
+seal_date: 2027-01-02T00:01:29-08:00
 ---
 
 # ZQK Expert
@@ -78,6 +78,7 @@ For manual/scripted operations where `zqk do` is not used, wrap work in strict c
   - `zqk workflow whats-next`: Next priority plan & convergence resolution.
   - `zqk grep`: Fast trigram-indexed and polyglot AST code search (`--ast` across Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React; `--roi --since` compliance scorecard).
   - `zqk intake`: Direct semantic requirement intake.
+  - `zqk explain <TERM>` (alias `zqk glossary`): Resolve kernel acronyms (`BLI`, `PRI`, `VDS`, `CAP`, `CEF`, etc.) and ontology terms (`zqk explain list`, `--scheme VOC-KERNEL-ARCHITECTURE`).
 
 ## 4. Native-First / Anti-Reinvention Rule (Check `zqk --help` First)
 
@@ -96,6 +97,9 @@ Before writing any custom Python or shell harness, ALWAYS check `zqk --help` (`e
 | Custom domain schemas & packs | `zqk new object-spec`, `zqk pack` | Ad-hoc schema/validator scripts |
 | Project-scoped secrets | `zqk secret set\|get\|list\|delete` | Plaintext keys in `.zqk/`, config, or git |
 | Project CA & agent mTLS | `zqk ca init\|status`, `zqk agent cert issue\|inspect\|revoke` | Self-signed ad-hoc certs or plaintext CA keys |
+| Seat identity binding & lookup | `zqk agent seat bind\|whoami` | Guessing seat from host env or stale session IDs |
+| Scheduler job enable/disable | `zqk scheduler toggle\|enable\|disable <SCH-id>` | Hand-editing scheduler job YAML |
+| Kernel glossary & acronym lookup | `zqk explain <TERM>` / `zqk explain list --scheme ...` | Guessing acronym meanings or stale docs |
 
 ## Session boot (do this first)
 
@@ -104,6 +108,7 @@ Before writing any custom Python or shell harness, ALWAYS check `zqk --help` (`e
 ./bin/zqk system policy-interrupts list              # before high-stakes work
 # Kernel health (do not stop at summary.blocking / error_status_objects):
 #   ./bin/zqk system check --details --verbose --layer 1   # Layer 1 + draft plane; do not --clear-cache as routine
+#   ./bin/zqk system check all --auto-remedy               # safely apply hygiene/precondition fixes (stale locks, orphaned tmp, unseeded essentials)
 #   Spot-check residual fuel: system check <BLI-id> on holding-column items
 # Optional refresh snapshot:
 #   docs/architecture/AGENT_CONTEXT_REFRESH.md
@@ -154,7 +159,9 @@ Before claiming stage progress: name `stage` + `chunk_id`, show `rubric_ref` / `
 ```bash
 ./bin/zqk mcp ensure --tcp 127.0.0.1:8443
 ./bin/zqk feed doctor --format json                    # feed_health; peer_wake needs subscribers; add --check-discord for Discord REST/Gateway v10 probe
-./bin/zqk feed bridge setup discord                    # configure Discord Gateway v10 / webhook secrets in SecretStore + .zqk/state/bridge/discord.json
+./bin/zqk feed bridge setup discord --bot-token "$DISCORD_BOT_TOKEN" --guild-id <id> --channel-id <id>  # stores credentials in SecretStore + metadata in .zqk/state/bridge/ (supports --webhook-url, --skip-verify)
+./bin/zqk agent seat bind --agent-id <seat> --persona-ref PER-...  # bind terminal/process session to kernel seat
+./bin/zqk agent seat whoami --format json                          # verify resolved seat identity & source
 ./bin/zqk feed watch --agent-id <seat> --persona-ref PER-DEFAULT-OPERATOR   # long-lived; use dedicated terminal (or --timeout 24h)
 ./bin/zqk feed steer --agent-id <from> --to-agent-id <peer> --message "…"
 ./bin/zqk feed ack --in-reply-to AFE-… --agent-id <seat> --persona-ref PER-…
@@ -166,6 +173,23 @@ Before claiming stage progress: name `stage` + `chunk_id`, show `rubric_ref` / `
 - Prefer native `zqk feed …` over legacy wake shell scripts (`scripts/mesh/README.md`).
 - Vendor-host subagents (Cursor Task, Antigravity `invoke_subagent`) are allowed. Cold launch is not: hydrate the initial prompt with `zqk agent prepare-context` (`POL-AGENT-SUBAGENT-CTX-001`) before any vendor or native worker.
 - Mesh wake = notify/MCP only (`POL-AGENT-MESH-WAKE-001`); directed steers use `--await-peer-ack` (`POL-AGENT-ORCH-HOURGLASS-001`).
+
+### Security, Secrets & Project PKI
+
+```bash
+# Project-scoped secrets (OS Keychain or Argon2id + AES-256-GCM vault; never commit plaintext)
+printf '%s' "$API_KEY" | ./bin/zqk secret set llm/openai_api_key
+./bin/zqk secret get llm/openai_api_key [--raw]
+./bin/zqk secret list
+./bin/zqk secret delete llm/openai_api_key
+
+# Human-controlled Project CA & session-bound agent mTLS certificates
+./bin/zqk ca init
+./bin/zqk ca status --format json
+./bin/zqk agent cert issue --session SES-123 --account ACC-456 --roles tpm,worker
+./bin/zqk agent cert inspect .zqk/pki/certs/SES-123/cert.pem
+./bin/zqk agent cert revoke --session SES-123
+```
 
 ## TPM plane: Gantt matrix + plan branch collaboration
 
@@ -208,7 +232,9 @@ Detail (TPM): [references/tpm-orchestration.md](references/tpm-orchestration.md)
 ```bash
 ./bin/zqk test run --all                               # spec-driven test_case verification
 ./bin/zqk scheduler test-failures
+./bin/zqk scheduler toggle <SCH-id> [--enable|--disable]  # or enable / disable <SCH-id>
 ./bin/zqk scheduler convergence measure --session-id CVS-…
+zqk-vet ./...                                          # static Go hygiene & boundary check before commit
 ```
 
 - Ground truth for a remediation loop = the **`convergence_session`** hypothesis / predictions / `desired_end_state` — not agent self-ratings.
