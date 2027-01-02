@@ -39,7 +39,7 @@ func TestPrepareIsolatedTempProject_CleanupDrainsBackgroundWriters(t *testing.T)
 	var root string
 	var handlerRan atomic.Bool
 	storage.SetChangeNotificationHandler(func(ctx context.Context, operation, kind, id string, objectData map[string]any) error {
-		time.Sleep(40 * time.Millisecond)
+		<-time.After(25 * time.Millisecond)
 		if root != "" {
 			markerDir := filepath.Join(root, paths.ProcessDir, "metrics")
 			if err := fileutil.MkdirAll(markerDir, paths.DirPerm755); err != nil {
@@ -84,8 +84,8 @@ func TestPrepareIsolatedTempProject_CleanupDrainsBackgroundWriters(t *testing.T)
 		t.Fatalf("expected temp root %s to be removed after cleanup, got err=%v", root, err)
 	}
 
-	// Wait past any debounce/async window and assert .zqk/ is never repopulated.
-	time.Sleep(100 * time.Millisecond)
+	// Wait past any async window and assert .zqk/ is never repopulated.
+	<-time.After(50 * time.Millisecond)
 	if _, err := fileutil.Stat(filepath.Join(root, paths.ProcessDir)); !os.IsNotExist(err) {
 		t.Fatalf("expected .zqk under %s to stay absent after cleanup, got err=%v", root, err)
 	}

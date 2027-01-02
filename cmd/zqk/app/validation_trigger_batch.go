@@ -13,9 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-func init() {
-	storage.RegisterProjectTestTeardownHook(clearValidationBatchForTest)
-}
+var validationBatchTeardownOnce sync.Once
 
 func drainValidationBatch(projectRoot string, removeRoot bool) []validationItem {
 	validationBatchMu.Lock()
@@ -93,6 +91,9 @@ func AddValidationTrigger(projectRoot string, kind, id, operation string) {
 	if projectRoot == EmptyValue {
 		return
 	}
+	validationBatchTeardownOnce.Do(func() {
+		storage.RegisterProjectTestTeardownHook(clearValidationBatchForTest)
+	})
 	if schedulerpkg.ShouldSkipBackgroundValidationBatchForKind(kind) {
 		return
 	}
